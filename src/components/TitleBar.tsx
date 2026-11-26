@@ -219,7 +219,7 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => setFindReplaceOpen(true, "find")}
-          disabled={activeFileKind === "docx"}
+          disabled={activeFileKind === "docx" || activeFileKind === "pdf"}
           title="在当前文档中查找 / 替换 (Ctrl+F / Ctrl+H)"
           aria-label="查找"
           className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
@@ -233,7 +233,7 @@ export function TitleBar() {
             setSidebarTab("lint");
             void runDocumentLint();
           }}
-          disabled={activeFileKind === "docx"}
+          disabled={activeFileKind === "docx" || activeFileKind === "pdf"}
           title="运行排版合规定检并切换至合规面板"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer disabled:opacity-35 disabled:pointer-events-none ${
             sidebarTab === "lint"

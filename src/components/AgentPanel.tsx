@@ -312,6 +312,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
+  const docId = useAppStore((s) => s.document.id);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
@@ -351,6 +352,16 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
         )
       : Boolean(activeCat?.authenticated);
 
+  const currentDocKey = activeFilePath ?? docId;
+
+  const displayedSessions = useMemo(() => {
+    if (!docOnlySessions) return sessions;
+    const norm = (k: string | null | undefined) =>
+      k ? k.replace(/\\/g, "/") : null;
+    const expected = norm(currentDocKey);
+    return sessions.filter((s) => norm(s.docKey) === expected);
+  }, [sessions, docOnlySessions, currentDocKey]);
+
   const diffStats = useMemo(() => {
     if (!pendingDiff) return null;
     let added = 0;
@@ -388,10 +399,10 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   }, [externalPromptSignal]);
 
   useEffect(() => {
-    if (historyOpen && desktopMode) {
+    if (historyOpen && desktopMode && !isAgentRunning) {
       void refreshAgentSessions(docOnlySessions);
     }
-  }, [historyOpen, docOnlySessions, activeFilePath, desktopMode]);
+  }, [historyOpen, docOnlySessions, currentDocKey, desktopMode, isAgentRunning]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -569,7 +580,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
                 会话历史
               </span>
               <span className="text-[10.5px] text-zinc-400 tabular-nums">
-                ({sessions.length})
+                ({displayedSessions.length})
               </span>
             </div>
 
@@ -632,14 +643,14 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
               <div className="py-6 px-3 text-center text-xs text-zinc-400">
                 打开本地工作区后，对话会话将自动持久保存至工作区。
               </div>
-            ) : sessions.length === 0 ? (
+            ) : displayedSessions.length === 0 ? (
               <div className="py-6 px-3 text-center text-xs text-zinc-400">
                 {docOnlySessions
                   ? "当前文档暂无历史会话"
                   : "当前工作区暂无历史会话"}
               </div>
             ) : (
-              sessions.map((s) => {
+              displayedSessions.map((s) => {
                 const isCurrent = activeSessionId === s.sessionId;
                 return (
                   <div
@@ -681,7 +692,11 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void deleteAgentSession(s.sessionId);
+                        void deleteAgentSession(s.sessionId).then(() => {
+                          if (historyOpen) {
+                            void refreshAgentSessions(docOnlySessions);
+                          }
+                        });
                       }}
                       title="删除会话记录"
                       aria-label="删除会话"

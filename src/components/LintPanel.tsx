@@ -156,14 +156,15 @@ export function LintPanel() {
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
 
-  if (activeFileKind === "docx") {
+  if (activeFileKind === "docx" || activeFileKind === "pdf") {
+    const extLabel = activeFileKind === "pdf" ? "PDF" : "DOCX";
     return (
       <div className="flex-1 flex flex-col items-center justify-center px-4 text-center space-y-2.5">
         <div className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/75 flex items-center justify-center text-zinc-400">
           <ShieldCheck className="w-4 h-4" />
         </div>
         <p className="text-xs font-medium text-zinc-700">
-          外部 DOCX 只读预览模式
+          外部 {extLabel} 只读预览模式
         </p>
         <p className="text-[11px] text-zinc-400 leading-relaxed">
           点击文档顶部的「导入为可编辑文档」后，即可执行标题层级、编号、图注与公文合规定检。

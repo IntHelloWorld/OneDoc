@@ -20,6 +20,7 @@ export default function App() {
   const toast = useAppStore((s) => s.toast);
   const clearToast = useAppStore((s) => s.clearToast);
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const activeFileKind = useAppStore((s) => s.activeFileKind);
   const isDirty = useAppStore((s) => s.isDirty);
   const printRequestedNonce = useAppStore((s) => s.printRequestedNonce);
   const loadWorkspace = useAppStore((s) => s.loadWorkspace);
@@ -49,14 +50,18 @@ export default function App() {
       }
 
       if (key === "f" && !e.shiftKey) {
-        e.preventDefault();
-        setFindReplaceOpen(true, "find");
+        if (activeFileKind !== "docx" && activeFileKind !== "pdf") {
+          e.preventDefault();
+          setFindReplaceOpen(true, "find");
+        }
         return;
       }
 
       if (key === "h" && !e.shiftKey) {
-        e.preventDefault();
-        setFindReplaceOpen(true, "replace");
+        if (activeFileKind !== "docx" && activeFileKind !== "pdf") {
+          e.preventDefault();
+          setFindReplaceOpen(true, "replace");
+        }
         return;
       }
 
@@ -80,7 +85,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saveActiveFile, undo, redo, setFindReplaceOpen]);
+  }, [activeFileKind, saveActiveFile, undo, redo, setFindReplaceOpen]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -122,7 +127,7 @@ export default function App() {
           key={toast.id}
           role="status"
           aria-live="polite"
-          className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[60] pointer-events-none px-4 max-w-[92vw]"
+          className="no-print fixed bottom-10 left-1/2 -translate-x-1/2 z-[60] pointer-events-none px-4 max-w-[92vw]"
         >
           <div
             className={`pointer-events-auto animate-toast-in flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-xl bg-zinc-900/95 backdrop-blur-md text-zinc-50 border shadow-[0_12px_32px_-8px_rgba(15,23,42,0.35),0_1px_3px_rgba(15,23,42,0.2)] text-xs font-medium ${
