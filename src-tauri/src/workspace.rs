@@ -16,6 +16,7 @@ fn detect_kind(path: &Path) -> Option<&'static str> {
     }
     match path.extension().and_then(|e| e.to_str()).map(|s| s.to_lowercase()).as_deref() {
         Some("docx") => Some("docx"),
+        Some("pdf") => Some("pdf"),
         Some("md") | Some("markdown") => Some("md"),
         Some("txt") => Some("txt"),
         _ => None,
@@ -105,6 +106,17 @@ pub fn read_workspace_file(path: &str) -> Result<WorkspaceFileContent, String> {
             name,
             kind,
             content: String::new(),
+            document: None,
+        });
+    }
+
+    if kind == "pdf" {
+        let content = crate::pdf_reader::extract_pdf_text(path)?;
+        return Ok(WorkspaceFileContent {
+            path: path.to_string(),
+            name,
+            kind,
+            content,
             document: None,
         });
     }
