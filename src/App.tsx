@@ -6,6 +6,7 @@ import { FileTreeSidebar } from "./components/FileTreeSidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { StyleStudioModal } from "./components/StyleStudioModal";
 import { TitleBar } from "./components/TitleBar";
+import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { initPiSidecar } from "./lib/agentEngine";
 import { isTauriRuntime } from "./lib/tauriBridge";
 import { useAppStore } from "./store/useAppStore";
@@ -19,9 +20,13 @@ export default function App() {
   const toast = useAppStore((s) => s.toast);
   const clearToast = useAppStore((s) => s.clearToast);
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const isDirty = useAppStore((s) => s.isDirty);
+  const printRequestedNonce = useAppStore((s) => s.printRequestedNonce);
   const loadWorkspace = useAppStore((s) => s.loadWorkspace);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const undo = useAppStore((s) => s.undo);
+  const redo = useAppStore((s) => s.redo);
+  const setFindReplaceOpen = useAppStore((s) => s.setFindReplaceOpen);
 
   useEffect(() => {
     if (isTauriRuntime()) {
@@ -34,28 +39,65 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "s") {
         e.preventDefault();
         void saveActiveFile();
-      } else if (
-        (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === "z" &&
-        !e.shiftKey
-      ) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        const isEditable =
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          (e.target as HTMLElement)?.closest?.(".cm-editor");
-        if (!isEditable) {
-          e.preventDefault();
-          undo();
-        }
+        return;
+      }
+
+      if (key === "f" && !e.shiftKey) {
+        e.preventDefault();
+        setFindReplaceOpen(true, "find");
+        return;
+      }
+
+      if (key === "h" && !e.shiftKey) {
+        e.preventDefault();
+        setFindReplaceOpen(true, "replace");
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const isEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        Boolean(targetEl?.isContentEditable) ||
+        Boolean(targetEl?.closest?.(".cm-editor"));
+
+      if (isEditable) return;
+
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        redo();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saveActiveFile, undo]);
+  }, [saveActiveFile, undo, redo, setFindReplaceOpen]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (printRequestedNonce > 0 && !isTauriRuntime()) {
+      const timer = window.setTimeout(() => window.print(), 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [printRequestedNonce]);
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#FAFAFB] text-zinc-900 antialiased">
@@ -73,6 +115,7 @@ export default function App() {
 
       <StyleStudioModal />
       <SettingsModal />
+      <UnsavedChangesModal />
 
       {toast && (
         <div

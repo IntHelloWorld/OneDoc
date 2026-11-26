@@ -883,7 +883,9 @@ export function StyleStudioModal() {
                       {draft.headerFooter.showHeader && (
                         <div>
                           <label className="block text-[11px] text-zinc-500 mb-1">
-                            页眉文本
+                            {draft.headerFooter.differentOddEven
+                              ? "页眉文本（奇数页 / 默认）"
+                              : "页眉文本"}
                           </label>
                           <input
                             type="text"
@@ -901,6 +903,124 @@ export function StyleStudioModal() {
                           />
                         </div>
                       )}
+
+                      <div className="pt-2 border-t border-zinc-200/60 space-y-3">
+                        <div className="flex flex-wrap items-center gap-5">
+                          <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(
+                                draft.headerFooter.differentFirstPage
+                              )}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  headerFooter: {
+                                    ...draft.headerFooter,
+                                    differentFirstPage: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="rounded accent-zinc-900 cursor-pointer"
+                            />
+                            <span>首页不同（封面不显示页眉与页码）</span>
+                          </label>
+                          <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(
+                                draft.headerFooter.differentOddEven
+                              )}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  headerFooter: {
+                                    ...draft.headerFooter,
+                                    differentOddEven: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="rounded accent-zinc-900 cursor-pointer"
+                            />
+                            <span>奇偶页不同页眉</span>
+                          </label>
+                        </div>
+
+                        {draft.headerFooter.differentOddEven && (
+                          <div>
+                            <label className="block text-[11px] text-zinc-500 mb-1">
+                              偶数页眉文本
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.headerFooter.evenHeaderText ?? ""}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  headerFooter: {
+                                    ...draft.headerFooter,
+                                    evenHeaderText:
+                                      e.target.value || undefined,
+                                  },
+                                })
+                              }
+                              placeholder="如：章节标题或文档简名（留空则沿用默认页眉）"
+                              className={FIELD_INPUT}
+                            />
+                          </div>
+                        )}
+
+                        {draft.headerFooter.differentFirstPage && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] text-zinc-500 mb-1">
+                                首页页眉文本（可选）
+                              </label>
+                              <input
+                                type="text"
+                                value={
+                                  draft.headerFooter.firstPageHeaderText ?? ""
+                                }
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    headerFooter: {
+                                      ...draft.headerFooter,
+                                      firstPageHeaderText:
+                                        e.target.value || undefined,
+                                    },
+                                  })
+                                }
+                                placeholder="留空则首页/封面不显示页眉"
+                                className={FIELD_INPUT}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-zinc-500 mb-1">
+                                首页页脚文本（可选）
+                              </label>
+                              <input
+                                type="text"
+                                value={
+                                  draft.headerFooter.firstPageFooterText ?? ""
+                                }
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    headerFooter: {
+                                      ...draft.headerFooter,
+                                      firstPageFooterText:
+                                        e.target.value || undefined,
+                                    },
+                                  })
+                                }
+                                placeholder="留空则首页/封面不显示页脚"
+                                className={FIELD_INPUT}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <div className="pt-3 border-t border-zinc-200/70 space-y-3">
