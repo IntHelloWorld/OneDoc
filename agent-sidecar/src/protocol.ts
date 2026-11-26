@@ -134,6 +134,7 @@ export type RpcCommand =
       type: "delete_session";
       workspacePath?: string | null;
       sessionId: string;
+      docKey?: string | null;
     }
   | {
       type: "get_state";
