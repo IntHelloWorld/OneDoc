@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import {
   FileOutput,
+  FilePenLine,
   FileText,
   Loader2,
   Maximize2,
@@ -15,6 +16,7 @@ import {
 } from "../lib/docxPaginator";
 import { isTauriRuntime, readFileBase64 } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
+import { DocxPatchModal } from "./DocxPatchModal";
 import "./docx-preview.css";
 
 interface DocxPreviewPaneProps {
@@ -47,6 +49,8 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   const [zoom, setZoom] = useState(0.9);
   const [pageCount, setPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
+  const [patchModalOpen, setPatchModalOpen] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
     height: number;
@@ -171,7 +175,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     return () => {
       cancelled = true;
     };
-  }, [filePath, measureNaturalSize]);
+  }, [filePath, reloadNonce, measureNaturalSize]);
 
   // Keep scaled container dimensions synchronized if fonts/images settle asynchronously
   useEffect(() => {
@@ -248,7 +252,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   return (
     <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F3F5]">
       {/* Top action toolbar — Quiet Precision (container-query responsive to middle pane width) */}
-      <div className="@container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
+      <div className="no-print @container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/80 text-indigo-700 border border-indigo-200/70 shrink-0">
             <FileText className="w-3 h-3" />
@@ -317,6 +321,17 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
 
           <button
             type="button"
+            onClick={() => setPatchModalOpen(true)}
+            title="对当前 .docx 执行无损修订（Track Changes）或添加批注"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200/85 transition-colors cursor-pointer"
+          >
+            <FilePenLine className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+            <span className="hidden @min-[740px]:inline">无损修订 / 批注</span>
+            <span className="@min-[740px]:hidden">修订批注</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void extractStyleFromDocxDialog(filePath)}
             title="提取样式为模板"
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/70 transition-colors cursor-pointer"
@@ -338,6 +353,18 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           </button>
         </div>
       </div>
+
+      <DocxPatchModal
+        open={patchModalOpen}
+        filePath={filePath}
+        fileName={fileName}
+        onClose={() => setPatchModalOpen(false)}
+        onPatched={(outPath) => {
+          if (outPath === filePath) {
+            setReloadNonce((n) => n + 1);
+          }
+        }}
+      />
 
       {/* Scrollable desk canvas with accurate scaled wrapper geometry */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
