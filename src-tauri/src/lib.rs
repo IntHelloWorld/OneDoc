@@ -71,8 +71,15 @@ fn export_docx(
     output_path: String,
     workspace_root: Option<String>,
 ) -> Result<String, String> {
-    let _ = workspace_root;
-    docx_compiler::compile_docx_to_file(&doc, &style, &output_path)
+    docx_compiler::compile_docx_to_file_with_base(
+        &doc,
+        &style,
+        &output_path,
+        workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(std::path::Path::new),
+    )
 }
 
 #[tauri::command]
