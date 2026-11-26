@@ -21,6 +21,24 @@ export interface SidecarProviderConfig {
   thinkingLevel: ThinkingLevelOption;
   workspacePath?: string | null;
   sessionId?: string;
+  docKey?: string | null;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  docKey?: string | null;
+  title: string;
+  updatedAt: string;
+  messageCount: number;
+  preview: string;
+}
+
+export interface RestoredUiMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thinking?: string;
+  timestamp: string;
 }
 
 export interface CatalogModelSummary {
@@ -100,6 +118,22 @@ export type RpcCommand =
   | {
       type: "reset";
       sessionId?: string;
+      docKey?: string | null;
+    }
+  | {
+      type: "list_sessions";
+      workspacePath?: string | null;
+      docKey?: string | null;
+    }
+  | {
+      type: "load_session";
+      workspacePath?: string | null;
+      sessionId: string;
+    }
+  | {
+      type: "delete_session";
+      workspacePath?: string | null;
+      sessionId: string;
     }
   | {
       type: "get_state";
@@ -208,6 +242,16 @@ export type RpcEvent =
       requestId: string;
       ok: boolean;
       message: string;
+    }
+  | {
+      type: "sessions_list";
+      sessions: SessionSummary[];
+    }
+  | {
+      type: "session_loaded";
+      sessionId: string;
+      docKey?: string | null;
+      messages: RestoredUiMessage[];
     }
   | { type: "error"; error: string };
 

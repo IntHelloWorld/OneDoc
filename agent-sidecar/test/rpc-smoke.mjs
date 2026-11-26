@@ -5,12 +5,39 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { validateToolArguments } from "@earendil-works/pi-ai";
+import {
+  appendSessionMessages,
+  deleteSession,
+  listSessions,
+  loadSession,
+  saveSessionMeta,
+} from "../dist/sessionStore.js";
+import { createOneDocTools, HostToolBridge } from "../dist/tools.js";
+
+const EXPECTED_TOOLS = [
+  "inspect_style_profile",
+  "get_document_outline",
+  "read_document_blocks",
+  "list_workspace_files",
+  "read_workspace_file",
+  "search_workspace",
+  "replace_document",
+  "upsert_blocks",
+  "update_style_profile",
+  "lint_document",
+  "inspect_docx_structure",
+  "patch_existing_docx",
+  "export_docx",
+  "export_pdf",
+];
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverEntry = path.resolve(__dirname, "..", "dist", "server.js");
 
-// Use an isolated temporary auth directory so tests never mutate user ~/.pi/agent/auth.json
+// Use an isolated temporary auth directory and temp workspace so tests never mutate user files
 const tmpPiDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-pi-auth-"));
+const tmpWsDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-pi-ws-"));
 
 const child = spawn(process.execPath, [serverEntry], {
   stdio: ["pipe", "pipe", "pipe"],
@@ -68,9 +95,32 @@ function send(cmd) {
 }
 
 try {
+  // Verify all 14 tool definitions compile cleanly against pi-schema and exclude Excel/CSV
+  const builtTools = createOneDocTools(new HostToolBridge());
+  assert.equal(builtTools.length, 14);
+  assert.deepEqual(
+    builtTools.map((t) => t.name),
+    EXPECTED_TOOLS
+  );
+  for (const t of builtTools) {
+    assert.ok(!/excel|xlsx|csv/i.test(t.name));
+    assert.ok(!/excel|xlsx|csv/i.test(t.description));
+  }
+  const patchTool = builtTools.find((t) => t.name === "patch_existing_docx");
+  validateToolArguments(patchTool, {
+    type: "toolCall",
+    id: "tc-val-1",
+    name: "patch_existing_docx",
+    arguments: {
+      sourcePath: "a.docx",
+      operations: [{ op: "replace_paragraph", paragraphIndex: 0, newText: "hi" }],
+    },
+  });
+
   const ready = await waitForEvent((e) => e.type === "ready", "ready");
   assert.equal(ready.version, "1.6.0");
-  assert.equal(ready.tools.length, 9);
+  assert.equal(ready.tools.length, 14);
+  assert.deepEqual(ready.tools, EXPECTED_TOOLS);
 
   // Initial providers catalog
   const catalog = await waitForEvent(
@@ -156,23 +206,253 @@ try {
     });
     const st = await waitForEvent((e) => e.type === "state", `state:${cfg.provider}`);
     assert.equal(st.config.mode, cfg.mode);
-    assert.equal(st.tools.length, 9);
+    assert.equal(st.tools.length, 14);
+    assert.deepEqual(st.tools, EXPECTED_TOOLS);
   }
+
+  // Test configure with workspacePath & docKey
+  events.length = 0;
+  send({
+    type: "configure",
+    mode: "custom",
+    provider: "custom",
+    api: "openai-completions",
+    baseUrl: "https://api.deepseek.com/v1",
+    apiKey: "test-key",
+    model: "deepseek-chat",
+    temperature: 0.3,
+    thinkingLevel: "off",
+    workspacePath: tmpWsDir,
+    docKey: "doc-alpha.onedoc.json",
+  });
+  const cfgState = await waitForEvent(
+    (e) => e.type === "state" && e.config.docKey === "doc-alpha.onedoc.json",
+    "configure docKey state"
+  );
+  assert.equal(cfgState.config.workspacePath, tmpWsDir);
+  assert.equal(cfgState.config.docKey, "doc-alpha.onedoc.json");
+
+  // Seed sessions in tmpWsDir: two with meta.json + one legacy .jsonl without meta.json
+  appendSessionMessages(tmpWsDir, "sess-alpha", [
+    {
+      role: "user",
+      content: [{ type: "text", text: "请起草年度工作总结报告，包含关键数据与下一阶段规划。" }],
+      timestamp: 1700000001000,
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "先检查当前样式规范与文档大纲。" },
+        {
+          type: "toolCall",
+          id: "call-1",
+          name: "inspect_style_profile",
+          arguments: {},
+        },
+      ],
+      api: "openai-completions",
+      provider: "custom",
+      model: "deepseek-chat",
+      usage: {
+        input: 10,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 20,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "toolUse",
+      timestamp: 1700000002000,
+    },
+    {
+      role: "toolResult",
+      toolCallId: "call-1",
+      toolName: "inspect_style_profile",
+      content: [{ type: "text", text: "{\"activeStyle\":{}}" }],
+      isError: false,
+      timestamp: 1700000003000,
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "已完成年度工作总结报告初稿。" }],
+      api: "openai-completions",
+      provider: "custom",
+      model: "deepseek-chat",
+      usage: {
+        input: 10,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 20,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: 1700000004000,
+    },
+  ]);
+  saveSessionMeta(tmpWsDir, {
+    sessionId: "sess-alpha",
+    docKey: "doc-alpha.onedoc.json",
+    title: "请起草年度工作总结报告，包含关键数据与下一阶段规划。",
+    updatedAt: "2026-11-26T10:00:00.000Z",
+    messageCount: 2,
+    preview: "已完成年度工作总结报告初稿。",
+  });
+
+  appendSessionMessages(tmpWsDir, "sess-beta", [
+    {
+      role: "user",
+      content: "帮我审阅投标文件技术方案。",
+      timestamp: 1700000010000,
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "已审阅投标文件并提出 3 点修改建议。" }],
+      api: "openai-completions",
+      provider: "custom",
+      model: "deepseek-chat",
+      usage: {
+        input: 10,
+        output: 10,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 20,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: 1700000011000,
+    },
+  ]);
+  saveSessionMeta(tmpWsDir, {
+    sessionId: "sess-beta",
+    docKey: "doc-beta.onedoc.json",
+    title: "帮我审阅投标文件技术方案。",
+    updatedAt: "2026-11-26T12:00:00.000Z",
+    messageCount: 2,
+    preview: "已审阅投标文件并提出 3 点修改建议。",
+  });
+
+  // Legacy .jsonl file without companion .meta.json
+  appendSessionMessages(tmpWsDir, "sess-legacy", [
+    {
+      role: "user",
+      content: "旧版历史会话测试",
+      timestamp: 1700000000000,
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "旧版回复内容" }],
+      api: "openai-completions",
+      provider: "custom",
+      model: "deepseek-chat",
+      usage: {
+        input: 5,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 10,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: 1700000000500,
+    },
+  ]);
+
+  // Direct sessionStore sanity checks
+  assert.equal(listSessions(tmpWsDir).length, 3);
+  assert.equal(listSessions(tmpWsDir, "doc-alpha.onedoc.json").length, 1);
+  const directLegacy = loadSession(tmpWsDir, "sess-legacy");
+  assert.ok(directLegacy);
+  assert.equal(directLegacy.meta, undefined);
+  assert.equal(directLegacy.uiMessages.length, 2);
+
+  // RPC list_sessions (all)
+  events.length = 0;
+  send({ type: "list_sessions", workspacePath: tmpWsDir });
+  const allList = await waitForEvent(
+    (e) => e.type === "sessions_list",
+    "sessions_list all"
+  );
+  assert.equal(allList.sessions.length, 3);
+  assert.equal(allList.sessions[0].sessionId, "sess-beta");
+  assert.equal(allList.sessions[1].sessionId, "sess-alpha");
+  assert.equal(allList.sessions[2].sessionId, "sess-legacy");
+
+  // RPC list_sessions (filtered by docKey)
+  events.length = 0;
+  send({
+    type: "list_sessions",
+    workspacePath: tmpWsDir,
+    docKey: "doc-alpha.onedoc.json",
+  });
+  const filteredList = await waitForEvent(
+    (e) => e.type === "sessions_list",
+    "sessions_list filtered"
+  );
+  assert.equal(filteredList.sessions.length, 1);
+  assert.equal(filteredList.sessions[0].sessionId, "sess-alpha");
+
+  // RPC load_session (with meta & thinking)
+  events.length = 0;
+  send({ type: "load_session", workspacePath: tmpWsDir, sessionId: "sess-alpha" });
+  const [loadedEv, loadedState] = await Promise.all([
+    waitForEvent((e) => e.type === "session_loaded", "session_loaded:alpha"),
+    waitForEvent(
+      (e) => e.type === "state" && e.sessionId === "sess-alpha",
+      "state:sess-alpha"
+    ),
+  ]);
+  assert.equal(loadedEv.sessionId, "sess-alpha");
+  assert.equal(loadedEv.docKey, "doc-alpha.onedoc.json");
+  assert.equal(loadedEv.messages.length, 2);
+  assert.equal(loadedEv.messages[0].role, "user");
+  assert.match(loadedEv.messages[0].content, /年度工作总结报告/);
+  assert.equal(loadedEv.messages[1].role, "assistant");
+  assert.equal(loadedEv.messages[1].content, "已完成年度工作总结报告初稿。");
+  assert.equal(loadedEv.messages[1].thinking, "先检查当前样式规范与文档大纲。");
+  assert.equal(loadedState.config.docKey, "doc-alpha.onedoc.json");
+  assert.equal(loadedState.messageCount, 5); // 1 system + 4 AgentMessages
+
+  // RPC load_session (legacy without meta.json)
+  events.length = 0;
+  send({ type: "load_session", workspacePath: tmpWsDir, sessionId: "sess-legacy" });
+  const legacyLoaded = await waitForEvent(
+    (e) => e.type === "session_loaded" && e.sessionId === "sess-legacy",
+    "session_loaded:legacy"
+  );
+  assert.equal(legacyLoaded.docKey, null);
+  assert.equal(legacyLoaded.messages.length, 2);
+
+  // RPC delete_session
+  events.length = 0;
+  send({ type: "delete_session", workspacePath: tmpWsDir, sessionId: "sess-alpha" });
+  const afterDeleteList = await waitForEvent(
+    (e) => e.type === "sessions_list",
+    "sessions_list after delete"
+  );
+  assert.equal(afterDeleteList.sessions.length, 2);
+  assert.ok(!afterDeleteList.sessions.some((s) => s.sessionId === "sess-alpha"));
+  assert.equal(deleteSession(tmpWsDir, "sess-alpha"), false);
 
   events.length = 0;
   send({ type: "abort" });
-  send({ type: "reset", sessionId: "smoke-reset" });
+  send({
+    type: "reset",
+    sessionId: "smoke-reset",
+    docKey: "doc-gamma.onedoc.json",
+  });
   const resetState = await waitForEvent(
     (e) => e.type === "state" && e.sessionId === "smoke-reset",
     "reset state"
   );
   assert.equal(resetState.isStreaming, false);
+  assert.equal(resetState.config.docKey, "doc-gamma.onedoc.json");
 
   child.stdin.end();
   const exitCode = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(exitCode, 0);
   console.log(
-    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, OAuth/API-key store, all protocols).`
+    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 14 tools, session CRUD, OAuth/API-key store, all protocols).`
   );
 } catch (err) {
   child.kill();
@@ -180,4 +460,5 @@ try {
   process.exit(1);
 } finally {
   fs.rmSync(tmpPiDir, { recursive: true, force: true });
+  fs.rmSync(tmpWsDir, { recursive: true, force: true });
 }

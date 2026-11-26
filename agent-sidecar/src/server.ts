@@ -12,8 +12,13 @@ import {
 } from "./protocol.js";
 import {
   appendSessionMessages,
+  buildSessionSummary,
   compactAgentTranscript,
+  deleteSession,
   estimateTranscriptTokens,
+  listSessions,
+  loadSession,
+  saveSessionMeta,
 } from "./sessionStore.js";
 import {
   createPiStreamFn,
@@ -35,6 +40,7 @@ let config: SidecarProviderConfig = {
   thinkingLevel: "off",
   workspacePath: null,
   sessionId: "default",
+  docKey: null,
 };
 
 const bridge = new HostToolBridge();
@@ -43,6 +49,7 @@ const authManager = new PiAuthManager(piModels, credentialStore);
 const streamFn = createPiStreamFn(() => config);
 
 let currentSessionId = `session-${Date.now().toString(36)}`;
+let currentDocKey: string | null = null;
 let lastPersistedCount = 0;
 
 const agent = new Agent({
@@ -172,6 +179,19 @@ agent.subscribe((ev) => {
         appendSessionMessages(config.workspacePath, currentSessionId, fresh);
         lastPersistedCount = total;
       }
+      if (config.workspacePath) {
+        const existing = loadSession(config.workspacePath, currentSessionId);
+        const meta = buildSessionSummary({
+          sessionId: currentSessionId,
+          docKey: currentDocKey,
+          agentMessages: agent.state.messages,
+          updatedAt: new Date().toISOString(),
+          existingTitle: existing?.meta?.title,
+        });
+        if (meta) {
+          saveSessionMeta(config.workspacePath, meta);
+        }
+      }
       emitEvent({
         type: "agent_event",
         event: {
@@ -200,6 +220,12 @@ function emitState(): void {
 async function handleCommand(cmd: RpcCommand): Promise<void> {
   switch (cmd.type) {
     case "configure": {
+      if (cmd.docKey !== undefined) {
+        currentDocKey = cmd.docKey ?? null;
+      }
+      if (cmd.sessionId) {
+        currentSessionId = cmd.sessionId;
+      }
       config = {
         ...config,
         mode: cmd.mode ?? config.mode,
@@ -210,12 +236,13 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         model: cmd.model,
         temperature: cmd.temperature,
         thinkingLevel: cmd.thinkingLevel,
-        workspacePath: cmd.workspacePath ?? config.workspacePath,
+        workspacePath:
+          cmd.workspacePath !== undefined
+            ? cmd.workspacePath
+            : config.workspacePath,
         sessionId: cmd.sessionId ?? currentSessionId,
+        docKey: currentDocKey,
       };
-      if (cmd.sessionId) {
-        currentSessionId = cmd.sessionId;
-      }
       agent.state.model = resolveActiveModel(config);
       agent.state.thinkingLevel = config.thinkingLevel;
       agent.sessionId = currentSessionId;
@@ -327,9 +354,90 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
       }
       agent.reset();
       currentSessionId = cmd.sessionId || `session-${Date.now().toString(36)}`;
+      if (cmd.docKey !== undefined) {
+        currentDocKey = cmd.docKey ?? null;
+      }
+      config = {
+        ...config,
+        sessionId: currentSessionId,
+        docKey: currentDocKey,
+      };
       agent.sessionId = currentSessionId;
       lastPersistedCount = agent.state.messages.length;
       emitState();
+      break;
+    }
+
+    case "list_sessions": {
+      const wsPath =
+        cmd.workspacePath !== undefined
+          ? cmd.workspacePath
+          : config.workspacePath;
+      const sessions = listSessions(wsPath, cmd.docKey);
+      emitEvent({ type: "sessions_list", sessions });
+      break;
+    }
+
+    case "load_session": {
+      const wsPath =
+        cmd.workspacePath !== undefined
+          ? cmd.workspacePath
+          : config.workspacePath;
+      if (!wsPath) {
+        emitEvent({ type: "error", error: "未指定工作区路径，无法加载历史会话" });
+        break;
+      }
+      const initialLoaded = loadSession(wsPath, cmd.sessionId);
+      if (!initialLoaded) {
+        emitEvent({ type: "error", error: `未找到历史会话: ${cmd.sessionId}` });
+        break;
+      }
+      if (agent.state.isStreaming) {
+        agent.abort();
+        await agent.waitForIdle();
+      }
+      const loaded = loadSession(wsPath, cmd.sessionId) ?? initialLoaded;
+      agent.reset();
+      const leadingSys =
+        agent.state.messages[0]?.role === "system"
+          ? [agent.state.messages[0]]
+          : (() => {
+              const init = createInitialSystemMessage(
+                agent.state.systemPrompt || "你是 OneDoc 专业文档写作助手。",
+                agent.state.tools.map(toToolDeclaration)
+              );
+              return init ? [init] : [];
+            })();
+      const nonSystem = loaded.agentMessages.filter((m) => m.role !== "system");
+      agent.state.messages = [...leadingSys, ...nonSystem];
+      currentSessionId = cmd.sessionId;
+      currentDocKey = loaded.meta?.docKey ?? null;
+      config = {
+        ...config,
+        workspacePath: wsPath,
+        sessionId: currentSessionId,
+        docKey: currentDocKey,
+      };
+      agent.sessionId = currentSessionId;
+      lastPersistedCount = agent.state.messages.length;
+      emitEvent({
+        type: "session_loaded",
+        sessionId: currentSessionId,
+        docKey: currentDocKey,
+        messages: loaded.uiMessages,
+      });
+      emitState();
+      break;
+    }
+
+    case "delete_session": {
+      const wsPath =
+        cmd.workspacePath !== undefined
+          ? cmd.workspacePath
+          : config.workspacePath;
+      deleteSession(wsPath, cmd.sessionId);
+      const sessions = listSessions(wsPath);
+      emitEvent({ type: "sessions_list", sessions });
       break;
     }
 
