@@ -78,6 +78,34 @@ pub enum DocBlock {
         caption: Option<String>,
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "colWidths",
+            alias = "col_widths"
+        )]
+        col_widths: Option<Vec<f64>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "colAligns",
+            alias = "col_aligns"
+        )]
+        col_aligns: Option<Vec<String>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "headerRuns",
+            alias = "header_runs"
+        )]
+        header_runs: Option<Vec<Vec<TextRun>>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "rowRuns",
+            alias = "row_runs"
+        )]
+        row_runs: Option<Vec<Vec<Vec<TextRun>>>>,
     },
     Divider {
         id: String,
@@ -86,6 +114,84 @@ pub enum DocBlock {
     },
     PageBreak {
         id: String,
+    },
+    Image {
+        id: String,
+        src: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alt: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "widthMm",
+            alias = "width_mm"
+        )]
+        width_mm: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<String>,
+    },
+    Toc {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "maxLevel",
+            alias = "max_level"
+        )]
+        max_level: Option<u8>,
+    },
+    SectionBreak {
+        id: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "breakType",
+            alias = "break_type"
+        )]
+        break_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        orientation: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "pageNumberStyle",
+            alias = "page_number_style"
+        )]
+        page_number_style: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "pageNumberStart",
+            alias = "page_number_start"
+        )]
+        page_number_start: Option<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "differentFirstPage",
+            alias = "different_first_page"
+        )]
+        different_first_page: Option<bool>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "headerText",
+            alias = "header_text"
+        )]
+        header_text: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "footerText",
+            alias = "footer_text"
+        )]
+        footer_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
 }
 
@@ -122,6 +228,16 @@ pub struct HeaderFooterConfig {
     pub show_page_number: bool,
     pub page_number_format: String,
     pub page_number_align: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub different_first_page: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub different_odd_even: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub even_header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_page_header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_page_footer_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,4 +359,48 @@ pub struct WorkspaceFileContent {
 pub struct ExtractedStyleResult {
     pub profile: StyleProfile,
     pub summary: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_docblock_serde_camel_case_and_snake_case_aliases() {
+        // Deserialize camelCase (frontend -> Rust)
+        let camel_json = r#"[
+            {"type":"table","id":"t1","headers":["A"],"rows":[["1"]],"colWidths":[1.5],"colAligns":["center"],"headerRuns":[[{"text":"A","bold":true}]],"rowRuns":[ [[{"text":"1"}]] ]},
+            {"type":"image","id":"img1","src":"data:image/png;base64,AA==","widthMm":120.0,"align":"center"},
+            {"type":"toc","id":"toc1","title":"目录","maxLevel":3},
+            {"type":"section_break","id":"sb1","breakType":"nextPage","orientation":"landscape","pageNumberStyle":"lowerRoman","pageNumberStart":1,"differentFirstPage":true,"headerText":"H","footerText":"F","label":"S1"}
+        ]"#;
+        let blocks: Vec<DocBlock> = serde_json::from_str(camel_json).expect("camelCase parse failed");
+        assert_eq!(blocks.len(), 4);
+
+        // Serialize back -> must emit camelCase keys
+        let serialized = serde_json::to_string(&blocks).expect("serialize failed");
+        assert!(serialized.contains("\"colWidths\""));
+        assert!(serialized.contains("\"colAligns\""));
+        assert!(serialized.contains("\"headerRuns\""));
+        assert!(serialized.contains("\"rowRuns\""));
+        assert!(serialized.contains("\"widthMm\""));
+        assert!(serialized.contains("\"maxLevel\""));
+        assert!(serialized.contains("\"breakType\""));
+        assert!(serialized.contains("\"pageNumberStyle\""));
+        assert!(serialized.contains("\"pageNumberStart\""));
+        assert!(serialized.contains("\"differentFirstPage\""));
+        assert!(serialized.contains("\"headerText\""));
+        assert!(serialized.contains("\"footerText\""));
+
+        // Deserialize snake_case (LLM -> Rust)
+        let snake_json = r#"[
+            {"type":"table","id":"t2","headers":["A"],"rows":[["1"]],"col_widths":[2.0],"col_aligns":["right"],"header_runs":[[{"text":"A"}]],"row_runs":[ [[{"text":"1"}]] ]},
+            {"type":"image","id":"img2","src":"a.png","width_mm":80.0},
+            {"type":"toc","id":"toc2","max_level":2},
+            {"type":"section_break","id":"sb2","break_type":"continuous","page_number_style":"decimal","page_number_start":3,"different_first_page":false,"header_text":"H2","footer_text":"F2"}
+        ]"#;
+        let snake_blocks: Vec<DocBlock> =
+            serde_json::from_str(snake_json).expect("snake_case parse failed");
+        assert_eq!(snake_blocks.len(), 4);
+    }
 }

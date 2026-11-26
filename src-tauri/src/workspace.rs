@@ -236,6 +236,11 @@ fn demo_gov_style() -> StyleProfile {
             show_page_number: true,
             page_number_format: "dash".to_string(),
             page_number_align: "center".to_string(),
+            different_first_page: None,
+            different_odd_even: None,
+            even_header_text: None,
+            first_page_header_text: None,
+            first_page_footer_text: None,
         },
         colors: ColorPalette {
             primary: "#CC0000".to_string(),
@@ -340,6 +345,10 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                     vec!["修改反馈".to_string(), "盲盒重生成，耗时高".to_string(), "实时分页预览 + 块级 Diff".to_string()],
                     vec!["范文复用".to_string(), "需手工反复写 Prompt".to_string(), "支持 .docx 样式一键反向提取".to_string()],
                 ],
+                col_widths: None,
+                col_aligns: None,
+                header_runs: None,
+                row_runs: None,
             },
         ],
     };
