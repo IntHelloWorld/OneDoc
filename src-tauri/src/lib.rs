@@ -1,16 +1,23 @@
 pub mod docx_compiler;
 pub mod docx_inspector;
+pub mod docx_patcher;
 pub mod llm_proxy;
 pub mod models;
+pub mod pdf_exporter;
+pub mod pdf_reader;
 pub mod pi_sidecar;
 pub mod workspace;
+pub mod workspace_search;
 
+use docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use llm_proxy::StreamRegistry;
 use models::{
     DocDocument, ExtractedStyleResult, FileTreeNode, StyleProfile, WorkspaceFileContent,
 };
+use pdf_exporter::{FontCheckResult, PdfExportResult};
 use pi_sidecar::PiSidecarManager;
 use tauri::Manager;
+use workspace_search::WorkspaceSearchHit;
 
 #[tauri::command]
 fn scan_workspace(root_path: String) -> Result<Vec<FileTreeNode>, String> {
@@ -62,8 +69,89 @@ fn export_docx(
     doc: DocDocument,
     style: StyleProfile,
     output_path: String,
+    workspace_root: Option<String>,
 ) -> Result<String, String> {
+    let _ = workspace_root;
     docx_compiler::compile_docx_to_file(&doc, &style, &output_path)
+}
+
+#[tauri::command]
+async fn extract_pdf_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || pdf_reader::extract_pdf_text(&path))
+        .await
+        .map_err(|e| format!("PDF 解析任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn search_workspace(
+    root_path: String,
+    query: String,
+    max_results: Option<usize>,
+    case_sensitive: Option<bool>,
+) -> Result<Vec<WorkspaceSearchHit>, String> {
+    tokio::task::spawn_blocking(move || {
+        workspace_search::search_workspace(&root_path, &query, max_results, case_sensitive)
+    })
+    .await
+    .map_err(|e| format!("工作区检索任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn inspect_docx_paragraphs(path: String) -> Result<Vec<DocxParagraphInfo>, String> {
+    tokio::task::spawn_blocking(move || docx_patcher::inspect_docx_paragraphs(&path))
+        .await
+        .map_err(|e| format!("解析 DOCX 段落任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn patch_docx(
+    source_path: String,
+    output_path: String,
+    operations: Vec<DocxPatchOperation>,
+    author: Option<String>,
+) -> Result<DocxPatchResult, String> {
+    tokio::task::spawn_blocking(move || {
+        docx_patcher::patch_docx(&source_path, &output_path, operations, author)
+    })
+    .await
+    .map_err(|e| format!("DOCX 修订任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn export_docx_redline(
+    base_doc: DocDocument,
+    proposed_doc: DocDocument,
+    style: StyleProfile,
+    output_path: String,
+    author: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        docx_patcher::export_docx_redline(&base_doc, &proposed_doc, &style, &output_path, author)
+    })
+    .await
+    .map_err(|e| format!("红线修订导出任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn export_pdf(
+    doc: DocDocument,
+    style: StyleProfile,
+    output_path: String,
+    workspace_root: Option<String>,
+    html_content: Option<String>,
+) -> Result<PdfExportResult, String> {
+    tokio::task::spawn_blocking(move || {
+        pdf_exporter::export_pdf(&doc, &style, output_path, workspace_root, html_content)
+    })
+    .await
+    .map_err(|e| format!("PDF 导出任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn check_installed_fonts(fonts: Vec<String>) -> Result<Vec<FontCheckResult>, String> {
+    tokio::task::spawn_blocking(move || pdf_exporter::check_installed_fonts(fonts))
+        .await
+        .map_err(|e| format!("字体检测任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -164,6 +252,13 @@ pub fn run() {
             save_workspace_style,
             create_sample_workspace,
             export_docx,
+            extract_pdf_text,
+            search_workspace,
+            inspect_docx_paragraphs,
+            patch_docx,
+            export_docx_redline,
+            export_pdf,
+            check_installed_fonts,
             extract_docx_style_profile,
             import_docx_to_ast,
             extract_docx_text,
