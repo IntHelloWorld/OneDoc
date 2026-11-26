@@ -1323,6 +1323,7 @@ let activeAssistantMsgId: string | null = null;
 let needTurnParagraphBreak = false;
 let pendingNewAssistantBubble = false;
 let lastTrackedDocKey: string | null = null;
+let lastSessionDocOnly = false;
 
 const pendingConnTests = new Map<
   string,
@@ -1372,7 +1373,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const sessions = Array.isArray(ev.sessions)
       ? (ev.sessions as SessionSummary[])
       : [];
-    store.setSessions(sessions);
+    const curKey = getCurrentDocKey();
+    const filtered = lastSessionDocOnly
+      ? sessions.filter((s) => s.docKey === curKey)
+      : sessions;
+    store.setSessions(filtered);
     return;
   }
 
@@ -1748,7 +1753,11 @@ export async function ensurePiSidecarWired(): Promise<void> {
     await piSendCommand(buildConfigureCommand(useAppStore.getState().providerConfig));
     const ws = useAppStore.getState().workspacePath;
     if (ws) {
-      await piSendCommand({ type: "list_sessions", workspacePath: ws, docKey: null });
+      await piSendCommand({
+        type: "list_sessions",
+        workspacePath: ws,
+        docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+      });
     }
   })().catch((err) => {
     wiringPromise = null;
@@ -1785,7 +1794,10 @@ export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
   }
 }
 
-export async function refreshAgentSessions(docOnly = false): Promise<void> {
+export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
+  if (docOnly !== undefined) {
+    lastSessionDocOnly = docOnly;
+  }
   if (!isTauriRuntime()) return;
   const st = useAppStore.getState();
   if (!st.workspacePath) {
@@ -1796,7 +1808,7 @@ export async function refreshAgentSessions(docOnly = false): Promise<void> {
   await piSendCommand({
     type: "list_sessions",
     workspacePath: st.workspacePath,
-    docKey: docOnly ? getCurrentDocKey() : null,
+    docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
   });
 }
 
@@ -1811,7 +1823,13 @@ export async function loadAgentSession(sessionId: string): Promise<void> {
   });
 }
 
-export async function deleteAgentSession(sessionId: string): Promise<void> {
+export async function deleteAgentSession(
+  sessionId: string,
+  docOnly?: boolean
+): Promise<void> {
+  if (docOnly !== undefined) {
+    lastSessionDocOnly = docOnly;
+  }
   if (!isTauriRuntime() || !sessionId) return;
   const st = useAppStore.getState();
   await ensurePiSidecarWired();
@@ -1823,6 +1841,7 @@ export async function deleteAgentSession(sessionId: string): Promise<void> {
     type: "delete_session",
     workspacePath: st.workspacePath,
     sessionId,
+    docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
   });
 }
 
