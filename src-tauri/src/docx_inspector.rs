@@ -1,6 +1,8 @@
 use crate::models::{
     DocBlock, DocDocument, ExtractedStyleResult, StyleProfile, TextRun, TextStyleSpec,
 };
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
@@ -483,9 +485,103 @@ pub fn extract_docx_style_profile(
     })
 }
 
+fn read_zip_entry_bytes(path: &str, entry_name: &str) -> Result<Option<Vec<u8>>, String> {
+    let file = File::open(path).map_err(|e| format!("无法打开文件 {path}: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
+    let entry = archive.by_name(entry_name);
+    match entry {
+        Ok(mut f) => {
+            let mut bytes = Vec::new();
+            f.read_to_end(&mut bytes)
+                .map_err(|e| format!("读取 {entry_name} 失败: {e}"))?;
+            Ok(Some(bytes))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+fn parse_image_rels(rels_xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut reader = Reader::from_str(rels_xml);
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let local = tag.split(':').last().unwrap_or(&tag);
+                if local == "Relationship" {
+                    let id = attr_val(e, "Id");
+                    let rel_type = attr_val(e, "Type").unwrap_or_default();
+                    let target = attr_val(e, "Target");
+                    if let (Some(id), Some(target)) = (id, target) {
+                        if rel_type.ends_with("/image") {
+                            let clean = target.trim_start_matches("./");
+                            let zip_path = if let Some(stripped) = clean.strip_prefix('/') {
+                                stripped.to_string()
+                            } else if clean.starts_with("word/") {
+                                clean.to_string()
+                            } else {
+                                format!("word/{}", clean)
+                            };
+                            map.insert(id, zip_path);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    map
+}
+
+fn infer_image_mime(entry_path: &str, bytes: &[u8]) -> &'static str {
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return "image/png";
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return "image/jpeg";
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return "image/gif";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    match Path::new(entry_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
+        _ => "image/png",
+    }
+}
+
 pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocument, String> {
     let doc_xml = read_zip_entry(path, "word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
+
+    let mut image_data_uris: HashMap<String, String> = HashMap::new();
+    if let Some(rels_xml) = read_zip_entry(path, "word/_rels/document.xml.rels")? {
+        for (rid, zip_path) in parse_image_rels(&rels_xml) {
+            if let Ok(Some(bytes)) = read_zip_entry_bytes(path, &zip_path) {
+                let mime = infer_image_mime(&zip_path, &bytes);
+                let b64 = STANDARD.encode(&bytes);
+                image_data_uris.insert(rid, format!("data:{};base64,{}", mime, b64));
+            }
+        }
+    }
 
     let title_fallback = Path::new(path)
         .file_stem()
@@ -504,9 +600,11 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
     let mut cell_text = String::new();
 
     let mut in_p = false;
+    let mut in_ppr = false;
     let mut in_r = false;
     let mut in_t = false;
     let mut cur_p_style: Option<String> = None;
+    let mut cur_p_align: Option<String> = None;
     let mut cur_outline_lvl: Option<u8> = None;
     let mut cur_runs: Vec<TextRun> = Vec::new();
     let mut cur_run_text = String::new();
@@ -514,6 +612,9 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
     let mut cur_italic = false;
     let mut cur_underline = false;
     let mut cur_color: Option<String> = None;
+    let mut cur_image_rid: Option<String> = None;
+    let mut cur_image_alt: Option<String> = None;
+    let mut cur_image_width_mm: Option<f64> = None;
     let mut is_page_break = false;
     let mut seen_title = false;
 
@@ -534,13 +635,27 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                     }
                     "p" if !in_tbl => {
                         in_p = true;
+                        in_ppr = false;
                         cur_p_style = None;
+                        cur_p_align = None;
                         cur_outline_lvl = None;
                         cur_runs.clear();
+                        cur_image_rid = None;
+                        cur_image_alt = None;
+                        cur_image_width_mm = None;
                         is_page_break = false;
+                    }
+                    "pPr" if in_p && !in_tbl => {
+                        in_ppr = true;
                     }
                     "pStyle" if in_p => {
                         cur_p_style = attr_val(e, "w:val");
+                    }
+                    "jc" if in_ppr && !in_tbl => {
+                        cur_p_align = attr_val(e, "w:val").map(|v| match v.as_str() {
+                            "both" => "justify".to_string(),
+                            other => other.to_string(),
+                        });
                     }
                     "outlineLvl" if in_p => {
                         cur_outline_lvl = attr_val(e, "w:val").and_then(|v| v.parse::<u8>().ok());
@@ -572,6 +687,24 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                             }
                         }
                     }
+                    "docPr" | "cNvPr" if in_p && !in_tbl => {
+                        if cur_image_alt.is_none() {
+                            cur_image_alt =
+                                attr_val(e, "descr").filter(|s| !s.trim().is_empty());
+                        }
+                    }
+                    "extent" if in_p && !in_tbl => {
+                        if cur_image_width_mm.is_none() {
+                            cur_image_width_mm = attr_val(e, "cx")
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .filter(|cx| *cx > 0.0)
+                                .map(|cx| ((cx / 36000.0) * 10.0).round() / 10.0);
+                        }
+                    }
+                    "blip" if in_p && !in_tbl => {
+                        cur_image_rid =
+                            attr_val(e, "r:embed").or_else(|| attr_val(e, "embed"));
+                    }
                     "t" if in_r || in_tc => {
                         in_t = true;
                     }
@@ -591,6 +724,12 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                 match local {
                     "pStyle" if in_p => {
                         cur_p_style = attr_val(e, "w:val");
+                    }
+                    "jc" if in_ppr && !in_tbl => {
+                        cur_p_align = attr_val(e, "w:val").map(|v| match v.as_str() {
+                            "both" => "justify".to_string(),
+                            other => other.to_string(),
+                        });
                     }
                     "outlineLvl" if in_p => {
                         cur_outline_lvl = attr_val(e, "w:val").and_then(|v| v.parse::<u8>().ok());
@@ -613,6 +752,24 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                 cur_color = Some(format!("#{}", c.to_uppercase()));
                             }
                         }
+                    }
+                    "docPr" | "cNvPr" if in_p && !in_tbl => {
+                        if cur_image_alt.is_none() {
+                            cur_image_alt =
+                                attr_val(e, "descr").filter(|s| !s.trim().is_empty());
+                        }
+                    }
+                    "extent" if in_p && !in_tbl => {
+                        if cur_image_width_mm.is_none() {
+                            cur_image_width_mm = attr_val(e, "cx")
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .filter(|cx| *cx > 0.0)
+                                .map(|cx| ((cx / 36000.0) * 10.0).round() / 10.0);
+                        }
+                    }
+                    "blip" if in_p && !in_tbl => {
+                        cur_image_rid =
+                            attr_val(e, "r:embed").or_else(|| attr_val(e, "embed"));
                     }
                     "br" if in_r => {
                         if attr_val(e, "w:type").as_deref() == Some("page") {
@@ -640,6 +797,7 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                 let local = tag.split(':').last().unwrap_or(&tag);
                 match local {
                     "t" => in_t = false,
+                    "pPr" if in_p && !in_tbl => in_ppr = false,
                     "r" if in_r => {
                         in_r = false;
                         if !cur_run_text.is_empty() {
@@ -655,6 +813,20 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                     }
                     "p" if in_p && !in_tbl => {
                         in_p = false;
+                        in_ppr = false;
+                        if let Some(rid) = cur_image_rid.take() {
+                            if let Some(data_uri) = image_data_uris.get(&rid) {
+                                blocks.push(DocBlock::Image {
+                                    id: format!("b-{}", &Uuid::new_v4().to_string()[..8]),
+                                    src: data_uri.clone(),
+                                    alt: cur_image_alt.take(),
+                                    caption: None,
+                                    width_mm: cur_image_width_mm.take(),
+                                    align: cur_p_align.clone(),
+                                });
+                            }
+                        }
+
                         let id = format!("b-{}", &Uuid::new_v4().to_string()[..8]);
                         if is_page_break && cur_runs.is_empty() {
                             blocks.push(DocBlock::PageBreak { id });
@@ -667,6 +839,18 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                     .as_deref()
                                     .unwrap_or("")
                                     .to_lowercase();
+                                if (style_l == "onedoccaption" || style_l == "caption")
+                                    && !trimmed.starts_with("表")
+                                {
+                                    if let Some(DocBlock::Image { caption, .. }) = blocks.last_mut()
+                                    {
+                                        if caption.is_none() {
+                                            *caption = Some(trimmed.to_string());
+                                            buf.clear();
+                                            continue;
+                                        }
+                                    }
+                                }
                                 if style_l.contains("title") && !style_l.contains("sub") && !seen_title {
                                     seen_title = true;
                                     blocks.push(DocBlock::Title {
@@ -726,7 +910,7 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                         id,
                                         runs: cur_runs.clone(),
                                         indent: None,
-                                        align: None,
+                                        align: cur_p_align.clone(),
                                     });
                                 }
                             }
@@ -750,6 +934,10 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                 caption: None,
                                 headers,
                                 rows: tbl_rows.clone(),
+                                col_widths: None,
+                                col_aligns: None,
+                                header_runs: None,
+                                row_runs: None,
                             });
                         }
                     }
@@ -808,6 +996,32 @@ pub fn extract_docx_text(path: &str) -> Result<String, String> {
                     out.push(format!("- {}", s));
                 }
             }
+            DocBlock::Image {
+                alt, caption, src, ..
+            } => {
+                let label = caption
+                    .as_deref()
+                    .or(alt.as_deref())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        if src.starts_with("data:") {
+                            "embedded-image"
+                        } else {
+                            src.as_str()
+                        }
+                    });
+                out.push(format!("[图片: {}]", label));
+            }
+            DocBlock::Toc { title, .. } => {
+                out.push(title.unwrap_or_else(|| "目录".to_string()));
+            }
+            DocBlock::SectionBreak { label, .. } => {
+                if let Some(l) = label {
+                    if !l.trim().is_empty() {
+                        out.push(format!("--- {} ---", l));
+                    }
+                }
+            }
             DocBlock::Divider { .. } | DocBlock::PageBreak { .. } => {}
         }
     }
@@ -848,6 +1062,10 @@ mod tests {
                     caption: None,
                     headers: vec!["指标".to_string(), "数值".to_string()],
                     rows: vec![vec!["完成率".to_string(), "99.5%".to_string()]],
+                    col_widths: None,
+                    col_aligns: None,
+                    header_runs: None,
+                    row_runs: None,
                 },
             ],
         };
@@ -876,6 +1094,78 @@ mod tests {
         assert_eq!(imported.title, "年度工作总结报告");
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, text, .. } if text.contains("工作成效"))));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { headers, rows, .. } if headers == &vec!["指标", "数值"] && rows.len() == 1)));
+
+        let _ = std::fs::remove_file(&file_path);
+    }
+
+    #[test]
+    fn test_import_embedded_image_and_extract_text_new_variants() {
+        let style = sample_gbt9704_style();
+        // 1x1 valid PNG
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let data_uri = format!("data:image/png;base64,{}", png_b64);
+        let doc = DocDocument {
+            id: "doc-img".to_string(),
+            title: "含图文档".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-26".to_string(),
+            blocks: vec![
+                DocBlock::Title {
+                    id: "t1".to_string(),
+                    text: "含图文档".to_string(),
+                },
+                DocBlock::Toc {
+                    id: "toc1".to_string(),
+                    title: Some("文档目录".to_string()),
+                    max_level: Some(2),
+                },
+                DocBlock::SectionBreak {
+                    id: "sb1".to_string(),
+                    break_type: Some("nextPage".to_string()),
+                    orientation: Some("landscape".to_string()),
+                    page_number_style: Some("decimal".to_string()),
+                    page_number_start: Some(1),
+                    different_first_page: None,
+                    header_text: None,
+                    footer_text: None,
+                    label: Some("图表节".to_string()),
+                },
+                DocBlock::Image {
+                    id: "img1".to_string(),
+                    src: data_uri,
+                    alt: Some("系统架构图".to_string()),
+                    caption: Some("图1 系统架构".to_string()),
+                    width_mm: Some(90.0),
+                    align: Some("center".to_string()),
+                },
+            ],
+        };
+
+        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_img_test");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let file_path = tmp_dir.join("img_roundtrip.docx");
+        let path_str = file_path.to_string_lossy().to_string();
+        compile_docx_to_file(&doc, &style, &path_str).expect("compile failed");
+
+        let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
+        let img_block = imported.blocks.iter().find_map(|b| match b {
+            DocBlock::Image {
+                src,
+                alt,
+                caption,
+                width_mm,
+                ..
+            } => Some((src, alt, caption, width_mm)),
+            _ => None,
+        });
+        let (src, alt, caption, width_mm) = img_block.expect("imported doc should contain Image block");
+        assert!(src.starts_with("data:image/png;base64,"));
+        assert_eq!(alt.as_deref(), Some("系统架构图"));
+        assert_eq!(caption.as_deref(), Some("图1 系统架构"));
+        assert!((width_mm.unwrap_or(0.0) - 90.0).abs() < 0.2);
+
+        let extracted_txt = extract_docx_text(&path_str).expect("extract_docx_text failed");
+        assert!(extracted_txt.contains("图1 系统架构"));
 
         let _ = std::fs::remove_file(&file_path);
     }
