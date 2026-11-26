@@ -11,29 +11,40 @@ import {
   ChevronDown,
   ChevronRight,
   CornerDownRight,
+  FileCode2,
+  FileDiff,
+  FileDown,
   FileOutput,
   FileSearch,
   FileText,
   FolderSearch,
   GitCompare,
   GraduationCap,
+  History,
   ListPlus,
   Loader2,
   Minimize2,
   Palette,
   Paperclip,
   PenLine,
+  Plus,
   RotateCcw,
+  Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Trash2,
   Wand2,
   Wrench,
   X,
 } from "lucide-react";
 import {
   compactAgentSession,
+  deleteAgentSession,
   followUpAgentPrompt,
+  loadAgentSession,
+  refreshAgentSessions,
   resetAgentSession,
   sendAgentPrompt,
   steerAgentPrompt,
@@ -87,10 +98,15 @@ const TOOL_META: Record<
   read_document_blocks: { label: "读取文档区块", icon: FileSearch },
   list_workspace_files: { label: "浏览工作区文件", icon: FolderSearch },
   read_workspace_file: { label: "读取参考文件", icon: FileText },
+  search_workspace: { label: "全文检索工作区", icon: Search },
   replace_document: { label: "生成 / 重构整篇文档", icon: PenLine },
   upsert_blocks: { label: "局部更新区块", icon: PenLine },
   update_style_profile: { label: "调整文档样式", icon: Palette },
+  lint_document: { label: "执行合规定检", icon: ShieldCheck },
+  inspect_docx_structure: { label: "解析 DOCX 结构", icon: FileCode2 },
+  patch_existing_docx: { label: "无损修订 DOCX", icon: FileDiff },
   export_docx: { label: "编译导出 DOCX", icon: FileOutput },
+  export_pdf: { label: "导出 PDF 文档", icon: FileDown },
 };
 
 function ToolRow({ log }: { log: ToolExecutionLog }) {
@@ -289,9 +305,13 @@ function SimpleMarkdownText({ text }: { text: string }) {
 
 export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   const [input, setInput] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [docOnlySessions, setDocOnlySessions] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const activeFilePath = useAppStore((s) => s.activeFilePath);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
@@ -299,6 +319,8 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const messages = useAppStore((s) => s.messages);
+  const sessions = useAppStore((s) => s.sessions);
+  const activeSessionId = useAppStore((s) => s.activeSessionId);
   const isAgentRunning = useAppStore((s) => s.isAgentRunning);
   const providerConfig = useAppStore((s) => s.providerConfig);
   const piSidecarStatus = useAppStore((s) => s.piSidecarStatus);
@@ -365,6 +387,23 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     }
   }, [externalPromptSignal]);
 
+  useEffect(() => {
+    if (historyOpen && desktopMode) {
+      void refreshAgentSessions(docOnlySessions);
+    }
+  }, [historyOpen, docOnlySessions, activeFilePath, desktopMode]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHistoryOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [historyOpen]);
+
   const handleSend = () => {
     const trimmed = input.trim();
     if (!trimmed) return;
@@ -390,6 +429,18 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     void followUpAgentPrompt(trimmed);
   };
 
+  const formatSessionTime = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  };
+
   const providerLabel =
     providerConfig.mode === "builtin"
       ? `${activeCat?.name || providerConfig.id}${
@@ -398,7 +449,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       : "自定义网关";
 
   return (
-    <aside className="w-[360px] lg:w-[380px] xl:w-[400px] shrink-0 bg-white border-l border-zinc-200/75 flex flex-col h-full">
+    <aside className="relative w-[360px] lg:w-[380px] xl:w-[400px] shrink-0 bg-white border-l border-zinc-200/75 flex flex-col h-full">
       {/* Compact AI-Native Header */}
       <div className="px-4 py-3 border-b border-zinc-200/75 flex items-center justify-between gap-2 shrink-0 bg-white">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -461,6 +512,21 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {desktopMode && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              aria-expanded={historyOpen}
+              title="会话历史与切换"
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                historyOpen
+                  ? "bg-indigo-50 text-indigo-600"
+                  : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100"
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+            </button>
+          )}
           {messages.length > 2 && desktopMode && (
             <button
               type="button"
@@ -492,6 +558,144 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Session History Dropdown / Drawer */}
+      {historyOpen && desktopMode && (
+        <div className="absolute top-[56px] left-2.5 right-2.5 z-30 rounded-xl bg-white border border-zinc-200/90 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] overflow-hidden animate-float-in">
+          <div className="px-3 py-2.5 border-b border-zinc-200/75 bg-[#FAFAFB] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <History className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="text-xs font-semibold text-zinc-900">
+                会话历史
+              </span>
+              <span className="text-[10.5px] text-zinc-400 tabular-nums">
+                ({sessions.length})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void resetAgentSession();
+                  setHistoryOpen(false);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>新建会话</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                aria-label="关闭会话历史"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="px-3 py-2 border-b border-zinc-100 flex items-center justify-between gap-2 bg-white">
+            <div className="inline-flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/60">
+              <button
+                type="button"
+                onClick={() => setDocOnlySessions(true)}
+                className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer ${
+                  docOnlySessions
+                    ? "bg-white text-zinc-900 shadow-2xs"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                仅当前文档
+              </button>
+              <button
+                type="button"
+                onClick={() => setDocOnlySessions(false)}
+                className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer ${
+                  !docOnlySessions
+                    ? "bg-white text-zinc-900 shadow-2xs"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                全部会话
+              </button>
+            </div>
+
+            <span className="text-[10.5px] text-zinc-400 truncate">
+              {docOnlySessions ? activeFileName : "当前工作区全部文档"}
+            </span>
+          </div>
+
+          <div className="max-h-72 overflow-y-auto p-2 space-y-1">
+            {!workspacePath ? (
+              <div className="py-6 px-3 text-center text-xs text-zinc-400">
+                打开本地工作区后，对话会话将自动持久保存至工作区。
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="py-6 px-3 text-center text-xs text-zinc-400">
+                {docOnlySessions
+                  ? "当前文档暂无历史会话"
+                  : "当前工作区暂无历史会话"}
+              </div>
+            ) : (
+              sessions.map((s) => {
+                const isCurrent = activeSessionId === s.sessionId;
+                return (
+                  <div
+                    key={s.sessionId}
+                    onClick={() => {
+                      void loadAgentSession(s.sessionId);
+                      setHistoryOpen(false);
+                    }}
+                    className={`group rounded-xl border px-2.5 py-2 transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                      isCurrent
+                        ? "bg-indigo-50/65 border-indigo-200/80"
+                        : "bg-[#FAFAFB] hover:bg-white border-zinc-200/70 hover:border-zinc-300"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-zinc-900 truncate">
+                          {s.title || "未命名会话"}
+                        </span>
+                        {isCurrent && (
+                          <span className="text-[9.5px] font-medium px-1.5 py-[1px] rounded-full bg-indigo-100 text-indigo-700 shrink-0">
+                            当前
+                          </span>
+                        )}
+                      </div>
+                      {s.preview && (
+                        <p className="text-[11px] text-zinc-500 truncate">
+                          {s.preview}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-2 text-[10px] text-zinc-400 tabular-nums">
+                        <span>{formatSessionTime(s.updatedAt)}</span>
+                        <span>·</span>
+                        <span>{s.messageCount} 条消息</span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteAgentSession(s.sessionId);
+                      }}
+                      title="删除会话记录"
+                      aria-label="删除会话"
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Message Stream / Minimalist Welcome State */}
       <div
