@@ -285,6 +285,40 @@ function resolveExportOutputPath(
   return { isExplicit: false, path: fallback };
 }
 
+function serializeDocumentToRawText(
+  doc: DocDocument,
+  kind: FileKind | "welcome"
+): string {
+  if (kind !== "txt") return astToMarkdown(doc);
+  return doc.blocks
+    .map((b) => {
+      switch (b.type) {
+        case "title":
+        case "subtitle":
+        case "heading":
+          return b.text;
+        case "paragraph":
+          return b.runs.map((r) => r.text).join("");
+        case "list":
+          return b.items
+            .map((it) => it.map((r) => r.text).join(""))
+            .join("\n");
+        case "quote":
+          return b.title ? `${b.title}: ${b.text}` : b.text;
+        case "code_block":
+          return b.code;
+        case "table":
+          return [b.headers.join("\t"), ...b.rows.map((r) => r.join("\t"))]
+            .filter(Boolean)
+            .join("\n");
+        default:
+          return "";
+      }
+    })
+    .filter((line) => line.length > 0)
+    .join("\n");
+}
+
 function scheduleAutoSaveIfNeeded(get: () => AppState): void {
   cancelAutoSaveTimer();
   const state = get();
@@ -875,8 +909,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const undoStack = pushUndo
       ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
       : get().undoStack;
-    const nextRaw =
-      get().activeFileKind === "txt" ? get().rawText : astToMarkdown(nextDoc);
+    const nextRaw = serializeDocumentToRawText(nextDoc, get().activeFileKind);
     set({
       document: { ...nextDoc, updatedAt: new Date().toISOString() },
       rawText: nextRaw,
@@ -934,14 +967,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (stack.length === 0) return;
     const cur = get().document;
     const prev = stack[stack.length - 1];
-    const nextRaw =
-      get().activeFileKind === "txt"
-        ? prev.blocks
-            .map((b) =>
-              b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : ""
-            )
-            .join("\n")
-        : astToMarkdown(prev);
+    const nextRaw = serializeDocumentToRawText(prev, get().activeFileKind);
     set({
       document: prev,
       rawText: nextRaw,
@@ -958,14 +984,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (rStack.length === 0) return;
     const cur = get().document;
     const next = rStack[rStack.length - 1];
-    const nextRaw =
-      get().activeFileKind === "txt"
-        ? next.blocks
-            .map((b) =>
-              b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : ""
-            )
-            .join("\n")
-        : astToMarkdown(next);
+    const nextRaw = serializeDocumentToRawText(next, get().activeFileKind);
     set({
       document: next,
       rawText: nextRaw,
@@ -1016,7 +1035,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: [],
       document: nextDoc,
-      rawText: astToMarkdown(nextDoc),
+      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
       pendingDiff: remaining,
       isDirty: get().activeFilePath !== null,
     });
@@ -1035,7 +1054,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
     set({
       document: nextDoc,
-      rawText: astToMarkdown(nextDoc),
+      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
       pendingDiff: remaining,
     });
   },
@@ -1053,7 +1072,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: [],
       document: nextDoc,
-      rawText: astToMarkdown(nextDoc),
+      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
       pendingDiff: null,
       isDirty: get().activeFilePath !== null,
     });
