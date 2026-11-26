@@ -1281,6 +1281,7 @@ pub fn patch_docx(
         current_xml: String,
         current_text: String,
         deleted_hard: bool,
+        deleted_tracked: bool,
         inserted_after: Vec<String>,
     }
 
@@ -1294,6 +1295,7 @@ pub fn patch_docx(
                 current_xml,
                 current_text,
                 deleted_hard: false,
+                deleted_tracked: false,
                 inserted_after: Vec::new(),
             }
         })
@@ -1320,7 +1322,7 @@ pub fn patch_docx(
                     ));
                     continue;
                 };
-                if st.deleted_hard {
+                if st.deleted_hard || st.deleted_tracked {
                     warnings.push(format!(
                         "replace_paragraph: 段落 {} 已被删除，跳过替换",
                         paragraph_index
@@ -1358,7 +1360,7 @@ pub fn patch_docx(
                 let mut seen_matches = 0usize;
                 let mut matched_any = false;
                 for st in states.iter_mut() {
-                    if st.deleted_hard {
+                    if st.deleted_hard || st.deleted_tracked {
                         continue;
                     }
                     let (new_text, changed) = replace_occurrence_in_text(
@@ -1465,7 +1467,7 @@ pub fn patch_docx(
                     ));
                     continue;
                 };
-                if st.deleted_hard {
+                if st.deleted_hard || st.deleted_tracked {
                     continue;
                 }
                 let track = as_track_change.unwrap_or(true);
@@ -1494,6 +1496,8 @@ pub fn patch_docx(
                         )
                     };
                     st.current_xml = format!("{}{}{}</w:p>", st.orig.open_tag, ppr, del_body);
+                    st.current_text.clear();
+                    st.deleted_tracked = true;
                     applied_count += 1;
                 } else {
                     if let Some(tid) = st.orig.tc_id {
@@ -2157,9 +2161,14 @@ fn extract_body_elements(doc_xml: &str) -> Result<(String, Vec<BodyEl>, String),
 fn map_blocks_to_body_slices(blocks: &[BlockSummary], elements: &[BodyEl]) -> Vec<Vec<usize>> {
     let mut result = Vec::with_capacity(blocks.len());
     let mut idx = 0usize;
+    let mut seen_non_section_block = false;
+    let mut merged_leading_section_break = false;
 
     for b in blocks {
         let mut indices = Vec::new();
+        if b.kind != "section_break" {
+            seen_non_section_block = true;
+        }
         match b.kind.as_str() {
             "list" => {
                 for _ in 0..b.list_items.len() {
@@ -2238,19 +2247,22 @@ fn map_blocks_to_body_slices(blocks: &[BlockSummary], elements: &[BodyEl]) -> Ve
                 }
             }
             "section_break" => {
-                while idx < elements.len() {
-                    let is_sect = matches!(
+                // docx_compiler merges the first leading SectionBreak into section 0 without
+                // emitting an inline <w:p><w:pPr><w:sectPr> paragraph; subsequent section breaks
+                // emit a single inline sectPr paragraph.
+                if !seen_non_section_block && !merged_leading_section_break {
+                    merged_leading_section_break = true;
+                } else if idx < elements.len()
+                    && matches!(
                         elements[idx],
                         BodyEl::Para {
                             has_sect_pr: true,
                             ..
                         }
-                    );
+                    )
+                {
                     indices.push(idx);
                     idx += 1;
-                    if is_sect {
-                        break;
-                    }
                 }
             }
             _ => {
@@ -3057,6 +3069,159 @@ mod tests {
         assert!(doc_xml.contains("w:author=\"审校专家\""));
         assert!(doc_xml.contains("八"));
         assert!(doc_xml.contains("五"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_delete_tracked_not_overwritten_by_same_batch_find_replace() {
+        let dir = std::env::temp_dir().join("onedoc_patch_del_find_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src_path = dir.join("src.docx");
+        let out_path = dir.join("out.docx");
+
+        let style = sample_gbt9704_style();
+        let doc = DocDocument {
+            id: "d-del".to_string(),
+            title: "测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-27T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Paragraph {
+                    id: "p0".to_string(),
+                    runs: vec![TextRun::plain("待删除条款包含关键字")],
+                    indent: None,
+                    align: None,
+                },
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun::plain("保留条款包含关键字")],
+                    indent: None,
+                    align: None,
+                },
+            ],
+        };
+        crate::docx_compiler::compile_docx_to_file(&doc, &style, &src_path.to_string_lossy())
+            .unwrap();
+
+        let ops = vec![
+            DocxPatchOperation::DeleteParagraph {
+                paragraph_index: 0,
+                as_track_change: Some(true),
+            },
+            DocxPatchOperation::FindReplace {
+                find: "关键字".to_string(),
+                replace: "新词".to_string(),
+                occurrence: None,
+                as_track_change: Some(true),
+            },
+        ];
+        patch_docx(
+            &src_path.to_string_lossy(),
+            &out_path.to_string_lossy(),
+            ops,
+            Some("审校".to_string()),
+        )
+        .unwrap();
+
+        let mut zip = ZipArchive::new(File::open(&out_path).unwrap()).unwrap();
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert_valid_xml(&doc_xml, "del+find word/document.xml");
+        // Paragraph 0 remains tracked-deleted with original text, never overwritten by 新词
+        assert!(doc_xml.contains("<w:delText xml:space=\"preserve\">待删除条款包含关键字</w:delText>"));
+        let paras = inspect_docx_paragraphs(&out_path.to_string_lossy()).unwrap();
+        assert_eq!(paras[0].text, "");
+        assert_eq!(paras[1].text, "保留条款包含新词");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_export_docx_redline_leading_section_break_and_toc() {
+        let dir = std::env::temp_dir().join("onedoc_redline_sb_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let out_path = dir.join("redline_sb.docx");
+
+        let style = sample_gbt9704_style();
+        let make_doc = |body_text: &str| DocDocument {
+            id: "doc-sb".to_string(),
+            title: "分节红线".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-27T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::SectionBreak {
+                    id: "sb0".to_string(),
+                    break_type: None,
+                    orientation: Some("portrait".to_string()),
+                    page_number_style: Some("none".to_string()),
+                    page_number_start: None,
+                    different_first_page: Some(true),
+                    header_text: None,
+                    footer_text: None,
+                    label: Some("封面节".to_string()),
+                },
+                DocBlock::Title {
+                    id: "t1".to_string(),
+                    text: "封面主标题".to_string(),
+                },
+                DocBlock::SectionBreak {
+                    id: "sb1".to_string(),
+                    break_type: Some("nextPage".to_string()),
+                    orientation: Some("portrait".to_string()),
+                    page_number_style: Some("decimal".to_string()),
+                    page_number_start: Some(1),
+                    different_first_page: Some(false),
+                    header_text: None,
+                    footer_text: None,
+                    label: Some("正文节".to_string()),
+                },
+                DocBlock::Toc {
+                    id: "toc1".to_string(),
+                    title: Some("目录".to_string()),
+                    max_level: Some(2),
+                },
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "总则".to_string(),
+                },
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun::plain(body_text)],
+                    indent: None,
+                    align: None,
+                },
+            ],
+        };
+
+        let base = make_doc("原条款金额为一百万元。");
+        let proposed = make_doc("新条款金额为二百万元。");
+        export_docx_redline(
+            &base,
+            &proposed,
+            &style,
+            &out_path.to_string_lossy(),
+            Some("审校".to_string()),
+        )
+        .unwrap();
+
+        let mut zip = ZipArchive::new(File::open(&out_path).unwrap()).unwrap();
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert_valid_xml(&doc_xml, "redline leading section break word/document.xml");
+        assert!(doc_xml.contains("<w:del "));
+        assert!(doc_xml.contains("<w:ins "));
+        assert!(doc_xml.contains("一"));
+        assert!(doc_xml.contains("二"));
 
         let _ = fs::remove_dir_all(&dir);
     }
