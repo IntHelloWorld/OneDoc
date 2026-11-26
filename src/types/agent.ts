@@ -104,3 +104,20 @@ export interface PiSidecarStatus {
   entryPath?: string | null;
   lastError?: string | null;
 }
+
+export interface SessionSummary {
+  sessionId: string;
+  docKey?: string | null;
+  title: string;
+  updatedAt: string;
+  messageCount: number;
+  preview: string;
+}
+
+export interface RestoredUiMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thinking?: string;
+  timestamp: string;
+}

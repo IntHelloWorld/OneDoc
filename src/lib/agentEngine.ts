@@ -1,26 +1,41 @@
 import { useAppStore } from "../store/useAppStore";
 import { cloneStyleProfile } from "../presets/stylePresets";
+import { autoFixLintIssues, lintDocument } from "./docLinter";
+import { parseInlineRuns } from "./markdownCodec";
 import {
+  checkInstalledFonts,
   extractDocxText,
+  extractPdfText,
+  inspectDocxParagraphs,
   isTauriRuntime,
   llmCancelStream,
   llmChatStream,
   openExternalUrl,
+  patchDocx,
   piSendCommand,
   piStartSidecar,
   readTextFile,
+  searchWorkspace,
   subscribeLlmStream,
   subscribePiAgentEvent,
   subscribePiToolRequest,
 } from "./tauriBridge";
 import type {
+  AgentMessage,
   AuthPromptUi,
   LlmApiProtocol,
   ProviderCatalogItem,
   ProviderConfig,
+  RestoredUiMessage,
+  SessionSummary,
   ToolExecutionLog,
 } from "../types/agent";
-import type { DocBlock } from "../types/document";
+import type {
+  DocBlock,
+  DocxPatchOperation,
+  FontCheckResult,
+  TextRun,
+} from "../types/document";
 import type { FileTreeNode } from "../types/workspace";
 
 interface ChatApiMessage {
@@ -76,7 +91,8 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "list_workspace_files",
-      description: "列出当前本地工作区中的全部支持文件（docx/md/txt/onedoc）。",
+      description:
+        "列出当前本地工作区中的全部支持文件（.docx / .md / .txt / .pdf / .onedoc.json）。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -84,13 +100,38 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "read_workspace_file",
-      description: "读取工作区中指定文件的内容（自动解析 .docx / .md / .txt / .onedoc.json 文本）。",
+      description:
+        "读取工作区中指定文件的内容（自动解析 .docx / .md / .txt / .pdf / .onedoc.json 文本），支持 offset/limit 分段读取大文件。",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "文件绝对路径或工作区相对路径" },
+          offset: { type: "number", description: "起始字符偏移量（可选，默认 0）" },
+          limit: {
+            type: "number",
+            description: "最多读取字符数（可选，默认 12000）",
+          },
         },
         required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_workspace",
+      description:
+        "在本地工作区的全部文档文件（.onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回命中行号与上下文片段。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "要搜索的关键词或短语" },
+          maxResults: {
+            type: "number",
+            description: "最多返回命中条数（可选，默认 30）",
+          },
+        },
+        required: ["query"],
       },
     },
   },
@@ -120,27 +161,40 @@ const AGENT_TOOLS = [
     function: {
       name: "upsert_blocks",
       description:
-        "在当前文档中局部替换某个区块，或在指定区块后插入新区块（或追加到文末）。适用于局部润色、增补表格或扩写某节。",
+        "在当前文档中局部替换、插入、追加、删除（delete）或按起止区块 ID 范围替换（replace_range）内容区块。",
       parameters: {
         type: "object",
         properties: {
           summary: { type: "string", description: "本次局部修改摘要" },
           mode: {
             type: "string",
-            enum: ["replace", "insert_after", "append"],
+            enum: ["replace", "insert_after", "append", "delete", "replace_range"],
             description: "操作模式",
           },
           targetBlockId: {
             type: "string",
-            description: "目标区块 ID（replace 或 insert_after 时必填）",
+            description: "目标区块 ID（replace / insert_after / delete 时可用）",
+          },
+          targetBlockIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要批量删除的区块 ID 列表（delete 模式可选）",
+          },
+          startBlockId: {
+            type: "string",
+            description: "起始区块 ID（replace_range 模式必填）",
+          },
+          endBlockId: {
+            type: "string",
+            description: "结束区块 ID（含，replace_range 模式必填）",
           },
           blocks: {
             type: "array",
-            description: "要写入的 DocBlock 数组",
+            description: "要写入的 DocBlock 数组（delete 模式可省略）",
             items: { type: "object" },
           },
         },
-        required: ["summary", "mode", "blocks"],
+        required: ["summary", "mode"],
       },
     },
   },
@@ -169,8 +223,100 @@ const AGENT_TOOLS = [
             enum: ["three_line", "zebra", "grid"],
             description: "表格样式（可选）",
           },
-          numberingEnabled: { type: "boolean", description: "是否启用标题自动编号（可选）" },
+          numberingEnabled: {
+            type: "boolean",
+            description: "是否启用标题自动编号（可选）",
+          },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "lint_document",
+      description:
+        "对当前文档执行智能排版合规检查（标题跳级、重复编号、图表题注序列、表格列数、空块、公文 GB/T 9704 规范、推荐目录、系统字体检查），可选自动修复。",
+      parameters: {
+        type: "object",
+        properties: {
+          autoFix: {
+            type: "boolean",
+            description: "是否自动修复可修复的问题（可选）",
+          },
+          checkFonts: {
+            type: "boolean",
+            description: "是否同时检查操作系统字体安装情况（可选）",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "inspect_docx_structure",
+      description:
+        "无损检查外部现有 .docx 文件的段落索引、文本、样式 ID、表格与图片分布，用于 patch_existing_docx 精准修补。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: ".docx 文件路径（绝对或工作区相对路径）" },
+          startIndex: { type: "number", description: "起始段落索引（可选，默认 0）" },
+          limit: { type: "number", description: "返回段落数量上限（可选，默认 80）" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "patch_existing_docx",
+      description:
+        "无损修补现有 .docx 文件（保留原主题、图片、页眉页脚与样式表），支持按段落修订（Track Changes w:ins/w:del）、查找替换、插入、删除段落及添加 Word 批注（Comments）。",
+      parameters: {
+        type: "object",
+        properties: {
+          sourcePath: { type: "string", description: "源 .docx 文件路径" },
+          outputPath: {
+            type: "string",
+            description: "输出 .docx 路径（可选，默认生成 _patched.docx）",
+          },
+          author: { type: "string", description: "修订/批注作者名（可选）" },
+          operations: {
+            type: "array",
+            description: "修补操作列表",
+            items: {
+              type: "object",
+              properties: {
+                op: {
+                  type: "string",
+                  enum: [
+                    "replace_paragraph",
+                    "find_replace",
+                    "insert_after",
+                    "delete_paragraph",
+                    "add_comment",
+                  ],
+                },
+                paragraphIndex: { type: "number" },
+                newText: { type: "string" },
+                find: { type: "string" },
+                replace: { type: "string" },
+                occurrence: { type: "number" },
+                text: { type: "string" },
+                styleId: { type: "string" },
+                targetText: { type: "string" },
+                comment: { type: "string" },
+                author: { type: "string" },
+                asTrackChange: { type: "boolean" },
+              },
+              required: ["op"],
+            },
+          },
+        },
+        required: ["sourcePath", "operations"],
       },
     },
   },
@@ -190,9 +336,27 @@ const AGENT_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "export_pdf",
+      description: "将当前文档导出为标准 PDF 文件（自动选择本地转换引擎或系统打印）。",
+      parameters: {
+        type: "object",
+        properties: {
+          filename: {
+            type: "string",
+            description: "可选输出文件名（如 汇报材料.pdf），不填则弹出保存对话框",
+          },
+        },
+      },
+    },
+  },
 ];
 
-function flattenTree(nodes: FileTreeNode[]): { path: string; relativePath: string; kind: string }[] {
+function flattenTree(
+  nodes: FileTreeNode[]
+): { path: string; relativePath: string; kind: string }[] {
   const out: { path: string; relativePath: string; kind: string }[] = [];
   for (const n of nodes) {
     if (n.isDir && n.children) {
@@ -204,9 +368,59 @@ function flattenTree(nodes: FileTreeNode[]): { path: string; relativePath: strin
   return out;
 }
 
+function normalizePathSlashes(p: string): string {
+  return p.replace(/\\/g, "/");
+}
+
+function resolveWorkspacePath(inputPath: string): string {
+  const store = useAppStore.getState();
+  const flat = flattenTree(store.fileTree);
+  const normInput = normalizePathSlashes(inputPath.trim());
+  const matched =
+    flat.find(
+      (f) =>
+        f.path === inputPath ||
+        f.relativePath === inputPath ||
+        normalizePathSlashes(f.path) === normInput ||
+        normalizePathSlashes(f.relativePath) === normInput
+    ) ?? null;
+  if (matched) return matched.path;
+
+  const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(inputPath);
+  if (!isAbs && store.workspacePath) {
+    const sep = store.workspacePath.includes("/") && !store.workspacePath.includes("\\") ? "/" : "\\";
+    return `${store.workspacePath.replace(/[\\/]+$/, "")}${sep}${inputPath.replace(/^[\\/]+/, "")}`;
+  }
+  return inputPath;
+}
+
+function normalizeRuns(rawRuns: unknown[]): TextRun[] {
+  return rawRuns.map((r) => {
+    if (typeof r === "string") return { text: r };
+    const obj = (r ?? {}) as Record<string, unknown>;
+    const run: TextRun = { text: String(obj.text ?? "") };
+    if (obj.bold) run.bold = true;
+    if (obj.italic) run.italic = true;
+    if (obj.underline) run.underline = true;
+    if (obj.code) run.code = true;
+    if (typeof obj.color === "string" && obj.color.trim()) {
+      run.color = obj.color.trim();
+    }
+    return run;
+  });
+}
+
+function normalizeColAlign(val: unknown): "left" | "center" | "right" {
+  if (val === "center" || val === "right") return val;
+  return "left";
+}
+
 function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
   const type = String(raw.type || "paragraph");
-  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id : `ai-${Date.now().toString(36)}-${idx}`;
+  const id =
+    typeof raw.id === "string" && raw.id.trim()
+      ? raw.id
+      : `ai-${Date.now().toString(36)}-${idx}`;
 
   switch (type) {
     case "title":
@@ -214,30 +428,35 @@ function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
     case "subtitle":
       return { type: "subtitle", id, text: String(raw.text ?? "") };
     case "heading": {
-      const lvl = Math.min(4, Math.max(1, Number(raw.level ?? 1))) as 1 | 2 | 3 | 4;
+      const lvl = Math.min(4, Math.max(1, Number(raw.level ?? 1))) as
+        | 1
+        | 2
+        | 3
+        | 4;
       return { type: "heading", id, level: lvl, text: String(raw.text ?? "") };
     }
     case "list": {
       const rawItems = Array.isArray(raw.items) ? raw.items : [];
       const items = rawItems.map((it) => {
-        if (typeof it === "string") return [{ text: it }];
-        if (Array.isArray(it)) {
-          return it.map((r) =>
-            typeof r === "string" ? { text: r } : { text: String((r as Record<string, unknown>).text ?? ""), ...(r as object) }
-          );
-        }
+        if (typeof it === "string") return parseInlineRuns(it);
+        if (Array.isArray(it)) return normalizeRuns(it);
         return [{ text: String(it ?? "") }];
       });
       return { type: "list", id, ordered: Boolean(raw.ordered), items };
     }
-    case "quote":
+    case "quote": {
+      const variant =
+        raw.variant === "warning" || raw.variant === "tip"
+          ? raw.variant
+          : "note";
       return {
         type: "quote",
         id,
         title: raw.title ? String(raw.title) : undefined,
         text: String(raw.text ?? ""),
-        variant: "note",
+        variant,
       };
+    }
     case "code_block":
       return {
         type: "code_block",
@@ -245,16 +464,135 @@ function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
         language: raw.language ? String(raw.language) : undefined,
         code: String(raw.code ?? ""),
       };
-    case "table":
+    case "table": {
+      const rawColWidths = raw.colWidths ?? raw.col_widths;
+      const rawColAligns = raw.colAligns ?? raw.col_aligns;
+      const rawHeaderRuns = raw.headerRuns ?? raw.header_runs;
+      const rawRowRuns = raw.rowRuns ?? raw.row_runs;
+
+      const colWidths = Array.isArray(rawColWidths)
+        ? rawColWidths.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : undefined;
+      const colAligns = Array.isArray(rawColAligns)
+        ? rawColAligns.map(normalizeColAlign)
+        : undefined;
+      const headerRuns = Array.isArray(rawHeaderRuns)
+        ? rawHeaderRuns.map((cell) =>
+            Array.isArray(cell) ? normalizeRuns(cell) : parseInlineRuns(String(cell ?? ""))
+          )
+        : undefined;
+      const rowRuns = Array.isArray(rawRowRuns)
+        ? rawRowRuns.map((row) =>
+            Array.isArray(row)
+              ? row.map((cell) =>
+                  Array.isArray(cell)
+                    ? normalizeRuns(cell)
+                    : parseInlineRuns(String(cell ?? ""))
+                )
+              : []
+          )
+        : undefined;
+
+      const headers = Array.isArray(raw.headers)
+        ? raw.headers.map(String)
+        : headerRuns
+        ? headerRuns.map((runs) => runs.map((r) => r.text).join(""))
+        : [];
+      const rows = Array.isArray(raw.rows)
+        ? raw.rows.map((r) => (Array.isArray(r) ? r.map(String) : [String(r)]))
+        : rowRuns
+        ? rowRuns.map((row) => row.map((runs) => runs.map((r) => r.text).join("")))
+        : [];
+
       return {
         type: "table",
         id,
         caption: raw.caption ? String(raw.caption) : undefined,
-        headers: Array.isArray(raw.headers) ? raw.headers.map(String) : [],
-        rows: Array.isArray(raw.rows)
-          ? raw.rows.map((r) => (Array.isArray(r) ? r.map(String) : [String(r)]))
-          : [],
+        headers,
+        rows,
+        ...(colWidths && colWidths.length > 0 ? { colWidths } : {}),
+        ...(colAligns && colAligns.length > 0 ? { colAligns } : {}),
+        ...(headerRuns && headerRuns.length > 0 ? { headerRuns } : {}),
+        ...(rowRuns && rowRuns.length > 0 ? { rowRuns } : {}),
       };
+    }
+    case "image": {
+      const widthRaw = raw.widthMm ?? raw.width_mm;
+      const widthMm =
+        widthRaw !== undefined && Number.isFinite(Number(widthRaw))
+          ? Number(widthRaw)
+          : undefined;
+      const align =
+        raw.align === "left" || raw.align === "center" || raw.align === "right"
+          ? raw.align
+          : undefined;
+      return {
+        type: "image",
+        id,
+        src: String(raw.src ?? ""),
+        ...(raw.alt ? { alt: String(raw.alt) } : {}),
+        ...(raw.caption ? { caption: String(raw.caption) } : {}),
+        ...(widthMm !== undefined ? { widthMm } : {}),
+        ...(align ? { align } : {}),
+      };
+    }
+    case "toc": {
+      const maxLvlRaw = raw.maxLevel ?? raw.max_level;
+      const maxLevel =
+        maxLvlRaw !== undefined
+          ? (Math.min(4, Math.max(1, Number(maxLvlRaw))) as 1 | 2 | 3 | 4)
+          : undefined;
+      return {
+        type: "toc",
+        id,
+        ...(raw.title ? { title: String(raw.title) } : {}),
+        ...(maxLevel ? { maxLevel } : {}),
+      };
+    }
+    case "section_break": {
+      const rawBreak = raw.breakType ?? raw.break_type;
+      const breakType =
+        rawBreak === "nextPage" ||
+        rawBreak === "continuous" ||
+        rawBreak === "evenPage" ||
+        rawBreak === "oddPage"
+          ? rawBreak
+          : undefined;
+      const orientation =
+        raw.orientation === "portrait" || raw.orientation === "landscape"
+          ? raw.orientation
+          : undefined;
+      const rawNumStyle = raw.pageNumberStyle ?? raw.page_number_style;
+      const pageNumberStyle =
+        rawNumStyle === "decimal" ||
+        rawNumStyle === "lowerRoman" ||
+        rawNumStyle === "upperRoman" ||
+        rawNumStyle === "none"
+          ? rawNumStyle
+          : undefined;
+      const rawNumStart = raw.pageNumberStart ?? raw.page_number_start;
+      const pageNumberStart =
+        rawNumStart !== undefined && Number.isFinite(Number(rawNumStart))
+          ? Number(rawNumStart)
+          : undefined;
+      const rawDiffFirst = raw.differentFirstPage ?? raw.different_first_page;
+      const headerText = raw.headerText ?? raw.header_text;
+      const footerText = raw.footerText ?? raw.footer_text;
+      return {
+        type: "section_break",
+        id,
+        ...(breakType ? { breakType } : {}),
+        ...(orientation ? { orientation } : {}),
+        ...(pageNumberStyle ? { pageNumberStyle } : {}),
+        ...(pageNumberStart !== undefined ? { pageNumberStart } : {}),
+        ...(typeof rawDiffFirst === "boolean"
+          ? { differentFirstPage: rawDiffFirst }
+          : {}),
+        ...(headerText !== undefined ? { headerText: String(headerText) } : {}),
+        ...(footerText !== undefined ? { footerText: String(footerText) } : {}),
+        ...(raw.label !== undefined ? { label: String(raw.label) } : {}),
+      };
+    }
     case "divider":
       return {
         type: "divider",
@@ -264,30 +602,28 @@ function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
     case "page_break":
       return { type: "page_break", id };
     default: {
+      const align =
+        raw.align === "left" ||
+        raw.align === "center" ||
+        raw.align === "right" ||
+        raw.align === "justify"
+          ? raw.align
+          : undefined;
       if (Array.isArray(raw.runs)) {
-        const runs = raw.runs.map((r) =>
-          typeof r === "string"
-            ? { text: r }
-            : {
-                text: String((r as Record<string, unknown>).text ?? ""),
-                bold: Boolean((r as Record<string, unknown>).bold) || undefined,
-                italic: Boolean((r as Record<string, unknown>).italic) || undefined,
-                underline: Boolean((r as Record<string, unknown>).underline) || undefined,
-                code: Boolean((r as Record<string, unknown>).code) || undefined,
-              }
-        );
         return {
           type: "paragraph",
           id,
-          runs,
+          runs: normalizeRuns(raw.runs),
           indent: typeof raw.indent === "boolean" ? raw.indent : undefined,
+          ...(align ? { align } : {}),
         };
       }
       return {
         type: "paragraph",
         id,
-        runs: [{ text: String(raw.text ?? "") }],
+        runs: parseInlineRuns(String(raw.text ?? "")),
         indent: typeof raw.indent === "boolean" ? raw.indent : undefined,
+        ...(align ? { align } : {}),
       };
     }
   }
@@ -309,11 +645,98 @@ function summarizeBlock(b: DocBlock): string {
       return `${b.ordered ? "有序" : "无序"}列表 (${b.items.length}项)`;
     case "code_block":
       return `代码块 (${b.language ?? "text"})`;
+    case "image":
+      return `图片 (${b.caption || b.alt || b.src.slice(0, 32)})`;
+    case "toc":
+      return `自动目录 (${b.title ?? "目 录"}, 1-${b.maxLevel ?? 3}级)`;
+    case "section_break":
+      return `分节符 (${b.label || b.orientation || b.breakType || "nextPage"})`;
     case "divider":
       return b.style === "double_red" ? "红头双分割线" : "分割线";
     case "page_break":
       return "分页符";
   }
+}
+
+function collectStyleFontList(): string[] {
+  const style = useAppStore.getState().getActiveStyle();
+  const seen = new Set<string>();
+  const fonts: string[] = [];
+  for (const spec of Object.values(style.typography)) {
+    for (const f of [spec.fontZh, spec.fontEn]) {
+      const clean = f?.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        fonts.push(clean);
+      }
+    }
+  }
+  return fonts;
+}
+
+function normalizePatchOperations(rawOps: unknown[]): DocxPatchOperation[] {
+  const ops: DocxPatchOperation[] = [];
+  for (const item of rawOps) {
+    const r = (item ?? {}) as Record<string, unknown>;
+    const op = String(r.op ?? r.type ?? "");
+    const paragraphIndex = Number(r.paragraphIndex ?? r.paragraph_index ?? 0);
+    const asTrackChange =
+      r.asTrackChange !== undefined
+        ? Boolean(r.asTrackChange)
+        : r.as_track_change !== undefined
+        ? Boolean(r.as_track_change)
+        : undefined;
+
+    switch (op) {
+      case "replace_paragraph":
+        ops.push({
+          op: "replace_paragraph",
+          paragraphIndex,
+          newText: String(r.newText ?? r.new_text ?? ""),
+          ...(asTrackChange !== undefined ? { asTrackChange } : {}),
+        });
+        break;
+      case "find_replace":
+        ops.push({
+          op: "find_replace",
+          find: String(r.find ?? ""),
+          replace: String(r.replace ?? ""),
+          ...(r.occurrence !== undefined ? { occurrence: Number(r.occurrence) } : {}),
+          ...(asTrackChange !== undefined ? { asTrackChange } : {}),
+        });
+        break;
+      case "insert_after":
+        ops.push({
+          op: "insert_after",
+          paragraphIndex,
+          text: String(r.text ?? ""),
+          ...(r.styleId ?? r.style_id
+            ? { styleId: String(r.styleId ?? r.style_id) }
+            : {}),
+          ...(asTrackChange !== undefined ? { asTrackChange } : {}),
+        });
+        break;
+      case "delete_paragraph":
+        ops.push({
+          op: "delete_paragraph",
+          paragraphIndex,
+          ...(asTrackChange !== undefined ? { asTrackChange } : {}),
+        });
+        break;
+      case "add_comment":
+        ops.push({
+          op: "add_comment",
+          paragraphIndex,
+          ...(r.targetText ?? r.target_text
+            ? { targetText: String(r.targetText ?? r.target_text) }
+            : {}),
+          comment: String(r.comment ?? ""),
+          ...(r.author ? { author: String(r.author) } : {}),
+        });
+        break;
+    }
+  }
+  return ops;
 }
 
 async function executeTool(name: string, argsRaw: string): Promise<string> {
@@ -372,22 +795,58 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
 
     case "read_workspace_file": {
       const inputPath = String(args.path ?? "");
-      const flat = flattenTree(store.fileTree);
-      const matched =
-        flat.find((f) => f.path === inputPath || f.relativePath === inputPath) ?? null;
-      const resolved = matched?.path ?? inputPath;
+      const resolved = resolveWorkspacePath(inputPath);
       if (!isTauriRuntime()) {
-        return JSON.stringify({ error: "当前处于纯浏览器预览模式，无法读取本地文件系统" });
+        return JSON.stringify({
+          error: "当前处于纯浏览器预览模式，无法读取本地文件系统",
+        });
       }
       try {
-        const text = resolved.toLowerCase().endsWith(".docx")
+        const lower = resolved.toLowerCase();
+        const text = lower.endsWith(".docx")
           ? await extractDocxText(resolved)
+          : lower.endsWith(".pdf")
+          ? await extractPdfText(resolved)
           : await readTextFile(resolved);
+        const offset = Math.max(0, Math.floor(Number(args.offset ?? 0) || 0));
+        const limit = Math.min(
+          50000,
+          Math.max(100, Math.floor(Number(args.limit ?? 12000) || 12000))
+        );
+        const content = text.slice(offset, offset + limit);
+        const hasMore = offset + content.length < text.length;
         return JSON.stringify({
           path: resolved,
-          content: text.slice(0, 12000),
-          truncated: text.length > 12000,
+          totalLength: text.length,
+          offset,
+          limit,
+          content,
+          hasMore,
+          truncated: hasMore,
         });
+      } catch (e) {
+        return JSON.stringify({ error: String(e) });
+      }
+    }
+
+    case "search_workspace": {
+      const query = String(args.query ?? "").trim();
+      if (!query) {
+        return JSON.stringify({ error: "搜索关键词 query 不能为空" });
+      }
+      if (!isTauriRuntime()) {
+        return JSON.stringify({
+          error: "当前处于纯浏览器预览模式，无法搜索本地工作区",
+        });
+      }
+      if (!store.workspacePath) {
+        return JSON.stringify({ error: "尚未打开本地工作区目录" });
+      }
+      try {
+        const maxResults =
+          args.maxResults !== undefined ? Number(args.maxResults) : 30;
+        const hits = await searchWorkspace(store.workspacePath, query, maxResults);
+        return JSON.stringify({ query, totalHits: hits.length, hits });
       } catch (e) {
         return JSON.stringify({ error: String(e) });
       }
@@ -411,6 +870,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "upsert_blocks": {
       const mode = String(args.mode ?? "append");
       const targetId = args.targetBlockId ? String(args.targetBlockId) : undefined;
+      const targetIds = Array.isArray(args.targetBlockIds)
+        ? args.targetBlockIds.map(String)
+        : [];
+      const startBlockId = args.startBlockId ? String(args.startBlockId) : undefined;
+      const endBlockId = args.endBlockId ? String(args.endBlockId) : undefined;
       const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
       const incoming = rawBlocks.map((b, i) =>
         normalizeBlock((b ?? {}) as Record<string, unknown>, i)
@@ -423,7 +887,6 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         if (idx === -1) {
           return JSON.stringify({ error: `未找到区块 ID: ${targetId}` });
         }
-        // Preserve target ID on the first replacement block for clean diff alignment
         if (incoming.length > 0) {
           incoming[0] = { ...incoming[0], id: targetId };
         }
@@ -442,6 +905,39 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           ...incoming,
           ...curBlocks.slice(idx + 1),
         ];
+      } else if (mode === "delete") {
+        const delSet = new Set<string>(targetIds);
+        if (targetId) delSet.add(targetId);
+        if (delSet.size === 0) {
+          return JSON.stringify({
+            error: "delete 模式需要提供 targetBlockId 或 targetBlockIds",
+          });
+        }
+        proposed = curBlocks.filter((b) => !delSet.has(b.id));
+        if (proposed.length === curBlocks.length) {
+          return JSON.stringify({ error: "未在当前文档中找到指定的待删除区块 ID" });
+        }
+      } else if (mode === "replace_range") {
+        if (!startBlockId || !endBlockId) {
+          return JSON.stringify({
+            error: "replace_range 模式需要提供 startBlockId 和 endBlockId",
+          });
+        }
+        const sIdx = curBlocks.findIndex((b) => b.id === startBlockId);
+        const eIdx = curBlocks.findIndex((b) => b.id === endBlockId);
+        if (sIdx === -1 || eIdx === -1 || sIdx > eIdx) {
+          return JSON.stringify({
+            error: `无效的区块区间: ${startBlockId} .. ${endBlockId}`,
+          });
+        }
+        if (incoming.length > 0) {
+          incoming[0] = { ...incoming[0], id: startBlockId };
+        }
+        proposed = [
+          ...curBlocks.slice(0, sIdx),
+          ...incoming,
+          ...curBlocks.slice(eIdx + 1),
+        ];
       } else {
         proposed = [...curBlocks, ...incoming];
       }
@@ -452,7 +948,9 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
 
     case "update_style_profile": {
       if (args.styleId) {
-        const target = store.getAllStyles().find((s) => s.id === String(args.styleId));
+        const target = store
+          .getAllStyles()
+          .find((s) => s.id === String(args.styleId));
         if (!target) {
           return JSON.stringify({ error: `未找到样式 ID: ${String(args.styleId)}` });
         }
@@ -475,7 +973,9 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           next.typography.body.lineSpacingValue = Number(args.bodyLineSpacingValue);
         }
         if (args.bodyFirstLineIndentChars !== undefined) {
-          next.typography.body.firstLineIndentChars = Number(args.bodyFirstLineIndentChars);
+          next.typography.body.firstLineIndentChars = Number(
+            args.bodyFirstLineIndentChars
+          );
         }
         if (args.tableStyle) next.table.style = String(args.tableStyle);
         if (args.numberingEnabled !== undefined) {
@@ -490,10 +990,120 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       });
     }
 
+    case "lint_document": {
+      const checkFonts = Boolean(args.checkFonts);
+      const autoFix = Boolean(args.autoFix);
+      let fontChecks: FontCheckResult[] | undefined;
+      if (checkFonts && isTauriRuntime()) {
+        try {
+          fontChecks = await checkInstalledFonts(collectStyleFontList());
+        } catch {
+          fontChecks = undefined;
+        }
+      }
+
+      const curDoc = useAppStore.getState().document;
+      const curStyle = useAppStore.getState().getActiveStyle();
+      let fixedCount = 0;
+      let targetDoc = curDoc;
+
+      if (autoFix) {
+        const fixed = autoFixLintIssues(curDoc, curStyle);
+        fixedCount = fixed.fixedCount;
+        if (fixedCount > 0) {
+          targetDoc = fixed.doc;
+          store.updateDocument(targetDoc, true);
+        }
+      }
+
+      const report = lintDocument(targetDoc, curStyle, { fontChecks });
+      useAppStore.setState({ lintReport: report });
+      return JSON.stringify({
+        ok: true,
+        autoFixed: autoFix,
+        fixedCount,
+        report,
+      });
+    }
+
+    case "inspect_docx_structure": {
+      if (!isTauriRuntime()) {
+        return JSON.stringify({
+          error: "当前处于纯浏览器预览模式，无法解析本地 .docx 文件",
+        });
+      }
+      const inputPath = String(args.path ?? "");
+      if (!inputPath.trim()) {
+        return JSON.stringify({ error: "缺少 .docx 文件路径 path" });
+      }
+      const resolved = resolveWorkspacePath(inputPath);
+      try {
+        const all = await inspectDocxParagraphs(resolved);
+        const startIndex = Math.max(
+          0,
+          Math.floor(Number(args.startIndex ?? 0) || 0)
+        );
+        const limit = Math.min(
+          200,
+          Math.max(1, Math.floor(Number(args.limit ?? 80) || 80))
+        );
+        const paragraphs = all.slice(startIndex, startIndex + limit);
+        return JSON.stringify({
+          path: resolved,
+          totalParagraphs: all.length,
+          startIndex,
+          paragraphs,
+          hasMore: startIndex + paragraphs.length < all.length,
+        });
+      } catch (e) {
+        return JSON.stringify({ error: String(e) });
+      }
+    }
+
+    case "patch_existing_docx": {
+      if (!isTauriRuntime()) {
+        return JSON.stringify({
+          error: "当前处于纯浏览器预览模式，无法修补本地 .docx 文件",
+        });
+      }
+      const sourceRaw = String(args.sourcePath ?? "");
+      if (!sourceRaw.trim()) {
+        return JSON.stringify({ error: "缺少源 .docx 文件路径 sourcePath" });
+      }
+      const resolvedSource = resolveWorkspacePath(sourceRaw);
+      const outputRaw = args.outputPath ? String(args.outputPath).trim() : "";
+      const resolvedOutput = outputRaw
+        ? resolveWorkspacePath(outputRaw)
+        : resolvedSource.toLowerCase().endsWith(".docx")
+        ? resolvedSource.replace(/\.docx$/i, "_patched.docx")
+        : `${resolvedSource}_patched.docx`;
+      const rawOps = Array.isArray(args.operations) ? args.operations : [];
+      const ops = normalizePatchOperations(rawOps);
+      if (ops.length === 0) {
+        return JSON.stringify({ error: "缺少有效的修补操作 operations" });
+      }
+      const author = args.author ? String(args.author) : "OneDoc AI";
+      try {
+        const result = await patchDocx(resolvedSource, resolvedOutput, ops, author);
+        await store.refreshFileTree();
+        return JSON.stringify({ ok: true, ...result });
+      } catch (e) {
+        return JSON.stringify({ error: String(e) });
+      }
+    }
+
     case "export_docx": {
       const filename = args.filename ? String(args.filename) : undefined;
       const out = await store.exportActiveDocx(filename);
       return JSON.stringify({ ok: Boolean(out), outputPath: out });
+    }
+
+    case "export_pdf": {
+      const filename = args.filename ? String(args.filename) : undefined;
+      const res = await store.exportActivePdf(filename);
+      return JSON.stringify(
+        res ?? { ok: false, message: "用户取消导出或未生成输出路径" }
+      );
     }
 
     default:
@@ -526,15 +1136,25 @@ ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f
 - title: { "type": "title", "text": "..." }
 - subtitle: { "type": "subtitle", "text": "..." }
 - heading: { "type": "heading", "level": 1|2|3|4, "text": "纯标题文字（不带编号前缀）" }
-- paragraph: { "type": "paragraph", "runs": [{ "text": "...", "bold": true/false, "italic": false, "code": false }] }
+- paragraph: { "type": "paragraph", "align": "left|center|right|justify(可选)", "runs": [{ "text": "...", "bold": true/false, "italic": false, "underline": false, "code": false, "color": "#CC0000(可选)" }] }
 - list: { "type": "list", "ordered": true|false, "items": [[{ "text": "列表项" }]] }
-- quote: { "type": "quote", "title": "提示标题(可选)", "text": "..." }
+- quote: { "type": "quote", "title": "提示标题(可选)", "variant": "note|warning|tip(可选)", "text": "..." }
 - code_block: { "type": "code_block", "language": "ts", "code": "..." }
-- table: { "type": "table", "caption": "表1 标题", "headers": ["列1","列2"], "rows": [["a","b"]] }
+- table: { "type": "table", "caption": "表1 标题", "headers": ["列1","列2"], "rows": [["a","b"]], "colWidths": [1,2], "colAligns": ["left","center"], "headerRuns": [...], "rowRuns": [...] }
+- image: { "type": "image", "src": "相对工作区路径或data:image/...URI", "alt": "图片描述", "caption": "图1 标题", "widthMm": 120, "align": "center" }
+- toc: { "type": "toc", "title": "目 录", "maxLevel": 3 }
+- section_break: { "type": "section_break", "breakType": "nextPage", "orientation": "portrait|landscape", "pageNumberStyle": "decimal|lowerRoman|upperRoman|none", "pageNumberStart": 1, "differentFirstPage": true, "headerText": "...", "footerText": "...", "label": "节说明" }
 - divider: { "type": "divider", "style": "solid" | "double_red" } （党政公文红头主标题下可使用 double_red）
 - page_break: { "type": "page_break" }
 
-请用简洁清晰的中文回复，并积极使用工具直接完成文档撰写、局部改写、样式切换或导出操作。`;
+## 进阶工具指引
+- 搜索工作区资料（含 .pdf / .docx / .md / .txt / .onedoc.json）：使用 search_workspace 和 read_workspace_file（支持 offset/limit）。
+- 局部删改：upsert_blocks 支持 replace / insert_after / append / delete / replace_range。
+- 排版检查与自动修复：完成长文档或公文撰写后，可调用 lint_document（checkFonts=true / autoFix=true）核验合规性。
+- 无损修订外部 .docx：先用 inspect_docx_structure 查看段落索引，再用 patch_existing_docx 写入修订痕迹 (Track Changes) 或批注 (Comments)。
+- 导出交付：使用 export_docx 或 export_pdf。
+
+请用简洁清晰的中文回复，并积极使用工具直接完成文档撰写、局部改写、规范检查、样式切换或导出操作。`;
 }
 
 interface StreamTurnResult {
@@ -702,14 +1322,20 @@ let wiringPromise: Promise<void> | null = null;
 let activeAssistantMsgId: string | null = null;
 let needTurnParagraphBreak = false;
 let pendingNewAssistantBubble = false;
+let lastTrackedDocKey: string | null = null;
 
 const pendingConnTests = new Map<
   string,
   { resolve: (res: { ok: boolean; message: string }) => void; timer: number }
 >();
 
+function getCurrentDocKey(): string {
+  const st = useAppStore.getState();
+  return st.activeFilePath ?? st.document.id;
+}
+
 function buildConfigureCommand(cfg: ProviderConfig) {
-  const ws = useAppStore.getState().workspacePath;
+  const st = useAppStore.getState();
   return {
     type: "configure",
     mode: cfg.mode || "builtin",
@@ -720,7 +1346,9 @@ function buildConfigureCommand(cfg: ProviderConfig) {
     model: cfg.model,
     temperature: cfg.temperature,
     thinkingLevel: cfg.thinkingLevel || "off",
-    workspacePath: ws,
+    workspacePath: st.workspacePath,
+    docKey: st.activeFilePath ?? st.document.id,
+    ...(st.activeSessionId ? { sessionId: st.activeSessionId } : {}),
   };
 }
 
@@ -734,6 +1362,40 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       running: true,
       lastError: null,
     });
+    if (evType === "state" && typeof ev.sessionId === "string" && ev.sessionId) {
+      store.setActiveSessionId(ev.sessionId);
+    }
+    return;
+  }
+
+  if (evType === "sessions_list") {
+    const sessions = Array.isArray(ev.sessions)
+      ? (ev.sessions as SessionSummary[])
+      : [];
+    store.setSessions(sessions);
+    return;
+  }
+
+  if (evType === "session_loaded") {
+    const sessionId = typeof ev.sessionId === "string" ? ev.sessionId : null;
+    const restored = Array.isArray(ev.messages)
+      ? (ev.messages as RestoredUiMessage[])
+      : [];
+    const uiMessages: AgentMessage[] = restored.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      ...(m.thinking ? { thinking: m.thinking } : {}),
+      timestamp: m.timestamp,
+      isStreaming: false,
+    }));
+    activeAssistantMsgId = null;
+    needTurnParagraphBreak = false;
+    pendingNewAssistantBubble = false;
+    store.setAgentRunning(false, null);
+    store.setQueuedSteerCount(0);
+    store.setActiveSessionId(sessionId);
+    store.setMessages(uiMessages);
     return;
   }
 
@@ -1044,6 +1706,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       pendingNewAssistantBubble = false;
       store.setQueuedSteerCount(0);
       store.setAgentRunning(false, null);
+      void refreshAgentSessions().catch(() => {});
       break;
     }
   }
@@ -1083,6 +1746,10 @@ export async function ensurePiSidecarWired(): Promise<void> {
     const status = await piStartSidecar();
     useAppStore.getState().setPiSidecarStatus(status);
     await piSendCommand(buildConfigureCommand(useAppStore.getState().providerConfig));
+    const ws = useAppStore.getState().workspacePath;
+    if (ws) {
+      await piSendCommand({ type: "list_sessions", workspacePath: ws, docKey: null });
+    }
   })().catch((err) => {
     wiringPromise = null;
     useAppStore.getState().setPiSidecarStatus({
@@ -1115,6 +1782,72 @@ export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
     useAppStore
       .getState()
       .showToast("error", `同步 Pi 模型配置失败: ${String(err)}`);
+  }
+}
+
+export async function refreshAgentSessions(docOnly = false): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const st = useAppStore.getState();
+  if (!st.workspacePath) {
+    st.setSessions([]);
+    return;
+  }
+  await ensurePiSidecarWired();
+  await piSendCommand({
+    type: "list_sessions",
+    workspacePath: st.workspacePath,
+    docKey: docOnly ? getCurrentDocKey() : null,
+  });
+}
+
+export async function loadAgentSession(sessionId: string): Promise<void> {
+  if (!isTauriRuntime() || !sessionId) return;
+  const st = useAppStore.getState();
+  await ensurePiSidecarWired();
+  await piSendCommand({
+    type: "load_session",
+    workspacePath: st.workspacePath,
+    sessionId,
+  });
+}
+
+export async function deleteAgentSession(sessionId: string): Promise<void> {
+  if (!isTauriRuntime() || !sessionId) return;
+  const st = useAppStore.getState();
+  await ensurePiSidecarWired();
+  if (st.activeSessionId === sessionId) {
+    st.setActiveSessionId(null);
+    st.setMessages([]);
+  }
+  await piSendCommand({
+    type: "delete_session",
+    workspacePath: st.workspacePath,
+    sessionId,
+  });
+}
+
+export async function switchDocumentSession(docKey: string | null): Promise<void> {
+  if (docKey === lastTrackedDocKey) return;
+  lastTrackedDocKey = docKey;
+
+  const store = useAppStore.getState();
+  activeAssistantMsgId = null;
+  needTurnParagraphBreak = false;
+  pendingNewAssistantBubble = false;
+  store.setQueuedSteerCount(0);
+  store.setAgentRunning(false, null);
+  store.setActiveSessionId(null);
+  store.setMessages([]);
+
+  if (!isTauriRuntime()) return;
+  try {
+    await ensurePiSidecarWired();
+    await piSendCommand({ type: "reset", docKey });
+    if (store.workspacePath) {
+      await refreshAgentSessions();
+    }
+  } catch {
+    // Do not block document switching if sidecar is not ready
   }
 }
 
@@ -1306,13 +2039,14 @@ export async function compactAgentSession(): Promise<void> {
 export async function resetAgentSession(): Promise<void> {
   const store = useAppStore.getState();
   store.clearMessages();
+  store.setActiveSessionId(null);
   store.setQueuedSteerCount(0);
   store.setAgentRunning(false, null);
   activeAssistantMsgId = null;
   pendingNewAssistantBubble = false;
   if (isTauriRuntime()) {
     await ensurePiSidecarWired();
-    await piSendCommand({ type: "reset" });
+    await piSendCommand({ type: "reset", docKey: getCurrentDocKey() });
   }
 }
 

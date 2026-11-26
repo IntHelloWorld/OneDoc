@@ -17,6 +17,11 @@ export interface HeaderFooterConfig {
   showPageNumber: boolean;
   pageNumberFormat: "plain" | "dash" | "of_total" | string;
   pageNumberAlign: "left" | "center" | "right" | string;
+  differentFirstPage?: boolean;
+  differentOddEven?: boolean;
+  evenHeaderText?: string;
+  firstPageHeaderText?: string;
+  firstPageFooterText?: string;
 }
 
 export interface ColorPalette {

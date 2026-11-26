@@ -2,15 +2,40 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { PiSidecarStatus } from "../types/agent";
-import type { DocDocument } from "../types/document";
+import type {
+  DocDocument,
+  DocxParagraphInfo,
+  DocxPatchOperation,
+  DocxPatchResult,
+  FontCheckResult,
+  PdfExportResult,
+} from "../types/document";
 import type { ExtractedStyleResult, StyleProfile } from "../types/style";
-import type { FileTreeNode, WorkspaceFileContent } from "../types/workspace";
+import type {
+  FileTreeNode,
+  WorkspaceFileContent,
+  WorkspaceSearchHit,
+} from "../types/workspace";
 
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)
   );
+}
+
+function formatSaveDefaultPath(defaultName: string, ext: ".docx" | ".pdf"): string {
+  const trimmed = defaultName.trim();
+  const hasDir = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(trimmed);
+  if (hasDir) {
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    const dir = trimmed.slice(0, idx + 1);
+    const rawBase = trimmed.slice(idx + 1).replace(/[\\/:*?"<>|]/g, "_") || "document";
+    const file = rawBase.toLowerCase().endsWith(ext) ? rawBase : `${rawBase}${ext}`;
+    return `${dir}${file}`;
+  }
+  const cleanName = trimmed.replace(/[\\/:*?"<>|]/g, "_") || "document";
+  return cleanName.toLowerCase().endsWith(ext) ? cleanName : `${cleanName}${ext}`;
 }
 
 export async function pickWorkspaceFolder(): Promise<string | null> {
@@ -33,13 +58,34 @@ export async function pickDocxFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+export async function pickImageFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "选择要插入的图片文件",
+    filters: [
+      { name: "图片文件", extensions: ["png", "jpg", "jpeg", "gif", "webp"] },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export async function pickSaveDocxPath(defaultName: string): Promise<string | null> {
   if (!isTauriRuntime()) return null;
-  const cleanName = defaultName.replace(/[\\/:*?"<>|]/g, "_") || "document";
   const selected = await save({
     title: "导出 Word 文档 (.docx)",
-    defaultPath: cleanName.endsWith(".docx") ? cleanName : `${cleanName}.docx`,
+    defaultPath: formatSaveDefaultPath(defaultName, ".docx"),
     filters: [{ name: "Word 文档", extensions: ["docx"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSavePdfPath(defaultName: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "导出 PDF 文档 (.pdf)",
+    defaultPath: formatSaveDefaultPath(defaultName, ".pdf"),
+    filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -71,6 +117,20 @@ export async function deleteWorkspaceFile(
   return invoke<void>("delete_workspace_file", { workspaceRoot, filePath });
 }
 
+export async function searchWorkspace(
+  rootPath: string,
+  query: string,
+  maxResults?: number,
+  caseSensitive?: boolean
+): Promise<WorkspaceSearchHit[]> {
+  return invoke<WorkspaceSearchHit[]>("search_workspace", {
+    rootPath,
+    query,
+    maxResults: maxResults ?? null,
+    caseSensitive: caseSensitive ?? null,
+  });
+}
+
 export async function loadWorkspaceStyles(rootPath: string): Promise<StyleProfile[]> {
   return invoke<StyleProfile[]>("load_workspace_styles", { rootPath });
 }
@@ -89,9 +149,51 @@ export async function createSampleWorkspace(targetDir: string): Promise<string> 
 export async function exportDocx(
   doc: DocDocument,
   style: StyleProfile,
-  outputPath: string
+  outputPath: string,
+  workspaceRoot?: string | null
 ): Promise<string> {
-  return invoke<string>("export_docx", { doc, style, outputPath });
+  return invoke<string>("export_docx", {
+    doc,
+    style,
+    outputPath,
+    workspaceRoot: workspaceRoot ?? null,
+  });
+}
+
+export async function exportDocxRedline(
+  baseDoc: DocDocument,
+  proposedDoc: DocDocument,
+  style: StyleProfile,
+  outputPath: string,
+  author?: string
+): Promise<string> {
+  return invoke<string>("export_docx_redline", {
+    baseDoc,
+    proposedDoc,
+    style,
+    outputPath,
+    author: author ?? null,
+  });
+}
+
+export async function exportPdf(
+  doc: DocDocument,
+  style: StyleProfile,
+  outputPath: string,
+  workspaceRoot?: string | null,
+  htmlContent?: string | null
+): Promise<PdfExportResult> {
+  return invoke<PdfExportResult>("export_pdf", {
+    doc,
+    style,
+    outputPath,
+    workspaceRoot: workspaceRoot ?? null,
+    htmlContent: htmlContent ?? null,
+  });
+}
+
+export async function checkInstalledFonts(fonts: string[]): Promise<FontCheckResult[]> {
+  return invoke<FontCheckResult[]>("check_installed_fonts", { fonts });
 }
 
 export async function extractDocxStyleProfile(
@@ -113,6 +215,30 @@ export async function importDocxToAst(
 
 export async function extractDocxText(path: string): Promise<string> {
   return invoke<string>("extract_docx_text", { path });
+}
+
+export async function extractPdfText(path: string): Promise<string> {
+  return invoke<string>("extract_pdf_text", { path });
+}
+
+export async function inspectDocxParagraphs(
+  path: string
+): Promise<DocxParagraphInfo[]> {
+  return invoke<DocxParagraphInfo[]>("inspect_docx_paragraphs", { path });
+}
+
+export async function patchDocx(
+  sourcePath: string,
+  outputPath: string,
+  operations: DocxPatchOperation[],
+  author?: string
+): Promise<DocxPatchResult> {
+  return invoke<DocxPatchResult>("patch_docx", {
+    sourcePath,
+    outputPath,
+    operations,
+    author: author ?? null,
+  });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

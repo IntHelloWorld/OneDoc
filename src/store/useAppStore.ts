@@ -1,16 +1,22 @@
 import { create } from "zustand";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../presets/stylePresets";
-import { astToMarkdown, markdownToAst } from "../lib/markdownCodec";
+import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
 import { createPendingDiff, resolveDiffEntry } from "../lib/docDiff";
+import { autoFixLintIssues, lintDocument } from "../lib/docLinter";
+import { astToMarkdown, markdownToAst } from "../lib/markdownCodec";
 import {
+  checkInstalledFonts,
   createSampleWorkspace,
   exportDocx,
+  exportDocxRedline,
+  exportPdf,
   extractDocxStyleProfile,
   importDocxToAst,
   isTauriRuntime,
   loadWorkspaceStyles,
   pickDocxFile,
   pickSaveDocxPath,
+  pickSavePdfPath,
   pickWorkspaceFolder,
   readWorkspaceFile,
   saveWorkspaceStyle,
@@ -24,14 +30,44 @@ import type {
   PiSidecarStatus,
   ProviderCatalogItem,
   ProviderConfig,
+  SessionSummary,
 } from "../types/agent";
-import type { DocBlock, DocDocument, PendingDiff } from "../types/document";
+import type {
+  DocBlock,
+  DocDocument,
+  FontCheckResult,
+  LintReport,
+  PdfExportResult,
+  PendingDiff,
+} from "../types/document";
 import type { StyleProfile } from "../types/style";
 import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
 
 const STORAGE_PROVIDER_KEY = "onedoc.providerConfig.v1";
 const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
 const STORAGE_WORKSPACE_KEY = "onedoc.lastWorkspace.v1";
+const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";
+
+const MAX_UNDO_STEPS = 50;
+
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelAutoSaveTimer(): void {
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+}
+
+function loadAutoSaveEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_AUTOSAVE_KEY);
+    if (raw === "false") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
 
 export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = {
   mode: "builtin",
@@ -104,9 +140,16 @@ function createWelcomeDocument(): DocDocument {
         type: "paragraph",
         id: "w-p1",
         runs: [
-          { text: "传统通用 AI Agent 在撰写正式 Word 文档时，常因大模型直接操作复杂的 OOXML 或临时拼装脚本而导致" },
-          { text: "字体混排失真、多级编号错乱、表格边框丢失与版心参数漂移", bold: true },
-          { text: "。OneDoc 采用“语义 AST + 确定性样式契约”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。" },
+          {
+            text: "传统通用 AI Agent 在撰写正式 Word 文档时，常因大模型直接操作复杂的 OOXML 或临时拼装脚本而导致",
+          },
+          {
+            text: "字体混排失真、多级编号错乱、表格边框丢失与版心参数漂移",
+            bold: true,
+          },
+          {
+            text: "。OneDoc 采用“语义 AST + 确定性样式契约”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
+          },
         ],
       },
       {
@@ -134,10 +177,30 @@ function createWelcomeDocument(): DocDocument {
         caption: "表1 OneDoc 样式契约覆盖场景与排版规范",
         headers: ["文档类型", "默认版心与字体规范", "表格与编号体系", "适用场景"],
         rows: [
-          ["现代技术报告", "微软雅黑 + Calibri · 1.5倍行距", "斑马纹表 · 1.1.1 阿拉伯编号", "架构方案、周报、产品白皮书"],
-          ["党政机关公文", "三号仿宋_GB2312 · 28磅固定行距", "标准网格表 · 一、/（一）/1.", "通知、请示、纪要、红头文件"],
-          ["高校学术论文", "宋体 + Times New Roman · 首行2字符", "标准三线表 · 学术分级编号", "毕业论文、期刊投稿、综述"],
-          ["招投标书方案", "商务深蓝视觉 · 跨页重复表头", "商务网格表 · 第X章结构", "政企投标文件、技术标书"],
+          [
+            "现代技术报告",
+            "微软雅黑 + Calibri · 1.5倍行距",
+            "斑马纹表 · 1.1.1 阿拉伯编号",
+            "架构方案、周报、产品白皮书",
+          ],
+          [
+            "党政机关公文",
+            "三号仿宋_GB2312 · 28磅固定行距",
+            "标准网格表 · 一、/（一）/1.",
+            "通知、请示、纪要、红头文件",
+          ],
+          [
+            "高校学术论文",
+            "宋体 + Times New Roman · 首行2字符",
+            "标准三线表 · 学术分级编号",
+            "毕业论文、期刊投稿、综述",
+          ],
+          [
+            "招投标书方案",
+            "商务深蓝视觉 · 跨页重复表头",
+            "商务网格表 · 第X章结构",
+            "政企投标文件、技术标书",
+          ],
         ],
       },
       {
@@ -155,7 +218,7 @@ function createWelcomeDocument(): DocDocument {
             { text: "左侧打开本地工作区（或点击" },
             { text: "创建示例工作区", bold: true },
             { text: "），混合预览 " },
-            { text: ".docx / .md / .txt / .onedoc.json", code: true },
+            { text: ".docx / .md / .txt / .pdf / .onedoc.json", code: true },
             { text: " 文件；" },
           ],
           [
@@ -164,14 +227,85 @@ function createWelcomeDocument(): DocDocument {
             { text: " 范文，自动提取页边距、标题字体与行距参数；" },
           ],
           [
-            { text: "点击画布中的任意段落，即可通过右侧 Agent 局部改写并逐块审核 Diff，确认后一键导出标准 " },
+            {
+              text: "点击画布中的任意段落，即可通过右侧 Agent 局部改写并逐块审核 Diff，确认后一键导出标准 ",
+            },
             { text: ".docx", code: true },
-            { text: "。" },
+            { text: " 或 PDF。" },
           ],
         ],
       },
     ],
   };
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function replaceTextCount(
+  source: string,
+  find: string,
+  replace: string,
+  caseSensitive: boolean
+): { next: string; count: number } {
+  if (!find || !source) return { next: source, count: 0 };
+  const flags = caseSensitive ? "g" : "gi";
+  const re = new RegExp(escapeRegExp(find), flags);
+  let count = 0;
+  const next = source.replace(re, () => {
+    count++;
+    return replace;
+  });
+  return { next, count };
+}
+
+function resolveExportOutputPath(
+  explicitPath: string | undefined,
+  workspacePath: string | null,
+  defaultFileName: string
+): { isExplicit: boolean; path: string } {
+  const sep =
+    workspacePath &&
+    workspacePath.includes("/") &&
+    !workspacePath.includes("\\")
+      ? "/"
+      : "\\";
+  if (explicitPath) {
+    const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(explicitPath);
+    const resolved =
+      !isAbs && workspacePath
+        ? `${workspacePath.replace(/[\\/]+$/, "")}${sep}${explicitPath.replace(/^[\\/]+/, "")}`
+        : explicitPath;
+    return { isExplicit: true, path: resolved };
+  }
+  const fallback = workspacePath
+    ? `${workspacePath.replace(/[\\/]+$/, "")}${sep}${defaultFileName}`
+    : defaultFileName;
+  return { isExplicit: false, path: fallback };
+}
+
+function scheduleAutoSaveIfNeeded(get: () => AppState): void {
+  cancelAutoSaveTimer();
+  const state = get();
+  if (
+    !state.autoSaveEnabled ||
+    !state.isDirty ||
+    !state.activeFilePath ||
+    !isTauriRuntime() ||
+    (state.activeFileKind !== "onedoc" &&
+      state.activeFileKind !== "md" &&
+      state.activeFileKind !== "txt")
+  ) {
+    return;
+  }
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    const latest = get();
+    if (latest.autoSaveEnabled && latest.isDirty && latest.activeFilePath) {
+      void latest.saveActiveFile({ silent: true });
+    }
+  }, 1500);
 }
 
 export interface ToastNotice {
@@ -196,10 +330,29 @@ interface AppState {
   customStyles: StyleProfile[];
   pendingDiff: PendingDiff | null;
   undoStack: DocDocument[];
+  redoStack: DocDocument[];
   selectedBlockIds: string[];
+
+  autoSaveEnabled: boolean;
+  lastSavedAt: string | null;
+  pendingSwitchNode: FileTreeNode | null;
+  scrollToBlockId: { id: string; nonce: number } | null;
+
+  findReplaceOpen: boolean;
+  findReplaceMode: "find" | "replace";
+  findQuery: string;
+  replaceQuery: string;
+
+  lintReport: LintReport | null;
+  lintRunning: boolean;
+
+  sidebarTab: "files" | "outline" | "lint";
+  printRequestedNonce: number;
 
   attachedFiles: AttachedContextFile[];
   messages: AgentMessage[];
+  sessions: SessionSummary[];
+  activeSessionId: string | null;
   isAgentRunning: boolean;
   activeRequestId: string | null;
   providerConfig: ProviderConfig;
@@ -224,6 +377,22 @@ interface AppState {
   setStyleStudioOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setProviderConfig: (cfg: ProviderConfig) => void;
+  setAutoSaveEnabled: (enabled: boolean) => void;
+  setSidebarTab: (tab: "files" | "outline" | "lint") => void;
+  requestScrollToBlock: (blockId: string) => void;
+  triggerPrintFallback: () => void;
+
+  setFindReplaceOpen: (open: boolean, mode?: "find" | "replace") => void;
+  setFindQuery: (query: string) => void;
+  setReplaceQuery: (query: string) => void;
+  replaceAllInDocument: (
+    find: string,
+    replace: string,
+    caseSensitive?: boolean
+  ) => number;
+
+  runDocumentLint: () => Promise<LintReport>;
+  applyLintAutoFix: (issueIds?: string[]) => number;
 
   setActiveStyleId: (styleId: string) => void;
   saveStyleProfile: (profile: StyleProfile) => Promise<void>;
@@ -232,11 +401,17 @@ interface AppState {
 
   toggleBlockSelection: (blockId: string, multi?: boolean) => void;
   clearSelection: () => void;
+  insertBlockAfterSelected: (block: DocBlock) => void;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
   undo: () => void;
+  redo: () => void;
 
-  applyAgentProposal: (summary: string, proposedBlocks: DocBlock[], newTitle?: string) => void;
+  applyAgentProposal: (
+    summary: string,
+    proposedBlocks: DocBlock[],
+    newTitle?: string
+  ) => void;
   acceptDiffEntry: (key: string) => void;
   rejectDiffEntry: (key: string) => void;
   acceptAllDiffs: () => void;
@@ -247,21 +422,36 @@ interface AppState {
   refreshFileTree: () => Promise<void>;
   createDemoWorkspace: () => Promise<void>;
   openFileNode: (node: FileTreeNode) => Promise<void>;
-  createNewDocumentFile: (name: string, kind: "onedoc" | "md" | "txt") => Promise<void>;
+  requestOpenFileNode: (node: FileTreeNode) => Promise<void>;
+  confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
+  createNewDocumentFile: (
+    name: string,
+    kind: "onedoc" | "md" | "txt"
+  ) => Promise<void>;
   importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
-  saveActiveFile: () => Promise<void>;
+  saveActiveFile: (opts?: { silent?: boolean }) => Promise<void>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
+  exportActivePdf: (explicitPath?: string) => Promise<PdfExportResult | null>;
+  exportActiveRedlineDocx: (explicitPath?: string) => Promise<string | null>;
 
   attachContextFile: (file: AttachedContextFile) => void;
   detachContextFile: (path: string) => void;
   addMessage: (msg: AgentMessage) => void;
   updateMessage: (id: string, patch: Partial<AgentMessage>) => void;
+  setMessages: (messages: AgentMessage[]) => void;
   clearMessages: () => void;
+  setSessions: (sessions: SessionSummary[]) => void;
+  setActiveSessionId: (sessionId: string | null) => void;
   setAgentRunning: (running: boolean, requestId?: string | null) => void;
   setPiSidecarStatus: (status: PiSidecarStatus) => void;
   setQueuedSteerCount: (count: number) => void;
-  setProviderCatalog: (catalog: ProviderCatalogItem[], authFilePath: string) => void;
-  setAuthFlow: (flow: AuthUiState | null | ((prev: AuthUiState | null) => AuthUiState | null)) => void;
+  setProviderCatalog: (
+    catalog: ProviderCatalogItem[],
+    authFilePath: string
+  ) => void;
+  setAuthFlow: (
+    flow: AuthUiState | null | ((prev: AuthUiState | null) => AuthUiState | null)
+  ) => void;
 }
 
 const initialDoc = createWelcomeDocument();
@@ -289,10 +479,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   customStyles: loadLocalCustomStyles(),
   pendingDiff: null,
   undoStack: [],
+  redoStack: [],
   selectedBlockIds: [],
+
+  autoSaveEnabled: loadAutoSaveEnabled(),
+  lastSavedAt: null,
+  pendingSwitchNode: null,
+  scrollToBlockId: null,
+
+  findReplaceOpen: false,
+  findReplaceMode: "find",
+  findQuery: "",
+  replaceQuery: "",
+
+  lintReport: null,
+  lintRunning: false,
+
+  sidebarTab: "files",
+  printRequestedNonce: 0,
 
   attachedFiles: [],
   messages: [],
+  sessions: [],
+  activeSessionId: null,
   isAgentRunning: false,
   activeRequestId: null,
   providerConfig: loadProviderConfig(),
@@ -333,6 +542,191 @@ export const useAppStore = create<AppState>((set, get) => ({
   setZoom: (zoom) => set({ zoom: Math.max(0.55, Math.min(1.6, zoom)) }),
   setStyleStudioOpen: (styleStudioOpen) => set({ styleStudioOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSidebarTab: (sidebarTab) => set({ sidebarTab }),
+
+  requestScrollToBlock: (blockId) =>
+    set({ scrollToBlockId: { id: blockId, nonce: Date.now() + Math.random() } }),
+
+  triggerPrintFallback: () =>
+    set((state) => ({ printRequestedNonce: state.printRequestedNonce + 1 })),
+
+  setAutoSaveEnabled: (enabled) => {
+    try {
+      localStorage.setItem(STORAGE_AUTOSAVE_KEY, String(enabled));
+    } catch {
+      // ignore
+    }
+    set({ autoSaveEnabled: enabled });
+    if (enabled) {
+      scheduleAutoSaveIfNeeded(get);
+    } else {
+      cancelAutoSaveTimer();
+    }
+  },
+
+  setFindReplaceOpen: (open, mode) =>
+    set((state) => ({
+      findReplaceOpen: open,
+      findReplaceMode: mode ?? state.findReplaceMode,
+    })),
+
+  setFindQuery: (findQuery) => set({ findQuery }),
+  setReplaceQuery: (replaceQuery) => set({ replaceQuery }),
+
+  replaceAllInDocument: (find, replace, caseSensitive = false) => {
+    if (!find) return 0;
+    const doc = get().document;
+    let totalCount = 0;
+
+    const rep = (text: string): string => {
+      const res = replaceTextCount(text, find, replace, caseSensitive);
+      totalCount += res.count;
+      return res.next;
+    };
+
+    const nextBlocks: DocBlock[] = doc.blocks.map((b) => {
+      switch (b.type) {
+        case "title":
+        case "subtitle":
+        case "heading":
+          return { ...b, text: rep(b.text) };
+        case "paragraph":
+          return {
+            ...b,
+            runs: b.runs.map((r) => ({ ...r, text: rep(r.text) })),
+          };
+        case "list":
+          return {
+            ...b,
+            items: b.items.map((item) =>
+              item.map((r) => ({ ...r, text: rep(r.text) }))
+            ),
+          };
+        case "quote":
+          return {
+            ...b,
+            ...(b.title !== undefined ? { title: rep(b.title) } : {}),
+            text: rep(b.text),
+          };
+        case "code_block":
+          return { ...b, code: rep(b.code) };
+        case "table":
+          return {
+            ...b,
+            ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
+            headers: b.headers.map(rep),
+            rows: b.rows.map((row) => row.map(rep)),
+            ...(b.headerRuns
+              ? {
+                  headerRuns: b.headerRuns.map((cell) =>
+                    cell.map((r) => ({ ...r, text: rep(r.text) }))
+                  ),
+                }
+              : {}),
+            ...(b.rowRuns
+              ? {
+                  rowRuns: b.rowRuns.map((row) =>
+                    row.map((cell) =>
+                      cell.map((r) => ({ ...r, text: rep(r.text) }))
+                    )
+                  ),
+                }
+              : {}),
+          };
+        case "image":
+          return {
+            ...b,
+            ...(b.alt !== undefined ? { alt: rep(b.alt) } : {}),
+            ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
+          };
+        case "toc":
+          return {
+            ...b,
+            ...(b.title !== undefined ? { title: rep(b.title) } : {}),
+          };
+        case "section_break":
+          return {
+            ...b,
+            ...(b.headerText !== undefined ? { headerText: rep(b.headerText) } : {}),
+            ...(b.footerText !== undefined ? { footerText: rep(b.footerText) } : {}),
+            ...(b.label !== undefined ? { label: rep(b.label) } : {}),
+          };
+        default:
+          return b;
+      }
+    });
+
+    if (totalCount > 0) {
+      const nextTitleBlock = nextBlocks.find((b) => b.type === "title");
+      const nextTitle =
+        nextTitleBlock && nextTitleBlock.type === "title"
+          ? nextTitleBlock.text
+          : doc.title;
+      get().updateDocument({ ...doc, title: nextTitle, blocks: nextBlocks }, true);
+      get().showToast("success", `已替换 ${totalCount} 处匹配内容`);
+    } else {
+      get().showToast("info", `未找到“${find}”`);
+    }
+
+    return totalCount;
+  },
+
+  runDocumentLint: async () => {
+    set({ lintRunning: true });
+    try {
+      const doc = get().document;
+      const style = get().getActiveStyle();
+      let fontChecks: FontCheckResult[] | undefined;
+
+      if (isTauriRuntime()) {
+        const seen = new Set<string>();
+        const fonts: string[] = [];
+        for (const spec of Object.values(style.typography)) {
+          for (const f of [spec.fontZh, spec.fontEn]) {
+            const clean = f?.trim();
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              fonts.push(clean);
+            }
+          }
+        }
+        try {
+          fontChecks = await checkInstalledFonts(fonts);
+        } catch {
+          fontChecks = undefined;
+        }
+      }
+
+      const report = lintDocument(doc, style, { fontChecks });
+      set({ lintReport: report, lintRunning: false });
+      return report;
+    } catch (e) {
+      set({ lintRunning: false });
+      const fallback = lintDocument(get().document, get().getActiveStyle());
+      set({ lintReport: fallback });
+      get().showToast("error", `规范检查异常: ${String(e)}`);
+      return fallback;
+    }
+  },
+
+  applyLintAutoFix: (issueIds) => {
+    const curDoc = get().document;
+    const curStyle = get().getActiveStyle();
+    const { doc: fixedDoc, fixedCount } = autoFixLintIssues(
+      curDoc,
+      curStyle,
+      issueIds
+    );
+    if (fixedCount > 0) {
+      get().updateDocument(fixedDoc, true);
+      const nextReport = lintDocument(fixedDoc, curStyle);
+      set({ lintReport: nextReport });
+      get().showToast("success", `已自动修复 ${fixedCount} 项排版规范问题`);
+    } else {
+      get().showToast("info", "当前没有可自动修复的问题");
+    }
+    return fixedCount;
+  },
 
   setProviderConfig: (cfg) => {
     try {
@@ -347,9 +741,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const cur = get().document;
     set({
       activeStyleId: styleId,
-      document: { ...cur, styleProfileId: styleId, updatedAt: new Date().toISOString() },
+      document: {
+        ...cur,
+        styleProfileId: styleId,
+        updatedAt: new Date().toISOString(),
+      },
       isDirty: get().activeFileKind === "onedoc" ? true : get().isDirty,
     });
+    scheduleAutoSaveIfNeeded(get);
   },
 
   saveStyleProfile: async (profile) => {
@@ -403,7 +802,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       // ignore
     }
     const nextActive =
-      get().activeStyleId === styleId ? BUILTIN_STYLE_PRESETS[0].id : get().activeStyleId;
+      get().activeStyleId === styleId
+        ? BUILTIN_STYLE_PRESETS[0].id
+        : get().activeStyleId;
     set({ customStyles: next, activeStyleId: nextActive });
   },
 
@@ -448,10 +849,31 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearSelection: () => set({ selectedBlockIds: [] }),
 
+  insertBlockAfterSelected: (block) => {
+    const cur = get().document;
+    const selected = get().selectedBlockIds;
+    let insertIdx = cur.blocks.length;
+    if (selected.length > 0) {
+      const lastId = selected[selected.length - 1];
+      const found = cur.blocks.findIndex((b) => b.id === lastId);
+      if (found !== -1) {
+        insertIdx = found + 1;
+      }
+    }
+    const nextBlocks = [
+      ...cur.blocks.slice(0, insertIdx),
+      block,
+      ...cur.blocks.slice(insertIdx),
+    ];
+    get().updateDocument({ ...cur, blocks: nextBlocks }, true);
+    set({ selectedBlockIds: [block.id] });
+    get().requestScrollToBlock(block.id);
+  },
+
   updateDocument: (nextDoc, pushUndo = true) => {
     const prev = get().document;
     const undoStack = pushUndo
-      ? [...get().undoStack.slice(-19), prev]
+      ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
       : get().undoStack;
     const nextRaw =
       get().activeFileKind === "txt" ? get().rawText : astToMarkdown(nextDoc);
@@ -459,13 +881,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       document: { ...nextDoc, updatedAt: new Date().toISOString() },
       rawText: nextRaw,
       undoStack,
+      redoStack: pushUndo ? [] : get().redoStack,
       isDirty: get().activeFilePath !== null,
     });
+    scheduleAutoSaveIfNeeded(get);
   },
 
   updateRawText: (text) => {
     const kind = get().activeFileKind;
     const curDoc = get().document;
+    const undoStack = [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc];
+
     if (kind === "txt") {
       const lines = text.replace(/\r\n/g, "\n").split("\n");
       const blocks: DocBlock[] = lines
@@ -479,8 +905,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         rawText: text,
         document: { ...curDoc, blocks, updatedAt: new Date().toISOString() },
+        undoStack,
+        redoStack: [],
         isDirty: get().activeFilePath !== null,
       });
+      scheduleAutoSaveIfNeeded(get);
       return;
     }
 
@@ -493,20 +922,59 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       rawText: text,
       document: parsed,
+      undoStack,
+      redoStack: [],
       isDirty: get().activeFilePath !== null,
     });
+    scheduleAutoSaveIfNeeded(get);
   },
 
   undo: () => {
     const stack = get().undoStack;
     if (stack.length === 0) return;
+    const cur = get().document;
     const prev = stack[stack.length - 1];
+    const nextRaw =
+      get().activeFileKind === "txt"
+        ? prev.blocks
+            .map((b) =>
+              b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : ""
+            )
+            .join("\n")
+        : astToMarkdown(prev);
     set({
       document: prev,
-      rawText: astToMarkdown(prev),
+      rawText: nextRaw,
       undoStack: stack.slice(0, -1),
+      redoStack: [...get().redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       pendingDiff: null,
+      isDirty: get().activeFilePath !== null,
     });
+    scheduleAutoSaveIfNeeded(get);
+  },
+
+  redo: () => {
+    const rStack = get().redoStack;
+    if (rStack.length === 0) return;
+    const cur = get().document;
+    const next = rStack[rStack.length - 1];
+    const nextRaw =
+      get().activeFileKind === "txt"
+        ? next.blocks
+            .map((b) =>
+              b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : ""
+            )
+            .join("\n")
+        : astToMarkdown(next);
+    set({
+      document: next,
+      rawText: nextRaw,
+      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      redoStack: rStack.slice(0, -1),
+      pendingDiff: null,
+      isDirty: get().activeFilePath !== null,
+    });
+    scheduleAutoSaveIfNeeded(get);
   },
 
   applyAgentProposal: (summary, proposedBlocks, newTitle) => {
@@ -545,12 +1013,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       updatedAt: new Date().toISOString(),
     };
     set({
-      undoStack: [...get().undoStack.slice(-19), cur],
+      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      redoStack: [],
       document: nextDoc,
       rawText: astToMarkdown(nextDoc),
       pendingDiff: remaining,
       isDirty: get().activeFilePath !== null,
     });
+    scheduleAutoSaveIfNeeded(get);
   },
 
   rejectDiffEntry: (key) => {
@@ -580,12 +1050,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       updatedAt: new Date().toISOString(),
     };
     set({
-      undoStack: [...get().undoStack.slice(-19), cur],
+      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      redoStack: [],
       document: nextDoc,
       rawText: astToMarkdown(nextDoc),
       pendingDiff: null,
       isDirty: get().activeFilePath !== null,
     });
+    scheduleAutoSaveIfNeeded(get);
     get().showToast("success", "已应用全部 AI 修改建议");
   },
 
@@ -636,6 +1108,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         fileTree: tree,
         customStyles: merged,
       });
+      void refreshAgentSessions().catch(() => {});
     } catch (e) {
       get().showToast("error", `打开工作区失败: ${String(e)}`);
     }
@@ -675,8 +1148,33 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  requestOpenFileNode: async (node) => {
+    if (node.isDir || !isTauriRuntime()) return;
+    if (node.path === get().activeFilePath) return;
+    if (get().isDirty) {
+      cancelAutoSaveTimer();
+      set({ pendingSwitchNode: node });
+      return;
+    }
+    await get().openFileNode(node);
+  },
+
+  confirmSwitchFile: async (action) => {
+    const target = get().pendingSwitchNode;
+    if (action === "cancel" || !target) {
+      set({ pendingSwitchNode: null });
+      return;
+    }
+    if (action === "save") {
+      await get().saveActiveFile({ silent: true });
+    }
+    set({ pendingSwitchNode: null });
+    await get().openFileNode(target);
+  },
+
   openFileNode: async (node) => {
     if (node.isDir || !isTauriRuntime()) return;
+    cancelAutoSaveTimer();
     try {
       const res = await readWorkspaceFile(node.path);
       if (res.kind === "docx") {
@@ -685,9 +1183,49 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFileName: res.name,
           activeFileKind: "docx",
           pendingDiff: null,
+          pendingSwitchNode: null,
           selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
+        void switchDocumentSession(res.path);
+        return;
+      }
+
+      if (res.kind === "pdf") {
+        const lines = res.content.replace(/\r\n/g, "\n").split("\n");
+        const blocks: DocBlock[] = lines
+          .filter((l) => l.trim().length > 0)
+          .map((l, idx) => ({
+            type: "paragraph",
+            id: `pdf-${idx}`,
+            runs: [{ text: l }],
+            indent: false,
+          }));
+        const doc: DocDocument = {
+          id: `pdf-${Date.now()}`,
+          title: res.name.replace(/\.pdf$/i, ""),
+          styleProfileId: get().activeStyleId,
+          updatedAt: new Date().toISOString(),
+          blocks,
+        };
+        set({
+          activeFilePath: res.path,
+          activeFileName: res.name,
+          activeFileKind: "pdf",
+          document: doc,
+          rawText: res.content,
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          isDirty: false,
+        });
+        void switchDocumentSession(res.path);
         return;
       }
 
@@ -705,9 +1243,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           rawText: astToMarkdown(doc),
           activeStyleId: styleId,
           pendingDiff: null,
+          pendingSwitchNode: null,
           selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
+        void switchDocumentSession(res.path);
         return;
       }
 
@@ -734,9 +1277,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           document: doc,
           rawText: res.content,
           pendingDiff: null,
+          pendingSwitchNode: null,
           selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
+        void switchDocumentSession(res.path);
         return;
       }
 
@@ -753,15 +1301,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         document: doc,
         rawText: res.content,
         pendingDiff: null,
+        pendingSwitchNode: null,
         selectedBlockIds: [],
+        undoStack: [],
+        redoStack: [],
+        lintReport: null,
         isDirty: false,
       });
+      void switchDocumentSession(res.path);
     } catch (e) {
       get().showToast("error", `读取文件失败: ${String(e)}`);
     }
   },
 
   createNewDocumentFile: async (rawName, kind) => {
+    cancelAutoSaveTimer();
     const cleanBase = rawName.trim().replace(/[\\/:*?"<>|]/g, "_") || "新文档";
     const ext =
       kind === "onedoc"
@@ -792,7 +1346,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         {
           type: "paragraph",
           id: "b-p1",
-          runs: [{ text: "在此开始撰写正文内容，或使用右侧 AI Agent 快速生成大纲与全文。" }],
+          runs: [
+            {
+              text: "在此开始撰写正文内容，或使用右侧 AI Agent 快速生成大纲与全文。",
+            },
+          ],
         },
       ],
     };
@@ -817,8 +1375,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           document: newDoc,
           rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
           pendingDiff: null,
+          pendingSwitchNode: null,
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
+        void switchDocumentSession(fullPath);
         get().showToast("success", `已创建文件 ${fileName}`);
       } catch (e) {
         get().showToast("error", `创建文件失败: ${String(e)}`);
@@ -831,6 +1394,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         document: newDoc,
         rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
         pendingDiff: null,
+        pendingSwitchNode: null,
+        undoStack: [],
+        redoStack: [],
+        lintReport: null,
         isDirty: false,
       });
     }
@@ -838,6 +1405,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   importDocxAsActiveDocument: async (docxPath) => {
     if (!isTauriRuntime()) return;
+    cancelAutoSaveTimer();
     try {
       const imported = await importDocxToAst(docxPath, get().activeStyleId);
       const md = astToMarkdown(imported);
@@ -856,9 +1424,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           document: imported,
           rawText: md,
           pendingDiff: null,
+          pendingSwitchNode: null,
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
-        get().showToast("success", `已将 .docx 语义导入为 ${baseName}_导入.onedoc.json`);
+        void switchDocumentSession(target);
+        get().showToast(
+          "success",
+          `已将 .docx 语义导入为 ${baseName}_导入.onedoc.json`
+        );
       } else {
         set({
           activeFilePath: null,
@@ -867,6 +1443,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           document: imported,
           rawText: md,
           pendingDiff: null,
+          pendingSwitchNode: null,
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
           isDirty: false,
         });
         get().showToast("success", "已将该 .docx 内容导入当前编辑画布");
@@ -876,10 +1456,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  saveActiveFile: async () => {
+  saveActiveFile: async (opts) => {
+    cancelAutoSaveTimer();
+    const silent = Boolean(opts?.silent);
     const { activeFilePath, activeFileKind, document, rawText } = get();
     if (!activeFilePath || !isTauriRuntime()) {
-      await get().exportActiveDocx();
+      if (!silent) {
+        await get().exportActiveDocx();
+      }
+      return;
+    }
+    if (activeFileKind === "docx" || activeFileKind === "pdf") {
+      if (!silent) {
+        get().showToast("info", "只读文件不支持覆盖保存，请使用导出功能");
+      }
       return;
     }
     try {
@@ -888,10 +1478,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? JSON.stringify(document, null, 2)
           : rawText;
       await writeTextFile(activeFilePath, payload);
-      set({ isDirty: false });
-      get().showToast("success", `已保存 ${get().activeFileName}`);
+      set({ isDirty: false, lastSavedAt: new Date().toISOString() });
+      if (!silent) {
+        get().showToast("success", `已保存 ${get().activeFileName}`);
+      }
     } catch (e) {
-      get().showToast("error", `保存失败: ${String(e)}`);
+      if (!silent) {
+        get().showToast("error", `保存失败: ${String(e)}`);
+      }
     }
   },
 
@@ -903,28 +1497,113 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { document, workspacePath } = get();
     const style = get().getActiveStyle();
 
-    let outputPath: string | null = null;
-    if (explicitPath) {
-      const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(explicitPath);
-      outputPath =
-        !isAbs && workspacePath
-          ? `${workspacePath.replace(/[\\/]+$/, "")}\\${explicitPath.replace(/^[\\/]+/, "")}`
-          : explicitPath;
-    } else {
-      const defaultPath = workspacePath
-        ? `${workspacePath.replace(/[\\/]+$/, "")}\\${document.title || "OneDoc导出"}.docx`
-        : `${document.title || "OneDoc导出"}.docx`;
-      outputPath = await pickSaveDocxPath(defaultPath);
-    }
+    const candidate = resolveExportOutputPath(
+      explicitPath,
+      workspacePath,
+      `${document.title || "OneDoc导出"}.docx`
+    );
+    const outputPath = candidate.isExplicit
+      ? candidate.path
+      : await pickSaveDocxPath(candidate.path);
 
     if (!outputPath) return null;
     try {
-      const written = await exportDocx(document, style, outputPath);
+      const written = await exportDocx(document, style, outputPath, workspacePath);
       await get().refreshFileTree();
       get().showToast("success", `已编译导出规范 Word 文档：${written}`);
       return written;
     } catch (e) {
       get().showToast("error", `导出 .docx 失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  exportActivePdf: async (explicitPath) => {
+    if (!isTauriRuntime()) {
+      get().triggerPrintFallback();
+      const res: PdfExportResult = {
+        ok: false,
+        fallbackPrint: true,
+        message: "当前处于浏览器预览模式，已触发系统打印导出 PDF",
+      };
+      get().showToast("info", res.message);
+      return res;
+    }
+    const { document, workspacePath } = get();
+    const style = get().getActiveStyle();
+
+    const candidate = resolveExportOutputPath(
+      explicitPath,
+      workspacePath,
+      `${document.title || "OneDoc导出"}.pdf`
+    );
+    const outputPath = candidate.isExplicit
+      ? candidate.path
+      : await pickSavePdfPath(candidate.path);
+
+    if (!outputPath) return null;
+    try {
+      const res = await exportPdf(document, style, outputPath, workspacePath);
+      if (res.ok) {
+        await get().refreshFileTree();
+        get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
+      } else if (res.fallbackPrint) {
+        get().triggerPrintFallback();
+        if (typeof window !== "undefined" && typeof window.print === "function") {
+          window.setTimeout(() => window.print(), 60);
+        }
+        get().showToast("info", res.message);
+      } else {
+        get().showToast("error", res.message || "导出 PDF 失败");
+      }
+      return res;
+    } catch (e) {
+      get().showToast("error", `导出 PDF 失败: ${String(e)}`);
+      return {
+        ok: false,
+        message: String(e),
+      };
+    }
+  },
+
+  exportActiveRedlineDocx: async (explicitPath) => {
+    const diff = get().pendingDiff;
+    if (!diff) {
+      get().showToast("info", "当前没有待审核的修订对比 (Diff)");
+      return null;
+    }
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中导出带修订痕迹的 .docx 文档");
+      return null;
+    }
+    const { document, workspacePath } = get();
+    const style = get().getActiveStyle();
+
+    const candidate = resolveExportOutputPath(
+      explicitPath,
+      workspacePath,
+      `${document.title || "OneDoc导出"}_修订对比.docx`
+    );
+    const outputPath = candidate.isExplicit
+      ? candidate.path
+      : await pickSaveDocxPath(candidate.path);
+
+    if (!outputPath) return null;
+    try {
+      const baseDoc: DocDocument = { ...document, blocks: diff.baseBlocks };
+      const proposedDoc: DocDocument = { ...document, blocks: diff.proposedBlocks };
+      const written = await exportDocxRedline(
+        baseDoc,
+        proposedDoc,
+        style,
+        outputPath,
+        "OneDoc AI"
+      );
+      await get().refreshFileTree();
+      get().showToast("success", `已导出修订对比 Word 文档：${written}`);
+      return written;
+    } catch (e) {
+      get().showToast("error", `导出修订对比 .docx 失败: ${String(e)}`);
       return null;
     }
   },
@@ -949,7 +1628,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       messages: get().messages.map((m) => (m.id === id ? { ...m, ...patch } : m)),
     }),
 
+  setMessages: (messages) => set({ messages }),
+
   clearMessages: () => set({ messages: [] }),
+
+  setSessions: (sessions) => set({ sessions }),
+
+  setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
 
   setAgentRunning: (isAgentRunning, requestId = null) =>
     set({ isAgentRunning, activeRequestId: requestId }),
