@@ -332,6 +332,40 @@ try {
     preview: "已审阅投标文件并提出 3 点修改建议。",
   });
 
+  // Seed a second session for doc-alpha so delete_session with docKey verifies filter preservation
+  appendSessionMessages(tmpWsDir, "sess-alpha-2", [
+    {
+      role: "user",
+      content: "继续补充年度报告第三章",
+      timestamp: 1700000008000,
+    },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "已补充第三章内容。" }],
+      api: "openai-completions",
+      provider: "custom",
+      model: "deepseek-chat",
+      usage: {
+        input: 5,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 10,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: 1700000009000,
+    },
+  ]);
+  saveSessionMeta(tmpWsDir, {
+    sessionId: "sess-alpha-2",
+    docKey: "doc-alpha.onedoc.json",
+    title: "继续补充年度报告第三章",
+    updatedAt: "2026-11-26T11:00:00.000Z",
+    messageCount: 2,
+    preview: "已补充第三章内容。",
+  });
+
   // Legacy .jsonl file without companion .meta.json
   appendSessionMessages(tmpWsDir, "sess-legacy", [
     {
@@ -359,8 +393,8 @@ try {
   ]);
 
   // Direct sessionStore sanity checks
-  assert.equal(listSessions(tmpWsDir).length, 3);
-  assert.equal(listSessions(tmpWsDir, "doc-alpha.onedoc.json").length, 1);
+  assert.equal(listSessions(tmpWsDir).length, 4);
+  assert.equal(listSessions(tmpWsDir, "doc-alpha.onedoc.json").length, 2);
   const directLegacy = loadSession(tmpWsDir, "sess-legacy");
   assert.ok(directLegacy);
   assert.equal(directLegacy.meta, undefined);
@@ -373,10 +407,11 @@ try {
     (e) => e.type === "sessions_list",
     "sessions_list all"
   );
-  assert.equal(allList.sessions.length, 3);
+  assert.equal(allList.sessions.length, 4);
   assert.equal(allList.sessions[0].sessionId, "sess-beta");
-  assert.equal(allList.sessions[1].sessionId, "sess-alpha");
-  assert.equal(allList.sessions[2].sessionId, "sess-legacy");
+  assert.equal(allList.sessions[1].sessionId, "sess-alpha-2");
+  assert.equal(allList.sessions[2].sessionId, "sess-alpha");
+  assert.equal(allList.sessions[3].sessionId, "sess-legacy");
 
   // RPC list_sessions (filtered by docKey)
   events.length = 0;
@@ -389,8 +424,9 @@ try {
     (e) => e.type === "sessions_list",
     "sessions_list filtered"
   );
-  assert.equal(filteredList.sessions.length, 1);
-  assert.equal(filteredList.sessions[0].sessionId, "sess-alpha");
+  assert.equal(filteredList.sessions.length, 2);
+  assert.equal(filteredList.sessions[0].sessionId, "sess-alpha-2");
+  assert.equal(filteredList.sessions[1].sessionId, "sess-alpha");
 
   // RPC load_session (with meta & thinking)
   events.length = 0;
@@ -423,16 +459,35 @@ try {
   assert.equal(legacyLoaded.docKey, null);
   assert.equal(legacyLoaded.messages.length, 2);
 
-  // RPC delete_session
+  // RPC delete_session with docKey preserves docKey filter in returned sessions_list
   events.length = 0;
-  send({ type: "delete_session", workspacePath: tmpWsDir, sessionId: "sess-alpha" });
+  send({
+    type: "delete_session",
+    workspacePath: tmpWsDir,
+    sessionId: "sess-alpha",
+    docKey: "doc-alpha.onedoc.json",
+  });
+  const afterFilteredDeleteList = await waitForEvent(
+    (e) => e.type === "sessions_list",
+    "sessions_list after filtered delete"
+  );
+  assert.equal(afterFilteredDeleteList.sessions.length, 1);
+  assert.equal(afterFilteredDeleteList.sessions[0].sessionId, "sess-alpha-2");
+  assert.equal(deleteSession(tmpWsDir, "sess-alpha"), false);
+
+  // RPC delete_session without docKey returns all remaining sessions
+  events.length = 0;
+  send({
+    type: "delete_session",
+    workspacePath: tmpWsDir,
+    sessionId: "sess-alpha-2",
+  });
   const afterDeleteList = await waitForEvent(
     (e) => e.type === "sessions_list",
-    "sessions_list after delete"
+    "sessions_list after unfiltered delete"
   );
   assert.equal(afterDeleteList.sessions.length, 2);
-  assert.ok(!afterDeleteList.sessions.some((s) => s.sessionId === "sess-alpha"));
-  assert.equal(deleteSession(tmpWsDir, "sess-alpha"), false);
+  assert.ok(!afterDeleteList.sessions.some((s) => s.sessionId === "sess-alpha-2"));
 
   events.length = 0;
   send({ type: "abort" });

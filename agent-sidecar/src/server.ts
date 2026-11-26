@@ -436,7 +436,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           ? cmd.workspacePath
           : config.workspacePath;
       deleteSession(wsPath, cmd.sessionId);
-      const sessions = listSessions(wsPath);
+      const sessions = listSessions(wsPath, cmd.docKey);
       emitEvent({ type: "sessions_list", sessions });
       break;
     }
