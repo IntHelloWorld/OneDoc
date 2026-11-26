@@ -154,19 +154,40 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
     makeHostTool(bridge, {
       name: "list_workspace_files",
       label: "列出工作区文件",
-      description: "列出当前本地工作区中的全部支持文件（docx/md/txt/onedoc）。",
+      description:
+        "列出当前本地工作区中的全部支持文件（.docx / .md / .txt / .pdf / .onedoc.json）。",
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
       name: "read_workspace_file",
       label: "读取参考文件",
-      description: "读取工作区中指定文件的内容（自动解析 .docx / .md / .txt / .onedoc.json 文本）。",
+      description:
+        "读取工作区中指定文件的内容（自动解析 .docx / .pdf / .md / .txt / .onedoc.json 文本，支持 offset/limit 分段读取）。",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "文件绝对路径或工作区相对路径" },
+          offset: { type: "number", description: "起始字符偏移量（可选，默认 0）" },
+          limit: { type: "number", description: "最大读取字符数（可选，默认 12000）" },
         },
         required: ["path"],
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "search_workspace",
+      label: "搜索工作区",
+      description:
+        "在当前工作区的文档文件（.onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回匹配行号与上下文片段。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "搜索关键词或短语" },
+          maxResults: {
+            type: "number",
+            description: "最大返回命中条数（可选，默认 30）",
+          },
+        },
+        required: ["query"],
       },
     }),
     makeHostTool(bridge, {
@@ -192,27 +213,40 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "upsert_blocks",
       label: "局部更新区块",
       description:
-        "在当前文档中局部替换某个区块，或在指定区块后插入新区块（或追加到文末）。适用于局部润色、增补表格或扩写某节。",
+        "在当前文档中局部替换区块、替换连续区块区间、在指定区块后插入新区块、追加到文末，或删除指定区块。",
       parameters: {
         type: "object",
         properties: {
           summary: { type: "string", description: "本次局部修改摘要" },
           mode: {
             type: "string",
-            enum: ["replace", "insert_after", "append"],
+            enum: ["replace", "insert_after", "append", "delete", "replace_range"],
             description: "操作模式",
           },
           targetBlockId: {
             type: "string",
-            description: "目标区块 ID（replace 或 insert_after 时必填）",
+            description: "目标区块 ID（replace / insert_after / 单块 delete 时使用）",
+          },
+          targetBlockIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要批量删除的区块 ID 列表（delete 模式可选）",
+          },
+          startBlockId: {
+            type: "string",
+            description: "区间替换起始区块 ID（replace_range 时必填）",
+          },
+          endBlockId: {
+            type: "string",
+            description: "区间替换结束区块 ID（replace_range 时必填）",
           },
           blocks: {
             type: "array",
-            description: "要写入的 DocBlock 数组",
+            description: "要写入的 DocBlock 数组（delete 模式可省略）",
             items: { type: "object" },
           },
         },
-        required: ["summary", "mode", "blocks"],
+        required: ["summary", "mode"],
       },
     }),
     makeHostTool(bridge, {
@@ -244,6 +278,130 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       },
     }),
     makeHostTool(bridge, {
+      name: "lint_document",
+      label: "文档排版质检",
+      description:
+        "检查当前文档的标题层级、重复编号、图表序号、表格列数一致性、空块、公文规范及系统字体安装情况；可选自动修复。",
+      parameters: {
+        type: "object",
+        properties: {
+          autoFix: {
+            type: "boolean",
+            description: "是否自动修复可自动处理的格式问题（可选）",
+          },
+          checkFonts: {
+            type: "boolean",
+            description: "是否检查当前样式中英文字体在系统中的安装状态（可选）",
+          },
+        },
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "inspect_docx_structure",
+      label: "检查 DOCX 段落结构",
+      description:
+        "读取已有 .docx 文件的段落索引、文本内容、样式 ID、是否在表格中及是否包含绘图对象，用于后续原地修订或批注。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: ".docx 文件绝对路径或工作区相对路径" },
+          startIndex: { type: "number", description: "起始段落索引（可选，默认 0）" },
+          limit: { type: "number", description: "最多返回的段落条数（可选）" },
+        },
+        required: ["path"],
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "patch_existing_docx",
+      label: "无损修订已有 DOCX",
+      description:
+        "在不破坏原 .docx 样式、页眉页脚、主题与嵌入图片的前提下，按段落索引原地替换段落、查找替换、插入段落、删除段落（默认记录为 Word 修订痕迹）或添加批注。",
+      parameters: {
+        type: "object",
+        properties: {
+          sourcePath: {
+            type: "string",
+            description: "源 .docx 文件绝对路径或工作区相对路径",
+          },
+          outputPath: {
+            type: "string",
+            description: "输出 .docx 路径（可选）",
+          },
+          author: {
+            type: "string",
+            description: "修订或批注作者名称（可选，默认 OneDoc AI）",
+          },
+          operations: {
+            type: "array",
+            description: "修订与批注操作列表",
+            items: {
+              type: "object",
+              properties: {
+                op: {
+                  type: "string",
+                  enum: [
+                    "replace_paragraph",
+                    "find_replace",
+                    "insert_after",
+                    "delete_paragraph",
+                    "add_comment",
+                  ],
+                  description: "修订操作类型",
+                },
+                paragraphIndex: {
+                  type: "number",
+                  description:
+                    "目标段落索引（replace_paragraph / insert_after / delete_paragraph / add_comment 使用）",
+                },
+                newText: {
+                  type: "string",
+                  description: "替换后的新段落文本（replace_paragraph 时使用）",
+                },
+                find: {
+                  type: "string",
+                  description: "要查找的文本（find_replace 时使用）",
+                },
+                replace: {
+                  type: "string",
+                  description: "替换后的文本（find_replace 时使用）",
+                },
+                occurrence: {
+                  type: "number",
+                  description: "仅替换第 N 次匹配（1-based，find_replace 可选）",
+                },
+                text: {
+                  type: "string",
+                  description: "要插入的新段落文本（insert_after 时使用）",
+                },
+                styleId: {
+                  type: "string",
+                  description: "插入段落沿用的样式 ID（insert_after 可选）",
+                },
+                targetText: {
+                  type: "string",
+                  description: "批注锚定片段文本（add_comment 可选）",
+                },
+                comment: {
+                  type: "string",
+                  description: "批注正文（add_comment 时使用）",
+                },
+                author: {
+                  type: "string",
+                  description: "单条批注作者（add_comment 可选）",
+                },
+                asTrackChange: {
+                  type: "boolean",
+                  description: "是否以 Word 修订痕迹写入（默认 true）",
+                },
+              },
+              required: ["op"],
+            },
+          },
+        },
+        required: ["sourcePath", "operations"],
+      },
+    }),
+    makeHostTool(bridge, {
       name: "export_docx",
       label: "编译导出 DOCX",
       description: "将当前文档按激活的 StyleProfile 确定性编译导出为标准 .docx 文件。",
@@ -253,6 +411,21 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           filename: {
             type: "string",
             description: "可选输出文件名（如 汇报材料.docx），不填则弹出保存对话框",
+          },
+        },
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "export_pdf",
+      label: "导出 PDF",
+      description:
+        "将当前文档按激活的 StyleProfile 导出为 PDF 文件（自动检测 LibreOffice / Word / Edge Headless，不可用时回退系统打印）。",
+      parameters: {
+        type: "object",
+        properties: {
+          filename: {
+            type: "string",
+            description: "可选输出文件名（如 汇报材料.pdf），不填则弹出保存对话框",
           },
         },
       },
