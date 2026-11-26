@@ -1,4 +1,4 @@
-use crate::docx_compiler::{compile_docx_to_file, format_heading_number};
+use crate::docx_compiler::{compile_docx_to_file_with_base, format_heading_number};
 use crate::models::{DocDocument, StyleProfile, TextStyleSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -576,6 +576,7 @@ fn try_libreoffice_pdf(
     doc: &DocDocument,
     style: &StyleProfile,
     abs_pdf_path: &Path,
+    workspace_root: Option<&str>,
 ) -> Option<PdfExportResult> {
     let soffice = find_libreoffice()?;
     let tmp_dir = std::env::temp_dir().join(format!("onedoc_lo_{}", Uuid::new_v4()));
@@ -585,7 +586,10 @@ fn try_libreoffice_pdf(
     }
 
     let tmp_docx = tmp_dir.join("export_source.docx");
-    if compile_docx_to_file(doc, style, &tmp_docx.to_string_lossy()).is_err() {
+    let base_dir = workspace_root
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+    if compile_docx_to_file_with_base(doc, style, &tmp_docx.to_string_lossy(), base_dir).is_err() {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -643,6 +647,7 @@ fn try_word_com_pdf(
     doc: &DocDocument,
     style: &StyleProfile,
     abs_pdf_path: &Path,
+    workspace_root: Option<&str>,
 ) -> Option<PdfExportResult> {
     // Fast check if Word COM ProgID is registered before spawning PowerShell
     let has_word = hidden_program("reg")
@@ -659,7 +664,10 @@ fn try_word_com_pdf(
         return None;
     }
     let tmp_docx = tmp_dir.join("source.docx");
-    if compile_docx_to_file(doc, style, &tmp_docx.to_string_lossy()).is_err() {
+    let base_dir = workspace_root
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+    if compile_docx_to_file_with_base(doc, style, &tmp_docx.to_string_lossy(), base_dir).is_err() {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -715,6 +723,7 @@ fn try_word_com_pdf(
     _doc: &DocDocument,
     _style: &StyleProfile,
     _abs_pdf_path: &Path,
+    _workspace_root: Option<&str>,
 ) -> Option<PdfExportResult> {
     None
 }
@@ -809,11 +818,11 @@ pub fn export_pdf(
         }
     };
 
-    if let Some(res) = try_libreoffice_pdf(doc, style, &abs_pdf) {
+    if let Some(res) = try_libreoffice_pdf(doc, style, &abs_pdf, workspace_root.as_deref()) {
         return Ok(res);
     }
 
-    if let Some(res) = try_word_com_pdf(doc, style, &abs_pdf) {
+    if let Some(res) = try_word_com_pdf(doc, style, &abs_pdf, workspace_root.as_deref()) {
         return Ok(res);
     }
 
