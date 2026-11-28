@@ -15,6 +15,7 @@ fn detect_kind(path: &Path) -> Option<&'static str> {
         return Some("onedoc");
     }
     match path.extension().and_then(|e| e.to_str()).map(|s| s.to_lowercase()).as_deref() {
+        Some("od") => Some("od"),
         Some("docx") => Some("docx"),
         Some("pdf") => Some("pdf"),
         Some("md") | Some("markdown") => Some("md"),
@@ -100,7 +101,7 @@ pub fn read_workspace_file(path: &str) -> Result<WorkspaceFileContent, String> {
         .to_string();
     let kind = detect_kind(p).unwrap_or("txt").to_string();
 
-    if kind == "docx" {
+    if kind == "docx" || kind == "od" {
         return Ok(WorkspaceFileContent {
             path: path.to_string(),
             name,
@@ -230,6 +231,7 @@ fn demo_gov_style() -> StyleProfile {
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),
         category: "gov".to_string(),
+        schema_version: Some(1),
         page: PageSetup {
             size: "A4".to_string(),
             width_mm: 210.0,
@@ -278,7 +280,7 @@ fn demo_gov_style() -> StyleProfile {
             table_cell: spec("仿宋_GB2312", "Times New Roman", 10.5, false, "left", "multiple", 1.15, 0.0),
         },
         numbering: HeadingNumbering {
-            enabled: true,
+            enabled: false,
             h1_pattern: "{zh1}、".to_string(),
             h2_pattern: "（{zh2}）".to_string(),
             h3_pattern: "{n3}.".to_string(),
@@ -296,16 +298,116 @@ fn demo_gov_style() -> StyleProfile {
     }
 }
 
+fn demo_modern_report_style() -> StyleProfile {
+    let spec = |size: f64,
+                bold: bool,
+                color: &str,
+                align: &str,
+                line_val: f64,
+                before: f64,
+                after: f64,
+                keep: Option<bool>,
+                border_bottom: Option<bool>,
+                bg: Option<&str>| TextStyleSpec {
+        font_zh: "微软雅黑".to_string(),
+        font_en: "Calibri".to_string(),
+        size_pt: size,
+        bold,
+        italic: false,
+        color: color.to_string(),
+        align: align.to_string(),
+        line_spacing_rule: "multiple".to_string(),
+        line_spacing_value: line_val,
+        space_before_pt: before,
+        space_after_pt: after,
+        first_line_indent_chars: 0.0,
+        keep_with_next: keep,
+        border_bottom,
+        background_color: bg.map(String::from),
+    };
+    StyleProfile {
+        id: "modern-report".to_string(),
+        name: "现代技术/商业报告".to_string(),
+        description: "清爽微软雅黑 + Calibri 混排，适合产品白皮书、研发方案与工作汇报".to_string(),
+        category: "report".to_string(),
+        schema_version: Some(1),
+        page: PageSetup {
+            size: "A4".to_string(),
+            width_mm: 210.0,
+            height_mm: 297.0,
+            margin_top_mm: 25.4,
+            margin_bottom_mm: 25.4,
+            margin_left_mm: 28.0,
+            margin_right_mm: 28.0,
+        },
+        header_footer: HeaderFooterConfig {
+            show_header: true,
+            header_text: "OneDoc 技术与业务交付文档".to_string(),
+            header_border_bottom: true,
+            show_footer: true,
+            footer_text: "内部技术资料 · 请注意保密".to_string(),
+            show_page_number: true,
+            page_number_format: "of_total".to_string(),
+            page_number_align: "right".to_string(),
+            different_first_page: None,
+            different_odd_even: None,
+            even_header_text: None,
+            first_page_header_text: None,
+            first_page_footer_text: None,
+        },
+        colors: ColorPalette {
+            primary: "#1D4ED8".to_string(),
+            accent: "#2563EB".to_string(),
+            text: "#1E293B".to_string(),
+            muted: "#64748B".to_string(),
+            border: "#CBD5E1".to_string(),
+            table_header_bg: "#1E3A8A".to_string(),
+            table_zebra_bg: "#F8FAFC".to_string(),
+            callout_bg: "#EFF6FF".to_string(),
+        },
+        typography: TypographySet {
+            title: spec(22.0, true, "#0F172A", "left", 1.25, 0.0, 8.0, None, None, None),
+            subtitle: spec(12.0, false, "#475569", "left", 1.4, 0.0, 16.0, None, Some(true), None),
+            h1: spec(16.0, true, "#1E3A8A", "left", 1.35, 16.0, 6.0, Some(true), Some(true), None),
+            h2: spec(14.0, true, "#1E293B", "left", 1.35, 12.0, 4.0, Some(true), None, None),
+            h3: spec(12.0, true, "#334155", "left", 1.35, 8.0, 3.0, Some(true), None, None),
+            h4: spec(10.5, true, "#475569", "left", 1.35, 6.0, 2.0, Some(true), None, None),
+            body: spec(10.5, false, "#1E293B", "justify", 1.5, 0.0, 6.0, None, None, None),
+            quote: spec(10.0, false, "#334155", "left", 1.45, 4.0, 8.0, None, None, Some("#EFF6FF")),
+            caption: spec(9.5, true, "#475569", "center", 1.25, 8.0, 4.0, None, None, None),
+            table_header: spec(10.0, true, "#FFFFFF", "left", 1.2, 0.0, 0.0, None, None, None),
+            table_cell: spec(9.5, false, "#1E293B", "left", 1.25, 0.0, 0.0, None, None, None),
+        },
+        numbering: HeadingNumbering {
+            enabled: false,
+            h1_pattern: "{n1}. ".to_string(),
+            h2_pattern: "{n1}.{n2} ".to_string(),
+            h3_pattern: "{n1}.{n2}.{n3} ".to_string(),
+            h4_pattern: "{n1}.{n2}.{n3}.{n4} ".to_string(),
+        },
+        table: TableStyleSpec {
+            style: "zebra".to_string(),
+            border_color: "#CBD5E1".to_string(),
+            header_bg: "#1E3A8A".to_string(),
+            header_text_color: "#FFFFFF".to_string(),
+            zebra_bg: "#F8FAFC".to_string(),
+            repeat_header: true,
+            cell_padding_pt: 4.5,
+        },
+    }
+}
+
 pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
     let root = Path::new(target_dir);
     fs::create_dir_all(root).map_err(|e| format!("创建示例工作区失败: {e}"))?;
 
-    // 1. Sample .onedoc.json
+    // 1. Sample .od (pure-source OneDoc container with explicit heading num_prefix)
+    let report_style = demo_modern_report_style();
     let onedoc = DocDocument {
         id: "sample-report-01".to_string(),
         title: "OneDoc 智能文档工程平台建设方案".to_string(),
-        style_profile_id: "modern-report".to_string(),
-        updated_at: "2026-11-23T12:00:00Z".to_string(),
+        style_profile_id: report_style.id.clone(),
+        updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
                 id: "s-title".to_string(),
@@ -319,6 +421,8 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 id: "s-h1".to_string(),
                 level: 1,
                 text: "建设背景与核心痛点".to_string(),
+                num_prefix: Some("1. ".to_string()),
+                numbered: None,
             },
             DocBlock::Paragraph {
                 id: "s-p1".to_string(),
@@ -347,6 +451,8 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 id: "s-h2".to_string(),
                 level: 1,
                 text: "核心能力对比".to_string(),
+                num_prefix: Some("2. ".to_string()),
+                numbered: None,
             },
             DocBlock::Table {
                 id: "s-t1".to_string(),
@@ -364,9 +470,14 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
             },
         ],
     };
-    let onedoc_json = serde_json::to_string_pretty(&onedoc).map_err(|e| e.to_string())?;
-    fs::write(root.join("01_项目建设方案.onedoc.json"), onedoc_json)
-        .map_err(|e| e.to_string())?;
+    let od_path = root.join("01_项目建设方案.od");
+    crate::od_format::write_od_file(
+        &od_path,
+        &onedoc,
+        &report_style,
+        &std::collections::BTreeMap::new(),
+        Some(root),
+    )?;
 
     // 2. Sample real .docx compiled with GB/T 9704 style (can be previewed and extracted!)
     let gov_style = demo_gov_style();
@@ -374,7 +485,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
         id: "sample-gov-02".to_string(),
         title: "关于开展全员数字化公文规范试点的通知".to_string(),
         style_profile_id: gov_style.id.clone(),
-        updated_at: "2026-11-23T12:00:00Z".to_string(),
+        updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
                 id: "g-t".to_string(),
@@ -388,6 +499,8 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 id: "g-h1".to_string(),
                 level: 1,
                 text: "工作目标".to_string(),
+                num_prefix: Some("一、".to_string()),
+                numbered: None,
             },
             DocBlock::Paragraph {
                 id: "g-p1".to_string(),
@@ -401,6 +514,8 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 id: "g-h2".to_string(),
                 level: 2,
                 text: "统一字体与行距标准".to_string(),
+                num_prefix: Some("（一）".to_string()),
+                numbered: None,
             },
             DocBlock::Paragraph {
                 id: "g-p2".to_string(),
@@ -441,6 +556,19 @@ mod tests {
         create_sample_workspace(&dir_str).expect("create_sample_workspace failed");
         let tree = scan_workspace(&dir_str).expect("scan_workspace failed");
         assert_eq!(tree.len(), 4);
+        assert!(tree.iter().any(|n| n.name == "01_项目建设方案.od" && n.kind == "od"));
+
+        let od_path = tmp.join("01_项目建设方案.od");
+        assert!(od_path.is_file());
+        let od_meta = read_workspace_file(&od_path.to_string_lossy()).expect("read od meta");
+        assert_eq!(od_meta.kind, "od");
+        assert!(od_meta.content.is_empty());
+        let od_pkg = crate::od_format::read_od_file(&od_path).expect("read_od_file failed");
+        assert!(!od_pkg.template_snapshot.numbering.enabled);
+        assert!(od_pkg.document.blocks.iter().any(|b| matches!(
+            b,
+            DocBlock::Heading { num_prefix: Some(p), .. } if p == "1. "
+        )));
 
         let docx_path = tmp.join("02_公文排版范文_GBT9704.docx");
         assert!(docx_path.exists());

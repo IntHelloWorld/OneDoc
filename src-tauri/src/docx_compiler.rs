@@ -1389,10 +1389,38 @@ fn parse_image_dimensions(bytes: &[u8]) -> (u32, u32) {
 fn resolve_image_source(
     src: &str,
     base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(Vec<u8>, &'static str, &'static str), String> {
     let trimmed = src.trim();
     if trimmed.is_empty() {
         return Err("图片源路径为空".to_string());
+    }
+
+    // 1. Check in-memory / .od ZIP asset map first (e.g. "assets/<sha256_16>.png")
+    if let Some(assets) = extra_assets {
+        let norm_key = trimmed
+            .strip_prefix("./")
+            .unwrap_or(trimmed)
+            .replace('\\', "/");
+        if let Some(bytes) = assets.get(&norm_key).or_else(|| assets.get(trimmed)) {
+            let (ext, mime) = if let Some(sniffed) = sniff_image_format(bytes) {
+                sniffed
+            } else {
+                match Path::new(&norm_key)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("png") => ("png", "image/png"),
+                    Some("jpg") | Some("jpeg") => ("jpg", "image/jpeg"),
+                    Some("gif") => ("gif", "image/gif"),
+                    Some("webp") => ("webp", "image/webp"),
+                    _ => return Err(format!("无法识别内嵌资源图片格式: {norm_key}")),
+                }
+            };
+            return Ok((bytes.clone(), ext, mime));
+        }
     }
 
     let lower = trimmed.to_ascii_lowercase();
@@ -1469,6 +1497,7 @@ fn write_image_block(
     manifest: &mut PackageManifest,
     next_doc_pr_id: &mut usize,
     base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
     content_w_mm: f64,
     content_h_mm: f64,
     src: &str,
@@ -1479,7 +1508,7 @@ fn write_image_block(
 ) -> Result<(), String> {
     let align_val = map_align(align.unwrap_or("center"));
 
-    match resolve_image_source(src, base_dir) {
+    match resolve_image_source(src, base_dir, extra_assets) {
         Ok((bytes, ext, mime)) => {
             let (px_w, px_h) = parse_image_dimensions(&bytes);
             let max_w_emu = (content_w_mm.max(20.0) * 36000.0).round() as i64;
@@ -1647,6 +1676,32 @@ fn write_image_block(
     Ok(())
 }
 
+fn resolve_heading_display_text(
+    level: u8,
+    text: &str,
+    num_prefix: Option<&str>,
+    numbered: Option<bool>,
+    counters: &mut [usize; 4],
+    numbering: &HeadingNumbering,
+) -> String {
+    if let Some(prefix) = num_prefix {
+        return format!("{}{}", prefix, text);
+    }
+    if numbering.enabled && numbered != Some(false) {
+        let lvl = level.clamp(1, 4);
+        let idx = (lvl - 1) as usize;
+        counters[idx] += 1;
+        for j in (idx + 1)..4 {
+            counters[j] = 0;
+        }
+        let prefix = format_heading_number(lvl, counters, numbering);
+        if !prefix.is_empty() && !text.starts_with(prefix.trim()) {
+            return format!("{}{}", prefix, text);
+        }
+    }
+    text.to_string()
+}
+
 struct HeadingPreview {
     level: u8,
     display_text: String,
@@ -1663,19 +1718,22 @@ fn scan_document_outline(doc: &DocDocument, style: &StyleProfile) -> (Vec<Headin
 
     for block in &doc.blocks {
         match block {
-            DocBlock::Heading { level, text, .. } => {
+            DocBlock::Heading {
+                level,
+                text,
+                num_prefix,
+                numbered,
+                ..
+            } => {
                 let lvl = (*level).clamp(1, 4);
-                let idx = (lvl - 1) as usize;
-                counters[idx] += 1;
-                for j in (idx + 1)..4 {
-                    counters[j] = 0;
-                }
-                let prefix = format_heading_number(lvl, &counters, &style.numbering);
-                let display_text = if !prefix.is_empty() && !text.starts_with(prefix.trim()) {
-                    format!("{}{}", prefix, text)
-                } else {
-                    text.clone()
-                };
+                let display_text = resolve_heading_display_text(
+                    lvl,
+                    text,
+                    num_prefix.as_deref(),
+                    *numbered,
+                    &mut counters,
+                    &style.numbering,
+                );
                 previews.push(HeadingPreview {
                     level: lvl,
                     display_text,
@@ -2473,6 +2531,7 @@ fn build_document_xml_and_manifest(
     doc: &DocDocument,
     style: &StyleProfile,
     base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(Vec<u8>, PackageManifest, usize), String> {
     let (heading_previews, ordered_list_count, has_toc) = scan_document_outline(doc, style);
     let sections = split_into_sections(&doc.blocks);
@@ -2547,20 +2606,22 @@ fn build_document_xml_and_manifest(
                     write_run(&mut w, &style.typography.subtitle, &TextRun::plain(text))?;
                     end_el(&mut w, "w:p")?;
                 }
-                DocBlock::Heading { level, text, .. } => {
+                DocBlock::Heading {
+                    level,
+                    text,
+                    num_prefix,
+                    numbered,
+                    ..
+                } => {
                     let lvl = (*level).clamp(1, 4);
-                    let idx = (lvl - 1) as usize;
-                    counters[idx] += 1;
-                    for j in (idx + 1)..4 {
-                        counters[j] = 0;
-                    }
-                    let prefix = format_heading_number(lvl, &counters, &style.numbering);
-                    let display_text =
-                        if !prefix.is_empty() && !text.starts_with(prefix.trim()) {
-                            format!("{}{}", prefix, text)
-                        } else {
-                            text.clone()
-                        };
+                    let display_text = resolve_heading_display_text(
+                        lvl,
+                        text,
+                        num_prefix.as_deref(),
+                        *numbered,
+                        &mut counters,
+                        &style.numbering,
+                    );
 
                     let (style_id, spec) = match lvl {
                         1 => ("Heading1", &style.typography.h1),
@@ -2802,6 +2863,7 @@ fn build_document_xml_and_manifest(
                         &mut manifest,
                         &mut next_doc_pr_id,
                         base_dir,
+                        extra_assets,
                         geom.content_w_mm,
                         geom.content_h_mm,
                         src,
@@ -2859,13 +2921,14 @@ fn build_document_xml_and_manifest(
     Ok((doc_xml, manifest, ordered_list_count))
 }
 
-pub fn compile_docx_bytes_with_base(
+pub fn compile_docx_bytes_with_assets(
     doc: &DocDocument,
     style: &StyleProfile,
     base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<Vec<u8>, String> {
     let (doc_xml, manifest, ordered_list_count) =
-        build_document_xml_and_manifest(doc, style, base_dir)?;
+        build_document_xml_and_manifest(doc, style, base_dir, extra_assets)?;
 
     let buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(buf);
@@ -2903,13 +2966,14 @@ pub fn compile_docx_bytes_with_base(
     Ok(cursor.into_inner())
 }
 
-pub fn compile_docx_to_file_with_base(
+pub fn compile_docx_to_file_with_assets(
     doc: &DocDocument,
     style: &StyleProfile,
     output_path: &str,
     base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<String, String> {
-    let bytes = compile_docx_bytes_with_base(doc, style, base_dir)?;
+    let bytes = compile_docx_bytes_with_assets(doc, style, base_dir, extra_assets)?;
     let path = Path::new(output_path);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -2920,6 +2984,23 @@ pub fn compile_docx_to_file_with_base(
     file.write_all(&bytes)
         .map_err(|e| format!("Failed to write docx bytes: {e}"))?;
     Ok(output_path.to_string())
+}
+
+pub fn compile_docx_bytes_with_base(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    compile_docx_bytes_with_assets(doc, style, base_dir, None)
+}
+
+pub fn compile_docx_to_file_with_base(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    output_path: &str,
+    base_dir: Option<&Path>,
+) -> Result<String, String> {
+    compile_docx_to_file_with_assets(doc, style, output_path, base_dir, None)
 }
 
 pub fn compile_docx_bytes(doc: &DocDocument, style: &StyleProfile) -> Result<Vec<u8>, String> {
@@ -2968,6 +3049,7 @@ pub fn sample_gbt9704_style() -> StyleProfile {
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),
         category: "gov".to_string(),
+        schema_version: Some(1),
         page: PageSetup {
             size: "A4".to_string(),
             width_mm: 210.0,
@@ -3016,7 +3098,7 @@ pub fn sample_gbt9704_style() -> StyleProfile {
             table_cell: make_spec("仿宋_GB2312", "Times New Roman", 10.5, false, "left", "multiple", 1.15, 0.0),
         },
         numbering: HeadingNumbering {
-            enabled: true,
+            enabled: false,
             h1_pattern: "{zh1}、".to_string(),
             h2_pattern: "（{zh2}）".to_string(),
             h3_pattern: "{n3}.".to_string(),
@@ -3081,6 +3163,8 @@ mod tests {
                     id: "b3".to_string(),
                     level: 1,
                     text: "总体要求".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
                 },
                 DocBlock::Paragraph {
                     id: "b4".to_string(),
@@ -3369,16 +3453,22 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "背景概述".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
                 },
                 DocBlock::Heading {
                     id: "h2".to_string(),
                     level: 2,
                     text: "技术路径".to_string(),
+                    num_prefix: Some("（一）".to_string()),
+                    numbered: None,
                 },
                 DocBlock::Heading {
                     id: "h3".to_string(),
                     level: 3,
                     text: "三级细节".to_string(),
+                    num_prefix: None,
+                    numbered: None,
                 },
             ],
         };
@@ -3524,6 +3614,8 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "系统架构".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),
@@ -3595,5 +3687,60 @@ mod tests {
         assert!(land_content_twips > 13000);
         let land_tbl_w = format!("<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", land_content_twips);
         assert!(doc_xml.contains(&land_tbl_w));
+    }
+
+    #[test]
+    fn test_heading_explicit_num_prefix_vs_legacy_fallback_and_unnumbered() {
+        let mut style = sample_gbt9704_style();
+        assert!(!style.numbering.enabled);
+
+        let doc = DocDocument {
+            id: "doc-num".to_string(),
+            title: "编号策略测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-28".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h0".to_string(),
+                    level: 1,
+                    text: "摘要".to_string(),
+                    num_prefix: None,
+                    numbered: Some(false),
+                },
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "显式前缀标题".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h2".to_string(),
+                    level: 1,
+                    text: "无前缀标题".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+            ],
+        };
+
+        // 1. Default (numbering.enabled == false): only explicit num_prefix renders prefix
+        let bytes = compile_docx_bytes(&doc, &style).expect("compile failed");
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let xml = read_zip_string(&mut archive, "word/document.xml");
+        assert!(xml.contains(">摘要<"));
+        assert!(xml.contains(">一、显式前缀标题<"));
+        assert!(xml.contains(">无前缀标题<"));
+        assert!(!xml.contains("二、无前缀标题"));
+
+        // 2. Legacy fallback (numbering.enabled == true): skips numbered=false and explicit num_prefix, auto-numbers only plain None
+        style.numbering.enabled = true;
+        let bytes2 = compile_docx_bytes(&doc, &style).expect("compile legacy failed");
+        let mut archive2 = ZipArchive::new(Cursor::new(bytes2)).unwrap();
+        let xml2 = read_zip_string(&mut archive2, "word/document.xml");
+        assert!(xml2.contains(">摘要<"));
+        assert!(!xml2.contains("一、摘要"));
+        assert!(xml2.contains(">一、显式前缀标题<"));
+        assert!(xml2.contains(">一、无前缀标题<"));
     }
 }

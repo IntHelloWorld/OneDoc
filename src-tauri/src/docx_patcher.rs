@@ -3190,6 +3190,8 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "总则".to_string(),
+                    num_prefix: None,
+                    numbered: None,
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),

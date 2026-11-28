@@ -34,6 +34,7 @@ fn detect_searchable_kind(path: &Path) -> Option<&'static str> {
         .map(|s| s.to_lowercase())
         .as_deref()
     {
+        Some("od") => Some("od"),
         Some("docx") => Some("docx"),
         Some("md") | Some("markdown") => Some("md"),
         Some("txt") => Some("txt"),
@@ -101,6 +102,7 @@ fn read_searchable_lines(path: &Path, kind: &str) -> Option<Vec<String>> {
             let content = fs::read_to_string(path).ok()?;
             Some(content.lines().map(|l| l.to_string()).collect())
         }
+        "od" => crate::od_format::extract_od_plain_lines(path).ok(),
         "onedoc" => {
             let raw = fs::read_to_string(path).ok()?;
             if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -313,8 +315,16 @@ mod tests {
         )
         .unwrap();
 
-        // Supported .docx
+        // Supported .docx & .od
         let style = sample_gbt9704_style();
+        crate::od_format::write_od_file(
+            &dir.join("proposal.od"),
+            &onedoc,
+            &style,
+            &std::collections::BTreeMap::new(),
+            Some(&dir),
+        )
+        .unwrap();
         compile_docx_to_file(
             &onedoc,
             &style,
@@ -370,6 +380,7 @@ mod tests {
         let kinds: Vec<&str> = hits.iter().map(|h| h.kind.as_str()).collect();
         assert!(kinds.contains(&"md"));
         assert!(kinds.contains(&"txt"));
+        assert!(kinds.contains(&"od"));
         assert!(kinds.contains(&"onedoc"));
         assert!(kinds.contains(&"docx"));
         assert!(kinds.contains(&"pdf"));

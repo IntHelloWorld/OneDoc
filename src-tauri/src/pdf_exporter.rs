@@ -290,14 +290,22 @@ pub fn render_document_html(
             "heading" => {
                 let level = val.get("level").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 4) as u8;
                 let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                let idx = (level - 1) as usize;
-                counters[idx] += 1;
-                for c in counters.iter_mut().skip(idx + 1) {
-                    *c = 0;
-                }
-                let prefix = format_heading_number(level, &counters, &style.numbering);
-                let display = if !prefix.is_empty() && !text.starts_with(prefix.trim()) {
+                let num_prefix = val.get("numPrefix").and_then(|v| v.as_str());
+                let numbered = val.get("numbered").and_then(|v| v.as_bool());
+                let display = if let Some(prefix) = num_prefix {
                     format!("{prefix}{text}")
+                } else if style.numbering.enabled && numbered != Some(false) {
+                    let idx = (level - 1) as usize;
+                    counters[idx] += 1;
+                    for c in counters.iter_mut().skip(idx + 1) {
+                        *c = 0;
+                    }
+                    let prefix = format_heading_number(level, &counters, &style.numbering);
+                    if !prefix.is_empty() && !text.starts_with(prefix.trim()) {
+                        format!("{prefix}{text}")
+                    } else {
+                        text.to_string()
+                    }
                 } else {
                     text.to_string()
                 };
@@ -1127,6 +1135,8 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "总体结论".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),

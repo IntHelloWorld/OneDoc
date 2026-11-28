@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +45,15 @@ pub enum DocBlock {
         id: String,
         level: u8,
         text: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "numPrefix",
+            alias = "num_prefix"
+        )]
+        num_prefix: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        numbered: Option<bool>,
     },
     Paragraph {
         id: String,
@@ -321,12 +331,61 @@ pub struct StyleProfile {
     pub name: String,
     pub description: String,
     pub category: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
     pub page: PageSetup,
     pub header_footer: HeaderFooterConfig,
     pub colors: ColorPalette,
     pub typography: TypographySet,
     pub numbering: HeadingNumbering,
     pub table: TableStyleSpec,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OdStyleFile {
+    pub format: String,
+    pub schema_version: u32,
+    pub profile: StyleProfile,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OdManifest {
+    pub format: String,
+    pub schema_version: u32,
+    pub doc_id: String,
+    pub title: String,
+    pub template_id: String,
+    pub template_name: String,
+    pub template_hash: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OdPackagePayload {
+    pub path: String,
+    pub manifest: OdManifest,
+    pub document: DocDocument,
+    pub doc_xml: String,
+    pub template_snapshot: StyleProfile,
+    pub doc_overrides: BTreeMap<String, serde_json::Value>,
+    pub assets: BTreeMap<String, String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OdSaveResult {
+    pub path: String,
+    pub manifest: OdManifest,
+    pub doc_xml: String,
+    pub document: DocDocument,
+    pub assets: BTreeMap<String, String>,
+    pub assets_written: usize,
+    pub assets_removed: usize,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,5 +461,52 @@ mod tests {
         let snake_blocks: Vec<DocBlock> =
             serde_json::from_str(snake_json).expect("snake_case parse failed");
         assert_eq!(snake_blocks.len(), 4);
+    }
+
+    #[test]
+    fn test_heading_num_prefix_and_numbered_backwards_compat() {
+        // Legacy heading without numPrefix/numbered still parses cleanly
+        let legacy: DocBlock =
+            serde_json::from_str(r#"{"type":"heading","id":"h1","level":1,"text":"总则"}"#)
+                .expect("legacy heading parse failed");
+        match &legacy {
+            DocBlock::Heading {
+                num_prefix,
+                numbered,
+                ..
+            } => {
+                assert_eq!(*num_prefix, None);
+                assert_eq!(*numbered, None);
+            }
+            _ => panic!("expected Heading"),
+        }
+        let legacy_ser = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_ser.contains("numPrefix"));
+        assert!(!legacy_ser.contains("numbered"));
+
+        // New camelCase and snake_case alias deserialization
+        let camel: DocBlock = serde_json::from_str(
+            r#"{"type":"heading","id":"h2","level":1,"text":"总体要求","numPrefix":"一、","numbered":true}"#,
+        )
+        .expect("camelCase heading parse failed");
+        let camel_ser = serde_json::to_string(&camel).unwrap();
+        assert!(camel_ser.contains("\"numPrefix\":\"一、\""));
+        assert!(camel_ser.contains("\"numbered\":true"));
+
+        let snake: DocBlock = serde_json::from_str(
+            r#"{"type":"heading","id":"h3","level":1,"text":"摘要","num_prefix":"","numbered":false}"#,
+        )
+        .expect("snake_case heading parse failed");
+        match snake {
+            DocBlock::Heading {
+                num_prefix,
+                numbered,
+                ..
+            } => {
+                assert_eq!(num_prefix.as_deref(), Some(""));
+                assert_eq!(numbered, Some(false));
+            }
+            _ => panic!("expected Heading"),
+        }
     }
 }
