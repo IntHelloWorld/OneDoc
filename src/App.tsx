@@ -23,6 +23,7 @@ export default function App() {
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const isDirty = useAppStore((s) => s.isDirty);
   const printRequestedNonce = useAppStore((s) => s.printRequestedNonce);
+  const initInstalledStyles = useAppStore((s) => s.initInstalledStyles);
   const loadWorkspace = useAppStore((s) => s.loadWorkspace);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const undo = useAppStore((s) => s.undo);
@@ -32,9 +33,13 @@ export default function App() {
   useEffect(() => {
     if (isTauriRuntime()) {
       void initPiSidecar();
-      if (workspacePath) {
-        void loadWorkspace(workspacePath);
-      }
+      void initInstalledStyles().finally(() => {
+        if (workspacePath) {
+          void loadWorkspace(workspacePath);
+        }
+      });
+    } else {
+      void initInstalledStyles();
     }
   }, []);
 

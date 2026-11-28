@@ -1,26 +1,60 @@
 import { create } from "zustand";
-import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../presets/stylePresets";
-import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
-import { createPendingDiff, resolveDiffEntry } from "../lib/docDiff";
-import { autoFixLintIssues, lintDocument } from "../lib/docLinter";
-import { astToMarkdown, markdownToAst } from "../lib/markdownCodec";
 import {
+  BUILTIN_STYLE_PRESETS,
+  CURRENT_STYLE_SCHEMA_VERSION,
+  cloneStyleProfile,
+} from "../presets/stylePresets";
+import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
+import {
+  acceptAllDiffs as resolveAcceptAllDiffs,
+  createPendingDiff,
+  rejectAllDiffs as resolveRejectAllDiffs,
+  resolveDiffEntry,
+} from "../lib/docDiff";
+import { autoFixLintIssues, lintDocument } from "../lib/docLinter";
+import {
+  findReferencesToChangedNumbers,
+  renumberDocumentHeadings,
+  type ChangedNumberReferenceHit,
+} from "../lib/headingNumbering";
+import { astToMarkdown, markdownToAst } from "../lib/markdownCodec";
+import { blocksToOdXml, odXmlToBlocks } from "../lib/odXmlCodec";
+import {
+  applyStyleOverrides,
+  computeStyleFingerprint,
+  detectTemplateUpgradeConflicts,
+  diffStyleToOverrides,
+  validateStyleProfile,
+} from "../lib/styleOverrides";
+import {
+  analyzeDocxStyles,
+  applyRoleMappingToProfile,
   checkInstalledFonts,
   createSampleWorkspace,
+  deleteInstalledStyle,
   exportDocx,
   exportDocxRedline,
   exportPdf,
+  exportStyleOds,
   extractDocxStyleProfile,
-  importDocxToAst,
+  importDocxToAstWithMapping,
+  importStyleOds,
   isTauriRuntime,
-  loadWorkspaceStyles,
+  listInstalledStyles,
+  migrateLegacyStyles,
+  migrateOnedocToOd,
   pickDocxFile,
+  pickExportOdsPath,
+  pickImportOdsFile,
   pickSaveDocxPath,
+  pickSaveOdPath,
   pickSavePdfPath,
   pickWorkspaceFolder,
+  readOdFile,
   readWorkspaceFile,
-  saveWorkspaceStyle,
+  saveInstalledStyle,
   scanWorkspace,
+  writeOdFile,
   writeTextFile,
 } from "../lib/tauriBridge";
 import type {
@@ -36,21 +70,68 @@ import type {
   DocBlock,
   DocDocument,
   FontCheckResult,
+  HeadingRenumberChange,
   LintReport,
+  OdManifest,
   PdfExportResult,
   PendingDiff,
 } from "../types/document";
-import type { StyleProfile } from "../types/style";
+import type {
+  DocStyleOverrides,
+  DocxStyleAnalysis,
+  StyleOverrideConflict,
+  StyleProfile,
+} from "../types/style";
 import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
 
 const STORAGE_PROVIDER_KEY = "onedoc.providerConfig.v1";
 const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
+const STORAGE_LEGACY_MIGRATED_KEY = "onedoc.legacyStylesMigrated.v1";
+const STORAGE_MIGRATED_WORKSPACES_KEY = "onedoc.migratedStyleWorkspaces.v1";
 const STORAGE_WORKSPACE_KEY = "onedoc.lastWorkspace.v1";
 const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";
 
 const MAX_UNDO_STEPS = 50;
 
+const IDENTITY_OVERRIDE_POINTERS = new Set([
+  "/id",
+  "/name",
+  "/description",
+  "/category",
+  "/schemaVersion",
+]);
+
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Reference cache so getActiveStyle() returns a stable reference when templateSnapshot & docOverrides haven't changed
+let cachedActiveSnap: StyleProfile | null = null;
+let cachedActiveOverrides: DocStyleOverrides | null = null;
+let cachedEffectiveStyle: StyleProfile | null = null;
+
+function computeCachedEffectiveStyle(
+  templateSnapshot: StyleProfile,
+  docOverrides: DocStyleOverrides
+): StyleProfile {
+  if (
+    cachedActiveSnap === templateSnapshot &&
+    cachedActiveOverrides === docOverrides &&
+    cachedEffectiveStyle !== null
+  ) {
+    return cachedEffectiveStyle;
+  }
+  const keys = Object.keys(docOverrides);
+  let effective: StyleProfile;
+  if (keys.length === 0) {
+    effective = templateSnapshot;
+  } else {
+    const applied = applyStyleOverrides(templateSnapshot, docOverrides);
+    effective = applied.validationError ? templateSnapshot : applied.effective;
+  }
+  cachedActiveSnap = templateSnapshot;
+  cachedActiveOverrides = docOverrides;
+  cachedEffectiveStyle = effective;
+  return effective;
+}
 
 function cancelAutoSaveTimer(): void {
   if (autoSaveTimer !== null) {
@@ -113,6 +194,122 @@ function loadLocalCustomStyles(): StyleProfile[] {
   return [];
 }
 
+function loadMigratedWorkspaces(): Set<string> {
+  try {
+    const raw = localStorage.getItem(STORAGE_MIGRATED_WORKSPACES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return new Set(parsed.map(String));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function markWorkspaceStylesMigrated(wsPath: string): void {
+  try {
+    const set = loadMigratedWorkspaces();
+    set.add(wsPath);
+    localStorage.setItem(
+      STORAGE_MIGRATED_WORKSPACES_KEY,
+      JSON.stringify([...set])
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function sanitizeStyleId(rawId: string): string {
+  const cleaned = rawId
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96);
+  return cleaned || `custom-${Date.now().toString(36)}`;
+}
+
+function normalizeProfileSchema(profile: StyleProfile): StyleProfile {
+  return {
+    ...profile,
+    schemaVersion: profile.schemaVersion ?? CURRENT_STYLE_SCHEMA_VERSION,
+  };
+}
+
+function filterDocumentOverrides(overrides: DocStyleOverrides): DocStyleOverrides {
+  const out: DocStyleOverrides = {};
+  for (const [k, v] of Object.entries(overrides)) {
+    if (!IDENTITY_OVERRIDE_POINTERS.has(k) && v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function computeTemplateUpgradeBanner(
+  snapshot: StyleProfile,
+  overrides: DocStyleOverrides,
+  allStyles: StyleProfile[]
+): TemplateUpgradeBanner | null {
+  const installed = allStyles.find((s) => s.id === snapshot.id);
+  if (!installed) return null;
+  const snapFp = computeStyleFingerprint(normalizeProfileSchema(snapshot));
+  const instFp = computeStyleFingerprint(normalizeProfileSchema(installed));
+  if (snapFp === instFp) return null;
+  const conflicts = detectTemplateUpgradeConflicts(snapshot, installed, overrides);
+  return {
+    templateId: installed.id,
+    templateName: installed.name,
+    conflicts,
+  };
+}
+
+function getPathSeparator(basePath: string | null): string {
+  return basePath && basePath.includes("/") && !basePath.includes("\\")
+    ? "/"
+    : "\\";
+}
+
+function getParentDir(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  return idx >= 0 ? filePath.slice(0, idx) : "";
+}
+
+function getFileBaseName(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  return idx >= 0 ? filePath.slice(idx + 1) : filePath;
+}
+
+function extractHeadingRenumberChanges(
+  before: DocBlock[],
+  after: DocBlock[]
+): HeadingRenumberChange[] {
+  const beforeMap = new Map<string, Extract<DocBlock, { type: "heading" }>>();
+  for (const b of before) {
+    if (b.type === "heading") beforeMap.set(b.id, b);
+  }
+  const changes: HeadingRenumberChange[] = [];
+  for (const b of after) {
+    if (b.type !== "heading") continue;
+    const prev = beforeMap.get(b.id);
+    if (!prev) continue;
+    const oldPrefix = prev.numPrefix ?? "";
+    const newPrefix = b.numPrefix ?? "";
+    if (oldPrefix !== newPrefix) {
+      changes.push({
+        blockId: b.id,
+        level: b.level,
+        oldPrefix,
+        newPrefix,
+        text: b.text,
+      });
+    }
+  }
+  return changes;
+}
+
 function createWelcomeDocument(): DocDocument {
   return {
     id: "welcome-doc",
@@ -134,6 +331,7 @@ function createWelcomeDocument(): DocDocument {
         type: "heading",
         id: "w-h1",
         level: 1,
+        numPrefix: "1. ",
         text: "建设背景与核心设计",
       },
       {
@@ -148,7 +346,7 @@ function createWelcomeDocument(): DocDocument {
             bold: true,
           },
           {
-            text: "。OneDoc 采用“语义 AST + 确定性样式契约”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
+            text: "。OneDoc 采用“纯源 .od 语义 XML + 本机 .ods 样式契约”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
           },
         ],
       },
@@ -163,12 +361,14 @@ function createWelcomeDocument(): DocDocument {
         type: "heading",
         id: "w-h2",
         level: 1,
+        numPrefix: "2. ",
         text: "核心能力与场景矩阵",
       },
       {
         type: "heading",
         id: "w-h2-1",
         level: 2,
+        numPrefix: "2.1 ",
         text: "四大典型文档场景对比",
       },
       {
@@ -207,6 +407,7 @@ function createWelcomeDocument(): DocDocument {
         type: "heading",
         id: "w-h3",
         level: 2,
+        numPrefix: "2.2 ",
         text: "工作区与范文提取流",
       },
       {
@@ -217,18 +418,20 @@ function createWelcomeDocument(): DocDocument {
           [
             { text: "左侧打开本地工作区（或点击" },
             { text: "创建示例工作区", bold: true },
-            { text: "），混合预览 " },
-            { text: ".docx / .md / .txt / .pdf / .onedoc.json", code: true },
+            { text: "），混合管理 " },
+            { text: ".od / .docx / .md / .txt / .pdf", code: true },
             { text: " 文件；" },
           ],
           [
             { text: "在【样式工作室】导入任意外部 " },
             { text: ".docx", code: true },
-            { text: " 范文，自动提取页边距、标题字体与行距参数；" },
+            { text: " 范文或 " },
+            { text: ".ods", code: true },
+            { text: " 模板包，一键安装到本机模板库；" },
           ],
           [
             {
-              text: "点击画布中的任意段落，即可通过右侧 Agent 局部改写并逐块审核 Diff，确认后一键导出标准 ",
+              text: "点击画布中的任意段落，即可通过右侧 Agent 精准改写语义 XML 并逐块审核 Diff，确认后一键导出标准 ",
             },
             { text: ".docx", code: true },
             { text: " 或 PDF。" },
@@ -265,12 +468,7 @@ function resolveExportOutputPath(
   workspacePath: string | null,
   defaultFileName: string
 ): { isExplicit: boolean; path: string } {
-  const sep =
-    workspacePath &&
-    workspacePath.includes("/") &&
-    !workspacePath.includes("\\")
-      ? "/"
-      : "\\";
+  const sep = getPathSeparator(workspacePath);
   if (explicitPath) {
     const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(explicitPath);
     const resolved =
@@ -295,8 +493,9 @@ function serializeDocumentToRawText(
       switch (b.type) {
         case "title":
         case "subtitle":
-        case "heading":
           return b.text;
+        case "heading":
+          return `${b.numPrefix ?? ""}${b.text}`;
         case "paragraph":
           return b.runs.map((r) => r.text).join("");
         case "list":
@@ -327,16 +526,25 @@ function scheduleAutoSaveIfNeeded(get: () => AppState): void {
     !state.isDirty ||
     !state.activeFilePath ||
     !isTauriRuntime() ||
-    (state.activeFileKind !== "onedoc" &&
+    (state.activeFileKind !== "od" &&
+      state.activeFileKind !== "onedoc" &&
       state.activeFileKind !== "md" &&
       state.activeFileKind !== "txt")
   ) {
     return;
   }
+  if (state.activeFileKind === "od" && state.odCorruptError) {
+    return;
+  }
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null;
     const latest = get();
-    if (latest.autoSaveEnabled && latest.isDirty && latest.activeFilePath) {
+    if (
+      latest.autoSaveEnabled &&
+      latest.isDirty &&
+      latest.activeFilePath &&
+      !(latest.activeFileKind === "od" && latest.odCorruptError)
+    ) {
       void latest.saveActiveFile({ silent: true });
     }
   }, 1500);
@@ -348,7 +556,19 @@ export interface ToastNotice {
   text: string;
 }
 
-interface AppState {
+export interface TemplateUpgradeBanner {
+  templateId: string;
+  templateName: string;
+  conflicts: StyleOverrideConflict[];
+}
+
+export interface PendingStyleAnalysis {
+  sourcePath: string;
+  mode: "extract" | "convert";
+  analysis: DocxStyleAnalysis;
+}
+
+export interface AppState {
   workspacePath: string | null;
   fileTree: FileTreeNode[];
   activeFilePath: string | null;
@@ -360,8 +580,19 @@ interface AppState {
   viewMode: ViewMode;
   zoom: number;
 
+  stylesLoaded: boolean;
   activeStyleId: string;
   customStyles: StyleProfile[];
+  templateSnapshot: StyleProfile;
+  docOverrides: DocStyleOverrides;
+  odManifest: OdManifest | null;
+  odDocXml: string;
+  odAssets: Record<string, string>;
+  odCorruptError: string | null;
+  templateUpgradeBanner: TemplateUpgradeBanner | null;
+  pendingStyleAnalysis: PendingStyleAnalysis | null;
+  lastRenumberRefHits: ChangedNumberReferenceHit[];
+
   pendingDiff: PendingDiff | null;
   undoStack: DocDocument[];
   redoStack: DocDocument[];
@@ -427,17 +658,46 @@ interface AppState {
 
   runDocumentLint: () => Promise<LintReport>;
   applyLintAutoFix: (issueIds?: string[]) => number;
+  renumberCurrentDocument: () => number;
 
+  initInstalledStyles: () => Promise<void>;
   setActiveStyleId: (styleId: string) => void;
+  switchDocumentTemplate: (
+    styleId: string,
+    opts?: { keepOverrides?: boolean; autoRenumber?: boolean }
+  ) => void;
+  applyStyleToCurrentDoc: (editedProfile: StyleProfile) => boolean;
+  resetStyleOverride: (pointer?: string) => void;
+  syncUpgradedTemplate: (
+    resolutions?: Record<string, "override" | "template">
+  ) => boolean;
+  dismissTemplateUpgradeBanner: () => void;
   saveStyleProfile: (profile: StyleProfile) => Promise<void>;
-  deleteCustomStyle: (styleId: string) => void;
+  deleteCustomStyle: (styleId: string) => Promise<void>;
+  importStyleOdsDialog: () => Promise<StyleProfile | null>;
+  exportStyleOdsDialog: (profile: StyleProfile) => Promise<string | null>;
+  installEmbeddedTemplate: () => Promise<StyleProfile | null>;
   extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
+  startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
+  startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;
+  clearPendingStyleAnalysis: () => void;
+  confirmExtractStyleWithMapping: (
+    profileName: string,
+    mapping: Record<string, string>
+  ) => Promise<StyleProfile | null>;
+  convertDocxToOd: (
+    docxPath: string,
+    targetStyle: StyleProfile,
+    roleOverrides?: Record<string, string>,
+    outputName?: string
+  ) => Promise<string | null>;
 
   toggleBlockSelection: (blockId: string, multi?: boolean) => void;
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
+  updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;
   undo: () => void;
   redo: () => void;
 
@@ -460,8 +720,9 @@ interface AppState {
   confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
   createNewDocumentFile: (
     name: string,
-    kind: "onedoc" | "md" | "txt"
+    kind?: "od" | "onedoc" | "md" | "txt"
   ) => Promise<void>;
+  migrateActiveOnedocToOd: () => Promise<string | null>;
   importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
   saveActiveFile: (opts?: { silent?: boolean }) => Promise<void>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
@@ -490,6 +751,8 @@ interface AppState {
 
 const initialDoc = createWelcomeDocument();
 const initialRaw = astToMarkdown(initialDoc);
+const initialTemplateSnapshot = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+const initialOdXml = blocksToOdXml(initialDoc.blocks);
 
 export const useAppStore = create<AppState>((set, get) => ({
   workspacePath: (() => {
@@ -501,7 +764,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   })(),
   fileTree: [],
   activeFilePath: null,
-  activeFileName: "示例文档 · 智能平台方案.onedoc.json",
+  activeFileName: "示例文档 · 智能平台方案.od",
   activeFileKind: "welcome",
   document: initialDoc,
   rawText: initialRaw,
@@ -509,8 +772,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   viewMode: "preview",
   zoom: 0.92,
 
+  stylesLoaded: false,
   activeStyleId: initialDoc.styleProfileId,
-  customStyles: loadLocalCustomStyles(),
+  customStyles: isTauriRuntime() ? [] : loadLocalCustomStyles(),
+  templateSnapshot: initialTemplateSnapshot,
+  docOverrides: {},
+  odManifest: null,
+  odDocXml: initialOdXml,
+  odAssets: {},
+  odCorruptError: null,
+  templateUpgradeBanner: null,
+  pendingStyleAnalysis: null,
+  lastRenumberRefHits: [],
+
   pendingDiff: null,
   undoStack: [],
   redoStack: [],
@@ -556,7 +830,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (get().toast?.id === id) {
         set({ toast: null });
       }
-    }, 4200);
+    }, 4500);
   },
 
   clearToast: () => set({ toast: null }),
@@ -564,12 +838,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   getAllStyles: () => [...BUILTIN_STYLE_PRESETS, ...get().customStyles],
 
   getActiveStyle: () => {
-    const all = get().getAllStyles();
-    return (
-      all.find((s) => s.id === get().activeStyleId) ??
-      all.find((s) => s.id === get().document.styleProfileId) ??
-      BUILTIN_STYLE_PRESETS[0]
-    );
+    const { templateSnapshot, docOverrides } = get();
+    return computeCachedEffectiveStyle(templateSnapshot, docOverrides);
   },
 
   setViewMode: (viewMode) => set({ viewMode }),
@@ -752,14 +1022,64 @@ export const useAppStore = create<AppState>((set, get) => ({
       issueIds
     );
     if (fixedCount > 0) {
+      const headingChanges = extractHeadingRenumberChanges(
+        curDoc.blocks,
+        fixedDoc.blocks
+      );
+      const refHits =
+        headingChanges.length > 0
+          ? findReferencesToChangedNumbers(fixedDoc.blocks, headingChanges)
+          : [];
       get().updateDocument(fixedDoc, true);
       const nextReport = lintDocument(fixedDoc, curStyle);
-      set({ lintReport: nextReport });
-      get().showToast("success", `已自动修复 ${fixedCount} 项排版规范问题`);
+      set({ lintReport: nextReport, lastRenumberRefHits: refHits });
+      if (refHits.length > 0) {
+        get().showToast(
+          "info",
+          `已自动修复 ${fixedCount} 项问题；注意检测到 ${refHits.length} 处正文交叉引用可能因编号重排已过期（如“${refHits[0].referenceText}”）`
+        );
+      } else {
+        get().showToast("success", `已自动修复 ${fixedCount} 项排版规范问题`);
+      }
     } else {
       get().showToast("info", "当前没有可自动修复的问题");
     }
     return fixedCount;
+  },
+
+  renumberCurrentDocument: () => {
+    const curDoc = get().document;
+    const activeStyle = get().getActiveStyle();
+    if (!activeStyle.numbering.enabled) {
+      get().showToast(
+        "info",
+        "当前样式模板未启用标题编号规范，可在【样式工作室】开启后再执行重排"
+      );
+      return 0;
+    }
+    const { blocks: renumbered, changes } = renumberDocumentHeadings(
+      curDoc.blocks,
+      activeStyle.numbering
+    );
+    if (changes.length === 0) {
+      set({ lastRenumberRefHits: [] });
+      get().showToast("info", "所有标题编号均已符合当前模板规范，无需重排");
+      return 0;
+    }
+
+    const refHits = findReferencesToChangedNumbers(renumbered, changes);
+    get().updateDocument({ ...curDoc, blocks: renumbered }, true);
+    set({ lastRenumberRefHits: refHits });
+
+    if (refHits.length > 0) {
+      get().showToast(
+        "info",
+        `已重排 ${changes.length} 处标题编号，注意检测到 ${refHits.length} 处正文交叉引用可能已过期（如“${refHits[0].referenceText}”对应新编号 ${refHits[0].newPrefix.trim()}），请核对更新`
+      );
+    } else {
+      get().showToast("success", `已按模板规范确定性重排 ${changes.length} 处标题编号`);
+    }
+    return changes.length;
   },
 
   setProviderConfig: (cfg) => {
@@ -771,75 +1091,545 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ providerConfig: cfg });
   },
 
-  setActiveStyleId: (styleId) => {
-    const cur = get().document;
+  initInstalledStyles: async () => {
+    if (!isTauriRuntime()) {
+      set({
+        customStyles: loadLocalCustomStyles(),
+        stylesLoaded: true,
+      });
+      return;
+    }
+
+    try {
+      let alreadyMigrated = false;
+      try {
+        alreadyMigrated = localStorage.getItem(STORAGE_LEGACY_MIGRATED_KEY) === "true";
+      } catch {
+        alreadyMigrated = false;
+      }
+
+      if (!alreadyMigrated) {
+        const legacyLocal = loadLocalCustomStyles();
+        const ws = get().workspacePath;
+        if (legacyLocal.length > 0 || ws) {
+          try {
+            await migrateLegacyStyles(legacyLocal, ws);
+            if (ws) markWorkspaceStylesMigrated(ws);
+          } catch {
+            // Silent migration failure must not block startup
+          }
+        }
+        try {
+          localStorage.setItem(STORAGE_LEGACY_MIGRATED_KEY, "true");
+        } catch {
+          // ignore
+        }
+      }
+
+      const installed = await listInstalledStyles();
+      const allStyles = [...BUILTIN_STYLE_PRESETS, ...installed];
+      const state = get();
+      const banner =
+        state.activeFileKind === "od"
+          ? computeTemplateUpgradeBanner(
+              state.templateSnapshot,
+              state.docOverrides,
+              allStyles
+            )
+          : state.templateUpgradeBanner;
+
+      set({
+        customStyles: installed,
+        stylesLoaded: true,
+        templateUpgradeBanner: banner,
+      });
+    } catch (e) {
+      set({ stylesLoaded: true });
+      get().showToast("error", `加载本机样式模板库失败: ${String(e)}`);
+    }
+  },
+
+  switchDocumentTemplate: (styleId, opts) => {
+    const all = get().getAllStyles();
+    const target = all.find((s) => s.id === styleId);
+    if (!target) {
+      get().showToast("error", `未找到目标样式模板: ${styleId}`);
+      return;
+    }
+
+    const nextSnap = cloneStyleProfile(normalizeProfileSchema(target));
+    const keepOverrides = opts?.keepOverrides ?? true;
+    let nextOverrides: DocStyleOverrides = {};
+    let clearedIncompatible = false;
+
+    if (keepOverrides && Object.keys(get().docOverrides).length > 0) {
+      const candidate = filterDocumentOverrides(get().docOverrides);
+      const probe = applyStyleOverrides(nextSnap, candidate);
+      const cleaned: DocStyleOverrides = {};
+      const orphanSet = new Set(probe.orphanPointers);
+      for (const [k, v] of Object.entries(candidate)) {
+        if (!orphanSet.has(k)) {
+          cleaned[k] = v;
+        }
+      }
+      const recheck = applyStyleOverrides(nextSnap, cleaned);
+      if (recheck.validationError) {
+        nextOverrides = {};
+        clearedIncompatible = true;
+      } else {
+        nextOverrides = cleaned;
+      }
+    }
+
+    const effective = computeCachedEffectiveStyle(nextSnap, nextOverrides);
+    const curDoc = get().document;
+    let nextDoc: DocDocument = {
+      ...curDoc,
+      styleProfileId: nextSnap.id,
+      updatedAt: new Date().toISOString(),
+    };
+    let pushedUndo = false;
+    let refHits: ChangedNumberReferenceHit[] = [];
+
+    if (opts?.autoRenumber && effective.numbering.enabled) {
+      const { blocks: renumbered, changes } = renumberDocumentHeadings(
+        nextDoc.blocks,
+        effective.numbering
+      );
+      if (changes.length > 0) {
+        nextDoc = { ...nextDoc, blocks: renumbered };
+        pushedUndo = true;
+        refHits = findReferencesToChangedNumbers(renumbered, changes);
+      }
+    }
+
+    const kind = get().activeFileKind;
     set({
-      activeStyleId: styleId,
-      document: {
-        ...cur,
-        styleProfileId: styleId,
-        updatedAt: new Date().toISOString(),
-      },
-      isDirty: get().activeFileKind === "onedoc" ? true : get().isDirty,
+      activeStyleId: nextSnap.id,
+      templateSnapshot: nextSnap,
+      docOverrides: nextOverrides,
+      templateUpgradeBanner: null,
+      document: nextDoc,
+      odDocXml: blocksToOdXml(nextDoc.blocks),
+      rawText: serializeDocumentToRawText(nextDoc, kind),
+      undoStack: pushedUndo
+        ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc]
+        : get().undoStack,
+      redoStack: pushedUndo ? [] : get().redoStack,
+      lastRenumberRefHits: refHits,
+      isDirty:
+        kind === "od" || kind === "onedoc"
+          ? true
+          : get().isDirty,
+    });
+    scheduleAutoSaveIfNeeded(get);
+
+    if (refHits.length > 0) {
+      get().showToast(
+        "info",
+        `已切换模板「${nextSnap.name}」并重排标题编号，注意有 ${refHits.length} 处正文交叉引用可能已过期（如“${refHits[0].referenceText}”）`
+      );
+    } else if (clearedIncompatible) {
+      get().showToast(
+        "info",
+        `已切换模板「${nextSnap.name}」（原文档不兼容的局部样式覆写已重置）`
+      );
+    }
+  },
+
+  setActiveStyleId: (styleId) => {
+    get().switchDocumentTemplate(styleId);
+  },
+
+  applyStyleToCurrentDoc: (editedProfile) => {
+    const snap = get().templateSnapshot;
+    const rawOverrides = diffStyleToOverrides(snap, editedProfile);
+    const nextOverrides = filterDocumentOverrides(rawOverrides);
+    const applied = applyStyleOverrides(snap, nextOverrides);
+    if (applied.validationError) {
+      get().showToast("error", `文档样式校验失败：${applied.validationError}`);
+      return false;
+    }
+
+    const kind = get().activeFileKind;
+    set({
+      docOverrides: nextOverrides,
+      isDirty:
+        get().activeFilePath !== null || kind === "od"
+          ? true
+          : get().isDirty,
+    });
+    scheduleAutoSaveIfNeeded(get);
+    return true;
+  },
+
+  resetStyleOverride: (pointer) => {
+    const kind = get().activeFileKind;
+    if (!pointer) {
+      set({
+        docOverrides: {},
+        isDirty:
+          get().activeFilePath !== null || kind === "od"
+            ? true
+            : get().isDirty,
+      });
+      scheduleAutoSaveIfNeeded(get);
+      return;
+    }
+
+    const next = { ...get().docOverrides };
+    if (!(pointer in next)) return;
+    delete next[pointer];
+
+    const check = applyStyleOverrides(get().templateSnapshot, next);
+    if (check.validationError) {
+      get().showToast(
+        "error",
+        `无法单独撤销该覆写（与其余覆写组合后非法：${check.validationError}），请先撤销关联参数或恢复全部模板默认`
+      );
+      return;
+    }
+
+    set({
+      docOverrides: next,
+      isDirty:
+        get().activeFilePath !== null || kind === "od"
+          ? true
+          : get().isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
   },
 
+  syncUpgradedTemplate: (resolutions) => {
+    const banner = get().templateUpgradeBanner;
+    if (!banner) return false;
+
+    const latest = get()
+      .getAllStyles()
+      .find((s) => s.id === banner.templateId);
+    if (!latest) {
+      set({ templateUpgradeBanner: null });
+      get().showToast("error", "未在本机模板库中找到对应的升级模板");
+      return false;
+    }
+
+    const nextSnap = cloneStyleProfile(normalizeProfileSchema(latest));
+    const candidateOverrides: DocStyleOverrides = { ...get().docOverrides };
+    for (const conflict of banner.conflicts) {
+      const choice = resolutions?.[conflict.pointer] ?? "override";
+      if (choice === "template") {
+        delete candidateOverrides[conflict.pointer];
+      }
+    }
+
+    // Prune orphan pointers and validate merged profile geometry & typography
+    const probe = applyStyleOverrides(nextSnap, candidateOverrides);
+    const orphanSet = new Set(probe.orphanPointers);
+    const pruned: DocStyleOverrides = {};
+    for (const [k, v] of Object.entries(candidateOverrides)) {
+      if (!orphanSet.has(k) && !IDENTITY_OVERRIDE_POINTERS.has(k)) {
+        pruned[k] = v;
+      }
+    }
+
+    const validated = applyStyleOverrides(nextSnap, pruned);
+    if (validated.validationError) {
+      get().showToast(
+        "error",
+        `模板升级合并校验失败，已拒绝应用：${validated.validationError}`
+      );
+      return false;
+    }
+
+    // Minimize overrides against upgraded template snapshot
+    const minimalOverrides = filterDocumentOverrides(
+      diffStyleToOverrides(nextSnap, validated.effective)
+    );
+    const finalCheck = applyStyleOverrides(nextSnap, minimalOverrides);
+    if (finalCheck.validationError) {
+      get().showToast(
+        "error",
+        `模板升级合并校验失败，已拒绝应用：${finalCheck.validationError}`
+      );
+      return false;
+    }
+
+    const kind = get().activeFileKind;
+    set({
+      templateSnapshot: nextSnap,
+      docOverrides: minimalOverrides,
+      activeStyleId: nextSnap.id,
+      templateUpgradeBanner: null,
+      isDirty:
+        get().activeFilePath !== null || kind === "od"
+          ? true
+          : get().isDirty,
+    });
+    scheduleAutoSaveIfNeeded(get);
+    get().showToast("success", `已同步模板「${nextSnap.name}」的最新更新`);
+    return true;
+  },
+
+  dismissTemplateUpgradeBanner: () => set({ templateUpgradeBanner: null }),
+
   saveStyleProfile: async (profile) => {
+    const validationErr = validateStyleProfile(profile);
+    if (validationErr) {
+      get().showToast("error", `模板样式校验失败：${validationErr}`);
+      return;
+    }
+
     const existing = get().customStyles;
     const isBuiltin = BUILTIN_STYLE_PRESETS.some((b) => b.id === profile.id);
-    const savedProfile = isBuiltin
+    const candidate: StyleProfile = isBuiltin
       ? {
           ...cloneStyleProfile(profile),
+          schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
           id: `custom-${Date.now().toString(36)}`,
           name: `${profile.name} (自定义)`,
           category: "custom",
         }
-      : cloneStyleProfile(profile);
+      : {
+          ...cloneStyleProfile(profile),
+          schemaVersion: profile.schemaVersion ?? CURRENT_STYLE_SCHEMA_VERSION,
+          id: sanitizeStyleId(profile.id),
+        };
+
+    let savedProfile = candidate;
+    if (isTauriRuntime()) {
+      try {
+        savedProfile = await saveInstalledStyle(candidate);
+      } catch (e) {
+        get().showToast("error", `保存本机样式模板 (.ods) 失败: ${String(e)}`);
+        return;
+      }
+    }
 
     const next = existing.some((s) => s.id === savedProfile.id)
       ? existing.map((s) => (s.id === savedProfile.id ? savedProfile : s))
       : [...existing, savedProfile];
 
-    try {
-      localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
+    if (!isTauriRuntime()) {
+      try {
+        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
     }
 
-    const ws = get().workspacePath;
-    if (ws && isTauriRuntime()) {
-      try {
-        await saveWorkspaceStyle(ws, savedProfile);
-      } catch (e) {
-        get().showToast("error", `写入工作区样式文件失败: ${String(e)}`);
+    const state = get();
+    if (state.activeFileKind === "od") {
+      if (state.templateSnapshot.id === savedProfile.id) {
+        const hasOverrides = Object.keys(state.docOverrides).length > 0;
+        if (!hasOverrides) {
+          set({
+            customStyles: next,
+            templateSnapshot: cloneStyleProfile(savedProfile),
+            templateUpgradeBanner: null,
+            isDirty: state.activeFilePath !== null ? true : state.isDirty,
+          });
+          scheduleAutoSaveIfNeeded(get);
+          get().showToast(
+            "success",
+            `已保存样式模板「${savedProfile.name}」并同步更新当前文档`
+          );
+          return;
+        }
+        const conflicts = detectTemplateUpgradeConflicts(
+          state.templateSnapshot,
+          savedProfile,
+          state.docOverrides
+        );
+        set({
+          customStyles: next,
+          templateUpgradeBanner: {
+            templateId: savedProfile.id,
+            templateName: savedProfile.name,
+            conflicts,
+          },
+        });
+        get().showToast(
+          "info",
+          `已更新模板「${savedProfile.name}」；当前文档存在局部微调，可在顶部横幅决定是否同步升级`
+        );
+        return;
       }
+
+      set({ customStyles: next });
+      get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+      return;
     }
 
     set({
       customStyles: next,
       activeStyleId: savedProfile.id,
+      templateSnapshot: cloneStyleProfile(savedProfile),
+      docOverrides: {},
       document: {
-        ...get().document,
+        ...state.document,
         styleProfileId: savedProfile.id,
         updatedAt: new Date().toISOString(),
       },
     });
-    get().showToast("success", `已保存样式模板「${savedProfile.name}」`);
+    get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
   },
 
-  deleteCustomStyle: (styleId) => {
-    const next = get().customStyles.filter((s) => s.id !== styleId);
-    try {
-      localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
+  deleteCustomStyle: async (styleId) => {
+    if (BUILTIN_STYLE_PRESETS.some((b) => b.id === styleId)) {
+      get().showToast("info", "内置预置样式模板不可删除");
+      return;
     }
-    const nextActive =
-      get().activeStyleId === styleId
-        ? BUILTIN_STYLE_PRESETS[0].id
-        : get().activeStyleId;
-    set({ customStyles: next, activeStyleId: nextActive });
+
+    if (isTauriRuntime()) {
+      try {
+        await deleteInstalledStyle(styleId);
+      } catch (e) {
+        get().showToast("error", `删除本机样式模板失败: ${String(e)}`);
+        return;
+      }
+    }
+
+    const next = get().customStyles.filter((s) => s.id !== styleId);
+    if (!isTauriRuntime()) {
+      try {
+        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+
+    const state = get();
+    const isBoundToCurrentDoc = state.templateSnapshot.id === styleId;
+    const clearBanner = state.templateUpgradeBanner?.templateId === styleId;
+
+    // Preserve document's embedded templateSnapshot so deleting a library template NEVER breaks layout!
+    set({
+      customStyles: next,
+      ...(clearBanner ? { templateUpgradeBanner: null } : {}),
+    });
+
+    get().showToast(
+      "success",
+      isBoundToCurrentDoc
+        ? "已从本机模板库删除该模板（当前文档已保留内嵌样式快照，排版不受影响）"
+        : "已从本机模板库删除该样式模板"
+    );
+  },
+
+  importStyleOdsDialog: async () => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中导入 .ods 样式模板");
+      return null;
+    }
+    const sourcePath = await pickImportOdsFile();
+    if (!sourcePath) return null;
+    try {
+      const imported = await importStyleOds(sourcePath);
+      const installed = await listInstalledStyles();
+      const allStyles = [...BUILTIN_STYLE_PRESETS, ...installed];
+      const state = get();
+      const banner =
+        state.activeFileKind === "od"
+          ? computeTemplateUpgradeBanner(
+              state.templateSnapshot,
+              state.docOverrides,
+              allStyles
+            )
+          : state.templateUpgradeBanner;
+
+      set({
+        customStyles: installed,
+        stylesLoaded: true,
+        templateUpgradeBanner: banner,
+      });
+      get().showToast("success", `已导入样式模板「${imported.name}」(.ods)`);
+      return imported;
+    } catch (e) {
+      get().showToast("error", `导入 .ods 模板失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  exportStyleOdsDialog: async (profile) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中导出 .ods 样式模板");
+      return null;
+    }
+    const defaultName = profile.name?.trim() || profile.id || "onedoc-style";
+    const targetPath = await pickExportOdsPath(defaultName);
+    if (!targetPath) return null;
+    try {
+      const written = await exportStyleOds(normalizeProfileSchema(profile), targetPath);
+      get().showToast("success", `已导出样式模板：${written}`);
+      return written;
+    } catch (e) {
+      get().showToast("error", `导出 .ods 模板失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  installEmbeddedTemplate: async () => {
+    const snap = normalizeProfileSchema(cloneStyleProfile(get().templateSnapshot));
+    const validationErr = validateStyleProfile(snap);
+    if (validationErr) {
+      get().showToast("error", `内嵌模板校验失败：${validationErr}`);
+      return null;
+    }
+
+    const builtinMatch = BUILTIN_STYLE_PRESETS.find((b) => b.id === snap.id);
+    if (builtinMatch) {
+      const snapFp = computeStyleFingerprint(snap);
+      const builtinFp = computeStyleFingerprint(normalizeProfileSchema(builtinMatch));
+      if (snapFp === builtinFp) {
+        get().showToast("info", "当前文档使用的已是内置预置模板，无需重复安装");
+        return builtinMatch;
+      }
+      snap.id = `custom-${sanitizeStyleId(snap.id)}-${Date.now().toString(36)}`;
+      snap.name = `${snap.name} (文档内嵌)`;
+      snap.category = "custom";
+    } else {
+      snap.id = sanitizeStyleId(snap.id);
+    }
+
+    let saved = snap;
+    if (isTauriRuntime()) {
+      try {
+        saved = await saveInstalledStyle(snap);
+      } catch (e) {
+        get().showToast("error", `安装内嵌模板失败: ${String(e)}`);
+        return null;
+      }
+    }
+
+    const existing = get().customStyles;
+    const next = existing.some((s) => s.id === saved.id)
+      ? existing.map((s) => (s.id === saved.id ? saved : s))
+      : [...existing, saved];
+
+    if (!isTauriRuntime()) {
+      try {
+        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+
+    const allStyles = [...BUILTIN_STYLE_PRESETS, ...next];
+    const banner =
+      get().activeFileKind === "od"
+        ? computeTemplateUpgradeBanner(
+            get().templateSnapshot,
+            get().docOverrides,
+            allStyles
+          )
+        : null;
+
+    set({
+      customStyles: next,
+      templateUpgradeBanner: banner,
+    });
+    get().showToast("success", `已将文档内嵌模板「${saved.name}」安装到本机模板库`);
+    return saved;
   },
 
   extractStyleFromDocxDialog: async (explicitPath) => {
@@ -860,6 +1650,204 @@ export const useAppStore = create<AppState>((set, get) => ({
       return res.profile;
     } catch (e) {
       get().showToast("error", `提取样式失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  startAnalyzeDocxForStyle: async (docxPath) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中执行 .docx 样式聚类分析");
+      return null;
+    }
+    const filePath = docxPath ?? (await pickDocxFile());
+    if (!filePath) return null;
+    try {
+      const base = cloneStyleProfile(get().getActiveStyle());
+      const analysis = await analyzeDocxStyles(filePath, base);
+      set({
+        pendingStyleAnalysis: {
+          sourcePath: filePath,
+          mode: "extract",
+          analysis,
+        },
+      });
+      return analysis;
+    } catch (e) {
+      get().showToast("error", `分析 .docx 样式失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  startAnalyzeDocxForConvert: async (docxPath) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中执行 .docx 转换分析");
+      return null;
+    }
+    try {
+      const base = cloneStyleProfile(get().getActiveStyle());
+      const analysis = await analyzeDocxStyles(docxPath, base);
+      set({
+        pendingStyleAnalysis: {
+          sourcePath: docxPath,
+          mode: "convert",
+          analysis,
+        },
+      });
+      return analysis;
+    } catch (e) {
+      get().showToast("error", `分析 .docx 结构失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  clearPendingStyleAnalysis: () => set({ pendingStyleAnalysis: null }),
+
+  confirmExtractStyleWithMapping: async (profileName, mapping) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中安装提取的样式模板");
+      return null;
+    }
+    const pending = get().pendingStyleAnalysis;
+    if (!pending) return null;
+    try {
+      const mapped = await applyRoleMappingToProfile(pending.analysis, mapping);
+      const isBuiltin = BUILTIN_STYLE_PRESETS.some((b) => b.id === mapped.id);
+      const finalProfile: StyleProfile = {
+        ...cloneStyleProfile(mapped),
+        schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
+        id:
+          isBuiltin || !mapped.id
+            ? `custom-${Date.now().toString(36)}`
+            : sanitizeStyleId(mapped.id),
+        name: profileName.trim() || mapped.name || "提取样式模板",
+        category: "custom",
+      };
+
+      const validationErr = validateStyleProfile(finalProfile);
+      if (validationErr) {
+        get().showToast("error", `提取样式校验失败：${validationErr}`);
+        return null;
+      }
+
+      const saved = await saveInstalledStyle(finalProfile);
+      const existing = get().customStyles;
+      const next = existing.some((s) => s.id === saved.id)
+        ? existing.map((s) => (s.id === saved.id ? saved : s))
+        : [...existing, saved];
+
+      set({
+        customStyles: next,
+        pendingStyleAnalysis: null,
+      });
+      get().showToast("success", `已提取并安装本机样式模板「${saved.name}」(.ods)`);
+      return saved;
+    } catch (e) {
+      get().showToast("error", `应用角色映射并安装模板失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  convertDocxToOd: async (docxPath, targetStyle, roleOverrides, outputName) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中将 .docx 转换为 .od 文档");
+      return null;
+    }
+    cancelAutoSaveTimer();
+    try {
+      const targetSnap = cloneStyleProfile(normalizeProfileSchema(targetStyle));
+      const imported = await importDocxToAstWithMapping(
+        docxPath,
+        targetSnap.id,
+        roleOverrides ?? null
+      );
+
+      // Run normalizer with target template numbering rules + optional deterministic renumbering
+      const existingIds = new Set(imported.blocks.map((b) => b.id));
+      const normalized = odXmlToBlocks(blocksToOdXml(imported.blocks), {
+        numbering: targetSnap.numbering,
+        existingIds,
+      });
+      let finalBlocks = normalized.error ? imported.blocks : normalized.blocks;
+      let renumberChanges: HeadingRenumberChange[] = [];
+      if (targetSnap.numbering.enabled) {
+        const renum = renumberDocumentHeadings(finalBlocks, targetSnap.numbering);
+        finalBlocks = renum.blocks;
+        renumberChanges = renum.changes;
+      }
+
+      const finalDoc: DocDocument = {
+        ...imported,
+        styleProfileId: targetSnap.id,
+        blocks: finalBlocks,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const ws = get().workspacePath;
+      const stem =
+        getFileBaseName(docxPath).replace(/\.docx$/i, "") || "转换文档";
+      const rawOut = (outputName?.trim() || stem).replace(/\.docx$/i, "");
+      const isAbsOut = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(rawOut);
+
+      let targetOdPath: string;
+      if (isAbsOut) {
+        targetOdPath = rawOut.toLowerCase().endsWith(".od")
+          ? rawOut
+          : `${rawOut}.od`;
+      } else {
+        const cleanFile = rawOut.replace(/[\\/:*?"<>|]/g, "_") || stem;
+        const fileWithExt = cleanFile.toLowerCase().endsWith(".od")
+          ? cleanFile
+          : `${cleanFile}.od`;
+        const baseDir = ws || getParentDir(docxPath);
+        const sep = getPathSeparator(baseDir || docxPath);
+        targetOdPath = baseDir
+          ? `${baseDir.replace(/[\\/]+$/, "")}${sep}${fileWithExt}`
+          : fileWithExt;
+      }
+
+      // Guard: NEVER overwrite source .docx
+      if (targetOdPath.toLowerCase() === docxPath.toLowerCase()) {
+        targetOdPath = `${docxPath}.od`;
+      }
+
+      const saved = await writeOdFile(
+        targetOdPath,
+        finalDoc,
+        targetSnap,
+        {},
+        ws,
+        null
+      );
+
+      set({ pendingStyleAnalysis: null });
+      await get().refreshFileTree();
+
+      const outName = getFileBaseName(saved.path);
+      await get().openFileNode({
+        name: outName,
+        path: saved.path,
+        relativePath: outName,
+        isDir: false,
+        kind: "od",
+      });
+
+      const refHits =
+        renumberChanges.length > 0
+          ? findReferencesToChangedNumbers(finalBlocks, renumberChanges)
+          : [];
+      set({ lastRenumberRefHits: refHits });
+
+      if (refHits.length > 0) {
+        get().showToast(
+          "info",
+          `已转换为 ${outName}（已按模板重排编号，注意有 ${refHits.length} 处正文交叉引用可能已过期）`
+        );
+      } else {
+        get().showToast("success", `已将 .docx 转换为 OneDoc 文档：${outName}`);
+      }
+      return saved.path;
+    } catch (e) {
+      get().showToast("error", `转换 .docx 为 .od 失败: ${String(e)}`);
       return null;
     }
   },
@@ -910,9 +1898,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
       : get().undoStack;
     const nextRaw = serializeDocumentToRawText(nextDoc, get().activeFileKind);
+    const nextOdXml = blocksToOdXml(nextDoc.blocks);
     set({
       document: { ...nextDoc, updatedAt: new Date().toISOString() },
       rawText: nextRaw,
+      odDocXml: nextOdXml,
+      odCorruptError: null,
       undoStack,
       redoStack: pushUndo ? [] : get().redoStack,
       isDirty: get().activeFilePath !== null,
@@ -938,6 +1929,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         rawText: text,
         document: { ...curDoc, blocks, updatedAt: new Date().toISOString() },
+        odDocXml: blocksToOdXml(blocks),
         undoStack,
         redoStack: [],
         isDirty: get().activeFilePath !== null,
@@ -955,11 +1947,68 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       rawText: text,
       document: parsed,
+      odDocXml: blocksToOdXml(parsed.blocks),
       undoStack,
       redoStack: [],
       isDirty: get().activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
+  },
+
+  updateOdDocXml: (nextXml, opts) => {
+    const state = get();
+    const curDoc = state.document;
+    const activeStyle = state.getActiveStyle();
+    const existingIds = new Set<string>(curDoc.blocks.map((b) => b.id));
+    if (state.pendingDiff) {
+      for (const b of state.pendingDiff.baseBlocks) {
+        existingIds.add(b.id);
+      }
+    }
+
+    const parsed = odXmlToBlocks(nextXml, {
+      numbering: activeStyle.numbering,
+      existingIds,
+    });
+
+    if (parsed.error) {
+      const errMsg =
+        parsed.errorLine !== undefined && !parsed.error.includes(`第 ${parsed.errorLine} 行`)
+          ? `第 ${parsed.errorLine} 行: ${parsed.error}`
+          : parsed.error;
+      // Preserve user's raw XML text so syntax edits are NEVER lost
+      set({
+        odDocXml: nextXml,
+        odCorruptError: errMsg,
+      });
+      cancelAutoSaveTimer();
+      return false;
+    }
+
+    const titleBlock = parsed.blocks.find((b) => b.type === "title");
+    const nextTitle =
+      titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
+        ? titleBlock.text
+        : curDoc.title;
+    const nextDoc: DocDocument = {
+      ...curDoc,
+      title: nextTitle,
+      blocks: parsed.blocks,
+      updatedAt: new Date().toISOString(),
+    };
+
+    set({
+      document: nextDoc,
+      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
+      odDocXml: opts?.normalize ? parsed.normalizedXml : nextXml,
+      odCorruptError: null,
+      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc],
+      redoStack: [],
+      pendingDiff: null,
+      isDirty: state.activeFilePath !== null || state.activeFileKind === "od",
+    });
+    scheduleAutoSaveIfNeeded(get);
+    return true;
   },
 
   undo: () => {
@@ -971,6 +2020,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       document: prev,
       rawText: nextRaw,
+      odDocXml: blocksToOdXml(prev.blocks),
+      odCorruptError: null,
       undoStack: stack.slice(0, -1),
       redoStack: [...get().redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       pendingDiff: null,
@@ -988,6 +2039,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       document: next,
       rawText: nextRaw,
+      odDocXml: blocksToOdXml(next.blocks),
+      odCorruptError: null,
       undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: rStack.slice(0, -1),
       pendingDiff: null,
@@ -1036,6 +2089,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       redoStack: [],
       document: nextDoc,
       rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
+      odDocXml: blocksToOdXml(nextDoc.blocks),
+      odCorruptError: null,
       pendingDiff: remaining,
       isDirty: get().activeFilePath !== null,
     });
@@ -1055,6 +2110,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       document: nextDoc,
       rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
+      odDocXml: blocksToOdXml(nextDoc.blocks),
       pendingDiff: remaining,
     });
   },
@@ -1063,9 +2119,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const diff = get().pendingDiff;
     if (!diff) return;
     const cur = get().document;
+    const resolvedBlocks = resolveAcceptAllDiffs(diff);
     const nextDoc: DocDocument = {
       ...cur,
-      blocks: diff.proposedBlocks,
+      blocks: resolvedBlocks,
       updatedAt: new Date().toISOString(),
     };
     set({
@@ -1073,6 +2130,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       redoStack: [],
       document: nextDoc,
       rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
+      odDocXml: blocksToOdXml(nextDoc.blocks),
+      odCorruptError: null,
       pendingDiff: null,
       isDirty: get().activeFilePath !== null,
     });
@@ -1081,7 +2140,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   rejectAllDiffs: () => {
-    set({ pendingDiff: null });
+    const diff = get().pendingDiff;
+    if (diff) {
+      const keptBlocks = resolveRejectAllDiffs(diff);
+      const cur = get().document;
+      const nextDoc: DocDocument = {
+        ...cur,
+        blocks: keptBlocks,
+        updatedAt: new Date().toISOString(),
+      };
+      set({
+        document: nextDoc,
+        rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
+        odDocXml: blocksToOdXml(nextDoc.blocks),
+        pendingDiff: null,
+      });
+    } else {
+      set({ pendingDiff: null });
+    }
     get().showToast("info", "已拒绝本次 AI 修改");
   },
 
@@ -1100,24 +2176,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!isTauriRuntime()) return;
     try {
       const tree = await scanWorkspace(path);
-      let wsStyles: StyleProfile[] = [];
-      try {
-        wsStyles = await loadWorkspaceStyles(path);
-      } catch {
-        wsStyles = [];
-      }
-
-      // Merge workspace styles with localStorage custom styles
-      const merged = [...get().customStyles];
-      for (const s of wsStyles) {
-        if (!merged.some((m) => m.id === s.id)) {
-          merged.push(s);
-        }
-      }
 
       try {
         localStorage.setItem(STORAGE_WORKSPACE_KEY, path);
-        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(merged));
       } catch {
         // ignore
       }
@@ -1125,8 +2186,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         workspacePath: path,
         fileTree: tree,
-        customStyles: merged,
       });
+
+      // Silently migrate any legacy `.onedoc/styles/*.json` in this workspace to local `.ods` store once
+      const migratedSet = loadMigratedWorkspaces();
+      if (!migratedSet.has(path)) {
+        try {
+          const migrated = await migrateLegacyStyles([], path);
+          markWorkspaceStylesMigrated(path);
+          if (migrated.length > 0) {
+            const installed = await listInstalledStyles();
+            set({ customStyles: installed, stylesLoaded: true });
+            get().showToast(
+              "info",
+              `已将工作区中 ${migrated.length} 个旧版样式迁移至本机模板库 (.ods)`
+            );
+          }
+        } catch {
+          // Non-fatal migration check
+        }
+      }
+
       void refreshAgentSessions().catch(() => {});
     } catch (e) {
       get().showToast("error", `打开工作区失败: ${String(e)}`);
@@ -1152,16 +2232,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const dir = await pickWorkspaceFolder();
     if (!dir) return;
     try {
+      const sep = getPathSeparator(dir);
       const target = dir.endsWith("OneDoc_Demo")
         ? dir
-        : `${dir.replace(/[\\/]+$/, "")}\\OneDoc_Demo`;
+        : `${dir.replace(/[\\/]+$/, "")}${sep}OneDoc_Demo`;
       await createSampleWorkspace(target);
       await get().loadWorkspace(target);
-      const firstNode = get().fileTree.find((n) => n.kind === "onedoc");
+      const firstNode =
+        get().fileTree.find((n) => n.kind === "od") ??
+        get().fileTree.find((n) => n.kind === "onedoc");
       if (firstNode) {
         await get().openFileNode(firstNode);
       }
-      get().showToast("success", "已创建示例工作区并生成示例 .docx 与文档");
+      get().showToast("success", "已创建示例工作区并生成示例 .od 与 .docx 文档");
     } catch (e) {
       get().showToast("error", `创建示例工作区失败: ${String(e)}`);
     }
@@ -1195,12 +2278,97 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (node.isDir || !isTauriRuntime()) return;
     cancelAutoSaveTimer();
     try {
+      // Pure-source OneDoc .od container
+      if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
+        const payload = await readOdFile(node.path);
+        const templateSnapshot = normalizeProfileSchema(payload.templateSnapshot);
+        const docOverrides = filterDocumentOverrides(payload.docOverrides ?? {});
+        const effectiveStyle = computeCachedEffectiveStyle(
+          templateSnapshot,
+          docOverrides
+        );
+
+        let loadedDoc = payload.document;
+        let loadedXml = payload.docXml;
+        let corruptError: string | null = payload.error ?? null;
+
+        if (!corruptError) {
+          // Run normalizer with active numbering rules after load (Wave 2 constraint ②)
+          const existingIds = new Set(payload.document.blocks.map((b) => b.id));
+          const normalized = odXmlToBlocks(payload.docXml, {
+            numbering: effectiveStyle.numbering,
+            existingIds,
+          });
+          if (!normalized.error) {
+            loadedDoc = {
+              ...payload.document,
+              blocks: normalized.blocks,
+            };
+            loadedXml = normalized.normalizedXml;
+          }
+        }
+
+        const banner = computeTemplateUpgradeBanner(
+          templateSnapshot,
+          docOverrides,
+          get().getAllStyles()
+        );
+
+        set({
+          activeFilePath: payload.path,
+          activeFileName: node.name,
+          activeFileKind: "od",
+          document: loadedDoc,
+          rawText: astToMarkdown(loadedDoc),
+          activeStyleId: templateSnapshot.id,
+          templateSnapshot,
+          docOverrides,
+          odManifest: payload.manifest,
+          odDocXml: loadedXml,
+          odAssets: payload.assets ?? {},
+          odCorruptError: corruptError,
+          templateUpgradeBanner: banner,
+          lastRenumberRefHits: [],
+          viewMode: corruptError
+            ? "source"
+            : get().viewMode === "docx_preview"
+            ? "preview"
+            : get().viewMode,
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          isDirty: false,
+        });
+        void switchDocumentSession(payload.path);
+
+        if (corruptError) {
+          get().showToast(
+            "error",
+            `doc.xml 存在语法错误，已自动切换至源码模式供修复：${corruptError}`
+          );
+        } else if (payload.warnings.length > 0) {
+          get().showToast(
+            "info",
+            `打开 ${node.name} 存在 ${payload.warnings.length} 条提示：${payload.warnings[0]}`
+          );
+        }
+        return;
+      }
+
       const res = await readWorkspaceFile(node.path);
       if (res.kind === "docx") {
         set({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "docx",
+          odManifest: null,
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
@@ -1236,6 +2404,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFileKind: "pdf",
           document: doc,
           rawText: res.content,
+          odManifest: null,
+          odDocXml: blocksToOdXml(doc.blocks),
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
@@ -1249,18 +2423,38 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (res.kind === "onedoc" && res.document) {
-        const doc = res.document;
+        const rawDoc = res.document;
         const allStyles = get().getAllStyles();
-        const styleId = allStyles.some((s) => s.id === doc.styleProfileId)
-          ? doc.styleProfileId
-          : get().activeStyleId;
+        const matchedStyle =
+          allStyles.find((s) => s.id === rawDoc.styleProfileId) ??
+          allStyles.find((s) => s.id === get().activeStyleId) ??
+          BUILTIN_STYLE_PRESETS[0];
+        const snap = cloneStyleProfile(normalizeProfileSchema(matchedStyle));
+
+        // Normalize legacy headings on load
+        const norm = odXmlToBlocks(blocksToOdXml(rawDoc.blocks), {
+          numbering: snap.numbering,
+          existingIds: new Set(rawDoc.blocks.map((b) => b.id)),
+        });
+        const doc: DocDocument = norm.error
+          ? rawDoc
+          : { ...rawDoc, blocks: norm.blocks };
+
         set({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "onedoc",
           document: doc,
           rawText: astToMarkdown(doc),
-          activeStyleId: styleId,
+          activeStyleId: snap.id,
+          templateSnapshot: snap,
+          docOverrides: {},
+          odManifest: null,
+          odDocXml: blocksToOdXml(doc.blocks),
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
@@ -1295,6 +2489,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFileKind: "txt",
           document: doc,
           rawText: res.content,
+          odManifest: null,
+          odDocXml: blocksToOdXml(doc.blocks),
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
@@ -1319,6 +2519,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeFileKind: "md",
         document: doc,
         rawText: res.content,
+        odManifest: null,
+        odDocXml: blocksToOdXml(doc.blocks),
+        odAssets: {},
+        odCorruptError: null,
+        templateUpgradeBanner: null,
+        lastRenumberRefHits: [],
         pendingDiff: null,
         pendingSwitchNode: null,
         selectedBlockIds: [],
@@ -1333,38 +2539,49 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  createNewDocumentFile: async (rawName, kind) => {
+  createNewDocumentFile: async (rawName, kind = "od") => {
     cancelAutoSaveTimer();
     const cleanBase = rawName.trim().replace(/[\\/:*?"<>|]/g, "_") || "新文档";
     const ext =
-      kind === "onedoc"
+      kind === "od"
+        ? ".od"
+        : kind === "onedoc"
         ? ".onedoc.json"
         : kind === "md"
         ? ".md"
         : ".txt";
-    const fileName = cleanBase.endsWith(ext) ? cleanBase : `${cleanBase}${ext}`;
-    const styleId = get().activeStyleId;
+    const fileName = cleanBase.toLowerCase().endsWith(ext)
+      ? cleanBase
+      : `${cleanBase}${ext}`;
+
+    const allStyles = get().getAllStyles();
+    const baseStyle =
+      allStyles.find((s) => s.id === get().activeStyleId) ??
+      get().templateSnapshot ??
+      BUILTIN_STYLE_PRESETS[0];
+    const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
+    const docTitle = cleanBase.replace(/\.(od|onedoc\.json|md|txt)$/i, "");
 
     const newDoc: DocDocument = {
       id: `doc-${Date.now().toString(36)}`,
-      title: cleanBase.replace(/\.(onedoc\.json|md|txt)$/i, ""),
-      styleProfileId: styleId,
+      title: docTitle,
+      styleProfileId: templateSnap.id,
       updatedAt: new Date().toISOString(),
       blocks: [
         {
           type: "title",
-          id: "b-title",
-          text: cleanBase.replace(/\.(onedoc\.json|md|txt)$/i, ""),
+          id: "ttl1",
+          text: docTitle,
         },
         {
           type: "heading",
-          id: "b-h1",
+          id: "h1",
           level: 1,
           text: "引言",
         },
         {
           type: "paragraph",
-          id: "b-p1",
+          id: "p1",
           runs: [
             {
               text: "在此开始撰写正文内容，或使用右侧 AI Agent 快速生成大纲与全文。",
@@ -1374,6 +2591,75 @@ export const useAppStore = create<AppState>((set, get) => ({
       ],
     };
 
+    const ws = get().workspacePath;
+    if (kind === "od") {
+      if (ws && isTauriRuntime()) {
+        const sep = getPathSeparator(ws);
+        const fullPath = `${ws.replace(/[\\/]+$/, "")}${sep}${fileName}`;
+        try {
+          const saved = await writeOdFile(
+            fullPath,
+            newDoc,
+            templateSnap,
+            {},
+            ws,
+            null
+          );
+          await get().refreshFileTree();
+          set({
+            activeFilePath: saved.path,
+            activeFileName: fileName,
+            activeFileKind: "od",
+            document: saved.document,
+            rawText: astToMarkdown(saved.document),
+            activeStyleId: templateSnap.id,
+            templateSnapshot: templateSnap,
+            docOverrides: {},
+            odManifest: saved.manifest,
+            odDocXml: saved.docXml,
+            odAssets: saved.assets,
+            odCorruptError: null,
+            templateUpgradeBanner: null,
+            lastRenumberRefHits: [],
+            pendingDiff: null,
+            pendingSwitchNode: null,
+            undoStack: [],
+            redoStack: [],
+            lintReport: null,
+            isDirty: false,
+          });
+          void switchDocumentSession(saved.path);
+          get().showToast("success", `已创建文档 ${fileName}`);
+        } catch (e) {
+          get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
+        }
+      } else {
+        set({
+          activeFilePath: null,
+          activeFileName: fileName,
+          activeFileKind: "od",
+          document: newDoc,
+          rawText: astToMarkdown(newDoc),
+          activeStyleId: templateSnap.id,
+          templateSnapshot: templateSnap,
+          docOverrides: {},
+          odManifest: null,
+          odDocXml: blocksToOdXml(newDoc.blocks),
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          isDirty: false,
+        });
+      }
+      return;
+    }
+
     const raw =
       kind === "onedoc"
         ? JSON.stringify(newDoc, null, 2)
@@ -1381,9 +2667,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? astToMarkdown(newDoc)
         : `${newDoc.title}\n\n在此开始撰写纯文本内容。\n`;
 
-    const ws = get().workspacePath;
     if (ws && isTauriRuntime()) {
-      const fullPath = `${ws.replace(/[\\/]+$/, "")}\\${fileName}`;
+      const sep = getPathSeparator(ws);
+      const fullPath = `${ws.replace(/[\\/]+$/, "")}${sep}${fileName}`;
       try {
         await writeTextFile(fullPath, raw);
         await get().refreshFileTree();
@@ -1393,6 +2679,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFileKind: kind,
           document: newDoc,
           rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
+          activeStyleId: templateSnap.id,
+          templateSnapshot: templateSnap,
+          docOverrides: {},
+          odManifest: null,
+          odDocXml: blocksToOdXml(newDoc.blocks),
+          odAssets: {},
+          odCorruptError: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
           undoStack: [],
@@ -1412,6 +2707,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeFileKind: kind,
         document: newDoc,
         rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
+        activeStyleId: templateSnap.id,
+        templateSnapshot: templateSnap,
+        docOverrides: {},
+        odManifest: null,
+        odDocXml: blocksToOdXml(newDoc.blocks),
+        odAssets: {},
+        odCorruptError: null,
+        templateUpgradeBanner: null,
+        lastRenumberRefHits: [],
         pendingDiff: null,
         pendingSwitchNode: null,
         undoStack: [],
@@ -1422,75 +2726,187 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  importDocxAsActiveDocument: async (docxPath) => {
-    if (!isTauriRuntime()) return;
-    cancelAutoSaveTimer();
-    try {
-      const imported = await importDocxToAst(docxPath, get().activeStyleId);
-      const md = astToMarkdown(imported);
-      const ws = get().workspacePath;
-      const baseName =
-        docxPath.split(/[\\/]/).pop()?.replace(/\.docx$/i, "") ?? "导入文档";
-
-      if (ws) {
-        const target = `${ws.replace(/[\\/]+$/, "")}\\${baseName}_导入.onedoc.json`;
-        await writeTextFile(target, JSON.stringify(imported, null, 2));
-        await get().refreshFileTree();
-        set({
-          activeFilePath: target,
-          activeFileName: `${baseName}_导入.onedoc.json`,
-          activeFileKind: "onedoc",
-          document: imported,
-          rawText: md,
-          pendingDiff: null,
-          pendingSwitchNode: null,
-          undoStack: [],
-          redoStack: [],
-          lintReport: null,
-          isDirty: false,
-        });
-        void switchDocumentSession(target);
-        get().showToast(
-          "success",
-          `已将 .docx 语义导入为 ${baseName}_导入.onedoc.json`
-        );
-      } else {
-        set({
-          activeFilePath: null,
-          activeFileName: `${baseName}_导入.onedoc.json`,
-          activeFileKind: "welcome",
-          document: imported,
-          rawText: md,
-          pendingDiff: null,
-          pendingSwitchNode: null,
-          undoStack: [],
-          redoStack: [],
-          lintReport: null,
-          isDirty: false,
-        });
-        get().showToast("success", "已将该 .docx 内容导入当前编辑画布");
-      }
-    } catch (e) {
-      get().showToast("error", `导入 .docx 失败: ${String(e)}`);
+  migrateActiveOnedocToOd: async () => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中迁移 .onedoc.json 为 .od");
+      return null;
     }
+    const { activeFilePath, activeFileKind, isDirty } = get();
+    if (activeFileKind !== "onedoc" || !activeFilePath) {
+      get().showToast("info", "当前打开的不是旧版 .onedoc.json 文件");
+      return null;
+    }
+
+    if (isDirty) {
+      await get().saveActiveFile({ silent: true });
+    }
+
+    const targetOdPath = /\.onedoc\.json$/i.test(activeFilePath)
+      ? activeFilePath.replace(/\.onedoc\.json$/i, ".od")
+      : `${activeFilePath}.od`;
+
+    const snapshot = cloneStyleProfile(normalizeProfileSchema(get().getActiveStyle()));
+
+    try {
+      const createdPath = await migrateOnedocToOd(
+        activeFilePath,
+        snapshot,
+        targetOdPath
+      );
+      await get().refreshFileTree();
+      const fileName = getFileBaseName(createdPath);
+      await get().openFileNode({
+        name: fileName,
+        path: createdPath,
+        relativePath: fileName,
+        isDir: false,
+        kind: "od",
+      });
+      get().showToast("success", `已迁移并打开 OneDoc 文档：${fileName}`);
+      return createdPath;
+    } catch (e) {
+      get().showToast("error", `迁移为 .od 失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  importDocxAsActiveDocument: async (docxPath) => {
+    await get().convertDocxToOd(docxPath, get().getActiveStyle());
   },
 
   saveActiveFile: async (opts) => {
     cancelAutoSaveTimer();
     const silent = Boolean(opts?.silent);
-    const { activeFilePath, activeFileKind, document, rawText } = get();
-    if (!activeFilePath || !isTauriRuntime()) {
+    const {
+      activeFilePath,
+      activeFileKind,
+      document,
+      rawText,
+      templateSnapshot,
+      docOverrides,
+      workspacePath,
+      odCorruptError,
+    } = get();
+
+    if (!isTauriRuntime()) {
       if (!silent) {
         await get().exportActiveDocx();
       }
       return;
     }
+
+    if (!activeFilePath) {
+      if (silent) return;
+      if (activeFileKind === "od") {
+        const candidate = resolveExportOutputPath(
+          undefined,
+          workspacePath,
+          `${document.title || "未命名文档"}.od`
+        );
+        const savePath = await pickSaveOdPath(candidate.path);
+        if (!savePath) return;
+        if (odCorruptError) {
+          get().showToast("error", "当前 doc.xml 存在语法错误，请先在源码模式下修复后再保存");
+          return;
+        }
+        try {
+          const saved = await writeOdFile(
+            savePath,
+            document,
+            templateSnapshot,
+            docOverrides,
+            workspacePath,
+            null
+          );
+          const fileName = getFileBaseName(saved.path);
+          await get().refreshFileTree();
+          set({
+            activeFilePath: saved.path,
+            activeFileName: fileName,
+            document: saved.document,
+            odManifest: saved.manifest,
+            odDocXml: saved.docXml,
+            odAssets: saved.assets,
+            odCorruptError: null,
+            isDirty: false,
+            lastSavedAt: new Date().toISOString(),
+          });
+          void switchDocumentSession(saved.path);
+          get().showToast("success", `已保存 ${fileName}`);
+        } catch (e) {
+          get().showToast("error", `保存 .od 失败: ${String(e)}`);
+        }
+        return;
+      }
+      await get().exportActiveDocx();
+      return;
+    }
+
     if (activeFileKind === "docx" || activeFileKind === "pdf") {
       if (!silent) {
-        get().showToast("info", "只读文件不支持覆盖保存，请使用导出功能");
+        get().showToast("info", "只读文件不支持覆盖保存，请使用导出或转换为 .od 功能");
       }
       return;
     }
+
+    if (activeFileKind === "od") {
+      if (odCorruptError) {
+        if (!silent) {
+          get().showToast(
+            "error",
+            "当前 doc.xml 存在语法错误，请先在源码模式下修复后再保存"
+          );
+        }
+        return;
+      }
+      try {
+        const saved = await writeOdFile(
+          activeFilePath,
+          document,
+          templateSnapshot,
+          docOverrides,
+          workspacePath,
+          activeFilePath
+        );
+        const latest = get();
+        if (latest.activeFilePath === activeFilePath) {
+          if (latest.document === document) {
+            set({
+              document: saved.document,
+              odManifest: saved.manifest,
+              odDocXml: saved.docXml,
+              odAssets: saved.assets,
+              odCorruptError: null,
+              isDirty: false,
+              lastSavedAt: new Date().toISOString(),
+            });
+          } else {
+            // User continued editing while save was in flight; preserve newer edits
+            set({
+              odManifest: saved.manifest,
+              odAssets: { ...latest.odAssets, ...saved.assets },
+              lastSavedAt: new Date().toISOString(),
+            });
+          }
+        }
+        if (!silent) {
+          if (saved.warnings.length > 0) {
+            get().showToast(
+              "info",
+              `已保存 ${get().activeFileName}（提示：${saved.warnings[0]}）`
+            );
+          } else {
+            get().showToast("success", `已保存 ${get().activeFileName}`);
+          }
+        }
+      } catch (e) {
+        if (!silent) {
+          get().showToast("error", `保存 .od 失败: ${String(e)}`);
+        }
+      }
+      return;
+    }
+
     try {
       const payload =
         activeFileKind === "onedoc"
@@ -1513,7 +2929,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast("info", "请在 Tauri 桌面端中执行原生 .docx 编译导出");
       return null;
     }
-    const { document, workspacePath } = get();
+    const { document, workspacePath, activeFileKind, activeFilePath } = get();
     const style = get().getActiveStyle();
 
     const candidate = resolveExportOutputPath(
@@ -1527,7 +2943,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (!outputPath) return null;
     try {
-      const written = await exportDocx(document, style, outputPath, workspacePath);
+      const odPath = activeFileKind === "od" ? activeFilePath : null;
+      const written = await exportDocx(
+        document,
+        style,
+        outputPath,
+        workspacePath,
+        odPath
+      );
       await get().refreshFileTree();
       get().showToast("success", `已编译导出规范 Word 文档：${written}`);
       return written;

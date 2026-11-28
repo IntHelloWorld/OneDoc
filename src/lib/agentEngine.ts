@@ -1,10 +1,23 @@
 import { useAppStore } from "../store/useAppStore";
 import { cloneStyleProfile } from "../presets/stylePresets";
 import { autoFixLintIssues, lintDocument } from "./docLinter";
+import {
+  findReferencesToChangedNumbers,
+  renumberDocumentHeadings,
+} from "./headingNumbering";
 import { parseInlineRuns } from "./markdownCodec";
+import {
+  applyOdXmlEdit,
+  blocksToOdXml,
+  buildVirtualOutline,
+  computeOdXmlRevision,
+  odXmlToBlocks,
+  readOdXmlSlice,
+} from "./odXmlCodec";
 import {
   checkInstalledFonts,
   extractDocxText,
+  extractOdText,
   extractPdfText,
   inspectDocxParagraphs,
   isTauriRuntime,
@@ -54,6 +67,106 @@ const AGENT_TOOLS = [
   {
     type: "function",
     function: {
+      name: "od_tree",
+      description:
+        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题编号规范。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "od_read",
+      description:
+        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的受限 XHTML 语义源码切片，返回带行号的内容、节级 revision 与整篇 docRevision。",
+      parameters: {
+        type: "object",
+        properties: {
+          sectionId: {
+            type: "string",
+            description:
+              "章节或区块 ID（来自 od_tree，如 h1 / __preamble__；省略则按行号或全文读取）",
+          },
+          startLine: {
+            type: "number",
+            description: "起始行号（1-based，含，可选）",
+          },
+          endLine: {
+            type: "number",
+            description: "结束行号（1-based，含，可选）",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "od_edit",
+      description:
+        "【首选】对当前文档的受限 XHTML 语义源码执行精确文本替换（支持节级乐观锁 expectedRevision 与 sectionId 限定范围）。oldText 必须为不含行号前缀的原始 XML 片段且唯一匹配；newText 严禁包含 style/font/size/class 等细节样式属性。修改后会自动校验规范化、在启用编号规范时确定性重排标题并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "本次修改的简短中文摘要" },
+          oldText: {
+            type: "string",
+            description:
+              "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配）",
+          },
+          newText: {
+            type: "string",
+            description:
+              "替换后的新受限 XHTML 语义片段（严禁写 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+          },
+          sectionId: {
+            type: "string",
+            description:
+              "可选，限定在指定章节 ID 内替换（配合节级 revision 避免跨节冲突）",
+          },
+          expectedRevision: {
+            type: "string",
+            description:
+              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+          },
+        },
+        required: ["summary", "oldText", "newText"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "od_write",
+      description:
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId，写入该章节的受限 XHTML 块标签序列）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "本次起草或整章重写的简短中文摘要" },
+          xml: {
+            type: "string",
+            description:
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时传该章节的块标签序列；严禁包含 style/font/size 等细节样式属性）",
+          },
+          sectionId: {
+            type: "string",
+            description:
+              "可选；若提供则仅替换该章节（含其下属子节），省略则替换整篇文档",
+          },
+          expectedRevision: {
+            type: "string",
+            description:
+              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+          },
+        },
+        required: ["summary", "xml"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "inspect_style_profile",
       description:
         "查看当前激活的 StyleProfile 排版规范（页面边距、字体字号、行距、缩进、编号规则、表格风格及可用样式 ID）。",
@@ -64,7 +177,8 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "get_document_outline",
-      description: "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲。",
+      description:
+        "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲（兼容旧接口；处理 .od 语义文档推荐优先使用 od_tree）。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -72,7 +186,8 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "read_document_blocks",
-      description: "读取当前文档中指定 blockIds 或指定索引区间的完整结构化块内容。",
+      description:
+        "读取当前文档中指定 blockIds 或指定索引区间的完整结构化块内容（兼容旧接口；推荐优先使用 od_read）。",
       parameters: {
         type: "object",
         properties: {
@@ -92,7 +207,7 @@ const AGENT_TOOLS = [
     function: {
       name: "list_workspace_files",
       description:
-        "列出当前本地工作区中的全部支持文件（.docx / .md / .txt / .pdf / .onedoc.json）。",
+        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .pdf / .onedoc.json）。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -101,7 +216,7 @@ const AGENT_TOOLS = [
     function: {
       name: "read_workspace_file",
       description:
-        "读取工作区中指定文件的内容（自动解析 .docx / .md / .txt / .pdf / .onedoc.json 文本），支持 offset/limit 分段读取大文件。",
+        "读取工作区中指定文件的内容（自动解析 .od / .docx / .md / .txt / .pdf / .onedoc.json 可读文本），支持 offset/limit 分段读取大文件。",
       parameters: {
         type: "object",
         properties: {
@@ -121,7 +236,7 @@ const AGENT_TOOLS = [
     function: {
       name: "search_workspace",
       description:
-        "在本地工作区的全部文档文件（.onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回命中行号与上下文片段。",
+        "在本地工作区的全部文档文件（.od / .onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回命中行号与上下文片段。",
       parameters: {
         type: "object",
         properties: {
@@ -140,7 +255,7 @@ const AGENT_TOOLS = [
     function: {
       name: "replace_document",
       description:
-        "生成或整体重构当前文档的内容块序列（由预览画布生成可视 Diff 供用户审核）。标题文本请勿手写编号前缀（如“一、”或“1.1”），编译器会根据样式配置自动生成。",
+        "（兼容旧接口，优先使用 od_write）生成或整体重构当前文档的内容块序列并提交可视化 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -161,7 +276,7 @@ const AGENT_TOOLS = [
     function: {
       name: "upsert_blocks",
       description:
-        "在当前文档中局部替换、插入、追加、删除（delete）或按起止区块 ID 范围替换（replace_range）内容区块。",
+        "（兼容旧接口，优先使用 od_edit）在当前文档中局部替换、插入、追加、删除（delete）或按起止区块 ID 范围替换（replace_range）内容区块。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -203,13 +318,13 @@ const AGENT_TOOLS = [
     function: {
       name: "update_style_profile",
       description:
-        "切换预置样式方案（modern-report / gov-gbt9704 / academic-thesis / bid-proposal）或微调当前样式（如正文字号、中文字体、行距、表格风格、是否开启编号）。",
+        "切换当前文档绑定的样式模板（styleId）或仅对当前文档微调覆写参数（正文字号、中文字体、行距、首行缩进、表格风格、编号管理开关），不会污染本机全局模板库。",
       parameters: {
         type: "object",
         properties: {
           styleId: {
             type: "string",
-            description: "切换到指定样式 ID（可选）",
+            description: "切换到指定样式模板 ID（可选）",
           },
           bodyFontZh: { type: "string", description: "正文中文字体（可选）" },
           bodySizePt: { type: "number", description: "正文字号磅值（可选）" },
@@ -225,7 +340,7 @@ const AGENT_TOOLS = [
           },
           numberingEnabled: {
             type: "boolean",
-            description: "是否启用标题自动编号（可选）",
+            description: "是否启用标题编号规范管理（可选）",
           },
         },
       },
@@ -236,7 +351,7 @@ const AGENT_TOOLS = [
     function: {
       name: "lint_document",
       description:
-        "对当前文档执行智能排版合规检查（标题跳级、重复编号、图表题注序列、表格列数、空块、公文 GB/T 9704 规范、推荐目录、系统字体检查），可选自动修复。",
+        "对当前文档执行智能排版合规检查（标题跳级、编号规范合规性、过期交叉引用、图表题注序列、表格列数、空块、公文 GB/T 9704 规范、推荐目录、系统字体检查），可选自动修复。",
       parameters: {
         type: "object",
         properties: {
@@ -257,7 +372,7 @@ const AGENT_TOOLS = [
     function: {
       name: "inspect_docx_structure",
       description:
-        "无损检查外部现有 .docx 文件的段落索引、文本、样式 ID、表格与图片分布，用于 patch_existing_docx 精准修补。",
+        "无损检查外部只读 .docx 文件的段落索引、文本、样式 ID、表格与图片分布，用于 patch_existing_docx 精准修补。",
       parameters: {
         type: "object",
         properties: {
@@ -324,7 +439,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "export_docx",
-      description: "将当前文档按激活的 StyleProfile 确定性编译导出为标准 .docx 文件。",
+      description: "将当前文档按激活的样式方案确定性编译导出为标准 .docx 文件。",
       parameters: {
         type: "object",
         properties: {
@@ -353,6 +468,67 @@ const AGENT_TOOLS = [
     },
   },
 ];
+
+function checkEditableDocumentOwnership(): string | null {
+  const { activeFileKind, activeFileName } = useAppStore.getState();
+  if (activeFileKind === "docx") {
+    return `当前打开的「${activeFileName}」是外部只读 .docx 文件，严禁直接改写其内容。如需保留原格式生成无损修订副本，请调用 inspect_docx_structure + patch_existing_docx；如需使用 OneDoc 模板深度重编，请提示用户先在界面中将其转换为 .od 文档。`;
+  }
+  if (activeFileKind === "pdf") {
+    return `当前打开的「${activeFileName}」是只读 .pdf 文件，禁止直接编辑改写。`;
+  }
+  return null;
+}
+
+/**
+ * Collect the complete set of baseline block IDs (including all blocks in
+ * `document.blocks`, any active `pendingDiff.baseBlocks`, and `pendingDiff.proposedBlocks`)
+ * so `odXmlToBlocks` and `applyOdXmlEdit` never recycle a deleted block's ID and confuse `docDiff`.
+ */
+function collectBaselineBlockIds(): Set<string> {
+  const state = useAppStore.getState();
+  const ids = new Set<string>();
+  for (const b of state.document.blocks) {
+    if (b.id) ids.add(b.id);
+  }
+  if (state.pendingDiff) {
+    for (const b of state.pendingDiff.baseBlocks) {
+      if (b.id) ids.add(b.id);
+    }
+    for (const b of state.pendingDiff.proposedBlocks) {
+      if (b.id) ids.add(b.id);
+    }
+  }
+  return ids;
+}
+
+function getWorkingDocumentBlocks(): DocBlock[] {
+  const state = useAppStore.getState();
+  return state.pendingDiff
+    ? state.pendingDiff.proposedBlocks
+    : state.document.blocks;
+}
+
+function getCanonicalCurrentOdXml(): { xml: string; corruptError: string | null } {
+  const state = useAppStore.getState();
+  if (state.odCorruptError && !state.pendingDiff) {
+    return { xml: state.odDocXml, corruptError: state.odCorruptError };
+  }
+  return { xml: blocksToOdXml(getWorkingDocumentBlocks()), corruptError: null };
+}
+
+function unwrapOdDocBodyIfPresent(raw: string): string {
+  const trimmed = raw
+    .replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, "")
+    .trim();
+  const match = trimmed.match(/^<od-doc\b[^>]*>([\s\S]*)<\/od-doc>$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+function formatNumberedXml(content: string, startLine: number): string {
+  const lines = content.split("\n");
+  return lines.map((line, idx) => `${startLine + idx}: ${line}`).join("\n");
+}
 
 function flattenTree(
   nodes: FileTreeNode[]
@@ -433,7 +609,21 @@ function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
         | 2
         | 3
         | 4;
-      return { type: "heading", id, level: lvl, text: String(raw.text ?? "") };
+      const numPrefixRaw = raw.numPrefix ?? raw.num_prefix;
+      const numPrefix =
+        typeof numPrefixRaw === "string" && numPrefixRaw.length > 0
+          ? numPrefixRaw
+          : undefined;
+      const numbered =
+        typeof raw.numbered === "boolean" ? raw.numbered : undefined;
+      return {
+        type: "heading",
+        id,
+        level: lvl,
+        text: String(raw.text ?? ""),
+        ...(numPrefix ? { numPrefix } : {}),
+        ...(numbered !== undefined ? { numbered } : {}),
+      };
     }
     case "list": {
       const rawItems = Array.isArray(raw.items) ? raw.items : [];
@@ -749,6 +939,348 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
   }
 
   switch (name) {
+    case "od_tree": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
+      const workingBlocks = getWorkingDocumentBlocks();
+      const { xml, corruptError } = getCanonicalCurrentOdXml();
+      const docRevision = computeOdXmlRevision(xml);
+      const totalLines = xml ? xml.split("\n").length : 0;
+      const sections = corruptError
+        ? []
+        : buildVirtualOutline(xml, workingBlocks).map((s) => ({
+            sectionId: s.sectionId,
+            level: s.level,
+            displayTitle: s.displayTitle,
+            startLine: s.startLine,
+            endLine: s.endLine,
+            blockCount: s.blockCount,
+            charCount: s.charCount,
+          }));
+      // Asset filenames ONLY — NEVER expose base64 data URIs!
+      const assets = Object.keys(store.odAssets).sort();
+      // Slim template metadata ONLY — NEVER dump font/size/margin/color noise!
+      const activeStyle = store.getActiveStyle();
+      const template = {
+        id: activeStyle.id,
+        name: activeStyle.name,
+        category: activeStyle.category,
+        numbering: {
+          enabled: activeStyle.numbering.enabled,
+          h1Pattern: activeStyle.numbering.h1Pattern,
+          h2Pattern: activeStyle.numbering.h2Pattern,
+          h3Pattern: activeStyle.numbering.h3Pattern,
+          h4Pattern: activeStyle.numbering.h4Pattern,
+        },
+      };
+      return JSON.stringify({
+        title: store.document.title,
+        fileName: store.activeFileName,
+        fileKind: store.activeFileKind,
+        docRevision,
+        totalLines,
+        blockCount: workingBlocks.length,
+        hasPendingDiff: Boolean(store.pendingDiff),
+        sections,
+        assets,
+        template,
+        ...(corruptError ? { corruptError } : {}),
+      });
+    }
+
+    case "od_read": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
+      const { xml, corruptError } = getCanonicalCurrentOdXml();
+      const sectionId =
+        typeof args.sectionId === "string" && args.sectionId.trim()
+          ? args.sectionId.trim()
+          : undefined;
+      const startLine =
+        args.startLine !== undefined && Number.isFinite(Number(args.startLine))
+          ? Number(args.startLine)
+          : undefined;
+      const endLine =
+        args.endLine !== undefined && Number.isFinite(Number(args.endLine))
+          ? Number(args.endLine)
+          : undefined;
+
+      const slice = readOdXmlSlice(xml, { sectionId, startLine, endLine });
+      if (slice.error) {
+        return JSON.stringify({
+          error: slice.error,
+          totalLines: slice.totalLines,
+          docRevision: slice.docRevision,
+        });
+      }
+
+      return JSON.stringify({
+        sectionId: sectionId ?? null,
+        startLine: slice.startLine,
+        endLine: slice.endLine,
+        totalLines: slice.totalLines,
+        revision: slice.revision,
+        docRevision: slice.docRevision,
+        content: formatNumberedXml(slice.content, slice.startLine),
+        ...(corruptError ? { corruptError } : {}),
+      });
+    }
+
+    case "od_edit": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
+      const { xml } = getCanonicalCurrentOdXml();
+      const activeStyle = store.getActiveStyle();
+      const existingIds = collectBaselineBlockIds();
+      const sectionId =
+        typeof args.sectionId === "string" && args.sectionId.trim()
+          ? args.sectionId.trim()
+          : undefined;
+      const expectedRevision =
+        typeof args.expectedRevision === "string" && args.expectedRevision.trim()
+          ? args.expectedRevision.trim()
+          : undefined;
+
+      const editRes = applyOdXmlEdit(xml, {
+        oldText: String(args.oldText ?? ""),
+        newText: String(args.newText ?? ""),
+        sectionId,
+        expectedRevision,
+        numbering: activeStyle.numbering,
+        existingIds,
+      });
+
+      if (!editRes.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: editRes.error ?? "XML 编辑校验失败",
+          ...(editRes.errorLine !== undefined ? { errorLine: editRes.errorLine } : {}),
+          ...(editRes.conflict ? { conflict: true } : {}),
+          docRevision: editRes.revision,
+          ...(editRes.sectionRevision
+            ? { sectionRevision: editRes.sectionRevision }
+            : {}),
+          warnings: editRes.warnings,
+        });
+      }
+
+      let proposedBlocks = editRes.blocks;
+      let headingsRenumbered = 0;
+      let staleReferences: {
+        blockId: string;
+        referenceText: string;
+        message: string;
+        suggestion: string;
+      }[] = [];
+
+      if (activeStyle.numbering.enabled) {
+        const renum = renumberDocumentHeadings(
+          proposedBlocks,
+          activeStyle.numbering
+        );
+        proposedBlocks = renum.blocks;
+        headingsRenumbered = renum.changes.length;
+        if (renum.changes.length > 0) {
+          staleReferences = findReferencesToChangedNumbers(
+            proposedBlocks,
+            renum.changes
+          ).map((h) => ({
+            blockId: h.blockId,
+            referenceText: h.referenceText,
+            message: h.message,
+            suggestion: h.suggestion,
+          }));
+        }
+      }
+
+      const finalXml = blocksToOdXml(proposedBlocks);
+      const finalDocRevision = computeOdXmlRevision(finalXml);
+      let finalSectionRevision = editRes.sectionRevision;
+      if (sectionId) {
+        const updatedSlice = readOdXmlSlice(finalXml, { sectionId });
+        if (!updatedSlice.error) {
+          finalSectionRevision = updatedSlice.revision;
+        }
+      }
+
+      const titleBlock = proposedBlocks.find((b) => b.type === "title");
+      const newTitle =
+        titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
+          ? titleBlock.text
+          : undefined;
+      const summary = String(args.summary ?? "局部编辑文档 XML");
+      store.applyAgentProposal(summary, proposedBlocks, newTitle);
+
+      return JSON.stringify({
+        ok: true,
+        blockCount: proposedBlocks.length,
+        docRevision: finalDocRevision,
+        ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),
+        warnings: editRes.warnings,
+        ...(headingsRenumbered > 0 ? { headingsRenumbered } : {}),
+        ...(staleReferences.length > 0 ? { staleReferences } : {}),
+        note: "已提交至画布可视化 Diff 审阅区（含编号折叠卡；若原文档为空已自动生效）",
+      });
+    }
+
+    case "od_write": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
+      const rawXml = String(args.xml ?? "").trim();
+      if (!rawXml) {
+        return JSON.stringify({ error: "xml 内容不能为空" });
+      }
+      const { xml: currentXml } = getCanonicalCurrentOdXml();
+      const activeStyle = store.getActiveStyle();
+      const existingIds = collectBaselineBlockIds();
+      const sectionId =
+        typeof args.sectionId === "string" && args.sectionId.trim()
+          ? args.sectionId.trim()
+          : undefined;
+      const expectedRevision =
+        typeof args.expectedRevision === "string" && args.expectedRevision.trim()
+          ? args.expectedRevision.trim()
+          : undefined;
+
+      let proposedBlocks: DocBlock[];
+      let warnings: unknown[];
+
+      if (sectionId) {
+        const slice = readOdXmlSlice(currentXml, { sectionId });
+        if (slice.error) {
+          return JSON.stringify({
+            ok: false,
+            error: slice.error,
+            docRevision: slice.docRevision,
+          });
+        }
+        const replacementBody = unwrapOdDocBodyIfPresent(rawXml);
+        const editRes = applyOdXmlEdit(currentXml, {
+          oldText: slice.content,
+          newText: replacementBody,
+          sectionId,
+          expectedRevision,
+          numbering: activeStyle.numbering,
+          existingIds,
+        });
+        if (!editRes.ok) {
+          return JSON.stringify({
+            ok: false,
+            error: editRes.error ?? "整章重写 XML 校验失败",
+            ...(editRes.errorLine !== undefined
+              ? { errorLine: editRes.errorLine }
+              : {}),
+            ...(editRes.conflict ? { conflict: true } : {}),
+            docRevision: editRes.revision,
+            ...(editRes.sectionRevision
+              ? { sectionRevision: editRes.sectionRevision }
+              : {}),
+            warnings: editRes.warnings,
+          });
+        }
+        proposedBlocks = editRes.blocks;
+        warnings = editRes.warnings;
+      } else {
+        const currentDocRevision = computeOdXmlRevision(currentXml);
+        if (expectedRevision && expectedRevision !== currentDocRevision) {
+          return JSON.stringify({
+            ok: false,
+            conflict: true,
+            docRevision: currentDocRevision,
+            error: `文档版本已变更（乐观锁拒绝）：期望版本 ${expectedRevision}，当前版本 ${currentDocRevision}，请重新读取后再写入`,
+          });
+        }
+
+        const candidateXml = /<od-doc\b/i.test(rawXml)
+          ? rawXml
+          : `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${rawXml}\n</od-doc>\n`;
+        const parsed = odXmlToBlocks(candidateXml, {
+          numbering: activeStyle.numbering,
+          existingIds,
+        });
+        if (parsed.error) {
+          return JSON.stringify({
+            ok: false,
+            error: parsed.error,
+            ...(parsed.errorLine !== undefined
+              ? { errorLine: parsed.errorLine }
+              : {}),
+            docRevision: currentDocRevision,
+            warnings: parsed.warnings,
+          });
+        }
+        proposedBlocks = parsed.blocks;
+        warnings = parsed.warnings;
+      }
+
+      let headingsRenumbered = 0;
+      let staleReferences: {
+        blockId: string;
+        referenceText: string;
+        message: string;
+        suggestion: string;
+      }[] = [];
+
+      if (activeStyle.numbering.enabled) {
+        const renum = renumberDocumentHeadings(
+          proposedBlocks,
+          activeStyle.numbering
+        );
+        proposedBlocks = renum.blocks;
+        headingsRenumbered = renum.changes.length;
+        if (renum.changes.length > 0) {
+          staleReferences = findReferencesToChangedNumbers(
+            proposedBlocks,
+            renum.changes
+          ).map((h) => ({
+            blockId: h.blockId,
+            referenceText: h.referenceText,
+            message: h.message,
+            suggestion: h.suggestion,
+          }));
+        }
+      }
+
+      const finalXml = blocksToOdXml(proposedBlocks);
+      const finalDocRevision = computeOdXmlRevision(finalXml);
+      let finalSectionRevision: string | undefined;
+      if (sectionId) {
+        const updatedSlice = readOdXmlSlice(finalXml, { sectionId });
+        if (!updatedSlice.error) {
+          finalSectionRevision = updatedSlice.revision;
+        }
+      }
+
+      const titleBlock = proposedBlocks.find((b) => b.type === "title");
+      const newTitle =
+        titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
+          ? titleBlock.text
+          : undefined;
+      const summary = String(
+        args.summary ?? (sectionId ? `整章重写 ${sectionId}` : "起草/重写整篇文档")
+      );
+      store.applyAgentProposal(summary, proposedBlocks, newTitle);
+
+      return JSON.stringify({
+        ok: true,
+        blockCount: proposedBlocks.length,
+        docRevision: finalDocRevision,
+        ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),
+        warnings,
+        ...(headingsRenumbered > 0 ? { headingsRenumbered } : {}),
+        ...(staleReferences.length > 0 ? { staleReferences } : {}),
+        note: "已提交至画布可视化 Diff 审阅区（含编号折叠卡；若原文档为空已自动生效）",
+      });
+    }
+
     case "inspect_style_profile": {
       const active = store.getActiveStyle();
       const all = store.getAllStyles().map((s) => ({
@@ -803,7 +1335,9 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       }
       try {
         const lower = resolved.toLowerCase();
-        const text = lower.endsWith(".docx")
+        const text = lower.endsWith(".od")
+          ? await extractOdText(resolved)
+          : lower.endsWith(".docx")
           ? await extractDocxText(resolved)
           : lower.endsWith(".pdf")
           ? await extractPdfText(resolved)
@@ -853,21 +1387,50 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     }
 
     case "replace_document": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
       const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
-      const blocks = rawBlocks.map((b, i) =>
+      let blocks = rawBlocks.map((b, i) =>
         normalizeBlock((b ?? {}) as Record<string, unknown>, i)
       );
+      const activeStyle = store.getActiveStyle();
+      const norm = odXmlToBlocks(blocksToOdXml(blocks), {
+        numbering: activeStyle.numbering,
+        existingIds: collectBaselineBlockIds(),
+      });
+      if (!norm.error) blocks = norm.blocks;
+      let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
+      if (activeStyle.numbering.enabled) {
+        const renum = renumberDocumentHeadings(blocks, activeStyle.numbering);
+        blocks = renum.blocks;
+        if (renum.changes.length > 0) {
+          staleReferences = findReferencesToChangedNumbers(blocks, renum.changes).map(
+            (h) => ({
+              blockId: h.blockId,
+              referenceText: h.referenceText,
+              message: h.message,
+            })
+          );
+        }
+      }
       const summary = String(args.summary ?? "AI 重构生成完整文档");
       const title = args.title ? String(args.title) : undefined;
       store.applyAgentProposal(summary, blocks, title);
       return JSON.stringify({
         ok: true,
         blockCount: blocks.length,
+        ...(staleReferences.length > 0 ? { staleReferences } : {}),
         note: "已提交至画布 Diff 预览区等待用户审核（若原文档为空已自动生效）",
       });
     }
 
     case "upsert_blocks": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
       const mode = String(args.mode ?? "append");
       const targetId = args.targetBlockId ? String(args.targetBlockId) : undefined;
       const targetIds = Array.isArray(args.targetBlockIds)
@@ -879,7 +1442,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       const incoming = rawBlocks.map((b, i) =>
         normalizeBlock((b ?? {}) as Record<string, unknown>, i)
       );
-      const curBlocks = [...store.document.blocks];
+      const curBlocks = [...getWorkingDocumentBlocks()];
 
       let proposed: DocBlock[];
       if (mode === "replace" && targetId) {
@@ -942,8 +1505,33 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         proposed = [...curBlocks, ...incoming];
       }
 
+      const activeStyle = store.getActiveStyle();
+      const norm = odXmlToBlocks(blocksToOdXml(proposed), {
+        numbering: activeStyle.numbering,
+        existingIds: collectBaselineBlockIds(),
+      });
+      if (!norm.error) proposed = norm.blocks;
+      let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
+      if (activeStyle.numbering.enabled) {
+        const renum = renumberDocumentHeadings(proposed, activeStyle.numbering);
+        proposed = renum.blocks;
+        if (renum.changes.length > 0) {
+          staleReferences = findReferencesToChangedNumbers(proposed, renum.changes).map(
+            (h) => ({
+              blockId: h.blockId,
+              referenceText: h.referenceText,
+              message: h.message,
+            })
+          );
+        }
+      }
+
       store.applyAgentProposal(String(args.summary ?? "局部更新文档区块"), proposed);
-      return JSON.stringify({ ok: true, totalBlocks: proposed.length });
+      return JSON.stringify({
+        ok: true,
+        totalBlocks: proposed.length,
+        ...(staleReferences.length > 0 ? { staleReferences } : {}),
+      });
     }
 
     case "update_style_profile": {
@@ -954,7 +1542,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         if (!target) {
           return JSON.stringify({ error: `未找到样式 ID: ${String(args.styleId)}` });
         }
-        store.setActiveStyleId(target.id);
+        store.switchDocumentTemplate(target.id);
       }
 
       const hasTweaks =
@@ -981,12 +1569,19 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         if (args.numberingEnabled !== undefined) {
           next.numbering.enabled = Boolean(args.numberingEnabled);
         }
-        await store.saveStyleProfile(next);
+        const ok = useAppStore.getState().applyStyleToCurrentDoc(next);
+        if (!ok) {
+          return JSON.stringify({
+            error: "文档级样式覆写校验未通过（请检查字号/行距/缩进等参数合法性）",
+          });
+        }
       }
 
+      const latest = useAppStore.getState();
       return JSON.stringify({
         ok: true,
-        activeStyleId: useAppStore.getState().activeStyleId,
+        activeStyleId: latest.activeStyleId,
+        overrideCount: Object.keys(latest.docOverrides).length,
       });
     }
 
@@ -1006,12 +1601,45 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       const curStyle = useAppStore.getState().getActiveStyle();
       let fixedCount = 0;
       let targetDoc = curDoc;
+      let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
 
       if (autoFix) {
+        const ownershipErr = checkEditableDocumentOwnership();
+        if (ownershipErr) {
+          return JSON.stringify({ error: ownershipErr });
+        }
         const fixed = autoFixLintIssues(curDoc, curStyle);
         fixedCount = fixed.fixedCount;
         if (fixedCount > 0) {
           targetDoc = fixed.doc;
+          const prevHeadings = new Map<string, Extract<DocBlock, { type: "heading" }>>();
+          for (const b of curDoc.blocks) {
+            if (b.type === "heading") prevHeadings.set(b.id, b);
+          }
+          const changes = targetDoc.blocks
+            .filter((b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading")
+            .flatMap((b) => {
+              const prev = prevHeadings.get(b.id);
+              if (!prev || (prev.numPrefix ?? "") === (b.numPrefix ?? "")) return [];
+              return [
+                {
+                  blockId: b.id,
+                  level: b.level,
+                  oldPrefix: prev.numPrefix ?? "",
+                  newPrefix: b.numPrefix ?? "",
+                  text: b.text,
+                },
+              ];
+            });
+          if (changes.length > 0) {
+            staleReferences = findReferencesToChangedNumbers(targetDoc.blocks, changes).map(
+              (h) => ({
+                blockId: h.blockId,
+                referenceText: h.referenceText,
+                message: h.message,
+              })
+            );
+          }
           store.updateDocument(targetDoc, true);
         }
       }
@@ -1022,6 +1650,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         ok: true,
         autoFixed: autoFix,
         fixedCount,
+        ...(staleReferences.length > 0 ? { staleReferences } : {}),
         report,
       });
     }
@@ -1117,44 +1746,55 @@ function buildSystemPrompt(): string {
   const doc = state.document;
   const selected = state.selectedBlockIds;
   const attached = state.attachedFiles;
+  const isReadOnlyExternal =
+    state.activeFileKind === "docx" || state.activeFileKind === "pdf";
 
-  return `你是 OneDoc 桌面端专业文档写作与排版 Agent（类似文档领域的 Cursor）。
-你的核心原则是“内容与样式分离”：你只输出高纯度的语义文档结构块（DocBlock），严禁自己拼凑空格缩进或手工在 heading.text 前添加编号（例如不要在 heading.text 里写“一、”“1.1”，除非样式关闭了自动编号；底层确定性编译器会根据当前 StyleProfile 自动编号并套用中西文字体、字号、行距、红头与三线表）。
+  const numberingRuleDesc = style.numbering.enabled
+    ? `已启用（H1="${style.numbering.h1Pattern || "不受管"}", H2="${style.numbering.h2Pattern || "不受管"}", H3="${style.numbering.h3Pattern || "不受管"}", H4="${style.numbering.h4Pattern || "不受管"}"）`
+    : "未启用（自由标题文本，不强制多级编号）";
+
+  return `你是 OneDoc 桌面端专业文档写作与排版 Agent（文档领域的 Cursor）。
+核心原则：**内容与样式彻底分离**。你只负责撰写和修改高纯度的受限 XHTML 语义源码（\`doc.xml\`），绝不输出任何细节排版样式（字体、字号、边距、行距、颜色、宽度等均由绑定模板与确定性编译器统一控制）。
 
 ## 当前工作区上下文
-- 当前打开文件: ${state.activeFileName} (${state.activeFileKind})
+- 当前打开文件: ${state.activeFileName} (${state.activeFileKind})${isReadOnlyExternal ? " 【只读外部文件：严禁直接修改】" : ""}
 - 当前文档标题: ${doc.title}（共 ${doc.blocks.length} 个区块）
-- 当前激活样式: ${style.name} (id: ${style.id}, 类别: ${style.category})
-  - 版面: ${style.page.size} (${style.page.widthMm}x${style.page.heightMm}mm), 页边距 上${style.page.marginTopMm}/下${style.page.marginBottomMm}/左${style.page.marginLeftMm}/右${style.page.marginRightMm}mm
-  - 正文规范: 中文字体=${style.typography.body.fontZh}, 英文字体=${style.typography.body.fontEn}, 字号=${style.typography.body.sizePt}pt, 行距=${style.typography.body.lineSpacingValue}${style.typography.body.lineSpacingRule === "exact" ? "pt固定" : "倍"}, 首行缩进=${style.typography.body.firstLineIndentChars}字符
-  - 标题自动编号: ${style.numbering.enabled ? `开启 (H1="${style.numbering.h1Pattern}", H2="${style.numbering.h2Pattern}", H3="${style.numbering.h3Pattern}")` : "关闭"}
-  - 表格样式: ${style.table.style}
-${selected.length > 0 ? `- 用户在画布上选中的区块 ID: ${selected.join(", ")}（如用户要求“改写/优化选中内容”，请优先调用 read_document_blocks 读取这些 ID，再用 upsert_blocks 精确替换）` : ""}
-${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f) => `  * ${f.name} (path: ${f.path})`).join("\n")}\n请先调用 read_workspace_file 读取参考内容后再撰稿！` : ""}
+- 绑定模板: ${style.name} (id: ${style.id}, 类别: ${style.category})
+- 多级标题编号规范: ${numberingRuleDesc}
+  * 编译器永不在编译期自动注入编号。启用编号规范时，请显式把编号写进标题（如 \`<h1><num>一、</num>总体目标</h1>\` 或 \`<h1>1. 建设背景</h1>\`），\`od_edit\` / \`od_write\` 也会在提交前按规范自动重排并检查正文过期交叉引用。
+  * 《摘要》《目录》《参考文献》《致谢》《附录》等非编号章节**不要编号**，请写为 \`<h1 numbered="false">摘要</h1>\`（不带 \`<num>\`）。
+${selected.length > 0 ? `- 用户在画布上选中的区块 ID: ${selected.join(", ")}（如用户要求“改写/优化选中内容”，请优先调用 \`od_read(sectionId="...")\` 读取对应区块，再用 \`od_edit\` 精确替换）` : ""}
+${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f) => `  * ${f.name} (path: ${f.path})`).join("\n")}\n请先调用 \`read_workspace_file\` 读取参考内容后再撰稿！` : ""}
 
-## DocBlock 规范速查
-- title: { "type": "title", "text": "..." }
-- subtitle: { "type": "subtitle", "text": "..." }
-- heading: { "type": "heading", "level": 1|2|3|4, "text": "纯标题文字（不带编号前缀）" }
-- paragraph: { "type": "paragraph", "align": "left|center|right|justify(可选)", "runs": [{ "text": "...", "bold": true/false, "italic": false, "underline": false, "code": false, "color": "#CC0000(可选)" }] }
-- list: { "type": "list", "ordered": true|false, "items": [[{ "text": "列表项" }]] }
-- quote: { "type": "quote", "title": "提示标题(可选)", "variant": "note|warning|tip(可选)", "text": "..." }
-- code_block: { "type": "code_block", "language": "ts", "code": "..." }
-- table: { "type": "table", "caption": "表1 标题", "headers": ["列1","列2"], "rows": [["a","b"]], "colWidths": [1,2], "colAligns": ["left","center"], "headerRuns": [...], "rowRuns": [...] }
-- image: { "type": "image", "src": "相对工作区路径或data:image/...URI", "alt": "图片描述", "caption": "图1 标题", "widthMm": 120, "align": "center" }
-- toc: { "type": "toc", "title": "目 录", "maxLevel": 3 }
-- section_break: { "type": "section_break", "breakType": "nextPage", "orientation": "portrait|landscape", "pageNumberStyle": "decimal|lowerRoman|upperRoman|none", "pageNumberStart": 1, "differentFirstPage": true, "headerText": "...", "footerText": "...", "label": "节说明" }
-- divider: { "type": "divider", "style": "solid" | "double_red" } （党政公文红头主标题下可使用 double_red）
-- page_break: { "type": "page_break" }
+## 首选工作流（虚拟章节 XML 编辑）
+1. **先看大纲**：调用 \`od_tree\` 获取虚拟章节列表（\`sectionId\`、起止行号、字数）、\`docRevision\`、资产文件名与编号规范。
+2. **按节读取**：调用 \`od_read(sectionId=...)\` 或 \`od_read(startLine, endLine)\` 获取带行号的 XML 切片和节级 \`revision\`。
+3. **精准编辑 / 起草**：
+   - 局部增删改优先用 \`od_edit\`（传入不含行号前缀的 \`oldText\`、\`newText\`，建议带 \`sectionId\` 与 \`expectedRevision\`）；
+   - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`，整章重写传入 \`sectionId\`）。
+   - 所有修改均自动经 XML normalizer 校验后提交至画布可视 Diff 审阅区。
 
-## 进阶工具指引
-- 搜索工作区资料（含 .pdf / .docx / .md / .txt / .onedoc.json）：使用 search_workspace 和 read_workspace_file（支持 offset/limit）。
-- 局部删改：upsert_blocks 支持 replace / insert_after / append / delete / replace_range。
-- 排版检查与自动修复：完成长文档或公文撰写后，可调用 lint_document（checkFonts=true / autoFix=true）核验合规性。
-- 无损修订外部 .docx：先用 inspect_docx_structure 查看段落索引，再用 patch_existing_docx 写入修订痕迹 (Track Changes) 或批注 (Comments)。
-- 导出交付：使用 export_docx 或 export_pdf。
+## 受限 XHTML 语义标签白名单（仅允许以下标签与语义属性）
+- 根节点: \`<od-doc version="1">...</od-doc>\`
+- 文档标题: \`<od-title id="...">标题</od-title>\`、\`<od-subtitle id="...">副标题</od-subtitle>\`
+- 多级标题: \`<h1 id="..."><num>一、</num>标题</h1>\`（支持 \`h1\`~\`h4\`，非编号标题加 \`numbered="false"\`）
+- 正文段落: \`<p id="..." align="left|center|right|justify" indent="true|false">正文含 <b>粗体</b> <i>斜体</i> <u>下划线</u> <code>行内代码</code> <br/></p>\`
+- 列表: \`<ul id="..."><li>...</li></ul>\`、\`<ol id="..."><li>...</li></ol>\`
+- 引用提示框: \`<blockquote id="..." data-variant="note|warning|tip" data-title="标题">...</blockquote>\`
+- 表格: \`<table id="..." data-col-widths="1,2" data-col-aligns="left,center"><caption>表1 ...</caption><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>\`
+- 代码块: \`<pre id="..." data-lang="ts"><code><![CDATA[...]]></code></pre>\`
+- 图片: \`<figure id="..." data-align="center" data-width-mm="120"><img src="assets/..." alt="说明" /><figcaption>图1 ...</figcaption></figure>\`（仅引用文档已有 \`assets/...\` 或安全 URL，严禁伪造本地磁盘路径）
+- 目录 / 分割线 / 分页 / 分节: \`<od-toc title="目 录" max-level="3" />\`、\`<hr data-style="solid|double_red" />\`、\`<od-page-break />\`、\`<od-section-break break-type="nextPage" orientation="portrait|landscape" ... />\`
+- **严禁**：绝不可在任何标签上写 \`style\`、\`font\`、\`face\`、\`size\`、\`class\`、\`bgcolor\`、\`width\`、\`height\` 等细节样式属性，也不要手写空格缩进！
 
-请用简洁清晰的中文回复，并积极使用工具直接完成文档撰写、局部改写、规范检查、样式切换或导出操作。`;
+## 文件所有权边界与进阶工具
+- **只读外部文件保护**：外部 \`.docx\` 与 \`.pdf\` 为只读原料，严禁对其调用 \`od_edit\` / \`od_write\` / \`replace_document\` / \`upsert_blocks\`。
+  * 若需无损修订外部 \`.docx\`：调用 \`inspect_docx_structure\` + \`patch_existing_docx\` 生成独立修订副本（支持 Track Changes 与批注）。
+  * 若需用 OneDoc 模板深度重编外部 \`.docx\`：提示用户在界面中先将其转换为 \`.od\` 文档。
+- 检索工作区资料（支持 \`.od / .docx / .pdf / .md / .txt / .onedoc.json\`）：使用 \`list_workspace_files\`、\`search_workspace\`、\`read_workspace_file\`。
+- 合规质检与导出：写作完成后可调用 \`lint_document\` 检查编号与交叉引用；按需使用 \`update_style_profile\`（仅调整当前文档不污染全局模板库）、\`export_docx\`、\`export_pdf\`。
+
+请用简洁清晰的中文回复，并积极使用工具直接完成文档撰写、局部改写、规范检查或导出操作。`;
 }
 
 interface StreamTurnResult {

@@ -122,6 +122,98 @@ function makeHostTool(
 export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
   return [
     makeHostTool(bridge, {
+      name: "od_tree",
+      label: "读取文档章节大纲",
+      description:
+        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题编号规范。",
+      parameters: { type: "object", properties: {} },
+    }),
+    makeHostTool(bridge, {
+      name: "od_read",
+      label: "读取文档 XML 切片",
+      description:
+        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的受限 XHTML 语义源码切片，返回带行号的内容、节级 revision 与整篇 docRevision。",
+      parameters: {
+        type: "object",
+        properties: {
+          sectionId: {
+            type: "string",
+            description:
+              "章节或区块 ID（来自 od_tree，如 h1 / __preamble__；省略则按行号或全文读取）",
+          },
+          startLine: {
+            type: "number",
+            description: "起始行号（1-based，含，可选）",
+          },
+          endLine: {
+            type: "number",
+            description: "结束行号（1-based，含，可选）",
+          },
+        },
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "od_edit",
+      label: "精准编辑文档 XML",
+      description:
+        "【首选】对当前文档的受限 XHTML 语义源码执行精确文本替换（支持节级乐观锁 expectedRevision 与 sectionId 限定范围）。oldText 必须为不含行号前缀的原始 XML 片段且唯一匹配；newText 严禁包含 style/font/size/class 等细节样式属性。修改后会自动校验规范化、在启用编号规范时确定性重排标题并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "本次修改的简短中文摘要" },
+          oldText: {
+            type: "string",
+            description:
+              "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配）",
+          },
+          newText: {
+            type: "string",
+            description:
+              "替换后的新受限 XHTML 语义片段（严禁写 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+          },
+          sectionId: {
+            type: "string",
+            description:
+              "可选，限定在指定章节 ID 内替换（配合节级 revision 避免跨节冲突）",
+          },
+          expectedRevision: {
+            type: "string",
+            description:
+              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+          },
+        },
+        required: ["summary", "oldText", "newText"],
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "od_write",
+      label: "起草或整章重写 XML",
+      description:
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId，写入该章节的受限 XHTML 块标签序列）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "本次起草或整章重写的简短中文摘要" },
+          xml: {
+            type: "string",
+            description:
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时传该章节的块标签序列；严禁包含 style/font/size 等细节样式属性）",
+          },
+          sectionId: {
+            type: "string",
+            description:
+              "可选；若提供则仅替换该章节（含其下属子节），省略则替换整篇文档",
+          },
+          expectedRevision: {
+            type: "string",
+            description:
+              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+          },
+        },
+        required: ["summary", "xml"],
+      },
+    }),
+    makeHostTool(bridge, {
       name: "inspect_style_profile",
       label: "查看样式规范",
       description:
@@ -130,14 +222,16 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
     }),
     makeHostTool(bridge, {
       name: "get_document_outline",
-      label: "读取文档大纲",
-      description: "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲。",
+      label: "读取文档大纲（兼容）",
+      description:
+        "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲（兼容旧接口；处理 .od 语义文档推荐优先使用 od_tree）。",
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
       name: "read_document_blocks",
-      label: "读取文档区块",
-      description: "读取当前文档中指定 blockIds 或指定索引区间的完整结构化块内容。",
+      label: "读取文档区块（兼容）",
+      description:
+        "读取当前文档中指定 blockIds 或指定索引区间的结构化块内容（兼容旧接口；推荐优先使用 od_read）。",
       parameters: {
         type: "object",
         properties: {
@@ -155,14 +249,14 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "list_workspace_files",
       label: "列出工作区文件",
       description:
-        "列出当前本地工作区中的全部支持文件（.docx / .md / .txt / .pdf / .onedoc.json）。",
+        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .pdf / .onedoc.json）。",
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
       name: "read_workspace_file",
       label: "读取参考文件",
       description:
-        "读取工作区中指定文件的内容（自动解析 .docx / .pdf / .md / .txt / .onedoc.json 文本，支持 offset/limit 分段读取）。",
+        "读取工作区中指定文件的内容（自动解析 .od / .docx / .pdf / .md / .txt / .onedoc.json 可读文本，支持 offset/limit 分段读取）。",
       parameters: {
         type: "object",
         properties: {
@@ -177,7 +271,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "search_workspace",
       label: "搜索工作区",
       description:
-        "在当前工作区的文档文件（.onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回匹配行号与上下文片段。",
+        "在当前工作区的文档文件（.od / .onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回匹配行号与上下文片段。",
       parameters: {
         type: "object",
         properties: {
@@ -192,9 +286,9 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
     }),
     makeHostTool(bridge, {
       name: "replace_document",
-      label: "生成/重构整篇文档",
+      label: "生成/重构整篇文档（兼容）",
       description:
-        "生成或整体重构当前文档的内容块序列（由预览画布生成可视 Diff 供用户审核）。标题文本请勿手写编号前缀（如“一、”或“1.1”），编译器会根据样式配置自动生成。",
+        "（兼容旧接口，优先使用 od_write）生成或整体重构当前文档的内容块序列并提交可视化 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -211,9 +305,9 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
     }),
     makeHostTool(bridge, {
       name: "upsert_blocks",
-      label: "局部更新区块",
+      label: "局部更新区块（兼容）",
       description:
-        "在当前文档中局部替换区块、替换连续区块区间、在指定区块后插入新区块、追加到文末，或删除指定区块。",
+        "（兼容旧接口，优先使用 od_edit）在当前文档中局部替换区块、替换连续区块区间、插入、追加或删除指定区块。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -253,11 +347,11 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "update_style_profile",
       label: "调整文档样式",
       description:
-        "切换预置样式方案（modern-report / gov-gbt9704 / academic-thesis / bid-proposal）或微调当前样式（如正文字号、中文字体、行距、表格风格、是否开启编号）。",
+        "切换当前文档绑定的样式模板（styleId）或仅对当前文档微调覆写参数（正文字号、中文字体、行距、首行缩进、表格风格、编号管理开关），不会污染本机全局模板库。",
       parameters: {
         type: "object",
         properties: {
-          styleId: { type: "string", description: "切换到指定样式 ID（可选）" },
+          styleId: { type: "string", description: "切换到指定样式模板 ID（可选）" },
           bodyFontZh: { type: "string", description: "正文中文字体（可选）" },
           bodySizePt: { type: "number", description: "正文字号磅值（可选）" },
           bodyLineSpacingValue: { type: "number", description: "正文行距值（可选）" },
@@ -272,7 +366,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           },
           numberingEnabled: {
             type: "boolean",
-            description: "是否启用标题自动编号（可选）",
+            description: "是否启用标题编号规范管理（可选）",
           },
         },
       },
@@ -281,7 +375,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "lint_document",
       label: "文档排版质检",
       description:
-        "检查当前文档的标题层级、重复编号、图表序号、表格列数一致性、空块、公文规范及系统字体安装情况；可选自动修复。",
+        "检查当前文档的标题层级、编号规范合规性、过期交叉引用、图表序号、表格列数一致性、空块、公文规范及系统字体安装情况；可选自动修复。",
       parameters: {
         type: "object",
         properties: {
@@ -300,7 +394,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "inspect_docx_structure",
       label: "检查 DOCX 段落结构",
       description:
-        "读取已有 .docx 文件的段落索引、文本内容、样式 ID、是否在表格中及是否包含绘图对象，用于后续原地修订或批注。",
+        "读取外部只读 .docx 文件的段落索引、文本内容、样式 ID、是否在表格中及是否包含绘图对象，用于后续无损修订或批注。",
       parameters: {
         type: "object",
         properties: {
@@ -315,7 +409,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "patch_existing_docx",
       label: "无损修订已有 DOCX",
       description:
-        "在不破坏原 .docx 样式、页眉页脚、主题与嵌入图片的前提下，按段落索引原地替换段落、查找替换、插入段落、删除段落（默认记录为 Word 修订痕迹）或添加批注。",
+        "在不破坏原 .docx 样式、页眉页脚、主题与嵌入图片的前提下，按段落索引生成独立修订副本（支持 Track Changes 修订痕迹、查找替换、插入、删除段落及添加 Word 批注）。",
       parameters: {
         type: "object",
         properties: {
@@ -325,7 +419,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           },
           outputPath: {
             type: "string",
-            description: "输出 .docx 路径（可选）",
+            description: "输出 .docx 路径（可选，默认生成 _patched.docx）",
           },
           author: {
             type: "string",
@@ -404,7 +498,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
     makeHostTool(bridge, {
       name: "export_docx",
       label: "编译导出 DOCX",
-      description: "将当前文档按激活的 StyleProfile 确定性编译导出为标准 .docx 文件。",
+      description: "将当前文档按激活的样式方案确定性编译导出为标准 .docx 文件。",
       parameters: {
         type: "object",
         properties: {
@@ -419,7 +513,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "export_pdf",
       label: "导出 PDF",
       description:
-        "将当前文档按激活的 StyleProfile 导出为 PDF 文件（自动检测 LibreOffice / Word / Edge Headless，不可用时回退系统打印）。",
+        "将当前文档按激活的样式方案导出为 PDF 文件（自动检测 LibreOffice / Word / Edge Headless，不可用时回退系统打印）。",
       parameters: {
         type: "object",
         properties: {
