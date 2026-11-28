@@ -1,30 +1,563 @@
-import { useState } from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { renderAsync } from "docx-preview";
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Download,
+  FileText,
+  History,
+  Loader2,
+  Maximize2,
+  RefreshCw,
+  Sparkles,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  paginateDocxContainer,
+  waitForDocxResources,
+} from "../lib/docxPaginator";
+import { compileOdPreviewBase64, isTauriRuntime } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
+import type { DocDocument } from "../types/document";
+import type { StyleProfile } from "../types/style";
+import type { ViewMode } from "../types/workspace";
 import { CodeEditor } from "./CodeEditor";
 import { DocxPreviewPane } from "./DocxPreviewPane";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { PagedPreview } from "./PagedPreview";
 import { PdfPreviewPane } from "./PdfPreviewPane";
+import "./docx-preview.css";
 
 interface DocumentCanvasProps {
   onFocusPromptForBlock?: (blockId: string) => void;
 }
 
+const MIN_DOCX_ZOOM = 0.5;
+const MAX_DOCX_ZOOM = 1.5;
+const DOCX_ZOOM_STEP = 0.1;
+
+function clampDocxZoom(value: number): number {
+  return (
+    Math.round(Math.min(MAX_DOCX_ZOOM, Math.max(MIN_DOCX_ZOOM, value)) * 100) /
+    100
+  );
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function formatRecoveryTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+function formatStyleValue(value: unknown): string {
+  if (value === undefined) return "(未设置)";
+  if (value === null) return "空";
+  if (typeof value === "boolean") return value ? "开启" : "关闭";
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value === "" ? "(空文本)" : value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+interface LiveOdDocxPreviewProps {
+  doc: DocDocument;
+  activeStyle: StyleProfile;
+  odPath: string | null;
+  workspacePath: string | null;
+  fileName: string;
+  corruptError: string | null;
+  onSwitchToSource: () => void;
+  onSwitchToSemantic: () => void;
+}
+
+function LiveOdDocxPreview({
+  doc,
+  activeStyle,
+  odPath,
+  workspacePath,
+  fileName,
+  corruptError,
+  onSwitchToSource,
+  onSwitchToSemantic,
+}: LiveOdDocxPreviewProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const hasInitializedZoomRef = useRef(false);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(0.9);
+  const [pageCount, setPageCount] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [naturalSize, setNaturalSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
+
+  const desktopRuntime = isTauriRuntime();
+
+  useEffect(() => {
+    hasInitializedZoomRef.current = false;
+  }, [doc.id, odPath]);
+
+  const measureNaturalSize = useCallback(() => {
+    const host = hostRef.current;
+    if (!host) return { width: 0, height: 0 };
+    const wrapper = host.querySelector<HTMLElement>(".docx-wrapper");
+    const target = wrapper ?? host;
+    const sections = target.querySelectorAll<HTMLElement>(
+      ":scope > section.docx"
+    );
+    let maxSectionWidth = 0;
+    sections.forEach((sec) => {
+      if (sec.offsetWidth > maxSectionWidth) {
+        maxSectionWidth = sec.offsetWidth;
+      }
+    });
+    const width =
+      maxSectionWidth > 0
+        ? maxSectionWidth
+        : Math.max(target.offsetWidth, target.scrollWidth);
+    const height = Math.max(target.offsetHeight, target.scrollHeight);
+    if (width > 0 && height > 0) {
+      setNaturalSize((prev) =>
+        Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+          ? prev
+          : { width, height }
+      );
+    }
+    return { width, height };
+  }, []);
+
+  const fitToWidth = useCallback(
+    (explicitDocWidth?: number) => {
+      const viewport = scrollRef.current;
+      const docWidth = explicitDocWidth ?? naturalSize.width;
+      if (!viewport || docWidth <= 0) return;
+      const availableWidth = Math.max(240, viewport.clientWidth - 64);
+      const fitted = clampDocxZoom(Math.min(1, availableWidth / docWidth));
+      setZoom(fitted);
+    },
+    [naturalSize.width]
+  );
+
+  // Debounced (250ms) in-memory Rust DOCX compile + docx-preview pagination with cancellation guard
+  useEffect(() => {
+    if (corruptError) {
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    if (!desktopRuntime) {
+      setLoading(false);
+      setError(null);
+      setPageCount(0);
+      setCurrentPage(1);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    const timer = window.setTimeout(() => {
+      const runCompile = async () => {
+        if (cancelled || !hostRef.current) return;
+        try {
+          const b64 = await compileOdPreviewBase64(
+            doc,
+            activeStyle,
+            odPath,
+            workspacePath
+          );
+          if (cancelled || !hostRef.current) return;
+
+          const bytes = base64ToUint8Array(b64);
+          hostRef.current.innerHTML = "";
+
+          await renderAsync(bytes.buffer, hostRef.current, undefined, {
+            inWrapper: true,
+            ignoreWidth: false,
+            ignoreHeight: false,
+            breakPages: true,
+            renderHeaders: true,
+            renderFooters: true,
+            useBase64URL: true,
+          });
+          if (cancelled || !hostRef.current) return;
+
+          await waitForDocxResources(hostRef.current);
+          if (cancelled || !hostRef.current) return;
+
+          const result = paginateDocxContainer(hostRef.current);
+          if (cancelled || !hostRef.current) return;
+
+          setPageCount(result.pageCount);
+          setCurrentPage((prev) =>
+            result.pageCount > 0
+              ? Math.min(Math.max(1, prev), result.pageCount)
+              : 0
+          );
+
+          const measured = measureNaturalSize();
+          const docWidth = measured.width || result.pageWidthPx;
+          if (
+            !hasInitializedZoomRef.current &&
+            scrollRef.current &&
+            docWidth > 0
+          ) {
+            hasInitializedZoomRef.current = true;
+            const availableWidth = Math.max(
+              240,
+              scrollRef.current.clientWidth - 64
+            );
+            const fitRatio = availableWidth / docWidth;
+            setZoom(fitRatio < 0.9 ? clampDocxZoom(fitRatio) : 0.9);
+          }
+        } catch (e) {
+          if (!cancelled) {
+            setError(`实时编译 DOCX 预览失败: ${String(e)}`);
+          }
+        } finally {
+          if (!cancelled) {
+            setLoading(false);
+          }
+        }
+      };
+
+      void runCompile();
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    doc,
+    activeStyle,
+    odPath,
+    workspacePath,
+    corruptError,
+    desktopRuntime,
+    reloadNonce,
+    measureNaturalSize,
+  ]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      measureNaturalSize();
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [measureNaturalSize]);
+
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    if (!scrollEl || pageCount <= 0) return;
+
+    let rafId = 0;
+    const updateVisiblePage = () => {
+      rafId = 0;
+      const host = hostRef.current;
+      if (!host) return;
+      const pages = host.querySelectorAll<HTMLElement>(
+        ".docx-wrapper > section.docx"
+      );
+      if (pages.length === 0) return;
+
+      const viewportRect = scrollEl.getBoundingClientRect();
+      const focalY = viewportRect.top + viewportRect.height * 0.35;
+
+      let activeIdx = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+
+      pages.forEach((pageEl, idx) => {
+        const rect = pageEl.getBoundingClientRect();
+        if (rect.top <= focalY && rect.bottom >= focalY) {
+          activeIdx = idx;
+          bestDist = 0;
+          return;
+        }
+        const dist = Math.min(
+          Math.abs(rect.top - focalY),
+          Math.abs(rect.bottom - focalY)
+        );
+        if (dist < bestDist) {
+          bestDist = dist;
+          activeIdx = idx;
+        }
+      });
+
+      setCurrentPage(activeIdx + 1);
+    };
+
+    const onScroll = () => {
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(updateVisiblePage);
+      }
+    };
+
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    updateVisiblePage();
+
+    return () => {
+      scrollEl.removeEventListener("scroll", onScroll);
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+    };
+  }, [pageCount, zoom]);
+
+  if (!desktopRuntime) {
+    return (
+      <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
+        <div className="max-w-md w-full p-5 rounded-xl bg-white border border-zinc-200/85 shadow-xs text-center space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center mx-auto text-indigo-600">
+            <FileText className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-zinc-900">
+              实时真 DOCX 预览需要桌面端引擎
+            </h3>
+            <p className="text-xs text-zinc-500 leading-relaxed">
+              当前处于浏览器预览环境，无法调用本地 Rust OOXML 引擎实时编译
+              Word 文档。请在 Tauri 桌面端中使用此视图，或切回「语义编辑」。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSwitchToSemantic}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+          >
+            <span>返回语义编辑</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (corruptError) {
+    return (
+      <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
+        <div className="max-w-md w-full p-5 rounded-xl bg-white border border-rose-200/85 shadow-xs text-center space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200/70 flex items-center justify-center mx-auto text-rose-600">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-zinc-900">
+              doc.xml 语法错误，暂无法编译 DOCX 预览
+            </h3>
+            <p className="text-xs text-rose-700 leading-relaxed break-words">
+              {corruptError}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSwitchToSource}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            <span>切到 XML 源码修复</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const scaledWidth =
+    naturalSize.width > 0 ? Math.ceil(naturalSize.width * zoom) : undefined;
+  const scaledHeight =
+    naturalSize.height > 0 ? Math.ceil(naturalSize.height * zoom) : undefined;
+
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#F2F3F5]">
+      {/* Live DOCX preview toolbar */}
+      <div className="no-print h-10 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/85 text-indigo-700 border border-indigo-200/70 shrink-0">
+            <FileText className="w-3 h-3" />
+            <span>实时 DOCX 预览</span>
+          </span>
+          <span
+            className="text-xs font-medium text-zinc-700 truncate"
+            title={`${fileName} · ${activeStyle.name}`}
+          >
+            {activeStyle.name}
+          </span>
+          {!loading && !error && pageCount > 0 && (
+            <span
+              className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0"
+              title={`第 ${currentPage} 页，共 ${pageCount} 页`}
+            >
+              第 {currentPage} / {pageCount} 页
+            </span>
+          )}
+          {loading && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 shrink-0">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>编译中...</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => clampDocxZoom(z - DOCX_ZOOM_STEP))}
+              disabled={zoom <= MIN_DOCX_ZOOM}
+              title="缩小预览"
+              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              title="重置为 100%"
+              className="text-[11px] font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md px-1.5 py-0.5 min-w-[42px] text-center tabular-nums transition-colors cursor-pointer"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => clampDocxZoom(z + DOCX_ZOOM_STEP))}
+              disabled={zoom >= MAX_DOCX_ZOOM}
+              title="放大预览"
+              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-px h-3.5 bg-zinc-200/80 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => fitToWidth()}
+              disabled={naturalSize.width <= 0}
+              title="适应页面宽度"
+              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            disabled={loading}
+            title="立即重新编译 DOCX 预览"
+            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable desk canvas */}
+      <div className="flex-1 min-h-0 relative overflow-hidden">
+        {loading && pageCount === 0 && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+            <span>正在调用 Rust 引擎编译并分页渲染 Word 文档...</span>
+          </div>
+        )}
+
+        <div ref={scrollRef} className="h-full w-full overflow-auto py-8 px-6">
+          {error && (
+            <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
+              {error}
+            </div>
+          )}
+
+          <div
+            style={{
+              width: scaledWidth ? `${scaledWidth}px` : undefined,
+              height: scaledHeight ? `${scaledHeight}px` : undefined,
+              margin: "0 auto",
+              position: "relative",
+              display: error ? "none" : undefined,
+            }}
+          >
+            <div
+              style={{
+                width:
+                  naturalSize.width > 0 ? `${naturalSize.width}px` : undefined,
+                transform: `scale(${zoom})`,
+                transformOrigin: "top left",
+                opacity: loading && pageCount === 0 ? 0 : 1,
+              }}
+              className="transition-opacity duration-150"
+            >
+              <div ref={hostRef} className="onedoc-docx-host select-text" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
+  const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const viewMode = useAppStore((s) => s.viewMode);
+  const setViewMode = useAppStore((s) => s.setViewMode);
   const zoom = useAppStore((s) => s.zoom);
   const setZoom = useAppStore((s) => s.setZoom);
   const rawText = useAppStore((s) => s.rawText);
+  const odDocXml = useAppStore((s) => s.odDocXml);
+  const odCorruptError = useAppStore((s) => s.odCorruptError);
+  const pendingOdRecoveryDraft = useAppStore((s) => s.pendingOdRecoveryDraft);
+  const templateUpgradeBanner = useAppStore((s) => s.templateUpgradeBanner);
+  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
+  const docOverrides = useAppStore((s) => s.docOverrides);
+  const stylesLoaded = useAppStore((s) => s.stylesLoaded);
   const doc = useAppStore((s) => s.document);
   const isDirty = useAppStore((s) => s.isDirty);
   const lastSavedAt = useAppStore((s) => s.lastSavedAt);
+
   const updateRawText = useAppStore((s) => s.updateRawText);
+  const updateOdDocXml = useAppStore((s) => s.updateOdDocXml);
+  const restoreOdRecoveryDraft = useAppStore((s) => s.restoreOdRecoveryDraft);
+  const discardOdRecoveryDraft = useAppStore((s) => s.discardOdRecoveryDraft);
+  const syncUpgradedTemplate = useAppStore((s) => s.syncUpgradedTemplate);
+  const dismissTemplateUpgradeBanner = useAppStore(
+    (s) => s.dismissTemplateUpgradeBanner
+  );
+  const installEmbeddedTemplate = useAppStore((s) => s.installEmbeddedTemplate);
+  const migrateActiveOnedocToOd = useAppStore((s) => s.migrateActiveOnedocToOd);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const getActiveStyle = useAppStore((s) => s.getActiveStyle);
+  const getAllStyles = useAppStore((s) => s.getAllStyles);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
 
@@ -32,9 +565,32 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const [activeFindBlockId, setActiveFindBlockId] = useState<string | null>(
     null
   );
+  const [conflictsExpanded, setConflictsExpanded] = useState(true);
+  const [conflictResolutions, setConflictResolutions] = useState<
+    Record<string, "override" | "template">
+  >({});
+  const [migratingOnedoc, setMigratingOnedoc] = useState(false);
+  const [installingEmbedded, setInstallingEmbedded] = useState(false);
+  const [dismissedEmbeddedKey, setDismissedEmbeddedKey] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    if (!templateUpgradeBanner) {
+      setConflictResolutions({});
+      return;
+    }
+    const defaults: Record<string, "override" | "template"> = {};
+    for (const c of templateUpgradeBanner.conflicts) {
+      defaults[c.pointer] = "override";
+    }
+    setConflictResolutions(defaults);
+    setConflictsExpanded(templateUpgradeBanner.conflicts.length > 0);
+  }, [templateUpgradeBanner]);
 
   void activeStyleId;
   void customStyles;
+  void docOverrides;
 
   if (activeFileKind === "docx" && activeFilePath) {
     return (
@@ -49,6 +605,21 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   }
 
   const activeStyle = getActiveStyle();
+  const allStyles = getAllStyles();
+  const isRichSemanticDoc =
+    activeFileKind === "od" ||
+    activeFileKind === "welcome" ||
+    activeFileKind === "onedoc";
+  const effectiveViewMode: ViewMode =
+    !isRichSemanticDoc && viewMode === "docx_preview" ? "preview" : viewMode;
+
+  const embeddedBannerKey = `${activeFilePath ?? doc.id}::${templateSnapshot.id}`;
+  const showUninstalledTemplateBanner =
+    activeFileKind === "od" &&
+    (stylesLoaded || !isTauriRuntime()) &&
+    !allStyles.some((s) => s.id === templateSnapshot.id) &&
+    dismissedEmbeddedKey !== embeddedBannerKey;
+
   const sectionBreakCount = doc.blocks.filter(
     (b) => b.type === "section_break"
   ).length;
@@ -65,8 +636,284 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     ? "已自动保存"
     : "";
 
+  const handleMigrateOnedoc = async () => {
+    if (migratingOnedoc) return;
+    setMigratingOnedoc(true);
+    try {
+      await migrateActiveOnedocToOd();
+    } finally {
+      setMigratingOnedoc(false);
+    }
+  };
+
+  const handleInstallEmbeddedTemplate = async () => {
+    if (installingEmbedded) return;
+    setInstallingEmbedded(true);
+    try {
+      const installed = await installEmbeddedTemplate();
+      if (installed) {
+        setDismissedEmbeddedKey(embeddedBannerKey);
+      }
+    } finally {
+      setInstallingEmbedded(false);
+    }
+  };
+
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F2F3F5]">
+      {/* Non-intrusive contextual top banners */}
+      {odCorruptError && (
+        <div
+          role="alert"
+          className="no-print shrink-0 bg-rose-50/95 border-b border-rose-200/80 px-3.5 py-2 flex items-center justify-between gap-3 text-xs text-rose-800"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-snug">
+              <span className="font-semibold text-rose-900">
+                doc.xml 解析错误：
+              </span>
+              <span className="break-words">{odCorruptError}</span>
+              <span className="text-rose-600/90 ml-1.5">
+                （请在 XML 源码视图修复后保存，当前修改已暂存为恢复草稿）
+              </span>
+            </div>
+          </div>
+          {viewMode !== "source" && (
+            <button
+              type="button"
+              onClick={() => setViewMode("source")}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-600 hover:bg-rose-700 text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <Code2 className="w-3 h-3" />
+              <span>切到 XML 源码修复</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {pendingOdRecoveryDraft && (
+        <div className="no-print shrink-0 bg-amber-50/95 border-b border-amber-200/80 px-3.5 py-2 flex items-center justify-between gap-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2 min-w-0">
+            <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="truncate">
+              检测到较新的未保存{" "}
+              <code className="font-mono text-[11px] bg-amber-100/80 px-1 py-0.5 rounded">
+                doc.xml
+              </code>{" "}
+              恢复草稿（保存于{" "}
+              <span className="tabular-nums font-medium">
+                {formatRecoveryTimestamp(pendingOdRecoveryDraft.savedAt)}
+              </span>
+              ）
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={discardOdRecoveryDraft}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/90 hover:bg-white text-amber-800 border border-amber-200/90 transition-colors cursor-pointer"
+            >
+              丢弃
+            </button>
+            <button
+              type="button"
+              onClick={restoreOdRecoveryDraft}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer"
+            >
+              恢复草稿
+            </button>
+          </div>
+        </div>
+      )}
+
+      {templateUpgradeBanner && (
+        <div className="no-print shrink-0 bg-indigo-50/90 border-b border-indigo-200/75 px-3.5 py-2 text-xs text-indigo-950">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="truncate">
+                关联样式模板《
+                <strong className="font-semibold">
+                  {templateUpgradeBanner.templateName}
+                </strong>
+                》已更新
+                {templateUpgradeBanner.conflicts.length > 0 && (
+                  <span className="text-indigo-700 ml-1">
+                    （含 {templateUpgradeBanner.conflicts.length} 项覆写冲突）
+                  </span>
+                )}
+              </span>
+              {templateUpgradeBanner.conflicts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConflictsExpanded((v) => !v)}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-indigo-700 hover:bg-indigo-100/80 transition-colors shrink-0 cursor-pointer"
+                >
+                  {conflictsExpanded ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3" />
+                  )}
+                  <span>{conflictsExpanded ? "收起冲突" : "查看冲突"}</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={dismissTemplateUpgradeBanner}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/90 hover:bg-white text-zinc-600 border border-indigo-200/80 transition-colors cursor-pointer"
+              >
+                忽略
+              </button>
+              <button
+                type="button"
+                onClick={() => syncUpgradedTemplate(conflictResolutions)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white transition-colors cursor-pointer"
+              >
+                同步最新模板
+              </button>
+            </div>
+          </div>
+
+          {conflictsExpanded && templateUpgradeBanner.conflicts.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-indigo-200/70 space-y-1.5 max-h-40 overflow-y-auto">
+              {templateUpgradeBanner.conflicts.map((conflict) => {
+                const choice = conflictResolutions[conflict.pointer] ?? "override";
+                return (
+                  <div
+                    key={conflict.pointer}
+                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/85 border border-indigo-200/60"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11.5px] font-medium text-zinc-900">
+                        {conflict.label}
+                      </div>
+                      <div className="text-[10.5px] text-zinc-500 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5">
+                        <span>
+                          本文档覆写：
+                          <strong className="font-medium text-indigo-700">
+                            {formatStyleValue(conflict.overrideValue)}
+                          </strong>
+                        </span>
+                        <span>
+                          新模板值：
+                          <strong className="font-medium text-emerald-700">
+                            {formatStyleValue(conflict.newTemplateValue)}
+                          </strong>
+                        </span>
+                        <span className="text-zinc-400">
+                          原模板：{formatStyleValue(conflict.oldTemplateValue)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="inline-flex items-center bg-zinc-100/90 p-0.5 rounded-lg border border-zinc-200/70 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConflictResolutions((prev) => ({
+                            ...prev,
+                            [conflict.pointer]: "override",
+                          }))
+                        }
+                        className={`px-2 py-0.5 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer ${
+                          choice === "override"
+                            ? "bg-white text-indigo-700 shadow-2xs"
+                            : "text-zinc-500 hover:text-zinc-800"
+                        }`}
+                      >
+                        保留本文档覆写
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConflictResolutions((prev) => ({
+                            ...prev,
+                            [conflict.pointer]: "template",
+                          }))
+                        }
+                        className={`px-2 py-0.5 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer ${
+                          choice === "template"
+                            ? "bg-white text-emerald-700 shadow-2xs"
+                            : "text-zinc-500 hover:text-zinc-800"
+                        }`}
+                      >
+                        采用新模板值
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeFileKind === "onedoc" && (
+        <div className="no-print shrink-0 bg-zinc-100/95 border-b border-zinc-200/80 px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs text-zinc-700">
+          <div className="flex items-center gap-2 min-w-0">
+            <ArrowRightLeft className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+            <span className="truncate">
+              当前打开的是旧版{" "}
+              <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-zinc-200/70">
+                .onedoc.json
+              </code>{" "}
+              格式，推荐迁移为自包含的{" "}
+              <code className="font-mono text-[11px] bg-indigo-50 text-indigo-700 px-1 py-0.5 rounded border border-indigo-200/60">
+                .od
+              </code>{" "}
+              文档。
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleMigrateOnedoc()}
+            disabled={migratingOnedoc}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {migratingOnedoc && <Loader2 className="w-3 h-3 animate-spin" />}
+            <span>一键迁移为 .od</span>
+          </button>
+        </div>
+      )}
+
+      {showUninstalledTemplateBanner && (
+        <div className="no-print shrink-0 bg-sky-50/90 border-b border-sky-200/75 px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs text-sky-950">
+          <div className="flex items-center gap-2 min-w-0">
+            <Download className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+            <span className="truncate">
+              此文档使用未安装的样式模板《
+              <strong className="font-semibold">{templateSnapshot.name}</strong>
+              》（当前已通过文档内嵌快照正常排版）
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleInstallEmbeddedTemplate()}
+              disabled={installingEmbedded}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-700 hover:bg-sky-800 text-white disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {installingEmbedded && (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              )}
+              <span>安装到本机模板库</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedEmbeddedKey(embeddedBannerKey)}
+              title="暂时隐藏提示"
+              aria-label="关闭提示"
+              className="p-1 rounded-md text-sky-600/80 hover:text-sky-900 hover:bg-sky-100/80 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <FindReplaceBar
         caseSensitive={findCaseSensitive}
         onCaseSensitiveChange={setFindCaseSensitive}
@@ -74,37 +921,65 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {(viewMode === "source" || viewMode === "split") && (
-          <div
-            className={`no-print ${
-              viewMode === "split"
-                ? "w-1/2 border-r border-zinc-200/75"
-                : "w-full"
-            } h-full min-w-0`}
-          >
-            <CodeEditor
-              value={rawText}
-              onChange={updateRawText}
-              onSave={() => void saveActiveFile()}
-              isMarkdown={activeFileKind !== "txt"}
-            />
-          </div>
-        )}
+        {effectiveViewMode === "docx_preview" ? (
+          <LiveOdDocxPreview
+            doc={doc}
+            activeStyle={activeStyle}
+            odPath={activeFileKind === "od" ? activeFilePath : null}
+            workspacePath={workspacePath}
+            fileName={activeFileName}
+            corruptError={odCorruptError}
+            onSwitchToSource={() => setViewMode("source")}
+            onSwitchToSemantic={() => setViewMode("preview")}
+          />
+        ) : (
+          <>
+            {(effectiveViewMode === "source" ||
+              effectiveViewMode === "split") && (
+              <div
+                className={`no-print ${
+                  effectiveViewMode === "split"
+                    ? "w-1/2 border-r border-zinc-200/75"
+                    : "w-full"
+                } h-full min-w-0`}
+              >
+                {activeFileKind === "od" ? (
+                  <CodeEditor
+                    value={odDocXml}
+                    onChange={(next) => {
+                      updateOdDocXml(next);
+                    }}
+                    onSave={() => void saveActiveFile()}
+                    language="xml"
+                  />
+                ) : (
+                  <CodeEditor
+                    value={rawText}
+                    onChange={updateRawText}
+                    onSave={() => void saveActiveFile()}
+                    language={activeFileKind === "txt" ? "text" : "markdown"}
+                  />
+                )}
+              </div>
+            )}
 
-        {(viewMode === "preview" || viewMode === "split") && (
-          <div
-            className={
-              viewMode === "split"
-                ? "w-1/2 h-full min-w-0"
-                : "w-full h-full min-w-0"
-            }
-          >
-            <PagedPreview
-              onFocusPromptForBlock={onFocusPromptForBlock}
-              findCaseSensitive={findCaseSensitive}
-              activeFindBlockId={activeFindBlockId}
-            />
-          </div>
+            {(effectiveViewMode === "preview" ||
+              effectiveViewMode === "split") && (
+              <div
+                className={
+                  effectiveViewMode === "split"
+                    ? "w-1/2 h-full min-w-0"
+                    : "w-full h-full min-w-0"
+                }
+              >
+                <PagedPreview
+                  onFocusPromptForBlock={onFocusPromptForBlock}
+                  findCaseSensitive={findCaseSensitive}
+                  activeFindBlockId={activeFindBlockId}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -173,35 +1048,43 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <span className="hidden lg:inline text-zinc-400">
-            单击区块选中 · 双击直接微调文字
-          </span>
-          <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => setZoom(zoom - 0.1)}
-              className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
-              title="缩小预览"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              className="min-w-[40px] px-1 text-center font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md tabular-nums transition-colors cursor-pointer"
-              title="重置缩放为 100%"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(zoom + 0.1)}
-              className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
-              title="放大预览"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          {effectiveViewMode === "docx_preview" ? (
+            <span className="hidden lg:inline text-zinc-400">
+              本地 Rust 引擎实时编译预览 · 与导出 .docx 一致
+            </span>
+          ) : (
+            <>
+              <span className="hidden lg:inline text-zinc-400">
+                单击区块选中 · 双击直接微调文字
+              </span>
+              <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setZoom(zoom - 0.1)}
+                  className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
+                  title="缩小预览"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  className="min-w-[40px] px-1 text-center font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md tabular-nums transition-colors cursor-pointer"
+                  title="重置缩放为 100%"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(zoom + 0.1)}
+                  className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
+                  title="放大预览"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </footer>
     </main>

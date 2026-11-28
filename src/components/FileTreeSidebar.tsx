@@ -28,11 +28,15 @@ import { OutlinePanel } from "./OutlinePanel";
 
 function KindBadge({ kind, active }: { kind: string; active?: boolean }) {
   const map: Record<string, { label: string; cls: string }> = {
-    onedoc: {
-      label: "DOC",
+    od: {
+      label: "OD",
       cls: active
-        ? "bg-indigo-100/90 text-indigo-700 border-indigo-200/80"
-        : "bg-indigo-50/75 text-indigo-600/90 border-indigo-200/50",
+        ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+        : "bg-indigo-50 text-indigo-700 border-indigo-200/80",
+    },
+    onedoc: {
+      label: "OLD",
+      cls: "bg-zinc-100/80 text-zinc-400 border-zinc-200/70",
     },
     docx: {
       label: "DOCX",
@@ -142,12 +146,20 @@ function TreeRow({
       title={node.path}
     >
       <div className="flex items-center gap-2 min-w-0">
-        {node.kind === "onedoc" ? (
+        {node.kind === "od" ? (
           <FileCode2
             className={`w-3.5 h-3.5 shrink-0 ${
               isActive
                 ? "text-indigo-600"
-                : "text-zinc-400 group-hover:text-zinc-600"
+                : "text-indigo-500/85 group-hover:text-indigo-600"
+            }`}
+          />
+        ) : node.kind === "onedoc" ? (
+          <FileCode2
+            className={`w-3.5 h-3.5 shrink-0 ${
+              isActive
+                ? "text-zinc-600"
+                : "text-zinc-400 group-hover:text-zinc-500"
             }`}
           />
         ) : node.kind === "docx" ? (
@@ -217,7 +229,7 @@ export function FileTreeSidebar() {
   const [filter, setFilter] = useState("");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newKind, setNewKind] = useState<"onedoc" | "md" | "txt">("onedoc");
+  const [newKind, setNewKind] = useState<"od" | "md" | "txt">("od");
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
@@ -230,8 +242,8 @@ export function FileTreeSidebar() {
   const refreshFileTree = useAppStore((s) => s.refreshFileTree);
   const createDemoWorkspace = useAppStore((s) => s.createDemoWorkspace);
   const createNewDocumentFile = useAppStore((s) => s.createNewDocumentFile);
-  const extractStyleFromDocxDialog = useAppStore(
-    (s) => s.extractStyleFromDocxDialog
+  const startAnalyzeDocxForStyle = useAppStore(
+    (s) => s.startAnalyzeDocxForStyle
   );
 
   const handleCreate = async () => {
@@ -330,7 +342,7 @@ export function FileTreeSidebar() {
         </button>
         <button
           type="button"
-          onClick={() => void extractStyleFromDocxDialog()}
+          onClick={() => void startAnalyzeDocxForStyle()}
           title="从 .docx 范文提取样式"
           className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50/70 transition-colors cursor-pointer"
         >
@@ -425,7 +437,7 @@ export function FileTreeSidebar() {
               </button>
               <button
                 type="button"
-                onClick={() => void extractStyleFromDocxDialog()}
+                onClick={() => void startAnalyzeDocxForStyle()}
                 title="从 .docx 范文提取样式模板"
                 className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50/70 transition-colors cursor-pointer"
               >
@@ -469,11 +481,11 @@ export function FileTreeSidebar() {
                 <select
                   value={newKind}
                   onChange={(e) =>
-                    setNewKind(e.target.value as "onedoc" | "md" | "txt")
+                    setNewKind(e.target.value as "od" | "md" | "txt")
                   }
                   className="text-[11px] font-medium text-zinc-700 border border-zinc-200/80 rounded-lg px-2 py-1 bg-[#FAFAFB] outline-none cursor-pointer"
                 >
-                  <option value="onedoc">.onedoc.json</option>
+                  <option value="od">.od (OneDoc)</option>
                   <option value="md">.md</option>
                   <option value="txt">.txt</option>
                 </select>
@@ -534,6 +546,9 @@ export function FileTreeSidebar() {
                   </p>
                   <p className="text-[11.5px] text-zinc-500 leading-relaxed">
                     统一管理{" "}
+                    <code className="text-[10.5px] font-mono bg-indigo-50 text-indigo-700 px-1 py-0.5 rounded">
+                      .od
+                    </code>{" "}
                     <code className="text-[10.5px] font-mono bg-zinc-100 text-zinc-700 px-1 py-0.5 rounded">
                       .docx
                     </code>{" "}

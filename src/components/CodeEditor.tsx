@@ -9,15 +9,120 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import {
+  HighlightStyle,
+  StreamLanguage,
+  syntaxHighlighting,
+} from "@codemirror/language";
 import { tags } from "@lezer/highlight";
+
+export type CodeEditorLanguage = "markdown" | "xml" | "text";
 
 interface CodeEditorProps {
   value: string;
   onChange: (nextValue: string) => void;
   onSave?: () => void;
+  language?: CodeEditorLanguage;
   isMarkdown?: boolean;
 }
+
+interface XmlStreamState {
+  inTag: boolean;
+  inComment: boolean;
+  inCdata: boolean;
+}
+
+const odXmlLanguage = StreamLanguage.define<XmlStreamState>({
+  tokenTable: {
+    tagName: tags.tagName,
+    attributeName: tags.attributeName,
+    attributeValue: tags.attributeValue,
+    angleBracket: tags.angleBracket,
+    comment: tags.comment,
+    meta: tags.meta,
+    string: tags.string,
+    punctuation: tags.punctuation,
+    processingInstruction: tags.processingInstruction,
+    escape: tags.escape,
+  },
+  startState: () => ({ inTag: false, inComment: false, inCdata: false }),
+  token(stream, state) {
+    if (state.inComment) {
+      if (stream.skipTo("-->")) {
+        stream.match("-->");
+        state.inComment = false;
+      } else {
+        stream.skipToEnd();
+      }
+      return "comment";
+    }
+
+    if (state.inCdata) {
+      if (stream.skipTo("]]>")) {
+        stream.match("]]>");
+        state.inCdata = false;
+      } else {
+        stream.skipToEnd();
+      }
+      return "string";
+    }
+
+    if (state.inTag) {
+      if (stream.eatSpace()) return null;
+      if (stream.match("/>") || stream.eat(">")) {
+        state.inTag = false;
+        return "angleBracket";
+      }
+      if (stream.eat("=")) {
+        return "punctuation";
+      }
+      const ch = stream.peek();
+      if (ch === '"' || ch === "'") {
+        stream.next();
+        while (!stream.eol()) {
+          if (stream.next() === ch) break;
+        }
+        return "attributeValue";
+      }
+      if (stream.match(/^[A-Za-z_][A-Za-z0-9_.:-]*/)) {
+        return "attributeName";
+      }
+      stream.next();
+      return null;
+    }
+
+    if (stream.match("<!--")) {
+      state.inComment = true;
+      return "comment";
+    }
+
+    if (stream.match("<![CDATA[")) {
+      state.inCdata = true;
+      return "meta";
+    }
+
+    if (stream.match(/^<\?[^?]*(?:\?(?!>)[^?]*)*\?>/)) {
+      return "processingInstruction";
+    }
+
+    if (stream.match(/^<\/?[A-Za-z_][A-Za-z0-9_.:-]*/)) {
+      state.inTag = true;
+      return "tagName";
+    }
+
+    if (stream.match(/^&(?:[A-Za-z0-9]+|#[0-9]+|#x[0-9a-fA-F]+);/)) {
+      return "escape";
+    }
+
+    stream.next();
+    while (!stream.eol()) {
+      const next = stream.peek();
+      if (next === "<" || next === "&") break;
+      stream.next();
+    }
+    return null;
+  },
+});
 
 const quietPrecisionHighlight = HighlightStyle.define([
   { tag: tags.heading, color: "#3730A3", fontWeight: "600" },
@@ -40,7 +145,16 @@ const quietPrecisionHighlight = HighlightStyle.define([
     textDecoration: "underline",
   },
   { tag: tags.list, color: "#6366F1" },
-  { tag: [tags.processingInstruction, tags.meta, tags.punctuation], color: "#A1A1AA" },
+  { tag: tags.tagName, color: "#4338CA", fontWeight: "600" },
+  { tag: tags.attributeName, color: "#0369A1" },
+  { tag: [tags.attributeValue, tags.string], color: "#047857" },
+  { tag: tags.angleBracket, color: "#71717A" },
+  { tag: tags.comment, color: "#A1A1AA", fontStyle: "italic" },
+  { tag: tags.escape, color: "#B45309", fontWeight: "500" },
+  {
+    tag: [tags.processingInstruction, tags.meta, tags.punctuation],
+    color: "#A1A1AA",
+  },
   { tag: tags.contentSeparator, color: "#D4D4D8" },
 ]);
 
@@ -48,8 +162,12 @@ export function CodeEditor({
   value,
   onChange,
   onSave,
+  language,
   isMarkdown = true,
 }: CodeEditorProps) {
+  const effectiveLang: CodeEditorLanguage =
+    language ?? (isMarkdown ? "markdown" : "text");
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -140,14 +258,17 @@ export function CodeEditor({
             window.clearTimeout(debounceTimer.current);
           }
           debounceTimer.current = window.setTimeout(() => {
+            debounceTimer.current = null;
             onChangeRef.current(text);
           }, 120);
         }
       }),
     ];
 
-    if (isMarkdown) {
+    if (effectiveLang === "markdown") {
       extensions.push(markdown());
+    } else if (effectiveLang === "xml") {
+      extensions.push(odXmlLanguage);
     }
 
     const state = EditorState.create({
@@ -165,11 +286,12 @@ export function CodeEditor({
     return () => {
       if (debounceTimer.current) {
         window.clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
       }
       view.destroy();
       viewRef.current = null;
     };
-  }, [isMarkdown]);
+  }, [effectiveLang]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -181,6 +303,10 @@ export function CodeEditor({
     }
     const cur = view.state.doc.toString();
     if (cur !== value) {
+      if (debounceTimer.current) {
+        window.clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
+      }
       view.dispatch({
         changes: { from: 0, to: cur.length, insert: value },
       });
