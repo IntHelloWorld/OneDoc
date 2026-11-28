@@ -973,4 +973,113 @@ mod tests {
         }));
         assert_eq!(canon, r#"{"a":25.4,"negZero":0,"z":210}"#);
     }
+
+    #[test]
+    fn test_compute_style_hash_cross_language_golden_vectors() {
+        // Golden Vector 1: integer floats (210.0, 297.0, 12.0, 0.0), fractional floats (25.4, 1.25),
+        // schemaVersion = Some(1), all Option::None fields omitted.
+        let gv1_json = r##"{
+            "id": "golden-v1",
+            "name": "Golden Style V1",
+            "description": "Cross-runtime hash test",
+            "category": "report",
+            "schemaVersion": 1,
+            "page": {
+                "size": "A4",
+                "widthMm": 210.0,
+                "heightMm": 297.0,
+                "marginTopMm": 25.4,
+                "marginBottomMm": 25.4,
+                "marginLeftMm": 28.0,
+                "marginRightMm": 28.0
+            },
+            "headerFooter": {
+                "showHeader": true,
+                "headerText": "OneDoc",
+                "headerBorderBottom": true,
+                "showFooter": true,
+                "footerText": "",
+                "showPageNumber": true,
+                "pageNumberFormat": "of_total",
+                "pageNumberAlign": "right"
+            },
+            "colors": {
+                "primary": "#1D4ED8",
+                "accent": "#2563EB",
+                "text": "#1E293B",
+                "muted": "#64748B",
+                "border": "#CBD5E1",
+                "tableHeaderBg": "#1E3A8A",
+                "tableZebraBg": "#F8FAFC",
+                "calloutBg": "#EFF6FF"
+            },
+            "typography": {
+                "title": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":22.0,"bold":true,"italic":false,"color":"#0F172A","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.25,"spaceBeforePt":0.0,"spaceAfterPt":8.0,"firstLineIndentChars":0.0},
+                "subtitle": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":12.0,"bold":false,"italic":false,"color":"#475569","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.4,"spaceBeforePt":0.0,"spaceAfterPt":16.0,"firstLineIndentChars":0.0},
+                "h1": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":16.0,"bold":true,"italic":false,"color":"#1E3A8A","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.35,"spaceBeforePt":16.0,"spaceAfterPt":6.0,"firstLineIndentChars":0.0},
+                "h2": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":14.0,"bold":true,"italic":false,"color":"#1E293B","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.35,"spaceBeforePt":12.0,"spaceAfterPt":4.0,"firstLineIndentChars":0.0},
+                "h3": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":12.0,"bold":true,"italic":false,"color":"#334155","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.35,"spaceBeforePt":8.0,"spaceAfterPt":3.0,"firstLineIndentChars":0.0},
+                "h4": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":10.5,"bold":true,"italic":false,"color":"#475569","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.35,"spaceBeforePt":6.0,"spaceAfterPt":2.0,"firstLineIndentChars":0.0},
+                "body": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":12.0,"bold":false,"italic":false,"color":"#1E293B","align":"justify","lineSpacingRule":"multiple","lineSpacingValue":1.5,"spaceBeforePt":0.0,"spaceAfterPt":6.0,"firstLineIndentChars":0.0},
+                "quote": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":10.0,"bold":false,"italic":false,"color":"#334155","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.45,"spaceBeforePt":4.0,"spaceAfterPt":8.0,"firstLineIndentChars":0.0},
+                "caption": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":9.5,"bold":true,"italic":false,"color":"#475569","align":"center","lineSpacingRule":"multiple","lineSpacingValue":1.25,"spaceBeforePt":8.0,"spaceAfterPt":4.0,"firstLineIndentChars":0.0},
+                "tableHeader": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":10.0,"bold":true,"italic":false,"color":"#FFFFFF","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.2,"spaceBeforePt":0.0,"spaceAfterPt":0.0,"firstLineIndentChars":0.0},
+                "tableCell": {"fontZh":"微软雅黑","fontEn":"Calibri","sizePt":9.5,"bold":false,"italic":false,"color":"#1E293B","align":"left","lineSpacingRule":"multiple","lineSpacingValue":1.25,"spaceBeforePt":0.0,"spaceAfterPt":0.0,"firstLineIndentChars":0.0}
+            },
+            "numbering": {
+                "enabled": false,
+                "h1Pattern": "{n1}. ",
+                "h2Pattern": "{n1}.{n2} ",
+                "h3Pattern": "{n1}.{n2}.{n3} ",
+                "h4Pattern": "{n1}.{n2}.{n3}.{n4} "
+            },
+            "table": {
+                "style": "zebra",
+                "borderColor": "#CBD5E1",
+                "headerBg": "#1E3A8A",
+                "headerTextColor": "#FFFFFF",
+                "zebraBg": "#F8FAFC",
+                "repeatHeader": true,
+                "cellPaddingPt": 4.5
+            }
+        }"##;
+        let gv1: StyleProfile = serde_json::from_str(gv1_json).unwrap();
+        let gv1_canon = canonical_json_string(&serde_json::to_value(&gv1).unwrap());
+        let gv1_hash = compute_style_hash(&gv1);
+        assert!(!gv1_canon.contains("210.0"));
+        assert!(gv1_canon.contains("\"widthMm\":210"));
+        assert!(gv1_canon.contains("\"marginTopMm\":25.4"));
+        assert!(!gv1_canon.contains("differentFirstPage"));
+        assert!(!gv1_canon.contains("backgroundColor"));
+
+        // Golden Vector 2: schemaVersion = None (omitted), mixed explicit optional fields (true/false/string)
+        // + exact line spacing + Chinese numerals pattern
+        let mut gv2 = gv1.clone();
+        gv2.id = "golden-v2".to_string();
+        gv2.name = "公文黄金样张".to_string();
+        gv2.schema_version = None;
+        gv2.header_footer.different_first_page = Some(true);
+        gv2.header_footer.first_page_header_text = Some("首页页眉".to_string());
+        gv2.typography.h1.keep_with_next = Some(true);
+        gv2.typography.h1.border_bottom = Some(false);
+        gv2.typography.quote.background_color = Some("#EFF6FF".to_string());
+        gv2.numbering.enabled = true;
+        gv2.numbering.h1_pattern = "{zh1}、".to_string();
+        let gv2_canon = canonical_json_string(&serde_json::to_value(&gv2).unwrap());
+        let gv2_hash = compute_style_hash(&gv2);
+        assert!(!gv2_canon.contains("schemaVersion"));
+        assert!(gv2_canon.contains("\"differentFirstPage\":true"));
+        assert!(gv2_canon.contains("\"borderBottom\":false"));
+        assert!(gv2_canon.contains("\"backgroundColor\":\"#EFF6FF\""));
+
+        assert_eq!(
+            gv1_hash,
+            "9952696f16c8546163aad0d05b271fe0bb85553d08e35b3a332e62c3881a7db8"
+        );
+        assert_eq!(
+            gv2_hash,
+            "b8b121cb3d8d5bb8ac921b4177368c68beb65ce915be3a1302d445455871a24f"
+        );
+        assert_ne!(gv1_hash, gv2_hash);
+    }
 }

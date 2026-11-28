@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <figure id="f1"><img src="" alt="js" /></figure>
+  <figure id="f2"><img src="" /></figure>
+  <figure id="f3"><img src="" /></figure>
+  <figure id="f4"><img src="" /></figure>
+  <figure id="f5"><img src="" /></figure>
+  <figure id="f6"><img src="" /></figure>
+  <figure id="f7"><img src="" /></figure>
+  <figure id="f8"><img src="" /></figure>
+  <figure id="f9"><img src="" /></figure>
+  <figure id="f10" data-align="center" data-width-mm="120.5"><img src="assets/0123456789abcdef.png" alt="合法图" /><figcaption>图1 合法内嵌图</figcaption></figure>
+  <figure id="f11"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" /></figure>
+  <figure id="f12"><img src="https://example.com/public.png" /></figure>
+</od-doc>

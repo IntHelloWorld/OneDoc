@@ -225,6 +225,22 @@ async fn extract_od_text(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn read_local_image_data_uri(
+    image_path: String,
+    workspace_root: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取本地图片任务失败: {e}"))?
+}
+
+#[tauri::command]
 async fn extract_pdf_text(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || pdf_reader::extract_pdf_text(&path))
         .await
@@ -412,6 +428,7 @@ pub fn run() {
             migrate_onedoc_to_od,
             compile_od_preview_base64,
             extract_od_text,
+            read_local_image_data_uri,
             extract_pdf_text,
             search_workspace,
             inspect_docx_paragraphs,

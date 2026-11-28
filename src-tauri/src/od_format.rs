@@ -309,22 +309,109 @@ fn sniff_image_ext_and_mime(
     None
 }
 
-fn sanitize_img_src(raw: &str, warnings: &mut Vec<String>) -> String {
+/// Unified image `src` security policy shared by doc.xml parser, `.od` writer, and DOCX compiler.
+/// Only allows:
+/// - `""` (empty placeholder)
+/// - `assets/<safe-path>` (no `..`, `\`, `:`, or leading `/`)
+/// - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp);base64,...`
+/// - `http://` or `https://` (kept as reference, never fetched)
+/// Everything else (absolute paths, Windows UNC `\\host\share`, `file://`, relative disk paths,
+/// `javascript:`, `vbscript:`, `data:image/svg+xml`, etc.) is rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageSrcKind {
+    Empty,
+    Asset(String),
+    RasterDataUri(String),
+    HttpUrl(String),
+}
+
+pub fn classify_safe_img_src(raw: &str) -> Result<ImageSrcKind, String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(ImageSrcKind::Empty);
+    }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("javascript:")
-        || lower.starts_with("vbscript:")
-        || lower.starts_with("data:image/svg")
-        || lower.starts_with("data:text/")
-    {
-        warnings.push(format!("安全拦截：已清除不安全的图片地址 ({trimmed})"));
-        return String::new();
+
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(ImageSrcKind::HttpUrl(trimmed.to_string()));
     }
-    if trimmed.starts_with("assets/") && validate_zip_entry_path(trimmed).is_err() {
-        warnings.push(format!("安全拦截：已清除非法的资源路径 ({trimmed})"));
-        return String::new();
+
+    if lower.starts_with("data:image/") {
+        let marker = ";base64,";
+        let Some(idx) = lower.find(marker) else {
+            return Err("安全拦截：仅允许 base64 编码的栅格 data URI 图片".to_string());
+        };
+        let subtype = lower["data:image/".len()..idx]
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if matches!(subtype, "png" | "jpeg" | "jpg" | "gif" | "webp" | "bmp") {
+            return Ok(ImageSrcKind::RasterDataUri(trimmed.to_string()));
+        }
+        return Err(format!("安全拦截：禁止非栅格 data URI 图片 ({subtype})"));
     }
-    trimmed.to_string()
+
+    if trimmed.starts_with("assets/") {
+        validate_zip_entry_path(trimmed)?;
+        return Ok(ImageSrcKind::Asset(trimmed.to_string()));
+    }
+
+    Err(format!(
+        "安全拦截：doc.xml 禁止引用本地/UNC/危险协议图片路径 ({trimmed})"
+    ))
+}
+
+fn sanitize_img_src(raw: &str, warnings: &mut Vec<String>) -> String {
+    match classify_safe_img_src(raw) {
+        Ok(ImageSrcKind::Empty) => String::new(),
+        Ok(ImageSrcKind::Asset(s))
+        | Ok(ImageSrcKind::RasterDataUri(s))
+        | Ok(ImageSrcKind::HttpUrl(s)) => s,
+        Err(reason) => {
+            warnings.push(reason);
+            String::new()
+        }
+    }
+}
+
+/// Explicit user-initiated local image ingestion helper (for file-picker / workspace-confined insert).
+/// Rejects UNC paths, validates workspace confinement when `workspace_root` is provided,
+/// enforces 20MB cap, and strictly verifies raster magic bytes before returning a data URI.
+pub fn read_local_image_data_uri(
+    image_path: &Path,
+    workspace_root: Option<&Path>,
+) -> Result<String, String> {
+    let raw_str = image_path.to_string_lossy();
+    if raw_str.starts_with("\\\\") || raw_str.starts_with("//") {
+        return Err("安全拦截：禁止读取网络 UNC 路径图片".to_string());
+    }
+    let resolved = if image_path.is_absolute() {
+        image_path.to_path_buf()
+    } else if let Some(root) = workspace_root {
+        root.join(image_path)
+    } else {
+        return Err("安全拦截：相对路径图片必须提供工作区根目录".to_string());
+    };
+    let canonical = fs::canonicalize(&resolved).map_err(|e| format!("无法访问图片文件: {e}"))?;
+    if let Some(root) = workspace_root {
+        let canon_root =
+            fs::canonicalize(root).map_err(|e| format!("无法访问工作区根目录: {e}"))?;
+        if !canonical.starts_with(&canon_root) {
+            return Err("安全拦截：禁止读取工作区之外的图片路径".to_string());
+        }
+    }
+    let meta = fs::metadata(&canonical).map_err(|e| format!("读取图片元信息失败: {e}"))?;
+    if !meta.is_file() {
+        return Err("目标路径不是有效文件".to_string());
+    }
+    if meta.len() > MAX_ENTRY_UNCOMPRESSED_BYTES {
+        return Err("单张图片大小超过 20MB 限制".to_string());
+    }
+    let bytes = fs::read(&canonical).map_err(|e| format!("读取图片文件失败: {e}"))?;
+    let (_, mime) = sniff_image_ext_and_mime(&bytes, None)
+        .ok_or_else(|| "仅支持 PNG / JPEG / GIF / WebP / BMP 栅格图片".to_string())?;
+    Ok(format!("data:{};base64,{}", mime, STANDARD.encode(&bytes)))
 }
 
 fn asset_bytes_to_data_uri(name: &str, bytes: &[u8]) -> String {
@@ -747,7 +834,7 @@ impl InlineRunBuilder {
         });
     }
 
-    fn enter_inline(&mut self, tag: &str, attrs: &HashMap<String, String>) {
+    fn enter_inline(&mut self, tag: &str, attrs: &HashMap<String, String>, warnings: &mut Vec<String>) {
         match tag {
             "b" | "strong" => self.bold += 1,
             "i" | "em" => self.italic += 1,
@@ -761,6 +848,9 @@ impl InlineRunBuilder {
                 self.colors.push(col);
             }
             "br" => self.push_text("\n"),
+            "font" | "center" | "big" | "small" | "strike" | "s" | "mark" => {
+                warnings.push(format!("已剥离禁用样式标签 <{tag}>"));
+            }
             _ => {}
         }
     }
@@ -824,23 +914,81 @@ fn read_attrs(
     map
 }
 
+fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
+    let mut reserved = HashSet::new();
+    let mut reader = Reader::from_str(cleaned_xml);
+    reader.config_mut().trim_text(false);
+    let mut buf = Vec::new();
+    let mut depth: usize = 0;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => {
+                if depth == 1 {
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref() == b"id" {
+                            let val = attr
+                                .unescape_value()
+                                .map(|c| c.into_owned())
+                                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+                            let trimmed = val.trim();
+                            if !trimmed.is_empty() {
+                                reserved.insert(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(ref e)) => {
+                if depth == 1 {
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref() == b"id" {
+                            let val = attr
+                                .unescape_value()
+                                .map(|c| c.into_owned())
+                                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+                            let trimmed = val.trim();
+                            if !trimmed.is_empty() {
+                                reserved.insert(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    reserved
+}
+
+/// Two-pass block ID allocator aligned 100% with TS `odXmlCodec.ts`:
+/// Pass 1 reserves all declared top-level block IDs so an earlier id-less block
+/// never steals an ID belonging to a later block; counters are independent per prefix.
 fn alloc_block_id(
     raw_id: Option<&str>,
-    prefix: &str,
-    used_ids: &mut HashSet<String>,
-    counter: &mut usize,
+    prefix: &'static str,
+    reserved_ids: &HashSet<String>,
+    assigned_ids: &mut HashSet<String>,
+    prefix_counters: &mut HashMap<&'static str, usize>,
     warnings: &mut Vec<String>,
 ) -> String {
     if let Some(id) = raw_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if used_ids.insert(id.to_string()) {
+        if assigned_ids.insert(id.to_string()) {
             return id.to_string();
         }
         warnings.push(format!("检测到重复块 ID \"{id}\"，已自动重新分配"));
     }
+    let counter = prefix_counters.entry(prefix).or_insert(0);
     loop {
         *counter += 1;
         let cand = format!("{prefix}{}", *counter);
-        if used_ids.insert(cand.clone()) {
+        if !reserved_ids.contains(&cand) && assigned_ids.insert(cand.clone()) {
             return cand;
         }
     }
@@ -919,14 +1067,15 @@ enum ActiveBlock {
 
 pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), String> {
     let cleaned = sanitize_loose_ampersands(xml.trim_start_matches('\u{feff}'));
+    let reserved_ids = prescan_declared_block_ids(&cleaned);
     let mut reader = Reader::from_str(&cleaned);
     reader.config_mut().trim_text(false);
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
-    let mut used_ids: HashSet<String> = HashSet::new();
-    let mut id_counter: usize = 0;
+    let mut assigned_ids: HashSet<String> = HashSet::new();
+    let mut prefix_counters: HashMap<&'static str, usize> = HashMap::new();
 
     let mut seen_root = false;
     let mut closed_root = false;
@@ -1064,14 +1213,14 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             }
                         }
                         ActiveBlock::Paragraph { inline, .. } => {
-                            inline.enter_inline(&tag, &attrs);
+                            inline.enter_inline(&tag, &attrs, &mut warnings);
                         }
                         ActiveBlock::List { in_li, inline, .. } => {
                             if tag == "li" {
                                 *in_li = true;
                                 inline.reset();
                             } else if *in_li {
-                                inline.enter_inline(&tag, &attrs);
+                                inline.enter_inline(&tag, &attrs, &mut warnings);
                             }
                         }
                         ActiveBlock::Quote {
@@ -1124,7 +1273,7 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                                 inline.reset();
                             }
                             _ if cur_cell_kind.is_some() => {
-                                inline.enter_inline(&tag, &attrs);
+                                inline.enter_inline(&tag, &attrs, &mut warnings);
                             }
                             _ => {}
                         },
@@ -1156,9 +1305,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                         "od-title" => {
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
-                                "title",
-                                &mut used_ids,
-                                &mut id_counter,
+                                "ttl",
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             active = Some(ActiveBlock::Title {
@@ -1170,8 +1320,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "sub",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             active = Some(ActiveBlock::Subtitle {
@@ -1183,9 +1334,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let level = tag.as_bytes()[1] - b'0';
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
-                                &tag,
-                                &mut used_ids,
-                                &mut id_counter,
+                                "h",
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             let numbered = attrs.get("numbered").and_then(|v| match v.as_str() {
@@ -1206,8 +1358,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "p",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             let align = attrs.get("align").cloned().filter(|s| !s.trim().is_empty());
@@ -1227,9 +1380,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let ordered = tag == "ol";
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
-                                if ordered { "ol" } else { "ul" },
-                                &mut used_ids,
-                                &mut id_counter,
+                                "l",
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             active = Some(ActiveBlock::List {
@@ -1244,8 +1398,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "q",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             active = Some(ActiveBlock::Quote {
@@ -1262,9 +1417,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                         "pre" => {
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
-                                "code",
-                                &mut used_ids,
-                                &mut id_counter,
+                                "c",
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             active = Some(ActiveBlock::CodeBlock {
@@ -1278,8 +1434,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "t",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             let col_widths = attrs.get("data-col-widths").and_then(|s| {
@@ -1328,8 +1485,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "img",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             let align = attrs
@@ -1354,8 +1512,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "toc",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::Toc {
@@ -1371,8 +1530,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "sb",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(parse_section_break(id, &attrs));
@@ -1381,8 +1541,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "hr",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::Divider {
@@ -1397,8 +1558,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "pb",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::PageBreak { id });
@@ -1483,8 +1645,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "toc",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::Toc {
@@ -1500,8 +1663,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "sb",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(parse_section_break(id, &attrs));
@@ -1510,8 +1674,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "hr",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::Divider {
@@ -1526,8 +1691,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "pb",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::PageBreak { id });
@@ -1536,8 +1702,9 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
                                 "p",
-                                &mut used_ids,
-                                &mut id_counter,
+                                &reserved_ids,
+                                &mut assigned_ids,
+                                &mut prefix_counters,
                                 &mut warnings,
                             );
                             blocks.push(DocBlock::Paragraph {
@@ -1839,7 +2006,14 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?
         .to_string();
 
-    let (blocks, mut warnings) = od_xml_to_blocks(&doc_xml)?;
+    let (blocks, mut warnings, parse_error) = match od_xml_to_blocks(&doc_xml) {
+        Ok((b, w)) => (b, w, None),
+        Err(err) => (
+            Vec::new(),
+            vec![format!("doc.xml 解析失败（已回退为源码模式修复）: {err}")],
+            Some(err),
+        ),
+    };
 
     if !doc_overrides.is_empty() {
         match apply_style_overrides(&template_snapshot, &doc_overrides) {
@@ -1872,6 +2046,7 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         doc_overrides,
         assets,
         warnings,
+        error: parse_error,
     })
 }
 
@@ -1914,8 +2089,16 @@ pub fn write_od_file_with_source(
     existing_or_workspace_root: Option<&Path>,
     source_od_path: Option<&Path>,
 ) -> Result<OdSaveResult, String> {
-    validate_style_profile(template_snapshot)?;
-    let (_, mut warnings) = apply_style_overrides(template_snapshot, doc_overrides)?;
+    // Style validation MUST NOT block saving user prose (autosave must never drop content);
+    // validation errors are collected into warnings and enforced in the Style Studio UI.
+    let mut warnings = Vec::new();
+    if let Err(err) = validate_style_profile(template_snapshot) {
+        warnings.push(format!("模板样式校验告警（正文已照常保存）: {err}"));
+    }
+    match apply_style_overrides(template_snapshot, doc_overrides) {
+        Ok((_, override_warnings)) => warnings.extend(override_warnings),
+        Err(err) => warnings.push(format!("文档样式覆写校验告警（正文已照常保存）: {err}")),
+    }
 
     // Preserve existing assets from target .od and/or Save-As source .od for dedup & GC
     let mut existing_assets = if path.is_file() {
@@ -1923,13 +2106,11 @@ pub fn write_od_file_with_source(
     } else {
         HashMap::new()
     };
-    let mut workspace_root = existing_or_workspace_root;
     if let Some(hint) = existing_or_workspace_root {
         if hint.is_file() {
             for (k, v) in load_existing_od_assets(hint) {
                 existing_assets.entry(k).or_insert(v);
             }
-            workspace_root = hint.parent();
         }
     }
     if let Some(src_od) = source_od_path {
@@ -1946,45 +2127,24 @@ pub fn write_od_file_with_source(
     }
     saved_doc.style_profile_id = template_snapshot.id.clone();
 
-    let fallback_base_dir = workspace_root.or_else(|| path.parent());
     let mut final_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
     for block in &mut saved_doc.blocks {
         if let DocBlock::Image { src, .. } = block {
-            let trimmed = src.trim().to_string();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let lower = trimmed.to_ascii_lowercase();
-
-            if trimmed.starts_with("assets/") {
-                if validate_zip_entry_path(&trimmed).is_err() {
-                    warnings.push(format!("图片资源路径不合法，已保留原值: {trimmed}"));
-                    continue;
+            match classify_safe_img_src(src) {
+                Ok(ImageSrcKind::Empty) => {
+                    *src = String::new();
                 }
-                if let Some(bytes) = existing_assets.get(&trimmed) {
-                    final_assets.insert(trimmed.clone(), bytes.clone());
-                    *src = trimmed;
-                } else if let Some(base) = fallback_base_dir {
-                    let candidate = base.join(&trimmed);
-                    if let Ok(bytes) = fs::read(&candidate) {
-                        if (bytes.len() as u64) <= MAX_ENTRY_UNCOMPRESSED_BYTES {
-                            // Require magic-byte / SVG verification so arbitrary files cannot be ingested
-                            if let Some((ext, _)) = sniff_image_ext_and_mime(&bytes, None) {
-                                let hash16 = &sha256_hex(&bytes)[..16];
-                                let asset_key = format!("assets/{hash16}.{ext}");
-                                final_assets.insert(asset_key.clone(), bytes);
-                                *src = asset_key;
-                                continue;
-                            }
-                        }
+                Ok(ImageSrcKind::Asset(asset_ref)) => {
+                    if let Some(bytes) = existing_assets.get(&asset_ref) {
+                        final_assets.insert(asset_ref.clone(), bytes.clone());
+                        *src = asset_ref;
+                    } else {
+                        warnings.push(format!("未找到引用的内嵌图片资源: {asset_ref}"));
+                        *src = asset_ref;
                     }
-                    warnings.push(format!("未找到引用的内嵌图片资源: {trimmed}"));
-                } else {
-                    warnings.push(format!("未找到引用的内嵌图片资源: {trimmed}"));
                 }
-            } else if lower.starts_with("data:image/") {
-                match decode_data_uri_image(&trimmed) {
+                Ok(ImageSrcKind::RasterDataUri(uri)) => match decode_data_uri_image(&uri) {
                     Ok((bytes, ext, _)) => {
                         let hash16 = &sha256_hex(&bytes)[..16];
                         let asset_key = format!("assets/{hash16}.{ext}");
@@ -1992,41 +2152,18 @@ pub fn write_od_file_with_source(
                         *src = asset_key;
                     }
                     Err(err) => {
-                        warnings.push(format!("图片 data URI 收编失败（已保留原值）: {err}"));
+                        warnings.push(format!("图片 data URI 收编失败（已清除不合法内容）: {err}"));
+                        *src = String::new();
                     }
+                },
+                Ok(ImageSrcKind::HttpUrl(url)) => {
+                    // Keep external http(s) URL verbatim; never fetch over the network
+                    *src = url;
                 }
-            } else if !lower.starts_with("http://") && !lower.starts_with("https://") {
-                let raw_path = trimmed
-                    .strip_prefix("file:///")
-                    .or_else(|| trimmed.strip_prefix("file://"))
-                    .unwrap_or(&trimmed);
-                let p = Path::new(raw_path);
-                let resolved = if p.is_absolute() {
-                    p.to_path_buf()
-                } else if let Some(base) = fallback_base_dir {
-                    base.join(p)
-                } else {
-                    p.to_path_buf()
-                };
-                match fs::metadata(&resolved) {
-                    Ok(meta) if meta.is_file() && meta.len() <= MAX_ENTRY_UNCOMPRESSED_BYTES => {
-                        if let Ok(bytes) = fs::read(&resolved) {
-                            // Strict magic-byte / SVG verification when ingesting disk files
-                            if let Some((ext, _)) = sniff_image_ext_and_mime(&bytes, None) {
-                                let hash16 = &sha256_hex(&bytes)[..16];
-                                let asset_key = format!("assets/{hash16}.{ext}");
-                                final_assets.entry(asset_key.clone()).or_insert(bytes);
-                                *src = asset_key;
-                            } else {
-                                warnings.push(format!(
-                                    "无法识别本地图片格式（已保留原路径）: {trimmed}"
-                                ));
-                            }
-                        }
-                    }
-                    _ => {
-                        warnings.push(format!("未能读取本地图片（已保留原路径）: {trimmed}"));
-                    }
+                Err(reason) => {
+                    // Security: NEVER fs::read or fs::metadata local/UNC/file:// paths from doc.xml!
+                    warnings.push(reason);
+                    *src = String::new();
                 }
             }
         }
@@ -2786,6 +2923,135 @@ mod tests {
             }
             _ => panic!("expected table"),
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_security() {
+        let dir = std::env::temp_dir().join(format!("onedoc_od_resilience_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Invalid style/overrides MUST NOT block saving user prose; warnings recorded instead
+        let mut bad_style = sample_gbt9704_style();
+        bad_style.page.margin_left_mm = 150.0;
+        bad_style.page.margin_right_mm = 100.0; // 250 >= 210mm invalid printable area!
+        let mut bad_overrides = BTreeMap::new();
+        bad_overrides.insert("/typography/body/sizePt".to_string(), serde_json::json!(-5.0));
+
+        // Also include dangerous/local/UNC img src -> must NEVER fs::read, strip to "" + warn
+        let secret_png = dir.join("secret.png");
+        fs::write(&secret_png, STANDARD.decode(TINY_PNG_B64).unwrap()).unwrap();
+        let doc = DocDocument {
+            id: "doc-resil".to_string(),
+            title: "容错保存测试".to_string(),
+            style_profile_id: bad_style.id.clone(),
+            updated_at: "2026-11-28T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun::plain("重要正文绝不能因为样式报错而丢失。")],
+                    indent: None,
+                    align: None,
+                },
+                DocBlock::Image {
+                    id: "img1".to_string(),
+                    src: secret_png.to_string_lossy().to_string(),
+                    alt: Some("绝对路径".to_string()),
+                    caption: None,
+                    width_mm: None,
+                    align: None,
+                },
+                DocBlock::Image {
+                    id: "img2".to_string(),
+                    src: r"\\evil-smb\share\ntlm.png".to_string(),
+                    alt: Some("UNC路径".to_string()),
+                    caption: None,
+                    width_mm: None,
+                    align: None,
+                },
+                DocBlock::Image {
+                    id: "img3".to_string(),
+                    src: "https://example.com/public.png".to_string(),
+                    alt: Some("外链".to_string()),
+                    caption: None,
+                    width_mm: None,
+                    align: None,
+                },
+            ],
+        };
+
+        let od_path = dir.join("resil.od");
+        let saved = write_od_file(&od_path, &doc, &bad_style, &bad_overrides, Some(&dir))
+            .expect("invalid style must NOT block saving .od");
+        assert!(od_path.is_file());
+        assert_eq!(saved.assets_written, 0, "local/UNC images must NEVER be ingested silently");
+        assert!(saved.warnings.iter().any(|w| w.contains("模板样式校验告警")));
+        assert!(saved.warnings.iter().any(|w| w.contains("文档样式覆写校验告警")));
+        assert!(saved.warnings.iter().any(|w| w.contains("安全拦截")));
+        match &saved.document.blocks[1] {
+            DocBlock::Image { src, .. } => assert!(src.is_empty()),
+            _ => panic!("expected image"),
+        }
+        match &saved.document.blocks[2] {
+            DocBlock::Image { src, .. } => assert!(src.is_empty()),
+            _ => panic!("expected image"),
+        }
+        match &saved.document.blocks[3] {
+            DocBlock::Image { src, .. } => assert_eq!(src, "https://example.com/public.png"),
+            _ => panic!("expected image"),
+        }
+
+        // 2. Broken doc.xml inside .od MUST return Ok(payload) with raw docXml + error for source repair
+        let broken_od = dir.join("broken_xml.od");
+        {
+            let f = File::create(&broken_od).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let manifest = OdManifest {
+                format: OD_FORMAT.to_string(),
+                schema_version: 1,
+                doc_id: "broken-1".to_string(),
+                title: "损坏文档".to_string(),
+                template_id: "gov-gbt9704".to_string(),
+                template_name: "公文".to_string(),
+                template_hash: "0".repeat(64),
+                updated_at: "2026-11-28T00:00:00Z".to_string(),
+            };
+            zw.start_file("manifest.json", opts).unwrap();
+            zw.write_all(serde_json::to_string(&manifest).unwrap().as_bytes())
+                .unwrap();
+            zw.start_file("style.json", opts).unwrap();
+            zw.write_all(
+                serde_json::to_string(&sample_gbt9704_style())
+                    .unwrap()
+                    .as_bytes(),
+            )
+            .unwrap();
+            zw.start_file("doc.xml", opts).unwrap();
+            zw.write_all(b"<od-doc version=\"1\"><p id=\"p1\">unclosed tag")
+                .unwrap();
+            zw.finish().unwrap();
+        }
+        let recovered = read_od_file(&broken_od).expect("broken doc.xml should open in source recovery mode");
+        assert!(recovered.error.is_some());
+        assert!(recovered.document.blocks.is_empty());
+        assert_eq!(recovered.doc_xml, "<od-doc version=\"1\"><p id=\"p1\">unclosed tag");
+
+        // 3. Explicit user-initiated local image ingestion helper
+        let ok_uri = read_local_image_data_uri(&secret_png, Some(&dir))
+            .expect("valid PNG inside workspace should succeed");
+        assert!(ok_uri.starts_with("data:image/png;base64,"));
+        // Reject UNC
+        assert!(read_local_image_data_uri(Path::new(r"\\host\share\x.png"), Some(&dir)).is_err());
+        // Reject non-image text renamed to .png
+        let fake_png = dir.join("fake.png");
+        fs::write(&fake_png, b"not actually a png").unwrap();
+        assert!(read_local_image_data_uri(&fake_png, Some(&dir)).is_err());
+        // Reject workspace escape
+        let sub_ws = dir.join("subws");
+        fs::create_dir_all(&sub_ws).unwrap();
+        assert!(read_local_image_data_uri(&secret_png, Some(&sub_ws)).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -305,6 +305,7 @@ pub struct TypographySet {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeadingNumbering {
+    /// 编号规范管理开关（供 AI 参考、Lint 校验与确定性重排使用；编译与渲染永不自动注入编号）
     pub enabled: bool,
     pub h1_pattern: String,
     pub h2_pattern: String,
@@ -373,6 +374,8 @@ pub struct OdPackagePayload {
     pub doc_overrides: BTreeMap<String, serde_json::Value>,
     pub assets: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,0 +1,14 @@
+<od-doc version="1">
+  <figure id="f1"><img src="javascript:alert(1)" alt="js" /></figure>
+  <figure id="f2"><img src="vbscript:msgbox(1)" /></figure>
+  <figure id="f3"><img src="data:image/svg+xml;base64,PHN2Zz4=" /></figure>
+  <figure id="f4"><img src="file:///C:/secret.png" /></figure>
+  <figure id="f5"><img src="\\evil-host\share\ntlm.png" /></figure>
+  <figure id="f6"><img src="C:\Users\Q\idcard.png" /></figure>
+  <figure id="f7"><img src="/etc/passwd" /></figure>
+  <figure id="f8"><img src="assets/../escape.png" /></figure>
+  <figure id="f9"><img src="../relative.png" /></figure>
+  <figure id="f10" data-align="center" data-width-mm="120.5"><img src="assets/0123456789abcdef.png" alt="合法图" /><figcaption>图1 合法内嵌图</figcaption></figure>
+  <figure id="f11"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" /></figure>
+  <figure id="f12"><img src="https://example.com/public.png" /></figure>
+</od-doc>
