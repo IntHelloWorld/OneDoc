@@ -12,33 +12,39 @@ import {
   ArrowUp,
   Bold,
   Check,
+  ChevronDown,
+  ChevronRight,
   Code,
   Columns2,
   GitCompare,
+  Globe,
   Image as ImageIcon,
   ImagePlus,
   Italic,
+  ListOrdered,
   ListTree,
   Pencil,
   Pilcrow,
   Plus,
   SeparatorHorizontal,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Underline,
   X,
 } from "lucide-react";
+import { splitHeadingNumPrefix } from "../lib/headingNumbering";
 import { parseInlineRuns, runsToMarkdown } from "../lib/markdownCodec";
 import {
   buildFontFamily,
-  formatHeadingNumber,
+  getHeadingDisplayText,
   getPageSheetStyle,
   specToCss,
 } from "../lib/styleCssMapper";
 import {
   isTauriRuntime,
   pickImageFile,
-  readFileBase64,
+  readLocalImageDataUri,
 } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type {
@@ -72,7 +78,10 @@ interface SectionGroup<T> {
   items: T[];
 }
 
-const imageDataUriCache = new Map<string, string>();
+const SAFE_RASTER_DATA_URI_RE =
+  /^data:image\/(?:png|jpe?g|gif|webp|bmp|tiff?);base64,[A-Za-z0-9+/=\s]+$/i;
+const REMOTE_HTTP_URL_RE = /^https?:\/\/[^\s<>"]+$/i;
+const OD_ASSET_PATH_RE = /^assets\/[A-Za-z0-9._-]+$/;
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -93,39 +102,18 @@ function isEditableBlock(b: DocBlock): boolean {
   );
 }
 
-function inferImageMime(path: string): string {
-  const lower = path.toLowerCase().split(/[?#]/)[0];
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".gif")) return "image/gif";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".svg")) return "image/svg+xml";
-  if (lower.endsWith(".bmp")) return "image/bmp";
-  return "image/png";
-}
-
-function resolveLocalImagePath(
-  rawSrc: string,
-  workspacePath: string | null
-): { directUrl: string | null; localPath: string | null } {
-  const trimmed = rawSrc.trim();
-  if (!trimmed) return { directUrl: null, localPath: null };
-  if (/^(data:|https?:|blob:)/i.test(trimmed)) {
-    return { directUrl: trimmed, localPath: null };
+function formatTruncatedRemoteUrl(url: string): {
+  host: string;
+  displayUrl: string;
+} {
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = "";
   }
-  const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(trimmed);
-  if (isAbs || !workspacePath) {
-    return { directUrl: null, localPath: trimmed };
-  }
-  const sep =
-    workspacePath.includes("/") && !workspacePath.includes("\\") ? "/" : "\\";
-  const cleanRel = trimmed
-    .replace(/^\.[\\/]/, "")
-    .replace(/^[\\/]+/, "")
-    .replace(/[\\/]+/g, sep);
-  return {
-    directUrl: null,
-    localPath: `${workspacePath.replace(/[\\/]+$/, "")}${sep}${cleanRel}`,
-  };
+  const displayUrl = url.length > 64 ? `${url.slice(0, 61)}...` : url;
+  return { host, displayUrl };
 }
 
 function toRoman(num: number): string {
@@ -280,69 +268,35 @@ function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
 function LocalImageView({
   block,
   style,
-  workspacePath,
+  odAssets,
   hl,
 }: {
   block: ImageBlock;
   style: StyleProfile;
-  workspacePath: string | null;
+  odAssets: Record<string, string>;
   hl?: HighlightConfig;
 }) {
-  const { directUrl, localPath } = useMemo(
-    () => resolveLocalImagePath(block.src, workspacePath),
-    [block.src, workspacePath]
-  );
-
-  const cachedUri = localPath ? imageDataUriCache.get(localPath) : undefined;
-  const [resolvedSrc, setResolvedSrc] = useState<string | null>(
-    directUrl ?? cachedUri ?? null
-  );
+  const trimmedSrc = block.src.trim();
+  const [remoteApproved, setRemoteApproved] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    if (directUrl) {
-      setResolvedSrc(directUrl);
-      setLoadFailed(false);
-      return;
-    }
-    if (!localPath) {
-      setResolvedSrc(null);
-      setLoadFailed(true);
-      return;
-    }
-    const hit = imageDataUriCache.get(localPath);
-    if (hit) {
-      setResolvedSrc(hit);
-      setLoadFailed(false);
-      return;
-    }
-    if (!isTauriRuntime()) {
-      setResolvedSrc(null);
-      setLoadFailed(true);
-      return;
-    }
-
-    let cancelled = false;
+    setRemoteApproved(false);
     setLoadFailed(false);
-    readFileBase64(localPath)
-      .then((b64) => {
-        if (cancelled) return;
-        const mime = inferImageMime(localPath);
-        const dataUri = `data:${mime};base64,${b64}`;
-        imageDataUriCache.set(localPath, dataUri);
-        setResolvedSrc(dataUri);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setResolvedSrc(null);
-          setLoadFailed(true);
-        }
-      });
+  }, [trimmedSrc]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [directUrl, localPath]);
+  const assetDataUri = Object.prototype.hasOwnProperty.call(
+    odAssets,
+    trimmedSrc
+  )
+    ? odAssets[trimmedSrc]
+    : undefined;
+  const isSafeRasterDataUri = SAFE_RASTER_DATA_URI_RE.test(trimmedSrc);
+  const isRemoteHttpUrl = REMOTE_HTTP_URL_RE.test(trimmedSrc);
+  const isDeclaredOdAsset =
+    OD_ASSET_PATH_RE.test(trimmedSrc) &&
+    trimmedSrc !== "assets/." &&
+    trimmedSrc !== "assets/..";
 
   const alignCls =
     block.align === "left"
@@ -351,12 +305,26 @@ function LocalImageView({
       ? "items-end text-right"
       : "items-center text-center";
 
+  let imgElementSrc: string | null = null;
+  if (assetDataUri && SAFE_RASTER_DATA_URI_RE.test(assetDataUri)) {
+    imgElementSrc = assetDataUri;
+  } else if (isSafeRasterDataUri) {
+    imgElementSrc = trimmedSrc;
+  } else if (isRemoteHttpUrl && remoteApproved) {
+    imgElementSrc = trimmedSrc;
+  }
+
+  const remoteInfo = isRemoteHttpUrl
+    ? formatTruncatedRemoteUrl(trimmedSrc)
+    : null;
+
   return (
     <figure className={`my-3 flex flex-col ${alignCls}`}>
-      {resolvedSrc && !loadFailed ? (
+      {imgElementSrc && !loadFailed ? (
         <img
-          src={resolvedSrc}
+          src={imgElementSrc}
           alt={block.alt ?? block.caption ?? "文档图片"}
+          referrerPolicy={isRemoteHttpUrl ? "no-referrer" : undefined}
           onError={() => setLoadFailed(true)}
           style={{
             width: block.widthMm ? `${block.widthMm}mm` : undefined,
@@ -365,7 +333,48 @@ function LocalImageView({
           }}
           className="rounded-sm border border-zinc-200/70 shadow-2xs object-contain"
         />
-      ) : (
+      ) : isRemoteHttpUrl ? (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            width: block.widthMm ? `${block.widthMm}mm` : "100%",
+            maxWidth: "100%",
+          }}
+          className="px-4 py-4 rounded-lg border border-dashed border-amber-300/90 bg-amber-50/55 text-zinc-700 flex flex-col items-center justify-center gap-1.5 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-medium text-amber-900">
+            <Globe className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {loadFailed
+                ? "外部网络图片加载失败"
+                : "外部网络图片（防自动外联，点击加载）"}
+            </span>
+          </div>
+          {remoteInfo?.host && (
+            <span className="text-[11px] font-medium text-amber-700">
+              {remoteInfo.host}
+            </span>
+          )}
+          <span
+            title={trimmedSrc}
+            className="text-[10.5px] font-mono text-zinc-500 break-all max-w-full text-center"
+          >
+            {remoteInfo?.displayUrl ?? trimmedSrc}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLoadFailed(false);
+              setRemoteApproved(true);
+            }}
+            className="no-print mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-amber-50 text-amber-900 border border-amber-300/80 shadow-2xs transition-colors cursor-pointer"
+          >
+            <ImageIcon className="w-3 h-3" />
+            <span>{loadFailed ? "重试加载" : "加载图片"}</span>
+          </button>
+        </div>
+      ) : isDeclaredOdAsset ? (
         <div
           style={{
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
@@ -375,11 +384,38 @@ function LocalImageView({
         >
           <ImageIcon className="w-5 h-5 text-zinc-400" />
           <span className="font-medium text-zinc-700">
-            {block.alt || "图片占位符"}
+            {block.alt || "内嵌图片资产缺失"}
           </span>
-          <span className="text-[11px] text-zinc-400 break-all max-w-full">
-            {localPath ?? block.src}
+          <span className="text-[11px] font-mono text-zinc-400 break-all max-w-full">
+            {trimmedSrc}
           </span>
+        </div>
+      ) : (
+        <div
+          style={{
+            width: block.widthMm ? `${block.widthMm}mm` : "100%",
+            maxWidth: "100%",
+          }}
+          className="px-4 py-5 rounded-lg border border-dashed border-rose-200/90 bg-rose-50/45 text-zinc-600 flex flex-col items-center justify-center gap-1.5 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-medium text-rose-700">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>
+              {loadFailed
+                ? "图片解码失败"
+                : "不支持自动读取本地路径图片（安全策略拦截）"}
+            </span>
+          </div>
+          <span className="text-[11px] text-zinc-500 text-center">
+            请通过下方「插入图片」重新选择嵌入为文档安全资产。
+          </span>
+          {trimmedSrc && (
+            <span className="text-[10.5px] font-mono text-zinc-400 break-all max-w-full">
+              {trimmedSrc.length > 96
+                ? `${trimmedSrc.slice(0, 93)}...`
+                : trimmedSrc}
+            </span>
+          )}
         </div>
       )}
 
@@ -406,19 +442,15 @@ function LocalImageView({
 function BlockContent({
   block,
   style,
-  headingPrefix,
-  workspacePath,
+  odAssets,
   allHeadings,
-  prefixMap,
   onJumpToHeading,
   highlight,
 }: {
   block: DocBlock;
   style: StyleProfile;
-  headingPrefix?: string;
-  workspacePath: string | null;
+  odAssets: Record<string, string>;
   allHeadings: HeadingBlock[];
-  prefixMap: Map<string, string>;
   onJumpToHeading: (id: string) => void;
   highlight?: HighlightConfig;
 }) {
@@ -446,14 +478,17 @@ function BlockContent({
           : block.level === 3
           ? style.typography.h3
           : style.typography.h4;
-      const prefix = headingPrefix ?? "";
-      const displayText =
-        prefix && !block.text.startsWith(prefix.trim())
-          ? `${prefix}${block.text}`
-          : block.text;
+      const displayText = getHeadingDisplayText(block);
       return (
         <div style={specToCss(spec)}>
-          {renderHighlightedText(displayText, highlight)}
+          {highlight ? (
+            renderHighlightedText(displayText, highlight)
+          ) : (
+            <>
+              {block.numPrefix && <span>{block.numPrefix}</span>}
+              {block.text}
+            </>
+          )}
         </div>
       );
     }
@@ -722,7 +757,7 @@ function BlockContent({
         <LocalImageView
           block={block}
           style={style}
-          workspacePath={workspacePath}
+          odAssets={odAssets}
           hl={highlight}
         />
       );
@@ -755,11 +790,7 @@ function BlockContent({
           ) : (
             <ul className="space-y-1">
               {entries.map((h) => {
-                const prefix = prefixMap.get(h.id) ?? "";
-                const label =
-                  prefix && !h.text.startsWith(prefix.trim())
-                    ? `${prefix}${h.text}`
-                    : h.text;
+                const label = getHeadingDisplayText(h);
                 return (
                   <li key={h.id}>
                     <button
@@ -870,11 +901,14 @@ function renderInlineDiffSpans(
   block: DocBlock | undefined,
   style: StyleProfile
 ) {
+  const headingPrefix =
+    block?.type === "heading" && block.numPrefix ? block.numPrefix : "";
   return (
     <div
       style={getInlineDiffStyle(block, style)}
       className="bg-white/85 border border-indigo-200/60 rounded-lg px-3 py-2 whitespace-pre-wrap break-words"
     >
+      {headingPrefix && <span>{headingPrefix}</span>}
       {spans.map((span, idx) => {
         if (span.kind === "del") {
           return (
@@ -910,6 +944,9 @@ export function PagedPreview({
   const doc = useAppStore((s) => s.document);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
+  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
+  const docOverrides = useAppStore((s) => s.docOverrides);
+  const odAssets = useAppStore((s) => s.odAssets);
   const getActiveStyle = useAppStore((s) => s.getActiveStyle);
   const zoom = useAppStore((s) => s.zoom);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
@@ -944,6 +981,9 @@ export function PagedPreview({
   const [blockDiffModeIds, setBlockDiffModeIds] = useState<
     Record<string, boolean>
   >({});
+  const [expandedNumberingBatches, setExpandedNumberingBatches] = useState<
+    Record<string, boolean>
+  >({});
   const [pulsedBlockId, setPulsedBlockId] = useState<string | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -956,6 +996,8 @@ export function PagedPreview({
 
   void activeStyleId;
   void customStyles;
+  void templateSnapshot;
+  void docOverrides;
   const style = getActiveStyle();
 
   const measureNaturalSize = useCallback(() => {
@@ -1025,9 +1067,12 @@ export function PagedPreview({
   const scaledHeight = Math.ceil(naturalHeight * zoom);
 
   const beginInlineEdit = (b: DocBlock) => {
-    if (b.type === "title" || b.type === "subtitle" || b.type === "heading") {
+    if (b.type === "title" || b.type === "subtitle") {
       setEditingId(b.id);
       setEditDraft(b.text);
+    } else if (b.type === "heading") {
+      setEditingId(b.id);
+      setEditDraft(getHeadingDisplayText(b));
     } else if (b.type === "paragraph") {
       setEditingId(b.id);
       setEditDraft(runsToMarkdown(b.runs));
@@ -1053,8 +1098,30 @@ export function PagedPreview({
         nextTitle = editDraft;
         return { ...item, text: editDraft };
       }
-      if (item.type === "subtitle" || item.type === "heading") {
+      if (item.type === "subtitle") {
         return { ...item, text: editDraft };
+      }
+      if (item.type === "heading") {
+        if (item.numbered === false) {
+          const nextHeading: HeadingBlock = { ...item, text: editDraft };
+          delete nextHeading.numPrefix;
+          return nextHeading;
+        }
+        const split = splitHeadingNumPrefix(
+          editDraft,
+          item.level,
+          style.numbering
+        );
+        if (split.matched) {
+          return {
+            ...item,
+            numPrefix: split.numPrefix,
+            text: split.text,
+          };
+        }
+        const nextHeading: HeadingBlock = { ...item, text: editDraft };
+        delete nextHeading.numPrefix;
+        return nextHeading;
       }
       if (item.type === "paragraph") {
         return { ...item, runs: parseInlineRuns(editDraft) };
@@ -1148,16 +1215,21 @@ export function PagedPreview({
     if (isTauriRuntime()) {
       const picked = await pickImageFile();
       if (!picked) return;
-      const fileName = picked.split(/[\\/]/).pop() ?? "图片";
-      insertBlockAfterSelected({
-        type: "image",
-        id: uid("img"),
-        src: picked,
-        alt: fileName,
-        caption: fileName.replace(/\.[^.]+$/, ""),
-        widthMm: 120,
-        align: "center",
-      });
+      try {
+        const dataUri = await readLocalImageDataUri(picked, workspacePath);
+        const fileName = picked.split(/[\\/]/).pop() ?? "图片";
+        insertBlockAfterSelected({
+          type: "image",
+          id: uid("img"),
+          src: dataUri,
+          alt: fileName,
+          caption: fileName.replace(/\.[^.]+$/, ""),
+          widthMm: 120,
+          align: "center",
+        });
+      } catch (e) {
+        showToast("error", `读取所选图片失败: ${String(e)}`);
+      }
       return;
     }
     setManualImageOpen((v) => !v);
@@ -1166,7 +1238,18 @@ export function PagedPreview({
   const handleConfirmManualImage = () => {
     const src = manualImageSrc.trim();
     if (!src) {
-      showToast("info", "请输入图片路径或 URL / Data URI");
+      showToast("info", "请输入图片 URL 或 data:image/...;base64,...");
+      return;
+    }
+    const isAllowed =
+      SAFE_RASTER_DATA_URI_RE.test(src) ||
+      REMOTE_HTTP_URL_RE.test(src) ||
+      (OD_ASSET_PATH_RE.test(src) && src !== "assets/." && src !== "assets/..");
+    if (!isAllowed) {
+      showToast(
+        "error",
+        "仅支持 https:// 图片链接、光栅 data:image/... 或 assets/ 内嵌资产，禁止写入本机路径"
+      );
       return;
     }
     insertBlockAfterSelected({
@@ -1210,20 +1293,6 @@ export function PagedPreview({
         : doc.blocks,
     [pendingDiff, doc.blocks]
   );
-
-  const prefixMap = useMemo(() => {
-    const map = new Map<string, string>();
-    const counters: [number, number, number, number] = [0, 0, 0, 0];
-    for (const b of activeBlocksForMeta) {
-      if (b.type === "heading") {
-        const idx = b.level - 1;
-        counters[idx] += 1;
-        for (let j = idx + 1; j < 4; j++) counters[j] = 0;
-        map.set(b.id, formatHeadingNumber(b.level, counters, style.numbering));
-      }
-    }
-    return map;
-  }, [activeBlocksForMeta, style.numbering]);
 
   const allHeadings = useMemo(
     () =>
@@ -1642,10 +1711,8 @@ export function PagedPreview({
           <BlockContent
             block={b}
             style={style}
-            headingPrefix={prefixMap.get(b.id)}
-            workspacePath={workspacePath}
+            odAssets={odAssets}
             allHeadings={allHeadings}
-            prefixMap={prefixMap}
             onJumpToHeading={requestScrollToBlock}
             highlight={makeHighlight(b.id)}
           />
@@ -1655,16 +1722,113 @@ export function PagedPreview({
   };
 
   const renderDiffEntry = (entry: BlockDiffEntry) => {
-    if (entry.kind === "unchanged" && entry.newBlock) {
-      return renderInteractiveBlock(entry.newBlock);
+    if (entry.kind === "numbering_batch") {
+      const changes = entry.numberingFolded?.changes ?? [];
+      const count = entry.numberingFolded?.count ?? changes.length;
+      const expanded = Boolean(expandedNumberingBatches[entry.key]);
+
+      return (
+        <div
+          key={entry.key}
+          onClick={(e) => e.stopPropagation()}
+          className="no-print relative my-2.5 rounded-xl border border-indigo-200/80 border-l-[3px] border-l-indigo-500 bg-indigo-50/45 overflow-hidden select-none"
+        >
+          <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedNumberingBatches((prev) => ({
+                  ...prev,
+                  [entry.key]: !prev[entry.key],
+                }))
+              }
+              className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer group"
+            >
+              <span className="text-indigo-500 shrink-0">
+                {expanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-100/85 text-indigo-800 shrink-0">
+                <ListOrdered className="w-3 h-3" />
+                <span>标题编号确定性重排 · 共 {count} 处变更</span>
+              </span>
+              <span className="text-[10.5px] text-indigo-600/80 group-hover:text-indigo-800 truncate">
+                {expanded ? "收起明细" : "点击展开查看"}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => rejectDiffEntry(entry.key)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-white border border-zinc-200/90 text-zinc-600 hover:text-rose-700 hover:bg-rose-50/70 hover:border-rose-200/80 transition-colors cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>拒绝</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => acceptDiffEntry(entry.key)}
+                className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-2xs cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>接受全部重排</span>
+              </button>
+            </div>
+          </div>
+
+          {expanded && changes.length > 0 && (
+            <div className="px-2.5 pb-2.5 pt-1 border-t border-indigo-200/60 bg-white/75 space-y-1 max-h-56 overflow-y-auto">
+              {changes.map((ch, idx) => (
+                <button
+                  key={`${ch.blockId}-${idx}`}
+                  type="button"
+                  onClick={() => requestScrollToBlock(ch.blockId)}
+                  title="点击定位至该标题"
+                  className="w-full flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-indigo-50/65 text-left text-[11.5px] transition-colors cursor-pointer"
+                >
+                  <span className="text-[9.5px] font-mono font-semibold px-1 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200/70 shrink-0">
+                    H{ch.level ?? 1}
+                  </span>
+                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 line-through decoration-rose-400/80 shrink-0">
+                    {ch.oldPrefix.trim() || "(无编号)"}
+                  </span>
+                  <span className="text-zinc-400 shrink-0">→</span>
+                  <span className="font-mono text-[11px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200/70 shrink-0">
+                    {ch.newPrefix.trim() || "(无编号)"}
+                  </span>
+                  <span className="text-zinc-700 truncate flex-1">
+                    {ch.text}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (entry.kind === "unchanged" && (entry.newBlock || entry.oldBlock)) {
+      return renderInteractiveBlock((entry.newBlock ?? entry.oldBlock)!);
     }
 
     const isAdd = entry.kind === "added";
     const isDel = entry.kind === "deleted";
     const isMod = entry.kind === "modified";
     const targetId = entry.newBlock?.id ?? entry.oldBlock?.id;
+    const headingPrefixChanged =
+      isMod &&
+      entry.oldBlock?.type === "heading" &&
+      entry.newBlock?.type === "heading" &&
+      (entry.oldBlock.numPrefix ?? "") !== (entry.newBlock.numPrefix ?? "");
     const hasInlineDiff = Boolean(
-      isMod && entry.inlineDiff && entry.inlineDiff.length > 0
+      isMod &&
+        entry.inlineDiff &&
+        entry.inlineDiff.length > 0 &&
+        !headingPrefixChanged
     );
     const forceBlockDiff = Boolean(blockDiffModeIds[entry.key]);
     const showInline = hasInlineDiff && !forceBlockDiff;
@@ -1756,10 +1920,8 @@ export function PagedPreview({
                 <BlockContent
                   block={entry.oldBlock}
                   style={style}
-                  headingPrefix={prefixMap.get(entry.oldBlock.id)}
-                  workspacePath={workspacePath}
+                  odAssets={odAssets}
                   allHeadings={allHeadings}
-                  prefixMap={prefixMap}
                   onJumpToHeading={requestScrollToBlock}
                 />
               </div>
@@ -1770,10 +1932,8 @@ export function PagedPreview({
                 <BlockContent
                   block={entry.newBlock}
                   style={style}
-                  headingPrefix={prefixMap.get(entry.newBlock.id)}
-                  workspacePath={workspacePath}
+                  odAssets={odAssets}
                   allHeadings={allHeadings}
-                  prefixMap={prefixMap}
                   onJumpToHeading={requestScrollToBlock}
                 />
               </div>
@@ -1858,7 +2018,7 @@ export function PagedPreview({
                 if (e.key === "Enter") handleConfirmManualImage();
                 if (e.key === "Escape") setManualImageOpen(false);
               }}
-              placeholder="输入图片 URL、data:image/... 或相对路径..."
+              placeholder="输入图片 https:// URL 或 data:image/...（本地图片请在桌面端选择嵌入）"
               className="flex-1 min-w-0 px-2 py-1 text-xs bg-transparent outline-none"
             />
             <button

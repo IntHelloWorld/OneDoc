@@ -4,6 +4,7 @@ import {
   FileText,
   FolderOpen,
   GitCompareArrows,
+  ListOrdered,
   Palette,
   Redo2,
   Save,
@@ -24,6 +25,9 @@ export function TitleBar() {
   const viewMode = useAppStore((s) => s.viewMode);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
+  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
+  const docOverrides = useAppStore((s) => s.docOverrides);
+  const odCorruptError = useAppStore((s) => s.odCorruptError);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
   const undoCount = useAppStore((s) => s.undoStack.length);
   const redoCount = useAppStore((s) => s.redoStack.length);
@@ -34,7 +38,9 @@ export function TitleBar() {
   const sidebarTab = useAppStore((s) => s.sidebarTab);
 
   const getAllStyles = useAppStore((s) => s.getAllStyles);
-  const setActiveStyleId = useAppStore((s) => s.setActiveStyleId);
+  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
+  const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
+  const renumberCurrentDocument = useAppStore((s) => s.renumberCurrentDocument);
   const setViewMode = useAppStore((s) => s.setViewMode);
   const setStyleStudioOpen = useAppStore((s) => s.setStyleStudioOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
@@ -52,19 +58,47 @@ export function TitleBar() {
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
 
+  // Re-evaluate whenever customStyles, templateSnapshot, or docOverrides change
+  void customStyles;
   const allStyles = getAllStyles();
+  const activeStyle = getActiveStyle();
+
+  const isReadOnlyExternal =
+    activeFileKind === "docx" || activeFileKind === "pdf";
+  const isRichSemanticDoc =
+    activeFileKind === "od" ||
+    activeFileKind === "welcome" ||
+    activeFileKind === "onedoc";
+
+  const overrideCount = Object.keys(docOverrides).length;
+  const hasEmbeddedOnlyStyle =
+    !isReadOnlyExternal &&
+    !allStyles.some((st) => st.id === templateSnapshot.id);
+  const selectedStyleValue = hasEmbeddedOnlyStyle
+    ? templateSnapshot.id
+    : allStyles.some((st) => st.id === activeStyleId)
+    ? activeStyleId
+    : templateSnapshot.id;
+
   const folderName = workspacePath
     ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
     : "打开工作区";
 
-  const modes: { id: ViewMode; label: string }[] = [
-    { id: "preview", label: "排版预览" },
-    { id: "split", label: "分屏" },
-    { id: "source", label: "源码" },
-  ];
+  const modes: { id: ViewMode; label: string }[] = isRichSemanticDoc
+    ? [
+        { id: "preview", label: "语义编辑" },
+        { id: "docx_preview", label: "DOCX 预览" },
+        { id: "split", label: "分屏" },
+        { id: "source", label: "源码" },
+      ]
+    : [
+        { id: "preview", label: "排版预览" },
+        { id: "split", label: "分屏" },
+        { id: "source", label: "源码" },
+      ];
 
-  // Re-evaluate whenever customStyles changes
-  void customStyles;
+  const effectiveViewMode: ViewMode =
+    !isRichSemanticDoc && viewMode === "docx_preview" ? "preview" : viewMode;
 
   const lintIssueCount = lintReport?.issues.length ?? 0;
   const lintBadgeCls = !lintReport
@@ -103,15 +137,40 @@ export function TitleBar() {
         </button>
 
         {/* Unified style selector + Style Studio trigger */}
-        <div className="flex items-center rounded-lg border border-zinc-200/80 bg-[#FAFAFB] hover:border-zinc-300/80 transition-colors shrink-0">
+        <div
+          className={`flex items-center rounded-lg border border-zinc-200/80 bg-[#FAFAFB] transition-colors shrink-0 ${
+            isReadOnlyExternal ? "opacity-75" : "hover:border-zinc-300/80"
+          }`}
+        >
           <div className="relative flex items-center">
             <select
-              value={activeStyleId}
-              onChange={(e) => setActiveStyleId(e.target.value)}
+              value={selectedStyleValue}
+              disabled={isReadOnlyExternal}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                if (
+                  hasEmbeddedOnlyStyle &&
+                  nextId === templateSnapshot.id
+                ) {
+                  return;
+                }
+                switchDocumentTemplate(nextId);
+              }}
               aria-label="切换样式契约"
-              title="切换当前文档绑定的排版样式契约"
-              className="appearance-none text-xs font-medium text-zinc-800 bg-transparent pl-2.5 pr-6 py-1 outline-none cursor-pointer max-w-[126px] xl:max-w-[160px] truncate"
+              title={
+                isReadOnlyExternal
+                  ? "外部只读文件不可切换样式模板，请先转为 .od 文档"
+                  : overrideCount > 0
+                  ? `当前模板：${templateSnapshot.name}（已自定义微调 ${overrideCount} 项）`
+                  : `当前模板：${templateSnapshot.name}`
+              }
+              className="appearance-none text-xs font-medium text-zinc-800 bg-transparent pl-2.5 pr-6 py-1 outline-none cursor-pointer disabled:cursor-not-allowed disabled:text-zinc-400 max-w-[126px] xl:max-w-[164px] truncate"
             >
+              {hasEmbeddedOnlyStyle && (
+                <option value={templateSnapshot.id}>
+                  {templateSnapshot.name} (文档内嵌)
+                </option>
+              )}
               {allStyles.map((st) => (
                 <option key={st.id} value={st.id}>
                   {st.name}
@@ -120,6 +179,22 @@ export function TitleBar() {
             </select>
             <ChevronDown className="w-3 h-3 text-zinc-400 pointer-events-none absolute right-2" />
           </div>
+
+          {!isReadOnlyExternal && overrideCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setStyleStudioOpen(true)}
+              title={`已自定义微调 ${overrideCount} 项，点击在样式工作室查看或还原`}
+              className="inline-flex items-center gap-1 mr-1 px-1.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100/85 text-indigo-700 border border-indigo-200/75 text-[10px] font-medium tabular-nums transition-colors cursor-pointer shrink-0"
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden 2xl:inline">微调</span>
+              <span>{overrideCount}</span>
+            </button>
+          )}
 
           <div className="h-3.5 w-px bg-zinc-200/85 shrink-0" />
 
@@ -137,14 +212,14 @@ export function TitleBar() {
 
       {/* Center: Segmented view mode switcher + active filename & unsaved dot */}
       <div className="flex items-center gap-2 min-w-0 shrink-0">
-        {activeFileKind !== "docx" && activeFileKind !== "pdf" && (
+        {!isReadOnlyExternal && (
           <div
             role="tablist"
             aria-label="文档视图模式"
             className="inline-flex items-center bg-zinc-100/90 p-0.5 rounded-lg border border-zinc-200/60"
           >
             {modes.map((m) => {
-              const active = viewMode === m.id;
+              const active = effectiveViewMode === m.id;
               return (
                 <button
                   key={m.id}
@@ -152,7 +227,7 @@ export function TitleBar() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setViewMode(m.id)}
-                  className={`px-2 py-1 rounded-[6px] text-xs font-medium transition-all cursor-pointer ${
+                  className={`px-2 py-1 rounded-[6px] text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? "bg-white text-zinc-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-zinc-900/[0.04]"
                       : "text-zinc-500 hover:text-zinc-800"
@@ -167,14 +242,14 @@ export function TitleBar() {
 
         <div
           className={`${
-            activeFileKind === "docx" || activeFileKind === "pdf"
+            isReadOnlyExternal
               ? "inline-flex bg-zinc-100/80 border border-zinc-200/60 px-2.5 py-1 rounded-full"
               : "hidden 2xl:inline-flex"
           } items-center gap-1.5 text-xs text-zinc-500 max-w-[170px] truncate`}
           title={activeFileName}
         >
           <span className="truncate font-normal">{activeFileName}</span>
-          {isDirty && (
+          {isDirty && !isReadOnlyExternal && (
             <span
               className="w-1.5 h-1.5 rounded-full bg-amber-500 ring-2 ring-amber-500/20 shrink-0"
               title="有未保存修改"
@@ -183,13 +258,13 @@ export function TitleBar() {
         </div>
       </div>
 
-      {/* Right: History, Find, Lint, Auto-save, Save, Exports, Settings */}
+      {/* Right: History, Find, Renumber, Lint, Auto-save, Save, Exports, Settings */}
       <div className="flex items-center gap-1.5 shrink-0">
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={undo}
-            disabled={undoCount === 0}
+            disabled={isReadOnlyExternal || undoCount === 0}
             title={
               undoCount > 0
                 ? `撤销文档更改 (${undoCount}) · Ctrl+Z`
@@ -203,7 +278,7 @@ export function TitleBar() {
           <button
             type="button"
             onClick={redo}
-            disabled={redoCount === 0}
+            disabled={isReadOnlyExternal || redoCount === 0}
             title={
               redoCount > 0
                 ? `重做文档更改 (${redoCount}) · Ctrl+Y / Ctrl+Shift+Z`
@@ -219,7 +294,7 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => setFindReplaceOpen(true, "find")}
-          disabled={activeFileKind === "docx" || activeFileKind === "pdf"}
+          disabled={isReadOnlyExternal}
           title="在当前文档中查找 / 替换 (Ctrl+F / Ctrl+H)"
           aria-label="查找"
           className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
@@ -227,13 +302,31 @@ export function TitleBar() {
           <Search className="w-4 h-4" />
         </button>
 
+        {isRichSemanticDoc && activeStyle.numbering.enabled && (
+          <button
+            type="button"
+            onClick={() => renumberCurrentDocument()}
+            disabled={Boolean(odCorruptError)}
+            title={
+              odCorruptError
+                ? "请先修复 doc.xml 语法错误后再重排编号"
+                : "按当前模板规范确定性重排全部标题编号"
+            }
+            aria-label="重排编号"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium bg-[#FAFAFB] text-zinc-600 hover:text-indigo-700 hover:bg-indigo-50/75 border border-zinc-200/80 hover:border-indigo-200/80 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+          >
+            <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xl:inline">重排编号</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => {
             setSidebarTab("lint");
             void runDocumentLint();
           }}
-          disabled={activeFileKind === "docx" || activeFileKind === "pdf"}
+          disabled={isReadOnlyExternal}
           title="运行排版合规定检并切换至合规面板"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer disabled:opacity-35 disabled:pointer-events-none ${
             sidebarTab === "lint"
@@ -259,45 +352,52 @@ export function TitleBar() {
 
         <div className="h-4 w-px bg-zinc-200/80 shrink-0 hidden sm:block" />
 
-        <button
-          type="button"
-          onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
-          aria-pressed={autoSaveEnabled}
-          title={
-            autoSaveEnabled
-              ? `自动保存已开启${
-                  lastSavedAt
-                    ? `（最近保存 ${new Date(lastSavedAt).toLocaleTimeString(
-                        "zh-CN",
-                        { hour12: false }
-                      )}）`
-                    : ""
-                }，点击暂停`
-              : "自动保存已关闭，点击开启"
-          }
-          className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-            autoSaveEnabled
-              ? "bg-emerald-50/75 text-emerald-700 border-emerald-200/75 hover:bg-emerald-100/70"
-              : "bg-zinc-100/80 text-zinc-500 border-zinc-200/80 hover:bg-zinc-200/60 hover:text-zinc-700"
-          }`}
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              autoSaveEnabled ? "bg-emerald-500" : "bg-zinc-400"
+        {!isReadOnlyExternal && (
+          <button
+            type="button"
+            onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
+            aria-pressed={autoSaveEnabled}
+            title={
+              autoSaveEnabled
+                ? `自动保存已开启${
+                    lastSavedAt
+                      ? `（最近保存 ${new Date(lastSavedAt).toLocaleTimeString(
+                          "zh-CN",
+                          { hour12: false }
+                        )}）`
+                      : ""
+                  }，点击暂停`
+                : "自动保存已关闭，点击开启"
+            }
+            className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+              autoSaveEnabled
+                ? "bg-emerald-50/75 text-emerald-700 border-emerald-200/75 hover:bg-emerald-100/70"
+                : "bg-zinc-100/80 text-zinc-500 border-zinc-200/80 hover:bg-zinc-200/60 hover:text-zinc-700"
             }`}
-          />
-          <span>自动保存</span>
-        </button>
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                autoSaveEnabled ? "bg-emerald-500" : "bg-zinc-400"
+              }`}
+            />
+            <span>自动保存</span>
+          </button>
+        )}
 
         <button
           type="button"
           onClick={() => void saveActiveFile()}
-          title="保存当前文件 (Ctrl+S)"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 bg-white hover:bg-zinc-100/80 border border-zinc-200/90 transition-colors cursor-pointer"
+          disabled={isReadOnlyExternal}
+          title={
+            isReadOnlyExternal
+              ? "外部只读文件不支持覆盖保存，请先转为 .od 文档"
+              : "保存当前文件 (Ctrl+S)"
+          }
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 bg-white hover:bg-zinc-100/80 border border-zinc-200/90 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
         >
           <Save className="w-3.5 h-3.5 text-zinc-500" />
           <span>保存</span>
-          {isDirty && (
+          {isDirty && !isReadOnlyExternal && (
             <span
               className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
               aria-hidden="true"
@@ -305,7 +405,7 @@ export function TitleBar() {
           )}
         </button>
 
-        {pendingDiff && (
+        {pendingDiff && !isReadOnlyExternal && (
           <button
             type="button"
             onClick={() => void exportActiveRedlineDocx()}
@@ -320,8 +420,12 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => void exportActivePdf()}
-          disabled={activeFileKind === "docx"}
-          title="按当前样式规范导出 PDF 文档"
+          disabled={isReadOnlyExternal}
+          title={
+            isReadOnlyExternal
+              ? "外部只读文件不支持此导出，请先转为 .od 文档"
+              : "按当前样式规范导出 PDF 文档"
+          }
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 bg-white hover:bg-zinc-100/80 border border-zinc-200/90 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
         >
           <FileText className="w-3.5 h-3.5 text-zinc-500" />
@@ -331,8 +435,12 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => void exportActiveDocx()}
-          disabled={activeFileKind === "docx"}
-          title="按当前样式规范编译导出 Word (.docx)"
+          disabled={isReadOnlyExternal}
+          title={
+            isReadOnlyExternal
+              ? "外部只读文件不支持此导出，请先转为 .od 文档"
+              : "按当前样式规范编译导出 Word (.docx)"
+          }
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.12)] cursor-pointer"
         >
           <FileDown className="w-3.5 h-3.5" />

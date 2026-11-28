@@ -6,7 +6,6 @@ import {
   SeparatorHorizontal,
   Sparkles,
 } from "lucide-react";
-import { formatHeadingNumber } from "../lib/styleCssMapper";
 import { useAppStore } from "../store/useAppStore";
 
 type OutlineEntry =
@@ -60,20 +59,12 @@ function formatPageNumStyle(style?: string): string | null {
 export function OutlinePanel() {
   const doc = useAppStore((s) => s.document);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
-  const customStyles = useAppStore((s) => s.customStyles);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
 
-  void activeStyleId;
-  void customStyles;
-  const activeStyle = getActiveStyle();
-
   const entries = useMemo<OutlineEntry[]>(() => {
     const out: OutlineEntry[] = [];
-    const counters: [number, number, number, number] = [0, 0, 0, 0];
     let sectionNum = 1;
 
     for (const b of doc.blocks) {
@@ -90,21 +81,11 @@ export function OutlinePanel() {
           text: b.text.trim() || "(无副标题)",
         });
       } else if (b.type === "heading") {
-        const idx = b.level - 1;
-        counters[idx] += 1;
-        for (let j = idx + 1; j < 4; j++) counters[j] = 0;
-        const rawPrefix = formatHeadingNumber(
-          b.level,
-          counters,
-          activeStyle.numbering
-        );
-        const prefix =
-          rawPrefix && !b.text.startsWith(rawPrefix.trim()) ? rawPrefix : "";
         out.push({
           kind: "heading",
           id: b.id,
           level: b.level,
-          prefix,
+          prefix: b.numPrefix ?? "",
           text: b.text.trim() || "(空标题)",
         });
       } else if (b.type === "toc") {
@@ -133,7 +114,7 @@ export function OutlinePanel() {
     }
 
     return out;
-  }, [doc.blocks, activeStyle.numbering]);
+  }, [doc.blocks]);
 
   if (activeFileKind === "docx" || activeFileKind === "pdf") {
     const extLabel = activeFileKind === "pdf" ? "PDF" : "DOCX";
@@ -146,7 +127,9 @@ export function OutlinePanel() {
           外部 {extLabel} 只读预览模式
         </p>
         <p className="text-[11px] text-zinc-400 leading-relaxed">
-          点击文档顶部的「导入为可编辑文档」后，即可查看完整章节大纲并跳转定位。
+          {activeFileKind === "docx"
+            ? "点击顶部的「转为 .od 文档」后即可查看完整章节大纲。"
+            : "当前为外部 PDF 只读预览模式，不支持直接编辑与章节大纲跳转。"}
         </p>
       </div>
     );

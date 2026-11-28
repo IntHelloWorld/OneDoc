@@ -22,6 +22,7 @@ import {
   GraduationCap,
   History,
   ListPlus,
+  ListTree,
   Loader2,
   Minimize2,
   Palette,
@@ -93,6 +94,10 @@ const TOOL_META: Record<
   string,
   { label: string; icon: typeof Wrench }
 > = {
+  od_tree: { label: "查看文档章节树", icon: ListTree },
+  od_read: { label: "读取语义源码切片", icon: FileSearch },
+  od_edit: { label: "精准编辑语义源码", icon: FileCode2 },
+  od_write: { label: "起草 / 重写章节源码", icon: PenLine },
   inspect_style_profile: { label: "读取样式契约", icon: Palette },
   get_document_outline: { label: "获取文档大纲", icon: BookOpen },
   read_document_blocks: { label: "读取文档区块", icon: FileSearch },
@@ -367,12 +372,22 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     let added = 0;
     let modified = 0;
     let deleted = 0;
+    let renumbered = 0;
     for (const e of pendingDiff.entries) {
       if (e.kind === "added") added++;
       else if (e.kind === "modified") modified++;
       else if (e.kind === "deleted") deleted++;
+      else if (e.kind === "numbering_batch") {
+        renumbered += e.numberingFolded?.count ?? 1;
+      }
     }
-    return { added, modified, deleted, total: added + modified + deleted };
+    return {
+      added,
+      modified,
+      deleted,
+      renumbered,
+      total: added + modified + deleted + renumbered,
+    };
   }, [pendingDiff]);
 
   useEffect(() => {
@@ -894,6 +909,11 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
                   {diffStats.deleted > 0 && (
                     <span className="text-rose-700">
                       -{diffStats.deleted} 删除
+                    </span>
+                  )}
+                  {diffStats.renumbered > 0 && (
+                    <span className="text-indigo-700">
+                      #{diffStats.renumbered} 编号重排
                     </span>
                   )}
                 </div>
