@@ -14,8 +14,9 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 const MAX_XML_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_TOTAL_XML_READ_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_IMAGE_ENTRY_BYTES: u64 = 24 * 1024 * 1024;
-const MAX_TOTAL_READ_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_READ_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,9 +216,17 @@ fn resolve_ooxml_target(base_dir: &str, target: &str) -> Option<String> {
     }
 }
 
+enum ImageReadOutcome {
+    Ok(Vec<u8>),
+    Missing,
+    TooLarge(String),
+    ReadError,
+}
+
 struct DocxPackage {
     archive: ZipArchive<File>,
-    total_read: u64,
+    total_xml_read: u64,
+    total_image_read: u64,
 }
 
 impl DocxPackage {
@@ -226,17 +235,14 @@ impl DocxPackage {
         let archive = ZipArchive::new(file).map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
         Ok(Self {
             archive,
-            total_read: 0,
+            total_xml_read: 0,
+            total_image_read: 0,
         })
     }
 
-    fn read_bytes_bounded(
-        &mut self,
-        entry_name: &str,
-        max_entry_bytes: u64,
-    ) -> Result<Option<Vec<u8>>, String> {
-        let remaining = MAX_TOTAL_READ_BYTES.saturating_sub(self.total_read);
-        let limit = max_entry_bytes.min(remaining);
+    fn read_xml(&mut self, entry_name: &str) -> Result<Option<String>, String> {
+        let remaining = MAX_TOTAL_XML_READ_BYTES.saturating_sub(self.total_xml_read);
+        let limit = MAX_XML_ENTRY_BYTES.min(remaining);
         let entry = self.archive.by_name(entry_name);
         match entry {
             Ok(f) => {
@@ -246,28 +252,50 @@ impl DocxPackage {
                     .read_to_end(&mut bytes)
                     .map_err(|e| format!("读取 {entry_name} 失败: {e}"))?;
                 if (bytes.len() as u64) > limit {
-                    return Err(format!("条目 {entry_name} 超出安全解压大小限制"));
+                    return Err(format!("XML 条目 {entry_name} 超出安全解压大小限制"));
                 }
-                self.total_read = self.total_read.saturating_add(bytes.len() as u64);
-                Ok(Some(bytes))
+                self.total_xml_read = self.total_xml_read.saturating_add(bytes.len() as u64);
+                let s = String::from_utf8(bytes)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).to_string());
+                Ok(Some(s))
             }
             Err(_) => Ok(None),
         }
     }
 
-    fn read_xml(&mut self, entry_name: &str) -> Result<Option<String>, String> {
-        match self.read_bytes_bounded(entry_name, MAX_XML_ENTRY_BYTES)? {
-            Some(bytes) => {
-                let s = String::from_utf8(bytes)
-                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).to_string());
-                Ok(Some(s))
+    fn read_image_bytes(&mut self, entry_name: &str) -> ImageReadOutcome {
+        let remaining = MAX_TOTAL_IMAGE_READ_BYTES.saturating_sub(self.total_image_read);
+        if remaining == 0 {
+            return ImageReadOutcome::TooLarge("超出文档图片总大小上限".to_string());
+        }
+        let limit = MAX_IMAGE_ENTRY_BYTES.min(remaining);
+        let entry = self.archive.by_name(entry_name);
+        match entry {
+            Ok(f) => {
+                if f.size() > limit {
+                    return ImageReadOutcome::TooLarge("图片过大未导入".to_string());
+                }
+                let mut bytes = Vec::new();
+                let mut limited = f.take(limit.saturating_add(1));
+                if limited.read_to_end(&mut bytes).is_err() {
+                    return ImageReadOutcome::ReadError;
+                }
+                if (bytes.len() as u64) > limit {
+                    return ImageReadOutcome::TooLarge("图片过大未导入".to_string());
+                }
+                self.total_image_read = self.total_image_read.saturating_add(bytes.len() as u64);
+                ImageReadOutcome::Ok(bytes)
             }
-            None => Ok(None),
+            Err(_) => ImageReadOutcome::Missing,
         }
     }
 
-    fn read_image_bytes(&mut self, entry_name: &str) -> Result<Option<Vec<u8>>, String> {
-        self.read_bytes_bounded(entry_name, MAX_IMAGE_ENTRY_BYTES)
+    fn peek_image_header(&mut self, entry_name: &str) -> Option<(u64, Vec<u8>)> {
+        let f = self.archive.by_name(entry_name).ok()?;
+        let declared_size = f.size();
+        let mut head = Vec::new();
+        let _ = f.take(512).read_to_end(&mut head);
+        Some((declared_size, head))
     }
 }
 
@@ -1875,13 +1903,29 @@ fn is_unit_or_false_positive_follow(c: char) -> bool {
     )
 }
 
-fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
+fn split_numbering_prefix(text: &str) -> Option<(NumberingPrefixKind, String, String)> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return None;
     }
     let chars: Vec<char> = trimmed.chars().collect();
     let len = chars.len();
+
+    let build_split = |kind: NumberingPrefixKind, prefix_end: usize| -> Option<(NumberingPrefixKind, String, String)> {
+        let mut split_at = prefix_end;
+        while split_at < len && chars[split_at].is_whitespace() {
+            split_at += 1;
+        }
+        if split_at >= len {
+            return None;
+        }
+        let prefix: String = chars[..split_at].iter().collect();
+        let rest: String = chars[split_at..].iter().collect();
+        if rest.trim().is_empty() {
+            return None;
+        }
+        Some((kind, prefix, rest))
+    };
 
     // 1. 第X章 / 第X篇 / 第X部 / 第X节 (Chinese or Arabic)
     if chars[0] == '第' && len >= 4 {
@@ -1892,14 +1936,11 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
         }
         if i > 1 && i < len {
             let unit = chars[i];
-            let has_rest = chars[i + 1..].iter().any(|c| !c.is_whitespace());
-            if has_rest {
-                if matches!(unit, '章' | '篇' | '部') {
-                    return Some(NumberingPrefixKind::ChapterZh(unit));
-                }
-                if unit == '节' {
-                    return Some(NumberingPrefixKind::SectionZh);
-                }
+            if matches!(unit, '章' | '篇' | '部') {
+                return build_split(NumberingPrefixKind::ChapterZh(unit), i + 1);
+            }
+            if unit == '节' {
+                return build_split(NumberingPrefixKind::SectionZh, i + 1);
             }
         }
         // Arabic numerals (1..99)
@@ -1909,14 +1950,11 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
         }
         if j > 1 && j - 1 <= 2 && j < len {
             let unit = chars[j];
-            let has_rest = chars[j + 1..].iter().any(|c| !c.is_whitespace());
-            if has_rest {
-                if matches!(unit, '章' | '篇' | '部') {
-                    return Some(NumberingPrefixKind::ChapterArabic(unit));
-                }
-                if unit == '节' {
-                    return Some(NumberingPrefixKind::SectionArabic);
-                }
+            if matches!(unit, '章' | '篇' | '部') {
+                return build_split(NumberingPrefixKind::ChapterArabic(unit), j + 1);
+            }
+            if unit == '节' {
+                return build_split(NumberingPrefixKind::SectionArabic, j + 1);
             }
         }
     }
@@ -1928,10 +1966,7 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
             i += 1;
         }
         if i >= 1 && i < len && chars[i] == '、' {
-            let has_rest = chars[i + 1..].iter().any(|c| !c.is_whitespace());
-            if has_rest {
-                return Some(NumberingPrefixKind::ZhDunhao);
-            }
+            return build_split(NumberingPrefixKind::ZhDunhao, i + 1);
         }
     }
 
@@ -1942,22 +1977,23 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
         if let Some(close_rel) = chars[1..len.min(6)].iter().position(|&c| c == close_ch) {
             let inner = &chars[1..1 + close_rel];
             let after_idx = 1 + close_rel + 1;
-            let has_rest = after_idx < len && chars[after_idx..].iter().any(|c| !c.is_whitespace());
-            if !inner.is_empty() && has_rest {
+            if !inner.is_empty() && after_idx < len {
                 if inner.len() <= 3 && inner.iter().all(|&c| is_zh_num_char(c)) {
-                    return Some(if is_full {
+                    let kind = if is_full {
                         NumberingPrefixKind::ZhParenFull
                     } else {
                         NumberingPrefixKind::ZhParenHalf
-                    });
+                    };
+                    return build_split(kind, after_idx);
                 }
                 if inner.len() <= 2 && inner.iter().all(|c| c.is_ascii_digit()) {
                     let has_space = chars.get(after_idx).map(|c| c.is_whitespace()).unwrap_or(false);
-                    return Some(if is_full {
+                    let kind = if is_full {
                         NumberingPrefixKind::ArabicParenFull
                     } else {
                         NumberingPrefixKind::ArabicParenHalf { space: has_space }
-                    });
+                    };
+                    return build_split(kind, after_idx);
                 }
             }
         }
@@ -1984,7 +2020,6 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
             }
             segments.push(val);
             if idx < len && (chars[idx] == '.' || chars[idx] == '．') {
-                // Check if next char is another digit (multi-level)
                 if idx + 1 < len && chars[idx + 1].is_ascii_digit() {
                     idx += 1;
                     continue;
@@ -1994,27 +2029,25 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
         }
 
         if segments.len() >= 2 && segments.len() <= 4 && idx < len {
-            // Optional trailing dot like "1.1. "
             let mut rest_idx = idx;
             if chars[rest_idx] == '.' || chars[rest_idx] == '．' {
                 rest_idx += 1;
             }
             if rest_idx < len {
                 let first_after = chars[rest_idx];
-                // Reject decimals with units like "3.5亿元" or "1.5倍" or "2.5%"
                 if is_unit_or_false_positive_follow(first_after) {
                     return None;
                 }
-                let has_rest = chars[rest_idx..].iter().any(|c| !c.is_whitespace());
                 let valid_sep = first_after.is_whitespace()
                     || contains_cjk(&first_after.to_string())
                     || first_after.is_ascii_alphabetic();
-                if has_rest && valid_sep {
-                    return Some(match segments.len() {
+                if valid_sep {
+                    let kind = match segments.len() {
                         2 => NumberingPrefixKind::MultiLevel2,
                         3 => NumberingPrefixKind::MultiLevel3,
                         _ => NumberingPrefixKind::MultiLevel4,
-                    });
+                    };
+                    return build_split(kind, rest_idx);
                 }
             }
         } else if segments.len() == 1 && idx < len {
@@ -2026,15 +2059,15 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
                     if first_after.is_ascii_digit() {
                         return None;
                     }
-                    let has_rest = chars[after_idx..].iter().any(|c| !c.is_whitespace());
-                    if has_rest {
-                        let norm_sep = if sep == '．' { '.' } else { sep };
-                        let has_space = first_after.is_whitespace();
-                        return Some(NumberingPrefixKind::ArabicDot {
+                    let norm_sep = if sep == '．' { '.' } else { sep };
+                    let has_space = first_after.is_whitespace();
+                    return build_split(
+                        NumberingPrefixKind::ArabicDot {
                             sep: norm_sep,
                             space: has_space,
-                        });
-                    }
+                        },
+                        after_idx,
+                    );
                 }
             } else if sep.is_whitespace() && segments[0] <= 30 && len <= 45 {
                 let mut rest_idx = idx;
@@ -2047,7 +2080,7 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
                         && !is_unit_or_false_positive_follow(next_ch)
                         && (contains_cjk(&next_ch.to_string()) || next_ch.is_ascii_alphabetic())
                     {
-                        return Some(NumberingPrefixKind::ArabicSpace);
+                        return build_split(NumberingPrefixKind::ArabicSpace, idx);
                     }
                 }
             }
@@ -2056,13 +2089,14 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
 
     // 5. Circled numerals ①..⑳
     if ('\u{2460}'..='\u{2473}').contains(&chars[0]) && len >= 2 {
-        let has_rest = chars[1..].iter().any(|c| !c.is_whitespace());
-        if has_rest {
-            return Some(NumberingPrefixKind::CircledNum);
-        }
+        return build_split(NumberingPrefixKind::CircledNum, 1);
     }
 
     None
+}
+
+fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
+    split_numbering_prefix(text).map(|(kind, _, _)| kind)
 }
 
 fn infer_numbering_kind_from_word_num(num_fmt: &str, lvl_text: &str) -> Option<NumberingPrefixKind> {
@@ -2297,6 +2331,7 @@ struct ParsedTableCell {
     align: Option<String>,
     line_spacing_rule: Option<String>,
     line_spacing_value: Option<f64>,
+    grid_span: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -2311,6 +2346,7 @@ struct ParsedTable {
     borders: ParsedBorders,
     cell_mar: ParsedCellMargins,
     rows: Vec<ParsedTableRow>,
+    has_merged_cells: bool,
 }
 
 enum ParsedBodyElement {
@@ -2660,6 +2696,7 @@ fn parse_document_xml(
                             borders: ParsedBorders::default(),
                             cell_mar: ParsedCellMargins::default(),
                             rows: Vec::new(),
+                            has_merged_cells: false,
                         });
                     }
                     buf.clear();
@@ -2731,12 +2768,31 @@ fn parse_document_xml(
                                     align: None,
                                     line_spacing_rule: None,
                                     line_spacing_value: None,
+                                    grid_span: 1,
                                 });
                                 cell_paragraphs.clear();
                             }
                             "tcPr" if is_start && cur_cell.is_some() => in_tc_pr = true,
                             "tcBorders" if is_start && in_tc_pr => in_tc_borders = true,
                             "tcMar" if is_start && in_tc_pr => in_tc_mar = true,
+                            "gridSpan" if in_tc_pr => {
+                                if let Some(ref mut cell) = cur_cell {
+                                    if let Some(span) = attr_val(e, "w:val")
+                                        .and_then(|v| v.parse::<usize>().ok())
+                                        .filter(|&n| n >= 2 && n <= 64)
+                                    {
+                                        cell.grid_span = span;
+                                        if let Some(ref mut tbl) = cur_tbl {
+                                            tbl.has_merged_cells = true;
+                                        }
+                                    }
+                                }
+                            }
+                            "vMerge" if in_tc_pr => {
+                                if let Some(ref mut tbl) = cur_tbl {
+                                    tbl.has_merged_cells = true;
+                                }
+                            }
                             "shd" if in_tc_pr => {
                                 if let Some(ref mut cell) = cur_cell {
                                     if let Some(fill) =
@@ -4999,7 +5055,7 @@ pub fn analyze_docx_styles(
         summary.push(format!("页眉页脚：{}", hf_summary_parts.join(" · ")));
     }
 
-    // 7. Extract table styles
+    // 7. Extract table styles & check merged/uneven tables
     let tables: Vec<&ParsedTable> = parsed_doc
         .elements
         .iter()
@@ -5008,6 +5064,29 @@ pub fn analyze_docx_styles(
             _ => None,
         })
         .collect();
+    let merged_table_count = tables
+        .iter()
+        .filter(|t| {
+            if t.has_merged_cells {
+                return true;
+            }
+            let first_cols = t
+                .rows
+                .first()
+                .map(|r| r.cells.iter().map(|c| c.grid_span.max(1)).sum::<usize>())
+                .unwrap_or(0);
+            t.rows.iter().skip(1).any(|r| {
+                let cols: usize = r.cells.iter().map(|c| c.grid_span.max(1)).sum();
+                cols != first_cols
+            })
+        })
+        .count();
+    if merged_table_count > 0 {
+        warnings.push(format!(
+            "文档包含 {} 个含合并单元格或列数不齐的表格，当前数据模型暂不支持合并单元格，导入时将按表头列数自动补齐/截断",
+            merged_table_count
+        ));
+    }
     if let Some(tinfo) = infer_table_styles(&tables, &styles, &theme, &base_profile) {
         base_profile.table.style = tinfo.style.clone();
         if let Some(ref bc) = tinfo.border_color {
@@ -5050,6 +5129,58 @@ pub fn analyze_docx_styles(
         ));
     }
 
+    // 7b. Pre-inspect referenced images (EMF/WMF, SVG, or oversized) for upfront warnings
+    let mut emf_wmf_count = 0usize;
+    let mut svg_count = 0usize;
+    let mut oversized_img_count = 0usize;
+    let mut seen_rids: HashSet<&str> = HashSet::new();
+    for el in &parsed_doc.elements {
+        if let ParsedBodyElement::Paragraph(p) = el {
+            if let Some(ref img) = p.image {
+                if !seen_rids.insert(img.rid.as_str()) {
+                    continue;
+                }
+                if let Some(zip_path) = rels.images.get(&img.rid) {
+                    if let Some(kind) = unsupported_ext_kind(zip_path) {
+                        match kind {
+                            ImageClassification::EmfWmf => emf_wmf_count += 1,
+                            ImageClassification::Svg => svg_count += 1,
+                            _ => {}
+                        }
+                    } else if let Some((declared_sz, head)) = pkg.peek_image_header(zip_path) {
+                        if declared_sz > MAX_IMAGE_ENTRY_BYTES {
+                            oversized_img_count += 1;
+                        } else {
+                            match classify_image(zip_path, &head) {
+                                ImageClassification::EmfWmf => emf_wmf_count += 1,
+                                ImageClassification::Svg => svg_count += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if emf_wmf_count > 0 {
+        warnings.push(format!(
+            "文档包含 {} 张 EMF/WMF 矢量图（常见于 Visio/公式对象），Web 预览不支持，导入时将转为占位块",
+            emf_wmf_count
+        ));
+    }
+    if svg_count > 0 {
+        warnings.push(format!(
+            "文档包含 {} 张 SVG 图片，出于安全策略导入时将转为占位块",
+            svg_count
+        ));
+    }
+    if oversized_img_count > 0 {
+        warnings.push(format!(
+            "文档包含 {} 张超出单图 24MB 限制的超大图片，导入时将跳过并保留占位块",
+            oversized_img_count
+        ));
+    }
+
     // 8. Statistical role inference on non-table body paragraphs
     let paragraphs: Vec<&ParsedParagraph> = parsed_doc
         .elements
@@ -5074,6 +5205,7 @@ pub fn analyze_docx_styles(
     // Apply inferred clusters onto profile
     let mut numbering_notes = Vec::new();
     let mut applied_roles: HashSet<&str> = HashSet::new();
+    let mut detected_patterns: [Option<String>; 4] = [None, None, None, None];
     for cluster in &inference.clusters {
         let role = cluster.suggested_role.as_str();
         if role == "ignore" || applied_roles.contains(role) {
@@ -5092,7 +5224,7 @@ pub fn analyze_docx_styles(
             "h1" => {
                 base_profile.typography.h1 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    base_profile.numbering.h1_pattern = pat.clone();
+                    detected_patterns[0] = Some(pat.clone());
                     numbering_notes.push(format!("H1「{}」", pat));
                 }
                 if is_chromatic_color(&cluster.spec.color) {
@@ -5103,7 +5235,7 @@ pub fn analyze_docx_styles(
             "h2" => {
                 base_profile.typography.h2 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    base_profile.numbering.h2_pattern = pat.clone();
+                    detected_patterns[1] = Some(pat.clone());
                     numbering_notes.push(format!("H2「{}」", pat));
                 }
                 summary.push(summarize_spec("二级标题", &cluster.spec));
@@ -5111,7 +5243,7 @@ pub fn analyze_docx_styles(
             "h3" => {
                 base_profile.typography.h3 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    base_profile.numbering.h3_pattern = pat.clone();
+                    detected_patterns[2] = Some(pat.clone());
                     numbering_notes.push(format!("H3「{}」", pat));
                 }
                 summary.push(summarize_spec("三级标题", &cluster.spec));
@@ -5119,7 +5251,7 @@ pub fn analyze_docx_styles(
             "h4" => {
                 base_profile.typography.h4 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    base_profile.numbering.h4_pattern = pat.clone();
+                    detected_patterns[3] = Some(pat.clone());
                     numbering_notes.push(format!("H4「{}」", pat));
                 }
                 summary.push(summarize_spec("四级标题", &cluster.spec));
@@ -5144,13 +5276,27 @@ pub fn analyze_docx_styles(
         }
     }
 
-    // Always keep numbering.enabled = false (contract-only mode)
-    base_profile.numbering.enabled = false;
-    if !numbering_notes.is_empty() {
+    // Updated semantics (#18): `numbering.enabled` controls AI/Lint/renumber management
+    // (compilation/rendering NEVER auto-injects prefixes). Enable only when a consistent
+    // h1 or h2 numbering pattern was detected; leave undetected levels empty (unmanaged).
+    let has_consistent_h1_h2 = detected_patterns[0].is_some() || detected_patterns[1].is_some();
+    base_profile.numbering.enabled = has_consistent_h1_h2;
+    if has_consistent_h1_h2 {
+        base_profile.numbering.h1_pattern = detected_patterns[0].clone().unwrap_or_default();
+        base_profile.numbering.h2_pattern = detected_patterns[1].clone().unwrap_or_default();
+        base_profile.numbering.h3_pattern = detected_patterns[2].clone().unwrap_or_default();
+        base_profile.numbering.h4_pattern = detected_patterns[3].clone().unwrap_or_default();
         summary.push(format!(
-            "标题编号规范（契约模式，未开启自动编号）：{}",
+            "标题编号规范（已启用 AI/Lint/重排管理，编译不自动注入）：{}",
             numbering_notes.join(" · ")
         ));
+    } else if !numbering_notes.is_empty() {
+        if let Some(ref p) = detected_patterns[2] {
+            base_profile.numbering.h3_pattern = p.clone();
+        }
+        if let Some(ref p) = detected_patterns[3] {
+            base_profile.numbering.h4_pattern = p.clone();
+        }
     }
 
     if summary.is_empty() {
@@ -5170,7 +5316,6 @@ pub fn apply_role_mapping_to_profile(
     mapping: &HashMap<String, String>,
 ) -> StyleProfile {
     let mut profile = analysis.profile.clone();
-    profile.numbering.enabled = false;
 
     // Collect effective (role, is_explicit_override, cluster) tuples; explicit overrides take priority
     let mut candidates: Vec<(&str, bool, &InferredRoleCluster)> = Vec::new();
@@ -5194,6 +5339,7 @@ pub fn apply_role_mapping_to_profile(
     });
 
     let mut applied: HashSet<&str> = HashSet::new();
+    let mut mapped_patterns: [Option<String>; 4] = [None, None, None, None];
     for (role, _, cluster) in candidates {
         if role == "ignore" || applied.contains(role) {
             continue;
@@ -5205,7 +5351,7 @@ pub fn apply_role_mapping_to_profile(
             "h1" => {
                 profile.typography.h1 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    profile.numbering.h1_pattern = retarget_pattern_level(pat, 1);
+                    mapped_patterns[0] = Some(retarget_pattern_level(pat, 1));
                 }
                 if is_chromatic_color(&cluster.spec.color) {
                     profile.colors.primary = cluster.spec.color.clone();
@@ -5214,19 +5360,19 @@ pub fn apply_role_mapping_to_profile(
             "h2" => {
                 profile.typography.h2 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    profile.numbering.h2_pattern = retarget_pattern_level(pat, 2);
+                    mapped_patterns[1] = Some(retarget_pattern_level(pat, 2));
                 }
             }
             "h3" => {
                 profile.typography.h3 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    profile.numbering.h3_pattern = retarget_pattern_level(pat, 3);
+                    mapped_patterns[2] = Some(retarget_pattern_level(pat, 3));
                 }
             }
             "h4" => {
                 profile.typography.h4 = cluster.spec.clone();
                 if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    profile.numbering.h4_pattern = retarget_pattern_level(pat, 4);
+                    mapped_patterns[3] = Some(retarget_pattern_level(pat, 4));
                 }
             }
             "body" => {
@@ -5244,7 +5390,14 @@ pub fn apply_role_mapping_to_profile(
         }
     }
 
-    profile.numbering.enabled = false;
+    let has_consistent_h1_h2 = mapped_patterns[0].is_some() || mapped_patterns[1].is_some();
+    profile.numbering.enabled = has_consistent_h1_h2;
+    if has_consistent_h1_h2 {
+        profile.numbering.h1_pattern = mapped_patterns[0].clone().unwrap_or_default();
+        profile.numbering.h2_pattern = mapped_patterns[1].clone().unwrap_or_default();
+        profile.numbering.h3_pattern = mapped_patterns[2].clone().unwrap_or_default();
+        profile.numbering.h4_pattern = mapped_patterns[3].clone().unwrap_or_default();
+    }
     profile
 }
 
@@ -5263,18 +5416,67 @@ pub fn extract_docx_style_profile(
 // 8. AST Importer (Reuses Statistical Role Inference & Optional Mapping)
 // ---------------------------------------------------------------------------
 
-fn infer_image_mime(entry_path: &str, bytes: &[u8]) -> &'static str {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageClassification {
+    Raster(&'static str),
+    EmfWmf,
+    Svg,
+    Unknown,
+}
+
+fn unsupported_ext_kind(entry_path: &str) -> Option<ImageClassification> {
+    match Path::new(entry_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("emf") | Some("wmf") => Some(ImageClassification::EmfWmf),
+        Some("svg") | Some("svgz") => Some(ImageClassification::Svg),
+        _ => None,
+    }
+}
+
+fn classify_image(entry_path: &str, bytes: &[u8]) -> ImageClassification {
+    // Magic bytes first (never trust extension alone)
     if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
-        return "image/png";
+        return ImageClassification::Raster("image/png");
     }
     if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-        return "image/jpeg";
+        return ImageClassification::Raster("image/jpeg");
     }
     if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
-        return "image/gif";
+        return ImageClassification::Raster("image/gif");
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return "image/webp";
+        return ImageClassification::Raster("image/webp");
+    }
+    if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
+        return ImageClassification::Raster("image/bmp");
+    }
+    // EMF: header record type 1 + signature " EMF" at offset 40..44
+    if bytes.len() >= 44 && &bytes[0..4] == b"\x01\x00\x00\x00" && &bytes[40..44] == b" EMF" {
+        return ImageClassification::EmfWmf;
+    }
+    // WMF: Aldus placeable header or standard memory/disk WMF header
+    if (bytes.len() >= 4 && &bytes[0..4] == b"\xD7\xCD\xC6\x9A")
+        || (bytes.len() >= 6
+            && (&bytes[0..6] == b"\x01\x00\x09\x00\x00\x03"
+                || &bytes[0..6] == b"\x02\x00\x09\x00\x00\x03"))
+    {
+        return ImageClassification::EmfWmf;
+    }
+    // SVG sniffing (first 512 bytes)
+    let sniff_len = bytes.len().min(512);
+    if let Ok(head_str) = std::str::from_utf8(&bytes[..sniff_len]) {
+        let lower = head_str.trim_start_matches('\u{feff}').to_ascii_lowercase();
+        if lower.contains("<svg") {
+            return ImageClassification::Svg;
+        }
+    }
+
+    if let Some(unsup) = unsupported_ext_kind(entry_path) {
+        return unsup;
     }
     match Path::new(entry_path)
         .extension()
@@ -5282,18 +5484,62 @@ fn infer_image_mime(entry_path: &str, bytes: &[u8]) -> &'static str {
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("bmp") => "image/bmp",
-        Some("svg") => "image/svg+xml",
-        _ => "image/png",
+        Some("png") => ImageClassification::Raster("image/png"),
+        Some("jpg") | Some("jpeg") => ImageClassification::Raster("image/jpeg"),
+        Some("gif") => ImageClassification::Raster("image/gif"),
+        Some("webp") => ImageClassification::Raster("image/webp"),
+        Some("bmp") => ImageClassification::Raster("image/bmp"),
+        _ => ImageClassification::Unknown,
     }
 }
 
-fn make_heading_block(id: String, level: u8, text: String) -> DocBlock {
+enum LoadedImage {
+    DataUri(String),
+    Placeholder { reason: String },
+}
+
+/// Deterministic per-type short block ID allocator aligned with `.od` prefix table:
+/// `ttl`/`sub`/`h`/`p`/`l`/`q`/`c`/`t`/`img`/`toc`/`sb`/`hr`/`pb`.
+#[derive(Default)]
+struct BlockIdAlloc {
+    counters: HashMap<&'static str, usize>,
+}
+
+impl BlockIdAlloc {
+    fn next(&mut self, prefix: &'static str) -> String {
+        let n = self.counters.entry(prefix).or_insert(0);
+        *n += 1;
+        format!("{prefix}{n}")
+    }
+}
+
+/// Centralized Heading constructor.
+/// Pre-merge `models.rs` only has `{ id, level, text }`, so `num_prefix` and `pure_text`
+/// are concatenated here; after merging `rust-od-core`'s `models.rs` (which adds
+/// `num_prefix: Option<String>` and `numbered: Option<bool>`), swap this single body to:
+/// `DocBlock::Heading { id, level, text: pure_text, numbered: if num_prefix.is_some() { Some(true) } else { None }, num_prefix }`.
+fn make_heading_block(
+    id: String,
+    level: u8,
+    num_prefix: Option<String>,
+    pure_text: String,
+) -> DocBlock {
+    let text = match num_prefix {
+        Some(prefix) => format!("{prefix}{pure_text}"),
+        None => pure_text,
+    };
     DocBlock::Heading { id, level, text }
+}
+
+fn expand_table_row(row: &ParsedTableRow) -> Vec<String> {
+    let mut out = Vec::new();
+    for cell in &row.cells {
+        out.push(cell.text.clone());
+        for _ in 1..cell.grid_span.max(1) {
+            out.push(String::new());
+        }
+    }
+    out
 }
 
 pub fn import_docx_to_ast_with_mapping(
@@ -5303,19 +5549,11 @@ pub fn import_docx_to_ast_with_mapping(
 ) -> Result<DocDocument, String> {
     let mut pkg = DocxPackage::open(path)?;
 
+    // 1. Read ALL XML parts FIRST under dedicated XML budget (images never starve XML!)
     let rels = match pkg.read_xml("word/_rels/document.xml.rels")? {
         Some(xml) => parse_document_rels(&xml),
         None => DocumentRels::default(),
     };
-
-    let mut image_data_uris: HashMap<String, String> = HashMap::new();
-    for (rid, zip_path) in &rels.images {
-        if let Ok(Some(bytes)) = pkg.read_image_bytes(zip_path) {
-            let mime = infer_image_mime(zip_path, &bytes);
-            let b64 = STANDARD.encode(&bytes);
-            image_data_uris.insert(rid.clone(), format!("data:{};base64,{}", mime, b64));
-        }
-    }
 
     let theme_path = rels
         .theme_path
@@ -5357,6 +5595,58 @@ pub fn import_docx_to_ast_with_mapping(
         &mut referenced_theme,
     )?;
 
+    // 2. Load ONLY images actually referenced by body paragraphs under independent image budget.
+    // Oversized, EMF/WMF, or SVG images degrade to placeholder blocks instead of failing import.
+    let mut loaded_images: HashMap<String, LoadedImage> = HashMap::new();
+    for elem in &parsed_doc.elements {
+        if let ParsedBodyElement::Paragraph(p) = elem {
+            if let Some(ref img) = p.image {
+                if loaded_images.contains_key(&img.rid) {
+                    continue;
+                }
+                let loaded = match rels.images.get(&img.rid) {
+                    None => LoadedImage::Placeholder {
+                        reason: "图片资源缺失未导入".to_string(),
+                    },
+                    Some(zip_path) => match unsupported_ext_kind(zip_path) {
+                        Some(ImageClassification::EmfWmf) => LoadedImage::Placeholder {
+                            reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
+                        },
+                        Some(ImageClassification::Svg) => LoadedImage::Placeholder {
+                            reason: "SVG 图片出于安全策略未导入".to_string(),
+                        },
+                        _ => match pkg.read_image_bytes(zip_path) {
+                            ImageReadOutcome::Ok(bytes) => match classify_image(zip_path, &bytes) {
+                                ImageClassification::Raster(mime) => {
+                                    let b64 = STANDARD.encode(&bytes);
+                                    LoadedImage::DataUri(format!("data:{};base64,{}", mime, b64))
+                                }
+                                ImageClassification::EmfWmf => LoadedImage::Placeholder {
+                                    reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
+                                },
+                                ImageClassification::Svg => LoadedImage::Placeholder {
+                                    reason: "SVG 图片出于安全策略未导入".to_string(),
+                                },
+                                ImageClassification::Unknown => LoadedImage::Placeholder {
+                                    reason: "不支持的图片格式未导入".to_string(),
+                                },
+                            },
+                            ImageReadOutcome::TooLarge(msg) => {
+                                LoadedImage::Placeholder { reason: msg }
+                            }
+                            ImageReadOutcome::Missing | ImageReadOutcome::ReadError => {
+                                LoadedImage::Placeholder {
+                                    reason: "图片读取失败未导入".to_string(),
+                                }
+                            }
+                        },
+                    },
+                };
+                loaded_images.insert(img.rid.clone(), loaded);
+            }
+        }
+    }
+
     let paragraphs: Vec<&ParsedParagraph> = parsed_doc
         .elements
         .iter()
@@ -5373,6 +5663,7 @@ pub fn import_docx_to_ast_with_mapping(
         .unwrap_or("导入的文档")
         .to_string();
 
+    let mut id_alloc = BlockIdAlloc::default();
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut seen_title = false;
     let mut pending_table_caption: Option<String> = None;
@@ -5383,13 +5674,22 @@ pub fn import_docx_to_ast_with_mapping(
                 let mut rows: Vec<Vec<String>> = tbl
                     .rows
                     .iter()
-                    .map(|r| r.cells.iter().map(|c| c.text.clone()).collect())
-                    .filter(|r: &Vec<String>| !r.is_empty())
+                    .map(expand_table_row)
+                    .filter(|r| !r.is_empty())
                     .collect();
                 if !rows.is_empty() {
                     let headers = rows.remove(0);
+                    let target_cols = headers.len().max(1);
+                    // Normalize every body row to header column count so merged cells never misalign columns
+                    for row in &mut rows {
+                        if row.len() < target_cols {
+                            row.resize(target_cols, String::new());
+                        } else if row.len() > target_cols {
+                            row.truncate(target_cols);
+                        }
+                    }
                     blocks.push(DocBlock::Table {
-                        id: format!("b-{}", &Uuid::new_v4().to_string()[..8]),
+                        id: id_alloc.next("t"),
                         caption: pending_table_caption.take(),
                         headers,
                         rows,
@@ -5408,21 +5708,42 @@ pub fn import_docx_to_ast_with_mapping(
                 }
 
                 if let Some(ref img) = p.image {
-                    if let Some(data_uri) = image_data_uris.get(&img.rid) {
-                        blocks.push(DocBlock::Image {
-                            id: format!("b-{}", &Uuid::new_v4().to_string()[..8]),
-                            src: data_uri.clone(),
-                            alt: img.alt.clone(),
-                            caption: None,
-                            width_mm: img.width_mm,
-                            align: p.direct_align.clone(),
-                        });
+                    if let Some(loaded) = loaded_images.get(&img.rid) {
+                        match loaded {
+                            LoadedImage::DataUri(data_uri) => {
+                                blocks.push(DocBlock::Image {
+                                    id: id_alloc.next("img"),
+                                    src: data_uri.clone(),
+                                    alt: img.alt.clone(),
+                                    caption: None,
+                                    width_mm: img.width_mm,
+                                    align: p.direct_align.clone(),
+                                });
+                            }
+                            LoadedImage::Placeholder { reason } => {
+                                let alt_label = match img.alt.as_deref().map(str::trim) {
+                                    Some(orig) if !orig.is_empty() => {
+                                        format!("{}（{}）", orig, reason)
+                                    }
+                                    _ => reason.clone(),
+                                };
+                                blocks.push(DocBlock::Image {
+                                    id: id_alloc.next("img"),
+                                    src: String::new(),
+                                    alt: Some(alt_label),
+                                    caption: None,
+                                    width_mm: img.width_mm,
+                                    align: p.direct_align.clone(),
+                                });
+                            }
+                        }
                     }
                 }
 
-                let id = format!("b-{}", &Uuid::new_v4().to_string()[..8]);
                 if p.is_page_break && p.runs.is_empty() {
-                    blocks.push(DocBlock::PageBreak { id });
+                    blocks.push(DocBlock::PageBreak {
+                        id: id_alloc.next("pb"),
+                    });
                     continue;
                 }
                 if p.text.is_empty() {
@@ -5460,7 +5781,7 @@ pub fn import_docx_to_ast_with_mapping(
                         continue;
                     }
                     blocks.push(DocBlock::Paragraph {
-                        id,
+                        id: id_alloc.next("p"),
                         runs: p.runs.clone(),
                         indent: Some(false),
                         align: Some(p.effective_spec.align.clone()),
@@ -5471,7 +5792,7 @@ pub fn import_docx_to_ast_with_mapping(
                 // Clear dangling pending_table_caption if a non-table paragraph appears
                 if let Some(dangling) = pending_table_caption.take() {
                     blocks.push(DocBlock::Paragraph {
-                        id: format!("b-{}", &Uuid::new_v4().to_string()[..8]),
+                        id: id_alloc.next("p"),
                         runs: vec![TextRun::plain(dangling)],
                         indent: Some(false),
                         align: Some("center".to_string()),
@@ -5482,23 +5803,37 @@ pub fn import_docx_to_ast_with_mapping(
                     "title" if !seen_title || overridden_role == Some("title") => {
                         seen_title = true;
                         blocks.push(DocBlock::Title {
-                            id,
+                            id: id_alloc.next("ttl"),
                             text: p.text.clone(),
                         });
                     }
                     "subtitle" => {
                         blocks.push(DocBlock::Subtitle {
-                            id,
+                            id: id_alloc.next("sub"),
                             text: p.text.clone(),
                         });
                     }
-                    "h1" => blocks.push(make_heading_block(id, 1, p.text.clone())),
-                    "h2" => blocks.push(make_heading_block(id, 2, p.text.clone())),
-                    "h3" => blocks.push(make_heading_block(id, 3, p.text.clone())),
-                    "h4" => blocks.push(make_heading_block(id, 4, p.text.clone())),
+                    "h1" | "h2" | "h3" | "h4" => {
+                        let lvl = match effective_role {
+                            "h1" => 1,
+                            "h2" => 2,
+                            "h3" => 3,
+                            _ => 4,
+                        };
+                        let (num_prefix, pure_text) = match split_numbering_prefix(&p.text) {
+                            Some((_, pref, rest)) => (Some(pref), rest),
+                            None => (None, p.text.clone()),
+                        };
+                        blocks.push(make_heading_block(
+                            id_alloc.next("h"),
+                            lvl,
+                            num_prefix,
+                            pure_text,
+                        ));
+                    }
                     "quote" => {
                         blocks.push(DocBlock::Quote {
-                            id,
+                            id: id_alloc.next("q"),
                             title: None,
                             text: p.text.clone(),
                             variant: None,
@@ -5516,13 +5851,13 @@ pub fn import_docx_to_ast_with_mapping(
                                 }
                             }
                             blocks.push(DocBlock::List {
-                                id,
+                                id: id_alloc.next("l"),
                                 ordered: p.list_ordered,
                                 items: vec![p.runs.clone()],
                             });
                         } else {
                             blocks.push(DocBlock::Paragraph {
-                                id,
+                                id: id_alloc.next("p"),
                                 runs: p.runs.clone(),
                                 indent: None,
                                 align: p.direct_align.clone(),
@@ -5536,7 +5871,7 @@ pub fn import_docx_to_ast_with_mapping(
 
     if let Some(dangling) = pending_table_caption.take() {
         blocks.push(DocBlock::Paragraph {
-            id: format!("b-{}", &Uuid::new_v4().to_string()[..8]),
+            id: id_alloc.next("p"),
             runs: vec![TextRun::plain(dangling)],
             indent: Some(false),
             align: Some("center".to_string()),
@@ -5706,15 +6041,17 @@ mod tests {
         assert_eq!(extracted.profile.typography.body.font_zh, "仿宋_GB2312");
         assert!((extracted.profile.typography.body.size_pt - 16.0).abs() < 0.1);
         assert_eq!(extracted.profile.typography.h1.font_zh, "黑体");
-        assert!(!extracted.profile.numbering.enabled);
+        assert!(extracted.profile.numbering.enabled);
+        assert_eq!(extracted.profile.numbering.h1_pattern, "{zh1}、");
         assert_eq!(extracted.profile.table.style, "three_line");
         assert_eq!(extracted.profile.header_footer.page_number_format, "dash");
         assert_eq!(extracted.profile.header_footer.page_number_align, "center");
 
         let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
         assert_eq!(imported.title, "年度工作总结报告");
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, text, .. } if text.contains("工作成效"))));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { headers, rows, .. } if headers == &vec!["指标", "数值"] && rows.len() == 1)));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { id, .. } if id == "ttl1")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { id, level: 1, text, .. } if id == "h1" && text.contains("工作成效"))));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { id, headers, rows, .. } if id == "t1" && headers == &vec!["指标", "数值"] && rows.len() == 1)));
 
         let _ = std::fs::remove_file(&file_path);
     }
@@ -5932,10 +6269,13 @@ mod tests {
         assert_eq!(analysis.profile.typography.body.line_spacing_rule, "exact");
         assert!((analysis.profile.typography.body.line_spacing_value - 28.0).abs() < 0.2);
 
-        // Numbering patterns inferred, and enabled MUST be false!
-        assert!(!analysis.profile.numbering.enabled);
+        // Numbering patterns inferred; per #18 semantics enabled=true when consistent h1/h2 patterns exist,
+        // and undetected h3/h4 levels are cleared to "" (unmanaged).
+        assert!(analysis.profile.numbering.enabled);
         assert_eq!(analysis.profile.numbering.h1_pattern, "{zh1}、");
         assert_eq!(analysis.profile.numbering.h2_pattern, "（{zh2}）");
+        assert_eq!(analysis.profile.numbering.h3_pattern, "");
+        assert_eq!(analysis.profile.numbering.h4_pattern, "");
 
         // Clusters & warnings populated and serializable as camelCase JSON
         let h1_cluster = analysis
@@ -5967,16 +6307,23 @@ mod tests {
         assert!(json_str.contains("\"sampleTexts\""));
         assert!(json_str.contains("\"detectedNumberingPattern\""));
 
-        // Test apply_role_mapping_to_profile (swap h1 and h2 explicitly)
+        // Test apply_role_mapping_to_profile (swap h1 and h2 explicitly -> still numbered => enabled=true)
         let mut swap_map = HashMap::new();
         swap_map.insert(h1_cluster.cluster_id.clone(), "h2".to_string());
         swap_map.insert(h2_cluster.cluster_id.clone(), "h1".to_string());
         let remapped_profile = apply_role_mapping_to_profile(&analysis, &swap_map);
-        assert!(!remapped_profile.numbering.enabled);
+        assert!(remapped_profile.numbering.enabled);
         assert_eq!(remapped_profile.typography.h1.font_zh, "楷体_GB2312");
         assert_eq!(remapped_profile.typography.h2.font_zh, "黑体");
         assert_eq!(remapped_profile.numbering.h1_pattern, "（{zh1}）");
         assert_eq!(remapped_profile.numbering.h2_pattern, "{zh2}、");
+
+        // Remapping numbered clusters away from h1/h2 disables numbering management
+        let mut unnumbered_map = HashMap::new();
+        unnumbered_map.insert(h1_cluster.cluster_id.clone(), "ignore".to_string());
+        unnumbered_map.insert(h2_cluster.cluster_id.clone(), "ignore".to_string());
+        let disabled_profile = apply_role_mapping_to_profile(&analysis, &unnumbered_map);
+        assert!(!disabled_profile.numbering.enabled);
 
         // Verify import_docx_to_ast imports direct-formatted headings as DocBlock::Heading!
         let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
@@ -6441,10 +6788,11 @@ mod tests {
 
         let analysis = analyze_docx_styles(path.to_str().unwrap(), sample_gbt9704_style())
             .expect("edge analysis failed");
-        assert!(!analysis.profile.numbering.enabled);
+        assert!(analysis.profile.numbering.enabled);
         assert_eq!(analysis.profile.numbering.h1_pattern, "{n1}. ");
         assert_eq!(analysis.profile.numbering.h2_pattern, "{n1}.{n2} ");
         assert_eq!(analysis.profile.numbering.h3_pattern, "{n1}.{n2}.{n3} ");
+        assert_eq!(analysis.profile.numbering.h4_pattern, "");
         assert_eq!(analysis.profile.header_footer.page_number_format, "plain");
         assert_eq!(analysis.profile.header_footer.page_number_align, "center");
         assert_eq!(analysis.profile.table.style, "grid");
@@ -6453,6 +6801,49 @@ mod tests {
 
         let imported = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
             .expect("edge import failed");
+        let imported2 = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
+            .expect("second import failed");
+        // Verify deterministic short IDs across repeated imports
+        let ids1: Vec<&str> = imported
+            .blocks
+            .iter()
+            .map(|b| match b {
+                DocBlock::Title { id, .. }
+                | DocBlock::Subtitle { id, .. }
+                | DocBlock::Heading { id, .. }
+                | DocBlock::Paragraph { id, .. }
+                | DocBlock::Quote { id, .. }
+                | DocBlock::Table { id, .. }
+                | DocBlock::Image { id, .. }
+                | DocBlock::List { id, .. }
+                | DocBlock::CodeBlock { id, .. }
+                | DocBlock::Divider { id, .. }
+                | DocBlock::PageBreak { id, .. }
+                | DocBlock::Toc { id, .. }
+                | DocBlock::SectionBreak { id, .. } => id.as_str(),
+            })
+            .collect();
+        let ids2: Vec<&str> = imported2
+            .blocks
+            .iter()
+            .map(|b| match b {
+                DocBlock::Title { id, .. }
+                | DocBlock::Subtitle { id, .. }
+                | DocBlock::Heading { id, .. }
+                | DocBlock::Paragraph { id, .. }
+                | DocBlock::Quote { id, .. }
+                | DocBlock::Table { id, .. }
+                | DocBlock::Image { id, .. }
+                | DocBlock::List { id, .. }
+                | DocBlock::CodeBlock { id, .. }
+                | DocBlock::Divider { id, .. }
+                | DocBlock::PageBreak { id, .. }
+                | DocBlock::Toc { id, .. }
+                | DocBlock::SectionBreak { id, .. } => id.as_str(),
+            })
+            .collect();
+        assert_eq!(ids1, ids2);
+        assert_eq!(ids1, vec!["ttl1", "sub1", "h1", "h2", "p1", "h3", "q1", "t1"]);
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { text, .. } if text == "系统架构设计说明书")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Subtitle { text, .. } if text == "技术评审版 V1.0")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, text, .. } if text == "1. 总体架构")));
@@ -6464,6 +6855,169 @@ mod tests {
         let extracted = extract_docx_text(path.to_str().unwrap()).expect("extract text failed");
         assert!(!extracted.contains("已删除的旧描述"));
         assert!(extracted.contains("支持本地零依赖编译"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_image_budget_isolation_emf_svg_placeholders_merged_table_and_unnumbered_flag() {
+        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_review_fixes_test");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let path = tmp_dir.join("budget_emf_svg_merged.docx");
+
+        // Test split_numbering_prefix structured extraction
+        let (_, p1, t1) = split_numbering_prefix("一、总体要求").expect("split zh dunhao");
+        assert_eq!(p1, "一、");
+        assert_eq!(t1, "总体要求");
+        let (_, p2, t2) = split_numbering_prefix("1.1 核心组件").expect("split multi2");
+        assert_eq!(p2, "1.1 ");
+        assert_eq!(t2, "核心组件");
+        assert!(split_numbering_prefix("2024年工作总结").is_none());
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rImgUnused" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/unused_huge.png"/>
+  <Relationship Id="rImgHuge" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/huge_ref.png"/>
+  <Relationship Id="rImgOk" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ok.png"/>
+  <Relationship Id="rImgEmf" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/diagram.emf"/>
+  <Relationship Id="rImgSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/icon.svg"/>
+</Relationships>"#;
+
+        // Unnumbered headings -> numbering.enabled MUST be false!
+        // Contains 4 referenced images (huge, ok PNG, EMF, SVG) + 1 merged-cell table
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:jc w:val="center"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="40"/></w:rPr><w:t>无编号产品方案</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="30"/></w:rPr><w:t>背景与目标</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="22"/></w:rPr><w:t>本方案重点验证大图预算隔离、EMF/SVG 安全占位与合并单元格列数归一化处理能力。</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><wp:inline><wp:docPr id="1" name="Huge" descr="超大图纸"/><a:blip r:embed="rImgHuge"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><wp:inline><wp:docPr id="2" name="Ok" descr="正常截图"/><a:blip r:embed="rImgOk"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><wp:inline><wp:docPr id="3" name="Visio" descr="流程图"/><a:blip r:embed="rImgEmf"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><wp:inline><wp:docPr id="4" name="Icon" descr="矢量图标"/><a:blip r:embed="rImgSvg"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>阶段</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>负责人</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>备注</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>跨两列汇总</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>完成</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>二期</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>研发组</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let png_1x1 = STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap();
+        // 25MB zero-padded fake PNG (exceeds 24MB single-image limit, compresses to ~25KB in zip)
+        let mut huge_png = vec![0u8; 25 * 1024 * 1024];
+        huge_png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut emf_bytes = vec![0u8; 48];
+        emf_bytes[0..4].copy_from_slice(b"\x01\x00\x00\x00");
+        emf_bytes[40..44].copy_from_slice(b" EMF");
+        let svg_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+
+        {
+            let file = File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("word/_rels/document.xml.rels", opts).unwrap();
+            zip.write_all(rels_xml.as_bytes()).unwrap();
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(doc_xml.as_bytes()).unwrap();
+            zip.start_file("word/media/unused_huge.png", opts).unwrap();
+            zip.write_all(&huge_png).unwrap();
+            zip.start_file("word/media/huge_ref.png", opts).unwrap();
+            zip.write_all(&huge_png).unwrap();
+            zip.start_file("word/media/ok.png", opts).unwrap();
+            zip.write_all(&png_1x1).unwrap();
+            zip.start_file("word/media/diagram.emf", opts).unwrap();
+            zip.write_all(&emf_bytes).unwrap();
+            zip.start_file("word/media/icon.svg", opts).unwrap();
+            zip.write_all(svg_bytes).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let path_str = path.to_str().unwrap();
+
+        // 1. Style analysis succeeds, numbering.enabled == false (no numbering prefixes),
+        //    and warnings surface EMF, SVG, oversized image, and merged table!
+        let analysis =
+            analyze_docx_styles(path_str, sample_gbt9704_style()).expect("analysis should succeed");
+        assert!(!analysis.profile.numbering.enabled);
+        assert!(analysis.warnings.iter().any(|w| w.contains("EMF/WMF")));
+        assert!(analysis.warnings.iter().any(|w| w.contains("SVG")));
+        assert!(analysis.warnings.iter().any(|w| w.contains("24MB")));
+        assert!(analysis.warnings.iter().any(|w| w.contains("合并单元格")));
+
+        // 2. AST import succeeds despite >50MB of images in zip; XML was parsed first!
+        let imported =
+            import_docx_to_ast(path_str, "modern-report").expect("import should not fail on huge images");
+        let imgs: Vec<(&str, &str, Option<&str>)> = imported
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::Image { id, src, alt, .. } => {
+                    Some((id.as_str(), src.as_str(), alt.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(imgs.len(), 4);
+        assert_eq!(imgs[0].0, "img1");
+        assert_eq!(imgs[0].1, "");
+        assert!(imgs[0].2.unwrap_or("").contains("图片过大未导入"));
+
+        assert_eq!(imgs[1].0, "img2");
+        assert!(imgs[1].1.starts_with("data:image/png;base64,"));
+
+        assert_eq!(imgs[2].0, "img3");
+        assert_eq!(imgs[2].1, "");
+        assert!(imgs[2].2.unwrap_or("").contains("EMF/WMF"));
+
+        assert_eq!(imgs[3].0, "img4");
+        assert_eq!(imgs[3].1, "");
+        assert!(imgs[3].2.unwrap_or("").contains("SVG"));
+
+        // 3. Merged table normalized to 3 columns (gridSpan=2 expanded, short vMerge row padded)
+        let tbl = imported
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                DocBlock::Table { headers, rows, .. } => Some((headers, rows)),
+                _ => None,
+            })
+            .expect("should import table");
+        assert_eq!(tbl.0, &vec!["阶段", "负责人", "备注"]);
+        assert_eq!(tbl.1.len(), 2);
+        assert_eq!(tbl.1[0], vec!["跨两列汇总", "", "完成"]);
+        assert_eq!(tbl.1[1], vec!["二期", "研发组", ""]);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
