@@ -22,6 +22,7 @@ export default function App() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const isDirty = useAppStore((s) => s.isDirty);
+  const odCorruptError = useAppStore((s) => s.odCorruptError);
   const printRequestedNonce = useAppStore((s) => s.printRequestedNonce);
   const initInstalledStyles = useAppStore((s) => s.initInstalledStyles);
   const loadWorkspace = useAppStore((s) => s.loadWorkspace);
@@ -93,14 +94,17 @@ export default function App() {
   }, [activeFileKind, saveActiveFile, undo, redo, setFindReplaceOpen]);
 
   useEffect(() => {
-    if (!isDirty) return;
+    if (!isDirty && !odCorruptError) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (odCorruptError) {
+        useAppStore.getState().flushOdRecoveryDraft();
+      }
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [isDirty]);
+  }, [isDirty, odCorruptError]);
 
   useEffect(() => {
     if (printRequestedNonce > 0 && !isTauriRuntime()) {

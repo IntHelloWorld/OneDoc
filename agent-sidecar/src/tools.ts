@@ -189,7 +189,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "od_write",
       label: "起草或整章重写 XML",
       description:
-        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId，写入该章节的受限 XHTML 块标签序列）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；须包含该节标题行含原 id，否则自动保留原标题行）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -197,7 +197,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           xml: {
             type: "string",
             description:
-              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时传该章节的块标签序列；严禁包含 style/font/size 等细节样式属性）",
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时须包含该节标题行，否则自动保留原标题行；严禁包含 style/font/size 等细节样式属性）",
           },
           sectionId: {
             type: "string",

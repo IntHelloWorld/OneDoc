@@ -88,6 +88,7 @@ const STORAGE_PROVIDER_KEY = "onedoc.providerConfig.v1";
 const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
 const STORAGE_LEGACY_MIGRATED_KEY = "onedoc.legacyStylesMigrated.v1";
 const STORAGE_MIGRATED_WORKSPACES_KEY = "onedoc.migratedStyleWorkspaces.v1";
+const STORAGE_OD_RECOVERY_PREFIX = "onedoc.odRecovery.v1:";
 const STORAGE_WORKSPACE_KEY = "onedoc.lastWorkspace.v1";
 const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";
 
@@ -102,6 +103,108 @@ const IDENTITY_OVERRIDE_POINTERS = new Set([
 ]);
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let odRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+
+export interface OdRecoveryDraft {
+  path: string | null;
+  docId: string;
+  xml: string;
+  savedAt: string;
+  baseUpdatedAt?: string;
+}
+
+function cancelOdRecoveryTimer(): void {
+  if (odRecoveryTimer !== null) {
+    clearTimeout(odRecoveryTimer);
+    odRecoveryTimer = null;
+  }
+}
+
+function getOdRecoveryKeys(filePath: string | null, docId: string): string[] {
+  const keys: string[] = [];
+  if (filePath && filePath.trim()) {
+    keys.push(`${STORAGE_OD_RECOVERY_PREFIX}path:${filePath.trim()}`);
+  }
+  if (docId && docId.trim()) {
+    keys.push(`${STORAGE_OD_RECOVERY_PREFIX}doc:${docId.trim()}`);
+  }
+  return keys;
+}
+
+function saveOdRecoveryDraftNow(
+  filePath: string | null,
+  docId: string,
+  xml: string,
+  baseUpdatedAt?: string
+): OdRecoveryDraft | null {
+  const keys = getOdRecoveryKeys(filePath, docId);
+  if (keys.length === 0) return null;
+  const draft: OdRecoveryDraft = {
+    path: filePath,
+    docId,
+    xml,
+    savedAt: new Date().toISOString(),
+    ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+  };
+  try {
+    // Store under primary key (filePath if present, else docId)
+    localStorage.setItem(keys[0], JSON.stringify(draft));
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+function readOdRecoveryDraft(
+  filePath: string | null,
+  docId: string
+): OdRecoveryDraft | null {
+  for (const key of getOdRecoveryKeys(filePath, docId)) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as Partial<OdRecoveryDraft>;
+      if (typeof parsed.xml === "string" && typeof parsed.savedAt === "string") {
+        return {
+          path: parsed.path ?? filePath,
+          docId: parsed.docId ?? docId,
+          xml: parsed.xml,
+          savedAt: parsed.savedAt,
+          baseUpdatedAt: parsed.baseUpdatedAt,
+        };
+      }
+    } catch {
+      // ignore corrupted storage item
+    }
+  }
+  return null;
+}
+
+function clearOdRecoveryDraft(filePath: string | null, docId: string): void {
+  for (const key of getOdRecoveryKeys(filePath, docId)) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function scheduleOdRecoveryDraft(get: () => AppState): void {
+  cancelOdRecoveryTimer();
+  odRecoveryTimer = setTimeout(() => {
+    odRecoveryTimer = null;
+    const latest = get();
+    if (latest.odCorruptError && latest.odDocXml) {
+      saveOdRecoveryDraftNow(
+        latest.activeFilePath,
+        latest.document.id,
+        latest.odDocXml,
+        latest.odManifest?.updatedAt ?? latest.document.updatedAt
+      );
+    }
+  }, 500);
+}
 
 // Reference cache so getActiveStyle() returns a stable reference when templateSnapshot & docOverrides haven't changed
 let cachedActiveSnap: StyleProfile | null = null;
@@ -589,6 +692,7 @@ export interface AppState {
   odDocXml: string;
   odAssets: Record<string, string>;
   odCorruptError: string | null;
+  pendingOdRecoveryDraft: OdRecoveryDraft | null;
   templateUpgradeBanner: TemplateUpgradeBanner | null;
   pendingStyleAnalysis: PendingStyleAnalysis | null;
   lastRenumberRefHits: ChangedNumberReferenceHit[];
@@ -698,6 +802,9 @@ export interface AppState {
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
   updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;
+  flushOdRecoveryDraft: () => void;
+  restoreOdRecoveryDraft: () => void;
+  discardOdRecoveryDraft: () => void;
   undo: () => void;
   redo: () => void;
 
@@ -781,6 +888,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   odDocXml: initialOdXml,
   odAssets: {},
   odCorruptError: null,
+  pendingOdRecoveryDraft: null,
   templateUpgradeBanner: null,
   pendingStyleAnalysis: null,
   lastRenumberRefHits: [],
@@ -1976,15 +2084,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         parsed.errorLine !== undefined && !parsed.error.includes(`第 ${parsed.errorLine} 行`)
           ? `第 ${parsed.errorLine} 行: ${parsed.error}`
           : parsed.error;
-      // Preserve user's raw XML text so syntax edits are NEVER lost
+      // Preserve user's raw XML text, mark dirty, and debounce-persist recovery draft so edits are NEVER lost
       set({
         odDocXml: nextXml,
         odCorruptError: errMsg,
+        isDirty:
+          state.activeFilePath !== null || state.activeFileKind === "od"
+            ? true
+            : state.isDirty,
       });
       cancelAutoSaveTimer();
+      scheduleOdRecoveryDraft(get);
       return false;
     }
 
+    cancelOdRecoveryTimer();
     const titleBlock = parsed.blocks.find((b) => b.type === "title");
     const nextTitle =
       titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
@@ -2009,6 +2123,44 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     scheduleAutoSaveIfNeeded(get);
     return true;
+  },
+
+  flushOdRecoveryDraft: () => {
+    cancelOdRecoveryTimer();
+    const state = get();
+    if (state.odCorruptError && state.odDocXml) {
+      saveOdRecoveryDraftNow(
+        state.activeFilePath,
+        state.document.id,
+        state.odDocXml,
+        state.odManifest?.updatedAt ?? state.document.updatedAt
+      );
+    }
+  },
+
+  restoreOdRecoveryDraft: () => {
+    const draft = get().pendingOdRecoveryDraft;
+    if (!draft) return;
+    set({ pendingOdRecoveryDraft: null, viewMode: "source" });
+    const ok = get().updateOdDocXml(draft.xml);
+    get().showToast(
+      ok ? "success" : "info",
+      ok
+        ? "已恢复上次的 doc.xml 源码草稿，可按 Ctrl+S 正式保存"
+        : "已恢复上次的 doc.xml 源码草稿（仍有语法错误，请继续修复后保存）"
+    );
+  },
+
+  discardOdRecoveryDraft: () => {
+    cancelOdRecoveryTimer();
+    const state = get();
+    const draft = state.pendingOdRecoveryDraft;
+    clearOdRecoveryDraft(state.activeFilePath, state.document.id);
+    if (draft) {
+      clearOdRecoveryDraft(draft.path, draft.docId);
+    }
+    set({ pendingOdRecoveryDraft: null });
+    get().showToast("info", "已丢弃本地 doc.xml 恢复草稿");
   },
 
   undo: () => {
@@ -2253,7 +2405,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   requestOpenFileNode: async (node) => {
     if (node.isDir || !isTauriRuntime()) return;
     if (node.path === get().activeFilePath) return;
-    if (get().isDirty) {
+    if (get().isDirty || Boolean(get().odCorruptError)) {
       cancelAutoSaveTimer();
       set({ pendingSwitchNode: node });
       return;
@@ -2269,6 +2421,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (action === "save") {
       await get().saveActiveFile({ silent: true });
+    } else {
+      cancelOdRecoveryTimer();
     }
     set({ pendingSwitchNode: null });
     await get().openFileNode(target);
@@ -2277,6 +2431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   openFileNode: async (node) => {
     if (node.isDir || !isTauriRuntime()) return;
     cancelAutoSaveTimer();
+    cancelOdRecoveryTimer();
     try {
       // Pure-source OneDoc .od container
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
@@ -2308,6 +2463,25 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         }
 
+        // Check whether a newer unsaved source-mode recovery draft exists for this .od file
+        const existingDraft = readOdRecoveryDraft(
+          payload.path,
+          payload.manifest.docId
+        );
+        let pendingDraft: OdRecoveryDraft | null = null;
+        if (existingDraft) {
+          const diskTs = Date.parse(payload.manifest.updatedAt || "");
+          const draftTs = Date.parse(existingDraft.savedAt || "");
+          const isNewer =
+            existingDraft.xml !== payload.docXml &&
+            (Number.isNaN(diskTs) || (!Number.isNaN(draftTs) && draftTs > diskTs));
+          if (isNewer) {
+            pendingDraft = existingDraft;
+          } else {
+            clearOdRecoveryDraft(payload.path, payload.manifest.docId);
+          }
+        }
+
         const banner = computeTemplateUpgradeBanner(
           templateSnapshot,
           docOverrides,
@@ -2327,6 +2501,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: loadedXml,
           odAssets: payload.assets ?? {},
           odCorruptError: corruptError,
+          pendingOdRecoveryDraft: pendingDraft,
           templateUpgradeBanner: banner,
           lastRenumberRefHits: [],
           viewMode: corruptError
@@ -2344,7 +2519,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         void switchDocumentSession(payload.path);
 
-        if (corruptError) {
+        if (pendingDraft) {
+          get().showToast(
+            "info",
+            corruptError
+              ? "检测到上次未修复完成的 doc.xml 源码恢复草稿（比磁盘文件更新），可选择恢复草稿继续修复"
+              : "检测到更新的 doc.xml 本地恢复草稿，可选择恢复草稿或丢弃"
+          );
+        } else if (corruptError) {
           get().showToast(
             "error",
             `doc.xml 存在语法错误，已自动切换至源码模式供修复：${corruptError}`
@@ -2367,6 +2549,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odManifest: null,
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2408,6 +2591,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: blocksToOdXml(doc.blocks),
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2453,6 +2637,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: blocksToOdXml(doc.blocks),
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2493,6 +2678,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: blocksToOdXml(doc.blocks),
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2647,6 +2833,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: blocksToOdXml(newDoc.blocks),
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2686,6 +2873,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           odDocXml: blocksToOdXml(newDoc.blocks),
           odAssets: {},
           odCorruptError: null,
+          pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
           lastRenumberRefHits: [],
           pendingDiff: null,
@@ -2788,6 +2976,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       odCorruptError,
     } = get();
 
+    if (activeFileKind === "od" && odCorruptError) {
+      get().flushOdRecoveryDraft();
+      if (!silent) {
+        get().showToast(
+          "info",
+          "doc.xml 尚有语法错误，暂无法写入 .od；已将当前源码保存为本地恢复草稿，修复语法后即可正式保存"
+        );
+      }
+      return;
+    }
+
     if (!isTauriRuntime()) {
       if (!silent) {
         await get().exportActiveDocx();
@@ -2805,10 +3004,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         );
         const savePath = await pickSaveOdPath(candidate.path);
         if (!savePath) return;
-        if (odCorruptError) {
-          get().showToast("error", "当前 doc.xml 存在语法错误，请先在源码模式下修复后再保存");
-          return;
-        }
         try {
           const saved = await writeOdFile(
             savePath,
@@ -2818,6 +3013,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             workspacePath,
             null
           );
+          cancelOdRecoveryTimer();
+          clearOdRecoveryDraft(null, document.id);
+          clearOdRecoveryDraft(saved.path, saved.document.id);
           const fileName = getFileBaseName(saved.path);
           await get().refreshFileTree();
           set({
@@ -2828,6 +3026,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             odDocXml: saved.docXml,
             odAssets: saved.assets,
             odCorruptError: null,
+            pendingOdRecoveryDraft: null,
             isDirty: false,
             lastSavedAt: new Date().toISOString(),
           });
@@ -2850,15 +3049,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (activeFileKind === "od") {
-      if (odCorruptError) {
-        if (!silent) {
-          get().showToast(
-            "error",
-            "当前 doc.xml 存在语法错误，请先在源码模式下修复后再保存"
-          );
-        }
-        return;
-      }
       try {
         const saved = await writeOdFile(
           activeFilePath,
@@ -2868,6 +3058,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           workspacePath,
           activeFilePath
         );
+        cancelOdRecoveryTimer();
+        clearOdRecoveryDraft(activeFilePath, document.id);
         const latest = get();
         if (latest.activeFilePath === activeFilePath) {
           if (latest.document === document) {
@@ -2877,6 +3069,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               odDocXml: saved.docXml,
               odAssets: saved.assets,
               odCorruptError: null,
+              pendingOdRecoveryDraft: null,
               isDirty: false,
               lastSavedAt: new Date().toISOString(),
             });
@@ -2885,6 +3078,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             set({
               odManifest: saved.manifest,
               odAssets: { ...latest.odAssets, ...saved.assets },
+              pendingOdRecoveryDraft: null,
               lastSavedAt: new Date().toISOString(),
             });
           }

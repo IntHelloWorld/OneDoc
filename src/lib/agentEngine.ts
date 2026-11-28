@@ -139,7 +139,7 @@ const AGENT_TOOLS = [
     function: {
       name: "od_write",
       description:
-        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId，写入该章节的受限 XHTML 块标签序列）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；须包含该节标题行含原 id，否则自动保留原标题行）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
       parameters: {
         type: "object",
         properties: {
@@ -147,7 +147,7 @@ const AGENT_TOOLS = [
           xml: {
             type: "string",
             description:
-              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时传该章节的块标签序列；严禁包含 style/font/size 等细节样式属性）",
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时须包含该节标题行，否则自动保留原标题行；严禁包含 style/font/size 等细节样式属性）",
           },
           sectionId: {
             type: "string",
@@ -1162,7 +1162,41 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
             docRevision: slice.docRevision,
           });
         }
-        const replacementBody = unwrapOdDocBodyIfPresent(rawXml);
+        let replacementBody = unwrapOdDocBodyIfPresent(rawXml);
+        const extraWarnings: { kind: string; blockId?: string; message: string }[] = [];
+
+        // Preserve section heading if the target section starts with a heading block
+        // and the LLM's replacement does not begin with that heading (id === sectionId).
+        const workingBlocks = getWorkingDocumentBlocks();
+        const isHeadingSection =
+          sectionId !== "__preamble__" &&
+          workingBlocks.some((b) => b.id === sectionId && b.type === "heading");
+        if (isHeadingSection) {
+          const origHeadingMatch = slice.content.match(
+            /^[ \t]*<h([1-4])\b[^>]*>[\s\S]*?<\/h\1>/i
+          );
+          if (origHeadingMatch) {
+            const probeXml = `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${replacementBody}\n</od-doc>\n`;
+            const probeParsed = odXmlToBlocks(probeXml, {
+              numbering: activeStyle.numbering,
+              existingIds,
+            });
+            if (!probeParsed.error) {
+              const firstBlock = probeParsed.blocks[0];
+              const keepsSectionHeading =
+                firstBlock?.type === "heading" && firstBlock.id === sectionId;
+              if (!keepsSectionHeading) {
+                replacementBody = `${origHeadingMatch[0]}\n${replacementBody}`;
+                extraWarnings.push({
+                  kind: "preserved-section-heading",
+                  blockId: sectionId,
+                  message: `od_write 重写章节 "${sectionId}" 时首块未包含原章节标题（id="${sectionId}"），已自动保留原标题行以防误删`,
+                });
+              }
+            }
+          }
+        }
+
         const editRes = applyOdXmlEdit(currentXml, {
           oldText: slice.content,
           newText: replacementBody,
@@ -1183,11 +1217,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
             ...(editRes.sectionRevision
               ? { sectionRevision: editRes.sectionRevision }
               : {}),
-            warnings: editRes.warnings,
+            warnings: [...extraWarnings, ...editRes.warnings],
           });
         }
         proposedBlocks = editRes.blocks;
-        warnings = editRes.warnings;
+        warnings = [...extraWarnings, ...editRes.warnings];
       } else {
         const currentDocRevision = computeOdXmlRevision(currentXml);
         if (expectedRevision && expectedRevision !== currentDocRevision) {
@@ -1771,7 +1805,7 @@ ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f
 2. **按节读取**：调用 \`od_read(sectionId=...)\` 或 \`od_read(startLine, endLine)\` 获取带行号的 XML 切片和节级 \`revision\`。
 3. **精准编辑 / 起草**：
    - 局部增删改优先用 \`od_edit\`（传入不含行号前缀的 \`oldText\`、\`newText\`，建议带 \`sectionId\` 与 \`expectedRevision\`）；
-   - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`，整章重写传入 \`sectionId\`）。
+   - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`；整章重写传入 \`sectionId\`，须包含该节标题行含原 \`id\`，否则自动保留原标题行）。
    - 所有修改均自动经 XML normalizer 校验后提交至画布可视 Diff 审阅区。
 
 ## 受限 XHTML 语义标签白名单（仅允许以下标签与语义属性）
