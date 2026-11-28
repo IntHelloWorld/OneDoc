@@ -776,7 +776,7 @@ export interface AppState {
     resolutions?: Record<string, "override" | "template">
   ) => boolean;
   dismissTemplateUpgradeBanner: () => void;
-  saveStyleProfile: (profile: StyleProfile) => Promise<void>;
+  saveStyleProfile: (profile: StyleProfile) => Promise<StyleProfile | null>;
   deleteCustomStyle: (styleId: string) => Promise<void>;
   importStyleOdsDialog: () => Promise<StyleProfile | null>;
   exportStyleOdsDialog: (profile: StyleProfile) => Promise<string | null>;
@@ -1484,7 +1484,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const validationErr = validateStyleProfile(profile);
     if (validationErr) {
       get().showToast("error", `模板样式校验失败：${validationErr}`);
-      return;
+      return null;
     }
 
     const existing = get().customStyles;
@@ -1509,7 +1509,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         savedProfile = await saveInstalledStyle(candidate);
       } catch (e) {
         get().showToast("error", `保存本机样式模板 (.ods) 失败: ${String(e)}`);
-        return;
+        return null;
       }
     }
 
@@ -1541,7 +1541,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             "success",
             `已保存样式模板「${savedProfile.name}」并同步更新当前文档`
           );
-          return;
+          return savedProfile;
         }
         const conflicts = detectTemplateUpgradeConflicts(
           state.templateSnapshot,
@@ -1560,12 +1560,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           "info",
           `已更新模板「${savedProfile.name}」；当前文档存在局部微调，可在顶部横幅决定是否同步升级`
         );
-        return;
+        return savedProfile;
       }
 
       set({ customStyles: next });
       get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
-      return;
+      return savedProfile;
     }
 
     set({
@@ -1580,6 +1580,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     });
     get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+    return savedProfile;
   },
 
   deleteCustomStyle: async (styleId) => {
@@ -1750,12 +1751,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const base = cloneStyleProfile(get().getActiveStyle());
       const res = await extractDocxStyleProfile(filePath, base);
-      await get().saveStyleProfile(res.profile);
+      const saved = await get().saveStyleProfile(res.profile);
+      if (!saved) return null;
       get().showToast(
         "success",
         `已从范文提取样式：${res.summary.slice(0, 2).join("；")}`
       );
-      return res.profile;
+      return saved;
     } catch (e) {
       get().showToast("error", `提取样式失败: ${String(e)}`);
       return null;

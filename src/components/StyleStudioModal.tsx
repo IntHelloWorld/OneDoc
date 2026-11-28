@@ -473,31 +473,18 @@ export function StyleStudioModal() {
             category: draft.category || "custom",
           };
 
-      const prevToastId = useAppStore.getState().toast?.id;
-      await saveStyleProfile(prepared);
-
-      const afterState = useAppStore.getState();
-      if (
-        afterState.toast?.id !== prevToastId &&
-        afterState.toast?.type === "error"
-      ) {
+      const saved = await saveStyleProfile(prepared);
+      if (!saved) {
         return;
       }
 
-      const saved =
-        afterState.customStyles.find((s) => s.id === prepared.id) ??
-        afterState.customStyles.find((s) => s.name === prepared.name) ??
-        null;
-
-      if (saved) {
-        switchDocumentTemplate(saved.id, { keepOverrides: false });
-        showToast(
-          "success",
-          isUpdatingExisting
-            ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
-            : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`
-        );
-      }
+      switchDocumentTemplate(saved.id, { keepOverrides: false });
+      showToast(
+        "success",
+        isUpdatingExisting
+          ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
+          : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`
+      );
       setOpen(false);
     } finally {
       setSavingTemplate(false);

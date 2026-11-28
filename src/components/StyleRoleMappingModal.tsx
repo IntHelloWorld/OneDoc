@@ -213,22 +213,17 @@ export function StyleRoleMappingModal() {
       }
 
       if (alsoInstallTemplate) {
-        const prevToastId = useAppStore.getState().toast?.id;
-        await saveStyleProfile(targetProfile);
-        const afterSave = useAppStore.getState();
-        if (
-          afterSave.toast?.id !== prevToastId &&
-          afterSave.toast?.type === "error"
-        ) {
-          setSubmitError(afterSave.toast.text);
+        const saved = await saveStyleProfile(targetProfile);
+        if (!saved) {
+          const errToast = useAppStore.getState().toast;
+          setSubmitError(
+            errToast?.type === "error"
+              ? errToast.text
+              : "保存本机样式模板 (.ods) 失败"
+          );
           return;
         }
-        const installedMatch = afterSave.customStyles.find(
-          (s) => s.id === targetProfile.id || s.name === targetProfile.name
-        );
-        if (installedMatch) {
-          targetProfile = installedMatch;
-        }
+        targetProfile = saved;
       }
 
       const outPath = await convertDocxToOd(
