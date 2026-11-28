@@ -6,20 +6,13 @@ import type {
   LintReport,
 } from "../types/document";
 import type { StyleProfile } from "../types/style";
-
-const MANUAL_HEADING_PREFIX_RE =
-  /^(?:第[一二三四五六七八九十百千\d]+[章节条篇]\s*|（[一二三四五六七八九十百千\d]+）\s*|\([一二三四五六七八九十百千\d]+\)\s*|[一二三四五六七八九十百千]+[、.]\s*|\d{1,2}(?:\.\d{1,2})+(?:[、.]\s*|\s+)|\d{1,2}[、.]\s+)/;
+import {
+  checkHeadingNumberingCompliance,
+  renumberDocumentHeadings,
+} from "./headingNumbering";
 
 const TABLE_CAPTION_NUM_RE = /^(?:表|Table)\s*(\d+)\s*(.*)$/i;
 const IMAGE_CAPTION_NUM_RE = /^(?:图|Figure|Fig\.?)\s*(\d+)\s*(.*)$/i;
-
-function stripManualHeadingPrefix(text: string): string {
-  const trimmed = text.trimStart();
-  const m = trimmed.match(MANUAL_HEADING_PREFIX_RE);
-  if (!m) return text;
-  const rest = trimmed.slice(m[0].length).trimStart();
-  return rest.length > 0 ? rest : text;
-}
 
 function isFontEquivalent(actual: string, expectedPart: string): boolean {
   const a = actual.trim().toLowerCase();
@@ -124,7 +117,7 @@ export function lintDocument(
       });
     }
 
-    // 2. heading-level-skip & 3. duplicate-heading-number
+    // 2. heading-level-skip
     if (b.type === "heading") {
       headingCount++;
       if (prevHeadingLevel === null && b.level > 1) {
@@ -149,21 +142,6 @@ export function lintDocument(
         });
       }
       prevHeadingLevel = b.level;
-
-      if (style.numbering.enabled) {
-        const stripped = stripManualHeadingPrefix(b.text);
-        if (stripped !== b.text) {
-          issues.push({
-            id: `duplicate-heading-number-${b.id}`,
-            severity: "warning",
-            rule: "duplicate-heading-number",
-            blockId: b.id,
-            autoFixable: true,
-            message: `样式已开启自动编号，但标题“${b.text}”开头包含手工编号前缀`,
-            suggestion: `建议移除前缀改为“${stripped}”`,
-          });
-        }
-      }
     }
 
     // 4. caption-sequence & 5. table-column-mismatch
@@ -249,6 +227,37 @@ export function lintDocument(
           });
         }
       }
+    }
+  }
+
+  // 3. heading-numbering-mismatch & stale-cross-reference (single deterministic state machine)
+  const numberingCompliance = checkHeadingNumberingCompliance(
+    blocks,
+    style.numbering
+  );
+  let staleRefSeq = 0;
+  for (const item of numberingCompliance.issues) {
+    if (item.kind === "heading-numbering-mismatch") {
+      issues.push({
+        id: `heading-numbering-mismatch-${item.blockId}`,
+        severity: item.severity,
+        rule: "heading-numbering-mismatch",
+        blockId: item.blockId,
+        autoFixable: true,
+        message: item.message,
+        suggestion: item.suggestion,
+      });
+    } else if (item.kind === "stale-cross-reference") {
+      staleRefSeq++;
+      issues.push({
+        id: `stale-cross-reference-${item.blockId}-${staleRefSeq}`,
+        severity: item.severity,
+        rule: "stale-cross-reference",
+        blockId: item.blockId,
+        autoFixable: false,
+        message: item.message,
+        suggestion: item.suggestion,
+      });
     }
   }
 
@@ -400,14 +409,35 @@ export function autoFixLintIssues(
   let tableSeq = 0;
   let imageSeq = 0;
 
+  // Precompute deterministic heading renumbering once via the shared state machine
+  const hasHeadingFixTarget = doc.blocks.some(
+    (b) =>
+      b.type === "heading" &&
+      targetSet.has(`heading-numbering-mismatch-${b.id}`)
+  );
+  const renumberedById = new Map<string, DocBlock>();
+  if (hasHeadingFixTarget) {
+    const renumbered = renumberDocumentHeadings(doc.blocks, style.numbering);
+    for (const blk of renumbered.blocks) {
+      if (blk.type === "heading") {
+        renumberedById.set(blk.id, blk);
+      }
+    }
+  }
+
   let nextBlocks: DocBlock[] = doc.blocks.map((b) => {
     if (b.type === "heading") {
-      const issueId = `duplicate-heading-number-${b.id}`;
-      if (targetSet.has(issueId) && style.numbering.enabled) {
-        const stripped = stripManualHeadingPrefix(b.text);
-        if (stripped !== b.text) {
+      const issueId = `heading-numbering-mismatch-${b.id}`;
+      if (targetSet.has(issueId)) {
+        const targetBlock = renumberedById.get(b.id);
+        if (
+          targetBlock &&
+          targetBlock.type === "heading" &&
+          ((targetBlock.numPrefix ?? "") !== (b.numPrefix ?? "") ||
+            targetBlock.text !== b.text)
+        ) {
           fixedCount++;
-          return { ...b, text: stripped };
+          return targetBlock;
         }
       }
       return b;

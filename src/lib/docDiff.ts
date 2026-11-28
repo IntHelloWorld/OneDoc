@@ -1,6 +1,7 @@
 import type {
   BlockDiffEntry,
   DocBlock,
+  HeadingRenumberChange,
   InlineDiffSpan,
   PendingDiff,
 } from "../types/document";
@@ -8,7 +9,24 @@ import type {
 function serializeBlockBody(b: DocBlock): string {
   const clone: Record<string, unknown> = { ...b };
   delete clone.id;
+  if (b.type === "heading" && !b.numPrefix) {
+    delete clone.numPrefix;
+  }
   return JSON.stringify(clone);
+}
+
+function isPureHeadingNumberingChange(
+  oldBlock: DocBlock | undefined,
+  newBlock: DocBlock | undefined
+): boolean {
+  if (!oldBlock || !newBlock) return false;
+  if (oldBlock.type !== "heading" || newBlock.type !== "heading") return false;
+  return (
+    oldBlock.level === newBlock.level &&
+    oldBlock.text === newBlock.text &&
+    (oldBlock.numbered ?? true) === (newBlock.numbered ?? true) &&
+    (oldBlock.numPrefix ?? "") !== (newBlock.numPrefix ?? "")
+  );
 }
 
 const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/;
@@ -431,7 +449,77 @@ export function computeBlockDiff(
   const tailProp = proposedBlocks.slice(prevP + 1);
   entries.push(...alignGapBlocks(tailBase, tailProp, prevP + 1));
 
-  return entries;
+  return foldHeadingNumberingDiffs(entries);
+}
+
+/**
+ * Fold headings whose ONLY change is `numPrefix` (same `level`, `text`, and `numbered`)
+ * into a single batch review entry (`kind: "numbering_batch"`), while keeping each
+ * heading anchored at its original document position so block order is 100% preserved
+ * across partial accept/reject operations.
+ */
+function foldHeadingNumberingDiffs(entries: BlockDiffEntry[]): BlockDiffEntry[] {
+  const foldedIndices = new Set<number>();
+  const changes: HeadingRenumberChange[] = [];
+  let firstFoldedIdx = -1;
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (
+      e.kind === "modified" &&
+      isPureHeadingNumberingChange(e.oldBlock, e.newBlock)
+    ) {
+      const oldH = e.oldBlock as Extract<DocBlock, { type: "heading" }>;
+      const newH = e.newBlock as Extract<DocBlock, { type: "heading" }>;
+      if (firstFoldedIdx === -1) firstFoldedIdx = i;
+      foldedIndices.add(i);
+      changes.push({
+        blockId: newH.id,
+        level: newH.level,
+        oldPrefix: oldH.numPrefix ?? "",
+        newPrefix: newH.numPrefix ?? "",
+        text: newH.text,
+      });
+    }
+  }
+
+  if (changes.length === 0) {
+    return entries;
+  }
+
+  const batchKey = `num-batch-${changes.length}-${changes[0].blockId}`;
+  const batchEntry: BlockDiffEntry = {
+    key: batchKey,
+    kind: "numbering_batch",
+    numberingFolded: {
+      count: changes.length,
+      changes,
+    },
+  };
+
+  const result: BlockDiffEntry[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    if (i === firstFoldedIdx) {
+      result.push(batchEntry);
+    }
+    if (foldedIndices.has(i)) {
+      const e = entries[i];
+      const oldBlock = e.oldBlock!;
+      const newBlock = e.newBlock!;
+      result.push({
+        key: `eq-num-${oldBlock.id}-${newBlock.id}-${i}`,
+        kind: "unchanged",
+        oldBlock,
+        newBlock: oldBlock,
+        foldedByBatchKey: batchKey,
+        proposedNumberedBlock: newBlock,
+      });
+    } else {
+      result.push(entries[i]);
+    }
+  }
+
+  return result;
 }
 
 export function createPendingDiff(
@@ -439,13 +527,47 @@ export function createPendingDiff(
   baseBlocks: DocBlock[],
   proposedBlocks: DocBlock[]
 ): PendingDiff {
+  const entries = computeBlockDiff(baseBlocks, proposedBlocks);
   return {
     id: `diff-${Date.now()}`,
     summary,
     baseBlocks,
     proposedBlocks,
-    entries: computeBlockDiff(baseBlocks, proposedBlocks),
+    entries,
   };
+}
+
+/**
+ * Compute the final `DocBlock[]` when accepting all remaining pending entries
+ * (including any folded `numbering_batch` heading prefix updates), while preserving
+ * any entries that were already rejected earlier.
+ */
+export function acceptAllDiffs(diff: PendingDiff): DocBlock[] {
+  const out: DocBlock[] = [];
+  for (const e of diff.entries) {
+    if (e.kind === "numbering_batch") continue;
+    if (e.kind === "deleted") continue;
+    if (e.kind === "added" || e.kind === "modified") {
+      if (e.newBlock) out.push(e.newBlock);
+    } else {
+      const block = e.proposedNumberedBlock ?? e.newBlock ?? e.oldBlock;
+      if (block) out.push(block);
+    }
+  }
+  return out;
+}
+
+/**
+ * Compute the `DocBlock[]` when rejecting all remaining pending entries
+ * (keeping already-accepted changes in `baseBlocks`).
+ */
+export function rejectAllDiffs(diff: PendingDiff): DocBlock[] {
+  const out: DocBlock[] = [];
+  for (const e of diff.entries) {
+    if (e.kind === "numbering_batch") continue;
+    if (e.oldBlock) out.push(e.oldBlock);
+  }
+  return out;
 }
 
 export function resolveDiffEntry(
@@ -453,46 +575,79 @@ export function resolveDiffEntry(
   entryKey: string,
   accept: boolean
 ): { nextBase: DocBlock[]; remaining: PendingDiff | null } {
+  const targetEntry = diff.entries.find((e) => e.key === entryKey);
   const newEntries: BlockDiffEntry[] = [];
   const nextBlocks: DocBlock[] = [];
 
-  for (const e of diff.entries) {
-    if (e.key !== entryKey) {
+  if (targetEntry?.kind === "numbering_batch") {
+    for (const e of diff.entries) {
+      if (e.key === entryKey) {
+        // Batch banner itself is resolved and removed
+        continue;
+      }
+      if (e.foldedByBatchKey === entryKey) {
+        if (accept && e.proposedNumberedBlock) {
+          nextBlocks.push(e.proposedNumberedBlock);
+          newEntries.push({
+            key: `eq-${e.proposedNumberedBlock.id}`,
+            kind: "unchanged",
+            oldBlock: e.proposedNumberedBlock,
+            newBlock: e.proposedNumberedBlock,
+          });
+        } else if (e.oldBlock) {
+          nextBlocks.push(e.oldBlock);
+          newEntries.push({
+            key: `eq-${e.oldBlock.id}`,
+            kind: "unchanged",
+            oldBlock: e.oldBlock,
+            newBlock: e.oldBlock,
+          });
+        }
+        continue;
+      }
+
       newEntries.push(e);
       if (e.oldBlock) nextBlocks.push(e.oldBlock);
-      continue;
     }
-
-    if (accept) {
-      if (e.kind === "added" && e.newBlock) {
-        nextBlocks.push(e.newBlock);
-        newEntries.push({
-          key: `eq-${e.newBlock.id}`,
-          kind: "unchanged",
-          oldBlock: e.newBlock,
-          newBlock: e.newBlock,
-        });
-      } else if (e.kind === "modified" && e.newBlock) {
-        nextBlocks.push(e.newBlock);
-        newEntries.push({
-          key: `eq-${e.newBlock.id}`,
-          kind: "unchanged",
-          oldBlock: e.newBlock,
-          newBlock: e.newBlock,
-        });
-      } else if (e.kind === "deleted") {
-        // Accepted deletion: omit from nextBlocks and omit from entries
+  } else {
+    for (const e of diff.entries) {
+      if (e.key !== entryKey) {
+        newEntries.push(e);
+        if (e.oldBlock) nextBlocks.push(e.oldBlock);
+        continue;
       }
-    } else {
-      // Reject change: keep oldBlock if any, drop added block
-      if (e.oldBlock) {
-        nextBlocks.push(e.oldBlock);
-        newEntries.push({
-          key: `eq-${e.oldBlock.id}`,
-          kind: "unchanged",
-          oldBlock: e.oldBlock,
-          newBlock: e.oldBlock,
-        });
+
+      if (accept) {
+        if (e.kind === "added" && e.newBlock) {
+          nextBlocks.push(e.newBlock);
+          newEntries.push({
+            key: `eq-${e.newBlock.id}`,
+            kind: "unchanged",
+            oldBlock: e.newBlock,
+            newBlock: e.newBlock,
+          });
+        } else if (e.kind === "modified" && e.newBlock) {
+          nextBlocks.push(e.newBlock);
+          newEntries.push({
+            key: `eq-${e.newBlock.id}`,
+            kind: "unchanged",
+            oldBlock: e.newBlock,
+            newBlock: e.newBlock,
+          });
+        } else if (e.kind === "deleted") {
+          // Accepted deletion: omit from nextBlocks and omit from entries
+        }
+      } else {
+        // Reject change: keep oldBlock if any, drop added block
+        if (e.oldBlock) {
+          nextBlocks.push(e.oldBlock);
+          newEntries.push({
+            key: `eq-${e.oldBlock.id}`,
+            kind: "unchanged",
+            oldBlock: e.oldBlock,
+            newBlock: e.oldBlock,
+          });
+        }
       }
     }
   }
@@ -502,12 +657,15 @@ export function resolveDiffEntry(
     return { nextBase: nextBlocks, remaining: null };
   }
 
+  const nextDiff: PendingDiff = {
+    ...diff,
+    baseBlocks: nextBlocks,
+    entries: newEntries,
+  };
+  nextDiff.proposedBlocks = acceptAllDiffs(nextDiff);
+
   return {
     nextBase: nextBlocks,
-    remaining: {
-      ...diff,
-      baseBlocks: nextBlocks,
-      entries: newEntries,
-    },
+    remaining: nextDiff,
   };
 }

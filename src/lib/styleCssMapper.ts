@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { DocBlock } from "../types/document";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../types/style";
 
 export function toChineseNumeral(num: number): string {
@@ -23,12 +24,16 @@ export function toChineseNumeral(num: number): string {
   return String(num);
 }
 
-export function formatHeadingNumber(
+/**
+ * Format a heading number prefix using the template's numbering pattern contract.
+ * Evaluates patterns regardless of `numbering.enabled`, for use by rule previews
+ * and the deterministic heading renumber engine.
+ */
+export function formatHeadingNumberByPattern(
   level: 1 | 2 | 3 | 4,
   counters: [number, number, number, number],
   numbering: HeadingNumbering
 ): string {
-  if (!numbering.enabled) return "";
   const pattern =
     level === 1
       ? numbering.h1Pattern
@@ -49,6 +54,35 @@ export function formatHeadingNumber(
     .replaceAll("{zh2}", toChineseNumeral(counters[1]))
     .replaceAll("{zh3}", toChineseNumeral(counters[2]))
     .replaceAll("{zh4}", toChineseNumeral(counters[3]));
+}
+
+/**
+ * Legacy-compatible helper retained for rule previews and renumber engine.
+ *
+ * IMPORTANT: Rendering and compilation NEVER auto-inject heading numbers
+ * (`numbering.enabled` governs AI/Lint/renumber compliance only).
+ * Therefore calling `formatHeadingNumber` without `force = true` always returns `""`
+ * so legacy renderers cannot accidentally inject duplicate prefixes.
+ * Pass `force = true` (or call `formatHeadingNumberByPattern`) when evaluating
+ * pattern previews in Style Studio or inside the deterministic renumber engine.
+ */
+export function formatHeadingNumber(
+  level: 1 | 2 | 3 | 4,
+  counters: [number, number, number, number],
+  numbering: HeadingNumbering,
+  force = false
+): string {
+  if (!force) return "";
+  return formatHeadingNumberByPattern(level, counters, numbering);
+}
+
+/**
+ * Canonical heading display text without implicit compile/render-time prefix injection.
+ */
+export function getHeadingDisplayText(
+  block: Pick<Extract<DocBlock, { type: "heading" }>, "numPrefix" | "text">
+): string {
+  return `${block.numPrefix ?? ""}${block.text}`;
 }
 
 export function buildFontFamily(spec: TextStyleSpec): string {
