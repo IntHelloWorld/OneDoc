@@ -16,6 +16,10 @@ import {
 import { createOneDocTools, HostToolBridge } from "../dist/tools.js";
 
 const EXPECTED_TOOLS = [
+  "od_tree",
+  "od_read",
+  "od_edit",
+  "od_write",
   "inspect_style_profile",
   "get_document_outline",
   "read_document_blocks",
@@ -95,9 +99,9 @@ function send(cmd) {
 }
 
 try {
-  // Verify all 14 tool definitions compile cleanly against pi-schema and exclude Excel/CSV
+  // Verify all 18 tool definitions compile cleanly against pi-schema and exclude Excel/CSV
   const builtTools = createOneDocTools(new HostToolBridge());
-  assert.equal(builtTools.length, 14);
+  assert.equal(builtTools.length, 18);
   assert.deepEqual(
     builtTools.map((t) => t.name),
     EXPECTED_TOOLS
@@ -119,7 +123,7 @@ try {
 
   const ready = await waitForEvent((e) => e.type === "ready", "ready");
   assert.equal(ready.version, "1.6.0");
-  assert.equal(ready.tools.length, 14);
+  assert.equal(ready.tools.length, 18);
   assert.deepEqual(ready.tools, EXPECTED_TOOLS);
 
   // Initial providers catalog
@@ -206,7 +210,7 @@ try {
     });
     const st = await waitForEvent((e) => e.type === "state", `state:${cfg.provider}`);
     assert.equal(st.config.mode, cfg.mode);
-    assert.equal(st.tools.length, 14);
+    assert.equal(st.tools.length, 18);
     assert.deepEqual(st.tools, EXPECTED_TOOLS);
   }
 
@@ -507,7 +511,7 @@ try {
   const exitCode = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(exitCode, 0);
   console.log(
-    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 14 tools, session CRUD, OAuth/API-key store, all protocols).`
+    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 18 tools, session CRUD, OAuth/API-key store, all protocols).`
   );
 } catch (err) {
   child.kill();

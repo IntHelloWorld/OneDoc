@@ -8,9 +8,16 @@ import type {
   DocxPatchOperation,
   DocxPatchResult,
   FontCheckResult,
+  OdPackagePayload,
+  OdSaveResult,
   PdfExportResult,
 } from "../types/document";
-import type { ExtractedStyleResult, StyleProfile } from "../types/style";
+import type {
+  DocStyleOverrides,
+  DocxStyleAnalysis,
+  ExtractedStyleResult,
+  StyleProfile,
+} from "../types/style";
 import type {
   FileTreeNode,
   WorkspaceFileContent,
@@ -24,7 +31,10 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-function formatSaveDefaultPath(defaultName: string, ext: ".docx" | ".pdf"): string {
+function formatSaveDefaultPath(
+  defaultName: string,
+  ext: ".docx" | ".pdf" | ".ods" | ".od"
+): string {
   const trimmed = defaultName.trim();
   const hasDir = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(trimmed);
   if (hasDir) {
@@ -66,6 +76,36 @@ export async function pickImageFile(): Promise<string | null> {
     filters: [
       { name: "图片文件", extensions: ["png", "jpg", "jpeg", "gif", "webp"] },
     ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickImportOdsFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "导入 OneDoc 样式模板 (.ods)",
+    filters: [{ name: "OneDoc 样式模板", extensions: ["ods"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickExportOdsPath(defaultName: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "导出 OneDoc 样式模板 (.ods)",
+    defaultPath: formatSaveDefaultPath(defaultName, ".ods"),
+    filters: [{ name: "OneDoc 样式模板", extensions: ["ods"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSaveOdPath(defaultName: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "保存 OneDoc 文档 (.od)",
+    defaultPath: formatSaveDefaultPath(defaultName, ".od"),
+    filters: [{ name: "OneDoc 文档", extensions: ["od"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -142,6 +182,107 @@ export async function saveWorkspaceStyle(
   return invoke<void>("save_workspace_style", { rootPath, profile });
 }
 
+export async function listInstalledStyles(): Promise<StyleProfile[]> {
+  return invoke<StyleProfile[]>("list_installed_styles");
+}
+
+export async function saveInstalledStyle(
+  profile: StyleProfile
+): Promise<StyleProfile> {
+  return invoke<StyleProfile>("save_installed_style", { profile });
+}
+
+export async function deleteInstalledStyle(styleId: string): Promise<boolean> {
+  return invoke<boolean>("delete_installed_style", { styleId });
+}
+
+export async function exportStyleOds(
+  profile: StyleProfile,
+  targetPath: string
+): Promise<string> {
+  return invoke<string>("export_style_ods", { profile, targetPath });
+}
+
+export async function importStyleOds(sourcePath: string): Promise<StyleProfile> {
+  return invoke<StyleProfile>("import_style_ods", { sourcePath });
+}
+
+export async function migrateLegacyStyles(
+  legacyProfiles: StyleProfile[],
+  workspaceRoot?: string | null
+): Promise<StyleProfile[]> {
+  return invoke<StyleProfile[]>("migrate_legacy_styles", {
+    legacyProfiles,
+    workspaceRoot: workspaceRoot ?? null,
+  });
+}
+
+export async function readOdFile(path: string): Promise<OdPackagePayload> {
+  return invoke<OdPackagePayload>("read_od_file", { path });
+}
+
+export async function writeOdFile(
+  path: string,
+  doc: DocDocument,
+  templateSnapshot: StyleProfile,
+  docOverrides?: DocStyleOverrides | null,
+  workspaceRoot?: string | null,
+  sourceOdPath?: string | null
+): Promise<OdSaveResult> {
+  return invoke<OdSaveResult>("write_od_file", {
+    path,
+    doc,
+    templateSnapshot,
+    docOverrides: docOverrides ?? null,
+    workspaceRoot: workspaceRoot ?? null,
+    sourceOdPath: sourceOdPath ?? null,
+  });
+}
+
+export async function migrateOnedocToOd(
+  onedocJsonPath: string,
+  templateSnapshot: StyleProfile,
+  targetOdPath: string
+): Promise<string> {
+  return invoke<string>("migrate_onedoc_to_od", {
+    onedocJsonPath,
+    templateSnapshot,
+    targetOdPath,
+  });
+}
+
+export async function compileOdPreviewBase64(
+  doc: DocDocument,
+  style: StyleProfile,
+  odPath?: string | null,
+  workspaceRoot?: string | null
+): Promise<string> {
+  return invoke<string>("compile_od_preview_base64", {
+    doc,
+    style,
+    odPath: odPath ?? null,
+    workspaceRoot: workspaceRoot ?? null,
+  });
+}
+
+export async function extractOdText(path: string): Promise<string> {
+  return invoke<string>("extract_od_text", { path });
+}
+
+/**
+ * Security boundary: ONLY for explicit user file-dialog image insertion UI.
+ * NEVER expose this function to AI Agent tools.
+ */
+export async function readLocalImageDataUri(
+  imagePath: string,
+  workspaceRoot?: string | null
+): Promise<string> {
+  return invoke<string>("read_local_image_data_uri", {
+    imagePath,
+    workspaceRoot: workspaceRoot ?? null,
+  });
+}
+
 export async function createSampleWorkspace(targetDir: string): Promise<string> {
   return invoke<string>("create_sample_workspace", { targetDir });
 }
@@ -150,13 +291,15 @@ export async function exportDocx(
   doc: DocDocument,
   style: StyleProfile,
   outputPath: string,
-  workspaceRoot?: string | null
+  workspaceRoot?: string | null,
+  odPath?: string | null
 ): Promise<string> {
   return invoke<string>("export_docx", {
     doc,
     style,
     outputPath,
     workspaceRoot: workspaceRoot ?? null,
+    odPath: odPath ?? null,
   });
 }
 
@@ -206,11 +349,43 @@ export async function extractDocxStyleProfile(
   });
 }
 
+export async function analyzeDocxStyles(
+  path: string,
+  baseProfile: StyleProfile
+): Promise<DocxStyleAnalysis> {
+  return invoke<DocxStyleAnalysis>("analyze_docx_styles", {
+    path,
+    baseProfile,
+  });
+}
+
+export async function applyRoleMappingToProfile(
+  analysis: DocxStyleAnalysis,
+  mapping: Record<string, string>
+): Promise<StyleProfile> {
+  return invoke<StyleProfile>("apply_role_mapping_to_profile", {
+    analysis,
+    mapping,
+  });
+}
+
 export async function importDocxToAst(
   path: string,
   styleProfileId: string
 ): Promise<DocDocument> {
   return invoke<DocDocument>("import_docx_to_ast", { path, styleProfileId });
+}
+
+export async function importDocxToAstWithMapping(
+  path: string,
+  styleProfileId: string,
+  roleOverrides?: Record<string, string> | null
+): Promise<DocDocument> {
+  return invoke<DocDocument>("import_docx_to_ast_with_mapping", {
+    path,
+    styleProfileId,
+    roleOverrides: roleOverrides ?? null,
+  });
 }
 
 export async function extractDocxText(path: string): Promise<string> {
