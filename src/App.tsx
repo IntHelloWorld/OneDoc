@@ -4,6 +4,7 @@ import { AgentPanel } from "./components/AgentPanel";
 import { DocumentCanvas } from "./components/DocumentCanvas";
 import { FileTreeSidebar } from "./components/FileTreeSidebar";
 import { SettingsModal } from "./components/SettingsModal";
+import { StyleRoleMappingModal } from "./components/StyleRoleMappingModal";
 import { StyleStudioModal } from "./components/StyleStudioModal";
 import { TitleBar } from "./components/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
@@ -128,6 +129,7 @@ export default function App() {
       </div>
 
       <StyleStudioModal />
+      <StyleRoleMappingModal />
       <SettingsModal />
       <UnsavedChangesModal />
 

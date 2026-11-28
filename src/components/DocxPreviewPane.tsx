@@ -3,8 +3,8 @@ import { renderAsync } from "docx-preview";
 import {
   FileOutput,
   FilePenLine,
-  FileText,
   Loader2,
+  Lock,
   Maximize2,
   Sparkles,
   ZoomIn,
@@ -16,6 +16,7 @@ import {
 } from "../lib/docxPaginator";
 import { isTauriRuntime, readFileBase64 } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
+import { DocxConvertModal } from "./DocxConvertModal";
 import { DocxPatchModal } from "./DocxPatchModal";
 import "./docx-preview.css";
 
@@ -50,18 +51,26 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   const [pageCount, setPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [patchModalOpen, setPatchModalOpen] = useState(false);
+  const [convertModalOpen, setConvertModalOpen] = useState(false);
+  const [analyzingStyle, setAnalyzingStyle] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
     height: number;
   }>({ width: 0, height: 0 });
 
-  const extractStyleFromDocxDialog = useAppStore(
-    (s) => s.extractStyleFromDocxDialog
+  const startAnalyzeDocxForStyle = useAppStore(
+    (s) => s.startAnalyzeDocxForStyle
   );
-  const importDocxAsActiveDocument = useAppStore(
-    (s) => s.importDocxAsActiveDocument
-  );
+
+  const handleExtractStyle = async () => {
+    setAnalyzingStyle(true);
+    try {
+      await startAnalyzeDocxForStyle(filePath);
+    } finally {
+      setAnalyzingStyle(false);
+    }
+  };
 
   const measureNaturalSize = useCallback(() => {
     const host = hostRef.current;
@@ -102,6 +111,12 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     },
     [naturalSize.width]
   );
+
+  // Reset open sub-modals when switching to a different .docx file
+  useEffect(() => {
+    setConvertModalOpen(false);
+    setPatchModalOpen(false);
+  }, [filePath]);
 
   // Render DOCX and run post-render pagination
   useEffect(() => {
@@ -251,14 +266,16 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
 
   return (
     <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F3F5]">
-      {/* Top action toolbar — Quiet Precision (container-query responsive to middle pane width) */}
+      {/* Top action toolbar — External DOCX read-only ownership boundary + 3 clear actions */}
       <div className="no-print @container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/80 text-indigo-700 border border-indigo-200/70 shrink-0">
-            <FileText className="w-3 h-3" />
-            <span>
-              DOCX<span className="hidden @min-[740px]:inline"> 预览</span>
-            </span>
+          <span
+            title="外部 Word 文件保持只读，OneDoc 绝不直接覆盖原 .docx 文件"
+            className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50/90 text-amber-800 border border-amber-200/80 shrink-0"
+          >
+            <Lock className="w-3 h-3 text-amber-600" />
+            <span className="hidden @min-[780px]:inline">外部 DOCX · 只读</span>
+            <span className="@min-[780px]:hidden">DOCX · 只读</span>
           </span>
           <span
             className="text-xs font-medium text-zinc-900 truncate min-w-0"
@@ -271,9 +288,9 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
               className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0"
               title={`第 ${currentPage} 页，共 ${pageCount} 页`}
             >
-              <span className="hidden @min-[740px]:inline">第 </span>
+              <span className="hidden @min-[780px]:inline">第 </span>
               {currentPage} / {pageCount}
-              <span className="hidden @min-[740px]:inline"> 页</span>
+              <span className="hidden @min-[780px]:inline"> 页</span>
             </span>
           )}
         </div>
@@ -319,40 +336,59 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
             </button>
           </div>
 
+          {/* Action 1: Extract style as .ods template via statistical clustering + role mapping */}
+          <button
+            type="button"
+            disabled={analyzingStyle}
+            onClick={() => void handleExtractStyle()}
+            title="统计聚类分析此 .docx 的版式特征，确认角色映射后安装为本机 .ods 模板"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-50/85 hover:bg-indigo-100/85 text-indigo-700 border border-indigo-200/75 disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            {analyzingStyle ? (
+              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="hidden @min-[780px]:inline">
+              {analyzingStyle ? "分析样式中..." : "提取样式为模板"}
+            </span>
+            <span className="@min-[780px]:hidden">
+              {analyzingStyle ? "分析中" : "提样式"}
+            </span>
+          </button>
+
+          {/* Action 2: Convert to brand-new .od document (never overwrites original .docx) */}
+          <button
+            type="button"
+            onClick={() => setConvertModalOpen(true)}
+            title="将此 .docx 转换为全新的 OneDoc (.od) 可编辑文档（原 .docx 绝不被修改）"
+            className="flex items-center gap-1.5 px-2.5 @min-[780px]:px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white shadow-xs transition-colors cursor-pointer"
+          >
+            <FileOutput className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden @min-[780px]:inline">转为 .od 文档</span>
+            <span className="@min-[780px]:hidden">转 .od</span>
+          </button>
+
+          {/* Action 3: Lossless OOXML track changes / comments patch */}
           <button
             type="button"
             onClick={() => setPatchModalOpen(true)}
-            title="对当前 .docx 执行无损修订（Track Changes）或添加批注"
+            title="保留原 .docx 格式，以 Word 修订痕迹或批注方式输出新副本"
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200/85 transition-colors cursor-pointer"
           >
             <FilePenLine className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
-            <span className="hidden @min-[740px]:inline">无损修订 / 批注</span>
-            <span className="@min-[740px]:hidden">修订批注</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void extractStyleFromDocxDialog(filePath)}
-            title="提取样式为模板"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/70 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @min-[740px]:inline">提取样式为模板</span>
-            <span className="@min-[740px]:hidden">提样式</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void importDocxAsActiveDocument(filePath)}
-            title="导入为可编辑文档"
-            className="flex items-center gap-1.5 px-2.5 @min-[740px]:px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white shadow-xs transition-colors cursor-pointer"
-          >
-            <FileOutput className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @min-[740px]:inline">导入为可编辑文档</span>
-            <span className="@min-[740px]:hidden">导入编辑</span>
+            <span className="hidden @min-[780px]:inline">无损修订 / 批注</span>
+            <span className="@min-[780px]:hidden">修订批注</span>
           </button>
         </div>
       </div>
+
+      <DocxConvertModal
+        open={convertModalOpen}
+        filePath={filePath}
+        fileName={fileName}
+        onClose={() => setConvertModalOpen(false)}
+      />
 
       <DocxPatchModal
         open={patchModalOpen}

@@ -1,11 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Check,
   CopyPlus,
+  Download,
   FileText,
   FileUp,
+  FolderInput,
   Hash,
+  Info,
   Layers,
   LayoutGrid,
+  Loader2,
   RotateCcw,
   Save,
   Sparkles,
@@ -14,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  BUILTIN_STYLE_PRESETS,
   CHINESE_FONT_SIZES,
   COMMON_EN_FONTS,
   COMMON_ZH_FONTS,
@@ -24,6 +31,11 @@ import {
   formatHeadingNumber,
   specToCss,
 } from "../lib/styleCssMapper";
+import {
+  diffStyleToOverrides,
+  getStylePointerLabel,
+  validateStyleProfile,
+} from "../lib/styleOverrides";
 import { useAppStore } from "../store/useAppStore";
 import type {
   StyleProfile,
@@ -33,6 +45,14 @@ import type {
 
 type StudioTab = "page" | "typography" | "numbering";
 type TypographyRole = keyof TypographySet;
+
+const IDENTITY_OVERRIDE_POINTERS = new Set([
+  "/id",
+  "/name",
+  "/description",
+  "/category",
+  "/schemaVersion",
+]);
 
 const ROLE_LABELS: {
   key: TypographyRole;
@@ -56,6 +76,7 @@ const PAGE_SIZES: Record<string, { w: number; h: number }> = {
   A4: { w: 210, h: 297 },
   B5: { w: 176, h: 250 },
   Letter: { w: 215.9, h: 279.4 },
+  A3: { w: 297, h: 420 },
 };
 
 const FIELD_INPUT =
@@ -136,34 +157,88 @@ function ColorSwatchInput({
 export function StyleStudioModal() {
   const open = useAppStore((s) => s.styleStudioOpen);
   const setOpen = useAppStore((s) => s.setStyleStudioOpen);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
+  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const customStyles = useAppStore((s) => s.customStyles);
-  const getAllStyles = useAppStore((s) => s.getAllStyles);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
-  const setActiveStyleId = useAppStore((s) => s.setActiveStyleId);
+  const pendingStyleAnalysis = useAppStore((s) => s.pendingStyleAnalysis);
+
+  const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
+  const applyStyleToCurrentDoc = useAppStore((s) => s.applyStyleToCurrentDoc);
   const saveStyleProfile = useAppStore((s) => s.saveStyleProfile);
   const deleteCustomStyle = useAppStore((s) => s.deleteCustomStyle);
-  const extractStyleFromDocxDialog = useAppStore(
-    (s) => s.extractStyleFromDocxDialog
+  const importStyleOdsDialog = useAppStore((s) => s.importStyleOdsDialog);
+  const exportStyleOdsDialog = useAppStore((s) => s.exportStyleOdsDialog);
+  const startAnalyzeDocxForStyle = useAppStore(
+    (s) => s.startAnalyzeDocxForStyle
+  );
+  const showToast = useAppStore((s) => s.showToast);
+
+  // Local modal state — NEVER mutates the background document until explicit Apply/Save
+  const [baseTemplate, setBaseTemplate] = useState<StyleProfile>(() =>
+    cloneStyleProfile(useAppStore.getState().templateSnapshot)
+  );
+  const [draft, setDraft] = useState<StyleProfile>(() =>
+    cloneStyleProfile(useAppStore.getState().getActiveStyle())
+  );
+  const [isNewDraft, setIsNewDraft] = useState(false);
+  const [switchedTemplateId, setSwitchedTemplateId] = useState<string | null>(
+    null
   );
 
-  const [draft, setDraft] = useState<StyleProfile>(() =>
-    cloneStyleProfile(getActiveStyle())
-  );
   const [tab, setTab] = useState<StudioTab>("typography");
   const [role, setRole] = useState<TypographyRole>("body");
-  const [extracting, setExtracting] = useState(false);
+  const [analyzingDocx, setAnalyzingDocx] = useState(false);
+  const [importingOds, setImportingOds] = useState(false);
+  const [exportingOds, setExportingOds] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Track extraction completion while modal is open so newly extracted .ods can be previewed cleanly
+  const prevAnalysisModeRef = useRef<"extract" | "convert" | null>(null);
+  const customIdsBeforeExtractRef = useRef<Set<string>>(new Set());
+
+  // Initialize draft strictly when modal transitions from closed -> open
   useEffect(() => {
-    if (open) {
-      setDraft(cloneStyleProfile(getActiveStyle()));
-    }
-  }, [open, activeStyleId, getActiveStyle]);
+    if (!open) return;
+    const state = useAppStore.getState();
+    setBaseTemplate(cloneStyleProfile(state.templateSnapshot));
+    setDraft(cloneStyleProfile(state.getActiveStyle()));
+    setIsNewDraft(false);
+    setSwitchedTemplateId(null);
+  }, [open]);
 
+  // If user ran DOCX extraction from inside StyleStudioModal and confirmed it in StyleRoleMappingModal,
+  // load the newly installed .ods into the modal draft preview (still without mutating main doc).
+  useEffect(() => {
+    if (!open) {
+      prevAnalysisModeRef.current = null;
+      return;
+    }
+    const prevMode = prevAnalysisModeRef.current;
+    const curMode = pendingStyleAnalysis?.mode ?? null;
+    if (curMode === "extract" && prevMode !== "extract") {
+      customIdsBeforeExtractRef.current = new Set(
+        customStyles.map((s) => s.id)
+      );
+    } else if (prevMode === "extract" && curMode === null) {
+      const added = customStyles.find(
+        (s) => !customIdsBeforeExtractRef.current.has(s.id)
+      );
+      if (added) {
+        setBaseTemplate(cloneStyleProfile(added));
+        setDraft(cloneStyleProfile(added));
+        setIsNewDraft(false);
+        setSwitchedTemplateId(added.id);
+      }
+    }
+    prevAnalysisModeRef.current = curMode;
+  }, [open, pendingStyleAnalysis, customStyles]);
+
+  // Escape closes StyleStudioModal ONLY when StyleRoleMappingModal is not stacked on top
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (useAppStore.getState().pendingStyleAnalysis) return;
         setOpen(false);
       }
     };
@@ -171,13 +246,53 @@ export function StyleStudioModal() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, setOpen]);
 
+  // Compute overrides relative to current baseTemplate (excluding identity fields)
+  const effectiveOverrideEntries = useMemo(() => {
+    const raw = diffStyleToOverrides(baseTemplate, draft);
+    return Object.entries(raw).filter(
+      ([ptr, val]) => !IDENTITY_OVERRIDE_POINTERS.has(ptr) && val !== undefined
+    );
+  }, [baseTemplate, draft]);
+
+  const overrideCount = effectiveOverrideEntries.length;
+
+  const overrideTooltip = useMemo(() => {
+    if (overrideCount === 0) return "";
+    const labels = effectiveOverrideEntries
+      .slice(0, 6)
+      .map(([ptr]) => getStylePointerLabel(ptr));
+    const suffix =
+      overrideCount > 6 ? ` 等共 ${overrideCount} 项` : "";
+    return `相对「${baseTemplate.name}」已微调：${labels.join("、")}${suffix}`;
+  }, [effectiveOverrideEntries, overrideCount, baseTemplate.name]);
+
+  const validationError = useMemo(() => validateStyleProfile(draft), [draft]);
+
   if (!open) return null;
 
-  const allStyles = getAllStyles();
-  const builtinStyles = allStyles.filter(
-    (st) => !customStyles.some((c) => c.id === st.id)
+  const isBuiltinBase = BUILTIN_STYLE_PRESETS.some(
+    (b) => b.id === baseTemplate.id
   );
-  const isCustom = customStyles.some((s) => s.id === draft.id);
+  const isInstalledCustomBase = customStyles.some(
+    (s) => s.id === baseTemplate.id
+  );
+  const isInstalledCustomDraft =
+    !isNewDraft && customStyles.some((s) => s.id === draft.id);
+  const isBuiltinDraft =
+    !isNewDraft && BUILTIN_STYLE_PRESETS.some((b) => b.id === draft.id);
+  const hasEmbeddedSnapshotOnly =
+    !BUILTIN_STYLE_PRESETS.some((b) => b.id === templateSnapshot.id) &&
+    !customStyles.some((s) => s.id === templateSnapshot.id);
+
+  const isPreviewingDifferentTemplate =
+    switchedTemplateId !== null && switchedTemplateId !== templateSnapshot.id;
+
+  const hasMetadataEdits =
+    draft.name !== baseTemplate.name ||
+    draft.description !== baseTemplate.description;
+
+  const canResetToBase = overrideCount > 0 || (!isNewDraft && hasMetadataEdits);
+
   const activeRoleSpec = draft.typography[role];
   const activeRoleMeta = ROLE_LABELS.find((x) => x.key === role);
 
@@ -194,52 +309,250 @@ export function StyleStudioModal() {
     }));
   };
 
-  const handleSelectProfile = (p: StyleProfile) => {
-    setActiveStyleId(p.id);
+  // ONLY switch preview inside modal — NEVER touch background document
+  const handleSelectProfile = (p: StyleProfile, isLibraryTemplate: boolean) => {
+    setBaseTemplate(cloneStyleProfile(p));
     setDraft(cloneStyleProfile(p));
+    setIsNewDraft(false);
+    setSwitchedTemplateId(isLibraryTemplate ? p.id : null);
   };
 
   const handleCreateBlankCustom = () => {
-    const base = cloneStyleProfile(draft);
-    base.id = `custom-${Date.now().toString(36)}`;
-    base.name = `${draft.name.replace(/\s*\(自定义\)$/, "")} 副本`;
-    base.category = "custom";
-    setDraft(base);
+    const next = cloneStyleProfile(draft);
+    next.id = `custom-${Date.now().toString(36)}`;
+    const cleanName = draft.name
+      .replace(/\s*\(自定义\)$/, "")
+      .replace(/\s*副本$/, "")
+      .trim();
+    next.name = `${cleanName || "自定义样式"} 副本`;
+    next.category = "custom";
+    setDraft(next);
+    setIsNewDraft(true);
   };
 
-  const handleResetDraft = () => {
-    const source =
-      allStyles.find((s) => s.id === draft.id) ?? getActiveStyle();
-    setDraft(cloneStyleProfile(source));
-  };
-
-  const handleExtractFromDocx = async () => {
-    setExtracting(true);
-    try {
-      const extracted = await extractStyleFromDocxDialog();
-      if (extracted) {
-        setDraft(cloneStyleProfile(extracted));
-      }
-    } finally {
-      setExtracting(false);
+  const handleResetToTemplateDefault = () => {
+    const freshBase = cloneStyleProfile(baseTemplate);
+    if (isNewDraft) {
+      setDraft({
+        ...freshBase,
+        id: draft.id,
+        name: draft.name,
+        description: draft.description,
+        category: "custom",
+      });
+    } else {
+      setDraft(freshBase);
     }
   };
 
-  const handleSave = async () => {
-    await saveStyleProfile(draft);
+  const handleImportOds = async () => {
+    setImportingOds(true);
+    try {
+      const imported = await importStyleOdsDialog();
+      if (imported) {
+        setBaseTemplate(cloneStyleProfile(imported));
+        setDraft(cloneStyleProfile(imported));
+        setIsNewDraft(false);
+        setSwitchedTemplateId(imported.id);
+      }
+    } finally {
+      setImportingOds(false);
+    }
   };
 
-  const h1Preview =
-    formatHeadingNumber(1, [1, 0, 0, 0], draft.numbering) + "项目背景与目标";
-  const h2Preview =
-    formatHeadingNumber(2, [1, 1, 0, 0], draft.numbering) + "核心技术路线";
+  const handleExportOds = async () => {
+    if (validationError) {
+      showToast("error", `无法导出非法样式：${validationError}`);
+      return;
+    }
+    setExportingOds(true);
+    try {
+      await exportStyleOdsDialog(draft);
+    } finally {
+      setExportingOds(false);
+    }
+  };
 
-  const renderStyleItem = (st: StyleProfile, custom: boolean) => {
-    const selected = st.id === draft.id;
+  const handleAnalyzeDocxForStyle = async () => {
+    setAnalyzingDocx(true);
+    try {
+      await startAnalyzeDocxForStyle();
+    } finally {
+      setAnalyzingDocx(false);
+    }
+  };
+
+  const handleDeleteCustomStyle = async (styleId: string) => {
+    setDeletingId(styleId);
+    try {
+      await deleteCustomStyle(styleId);
+      const latestSnap = useAppStore.getState().templateSnapshot;
+      if (switchedTemplateId === styleId) {
+        setSwitchedTemplateId(null);
+      }
+      if (!isNewDraft && draft.id === styleId) {
+        if (latestSnap.id === styleId) {
+          // Document still holds embedded templateSnapshot; keep editing against it
+          setBaseTemplate(cloneStyleProfile(latestSnap));
+        } else {
+          // Previewed template was deleted from library; keep edits as a new draft based on current doc snapshot
+          setBaseTemplate(cloneStyleProfile(latestSnap));
+          setIsNewDraft(true);
+        }
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // Primary action: Apply to current document ONLY (without polluting global template library)
+  const handleApplyToCurrentDoc = () => {
+    if (validationError) {
+      showToast("error", `文档样式校验失败：${validationError}`);
+      return;
+    }
+
+    if (switchedTemplateId !== null) {
+      switchDocumentTemplate(switchedTemplateId, { keepOverrides: false });
+    }
+
+    const ok = applyStyleToCurrentDoc(draft);
+    if (ok) {
+      if (switchedTemplateId !== null && overrideCount > 0) {
+        showToast(
+          "success",
+          `已切换至「${baseTemplate.name}」并应用 ${overrideCount} 项文档微调`
+        );
+      } else if (switchedTemplateId !== null) {
+        showToast("success", `已将模板「${baseTemplate.name}」应用到当前文档`);
+      } else if (overrideCount > 0) {
+        showToast(
+          "success",
+          `已将 ${overrideCount} 项样式微调应用到当前文档（不影响全局模板库）`
+        );
+      } else {
+        showToast("success", "当前文档样式已恢复为模板默认");
+      }
+      setOpen(false);
+    }
+  };
+
+  // Secondary action: Save / update .ods template in local app data library AND apply to current doc
+  const handleSaveAsOdsTemplate = async () => {
+    if (validationError) {
+      showToast("error", `模板样式校验失败：${validationError}`);
+      return;
+    }
+
+    setSavingTemplate(true);
+    try {
+      const builtinMatch = BUILTIN_STYLE_PRESETS.find((b) => b.id === draft.id);
+      const isBuiltinId = Boolean(builtinMatch);
+      const isUpdatingExisting = isInstalledCustomDraft && !isBuiltinId;
+      const trimmedName = draft.name.trim() || "自定义样式模板";
+      const sanitizedCustomId =
+        draft.id
+          .trim()
+          .replace(/[^A-Za-z0-9_-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 96) || `custom-${Date.now().toString(36)}`;
+      const prepared: StyleProfile = isBuiltinId
+        ? {
+            ...cloneStyleProfile(draft),
+            id: `custom-${Date.now().toString(36)}`,
+            name:
+              trimmedName === builtinMatch?.name && !trimmedName.endsWith("(自定义)")
+                ? `${trimmedName} (自定义)`
+                : trimmedName,
+            category: "custom",
+          }
+        : {
+            ...cloneStyleProfile(draft),
+            id: sanitizedCustomId,
+            name: trimmedName,
+            category: draft.category || "custom",
+          };
+
+      const prevToastId = useAppStore.getState().toast?.id;
+      await saveStyleProfile(prepared);
+
+      const afterState = useAppStore.getState();
+      if (
+        afterState.toast?.id !== prevToastId &&
+        afterState.toast?.type === "error"
+      ) {
+        return;
+      }
+
+      const saved =
+        afterState.customStyles.find((s) => s.id === prepared.id) ??
+        afterState.customStyles.find((s) => s.name === prepared.name) ??
+        null;
+
+      if (saved) {
+        switchDocumentTemplate(saved.id, { keepOverrides: false });
+        showToast(
+          "success",
+          isUpdatingExisting
+            ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
+            : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`
+        );
+      }
+      setOpen(false);
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  // Rule specimen preview: evaluate pattern explicitly with force=true when numbering.enabled is true
+  const h1SamplePrefix = draft.numbering.enabled
+    ? formatHeadingNumber(1, [1, 0, 0, 0], draft.numbering, true)
+    : "";
+  const h2SamplePrefix = draft.numbering.enabled
+    ? formatHeadingNumber(2, [1, 1, 0, 0], draft.numbering, true)
+    : "";
+  const h1Preview = `${h1SamplePrefix}项目背景与目标`;
+  const h2Preview = `${h2SamplePrefix}核心技术路线`;
+
+  const statusBadge = isNewDraft
+    ? {
+        label: "新建草稿",
+        className:
+          "bg-amber-50 text-amber-700 border border-amber-200/80",
+      }
+    : isInstalledCustomDraft
+    ? {
+        label: "已安装模板 (.ods)",
+        className:
+          "bg-emerald-50 text-emerald-700 border border-emerald-200/75",
+      }
+    : isBuiltinDraft
+    ? {
+        label: "内置预置",
+        className: "bg-zinc-100 text-zinc-600 border border-zinc-200/70",
+      }
+    : {
+        label: "文档内嵌快照",
+        className: "bg-sky-50 text-sky-700 border border-sky-200/75",
+      };
+
+  const renderStyleItem = (
+    st: StyleProfile,
+    opts: { custom: boolean; isLibraryTemplate: boolean; subtitleOverride?: string }
+  ) => {
+    const selected = !isNewDraft && baseTemplate.id === st.id && (
+      opts.isLibraryTemplate
+        ? switchedTemplateId === st.id ||
+          (switchedTemplateId === null && templateSnapshot.id === st.id)
+        : switchedTemplateId === null && templateSnapshot.id === st.id
+    );
+    const isCurrentDocTemplate = templateSnapshot.id === st.id;
+    const isDeleting = deletingId === st.id;
+
     return (
       <div
-        key={st.id}
-        onClick={() => handleSelectProfile(st)}
+        key={`${opts.isLibraryTemplate ? "lib" : "snap"}-${st.id}`}
+        onClick={() => handleSelectProfile(st, opts.isLibraryTemplate)}
         className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-all border ${
           selected
             ? "bg-white text-zinc-900 border-zinc-200/90 shadow-2xs"
@@ -252,28 +565,48 @@ export function StyleStudioModal() {
             style={{ backgroundColor: st.colors?.primary || "#18181B" }}
           />
           <div className="min-w-0">
-            <div className="font-medium truncate text-[12px]">{st.name}</div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-medium truncate text-[12px]">
+                {st.name}
+              </span>
+              {isCurrentDocTemplate && (
+                <span className="px-1 py-px rounded text-[9.5px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/60 shrink-0">
+                  当前
+                </span>
+              )}
+            </div>
             <div className="text-[10.5px] text-zinc-400 truncate mt-0.5 tabular-nums">
-              {st.typography.body.fontZh} · {st.typography.body.sizePt}pt
+              {opts.subtitleOverride ??
+                `${st.typography.body.fontZh} · ${st.typography.body.sizePt}pt`}
             </div>
           </div>
         </div>
-        {custom && (
+        {opts.custom && (
           <button
             type="button"
+            disabled={isDeleting}
             onClick={(e) => {
               e.stopPropagation();
-              deleteCustomStyle(st.id);
+              void handleDeleteCustomStyle(st.id);
             }}
-            title="删除自定义样式"
-            className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer shrink-0"
+            title="从本机模板库删除 (.ods)"
+            className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-all cursor-pointer shrink-0"
           >
-            <Trash2 className="w-3 h-3" />
+            {isDeleting ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Trash2 className="w-3 h-3" />
+            )}
           </button>
         )}
       </div>
     );
   };
+
+  const knownPageSize = Object.prototype.hasOwnProperty.call(
+    PAGE_SIZES,
+    draft.page.size
+  );
 
   return (
     <div
@@ -282,10 +615,10 @@ export function StyleStudioModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-6xl h-[88vh] max-h-[840px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+        className="w-full max-w-6xl h-[88vh] max-h-[850px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
       >
         {/* Clean Header */}
-        <div className="px-5 py-3.5 border-b border-zinc-200/75 flex items-center justify-between gap-4 shrink-0 bg-white">
+        <div className="px-5 py-3.5 border-b border-zinc-200/75 flex items-center justify-between gap-3 shrink-0 bg-white">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-zinc-900 text-white flex items-center justify-center shrink-0">
               <Layers className="w-4 h-4" />
@@ -295,36 +628,84 @@ export function StyleStudioModal() {
                 <h2 className="text-[14px] font-semibold tracking-tight text-zinc-900">
                   样式契约工作室
                 </h2>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-indigo-50/75 text-indigo-700 border border-indigo-200/60">
-                  Style Contract
+                <span
+                  className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded-md ${statusBadge.className}`}
+                >
+                  {statusBadge.label}
                 </span>
-                <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-100 text-zinc-600">
-                  {isCustom ? "自定义样式" : "内置预置"}
-                </span>
+                {overrideCount > 0 && (
+                  <span
+                    title={overrideTooltip}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70 tabular-nums"
+                  >
+                    已微调 {overrideCount} 项
+                  </span>
+                )}
+                {isPreviewingDifferentTemplate && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-zinc-100 text-zinc-600 border border-zinc-200/70">
+                    预览切换 · 未应用
+                  </span>
+                )}
               </div>
               <p className="text-[11.5px] text-zinc-500 truncate mt-0.5">
-                精确控制 Word (.docx) 版心、中西文字体、行距、多级编号与表格规范
+                精确控制 Word (.docx) 版心、中西文字体、行距、编号契约与表格规范；点击取消不改动主文档
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            <button
+              type="button"
+              disabled={importingOds}
+              onClick={() => void handleImportOds()}
+              title="导入本地 .ods 样式模板到本机模板库"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {importingOds ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+              ) : (
+                <FolderInput className="w-3.5 h-3.5 text-zinc-500" />
+              )}
+              <span>导入 .ods</span>
+            </button>
+            <button
+              type="button"
+              disabled={exportingOds}
+              onClick={() => void handleExportOds()}
+              title="将当前草稿样式导出为 .ods 文件"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {exportingOds ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-zinc-500" />
+              )}
+              <span>导出 .ods</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleAnalyzeDocxForStyle()}
+              disabled={analyzingDocx}
+              title="选择任意外部 .docx 范文，通过统计聚类与人工角色映射提取为 .ods 模板"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/70 disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {analyzingDocx ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileUp className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {analyzingDocx ? "正在分析范文..." : "从 .docx 范文提取"}
+              </span>
+            </button>
             <button
               type="button"
               onClick={handleCreateBlankCustom}
+              title="以当前参数为基础创建一份全新的自定义样式草稿"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 transition-colors cursor-pointer"
             >
               <CopyPlus className="w-3.5 h-3.5 text-zinc-500" />
               <span>复制新建</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExtractFromDocx()}
-              disabled={extracting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/70 disabled:opacity-60 transition-colors cursor-pointer"
-            >
-              <FileUp className="w-3.5 h-3.5" />
-              <span>{extracting ? "正在解析范文..." : "从 .docx 范文提取"}</span>
             </button>
             <div className="w-px h-5 bg-zinc-200/80 mx-0.5" />
             <button
@@ -340,12 +721,17 @@ export function StyleStudioModal() {
 
         {/* Main Body */}
         <div className="flex-1 min-h-0 flex">
-          {/* Left Rail: Templates + Category Nav */}
-          <aside className="w-60 shrink-0 border-r border-zinc-200/75 bg-[#FAFAFB] flex flex-col overflow-hidden">
+          {/* Left Rail: Category Nav + Templates */}
+          <aside className="w-62 shrink-0 border-r border-zinc-200/75 bg-[#FAFAFB] flex flex-col overflow-hidden">
             {/* Inspector Category Switcher */}
             <div className="p-3 border-b border-zinc-200/70 space-y-1">
-              <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">
-                规范配置分类
+              <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400 flex items-center justify-between">
+                <span>规范配置分类</span>
+                {overrideCount > 0 && (
+                  <span className="text-[10px] font-medium text-indigo-600 tabular-nums">
+                    +{overrideCount} 覆写
+                  </span>
+                )}
               </div>
               {(
                 [
@@ -380,21 +766,45 @@ export function StyleStudioModal() {
 
             {/* Style Profiles List */}
             <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              <div className="space-y-1">
-                <div className="px-2 text-[10.5px] font-medium text-zinc-400">
-                  内置预置 ({builtinStyles.length})
-                </div>
-                {builtinStyles.map((st) => renderStyleItem(st, false))}
-              </div>
-
-              {customStyles.length > 0 && (
+              {hasEmbeddedSnapshotOnly && (
                 <div className="space-y-1">
                   <div className="px-2 text-[10.5px] font-medium text-zinc-400">
-                    自定义样式 ({customStyles.length})
+                    文档内嵌样式
                   </div>
-                  {customStyles.map((st) => renderStyleItem(st, true))}
+                  {renderStyleItem(templateSnapshot, {
+                    custom: false,
+                    isLibraryTemplate: false,
+                    subtitleOverride: "仅随本文档保存 · 未安装至本机库",
+                  })}
                 </div>
               )}
+
+              <div className="space-y-1">
+                <div className="px-2 text-[10.5px] font-medium text-zinc-400">
+                  内置预置 ({BUILTIN_STYLE_PRESETS.length})
+                </div>
+                {BUILTIN_STYLE_PRESETS.map((st) =>
+                  renderStyleItem(st, { custom: false, isLibraryTemplate: true })
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <div className="px-2 text-[10.5px] font-medium text-zinc-400">
+                  已安装模板 (.ods) ({customStyles.length})
+                </div>
+                {customStyles.length > 0 ? (
+                  customStyles.map((st) =>
+                    renderStyleItem(st, {
+                      custom: true,
+                      isLibraryTemplate: true,
+                    })
+                  )
+                ) : (
+                  <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-zinc-200/90 text-[11px] text-zinc-400 leading-relaxed">
+                    暂无已安装的 .ods 模板，可点击顶部「导入 .ods」或「从 .docx 范文提取」添加。
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
 
@@ -749,25 +1159,38 @@ export function StyleStudioModal() {
                           纸张规格
                         </label>
                         <select
-                          value={draft.page.size}
+                          value={knownPageSize ? draft.page.size : "Custom"}
                           onChange={(e) => {
                             const sz = e.target.value;
-                            const dims = PAGE_SIZES[sz] ?? PAGE_SIZES.A4;
-                            setDraft({
-                              ...draft,
-                              page: {
-                                ...draft.page,
-                                size: sz,
-                                widthMm: dims.w,
-                                heightMm: dims.h,
-                              },
-                            });
+                            const dims = PAGE_SIZES[sz];
+                            if (dims) {
+                              setDraft({
+                                ...draft,
+                                page: {
+                                  ...draft.page,
+                                  size: sz,
+                                  widthMm: dims.w,
+                                  heightMm: dims.h,
+                                },
+                              });
+                            } else {
+                              setDraft({
+                                ...draft,
+                                page: { ...draft.page, size: "Custom" },
+                              });
+                            }
                           }}
                           className={FIELD_SELECT}
                         >
                           <option value="A4">A4</option>
                           <option value="B5">B5</option>
                           <option value="Letter">Letter</option>
+                          <option value="A3">A3</option>
+                          {!knownPageSize && (
+                            <option value="Custom">
+                              自定义 ({draft.page.widthMm}×{draft.page.heightMm})
+                            </option>
+                          )}
                         </select>
                       </div>
                       <div>
@@ -1135,10 +1558,10 @@ export function StyleStudioModal() {
               {tab === "numbering" && (
                 <div className="space-y-4">
                   <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
                         <Hash className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>多级标题自动编号规则</span>
+                        <span>多级编号规范契约</span>
                       </div>
                       <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
                         <input
@@ -1155,51 +1578,91 @@ export function StyleStudioModal() {
                           }
                           className="rounded accent-zinc-900 cursor-pointer"
                         />
-                        <span>启用确定性自动编号</span>
+                        <span>启用编号规范管理</span>
                       </label>
+                    </div>
+
+                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-200/70 text-[11.5px] text-indigo-900 leading-relaxed">
+                      <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                      <span>
+                        多级编号规范契约（供 AI 写作参考、合规定检与一键重排；编译与预览永不自动注入编号，留空层级不受管）。
+                      </span>
                     </div>
 
                     <p className="text-[11px] text-zinc-500">
                       支持占位符：
                       <code className="mx-1 px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10.5px] text-zinc-700">
-                        {"{zh1}"}
+                        {"{zh1}"}~{"{zh4}"}
                       </code>
                       中文数字（一、二），
                       <code className="mx-1 px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10.5px] text-zinc-700">
-                        {"{n1}"}
+                        {"{n1}"}~{"{n4}"}
                       </code>
-                      阿拉伯数字（1, 2）。
+                      阿拉伯数字（1, 2）；任意层级留空则不校验、重排时保留原文前缀。
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {(
                         [
-                          { key: "h1Pattern", label: "一级标题格式 (H1)" },
-                          { key: "h2Pattern", label: "二级标题格式 (H2)" },
-                          { key: "h3Pattern", label: "三级标题格式 (H3)" },
-                          { key: "h4Pattern", label: "四级标题格式 (H4)" },
+                          {
+                            key: "h1Pattern",
+                            level: 1 as const,
+                            label: "一级标题格式 (H1)",
+                          },
+                          {
+                            key: "h2Pattern",
+                            level: 2 as const,
+                            label: "二级标题格式 (H2)",
+                          },
+                          {
+                            key: "h3Pattern",
+                            level: 3 as const,
+                            label: "三级标题格式 (H3)",
+                          },
+                          {
+                            key: "h4Pattern",
+                            level: 4 as const,
+                            label: "四级标题格式 (H4)",
+                          },
                         ] as const
-                      ).map((item) => (
-                        <div key={item.key}>
-                          <label className="block text-[11px] text-zinc-500 mb-1">
-                            {item.label}
-                          </label>
-                          <input
-                            type="text"
-                            value={draft.numbering[item.key]}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                numbering: {
-                                  ...draft.numbering,
-                                  [item.key]: e.target.value,
-                                },
-                              })
-                            }
-                            className={`${FIELD_INPUT} font-mono`}
-                          />
-                        </div>
-                      ))}
+                      ).map((item) => {
+                        const patternVal = draft.numbering[item.key];
+                        const sample = patternVal.trim()
+                          ? formatHeadingNumber(
+                              item.level,
+                              [1, 1, 1, 1],
+                              draft.numbering,
+                              true
+                            )
+                          : "";
+                        return (
+                          <div key={item.key}>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] text-zinc-500">
+                                {item.label}
+                              </label>
+                              <span className="text-[10.5px] font-mono text-zinc-400">
+                                {sample ? `样例：${sample}标题` : "不受管"}
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              value={patternVal}
+                              placeholder="留空表示该级不受管"
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  numbering: {
+                                    ...draft.numbering,
+                                    [item.key]: e.target.value,
+                                  },
+                                })
+                              }
+                              className={`${FIELD_INPUT} font-mono`}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1270,7 +1733,7 @@ export function StyleStudioModal() {
 
               {/* Live Specimen Preview */}
               <div className="rounded-xl border border-zinc-200/75 bg-[#F4F5F7] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
                     <span>实时样式样张预览 · 所见即导出</span>
@@ -1392,21 +1855,35 @@ export function StyleStudioModal() {
           </div>
         </div>
 
+        {/* Validation Warning Strip (when invalid) */}
+        {validationError && (
+          <div className="px-5 py-2 bg-rose-50 border-t border-rose-200/80 text-xs text-rose-700 flex items-center gap-2 shrink-0">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{validationError}</span>
+          </div>
+        )}
+
         {/* Clean Bottom Action Bar */}
         <div className="px-5 py-3.5 bg-[#FAFAFB]/85 border-t border-zinc-200/75 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={handleResetDraft}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer shrink-0"
+              disabled={!canResetToBase}
+              onClick={handleResetToTemplateDefault}
+              title="将当前草稿重置回基准模板的默认参数"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>重置更改</span>
+              <span>恢复模板默认</span>
             </button>
-            <span className="text-[11.5px] text-zinc-500 truncate hidden sm:inline">
-              {isCustom
-                ? "保存后将同步写入工作区 .onedoc/styles/"
-                : "内置预置样式保存时将另存为自定义副本"}
+            <span className="text-[11.5px] text-zinc-500 truncate hidden md:inline">
+              {overrideCount > 0
+                ? `相对「${baseTemplate.name}」已微调 ${overrideCount} 项 · 「应用到当前文档」仅写入本文档覆写`
+                : isInstalledCustomBase && !isNewDraft
+                ? `基准：已安装模板「${baseTemplate.name}」(.ods)`
+                : isBuiltinBase && !isNewDraft
+                ? `基准：内置预置「${baseTemplate.name}」（保存模板将另存为 .ods 副本）`
+                : `基准：「${baseTemplate.name}」`}
             </span>
           </div>
 
@@ -1414,17 +1891,39 @@ export function StyleStudioModal() {
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
               取消
             </button>
             <button
               type="button"
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+              disabled={savingTemplate || validationError !== null}
+              onClick={() => void handleSaveAsOdsTemplate()}
+              title={
+                isInstalledCustomDraft
+                  ? "更新本机应用数据目录中的 .ods 模板文件并应用到当前文档"
+                  : "另存为全新的本机 .ods 样式模板并应用到当前文档"
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/90 text-zinc-800 border border-zinc-300/90 disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>保存并应用样式</span>
+              {savingTemplate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+              ) : (
+                <Save className="w-3.5 h-3.5 text-zinc-600" />
+              )}
+              <span>
+                {isInstalledCustomDraft ? "更新 .ods 模板" : "保存为 .ods 模板"}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={savingTemplate || validationError !== null}
+              onClick={handleApplyToCurrentDoc}
+              title="将当前排版参数仅应用到当前文档（不修改本机全局模板库）"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 disabled:pointer-events-none text-white shadow-xs transition-colors cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>应用到当前文档</span>
             </button>
           </div>
         </div>
