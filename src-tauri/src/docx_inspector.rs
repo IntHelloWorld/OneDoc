@@ -870,6 +870,8 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                         id,
                                         level: 1,
                                         text: trimmed.to_string(),
+                                        num_prefix: None,
+                                        numbered: None,
                                     });
                                 } else if style_l.contains("heading2")
                                     || style_l == "2"
@@ -879,6 +881,8 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                         id,
                                         level: 2,
                                         text: trimmed.to_string(),
+                                        num_prefix: None,
+                                        numbered: None,
                                     });
                                 } else if style_l.contains("heading3")
                                     || style_l == "3"
@@ -888,6 +892,8 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                         id,
                                         level: 3,
                                         text: trimmed.to_string(),
+                                        num_prefix: None,
+                                        numbered: None,
                                     });
                                 } else if style_l.contains("heading4")
                                     || style_l == "4"
@@ -897,6 +903,8 @@ pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocum
                                         id,
                                         level: 4,
                                         text: trimmed.to_string(),
+                                        num_prefix: None,
+                                        numbered: None,
                                     });
                                 } else if style_l.contains("quote") {
                                     blocks.push(DocBlock::Quote {
@@ -1050,6 +1058,8 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "工作成效".to_string(),
+                    num_prefix: None,
+                    numbered: None,
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),

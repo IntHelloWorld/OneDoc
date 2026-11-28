@@ -3,19 +3,24 @@ pub mod docx_inspector;
 pub mod docx_patcher;
 pub mod llm_proxy;
 pub mod models;
+pub mod od_format;
 pub mod pdf_exporter;
 pub mod pdf_reader;
 pub mod pi_sidecar;
+pub mod style_store;
 pub mod workspace;
 pub mod workspace_search;
 
 use docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use llm_proxy::StreamRegistry;
 use models::{
-    DocDocument, ExtractedStyleResult, FileTreeNode, StyleProfile, WorkspaceFileContent,
+    DocDocument, ExtractedStyleResult, FileTreeNode, OdPackagePayload, OdSaveResult, StyleProfile,
+    WorkspaceFileContent,
 };
 use pdf_exporter::{FontCheckResult, PdfExportResult};
 use pi_sidecar::PiSidecarManager;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 use workspace_search::WorkspaceSearchHit;
 
@@ -70,16 +75,169 @@ fn export_docx(
     style: StyleProfile,
     output_path: String,
     workspace_root: Option<String>,
+    od_path: Option<String>,
 ) -> Result<String, String> {
-    docx_compiler::compile_docx_to_file_with_base(
+    let assets_map = match od_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(p) if Path::new(p).is_file() => Some(od_format::load_od_assets_map(Path::new(p))?),
+        _ => None,
+    };
+    docx_compiler::compile_docx_to_file_with_assets(
         &doc,
         &style,
         &output_path,
         workspace_root
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .map(std::path::Path::new),
+            .map(Path::new),
+        assets_map.as_ref(),
     )
+}
+
+#[tauri::command]
+fn list_installed_styles(app: tauri::AppHandle) -> Result<Vec<StyleProfile>, String> {
+    let dir = style_store::app_styles_dir(&app)?;
+    style_store::list_installed_styles(&dir)
+}
+
+#[tauri::command]
+fn save_installed_style(
+    app: tauri::AppHandle,
+    profile: StyleProfile,
+) -> Result<StyleProfile, String> {
+    let dir = style_store::app_styles_dir(&app)?;
+    style_store::save_installed_style(&dir, &profile)
+}
+
+#[tauri::command]
+fn delete_installed_style(app: tauri::AppHandle, style_id: String) -> Result<bool, String> {
+    let dir = style_store::app_styles_dir(&app)?;
+    style_store::delete_installed_style(&dir, &style_id)
+}
+
+#[tauri::command]
+fn export_style_ods(profile: StyleProfile, target_path: String) -> Result<String, String> {
+    style_store::export_style_ods(&profile, Path::new(&target_path))
+}
+
+#[tauri::command]
+fn import_style_ods(app: tauri::AppHandle, source_path: String) -> Result<StyleProfile, String> {
+    let dir = style_store::app_styles_dir(&app)?;
+    style_store::import_style_ods(&dir, Path::new(&source_path))
+}
+
+#[tauri::command]
+fn migrate_legacy_styles(
+    app: tauri::AppHandle,
+    legacy_profiles: Vec<StyleProfile>,
+    workspace_root: Option<String>,
+) -> Result<Vec<StyleProfile>, String> {
+    let dir = style_store::app_styles_dir(&app)?;
+    let ws = workspace_root
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+    style_store::migrate_legacy_styles(&dir, legacy_profiles, ws)
+}
+
+#[tauri::command]
+async fn read_od_file(path: String) -> Result<OdPackagePayload, String> {
+    tokio::task::spawn_blocking(move || od_format::read_od_file(Path::new(&path)))
+        .await
+        .map_err(|e| format!("读取 .od 文档任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn write_od_file(
+    path: String,
+    doc: DocDocument,
+    template_snapshot: StyleProfile,
+    doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
+    workspace_root: Option<String>,
+    source_od_path: Option<String>,
+) -> Result<OdSaveResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let overrides = doc_overrides.unwrap_or_default();
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let src_od = source_od_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::write_od_file_with_source(
+            Path::new(&path),
+            &doc,
+            &template_snapshot,
+            &overrides,
+            ws.as_deref(),
+            src_od.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("写入 .od 文档任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn migrate_onedoc_to_od(
+    onedoc_json_path: String,
+    template_snapshot: StyleProfile,
+    target_od_path: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        od_format::migrate_onedoc_json_to_od(
+            Path::new(&onedoc_json_path),
+            &template_snapshot,
+            Path::new(&target_od_path),
+        )
+    })
+    .await
+    .map_err(|e| format!("迁移 .onedoc.json 任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn compile_od_preview_base64(
+    doc: DocDocument,
+    style: StyleProfile,
+    od_path: Option<String>,
+    workspace_root: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let od = od_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::compile_od_preview_base64(&doc, &style, od.as_deref(), ws.as_deref())
+    })
+    .await
+    .map_err(|e| format!("编译 .od 预览任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn extract_od_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || od_format::extract_od_text(Path::new(&path)))
+        .await
+        .map_err(|e| format!("提取 .od 文本任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn read_local_image_data_uri(
+    image_path: String,
+    workspace_root: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取本地图片任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -259,6 +417,18 @@ pub fn run() {
             save_workspace_style,
             create_sample_workspace,
             export_docx,
+            list_installed_styles,
+            save_installed_style,
+            delete_installed_style,
+            export_style_ods,
+            import_style_ods,
+            migrate_legacy_styles,
+            read_od_file,
+            write_od_file,
+            migrate_onedoc_to_od,
+            compile_od_preview_base64,
+            extract_od_text,
+            read_local_image_data_uri,
             extract_pdf_text,
             search_workspace,
             inspect_docx_paragraphs,

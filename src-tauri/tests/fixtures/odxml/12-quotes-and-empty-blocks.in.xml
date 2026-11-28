@@ -1,0 +1,5 @@
+<od-doc version="1">
+  <blockquote id="q1" data-variant="warning" data-title="注意事项"><p>第一段说明</p><p>第二段说明</p></blockquote>
+  <p id="p-empty" />
+  <table id="t1"><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td></td><td /></tr></tbody></table>
+</od-doc>

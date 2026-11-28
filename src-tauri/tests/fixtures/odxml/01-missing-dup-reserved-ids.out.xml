@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <od-title id="ttl1">缺失ID标题</od-title>
+  <od-subtitle id="sub1">副标题</od-subtitle>
+  <h1 id="h1">首章</h1>
+  <p id="p2">无id新段落</p>
+  <p id="p1">原块p1</p>
+  <p id="p3">重复id段落</p>
+  <ul id="l1">
+    <li>列表项</li>
+  </ul>
+  <blockquote id="q1">引文内容</blockquote>
+  <pre id="c1"><code><![CDATA[fn main() {}]]></code></pre>
+  <table id="t1">
+    <thead>
+      <tr><th>列</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>值</td></tr>
+    </tbody>
+  </table>
+  <figure id="img1"><img src="assets/0123456789abcdef.png" /></figure>
+  <od-toc id="toc1" />
+  <od-section-break id="sb1" />
+  <hr id="hr1" />
+  <od-page-break id="pb1" />
+</od-doc>
