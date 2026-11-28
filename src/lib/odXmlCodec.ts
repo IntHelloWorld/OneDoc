@@ -107,13 +107,13 @@ function serializeRuns(runs: TextRun[]): string {
   return runs
     .map((run) => {
       let inner = serializeInlineTextWithBreaks(run.text);
+      if (run.color && isSafeColorValue(run.color)) {
+        inner = `<span color="${escapeXmlAttr(run.color)}">${inner}</span>`;
+      }
       if (run.code) inner = `<code>${inner}</code>`;
       if (run.underline) inner = `<u>${inner}</u>`;
       if (run.italic) inner = `<i>${inner}</i>`;
       if (run.bold) inner = `<b>${inner}</b>`;
-      if (run.color && isSafeColorValue(run.color)) {
-        inner = `<span color="${escapeXmlAttr(run.color)}">${inner}</span>`;
-      }
       return inner;
     })
     .join("");
@@ -333,14 +333,14 @@ function serializeBlock(block: DocBlock): string {
 
 /**
  * Deterministically serialize `DocBlock[]` to canonical pretty-printed
- * restricted XHTML (`doc.xml`), aligned 100% with Rust `od_format.rs`.
+ * restricted XHTML (`doc.xml`), byte-for-byte aligned with Rust `od_format.rs`.
  */
 export function blocksToOdXml(blocks: DocBlock[]): string {
   if (blocks.length === 0) {
-    return `<od-doc version="1">\n</od-doc>`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n</od-doc>\n`;
   }
   const body = blocks.map(serializeBlock).join("\n");
-  return `<od-doc version="1">\n${body}\n</od-doc>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${body}\n</od-doc>\n`;
 }
 
 // ============================================================================

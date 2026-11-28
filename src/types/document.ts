@@ -144,6 +144,7 @@ export interface OdPackagePayload {
   docOverrides: DocStyleOverrides;
   assets: Record<string, string>;
   warnings: string[];
+  error?: string;
 }
 
 export interface OdSaveResult {
