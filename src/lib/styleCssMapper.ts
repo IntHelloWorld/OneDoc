@@ -58,9 +58,13 @@ export function formatHeadingNumberByPattern(
 
 /**
  * Legacy-compatible helper retained for rule previews and renumber engine.
- * Document rendering no longer injects numbering prefixes automatically by default
- * (all built-in presets have `numbering.enabled = false`); pass `force = true`
- * when evaluating patterns for UI preview or deterministic renumbering.
+ *
+ * IMPORTANT: Rendering and compilation NEVER auto-inject heading numbers
+ * (`numbering.enabled` governs AI/Lint/renumber compliance only).
+ * Therefore calling `formatHeadingNumber` without `force = true` always returns `""`
+ * so legacy renderers cannot accidentally inject duplicate prefixes.
+ * Pass `force = true` (or call `formatHeadingNumberByPattern`) when evaluating
+ * pattern previews in Style Studio or inside the deterministic renumber engine.
  */
 export function formatHeadingNumber(
   level: 1 | 2 | 3 | 4,
@@ -68,7 +72,7 @@ export function formatHeadingNumber(
   numbering: HeadingNumbering,
   force = false
 ): string {
-  if (!force && !numbering.enabled) return "";
+  if (!force) return "";
   return formatHeadingNumberByPattern(level, counters, numbering);
 }
 

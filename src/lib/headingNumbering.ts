@@ -368,29 +368,27 @@ export function splitHeadingNumPrefix(
 
 interface HeadingPlanEntry {
   block: HeadingBlock;
+  /** Whether this heading level is governed by a non-empty template pattern */
+  managed: boolean;
   shouldNumber: boolean;
   /** Clean title text (with any unsplit legacy manual prefix removed) */
   cleanText: string;
   /** Current effective prefix (explicit numPrefix, or detected unsplit legacy prefix) */
   actualPrefix: string;
-  /** Deterministic target prefix according to template pattern */
+  /** Deterministic target prefix according to template pattern (only meaningful when `managed === true`) */
   expectedPrefix: string;
   /** Counter snapshot when this heading is numbered */
   counters: [number, number, number, number] | null;
 }
 
-function hasAnyNumberingPattern(numbering: HeadingNumbering): boolean {
-  return Boolean(
-    numbering.h1Pattern.trim() ||
-      numbering.h2Pattern.trim() ||
-      numbering.h3Pattern.trim() ||
-      numbering.h4Pattern.trim()
-  );
-}
-
 /**
  * Single deterministic multi-level heading numbering state machine shared by
  * both `renumberDocumentHeadings` and `checkHeadingNumberingCompliance`.
+ *
+ * Level management rule:
+ * - If a heading's level has an empty pattern (`""`) in `numbering`, that level is
+ *   **unmanaged**: its counters still advance/reset structurally, but its existing
+ *   `numPrefix`/`text` is preserved verbatim (never flagged as mismatch and never stripped).
  */
 function computeHeadingNumberingPlan(
   blocks: DocBlock[],
@@ -402,6 +400,9 @@ function computeHeadingNumberingPlan(
 
   for (const b of blocks) {
     if (b.type !== "heading") continue;
+
+    const levelPattern = getPatternForLevel(b.level, numbering).trim();
+    const managed = levelPattern.length > 0;
 
     // Extract actual prefix & clean text (handles both structured `<num>` and legacy inline prefixes)
     let actualPrefix = b.numPrefix ?? "";
@@ -441,8 +442,9 @@ function computeHeadingNumberingPlan(
     if (!shouldNumber) {
       plan.push({
         block: b,
+        managed,
         shouldNumber: false,
-        cleanText: b.numbered === false ? b.text : cleanText,
+        cleanText: b.numbered === false || !managed ? b.text : cleanText,
         actualPrefix: b.numPrefix ?? "",
         expectedPrefix: "",
         counters: null,
@@ -456,6 +458,20 @@ function computeHeadingNumberingPlan(
       counters[j] = 0;
     }
 
+    if (!managed) {
+      // Unmanaged level (empty pattern): keep existing prefix & text verbatim
+      plan.push({
+        block: b,
+        managed: false,
+        shouldNumber: true,
+        cleanText: b.text,
+        actualPrefix,
+        expectedPrefix: b.numPrefix ?? "",
+        counters: [counters[0], counters[1], counters[2], counters[3]],
+      });
+      continue;
+    }
+
     const expectedPrefix = formatHeadingNumberByPattern(
       b.level,
       counters,
@@ -464,6 +480,7 @@ function computeHeadingNumberingPlan(
 
     plan.push({
       block: b,
+      managed: true,
       shouldNumber: true,
       cleanText,
       actualPrefix,
@@ -476,13 +493,20 @@ function computeHeadingNumberingPlan(
 }
 
 /**
- * Deterministically recompute `numPrefix` for all numbered headings in the document.
- * Skips headings with `numbered === false` and non-numbered H1 titles matching `NON_NUMBERED_HEADING_RE`.
+ * Deterministically recompute `numPrefix` for all managed numbered headings in the document.
+ * - When `numbering.enabled === false` (unless `opts.force === true`), returns a no-op without modifying any headings.
+ * - Levels whose template pattern is empty (`""`) are unmanaged and preserved verbatim (never stripped).
+ * - Skips headings with `numbered === false` and non-numbered H1 titles matching `NON_NUMBERED_HEADING_RE`.
  */
 export function renumberDocumentHeadings(
   blocks: DocBlock[],
-  numbering: HeadingNumbering
+  numbering: HeadingNumbering,
+  opts?: { force?: boolean }
 ): { blocks: DocBlock[]; changes: HeadingRenumberChange[] } {
+  if (!numbering.enabled && !opts?.force) {
+    return { blocks, changes: [] };
+  }
+
   const plan = computeHeadingNumberingPlan(blocks, numbering);
   const planById = new Map<string, HeadingPlanEntry>();
   for (const entry of plan) {
@@ -493,7 +517,7 @@ export function renumberDocumentHeadings(
   const nextBlocks = blocks.map((b) => {
     if (b.type !== "heading") return b;
     const entry = planById.get(b.id);
-    if (!entry) return b;
+    if (!entry || !entry.managed) return b;
 
     const currentPrefix = b.numPrefix ?? "";
     const targetPrefix = entry.expectedPrefix;
@@ -632,6 +656,10 @@ function isExternalLawOrBookReference(text: string, matchStart: number): boolean
 /**
  * Check all headings against the template's multi-level numbering rules and
  * detect potentially stale chapter/section cross-references in body content.
+ *
+ * - When `numbering.enabled === false`, heading prefix compliance checks are skipped
+ *   (no-op), while body cross-reference validation still runs when numbered headings exist.
+ * - Heading levels whose template pattern is empty (`""`) are unmanaged and never flagged.
  */
 export function checkHeadingNumberingCompliance(
   blocks: DocBlock[],
@@ -646,13 +674,20 @@ export function checkHeadingNumberingCompliance(
   const validMultiLevels = new Set<string>();
   const validHeadingNumbers = new Set<string>();
 
-  const checkPatterns = hasAnyNumberingPattern(numbering);
+  const checkPatterns = Boolean(numbering.enabled);
 
   for (const entry of plan) {
-    const { block, shouldNumber, cleanText, actualPrefix, expectedPrefix, counters } =
-      entry;
+    const {
+      block,
+      managed,
+      shouldNumber,
+      cleanText,
+      actualPrefix,
+      expectedPrefix,
+      counters,
+    } = entry;
 
-    if (shouldNumber && expectedPrefix) {
+    if (checkPatterns && managed && shouldNumber && expectedPrefix) {
       expectedPrefixes.set(block.id, expectedPrefix);
     }
 
@@ -675,8 +710,8 @@ export function checkHeadingNumberingCompliance(
         validMultiLevels.add(tokens.multiLevelKey);
         validHeadingNumbers.add(tokens.multiLevelKey);
       }
-    } else if (shouldNumber && counters) {
-      // Also record structural counter for numbered headings without prefix yet
+    } else if (checkPatterns && managed && shouldNumber && counters) {
+      // Also record structural counter for managed headings that haven't been prefixed yet
       if (block.level === 1 && counters[0] > 0) {
         validChapters.add(counters[0]);
       } else if (block.level === 2 && counters[0] > 0 && counters[1] > 0) {
@@ -697,7 +732,7 @@ export function checkHeadingNumberingCompliance(
       }
     }
 
-    if (!checkPatterns) continue;
+    if (!checkPatterns || !managed) continue;
 
     // Compliance check: mismatch in prefix or unsplit legacy prefix
     const storedPrefix = block.numPrefix ?? "";
@@ -841,4 +876,158 @@ export function checkHeadingNumberingCompliance(
     expectedPrefixes,
     validHeadingNumbers,
   };
+}
+
+export interface ChangedNumberReferenceHit {
+  blockId: string;
+  referenceText: string;
+  headingBlockId: string;
+  headingText: string;
+  oldPrefix: string;
+  newPrefix: string;
+  message: string;
+  suggestion: string;
+}
+
+/**
+ * After `renumberDocumentHeadings` shifts heading numbers (e.g. Chapter 2 -> Chapter 3),
+ * body references like "见第二章" may still point to an *existing* chapter number that now
+ * refers to a different chapter! This helper finds all body cross-references that matched
+ * a heading's old number whose numeric value shifted, so Wave 2 UI can alert the user.
+ */
+export function findReferencesToChangedNumbers(
+  blocks: DocBlock[],
+  changes: HeadingRenumberChange[]
+): ChangedNumberReferenceHit[] {
+  if (changes.length === 0) return [];
+
+  const shiftedChapters = new Map<number, HeadingRenumberChange>();
+  const shiftedSections = new Map<number, HeadingRenumberChange>();
+  const shiftedMultiLevels = new Map<string, HeadingRenumberChange>();
+
+  for (const ch of changes) {
+    if (!ch.oldPrefix.trim()) continue;
+    const lvl = ch.level ?? 1;
+    const oldTok = extractActualNumberTokensFromHeading(ch.oldPrefix, lvl);
+    const newTok = extractActualNumberTokensFromHeading(ch.newPrefix, lvl);
+
+    if (
+      oldTok.chapterNum !== undefined &&
+      oldTok.chapterNum !== newTok.chapterNum
+    ) {
+      shiftedChapters.set(oldTok.chapterNum, ch);
+    }
+    if (
+      oldTok.sectionNum !== undefined &&
+      oldTok.sectionNum !== newTok.sectionNum
+    ) {
+      shiftedSections.set(oldTok.sectionNum, ch);
+    }
+    if (
+      oldTok.multiLevelKey !== undefined &&
+      oldTok.multiLevelKey !== newTok.multiLevelKey
+    ) {
+      shiftedMultiLevels.set(oldTok.multiLevelKey, ch);
+    }
+  }
+
+  if (
+    shiftedChapters.size === 0 &&
+    shiftedSections.size === 0 &&
+    shiftedMultiLevels.size === 0
+  ) {
+    return [];
+  }
+
+  const hits: ChangedNumberReferenceHit[] = [];
+  const seen = new Set<string>();
+
+  const chapterRefRe = new RegExp(
+    `(?:(?:见|参见|详见|参阅|参考|如|据|在)\\s*第(${ZH_NUM_CLASS}+|\\d+)章|第(${ZH_NUM_CLASS}+|\\d+)章(?:所述|所示|规定|内容|要求))`,
+    "g"
+  );
+  const multiSecRefRe =
+    /(?:(?:见|参见|详见|参阅|参考|如)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*(?:小?节|章|部分)|(?:见|参见|详见|参阅)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})(?!\s*(?:[\d.%％万亿元倍年月日版米吨]|公里|千瓦|GB\b|MB\b|TB\b|G\b|ms\b|Hz\b))|第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*小?节)/g;
+  const singleSecRefRe = new RegExp(
+    `(?:见|参见|详见|参阅|参考|如)\\s*第(${ZH_NUM_CLASS}+|\\d+)节`,
+    "g"
+  );
+  const enRefRe =
+    /\b(?:see|refer\s+to)\s+(Chapter|Section|Sec\.?)\s+(\d+(?:\.\d+)*)\b/gi;
+
+  const recordHit = (
+    blockId: string,
+    referenceText: string,
+    change: HeadingRenumberChange
+  ) => {
+    const key = `${blockId}::${referenceText}::${change.blockId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const oldP = change.oldPrefix.trim();
+    const newP = change.newPrefix.trim() || "(无编号)";
+    hits.push({
+      blockId,
+      referenceText,
+      headingBlockId: change.blockId,
+      headingText: change.text,
+      oldPrefix: change.oldPrefix,
+      newPrefix: change.newPrefix,
+      message: `正文交叉引用“${referenceText}”对应的原标题“${oldP} ${change.text}”已重排为“${newP} ${change.text}”，请确认引用是否需要同步更新`,
+      suggestion: `将“${referenceText}”核对更新为新编号“${newP}”`,
+    });
+  };
+
+  for (const b of blocks) {
+    const text = extractBlockBodyText(b);
+    if (!text) continue;
+
+    chapterRefRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = chapterRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const chapNum = parseChineseNumeral(m[1] ?? m[2]);
+      if (chapNum !== null) {
+        const ch = shiftedChapters.get(chapNum);
+        if (ch) recordHit(b.id, m[0].trim(), ch);
+      }
+    }
+
+    multiSecRefRe.lastIndex = 0;
+    while ((m = multiSecRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const secKey = m[1] ?? m[2] ?? m[3];
+      if (secKey) {
+        const ch = shiftedMultiLevels.get(secKey);
+        if (ch) recordHit(b.id, m[0].trim(), ch);
+      }
+    }
+
+    singleSecRefRe.lastIndex = 0;
+    while ((m = singleSecRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const secNum = parseChineseNumeral(m[1]);
+      if (secNum !== null) {
+        const ch = shiftedSections.get(secNum);
+        if (ch) recordHit(b.id, m[0].trim(), ch);
+      }
+    }
+
+    enRefRe.lastIndex = 0;
+    while ((m = enRefRe.exec(text)) !== null) {
+      const kind = m[1].toLowerCase();
+      const refNum = m[2];
+      if (refNum.includes(".")) {
+        const ch = shiftedMultiLevels.get(refNum);
+        if (ch) recordHit(b.id, m[0].trim(), ch);
+      } else {
+        const n = Number(refNum);
+        const ch = kind.startsWith("chap")
+          ? shiftedChapters.get(n)
+          : shiftedSections.get(n) ?? shiftedChapters.get(n);
+        if (ch) recordHit(b.id, m[0].trim(), ch);
+      }
+    }
+  }
+
+  return hits;
 }

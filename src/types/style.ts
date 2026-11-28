@@ -68,10 +68,19 @@ export interface TypographySet {
 }
 
 export interface HeadingNumbering {
+  /**
+   * 编号规范管理开关（供 AI 写作参考、Lint 合规定检与确定性一键重排使用）。
+   * 编译与预览渲染阶段永不自动注入编号前缀，标题始终直接输出 `numPrefix + text`。
+   * 为 `false` 时，Lint 编号合规检查与 `renumberDocumentHeadings` 默认均为 no-op（保留交叉引用检查）。
+   */
   enabled: boolean;
+  /** 一级标题编号模板（留空表示该级不受管，不校验且重排时保留原有前缀） */
   h1Pattern: string;
+  /** 二级标题编号模板（留空表示该级不受管） */
   h2Pattern: string;
+  /** 三级标题编号模板（留空表示该级不受管） */
   h3Pattern: string;
+  /** 四级标题编号模板（留空表示该级不受管） */
   h4Pattern: string;
 }
 

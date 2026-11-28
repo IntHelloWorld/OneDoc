@@ -409,7 +409,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: false,
+      enabled: true,
       h1Pattern: "{zh1}、",
       h2Pattern: "（{zh2}）",
       h3Pattern: "{n3}.",
@@ -587,7 +587,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: false,
+      enabled: true,
       h1Pattern: "{n1} ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
@@ -766,7 +766,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: false,
+      enabled: true,
       h1Pattern: "第{zh1}章 ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",

@@ -32,7 +32,7 @@ function escapeCdata(code: string): string {
   return code.replace(/]]>/g, "]]]]><![CDATA[>");
 }
 
-const VALID_ENTITY_RE = /^&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/;
+const VALID_ENTITY_RE = /^&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/;
 
 function decodeXmlEntities(
   raw: string,
@@ -75,6 +75,7 @@ function decodeXmlEntities(
     else if (entity === "&gt;") out += ">";
     else if (entity === "&quot;") out += '"';
     else if (entity === "&apos;") out += "'";
+    else if (entity === "&nbsp;") out += "\u00A0";
     else if (entity.startsWith("&#x") || entity.startsWith("&#X")) {
       const cp = parseInt(entity.slice(3, -1), 16);
       out += Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
@@ -738,21 +739,30 @@ function isSafeColorValue(color: string): boolean {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c) || /^[a-zA-Z]{3,20}$/.test(c);
 }
 
+/**
+ * Unified `doc.xml` image src security policy (aligned with Rust `od_format.rs`):
+ * ONLY permits:
+ * - `assets/<safe-filename>` (single segment under `assets/`, no traversal or backslashes)
+ * - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp|tiff);base64,...`
+ * - `http://` or `https://` URLs (retained as-is, never fetched locally)
+ * Rejects absolute paths (`C:\...`, `/...`), UNC paths (`\\host\share`), `file:`,
+ * `javascript:`, `data:image/svg+xml`, `data:text/html`, and relative `..` paths.
+ */
 function isSafeImageSrc(src: string): boolean {
   const trimmed = src.trim();
   if (!trimmed) return false;
-  // Block scriptable URI schemes
-  if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return false;
-  // For data URIs, allow only raster image base64 payloads (block data:text/html and data:image/svg+xml XSS)
+  if (/^assets\/[A-Za-z0-9._-]+$/.test(trimmed)) {
+    return trimmed !== "assets/." && trimmed !== "assets/..";
+  }
   if (/^data:/i.test(trimmed)) {
     return /^data:image\/(?:png|jpe?g|gif|webp|bmp|tiff?);base64,[A-Za-z0-9+/=\s]+$/i.test(
       trimmed
     );
   }
-  // Reject path traversal segments in relative/asset paths
-  const normalized = trimmed.replace(/\\/g, "/");
-  if (normalized.split("/").some((seg) => seg === "..")) return false;
-  return true;
+  if (/^https?:\/\/[^\s<>"]+$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 function checkElementAttributes(
@@ -1052,7 +1062,13 @@ function flattenTopLevelElements(
 }
 
 export interface OdXmlParseOptions {
+  /** Active template heading numbering rules used to auto-wrap unprefixed heading numbers into `<num>` */
   numbering?: HeadingNumbering;
+  /**
+   * All block IDs from the baseline document **including any blocks deleted in the proposed XML**.
+   * Callers MUST pass the full baseline ID set when parsing AI/user edit proposals so newly inserted
+   * blocks never reuse a deleted block's ID and cause `docDiff` to misalign a delete+add as `modified`.
+   */
   existingIds?: Set<string>;
 }
 
@@ -1701,6 +1717,9 @@ function parseOdXmlInternal(
  * - Auto-heals lone `&` (e.g. `R&D`) and handles `<![CDATA[...]]>`.
  * - Strips disallowed presentational attributes (`style`, `font`, `face`, `size`, `class`, `bgcolor`, `width`, etc.) with warnings.
  * - Allocates short stable IDs for missing or duplicated block IDs.
+ *   **Important `existingIds` contract**: when normalizing an edited proposal against a baseline
+ *   document, pass ALL baseline block IDs (including blocks removed in the proposal) in `opts.existingIds`
+ *   so new blocks never recycle a deleted block's ID and confuse `docDiff` anchor matching.
  * - Auto-wraps unprefixed heading numbers into `<num>` when `opts.numbering` is provided, leaving ambiguous cases as plain text with a warning.
  */
 export function odXmlToBlocks(
@@ -1875,7 +1894,14 @@ export interface ReadOdXmlSliceResult {
   startLine: number;
   endLine: number;
   totalLines: number;
+  /**
+   * Optimistic-lock revision token:
+   * - When `opts.sectionId` is provided: hash of **that section slice** (so edits to unrelated sections do not trigger false conflicts).
+   * - When `opts.sectionId` is omitted: hash of the entire `doc.xml` document.
+   */
   revision: string;
+  /** Whole-document revision hash (always computed over full `doc.xml`) */
+  docRevision: string;
   error?: string;
 }
 
@@ -1901,7 +1927,8 @@ function findLineRangeForSectionOrBlock(
 
 /**
  * Read a 1-based inclusive line slice or virtual section slice from `doc.xml`,
- * returning its optimistic-lock `revision` token for safe subsequent edits.
+ * returning an optimistic-lock `revision` token scoped to the section (when `sectionId`
+ * is specified) or to the whole document (otherwise), plus `docRevision`.
  */
 export function readOdXmlSlice(
   xml: string,
@@ -1910,25 +1937,27 @@ export function readOdXmlSlice(
   const normXml = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normXml.split("\n");
   const totalLines = lines.length;
-  const revision = computeOdXmlRevision(normXml);
+  const docRevision = computeOdXmlRevision(normXml);
 
   let startLine = 1;
   let endLine = totalLines;
+  let sectionRange: { startLine: number; endLine: number } | null = null;
 
   if (opts?.sectionId) {
-    const range = findLineRangeForSectionOrBlock(normXml, opts.sectionId);
-    if (!range) {
+    sectionRange = findLineRangeForSectionOrBlock(normXml, opts.sectionId);
+    if (!sectionRange) {
       return {
         content: "",
         startLine: 0,
         endLine: 0,
         totalLines,
-        revision,
+        revision: docRevision,
+        docRevision,
         error: `未找到指定的章节或区块 ID: "${opts.sectionId}"`,
       };
     }
-    startLine = range.startLine;
-    endLine = range.endLine;
+    startLine = sectionRange.startLine;
+    endLine = sectionRange.endLine;
   }
 
   if (opts?.startLine !== undefined) {
@@ -1942,21 +1971,40 @@ export function readOdXmlSlice(
   endLine = Math.max(startLine, Math.min(endLine, totalLines));
 
   const content = lines.slice(startLine - 1, endLine).join("\n");
+  const revision = sectionRange
+    ? computeOdXmlRevision(
+        lines
+          .slice(sectionRange.startLine - 1, sectionRange.endLine)
+          .join("\n")
+      )
+    : docRevision;
+
   return {
     content,
     startLine,
     endLine,
     totalLines,
     revision,
+    docRevision,
   };
 }
 
 export interface ApplyOdXmlEditOptions {
   oldText: string;
   newText: string;
+  /**
+   * Optimistic-lock revision token returned by `readOdXmlSlice`:
+   * - When `sectionId` is set, checked against that section slice's revision (enabling conflict-free concurrent edits across different sections).
+   * - When `sectionId` is omitted, checked against the full document's revision.
+   */
   expectedRevision?: string;
   sectionId?: string;
   numbering?: HeadingNumbering;
+  /**
+   * All block IDs from the baseline document **including blocks deleted by this edit**.
+   * Callers MUST pass the complete baseline ID set so newly created blocks never reuse a deleted
+   * block's ID and trick `docDiff` into aligning a delete+insert as a `modified` block.
+   */
   existingIds?: Set<string>;
 }
 
@@ -1964,7 +2012,10 @@ export interface ApplyOdXmlEditResult {
   ok: boolean;
   xml: string;
   blocks: DocBlock[];
+  /** Whole-document revision hash after edit (or current whole-document revision on failure) */
   revision: string;
+  /** Updated section-slice revision when `opts.sectionId` was specified */
+  sectionRevision?: string;
   warnings: XmlNormalizeWarning[];
   error?: string;
   errorLine?: number;
@@ -1984,43 +2035,24 @@ function countOccurrences(haystack: string, needle: string): number {
 
 /**
  * Apply a targeted XML edit with:
- * - Optimistic concurrency control (`expectedRevision`)
+ * - Optimistic concurrency control (`expectedRevision`, section-scoped when `sectionId` is set)
  * - Optional section scoping (`sectionId`)
  * - Uniqueness check for `oldText`
  * - Automatic restricted-XHTML syntax validation and normalization (errors carry exact line numbers)
+ *
+ * **Important `existingIds` contract**: pass ALL baseline document block IDs (including any IDs
+ * deleted in `newText`) via `opts.existingIds` so newly added blocks without `id` never recycle
+ * deleted IDs and break `docDiff` delete+add alignment.
  */
 export function applyOdXmlEdit(
   xml: string,
   opts: ApplyOdXmlEditOptions
 ): ApplyOdXmlEditResult {
   const normXml = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const currentRevision = computeOdXmlRevision(normXml);
-
-  if (opts.expectedRevision && opts.expectedRevision !== currentRevision) {
-    return {
-      ok: false,
-      xml: normXml,
-      blocks: [],
-      revision: currentRevision,
-      warnings: [],
-      conflict: true,
-      error: `文档版本已变更（乐观锁拒绝）：期望版本 ${opts.expectedRevision}，当前版本 ${currentRevision}，请重新读取后再编辑`,
-    };
-  }
+  const currentDocRevision = computeOdXmlRevision(normXml);
 
   const oldText = opts.oldText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const newText = opts.newText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-
-  if (!oldText) {
-    return {
-      ok: false,
-      xml: normXml,
-      blocks: [],
-      revision: currentRevision,
-      warnings: [],
-      error: "oldText 不能为空，请提供要替换的目标 XML 片段",
-    };
-  }
 
   let candidateXml: string;
 
@@ -2031,7 +2063,7 @@ export function applyOdXmlEdit(
         ok: false,
         xml: normXml,
         blocks: [],
-        revision: currentRevision,
+        revision: currentDocRevision,
         warnings: [],
         error: `未找到指定的章节或区块 ID: "${opts.sectionId}"`,
       };
@@ -2041,6 +2073,35 @@ export function applyOdXmlEdit(
     const beforeLines = lines.slice(0, range.startLine - 1);
     const targetSlice = lines.slice(range.startLine - 1, range.endLine).join("\n");
     const afterLines = lines.slice(range.endLine);
+    const currentSectionRevision = computeOdXmlRevision(targetSlice);
+
+    if (
+      opts.expectedRevision &&
+      opts.expectedRevision !== currentSectionRevision
+    ) {
+      return {
+        ok: false,
+        xml: normXml,
+        blocks: [],
+        revision: currentDocRevision,
+        sectionRevision: currentSectionRevision,
+        warnings: [],
+        conflict: true,
+        error: `章节 "${opts.sectionId}" 内容已变更（节级乐观锁拒绝）：期望版本 ${opts.expectedRevision}，当前节版本 ${currentSectionRevision}，请重新读取该节后再编辑`,
+      };
+    }
+
+    if (!oldText) {
+      return {
+        ok: false,
+        xml: normXml,
+        blocks: [],
+        revision: currentDocRevision,
+        sectionRevision: currentSectionRevision,
+        warnings: [],
+        error: "oldText 不能为空，请提供要替换的目标 XML 片段",
+      };
+    }
 
     const hits = countOccurrences(targetSlice, oldText);
     if (hits === 0) {
@@ -2048,7 +2109,8 @@ export function applyOdXmlEdit(
         ok: false,
         xml: normXml,
         blocks: [],
-        revision: currentRevision,
+        revision: currentDocRevision,
+        sectionRevision: currentSectionRevision,
         warnings: [],
         error: `在章节 "${opts.sectionId}"（第 ${range.startLine}-${range.endLine} 行）中未找到匹配的 oldText`,
       };
@@ -2058,7 +2120,8 @@ export function applyOdXmlEdit(
         ok: false,
         xml: normXml,
         blocks: [],
-        revision: currentRevision,
+        revision: currentDocRevision,
+        sectionRevision: currentSectionRevision,
         warnings: [],
         error: `oldText 在章节 "${opts.sectionId}" 中命中了 ${hits} 处，请提供更多上下文以唯一定位`,
       };
@@ -2072,13 +2135,39 @@ export function applyOdXmlEdit(
 
     candidateXml = [...beforeLines, replacedSlice, ...afterLines].join("\n");
   } else {
+    if (
+      opts.expectedRevision &&
+      opts.expectedRevision !== currentDocRevision
+    ) {
+      return {
+        ok: false,
+        xml: normXml,
+        blocks: [],
+        revision: currentDocRevision,
+        warnings: [],
+        conflict: true,
+        error: `文档版本已变更（乐观锁拒绝）：期望版本 ${opts.expectedRevision}，当前版本 ${currentDocRevision}，请重新读取后再编辑`,
+      };
+    }
+
+    if (!oldText) {
+      return {
+        ok: false,
+        xml: normXml,
+        blocks: [],
+        revision: currentDocRevision,
+        warnings: [],
+        error: "oldText 不能为空，请提供要替换的目标 XML 片段",
+      };
+    }
+
     const hits = countOccurrences(normXml, oldText);
     if (hits === 0) {
       return {
         ok: false,
         xml: normXml,
         blocks: [],
-        revision: currentRevision,
+        revision: currentDocRevision,
         warnings: [],
         error: "未在当前文档 XML 中找到匹配的 oldText",
       };
@@ -2088,7 +2177,7 @@ export function applyOdXmlEdit(
         ok: false,
         xml: normXml,
         blocks: [],
-        revision: currentRevision,
+        revision: currentDocRevision,
         warnings: [],
         error: `oldText 在文档中命中了 ${hits} 处，请提供更多上下文或指定 sectionId 以唯一定位`,
       };
@@ -2112,18 +2201,36 @@ export function applyOdXmlEdit(
       ok: false,
       xml: normXml,
       blocks: [],
-      revision: currentRevision,
+      revision: currentDocRevision,
       warnings: parsed.warnings,
       error: parsed.error,
       errorLine: parsed.errorLine,
     };
   }
 
+  const nextDocRevision = computeOdXmlRevision(parsed.normalizedXml);
+  let nextSectionRevision: string | undefined;
+  if (opts.sectionId) {
+    const updatedRange = findLineRangeForSectionOrBlock(
+      parsed.normalizedXml,
+      opts.sectionId
+    );
+    if (updatedRange) {
+      const nextLines = parsed.normalizedXml.split("\n");
+      nextSectionRevision = computeOdXmlRevision(
+        nextLines
+          .slice(updatedRange.startLine - 1, updatedRange.endLine)
+          .join("\n")
+      );
+    }
+  }
+
   return {
     ok: true,
     xml: parsed.normalizedXml,
     blocks: parsed.blocks,
-    revision: computeOdXmlRevision(parsed.normalizedXml),
+    revision: nextDocRevision,
+    sectionRevision: nextSectionRevision,
     warnings: parsed.warnings,
   };
 }
