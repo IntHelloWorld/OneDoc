@@ -328,8 +328,43 @@ fn extract_docx_style_profile(
 }
 
 #[tauri::command]
+async fn analyze_docx_styles(
+    path: String,
+    base_profile: StyleProfile,
+) -> Result<docx_inspector::DocxStyleAnalysis, String> {
+    tokio::task::spawn_blocking(move || docx_inspector::analyze_docx_styles(&path, base_profile))
+        .await
+        .map_err(|e| format!("DOCX 样式分析任务失败: {e}"))?
+}
+
+#[tauri::command]
+fn apply_role_mapping_to_profile(
+    analysis: docx_inspector::DocxStyleAnalysis,
+    mapping: std::collections::HashMap<String, String>,
+) -> StyleProfile {
+    docx_inspector::apply_role_mapping_to_profile(&analysis, &mapping)
+}
+
+#[tauri::command]
 fn import_docx_to_ast(path: String, style_profile_id: String) -> Result<DocDocument, String> {
     docx_inspector::import_docx_to_ast(&path, &style_profile_id)
+}
+
+#[tauri::command]
+async fn import_docx_to_ast_with_mapping(
+    path: String,
+    style_profile_id: String,
+    role_overrides: Option<std::collections::HashMap<String, String>>,
+) -> Result<DocDocument, String> {
+    tokio::task::spawn_blocking(move || {
+        docx_inspector::import_docx_to_ast_with_mapping(
+            &path,
+            &style_profile_id,
+            role_overrides.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("带角色映射导入 DOCX 任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -437,7 +472,10 @@ pub fn run() {
             export_pdf,
             check_installed_fonts,
             extract_docx_style_profile,
+            analyze_docx_styles,
+            apply_role_mapping_to_profile,
             import_docx_to_ast,
+            import_docx_to_ast_with_mapping,
             extract_docx_text,
             open_external_url,
             llm_proxy::llm_chat_stream,
