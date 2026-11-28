@@ -86,6 +86,7 @@ export interface TableStyleSpec {
 }
 
 export interface StyleProfile {
+  schemaVersion?: number;
   id: string;
   name: string;
   description: string;
@@ -96,6 +97,52 @@ export interface StyleProfile {
   typography: TypographySet;
   numbering: HeadingNumbering;
   table: TableStyleSpec;
+}
+
+export interface OdStyleFile {
+  format: "onedoc-style";
+  schemaVersion: number;
+  profile: StyleProfile;
+}
+
+/** Flat RFC 6901 JSON Pointer map, e.g. { "/headerFooter/headerText": "XX标书" } */
+export type DocStyleOverrides = Record<string, unknown>;
+
+export interface StyleOverrideConflict {
+  pointer: string;
+  label: string;
+  oldTemplateValue: unknown;
+  newTemplateValue: unknown;
+  overrideValue: unknown;
+}
+
+export type InferredRole =
+  | "title"
+  | "subtitle"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "h4"
+  | "body"
+  | "quote"
+  | "caption"
+  | "ignore";
+
+export interface InferredRoleCluster {
+  clusterId: string;
+  suggestedRole: InferredRole | string;
+  confidence: number;
+  paragraphCount: number;
+  sampleTexts: string[];
+  spec: TextStyleSpec;
+  detectedNumberingPattern?: string | null;
+}
+
+export interface DocxStyleAnalysis {
+  profile: StyleProfile;
+  summary: string[];
+  clusters: InferredRoleCluster[];
+  warnings: string[];
 }
 
 export interface ExtractedStyleResult {

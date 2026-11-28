@@ -1,6 +1,6 @@
 import type { DocDocument } from "./document";
 
-export type FileKind = "onedoc" | "docx" | "md" | "txt" | "pdf" | "dir";
+export type FileKind = "od" | "onedoc" | "docx" | "md" | "txt" | "pdf" | "dir";
 
 export interface FileTreeNode {
   name: string;
@@ -30,4 +30,4 @@ export interface WorkspaceSearchHit {
   matchCount: number;
 }
 
-export type ViewMode = "preview" | "split" | "source";
+export type ViewMode = "preview" | "docx_preview" | "split" | "source";

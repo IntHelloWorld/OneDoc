@@ -59,8 +59,11 @@ function makeSpec(
   };
 }
 
+export const CURRENT_STYLE_SCHEMA_VERSION = 1;
+
 export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
   {
+    schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
     id: "modern-report",
     name: "现代技术/商业报告",
     description: "清爽微软雅黑 + Calibri 混排，适合产品白皮书、研发方案与工作汇报",
@@ -217,7 +220,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: true,
+      enabled: false,
       h1Pattern: "{n1}. ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
@@ -234,6 +237,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
   },
   {
+    schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
     id: "gov-gbt9704",
     name: "党政机关公文 (GB/T 9704)",
     description: "严格国标版心：上37下35左28右26mm、三号仿宋、28磅固定行距、一、/（一）/1. 编号",
@@ -405,7 +409,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: true,
+      enabled: false,
       h1Pattern: "{zh1}、",
       h2Pattern: "（{zh2}）",
       h3Pattern: "{n3}.",
@@ -422,6 +426,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
   },
   {
+    schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
     id: "academic-thesis",
     name: "高校学术论文模板",
     description: "宋体 + Times New Roman 小四正文、首行缩进 2 字符、标准三线表与多级章节编号",
@@ -582,7 +587,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: true,
+      enabled: false,
       h1Pattern: "{n1} ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
@@ -599,6 +604,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
   },
   {
+    schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
     id: "bid-proposal",
     name: "招投标书 / 商务方案",
     description: "深海蓝商务视觉、第X章章节体系、强可读性跨页重复表头与网格商务表格",
@@ -760,7 +766,7 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       }),
     },
     numbering: {
-      enabled: true,
+      enabled: false,
       h1Pattern: "第{zh1}章 ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",

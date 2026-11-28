@@ -1,3 +1,5 @@
+import type { DocStyleOverrides, StyleProfile } from "./style";
+
 export interface TextRun {
   text: string;
   bold?: boolean;
@@ -10,7 +12,14 @@ export interface TextRun {
 export type DocBlock =
   | { type: "title"; id: string; text: string }
   | { type: "subtitle"; id: string; text: string }
-  | { type: "heading"; id: string; level: 1 | 2 | 3 | 4; text: string }
+  | {
+      type: "heading";
+      id: string;
+      level: 1 | 2 | 3 | 4;
+      text: string;
+      numPrefix?: string;
+      numbered?: boolean;
+    }
   | {
       type: "paragraph";
       id: string;
@@ -81,7 +90,25 @@ export interface InlineDiffSpan {
   text: string;
 }
 
-export type BlockDiffKind = "unchanged" | "added" | "modified" | "deleted";
+export type BlockDiffKind =
+  | "unchanged"
+  | "added"
+  | "modified"
+  | "deleted"
+  | "numbering_batch";
+
+export interface HeadingRenumberChange {
+  blockId: string;
+  level?: 1 | 2 | 3 | 4;
+  oldPrefix: string;
+  newPrefix: string;
+  text: string;
+}
+
+export interface HeadingRenumberDiffSummary {
+  count: number;
+  changes: HeadingRenumberChange[];
+}
 
 export interface BlockDiffEntry {
   key: string;
@@ -89,6 +116,77 @@ export interface BlockDiffEntry {
   oldBlock?: DocBlock;
   newBlock?: DocBlock;
   inlineDiff?: InlineDiffSpan[];
+  /** Present on kind === "numbering_batch" summary entries */
+  numberingFolded?: HeadingRenumberDiffSummary;
+  /** Internal link from an unchanged-position heading back to its folding batch entry */
+  foldedByBatchKey?: string;
+  /** Proposed heading block to apply when its folding batch entry is accepted */
+  proposedNumberedBlock?: DocBlock;
+}
+
+export interface OdManifest {
+  format: "onedoc-document" | string;
+  schemaVersion: number;
+  docId: string;
+  title: string;
+  templateId: string;
+  templateName: string;
+  templateHash: string;
+  updatedAt: string;
+}
+
+export interface OdPackagePayload {
+  path: string;
+  manifest: OdManifest;
+  document: DocDocument;
+  docXml: string;
+  templateSnapshot: StyleProfile;
+  docOverrides: DocStyleOverrides;
+  assets: Record<string, string>;
+  warnings: string[];
+}
+
+export interface OdSaveResult {
+  path: string;
+  manifest: OdManifest;
+  docXml: string;
+  document: DocDocument;
+  assets: Record<string, string>;
+  assetsWritten: number;
+  assetsRemoved: number;
+  warnings: string[];
+}
+
+export type XmlNormalizeWarningKind =
+  | "stripped-attribute"
+  | "stripped-tag"
+  | "auto-id"
+  | "duplicate-id"
+  | "auto-num-prefix"
+  | "ambiguous-num-prefix"
+  | "unescaped-ampersand"
+  | "syntax-recovered"
+  | "unknown-tag";
+
+export interface XmlNormalizeWarning {
+  kind: XmlNormalizeWarningKind | string;
+  message: string;
+  line?: number;
+  blockId?: string;
+  detail?: string;
+}
+
+export interface VirtualSectionInfo {
+  sectionId: string;
+  level: 0 | 1 | 2 | 3 | 4;
+  numPrefix?: string;
+  title: string;
+  displayTitle: string;
+  startLine: number;
+  endLine: number;
+  blockCount: number;
+  charCount: number;
+  blockIds: string[];
 }
 
 export interface PendingDiff {
