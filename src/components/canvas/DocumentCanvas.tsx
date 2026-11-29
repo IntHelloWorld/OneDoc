@@ -7,7 +7,7 @@ import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
 import { FindReplaceBar } from "../FindReplaceBar";
-import { PagedPreview } from "../PagedPreview";
+import { PagedPreview } from "../preview/PagedPreview";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
 import { CanvasBanners } from "./CanvasBanners";
 import { LiveOdDocxPreview } from "./LiveOdDocxPreview";

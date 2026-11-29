@@ -39,8 +39,8 @@ import {
   NON_NUMBERED_HEADING_RE,
   splitHeadingNumPrefix,
   stripAutoNumberingPrefix,
-} from "../lib/headingNumbering";
-import { parseInlineRuns, runsToMarkdown } from "../lib/markdownCodec";
+} from "../../lib/numbering";
+import { parseInlineRuns, runsToMarkdown } from "../../lib/markdownCodec";
 import {
   buildFontFamily,
   getHeadingDisplayPrefix,
@@ -48,20 +48,17 @@ import {
   getPageSheetStyle,
   specToCss,
   type HeadingDisplayMap,
-} from "../lib/styleCssMapper";
-import {
-  isTauriRuntime,
-  pickImageFile,
-  readLocalImageDataUri,
-} from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/styleCssMapper";
+import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
+import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
+import { useAppStore } from "../../store/useAppStore";
 import type {
   BlockDiffEntry,
   DocBlock,
   InlineDiffSpan,
   TextRun,
-} from "../types/document";
-import type { StyleProfile } from "../types/style";
+} from "../../types/document";
+import type { StyleProfile } from "../../types/style";
 
 interface PagedPreviewProps {
   onFocusPromptForBlock?: (blockId: string) => void;
