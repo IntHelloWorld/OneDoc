@@ -1,0 +1,8 @@
+# Mechanical normalization commits ignored by `git blame`.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# chore(git): normalize line endings with .gitattributes
+c4de00ea614faf368c4a7ee5be0f8848de9c0634
+
+# chore(rust): run cargo fmt baseline
+18cb7481c436302b8b6b87117989701f7f380b34
