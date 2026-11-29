@@ -243,10 +243,26 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     const _exhaustiveKnownApi: AssertKnownApiExhaustive = true;
     expect(_exhaustiveKnownApi).toBe(true);
 
-    // 1. Zero duplicate inline AGENT_TOOLS definition in agentEngine.ts
-    const feSource = readRepoTextFile("src", "lib", "agentEngine.ts");
-    expect(feSource).toContain("const AGENT_TOOLS = toOpenAiToolSchemas();");
-    expect(feSource).not.toContain("const AGENT_TOOLS = [");
+    // 1. Zero duplicate inline AGENT_TOOLS definition in src/lib/agent/
+    const browserFallbackSource = readRepoTextFile(
+      "src",
+      "lib",
+      "agent",
+      "browserFallback.ts"
+    );
+    expect(browserFallbackSource).toContain(
+      "const AGENT_TOOLS = toOpenAiToolSchemas();"
+    );
+    expect(browserFallbackSource).not.toContain("const AGENT_TOOLS = [");
+    const toolRegistrySource = readRepoTextFile(
+      "src",
+      "lib",
+      "agent",
+      "toolRegistry.ts"
+    );
+    expect(toolRegistrySource).toContain(
+      "Record<OneDocToolName, ToolExecutor>"
+    );
 
     // 2. Exact 15 tool contract snapshot (names, labels, parameter keys, required keys)
     const openAiTools = toOpenAiToolSchemas();

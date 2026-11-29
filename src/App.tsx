@@ -8,7 +8,7 @@ import { StyleRoleMappingModal } from "./components/StyleRoleMappingModal";
 import { StyleStudioModal } from "./components/StyleStudioModal";
 import { TitleBar } from "./components/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
-import { initPiSidecar } from "./lib/agentEngine";
+import { bindAgentStoreLifecycle, initPiSidecar } from "./lib/agentEngine";
 import {
   getWorkspaceWatchStatus,
   isTauriRuntime,
@@ -46,6 +46,7 @@ export default function App() {
   const setFindReplaceOpen = useAppStore((s) => s.setFindReplaceOpen);
 
   useEffect(() => {
+    const unbindAgentLifecycle = bindAgentStoreLifecycle();
     if (isTauriRuntime()) {
       void initPiSidecar();
       void initInstalledStyles().finally(() => {
@@ -56,6 +57,9 @@ export default function App() {
     } else {
       void initInstalledStyles();
     }
+    return () => {
+      unbindAgentLifecycle();
+    };
   }, []);
 
   useEffect(() => {

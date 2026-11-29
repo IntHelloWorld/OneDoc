@@ -1,4 +1,8 @@
-import type { FileKind, FileTreeNode } from "../types/workspace.ts";
+import type {
+  FileKind,
+  FileTreeNode,
+  WorkspaceWatchStatus,
+} from "../types/workspace.ts";
 import {
   dirNamesEqualForPath,
   getRelativeSegmentsWithinRoot,
@@ -7,7 +11,6 @@ import {
   normalizeFsPath,
   pathsEqual,
 } from "./pathUtils.ts";
-import type { WorkspaceWatchStatus } from "./tauriBridge.ts";
 
 export type { WorkspaceWatchStatus };
 

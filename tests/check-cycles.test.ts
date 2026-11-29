@@ -159,21 +159,28 @@ describe("scripts/check-cycles.mjs", () => {
     );
 
     expect(res.ok).toBe(false);
-    expect(res.unexpectedCycles).toEqual([]);
+    expect(res.unexpectedCycles).toEqual([
+      "src/lib/agentEngine.ts -> src/store/useAppStore.ts -> src/lib/agentEngine.ts",
+    ]);
     expect(res.unexpectedDagViolations).toEqual([
       "common-no-feature-components: src/components/common/Button.tsx -> src/components/Modal.tsx",
       "common-no-store: src/components/common/Button.tsx -> src/store/useAppStore.ts",
       "pure-lib-no-localstorage: src/lib/pureAlgo.ts",
       "pure-lib-no-store: src/lib/pureAlgo.ts -> src/store/useAppStore.ts",
       "pure-lib-no-tauri: src/lib/pureAlgo.ts -> src/lib/tauriBridge.ts",
+      "store-no-agent: src/store/useAppStore.ts -> src/lib/agentEngine.ts",
       "store-no-components: src/store/useAppStore.ts -> src/components/Modal.tsx",
       "types-no-upward: src/types/bad.ts -> src/lib/pureAlgo.ts",
     ]);
   });
 
-  it("passes cleanly on the real workspace src/ tree with exact historical ratchet", () => {
+  it("passes cleanly on the real workspace src/ tree with zero cycles and zero DAG violations", () => {
+    expect(KNOWN_CYCLES).toEqual([]);
+    expect(KNOWN_DAG_VIOLATIONS).toEqual([]);
     const result = checkWorkspaceCycles();
     expect(result.ok).toBe(true);
+    expect(result.cycles).toEqual([]);
+    expect(result.dagViolations).toEqual([]);
     expect(result.unexpectedCycles).toEqual([]);
     expect(result.unexpectedDagViolations).toEqual([]);
     expect(result.fileCount).toBeGreaterThanOrEqual(40);

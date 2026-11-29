@@ -35,9 +35,6 @@ const REPO_ROOT = path.resolve(TEST_DIR, "..");
 const TAURI_BRIDGE_URL = pathToFileURL(
   path.join(REPO_ROOT, "src", "lib", "tauriBridge.ts")
 ).href;
-const AGENT_ENGINE_URL = pathToFileURL(
-  path.join(REPO_ROOT, "src", "lib", "agentEngine.ts")
-).href;
 
 // ============================================================================
 // In-Memory Browser Storage & Controllable Tauri Bridge Harness for Real Store
@@ -157,24 +154,18 @@ registerHooks({
         `,
       };
     }
-    if (url === AGENT_ENGINE_URL) {
-      return {
-        format: "module",
-        shortCircuit: true,
-        source: `
-          export const refreshAgentSessions = (...args) =>
-            globalThis.__ONEDOC_TEST_BRIDGE__.refreshAgentSessions(...args);
-          export const switchDocumentSession = async (p) => {
-            globalThis.__ONEDOC_TEST_BRIDGE__.switchDocumentSessionCalls.push(p);
-          };
-        `,
-      };
-    }
     return nextLoad(url, context);
   },
 });
 
 const { useAppStore } = await import("../src/store/useAppStore.ts");
+const { storeEvents } = await import("../src/store/services/storeEvents.ts");
+storeEvents.on("workspace:loaded", ({ onError }) => {
+  void bridgeState.refreshAgentSessions().catch((err) => onError?.(err));
+});
+storeEvents.on("document:switched", ({ docKey }) => {
+  bridgeState.switchDocumentSessionCalls.push(docKey);
+});
 const { BUILTIN_STYLE_PRESETS, cloneStyleProfile } = await import(
   "../src/presets/stylePresets.ts"
 );

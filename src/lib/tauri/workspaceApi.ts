@@ -4,15 +4,10 @@ import type {
   FileTreeNode,
   WorkspaceFileContent,
   WorkspaceSearchHit,
+  WorkspaceWatchStatus,
 } from "../../types/workspace";
 
-export interface WorkspaceWatchStatus {
-  watchId: number;
-  active: boolean;
-  state: string;
-  rootPath?: string;
-  reason?: string;
-}
+export type { WorkspaceWatchStatus };
 
 export interface WorkspaceChangedPayload {
   rootPath: string;

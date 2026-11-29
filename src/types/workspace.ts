@@ -27,4 +27,12 @@ export interface WorkspaceSearchHit {
   matchCount: number;
 }
 
+export interface WorkspaceWatchStatus {
+  watchId: number;
+  active: boolean;
+  state: string;
+  rootPath?: string;
+  reason?: string;
+}
+
 export type ViewMode = "preview" | "docx_preview" | "split" | "source";

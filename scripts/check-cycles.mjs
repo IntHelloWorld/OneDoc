@@ -12,18 +12,13 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
  * Explicit ratchet whitelist of historical circular dependencies in `src/`.
  * Only allowed to shrink as refactoring progresses — any new cycle fails the gate.
  */
-export const KNOWN_CYCLES = Object.freeze([
-  "src/lib/agentEngine.ts -> src/store/useAppStore.ts -> src/lib/agentEngine.ts",
-]);
+export const KNOWN_CYCLES = Object.freeze([]);
 
 /**
  * Explicit ratchet whitelist of historical DAG boundary violations in `src/`.
  * Only allowed to shrink as refactoring progresses — any new violation fails the gate.
  */
-export const KNOWN_DAG_VIOLATIONS = Object.freeze([
-  "store-no-agent: src/store/useAppStore.ts -> src/lib/agentEngine.ts",
-  "pure-lib-no-tauri: src/lib/workspaceSync.ts -> src/lib/tauriBridge.ts",
-]);
+export const KNOWN_DAG_VIOLATIONS = Object.freeze([]);
 
 const NON_PURE_LIB_EXACT = new Set([
   "src/lib/agentEngine.ts",

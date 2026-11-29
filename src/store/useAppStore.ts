@@ -4,7 +4,7 @@ import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
 } from "../presets/stylePresets";
-import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
+import { storeEvents } from "./services/storeEvents";
 import {
   DEFAULT_PROVIDER_CONFIG as BASE_DEFAULT_PROVIDER_CONFIG,
   STORAGE_PROVIDER_KEY,
@@ -2984,17 +2984,20 @@ export const useAppStore = create<AppState>((set, get) => {
     }
 
     if (pathsEqual(get().workspacePath, path)) {
-      void refreshAgentSessions().catch((err) => {
-        console.error(
-          "[useAppStore] Failed to refresh agent sessions after loading workspace:",
-          err
-        );
-        if (pathsEqual(get().workspacePath, path)) {
-          get().showToast(
-            "info",
-            `同步 AI 会话列表失败，请稍后重试：${String(err)}`
+      storeEvents.emit("workspace:loaded", {
+        workspacePath: path,
+        onError: (err) => {
+          console.error(
+            "[useAppStore] Failed to refresh agent sessions after loading workspace:",
+            err
           );
-        }
+          if (pathsEqual(get().workspacePath, path)) {
+            get().showToast(
+              "info",
+              `同步 AI 会话列表失败，请稍后重试：${String(err)}`
+            );
+          }
+        },
       });
     }
   },
@@ -3297,7 +3300,7 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        void switchDocumentSession(payload.path);
+        storeEvents.emit("document:switched", { docKey: payload.path });
 
         if (pendingDraft) {
           get().showToast(
@@ -3356,7 +3359,7 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        void switchDocumentSession(res.path);
+        storeEvents.emit("document:switched", { docKey: res.path });
         return;
       }
 
@@ -3390,7 +3393,7 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        void switchDocumentSession(res.path);
+        storeEvents.emit("document:switched", { docKey: res.path });
         return;
       }
 
@@ -3454,7 +3457,7 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        void switchDocumentSession(res.path);
+        storeEvents.emit("document:switched", { docKey: res.path });
         return;
       }
 
@@ -3499,7 +3502,7 @@ export const useAppStore = create<AppState>((set, get) => {
         editRevision: state.editRevision + 1,
         isDirty: false,
       }));
-      void switchDocumentSession(res.path);
+      storeEvents.emit("document:switched", { docKey: res.path });
     } catch (e) {
       if (mySeq === openSwitchSeq) {
         get().showToast("error", `读取文件失败: ${String(e)}`);
@@ -3682,7 +3685,7 @@ export const useAppStore = create<AppState>((set, get) => {
             editRevision: state.editRevision + 1,
             isDirty: false,
           }));
-          void switchDocumentSession(saved.path);
+          storeEvents.emit("document:switched", { docKey: saved.path });
           get().showToast("success", `已创建文档 ${fileName}`);
         } catch (e) {
           get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
@@ -3780,7 +3783,7 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        void switchDocumentSession(fullPath);
+        storeEvents.emit("document:switched", { docKey: fullPath });
         get().showToast("success", `已创建文件 ${fileName}`);
       } catch (e) {
         get().showToast("error", `创建文件失败: ${String(e)}`);
@@ -4048,7 +4051,7 @@ export const useAppStore = create<AppState>((set, get) => {
                   });
                   scheduleAutoSaveIfNeeded(get);
                 }
-                void switchDocumentSession(saved.path);
+                storeEvents.emit("document:switched", { docKey: saved.path });
               }
 
               return { ok: true, fileName };

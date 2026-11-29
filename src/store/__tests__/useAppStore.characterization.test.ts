@@ -181,13 +181,6 @@ vi.mock("../../lib/tauriBridge", async (importOriginal) => {
   };
 });
 
-vi.mock("../../lib/agentEngine", () => ({
-  refreshAgentSessions: vi.fn(async () => {}),
-  switchDocumentSession: vi.fn(async (docKey: string | null) => {
-    if (docKey) bridge.switchedDocSessions.push(docKey);
-  }),
-}));
-
 function makeOdPayload(opts: {
   path: string;
   docId: string;
@@ -228,12 +221,16 @@ function makeOdPayload(opts: {
 }
 
 describe("useAppStore P0 characterization suite", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules();
     resetMemoryStorage();
     resetStoreBridge();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+    const { storeEvents } = await import("../services/storeEvents");
+    storeEvents.on("document:switched", ({ docKey }) => {
+      if (docKey) bridge.switchedDocSessions.push(docKey);
+    });
   });
 
   afterEach(() => {
