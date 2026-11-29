@@ -357,4 +357,42 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
       /1\.1.*核心模块拆分/
     );
   });
+
+  it("resets inline editing state when active document switches even if both documents share the same block ID", () => {
+    act(() => {
+      useAppStore.setState({
+        activeFileKind: "od",
+        document: {
+          ...makeDoc([
+            { type: "paragraph", id: "p-shared", runs: [{ text: "文档 A 原文" }] },
+          ]),
+          id: "doc-a",
+        },
+        selectedBlockIds: [],
+        pendingDiff: null,
+      });
+    });
+
+    const { container } = render(<PagedPreview />);
+    fireEvent.doubleClick(container.querySelector('[data-block-id="p-shared"]')!);
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+    fireEvent.change(textarea, { target: { value: "文档 A 未提交草稿" } });
+    expect(textarea.value).toBe("文档 A 未提交草稿");
+
+    act(() => {
+      useAppStore.setState({
+        document: {
+          ...makeDoc([
+            { type: "paragraph", id: "p-shared", runs: [{ text: "文档 B 内容" }] },
+          ]),
+          id: "doc-b",
+        },
+      });
+    });
+
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(screen.getByText("文档 B 内容")).toBeTruthy();
+    expect(screen.queryByText("文档 A 未提交草稿")).toBeNull();
+  });
 });

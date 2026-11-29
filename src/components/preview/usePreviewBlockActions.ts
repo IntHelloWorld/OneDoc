@@ -15,6 +15,7 @@ import {
 } from "./previewHelpers";
 
 export function usePreviewBlockActions() {
+  const docId = useAppStore((s) => s.document.id);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const updateDocument = useAppStore((s) => s.updateDocument);
   const insertBlockAfterSelected = useAppStore(
@@ -22,7 +23,10 @@ export function usePreviewBlockActions() {
   );
   const showToast = useAppStore((s) => s.showToast);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTarget, setEditingTarget] = useState<{
+    docId: string;
+    blockId: string;
+  } | null>(null);
   const [manualImageOpen, setManualImageOpen] = useState(false);
   const [manualImageSrc, setManualImageSrc] = useState("");
   const [headingContextMenu, setHeadingContextMenu] = useState<{
@@ -30,6 +34,18 @@ export function usePreviewBlockActions() {
     x: number;
     y: number;
   } | null>(null);
+
+  const editingId =
+    editingTarget && editingTarget.docId === docId
+      ? editingTarget.blockId
+      : null;
+
+  useEffect(() => {
+    setEditingTarget(null);
+    setManualImageOpen(false);
+    setManualImageSrc("");
+    setHeadingContextMenu(null);
+  }, [docId]);
 
   useEffect(() => {
     if (!headingContextMenu) return;
@@ -94,11 +110,14 @@ export function usePreviewBlockActions() {
   );
 
   const handleBeginEdit = useCallback((blockId: string) => {
-    setEditingId(blockId);
+    setEditingTarget({
+      docId: useAppStore.getState().document.id,
+      blockId,
+    });
   }, []);
 
   const handleCancelEdit = useCallback(() => {
-    setEditingId(null);
+    setEditingTarget(null);
   }, []);
 
   const handleCommitEdit = useCallback(
@@ -111,7 +130,7 @@ export function usePreviewBlockActions() {
         state.effectiveStyle.numbering
       );
       updateDocument(nextDoc, true);
-      setEditingId(null);
+      setEditingTarget(null);
     },
     [updateDocument]
   );
