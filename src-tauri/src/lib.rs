@@ -1,8 +1,10 @@
+pub mod common;
 pub mod docx_compiler;
 pub mod docx_inspector;
 pub mod docx_patcher;
 pub mod models;
 pub mod od_format;
+pub mod ooxml;
 pub mod pdf_exporter;
 pub mod pdf_reader;
 pub mod pi_sidecar;
@@ -408,7 +410,6 @@ fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         std::process::Command::new("powershell")
             .args([
                 "-NoProfile",
@@ -418,7 +419,7 @@ fn open_external_url(url: String) -> Result<(), String> {
                 "Start-Process -FilePath $env:ONEDOC_OPEN_URL",
             ])
             .env("ONEDOC_OPEN_URL", clean)
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(common::fs_io::CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("无法拉起系统浏览器: {e}"))?;
     }

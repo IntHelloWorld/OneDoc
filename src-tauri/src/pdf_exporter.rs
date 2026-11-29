@@ -1,18 +1,14 @@
+use crate::common::fs_io::{hidden_command, hidden_program, to_abs_no_verbatim};
+use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
+use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::docx_compiler::compile_docx_to_file_with_assets;
 use crate::models::{DocDocument, StyleProfile, TextStyleSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use uuid::Uuid;
 use walkdir::WalkDir;
-
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,37 +30,6 @@ pub struct FontCheckResult {
     pub installed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_file: Option<String>,
-}
-
-fn hidden_command(program: &Path) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
-
-fn hidden_program(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
-
-fn to_abs_no_verbatim(path: &str) -> Result<PathBuf, String> {
-    let p = Path::new(path);
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|e| format!("获取当前目录失败: {e}"))?
-            .join(p)
-    };
-    let s = abs.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        Ok(PathBuf::from(stripped))
-    } else {
-        Ok(abs)
-    }
 }
 
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
@@ -178,21 +143,6 @@ fn find_headless_browser() -> Option<(&'static str, PathBuf)> {
     candidates.into_iter().find(|(_, p)| p.is_file())
 }
 
-fn escape_html(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 fn spec_css(
     spec: &TextStyleSpec,
     indent_override: Option<bool>,
@@ -262,7 +212,7 @@ fn render_runs_html(runs_val: Option<&serde_json::Value>) -> String {
         }
         if let Some(color) = r.get("color").and_then(|v| v.as_str()) {
             let trimmed = color.trim();
-            if crate::od_format::is_safe_color_value(trimmed) {
+            if is_safe_color_value(trimmed) {
                 s = format!("<span style=\"color:{}\">{s}</span>", escape_html(trimmed));
             }
         }
@@ -517,13 +467,11 @@ pub fn render_document_html_with_assets(
                     .get("align")
                     .and_then(|v| v.as_str())
                     .unwrap_or("center");
-                let resolved_src = match crate::od_format::classify_safe_img_src(src) {
-                    Ok(crate::od_format::ImageSrcKind::RasterDataUri(u))
-                    | Ok(crate::od_format::ImageSrcKind::HttpUrl(u)) => u,
-                    Ok(crate::od_format::ImageSrcKind::Asset(key))
-                    | Ok(crate::od_format::ImageSrcKind::LegacyAsset(key)) => od_assets
+                let resolved_src = match classify_safe_img_src(src) {
+                    Ok(ImageSrcKind::RasterDataUri(u)) | Ok(ImageSrcKind::HttpUrl(u)) => u,
+                    Ok(ImageSrcKind::Asset(key)) | Ok(ImageSrcKind::LegacyAsset(key)) => od_assets
                         .and_then(|map| map.get(&key))
-                        .map(|bytes| crate::od_format::asset_bytes_to_data_uri(&key, bytes))
+                        .map(|bytes| asset_bytes_to_data_uri(&key, bytes))
                         .unwrap_or_default(),
                     _ => String::new(),
                 };

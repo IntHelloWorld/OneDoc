@@ -235,8 +235,7 @@ fn spawn_node_sidecar(entry: &Path) -> Result<SpawnedSidecar, String> {
 
     #[cfg(target_os = "windows")]
     {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(crate::common::fs_io::CREATE_NO_WINDOW);
     }
 
     let mut child = cmd

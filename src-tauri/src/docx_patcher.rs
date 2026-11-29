@@ -1,94 +1,28 @@
+use crate::common::crypto::current_iso_utc;
+use crate::common::text::is_cjk_or_fullwidth;
+use crate::common::xml::{
+    attr_val, escape_xml_attr, escape_xml_text, local_name_bytes as local_name,
+};
+use crate::common::zip_guard::{
+    read_archive_ordered_entries_safely, SafeZipEntry as SafeDocxEntry, ZipLimits,
+};
 use crate::docx_compiler::compile_docx_bytes_with_assets;
 use crate::models::{DocDocument, StyleProfile};
-use quick_xml::events::{BytesStart, Event};
+use crate::ooxml::spec::{CT_COMMENTS, REL_COMMENTS, W_NS};
+use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
-
-const MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB per entry
-const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB total
-const MAX_DOCX_ZIP_ENTRIES: usize = 1024;
-
-struct SafeDocxEntry {
-    name: String,
-    is_dir: bool,
-    compression: CompressionMethod,
-    bytes: Vec<u8>,
-}
 
 fn read_docx_entries_safely<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
 ) -> Result<Vec<SafeDocxEntry>, String> {
-    let count = archive.len();
-    if count > MAX_DOCX_ZIP_ENTRIES {
-        return Err(format!(
-            "安全拦截：.docx 压缩包条目数 ({count}) 超过上限 ({MAX_DOCX_ZIP_ENTRIES})"
-        ));
-    }
-
-    let mut entries = Vec::with_capacity(count);
-    let mut total_uncompressed: u64 = 0;
-
-    for i in 0..count {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| format!("读取 .docx 压缩包条目失败: {e}"))?;
-        let name = entry.name().to_string();
-        crate::od_format::validate_zip_entry_path(&name)?;
-        if entry.enclosed_name().is_none() {
-            return Err(format!("安全拦截：压缩包路径逃逸检测拦截 ({name})"));
-        }
-        let compression = match entry.compression() {
-            CompressionMethod::Stored => CompressionMethod::Stored,
-            _ => CompressionMethod::Deflated,
-        };
-        if entry.is_dir() {
-            entries.push(SafeDocxEntry {
-                name,
-                is_dir: true,
-                compression,
-                bytes: Vec::new(),
-            });
-            continue;
-        }
-
-        if entry.size() > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES {
-            return Err(format!(
-                "安全拦截：.docx 条目 {name} 声明解压大小超过 20MB 上限"
-            ));
-        }
-
-        let mut limited = entry.take(MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES + 1);
-        let mut buf = Vec::new();
-        limited
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("解压 .docx 条目 {name} 失败: {e}"))?;
-
-        if (buf.len() as u64) > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES {
-            return Err(format!(
-                "安全拦截：.docx 条目 {name} 实际解压大小超过 20MB 上限"
-            ));
-        }
-        total_uncompressed = total_uncompressed.saturating_add(buf.len() as u64);
-        if total_uncompressed > MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES {
-            return Err("安全拦截：.docx 压缩包总解压大小超过 64MB 上限".to_string());
-        }
-
-        entries.push(SafeDocxEntry {
-            name,
-            is_dir: false,
-            compression,
-            bytes: buf,
-        });
-    }
-
-    Ok(entries)
+    read_archive_ordered_entries_safely(archive, ".docx", ZipLimits::default_archive())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,93 +119,6 @@ pub struct DocxPatchResult {
     pub track_changes_count: usize,
     pub comments_added: usize,
     pub warnings: Vec<String>,
-}
-
-fn local_name(bytes: &[u8]) -> &[u8] {
-    match bytes.iter().rposition(|&b| b == b':') {
-        Some(pos) => &bytes[pos + 1..],
-        None => bytes,
-    }
-}
-
-fn attr_val(e: &BytesStart<'_>, key: &str) -> Option<String> {
-    let short_key = key.split(':').last().unwrap_or(key);
-    for attr in e.attributes().flatten() {
-        let k = String::from_utf8_lossy(attr.key.as_ref());
-        if k == key || k.split(':').last() == Some(short_key) {
-            return Some(String::from_utf8_lossy(&attr.value).to_string());
-        }
-    }
-    None
-}
-
-fn escape_xml_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn escape_xml_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn current_iso_utc() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(1_795_708_800);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    // Civil-from-days algorithm (Howard Hinnant)
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, m, d, hour, min, sec
-    )
-}
-
-fn is_cjk_or_fullwidth(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x4E00..=0x9FFF
-            | 0x3400..=0x4DBF
-            | 0xF900..=0xFAFF
-            | 0x3000..=0x303F
-            | 0xFF00..=0xFFEF
-            | 0x20000..=0x2A6DF
-    )
 }
 
 fn tokenize_cjk_aware(text: &str) -> Vec<String> {
@@ -1277,16 +1124,13 @@ fn merge_comments_xml(existing: Option<&str>, comments: &[PendingComment]) -> Ve
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-        <w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{}</w:comments>",
-        rendered
+        <w:comments xmlns:w=\"{W_NS}\">{rendered}</w:comments>"
     )
     .into_bytes()
 }
 
 fn ensure_comments_rel(rels_xml: &str) -> Vec<u8> {
-    const COMMENTS_REL_TYPE: &str =
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-    if rels_xml.contains(COMMENTS_REL_TYPE) {
+    if rels_xml.contains(REL_COMMENTS) {
         return rels_xml.as_bytes().to_vec();
     }
 
@@ -1304,7 +1148,7 @@ fn ensure_comments_rel(rels_xml: &str) -> Vec<u8> {
     let next_rid = max_rid + 1;
     let rel_tag = format!(
         "<Relationship Id=\"rId{}\" Type=\"{}\" Target=\"comments.xml\"/>",
-        next_rid, COMMENTS_REL_TYPE
+        next_rid, REL_COMMENTS
     );
 
     if let Some(pos) = rels_xml.rfind("</Relationships>") {
@@ -1321,11 +1165,12 @@ fn ensure_comments_content_type(ct_xml: &str) -> Vec<u8> {
     if ct_xml.contains("/word/comments.xml") {
         return ct_xml.as_bytes().to_vec();
     }
-    let override_tag = "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>";
+    let override_tag =
+        format!("<Override PartName=\"/word/comments.xml\" ContentType=\"{CT_COMMENTS}\"/>");
     if let Some(pos) = ct_xml.rfind("</Types>") {
         let mut out = String::with_capacity(ct_xml.len() + override_tag.len());
         out.push_str(&ct_xml[..pos]);
-        out.push_str(override_tag);
+        out.push_str(&override_tag);
         out.push_str(&ct_xml[pos..]);
         return out.into_bytes();
     }

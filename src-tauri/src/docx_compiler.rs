@@ -1,9 +1,21 @@
+use crate::common::image::{
+    classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
+    ImageSrcKind,
+};
 use crate::models::{
     DocBlock, DocDocument, HeadingNumbering, StyleProfile, TextRun, TextStyleSpec,
 };
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+use crate::ooxml::color::{clean_hex, has_visible_color};
+use crate::ooxml::spec::{
+    map_align, mm_to_twips, pt_to_eighth_pt, pt_to_half_pt, pt_to_twips, A_NS, CT_DOCUMENT,
+    CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_RELATIONSHIPS, CT_SETTINGS, CT_STYLES, PIC_NS,
+    PKG_CONTENT_TYPES_NS, PKG_RELS_NS, REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING,
+    REL_OFFICE_DOCUMENT, REL_SETTINGS, REL_STYLES, R_NS, WP_NS, W_NS,
+};
+use crate::ooxml::xml_writer::{
+    end_el, finish_writer, new_writer, start_el, write_empty, write_text_el, write_xml_decl,
+};
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -11,79 +23,6 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
-
-const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
-const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
-
-const REL_STYLES: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-const REL_NUMBERING: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
-const REL_HEADER: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
-const REL_FOOTER: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
-const REL_SETTINGS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
-const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-
-const CT_DOCUMENT: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
-const CT_NUMBERING: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
-const CT_HEADER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
-const CT_FOOTER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
-const CT_SETTINGS: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
-
-fn mm_to_twips(mm: f64) -> i64 {
-    (mm * 56.6929133858).round() as i64
-}
-
-fn pt_to_twips(pt: f64) -> i64 {
-    (pt * 20.0).round() as i64
-}
-
-fn pt_to_half_pt(pt: f64) -> i64 {
-    (pt * 2.0).round() as i64
-}
-
-fn pt_to_eighth_pt(pt: f64) -> i64 {
-    (pt * 8.0).round() as i64
-}
-
-fn clean_hex(hex: &str, fallback: &str) -> String {
-    let trimmed = hex.trim().trim_start_matches('#');
-    if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-        trimmed.to_uppercase()
-    } else if trimmed.len() == 3 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-        trimmed
-            .chars()
-            .flat_map(|c| [c, c])
-            .collect::<String>()
-            .to_uppercase()
-    } else {
-        fallback.to_string()
-    }
-}
-
-fn has_visible_color(hex: &str) -> bool {
-    let t = hex.trim();
-    !t.is_empty() && !t.eq_ignore_ascii_case("transparent") && !t.eq_ignore_ascii_case("none")
-}
-
-fn map_align(align: &str) -> &'static str {
-    match align.to_lowercase().as_str() {
-        "center" => "center",
-        "right" => "right",
-        "justify" | "both" => "both",
-        _ => "left",
-    }
-}
 
 pub fn to_chinese_numeral(num: usize) -> String {
     if num == 0 {
@@ -144,69 +83,6 @@ pub fn format_heading_number(
         .replace("{zh3}", &to_chinese_numeral(counters[2]))
         .replace("{zh4}", &to_chinese_numeral(counters[3]));
     out
-}
-
-fn new_writer() -> Writer<Cursor<Vec<u8>>> {
-    Writer::new(Cursor::new(Vec::new()))
-}
-
-fn finish_writer(writer: Writer<Cursor<Vec<u8>>>) -> Result<Vec<u8>, String> {
-    Ok(writer.into_inner().into_inner())
-}
-
-fn write_xml_decl(w: &mut Writer<Cursor<Vec<u8>>>) -> Result<(), String> {
-    w.write_event(Event::Decl(BytesDecl::new(
-        "1.0",
-        Some("UTF-8"),
-        Some("yes"),
-    )))
-    .map_err(|e| e.to_string())
-}
-
-fn write_empty(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    tag: &str,
-    attrs: &[(&str, &str)],
-) -> Result<(), String> {
-    let mut el = BytesStart::new(tag);
-    for (k, v) in attrs {
-        el.push_attribute((*k, *v));
-    }
-    w.write_event(Event::Empty(el)).map_err(|e| e.to_string())
-}
-
-fn write_text_el(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    tag: &str,
-    attrs: &[(&str, &str)],
-    text: &str,
-) -> Result<(), String> {
-    let mut el = BytesStart::new(tag);
-    for (k, v) in attrs {
-        el.push_attribute((*k, *v));
-    }
-    w.write_event(Event::Start(el)).map_err(|e| e.to_string())?;
-    w.write_event(Event::Text(BytesText::new(text)))
-        .map_err(|e| e.to_string())?;
-    w.write_event(Event::End(BytesEnd::new(tag)))
-        .map_err(|e| e.to_string())
-}
-
-fn start_el(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    tag: &str,
-    attrs: &[(&str, &str)],
-) -> Result<(), String> {
-    let mut el = BytesStart::new(tag);
-    for (k, v) in attrs {
-        el.push_attribute((*k, *v));
-    }
-    w.write_event(Event::Start(el)).map_err(|e| e.to_string())
-}
-
-fn end_el(w: &mut Writer<Cursor<Vec<u8>>>, tag: &str) -> Result<(), String> {
-    w.write_event(Event::End(BytesEnd::new(tag)))
-        .map_err(|e| e.to_string())
 }
 
 fn write_rpr_from_spec(
@@ -528,24 +404,11 @@ impl PackageManifest {
 fn build_content_types(manifest: &PackageManifest) -> Result<Vec<u8>, String> {
     let mut w = new_writer();
     write_xml_decl(&mut w)?;
-    start_el(
-        &mut w,
-        "Types",
-        &[(
-            "xmlns",
-            "http://schemas.openxmlformats.org/package/2006/content-types",
-        )],
-    )?;
+    start_el(&mut w, "Types", &[("xmlns", PKG_CONTENT_TYPES_NS)])?;
     write_empty(
         &mut w,
         "Default",
-        &[
-            ("Extension", "rels"),
-            (
-                "ContentType",
-                "application/vnd.openxmlformats-package.relationships+xml",
-            ),
-        ],
+        &[("Extension", "rels"), ("ContentType", CT_RELATIONSHIPS)],
     )?;
     write_empty(
         &mut w,
@@ -576,23 +439,13 @@ fn build_content_types(manifest: &PackageManifest) -> Result<Vec<u8>, String> {
 fn build_root_rels() -> Result<Vec<u8>, String> {
     let mut w = new_writer();
     write_xml_decl(&mut w)?;
-    start_el(
-        &mut w,
-        "Relationships",
-        &[(
-            "xmlns",
-            "http://schemas.openxmlformats.org/package/2006/relationships",
-        )],
-    )?;
+    start_el(&mut w, "Relationships", &[("xmlns", PKG_RELS_NS)])?;
     write_empty(
         &mut w,
         "Relationship",
         &[
             ("Id", "rId1"),
-            (
-                "Type",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-            ),
+            ("Type", REL_OFFICE_DOCUMENT),
             ("Target", "word/document.xml"),
         ],
     )?;
@@ -603,14 +456,7 @@ fn build_root_rels() -> Result<Vec<u8>, String> {
 fn build_document_rels(manifest: &PackageManifest) -> Result<Vec<u8>, String> {
     let mut w = new_writer();
     write_xml_decl(&mut w)?;
-    start_el(
-        &mut w,
-        "Relationships",
-        &[(
-            "xmlns",
-            "http://schemas.openxmlformats.org/package/2006/relationships",
-        )],
-    )?;
+    start_el(&mut w, "Relationships", &[("xmlns", PKG_RELS_NS)])?;
     for (id, rel_type, target) in &manifest.rels {
         write_empty(
             &mut w,
@@ -1259,164 +1105,11 @@ fn compute_col_twips(content_twips: i64, col_count: usize, col_widths: Option<&[
         .collect()
 }
 
-fn sniff_image_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
-        return Some(("png", "image/png"));
-    }
-    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-        return Some(("jpg", "image/jpeg"));
-    }
-    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
-        return Some(("gif", "image/gif"));
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some(("webp", "image/webp"));
-    }
-    if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
-        return Some(("bmp", "image/bmp"));
-    }
-    None
-}
-
-fn parse_image_dimensions(bytes: &[u8]) -> (u32, u32) {
-    // PNG IHDR
-    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
-        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-        if w > 0 && h > 0 {
-            return (w, h);
-        }
-    }
-
-    // GIF logical screen descriptor
-    if bytes.len() >= 10 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
-        let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
-        let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
-        if w > 0 && h > 0 {
-            return (w, h);
-        }
-    }
-
-    // JPEG SOF markers
-    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
-        let mut pos = 2usize;
-        while pos < bytes.len() {
-            if bytes[pos] != 0xFF {
-                pos += 1;
-                continue;
-            }
-            while pos < bytes.len() && bytes[pos] == 0xFF {
-                pos += 1;
-            }
-            if pos >= bytes.len() {
-                break;
-            }
-            let marker = bytes[pos];
-            pos += 1;
-            if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-                continue;
-            }
-            if marker == 0xD9 || marker == 0xDA {
-                break;
-            }
-            if pos + 2 > bytes.len() {
-                break;
-            }
-            let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-            if seg_len < 2 || pos + seg_len > bytes.len() {
-                break;
-            }
-            if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF)
-                && seg_len >= 7
-            {
-                let h = u16::from_be_bytes([bytes[pos + 3], bytes[pos + 4]]) as u32;
-                let w = u16::from_be_bytes([bytes[pos + 5], bytes[pos + 6]]) as u32;
-                if w > 0 && h > 0 {
-                    return (w, h);
-                }
-            }
-            pos += seg_len;
-        }
-    }
-
-    // WebP (VP8 / VP8L / VP8X)
-    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        let mut pos = 12usize;
-        while pos + 8 <= bytes.len() {
-            let fourcc = &bytes[pos..pos + 4];
-            let chunk_size = u32::from_le_bytes([
-                bytes[pos + 4],
-                bytes[pos + 5],
-                bytes[pos + 6],
-                bytes[pos + 7],
-            ]) as usize;
-            let data_start = pos + 8;
-            let data_end = data_start.saturating_add(chunk_size).min(bytes.len());
-            let chunk = &bytes[data_start..data_end];
-            if fourcc == b"VP8X" && chunk.len() >= 10 {
-                let w =
-                    1 + (chunk[4] as u32 | ((chunk[5] as u32) << 8) | ((chunk[6] as u32) << 16));
-                let h =
-                    1 + (chunk[7] as u32 | ((chunk[8] as u32) << 8) | ((chunk[9] as u32) << 16));
-                if w > 0 && h > 0 {
-                    return (w, h);
-                }
-            } else if fourcc == b"VP8 "
-                && chunk.len() >= 10
-                && chunk[3] == 0x9D
-                && chunk[4] == 0x01
-                && chunk[5] == 0x2A
-            {
-                let w = (u16::from_le_bytes([chunk[6], chunk[7]]) & 0x3FFF) as u32;
-                let h = (u16::from_le_bytes([chunk[8], chunk[9]]) & 0x3FFF) as u32;
-                if w > 0 && h > 0 {
-                    return (w, h);
-                }
-            } else if fourcc == b"VP8L" && chunk.len() >= 5 && chunk[0] == 0x2F {
-                let bits = u32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]);
-                let w = (bits & 0x3FFF) + 1;
-                let h = ((bits >> 14) & 0x3FFF) + 1;
-                if w > 0 && h > 0 {
-                    return (w, h);
-                }
-            }
-            let padded = chunk_size.saturating_add(chunk_size & 1);
-            let next = data_start.saturating_add(padded);
-            if next <= pos {
-                break;
-            }
-            pos = next;
-        }
-    }
-
-    // BMP (BITMAPCOREHEADER 12-byte or BITMAPINFOHEADER+ >= 40-byte DIB header)
-    if bytes.len() >= 22 && &bytes[0..2] == b"BM" {
-        let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
-        if dib_size == 12 {
-            let w = u16::from_le_bytes([bytes[18], bytes[19]]) as u32;
-            let h = u16::from_le_bytes([bytes[20], bytes[21]]) as u32;
-            if w > 0 && h > 0 {
-                return (w, h);
-            }
-        } else if dib_size >= 40 && bytes.len() >= 26 {
-            let w_raw = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
-            let h_raw = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
-            if w_raw > 0 && h_raw != 0 {
-                return (w_raw as u32, h_raw.unsigned_abs());
-            }
-        }
-    }
-
-    (640, 400)
-}
-
 fn resolve_image_source(
     src: &str,
     _base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(Vec<u8>, &'static str, &'static str), String> {
-    use crate::od_format::{classify_safe_img_src, ImageSrcKind};
-
     match classify_safe_img_src(src)? {
         ImageSrcKind::Empty => Err("图片源路径为空".to_string()),
         ImageSrcKind::HttpUrl(_) => Err("暂不支持直接嵌入远程 HTTP 图片".to_string()),
@@ -1430,38 +1123,7 @@ fn resolve_image_source(
                 .ok_or_else(|| format!("无法识别内嵌资源图片格式: {norm_key}"))?;
             Ok((bytes.clone(), ext, mime))
         }
-        ImageSrcKind::RasterDataUri(uri) => {
-            let lower = uri.to_ascii_lowercase();
-            let marker = ";base64,";
-            let idx = lower
-                .find(marker)
-                .ok_or_else(|| "仅支持 base64 编码的 data URI 图片".to_string())?;
-            let subtype = lower["data:image/".len()..idx]
-                .split(';')
-                .next()
-                .unwrap_or("png")
-                .trim();
-            let payload: String = uri[idx + marker.len()..]
-                .chars()
-                .filter(|c| !c.is_ascii_whitespace())
-                .collect();
-            let bytes = STANDARD
-                .decode(payload)
-                .map_err(|e| format!("图片 Base64 解码失败: {e}"))?;
-            if bytes.len() > 20 * 1024 * 1024 {
-                return Err("单张图片大小超过 20MB 限制".to_string());
-            }
-            let (ext, mime) = match subtype {
-                "png" => ("png", "image/png"),
-                "jpeg" | "jpg" => ("jpg", "image/jpeg"),
-                "gif" => ("gif", "image/gif"),
-                "webp" => ("webp", "image/webp"),
-                "bmp" => ("bmp", "image/bmp"),
-                _ => sniff_image_format(&bytes)
-                    .ok_or_else(|| format!("不支持的 data URI 图片格式: {subtype}"))?,
-            };
-            Ok((bytes, ext, mime))
-        }
+        ImageSrcKind::RasterDataUri(uri) => decode_data_uri_image(&uri),
     }
 }
 
@@ -3183,6 +2845,8 @@ pub fn sample_gbt9704_style() -> StyleProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
     use quick_xml::Reader;
     use std::io::Read;
     use zip::ZipArchive;

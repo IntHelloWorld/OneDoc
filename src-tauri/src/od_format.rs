@@ -1,3 +1,23 @@
+use crate::common::crypto::current_iso_utc;
+pub use crate::common::image::{
+    asset_bytes_to_data_uri, classify_safe_img_src, is_strict_single_segment_asset_path,
+    read_local_image_data_uri, ImageSrcKind,
+};
+use crate::common::image::{decode_data_uri_image, sniff_image_ext_and_mime};
+use crate::common::text::{has_rich_runs, runs_plain_text};
+pub use crate::common::xml::is_safe_color_value;
+use crate::common::xml::{
+    escape_cdata_content, escape_xml_attr, escape_xml_text, escape_xml_text_with_br,
+    format_clean_f64,
+};
+pub use crate::common::zip_guard::validate_zip_entry_path;
+use crate::common::zip_guard::{
+    accumulate_archive_uncompressed_bytes as zip_accumulate_uncompressed_bytes,
+    read_archive_entries_safely as zip_read_archive_entries_safely,
+    validate_archive_entry_count as zip_validate_entry_count,
+    validate_archive_entry_size as zip_validate_entry_size, ZipLimits,
+    MAX_ENTRY_UNCOMPRESSED_BYTES, MAX_TOTAL_UNCOMPRESSED_BYTES, MAX_ZIP_ENTRIES,
+};
 use crate::docx_compiler::compile_docx_bytes_with_assets_with_compression;
 use crate::models::{
     DocBlock, DocDocument, OdManifest, OdPackagePayload, OdSaveResult, StyleProfile, TextRun,
@@ -13,122 +33,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub const OD_FORMAT: &str = "onedoc-document";
 pub const OD_SCHEMA_VERSION: u32 = 1;
-
-const MAX_ENTRY_UNCOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB per entry
-const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB total
-const MAX_ZIP_ENTRIES: usize = 1024;
-
-// ============================================================================
-// Timestamps & XML Escaping Helpers
-// ============================================================================
-
-fn current_iso_utc() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(1_795_708_800);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, m, d, hour, min, sec
-    )
-}
-
-fn is_valid_xml_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
-
-fn escape_xml_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if !is_valid_xml_char(ch) {
-            continue;
-        }
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn escape_xml_text_with_br(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if !is_valid_xml_char(ch) {
-            continue;
-        }
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\n' => out.push_str("<br/>"),
-            '\r' => {}
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn escape_xml_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if !is_valid_xml_char(ch) {
-            continue;
-        }
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn escape_cdata_content(s: &str) -> String {
-    let filtered: String = s.chars().filter(|&c| is_valid_xml_char(c)).collect();
-    filtered.replace("]]>", "]]]]><![CDATA[>")
-}
-
-fn format_clean_f64(v: f64) -> String {
-    if (v.fract()).abs() < 1e-6 {
-        format!("{}", v.round() as i64)
-    } else {
-        let s = format!("{:.3}", v);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
 
 /// Sanitize bare `&` outside CDATA blocks so forgiving XML inputs like `R&D` parse cleanly.
 fn sanitize_loose_ampersands(xml: &str) -> String {
@@ -190,48 +100,16 @@ fn sanitize_loose_ampersands(xml: &str) -> String {
 // ZIP Security Validation (Zip-Slip & Zip-Bomb)
 // ============================================================================
 
-pub fn validate_zip_entry_path(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err("安全拦截：.od 压缩包包含空路径条目".to_string());
-    }
-    if name.starts_with('/') || name.starts_with('\\') || name.contains('\\') || name.contains('\0')
-    {
-        return Err(format!("安全拦截：检测到非法路径穿越条目 ({name})"));
-    }
-    if name.contains(':') {
-        return Err(format!("安全拦截：检测到绝对/驱动器路径条目 ({name})"));
-    }
-    let clean = name.trim_end_matches('/');
-    for seg in clean.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(format!("安全拦截：检测到非法路径段条目 ({name})"));
-        }
-    }
-    Ok(())
-}
-
 fn validate_archive_entry_count(count: usize) -> Result<(), String> {
-    if count > MAX_ZIP_ENTRIES {
-        return Err(format!(
-            "安全拦截：.od 压缩包条目数 ({count}) 超过上限 ({MAX_ZIP_ENTRIES})"
-        ));
-    }
-    Ok(())
+    zip_validate_entry_count(count, ".od", MAX_ZIP_ENTRIES)
 }
 
 fn validate_archive_entry_size(name: &str, size: u64, label: &str) -> Result<(), String> {
-    if size > MAX_ENTRY_UNCOMPRESSED_BYTES {
-        return Err(format!("安全拦截：.od 条目 {name} {label}超过 20MB 上限"));
-    }
-    Ok(())
+    zip_validate_entry_size(name, size, ".od", label, MAX_ENTRY_UNCOMPRESSED_BYTES)
 }
 
 fn accumulate_archive_uncompressed_bytes(total: &mut u64, delta: u64) -> Result<(), String> {
-    *total = total.saturating_add(delta);
-    if *total > MAX_TOTAL_UNCOMPRESSED_BYTES {
-        return Err("安全拦截：.od 压缩包总解压大小超过 64MB 上限".to_string());
-    }
-    Ok(())
+    zip_accumulate_uncompressed_bytes(total, delta, ".od", MAX_TOTAL_UNCOMPRESSED_BYTES)
 }
 
 fn validate_zip_entries_for_write(
@@ -252,192 +130,12 @@ fn read_archive_entries_safely<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     filter: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let count = archive.len();
-    validate_archive_entry_count(count)?;
-
-    let mut entries = BTreeMap::new();
-    let mut total_uncompressed: u64 = 0;
-
-    for i in 0..count {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| format!("读取 .od 压缩包条目失败: {e}"))?;
-        let name = entry.name().to_string();
-        validate_zip_entry_path(&name)?;
-        if entry.enclosed_name().is_none() {
-            return Err(format!("安全拦截：压缩包路径逃逸检测拦截 ({name})"));
-        }
-        if entry.is_dir() {
-            continue;
-        }
-
-        // Pre-check declared header size
-        validate_archive_entry_size(&name, entry.size(), "声明解压大小")?;
-
-        if !filter(&name) {
-            continue;
-        }
-
-        // Streaming bounded read to defeat forged-header zip bombs
-        let mut limited = entry.take(MAX_ENTRY_UNCOMPRESSED_BYTES + 1);
-        let mut buf = Vec::new();
-        limited
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("解压 .od 条目 {name} 失败: {e}"))?;
-
-        validate_archive_entry_size(&name, buf.len() as u64, "实际解压大小")?;
-        accumulate_archive_uncompressed_bytes(&mut total_uncompressed, buf.len() as u64)?;
-
-        entries.insert(name, buf);
-    }
-
-    Ok(entries)
+    zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), filter)
 }
 
 // ============================================================================
-// Image Sniffing & Asset Helpers
+// Image Sanitization & Fallback Asset Helpers
 // ============================================================================
-
-fn sniff_image_ext_and_mime(
-    bytes: &[u8],
-    hint: Option<&str>,
-) -> Option<(&'static str, &'static str)> {
-    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
-        return Some(("png", "image/png"));
-    }
-    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-        return Some(("jpg", "image/jpeg"));
-    }
-    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
-        return Some(("gif", "image/gif"));
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some(("webp", "image/webp"));
-    }
-    if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
-        return Some(("bmp", "image/bmp"));
-    }
-    if let Some(h) = hint {
-        let low = h.to_ascii_lowercase();
-        let ext = low.rsplit('.').next().unwrap_or(&low);
-        return match ext {
-            "png" | "image/png" => Some(("png", "image/png")),
-            "jpg" | "jpeg" | "image/jpeg" | "image/jpg" => Some(("jpg", "image/jpeg")),
-            "gif" | "image/gif" => Some(("gif", "image/gif")),
-            "webp" | "image/webp" => Some(("webp", "image/webp")),
-            "bmp" | "image/bmp" => Some(("bmp", "image/bmp")),
-            _ => None,
-        };
-    }
-    None
-}
-
-/// Validates that an `<od-doc>` image asset path is a strict single-segment path
-/// matching `^assets/[A-Za-z0-9._-]+$` (excluding `assets/.` and `assets/..`).
-pub fn is_strict_single_segment_asset_path(path: &str) -> bool {
-    let Some(file_name) = path.strip_prefix("assets/") else {
-        return false;
-    };
-    if file_name.is_empty() || file_name == "." || file_name == ".." {
-        return false;
-    }
-    file_name
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// Validates `<span color="...">` values aligned with TS `isSafeColorValue`:
-/// `#RGB`, `#RRGGBB`, or 3-20 ASCII letter color names.
-pub fn is_safe_color_value(raw: &str) -> bool {
-    let c = raw.trim();
-    if let Some(hex) = c.strip_prefix('#') {
-        (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
-    } else {
-        (3..=20).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphabetic())
-    }
-}
-
-/// Unified image `src` security policy shared by doc.xml parser, `.od` writer, DOCX compiler,
-/// and PDF HTML exporter.
-///
-/// Permits:
-/// - `""` (empty placeholder)
-/// - `assets/<filename>` single-segment (`^assets/[A-Za-z0-9._-]+$`, strict write-safe)
-/// - Legacy multi-segment `assets/<sub/path>` passing `validate_zip_entry_path` (read-compatible
-///   with warning; migrated or cleared on strict write)
-/// - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp);base64,...`
-/// - `http://` or `https://` (kept as reference, never fetched)
-///
-/// Rejects local paths, Windows UNC `\\host\share`, `file://`, relative disk paths,
-/// `javascript:`, `vbscript:`, `data:image/svg+xml`, `data:image/tiff`, etc.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImageSrcKind {
-    Empty,
-    Asset(String),
-    LegacyAsset(String),
-    RasterDataUri(String),
-    HttpUrl(String),
-}
-
-pub fn classify_safe_img_src(raw: &str) -> Result<ImageSrcKind, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(ImageSrcKind::Empty);
-    }
-    let lower = trimmed.to_ascii_lowercase();
-
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        if trimmed
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
-        {
-            return Err(format!("安全拦截：图片 URL 包含非法字符 ({trimmed})"));
-        }
-        return Ok(ImageSrcKind::HttpUrl(trimmed.to_string()));
-    }
-
-    if lower.starts_with("data:image/") {
-        let marker = ";base64,";
-        let Some(idx) = lower.find(marker) else {
-            return Err("安全拦截：仅允许 base64 编码的栅格 data URI 图片".to_string());
-        };
-        let subtype = lower["data:image/".len()..idx]
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
-        let payload = &trimmed[idx + marker.len()..];
-        let valid_b64 = !payload.trim().is_empty()
-            && payload.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || matches!(b, b'+' | b'/' | b'=' | b' ' | b'\t' | b'\r' | b'\n')
-            });
-        if !valid_b64 {
-            return Err("安全拦截：data URI 图片包含非法 Base64 载荷".to_string());
-        }
-        if matches!(subtype, "png" | "jpeg" | "jpg" | "gif" | "webp" | "bmp") {
-            return Ok(ImageSrcKind::RasterDataUri(trimmed.to_string()));
-        }
-        if matches!(subtype, "tiff" | "tif") {
-            return Err(format!(
-                "检测到不再支持的存量图片格式 data:image/{subtype}，仅支持 PNG/JPEG/GIF/WebP/BMP"
-            ));
-        }
-        return Err(format!("安全拦截：禁止非栅格 data URI 图片 ({subtype})"));
-    }
-
-    if trimmed.starts_with("assets/") {
-        validate_zip_entry_path(trimmed)?;
-        if is_strict_single_segment_asset_path(trimmed) {
-            return Ok(ImageSrcKind::Asset(trimmed.to_string()));
-        }
-        return Ok(ImageSrcKind::LegacyAsset(trimmed.to_string()));
-    }
-
-    Err(format!(
-        "安全拦截：doc.xml 禁止引用本地/UNC/危险协议图片路径 ({trimmed})"
-    ))
-}
 
 fn sanitize_img_src(raw: &str, warnings: &mut Vec<String>) -> String {
     match classify_safe_img_src(raw) {
@@ -456,76 +154,6 @@ fn sanitize_img_src(raw: &str, warnings: &mut Vec<String>) -> String {
             String::new()
         }
     }
-}
-
-/// Explicit user-initiated local image ingestion helper (for file-picker / workspace-confined insert).
-/// Rejects UNC paths, validates workspace confinement when `workspace_root` is provided,
-/// enforces 20MB cap, and strictly verifies raster magic bytes before returning a data URI.
-pub fn read_local_image_data_uri(
-    image_path: &Path,
-    workspace_root: Option<&Path>,
-) -> Result<String, String> {
-    let raw_str = image_path.to_string_lossy();
-    if raw_str.starts_with("\\\\") || raw_str.starts_with("//") {
-        return Err("安全拦截：禁止读取网络 UNC 路径图片".to_string());
-    }
-    let resolved = if image_path.is_absolute() {
-        image_path.to_path_buf()
-    } else if let Some(root) = workspace_root {
-        root.join(image_path)
-    } else {
-        return Err("安全拦截：相对路径图片必须提供工作区根目录".to_string());
-    };
-    let canonical = fs::canonicalize(&resolved).map_err(|e| format!("无法访问图片文件: {e}"))?;
-    if let Some(root) = workspace_root {
-        let canon_root =
-            fs::canonicalize(root).map_err(|e| format!("无法访问工作区根目录: {e}"))?;
-        if !canonical.starts_with(&canon_root) {
-            return Err("安全拦截：禁止读取工作区之外的图片路径".to_string());
-        }
-    }
-    let meta = fs::metadata(&canonical).map_err(|e| format!("读取图片元信息失败: {e}"))?;
-    if !meta.is_file() {
-        return Err("目标路径不是有效文件".to_string());
-    }
-    if meta.len() > MAX_ENTRY_UNCOMPRESSED_BYTES {
-        return Err("单张图片大小超过 20MB 限制".to_string());
-    }
-    let bytes = fs::read(&canonical).map_err(|e| format!("读取图片文件失败: {e}"))?;
-    let (_, mime) = sniff_image_ext_and_mime(&bytes, None)
-        .ok_or_else(|| "仅支持 PNG / JPEG / GIF / WebP / BMP 栅格图片".to_string())?;
-    Ok(format!("data:{};base64,{}", mime, STANDARD.encode(&bytes)))
-}
-
-pub(crate) fn asset_bytes_to_data_uri(name: &str, bytes: &[u8]) -> String {
-    let (_, mime) = sniff_image_ext_and_mime(bytes, Some(name)).unwrap_or(("png", "image/png"));
-    format!("data:{};base64,{}", mime, STANDARD.encode(bytes))
-}
-
-fn decode_data_uri_image(src: &str) -> Result<(Vec<u8>, &'static str, &'static str), String> {
-    let lower = src.to_ascii_lowercase();
-    let marker = ";base64,";
-    let idx = lower
-        .find(marker)
-        .ok_or_else(|| "仅支持 base64 编码的 data URI 图片".to_string())?;
-    let subtype = lower["data:image/".len()..idx]
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim();
-    let payload: String = src[idx + marker.len()..]
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
-    let bytes = STANDARD
-        .decode(payload)
-        .map_err(|e| format!("图片 Base64 解码失败: {e}"))?;
-    if (bytes.len() as u64) > MAX_ENTRY_UNCOMPRESSED_BYTES {
-        return Err("单张图片大小超过 20MB 限制".to_string());
-    }
-    let (ext, mime) = sniff_image_ext_and_mime(&bytes, Some(subtype))
-        .ok_or_else(|| format!("不支持的 data URI 图片格式: {subtype}"))?;
-    Ok((bytes, ext, mime))
 }
 
 fn decode_fallback_asset_bytes(asset_key: &str, raw: &str) -> Result<Vec<u8>, String> {
@@ -1025,21 +653,6 @@ impl InlineRunBuilder {
         self.reset();
         out
     }
-}
-
-fn has_rich_runs(runs: &[TextRun]) -> bool {
-    runs.len() > 1
-        || runs.iter().any(|r| {
-            r.bold == Some(true)
-                || r.italic == Some(true)
-                || r.underline == Some(true)
-                || r.code == Some(true)
-                || r.color.is_some()
-        })
-}
-
-fn runs_plain_text(runs: &[TextRun]) -> String {
-    runs.iter().map(|r| r.text.as_str()).collect()
 }
 
 fn read_attrs(

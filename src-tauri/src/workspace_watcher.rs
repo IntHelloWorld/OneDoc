@@ -1,3 +1,4 @@
+use crate::common::fs_io::strip_verbatim_prefix;
 use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -80,20 +81,6 @@ fn format_watch_io_error(prefix: &str, err: &std::io::Error) -> String {
         _ => "IO_ERROR",
     };
     format!("[{code}] {prefix}: {err}")
-}
-
-fn strip_verbatim_prefix(path: &Path) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        let raw = path.to_string_lossy();
-        if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{rest}"));
-        }
-        if let Some(rest) = raw.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest);
-        }
-    }
-    path.to_path_buf()
 }
 
 #[cfg(target_os = "windows")]
