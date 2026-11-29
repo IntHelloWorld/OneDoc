@@ -5,15 +5,11 @@ import type {
   InlineDiffSpan,
   PendingDiff,
 } from "../types/document";
-
-function serializeBlockBody(b: DocBlock): string {
-  const clone: Record<string, unknown> = { ...b };
-  delete clone.id;
-  if (b.type === "heading" && !b.numPrefix) {
-    delete clone.numPrefix;
-  }
-  return JSON.stringify(clone);
-}
+import {
+  pairSimilarityScore,
+  reconcileBlockIds,
+  serializeBlockBody,
+} from "./odXmlCodec";
 
 function isPureHeadingNumberingChange(
   oldBlock: DocBlock | undefined,
@@ -29,7 +25,6 @@ function isPureHeadingNumberingChange(
   );
 }
 
-const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/;
 const INLINE_TOKEN_RE =
   /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]|[A-Za-z0-9_]+|\s+|./gu;
 
@@ -158,111 +153,6 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
     default:
       return null;
   }
-}
-
-function getBlockTextForSimilarity(b: DocBlock): string {
-  switch (b.type) {
-    case "title":
-    case "subtitle":
-    case "heading":
-      return b.text;
-    case "paragraph":
-      return b.runs.map((r) => r.text).join("");
-    case "list":
-      return b.items.map((it) => it.map((r) => r.text).join("")).join(" ");
-    case "quote":
-      return `${b.title ?? ""} ${b.text}`.trim();
-    case "code_block":
-      return `${b.language ?? ""} ${b.code}`.trim();
-    case "table":
-      return `${b.caption ?? ""} ${b.headers.join(" ")} ${b.rows
-        .flat()
-        .join(" ")}`.trim();
-    case "image":
-      return `${b.caption ?? ""} ${b.alt ?? ""} ${b.src}`.trim();
-    case "toc":
-      return `${b.title ?? "目录"} ${b.maxLevel ?? 3}`;
-    case "section_break":
-      return `${b.label ?? ""} ${b.orientation ?? ""} ${b.headerText ?? ""}`.trim();
-    case "divider":
-      return b.style ?? "solid";
-    case "page_break":
-      return "page_break";
-  }
-}
-
-function buildSimilarityGrams(text: string): string[] {
-  const grams: string[] = [];
-  const lower = text.toLowerCase();
-
-  // Alphanumeric words
-  const words = lower.match(/[a-z0-9_]+/g);
-  if (words) {
-    for (const w of words) grams.push(`w:${w}`);
-  }
-
-  // CJK character bigrams (with single-char fallback for 1-char strings)
-  const cjkChars: string[] = [];
-  for (const ch of text) {
-    if (CJK_CHAR_RE.test(ch)) {
-      cjkChars.push(ch);
-    } else if (cjkChars.length > 0) {
-      if (cjkChars.length === 1) {
-        grams.push(`c1:${cjkChars[0]}`);
-      } else {
-        for (let i = 0; i < cjkChars.length - 1; i++) {
-          grams.push(`c2:${cjkChars[i]}${cjkChars[i + 1]}`);
-        }
-      }
-      cjkChars.length = 0;
-    }
-  }
-  if (cjkChars.length === 1) {
-    grams.push(`c1:${cjkChars[0]}`);
-  } else if (cjkChars.length > 1) {
-    for (let i = 0; i < cjkChars.length - 1; i++) {
-      grams.push(`c2:${cjkChars[i]}${cjkChars[i + 1]}`);
-    }
-  }
-
-  return grams;
-}
-
-function diceSimilarity(a: string, b: string): number {
-  if (a === b) return 1;
-  const ga = buildSimilarityGrams(a);
-  const gb = buildSimilarityGrams(b);
-  if (ga.length === 0 && gb.length === 0) {
-    return a.trim() === b.trim() ? 1 : 0;
-  }
-  if (ga.length === 0 || gb.length === 0) return 0;
-
-  const counts = new Map<string, number>();
-  for (const g of ga) {
-    counts.set(g, (counts.get(g) ?? 0) + 1);
-  }
-  let intersection = 0;
-  for (const g of gb) {
-    const c = counts.get(g) ?? 0;
-    if (c > 0) {
-      intersection++;
-      counts.set(g, c - 1);
-    }
-  }
-  return (2 * intersection) / (ga.length + gb.length);
-}
-
-function pairSimilarityScore(a: DocBlock, b: DocBlock): number | null {
-  if (a.type !== b.type) return null;
-  const threshold =
-    a.type === "heading" && b.type === "heading" && a.level === b.level
-      ? 0.3
-      : 0.35;
-  const sim = diceSimilarity(
-    getBlockTextForSimilarity(a),
-    getBlockTextForSimilarity(b)
-  );
-  return sim >= threshold ? sim : null;
 }
 
 function makeMatchedEntry(
@@ -417,11 +307,11 @@ function findMonotonicIdAnchors(
   return anchors;
 }
 
-export function computeBlockDiff(
+function computeBlockDiffCore(
   baseBlocks: DocBlock[],
-  proposedBlocks: DocBlock[]
+  alignedProposed: DocBlock[]
 ): BlockDiffEntry[] {
-  const anchors = findMonotonicIdAnchors(baseBlocks, proposedBlocks);
+  const anchors = findMonotonicIdAnchors(baseBlocks, alignedProposed);
   const entries: BlockDiffEntry[] = [];
 
   let prevB = -1;
@@ -429,13 +319,13 @@ export function computeBlockDiff(
 
   for (const anchor of anchors) {
     const baseGap = baseBlocks.slice(prevB + 1, anchor.bIdx);
-    const propGap = proposedBlocks.slice(prevP + 1, anchor.pIdx);
+    const propGap = alignedProposed.slice(prevP + 1, anchor.pIdx);
     entries.push(...alignGapBlocks(baseGap, propGap, prevP + 1));
 
     entries.push(
       makeMatchedEntry(
         baseBlocks[anchor.bIdx],
-        proposedBlocks[anchor.pIdx],
+        alignedProposed[anchor.pIdx],
         anchor.pIdx
       )
     );
@@ -446,10 +336,18 @@ export function computeBlockDiff(
 
   // Trailing gap after the final anchor
   const tailBase = baseBlocks.slice(prevB + 1);
-  const tailProp = proposedBlocks.slice(prevP + 1);
+  const tailProp = alignedProposed.slice(prevP + 1);
   entries.push(...alignGapBlocks(tailBase, tailProp, prevP + 1));
 
   return foldHeadingNumberingDiffs(entries);
+}
+
+export function computeBlockDiff(
+  baseBlocks: DocBlock[],
+  proposedBlocks: DocBlock[]
+): BlockDiffEntry[] {
+  const alignedProposed = reconcileBlockIds(baseBlocks, proposedBlocks);
+  return computeBlockDiffCore(baseBlocks, alignedProposed);
 }
 
 /**
@@ -527,12 +425,13 @@ export function createPendingDiff(
   baseBlocks: DocBlock[],
   proposedBlocks: DocBlock[]
 ): PendingDiff {
-  const entries = computeBlockDiff(baseBlocks, proposedBlocks);
+  const alignedProposed = reconcileBlockIds(baseBlocks, proposedBlocks);
+  const entries = computeBlockDiffCore(baseBlocks, alignedProposed);
   return {
     id: `diff-${Date.now()}`,
     summary,
     baseBlocks,
-    proposedBlocks,
+    proposedBlocks: alignedProposed,
     entries,
   };
 }

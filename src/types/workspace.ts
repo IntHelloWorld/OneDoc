@@ -1,6 +1,4 @@
-import type { DocDocument } from "./document";
-
-export type FileKind = "od" | "onedoc" | "docx" | "md" | "txt" | "pdf" | "dir";
+export type FileKind = "od" | "docx" | "md" | "txt" | "pdf" | "dir";
 
 export interface FileTreeNode {
   name: string;
@@ -17,7 +15,6 @@ export interface WorkspaceFileContent {
   name: string;
   kind: FileKind | string;
   content: string;
-  document?: DocDocument;
 }
 
 export interface WorkspaceSearchHit {

@@ -61,6 +61,14 @@ function makeSpec(
 
 export const CURRENT_STYLE_SCHEMA_VERSION = 1;
 
+export const DEFAULT_UNNUMBERED_TITLES: string[] = [
+  "摘要",
+  "目录",
+  "参考文献",
+  "致谢",
+  "附录",
+];
+
 export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
   {
     schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
@@ -221,10 +229,13 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
     numbering: {
       enabled: false,
+      schemeId: "none",
       h1Pattern: "{n1}. ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
       h4Pattern: "{n1}.{n2}.{n3}.{n4} ",
+      unnumberedTitles: [...DEFAULT_UNNUMBERED_TITLES],
+      exportMode: "text",
     },
     table: {
       style: "zebra",
@@ -410,10 +421,14 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
     numbering: {
       enabled: true,
+      schemeId: "gov",
+      suffix: "none",
       h1Pattern: "{zh1}、",
       h2Pattern: "（{zh2}）",
       h3Pattern: "{n3}.",
       h4Pattern: "（{n4}）",
+      unnumberedTitles: [...DEFAULT_UNNUMBERED_TITLES],
+      exportMode: "text",
     },
     table: {
       style: "grid",
@@ -588,10 +603,14 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
     numbering: {
       enabled: true,
+      schemeId: "academic",
+      suffix: "space",
       h1Pattern: "{n1} ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
       h4Pattern: "({n4}) ",
+      unnumberedTitles: [...DEFAULT_UNNUMBERED_TITLES],
+      exportMode: "text",
     },
     table: {
       style: "three_line",
@@ -767,10 +786,13 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
     },
     numbering: {
       enabled: true,
+      schemeId: "chapter",
       h1Pattern: "第{zh1}章 ",
       h2Pattern: "{n1}.{n2} ",
       h3Pattern: "{n1}.{n2}.{n3} ",
       h4Pattern: "（{n4}）",
+      unnumberedTitles: [...DEFAULT_UNNUMBERED_TITLES],
+      exportMode: "text",
     },
     table: {
       style: "grid",

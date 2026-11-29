@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { PiSidecarStatus } from "../types/agent";
 import type {
+  DocBlock,
   DocDocument,
   DocxParagraphInfo,
   DocxPatchOperation,
@@ -23,6 +24,44 @@ import type {
   WorkspaceFileContent,
   WorkspaceSearchHit,
 } from "../types/workspace";
+import { computeHeadingNumbers } from "./headingNumbering";
+
+/**
+ * Clone `doc` and inject transient computed `numPrefix` values onto heading blocks
+ * for Rust compilation/export (`exportDocx`, `exportDocxRedline`, `exportPdf`,
+ * `compileOdPreviewBase64`) without ever mutating or persisting `numPrefix` in `.od` source.
+ */
+export function prepareDocForCompile(
+  doc: DocDocument,
+  style: StyleProfile
+): DocDocument {
+  const numbering = style.numbering;
+  if (!numbering.enabled) {
+    return {
+      ...doc,
+      blocks: doc.blocks.map((b) => ({ ...b })),
+    };
+  }
+
+  const computed = computeHeadingNumbers(doc.blocks, numbering);
+  const preparedBlocks: DocBlock[] = doc.blocks.map((block) => {
+    if (block.type !== "heading") return block;
+    const prefix = computed.get(block.id);
+    if (prefix) {
+      return { ...block, numPrefix: prefix };
+    }
+    if (block.numPrefix !== undefined) {
+      const { numPrefix: _omit, ...rest } = block;
+      return rest;
+    }
+    return block;
+  });
+
+  return {
+    ...doc,
+    blocks: preparedBlocks,
+  };
+}
 
 export function isTauriRuntime(): boolean {
   return (
@@ -239,26 +278,15 @@ export async function writeOdFile(
   });
 }
 
-export async function migrateOnedocToOd(
-  onedocJsonPath: string,
-  templateSnapshot: StyleProfile,
-  targetOdPath: string
-): Promise<string> {
-  return invoke<string>("migrate_onedoc_to_od", {
-    onedocJsonPath,
-    templateSnapshot,
-    targetOdPath,
-  });
-}
-
 export async function compileOdPreviewBase64(
   doc: DocDocument,
   style: StyleProfile,
   odPath?: string | null,
   workspaceRoot?: string | null
 ): Promise<string> {
+  const preparedDoc = prepareDocForCompile(doc, style);
   return invoke<string>("compile_od_preview_base64", {
-    doc,
+    doc: preparedDoc,
     style,
     odPath: odPath ?? null,
     workspaceRoot: workspaceRoot ?? null,
@@ -294,8 +322,9 @@ export async function exportDocx(
   workspaceRoot?: string | null,
   odPath?: string | null
 ): Promise<string> {
+  const preparedDoc = prepareDocForCompile(doc, style);
   return invoke<string>("export_docx", {
-    doc,
+    doc: preparedDoc,
     style,
     outputPath,
     workspaceRoot: workspaceRoot ?? null,
@@ -310,9 +339,11 @@ export async function exportDocxRedline(
   outputPath: string,
   author?: string
 ): Promise<string> {
+  const preparedBase = prepareDocForCompile(baseDoc, style);
+  const preparedProposed = prepareDocForCompile(proposedDoc, style);
   return invoke<string>("export_docx_redline", {
-    baseDoc,
-    proposedDoc,
+    baseDoc: preparedBase,
+    proposedDoc: preparedProposed,
     style,
     outputPath,
     author: author ?? null,
@@ -326,8 +357,9 @@ export async function exportPdf(
   workspaceRoot?: string | null,
   htmlContent?: string | null
 ): Promise<PdfExportResult> {
+  const preparedDoc = prepareDocForCompile(doc, style);
   return invoke<PdfExportResult>("export_pdf", {
-    doc,
+    doc: preparedDoc,
     style,
     outputPath,
     workspaceRoot: workspaceRoot ?? null,

@@ -9,6 +9,7 @@ import type { StyleProfile } from "../types/style";
 import {
   checkHeadingNumberingCompliance,
   renumberDocumentHeadings,
+  stripAutoNumberingPrefix,
 } from "./headingNumbering";
 
 const TABLE_CAPTION_NUM_RE = /^(?:表|Table)\s*(\d+)\s*(.*)$/i;
@@ -230,14 +231,27 @@ export function lintDocument(
     }
   }
 
-  // 3. heading-numbering-mismatch & stale-cross-reference (single deterministic state machine)
+  // 3. Heading numbering compliance (auto-numbering residual check) & stale cross-references
   const numberingCompliance = checkHeadingNumberingCompliance(
     blocks,
     style.numbering
   );
   let staleRefSeq = 0;
   for (const item of numberingCompliance.issues) {
-    if (item.kind === "heading-numbering-mismatch") {
+    if (item.kind === "heading-manual-prefix") {
+      issues.push({
+        id: `heading-manual-prefix-${item.blockId}`,
+        severity: item.severity,
+        rule: "heading-manual-prefix",
+        blockId: item.blockId,
+        autoFixable: true,
+        message: item.message,
+        suggestion: item.suggestion,
+      });
+    } else if (
+      item.kind === "heading-numbering-mismatch" &&
+      !style.numbering.enabled
+    ) {
       issues.push({
         id: `heading-numbering-mismatch-${item.blockId}`,
         severity: item.severity,
@@ -427,6 +441,23 @@ export function autoFixLintIssues(
 
   let nextBlocks: DocBlock[] = doc.blocks.map((b) => {
     if (b.type === "heading") {
+      const manualPrefixIssueId = `heading-manual-prefix-${b.id}`;
+      if (targetSet.has(manualPrefixIssueId) && style.numbering.enabled) {
+        const stripped = stripAutoNumberingPrefix(
+          b.text,
+          b.level,
+          style.numbering,
+          { allowGenericSafe: true }
+        );
+        const nextText = stripped.stripped ? stripped.text : b.text;
+        const hadNumPrefix = b.numPrefix !== undefined;
+        if (nextText !== b.text || hadNumPrefix) {
+          const { numPrefix: _omit, ...rest } = b;
+          fixedCount++;
+          return { ...rest, text: nextText };
+        }
+      }
+
       const issueId = `heading-numbering-mismatch-${b.id}`;
       if (targetSet.has(issueId)) {
         const targetBlock = renumberedById.get(b.id);

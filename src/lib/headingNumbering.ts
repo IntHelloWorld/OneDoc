@@ -1,8 +1,69 @@
 import type { DocBlock, HeadingRenumberChange } from "../types/document";
 import type { HeadingNumbering } from "../types/style";
-import { formatHeadingNumberByPattern } from "./styleCssMapper";
 
 type HeadingBlock = Extract<DocBlock, { type: "heading" }>;
+
+export function toChineseNumeral(num: number): string {
+  if (num <= 0) return "零";
+  const digits = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+  if (num <= 9) return digits[num];
+  if (num < 20) return `十${digits[num - 10]}`;
+  if (num < 100) {
+    const tens = Math.floor(num / 10);
+    const ones = num % 10;
+    return `${digits[tens]}十${digits[ones]}`;
+  }
+  if (num < 1000) {
+    const h = Math.floor(num / 100);
+    const rem = num % 100;
+    if (rem === 0) return `${digits[h]}百`;
+    const tens = Math.floor(rem / 10);
+    const ones = rem % 10;
+    if (tens === 0) return `${digits[h]}百零${digits[ones]}`;
+    return `${digits[h]}百${digits[tens]}十${digits[ones]}`;
+  }
+  return String(num);
+}
+
+/**
+ * Format a heading number prefix using the template's numbering pattern contract.
+ * Evaluates patterns regardless of `numbering.enabled`, respecting `numbering.suffix`
+ * (`"space"` appends a single trailing space if missing; `"none"` strips trailing space).
+ */
+export function formatHeadingNumberByPattern(
+  level: 1 | 2 | 3 | 4,
+  counters: [number, number, number, number],
+  numbering: HeadingNumbering
+): string {
+  const pattern =
+    level === 1
+      ? numbering.h1Pattern
+      : level === 2
+      ? numbering.h2Pattern
+      : level === 3
+      ? numbering.h3Pattern
+      : numbering.h4Pattern;
+
+  if (!pattern.trim()) return "";
+
+  const formatted = pattern
+    .replaceAll("{n1}", String(counters[0]))
+    .replaceAll("{n2}", String(counters[1]))
+    .replaceAll("{n3}", String(counters[2]))
+    .replaceAll("{n4}", String(counters[3]))
+    .replaceAll("{zh1}", toChineseNumeral(counters[0]))
+    .replaceAll("{zh2}", toChineseNumeral(counters[1]))
+    .replaceAll("{zh3}", toChineseNumeral(counters[2]))
+    .replaceAll("{zh4}", toChineseNumeral(counters[3]));
+
+  if (numbering.suffix === "space") {
+    return /\s$/.test(formatted) ? formatted : `${formatted} `;
+  }
+  if (numbering.suffix === "none") {
+    return formatted.replace(/[ \t]+$/, "");
+  }
+  return formatted;
+}
 
 /**
  * Typical non-numbered H1 headings in Chinese & English academic, government, and business documents.
@@ -25,6 +86,65 @@ const AMBIGUOUS_AFTER_SPACE_NUMBER_RE =
 
 const DECIMAL_UNIT_AFTER_MULTILEVEL_RE =
   /^(?:版|版本|时代|亿|万|元|倍|%|％|G(?![a-z])|GB\b|MB\b|TB\b|年|月|日|米|公里|吨|千瓦|万千瓦|度)/i;
+
+const STRICT_NUMERIC_UNIT_RE = /^(?:亿元|万元|亿|万|元|%|％|倍)/i;
+
+function matchesConfiguredUnnumberedTitle(
+  cleanTitle: string,
+  numbering: HeadingNumbering
+): { matched: boolean; isOptionalIntro: boolean } {
+  const trimmed = cleanTitle.trim();
+  if (!trimmed) return { matched: false, isOptionalIntro: false };
+
+  if (numbering.unnumberedTitles === undefined) {
+    return {
+      matched: NON_NUMBERED_HEADING_RE.test(trimmed),
+      isOptionalIntro: OPTIONAL_INTRO_HEADING_RE.test(trimmed),
+    };
+  }
+
+  const normTitle = trimmed.replace(/\s+/g, " ").toLowerCase();
+  const compactTitle = trimmed.replace(/\s+/g, "").toLowerCase();
+
+  for (const rawEntry of numbering.unnumberedTitles) {
+    const entry = rawEntry.trim();
+    if (!entry) continue;
+    const normEntry = entry.replace(/\s+/g, " ").toLowerCase();
+    const compactEntry = entry.replace(/\s+/g, "").toLowerCase();
+
+    if (normTitle === normEntry || compactTitle === compactEntry) {
+      return { matched: true, isOptionalIntro: false };
+    }
+    if (
+      compactEntry === "摘要" &&
+      /^(?:中英文|中文|英文|内容)?摘\s*要$/i.test(trimmed)
+    ) {
+      return { matched: true, isOptionalIntro: false };
+    }
+    if (
+      compactEntry === "附录" &&
+      /^附\s*录(?:\s*[A-Za-z\d一二三四五六七八九十]+)?(?:\s*[:：].*)?$/i.test(
+        trimmed
+      )
+    ) {
+      return { matched: true, isOptionalIntro: false };
+    }
+    if (
+      compactEntry === "附件" &&
+      /^附\s*件(?:\s*\d+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return { matched: true, isOptionalIntro: false };
+    }
+    if (
+      compactEntry === "appendix" &&
+      /^appendix(?:\s+[A-Za-z\d]+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return { matched: true, isOptionalIntro: false };
+    }
+  }
+
+  return { matched: false, isOptionalIntro: false };
+}
 
 const CHINESE_DIGIT_MAP: Record<string, number> = {
   零: 0,
@@ -257,6 +377,143 @@ const AMBIGUOUS_YEAR_OR_SPACE_ZH_RE = new RegExp(
   `^(?:(?:19|20)\\d{2}\\s+|${ZH_NUM_CLASS}{1,4}\\s+)`
 );
 
+function tryMatchCompiledPattern(
+  trimmedStart: string,
+  rawText: string,
+  compiled: CompiledPatternSpec
+): SplitHeadingPrefixResult | null {
+  const m = trimmedStart.match(compiled.regex);
+  if (!m) return null;
+  const prefix = m[1];
+  const rest = trimmedStart.slice(prefix.length);
+  if (rest.trim().length === 0) return null;
+
+  if (
+    compiled.isBareSpaceNumber &&
+    AMBIGUOUS_AFTER_SPACE_NUMBER_RE.test(rest)
+  ) {
+    return {
+      numPrefix: "",
+      text: rawText,
+      matched: false,
+      ambiguous: true,
+      warning: `标题“${trimmedStart}”开头疑似数量词/年份，未自动拆分为编号前缀`,
+    };
+  }
+  if (
+    compiled.isMultiLevelArabic &&
+    ((!/\s$/.test(prefix) && DECIMAL_UNIT_AFTER_MULTILEVEL_RE.test(rest)) ||
+      STRICT_NUMERIC_UNIT_RE.test(rest))
+  ) {
+    return {
+      numPrefix: "",
+      text: rawText,
+      matched: false,
+      ambiguous: true,
+      warning: `标题“${trimmedStart}”开头疑似小数/版本号，未自动拆分为编号前缀`,
+    };
+  }
+  return {
+    numPrefix: prefix,
+    text: rest,
+    matched: true,
+  };
+}
+
+function tryMatchGenericSafePatterns(
+  trimmedStart: string,
+  rawText: string
+): SplitHeadingPrefixResult | null {
+  for (const candidate of GENERIC_SAFE_PATTERNS) {
+    const m = trimmedStart.match(candidate.regex);
+    if (!m) continue;
+    const prefix = m[1];
+    const rest = trimmedStart.slice(prefix.length);
+    if (rest.trim().length === 0) continue;
+
+    if (
+      candidate.isMultiLevelArabic &&
+      ((!/\s$/.test(prefix) && DECIMAL_UNIT_AFTER_MULTILEVEL_RE.test(rest)) ||
+        STRICT_NUMERIC_UNIT_RE.test(rest))
+    ) {
+      return {
+        numPrefix: "",
+        text: rawText,
+        matched: false,
+        ambiguous: true,
+        warning: `标题“${trimmedStart}”开头疑似小数/版本号，未自动拆分为编号前缀`,
+      };
+    }
+
+    return {
+      numPrefix: prefix,
+      text: rest,
+      matched: true,
+    };
+  }
+  return null;
+}
+
+export interface StripAutoNumberingPrefixResult {
+  stripped: boolean;
+  prefix?: string;
+  text: string;
+}
+
+/**
+ * Strip a handwritten numbering prefix when automatic numbering is enabled (`numbering.enabled === true`).
+ * - Returns `{ stripped: false, text }` immediately when `numbering.enabled !== true`.
+ * - Prioritizes the current level's pattern and other level patterns from `numbering`.
+ * - When `opts?.allowGenericSafe` is `true`, falls back to `GENERIC_SAFE_PATTERNS` while
+ *   strictly protecting years/decimals/phrases like "2026年", "3.5亿元", "一带一路", "第一阶段".
+ */
+export function stripAutoNumberingPrefix(
+  text: string,
+  level: 1 | 2 | 3 | 4,
+  numbering: HeadingNumbering,
+  opts?: { allowGenericSafe?: boolean }
+): StripAutoNumberingPrefixResult {
+  if (!numbering.enabled) {
+    return { stripped: false, text };
+  }
+  const trimmedStart = text.trimStart();
+  if (!trimmedStart) {
+    return { stripped: false, text };
+  }
+
+  const levelsToTry: (1 | 2 | 3 | 4)[] = [
+    level,
+    ...([1, 2, 3, 4] as const).filter((l) => l !== level),
+  ];
+
+  for (const lvl of levelsToTry) {
+    const compiled = compileTemplatePatternRegex(
+      getPatternForLevel(lvl, numbering)
+    );
+    if (!compiled) continue;
+    const res = tryMatchCompiledPattern(trimmedStart, text, compiled);
+    if (res?.matched) {
+      return { stripped: true, prefix: res.numPrefix, text: res.text };
+    }
+    if (res?.ambiguous) {
+      return { stripped: false, text };
+    }
+  }
+
+  if (opts?.allowGenericSafe) {
+    const genericRes = tryMatchGenericSafePatterns(trimmedStart, text);
+    if (genericRes?.matched) {
+      return {
+        stripped: true,
+        prefix: genericRes.numPrefix,
+        text: genericRes.text,
+      };
+    }
+  }
+
+  return { stripped: false, text };
+}
+
 /**
  * Strictly split a leading `<num>` prefix from raw heading text according to the
  * active template's numbering contract and safe structural heading conventions.
@@ -281,73 +538,13 @@ export function splitHeadingNumPrefix(
   const levelPattern = getPatternForLevel(level, numbering);
   const compiled = compileTemplatePatternRegex(levelPattern);
   if (compiled) {
-    const m = trimmedStart.match(compiled.regex);
-    if (m) {
-      const prefix = m[1];
-      const rest = trimmedStart.slice(prefix.length);
-      if (rest.trim().length > 0) {
-        if (
-          compiled.isBareSpaceNumber &&
-          AMBIGUOUS_AFTER_SPACE_NUMBER_RE.test(rest)
-        ) {
-          return {
-            numPrefix: "",
-            text: rawText,
-            matched: false,
-            ambiguous: true,
-            warning: `标题“${trimmedStart}”开头疑似数量词/年份，未自动拆分为编号前缀`,
-          };
-        }
-        if (
-          compiled.isMultiLevelArabic &&
-          !/\s$/.test(prefix) &&
-          DECIMAL_UNIT_AFTER_MULTILEVEL_RE.test(rest)
-        ) {
-          return {
-            numPrefix: "",
-            text: rawText,
-            matched: false,
-            ambiguous: true,
-            warning: `标题“${trimmedStart}”开头疑似小数/版本号，未自动拆分为编号前缀`,
-          };
-        }
-        return {
-          numPrefix: prefix,
-          text: rest,
-          matched: true,
-        };
-      }
-    }
+    const res = tryMatchCompiledPattern(trimmedStart, rawText, compiled);
+    if (res) return res;
   }
 
   // 2. Fallback to strict structural numbering patterns (e.g. when switching templates or pasting)
-  for (const candidate of GENERIC_SAFE_PATTERNS) {
-    const m = trimmedStart.match(candidate.regex);
-    if (!m) continue;
-    const prefix = m[1];
-    const rest = trimmedStart.slice(prefix.length);
-    if (rest.trim().length === 0) continue;
-
-    if (
-      candidate.isMultiLevelArabic &&
-      !/\s$/.test(prefix) &&
-      DECIMAL_UNIT_AFTER_MULTILEVEL_RE.test(rest)
-    ) {
-      return {
-        numPrefix: "",
-        text: rawText,
-        matched: false,
-        ambiguous: true,
-        warning: `标题“${trimmedStart}”开头疑似小数/版本号，未自动拆分为编号前缀`,
-      };
-    }
-
-    return {
-      numPrefix: prefix,
-      text: rest,
-      matched: true,
-    };
-  }
+  const genericRes = tryMatchGenericSafePatterns(trimmedStart, rawText);
+  if (genericRes) return genericRes;
 
   // 3. Check for ambiguous cases (e.g. "一 总体思路" without `、`, or "2024 年度计划")
   if (AMBIGUOUS_YEAR_OR_SPACE_ZH_RE.test(trimmedStart)) {
@@ -408,14 +605,28 @@ function computeHeadingNumberingPlan(
     let actualPrefix = b.numPrefix ?? "";
     let cleanText = b.text;
     if (!actualPrefix && b.numbered !== false) {
-      const split = splitHeadingNumPrefix(b.text, b.level, numbering);
-      if (split.matched) {
-        actualPrefix = split.numPrefix;
-        cleanText = split.text;
+      if (numbering.enabled) {
+        const stripped = stripAutoNumberingPrefix(b.text, b.level, numbering, {
+          allowGenericSafe: true,
+        });
+        if (stripped.stripped && stripped.prefix) {
+          actualPrefix = stripped.prefix;
+          cleanText = stripped.text;
+        }
+      } else {
+        const split = splitHeadingNumPrefix(b.text, b.level, numbering);
+        if (split.matched) {
+          actualPrefix = split.numPrefix;
+          cleanText = split.text;
+        }
       }
     }
 
     const trimmedClean = cleanText.trim();
+    const unnumberedMatch =
+      b.level === 1
+        ? matchesConfiguredUnnumberedTitle(trimmedClean, numbering)
+        : { matched: false, isOptionalIntro: false };
     let shouldNumber: boolean;
     if (b.numbered === false) {
       shouldNumber = false;
@@ -423,9 +634,9 @@ function computeHeadingNumberingPlan(
     } else if (b.numbered === true) {
       shouldNumber = true;
       if (b.level === 1) inUnnumberedH1 = false;
-    } else if (b.level === 1 && NON_NUMBERED_HEADING_RE.test(trimmedClean)) {
-      // Optional "引言": if the author already gave it an explicit prefix, respect numbering
-      if (OPTIONAL_INTRO_HEADING_RE.test(trimmedClean) && actualPrefix.length > 0) {
+    } else if (b.level === 1 && unnumberedMatch.matched) {
+      // Optional "引言" (only in fallback regex mode): respect explicit prefix
+      if (unnumberedMatch.isOptionalIntro && actualPrefix.length > 0) {
         shouldNumber = true;
         inUnnumberedH1 = false;
       } else {
@@ -550,8 +761,64 @@ export function renumberDocumentHeadings(
   return { blocks: nextBlocks, changes };
 }
 
+/**
+ * Pure deterministic heading numbering function:
+ * computes a `Map<blockId, prefix>` for every managed, numbered heading in `blocks`.
+ * - Returns an empty `Map` immediately when `!numbering.enabled`.
+ * - Skips headings with `numbered === false` or titles matching `unnumberedTitles`
+ *   (and their sub-headings; falls back to `NON_NUMBERED_HEADING_RE` when `unnumberedTitles === undefined`).
+ * - Respects `numbering.suffix` (`"none"` / `"space"`).
+ */
+export function computeHeadingNumbers(
+  blocks: DocBlock[],
+  numbering: HeadingNumbering
+): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!numbering.enabled) {
+    return result;
+  }
+
+  const plan = computeHeadingNumberingPlan(blocks, numbering);
+  for (const entry of plan) {
+    if (entry.managed && entry.shouldNumber && entry.expectedPrefix) {
+      result.set(entry.block.id, entry.expectedPrefix);
+    }
+  }
+  return result;
+}
+
+/**
+ * Compare two computed heading number maps (`prevNumbers` -> `nextNumbers`)
+ * and produce a `HeadingRenumberChange[]` list for `findReferencesToChangedNumbers`.
+ */
+export function diffHeadingNumbers(
+  prevNumbers: Map<string, string>,
+  nextNumbers: Map<string, string>,
+  blocks: DocBlock[]
+): HeadingRenumberChange[] {
+  const changes: HeadingRenumberChange[] = [];
+  for (const b of blocks) {
+    if (b.type !== "heading") continue;
+    const oldPrefix = prevNumbers.get(b.id) ?? "";
+    const newPrefix = nextNumbers.get(b.id) ?? "";
+    if (oldPrefix !== newPrefix) {
+      changes.push({
+        blockId: b.id,
+        level: b.level,
+        oldPrefix,
+        newPrefix,
+        text: b.text,
+      });
+    }
+  }
+  return changes;
+}
+
 export interface HeadingComplianceIssue {
-  kind: "heading-numbering-mismatch" | "stale-cross-reference";
+  kind:
+    | "heading-numbering-mismatch"
+    | "heading-manual-prefix"
+    | "stale-cross-reference";
   severity: "warning" | "info";
   blockId: string;
   message: string;
@@ -653,13 +920,99 @@ function isExternalLawOrBookReference(text: string, matchStart: number): boolean
   return /《[^》]{1,20}》\s*$/.test(before);
 }
 
+type CrossRefMatch =
+  | { kind: "chapter"; refText: string; numRaw: string; chapNum: number }
+  | { kind: "multi"; refText: string; secKey: string }
+  | { kind: "section"; refText: string; numRaw: string; secNum: number }
+  | { kind: "en_chapter"; refText: string; label: string; num: number }
+  | { kind: "en_section"; refText: string; label: string; num: number }
+  | { kind: "en_multi"; refText: string; label: string; secKey: string };
+
+function forEachBodyCrossReference(
+  blocks: DocBlock[],
+  onHit: (blockId: string, ref: CrossRefMatch) => void
+): void {
+  const chapterRefRe = new RegExp(
+    `(?:(?:见|参见|详见|参阅|参考|如|据|在)\\s*第(${ZH_NUM_CLASS}+|\\d+)章|第(${ZH_NUM_CLASS}+|\\d+)章(?:所述|所示|规定|内容|要求))`,
+    "g"
+  );
+  const multiSecRefRe =
+    /(?:(?:见|参见|详见|参阅|参考|如)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*(?:小?节|章|部分)|(?:见|参见|详见|参阅)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})(?!\s*(?:[\d.%％万亿元倍年月日版米吨]|公里|千瓦|GB\b|MB\b|TB\b|G\b|ms\b|Hz\b))|第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*小?节)/g;
+  const singleSecRefRe = new RegExp(
+    `(?:见|参见|详见|参阅|参考|如)\\s*第(${ZH_NUM_CLASS}+|\\d+)节`,
+    "g"
+  );
+  const enRefRe =
+    /\b(?:see|refer\s+to)\s+(Chapter|Section|Sec\.?)\s+(\d+(?:\.\d+)*)\b/gi;
+
+  for (const b of blocks) {
+    const text = extractBlockBodyText(b);
+    if (!text) continue;
+
+    chapterRefRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = chapterRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const numRaw = m[1] ?? m[2];
+      const chapNum = parseChineseNumeral(numRaw);
+      if (chapNum !== null) {
+        onHit(b.id, { kind: "chapter", refText: m[0].trim(), numRaw, chapNum });
+      }
+    }
+
+    multiSecRefRe.lastIndex = 0;
+    while ((m = multiSecRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const secKey = m[1] ?? m[2] ?? m[3];
+      if (secKey) {
+        onHit(b.id, { kind: "multi", refText: m[0].trim(), secKey });
+      }
+    }
+
+    singleSecRefRe.lastIndex = 0;
+    while ((m = singleSecRefRe.exec(text)) !== null) {
+      if (isExternalLawOrBookReference(text, m.index)) continue;
+      const numRaw = m[1];
+      const secNum = parseChineseNumeral(numRaw);
+      if (secNum !== null) {
+        onHit(b.id, { kind: "section", refText: m[0].trim(), numRaw, secNum });
+      }
+    }
+
+    enRefRe.lastIndex = 0;
+    while ((m = enRefRe.exec(text)) !== null) {
+      const label = m[1];
+      const refNum = m[2];
+      if (refNum.includes(".")) {
+        onHit(b.id, {
+          kind: "en_multi",
+          refText: m[0].trim(),
+          label,
+          secKey: refNum,
+        });
+      } else {
+        const num = Number(refNum);
+        onHit(b.id, {
+          kind: label.toLowerCase().startsWith("chap")
+            ? "en_chapter"
+            : "en_section",
+          refText: m[0].trim(),
+          label,
+          num,
+        });
+      }
+    }
+  }
+}
+
 /**
- * Check all headings against the template's multi-level numbering rules and
- * detect potentially stale chapter/section cross-references in body content.
+ * Check headings and body cross-references against the template's numbering configuration.
  *
- * - When `numbering.enabled === false`, heading prefix compliance checks are skipped
- *   (no-op), while body cross-reference validation still runs when numbered headings exist.
- * - Heading levels whose template pattern is empty (`""`) are unmanaged and never flagged.
+ * - When `numbering.enabled === true` (automatic numbering): skips legacy `heading-numbering-mismatch`,
+ *   checks for residual handwritten prefixes in heading text (`heading-manual-prefix`), and
+ *   validates body cross-references (`stale-cross-reference`) against computed heading numbers.
+ * - When `numbering.enabled === false`: skips heading prefix checks and validates cross-references
+ *   against any manual prefixes present on headings.
  */
 export function checkHeadingNumberingCompliance(
   blocks: DocBlock[],
@@ -674,27 +1027,31 @@ export function checkHeadingNumberingCompliance(
   const validMultiLevels = new Set<string>();
   const validHeadingNumbers = new Set<string>();
 
-  const checkPatterns = Boolean(numbering.enabled);
+  const autoMode = Boolean(numbering.enabled);
 
   for (const entry of plan) {
     const {
       block,
       managed,
       shouldNumber,
-      cleanText,
       actualPrefix,
       expectedPrefix,
       counters,
     } = entry;
 
-    if (checkPatterns && managed && shouldNumber && expectedPrefix) {
+    if (autoMode && managed && shouldNumber && expectedPrefix) {
       expectedPrefixes.set(block.id, expectedPrefix);
     }
 
-    // Collect currently present heading numbers for cross-reference validation
-    if (actualPrefix) {
+    const effectivePrefixForTokens = autoMode
+      ? managed && shouldNumber
+        ? expectedPrefix
+        : ""
+      : actualPrefix;
+
+    if (effectivePrefixForTokens) {
       const tokens = extractActualNumberTokensFromHeading(
-        actualPrefix,
+        effectivePrefixForTokens,
         block.level
       );
       if (tokens.rawNormalized) validHeadingNumbers.add(tokens.rawNormalized);
@@ -710,14 +1067,20 @@ export function checkHeadingNumberingCompliance(
         validMultiLevels.add(tokens.multiLevelKey);
         validHeadingNumbers.add(tokens.multiLevelKey);
       }
-    } else if (checkPatterns && managed && shouldNumber && counters) {
-      // Also record structural counter for managed headings that haven't been prefixed yet
+    }
+
+    if (autoMode && managed && shouldNumber && counters) {
       if (block.level === 1 && counters[0] > 0) {
         validChapters.add(counters[0]);
       } else if (block.level === 2 && counters[0] > 0 && counters[1] > 0) {
         validMultiLevels.add(`${counters[0]}.${counters[1]}`);
         validSections.add(counters[1]);
-      } else if (block.level === 3 && counters[0] > 0 && counters[1] > 0 && counters[2] > 0) {
+      } else if (
+        block.level === 3 &&
+        counters[0] > 0 &&
+        counters[1] > 0 &&
+        counters[2] > 0
+      ) {
         validMultiLevels.add(`${counters[0]}.${counters[1]}.${counters[2]}`);
       } else if (
         block.level === 4 &&
@@ -732,37 +1095,25 @@ export function checkHeadingNumberingCompliance(
       }
     }
 
-    if (!checkPatterns || !managed) continue;
+    if (!autoMode || block.numbered === false) continue;
 
-    // Compliance check: mismatch in prefix or unsplit legacy prefix
-    const storedPrefix = block.numPrefix ?? "";
-    const hasMismatch =
-      shouldNumber
-        ? storedPrefix !== expectedPrefix || block.text !== cleanText
-        : storedPrefix.length > 0;
+    // In auto-numbering mode, flag residual manual prefixes or leftover numPrefix
+    const storedPrefix = block.numPrefix?.trim() ?? "";
+    const stripped = stripAutoNumberingPrefix(block.text, block.level, numbering, {
+      allowGenericSafe: true,
+    });
+    const residualPrefix = storedPrefix || (stripped.stripped ? stripped.prefix ?? "" : "");
 
-    if (hasMismatch) {
-      const displayTitle = `${actualPrefix}${cleanText}`;
-      const detail =
-        !shouldNumber
-          ? `非编号标题“${displayTitle}”不应带有编号前缀“${storedPrefix}”`
-          : !actualPrefix
-          ? `标题“${cleanText}”缺少符合模板规范的编号前缀（期望“${expectedPrefix}”）`
-          : actualPrefix !== expectedPrefix
-          ? `标题“${displayTitle}”编号与模板规范或序号顺序不符（当前为“${actualPrefix}”，期望为“${expectedPrefix}”）`
-          : `标题“${displayTitle}”的编号前缀未结构化存储为 <num>（建议规范化为“${expectedPrefix}”）`;
-
+    if (residualPrefix) {
       issues.push({
-        kind: "heading-numbering-mismatch",
+        kind: "heading-manual-prefix",
         severity: "warning",
         blockId: block.id,
-        message: detail,
-        suggestion: shouldNumber
-          ? `一键确定性重排标题编号为“${expectedPrefix}”`
-          : "清除该非编号标题的编号前缀",
+        message: `自动编号模式下，标题“${block.text}”仍残留手写编号前缀“${residualPrefix}”，可能导致渲染或导出出现双重编号`,
+        suggestion: "自动剥离残留的手写编号前缀，仅保留纯语义标题文本",
         autoFixable: true,
-        expectedPrefix,
-        actualPrefix,
+        expectedPrefix: shouldNumber ? expectedPrefix : "",
+        actualPrefix: residualPrefix,
       });
     }
   }
@@ -774,101 +1125,62 @@ export function checkHeadingNumberingCompliance(
   if (hasAnyNumberedHeadings) {
     const seenRefsPerBlock = new Set<string>();
 
-    const chapterRefRe = new RegExp(
-      `(?:(?:见|参见|详见|参阅|参考|如|据|在)\\s*第(${ZH_NUM_CLASS}+|\\d+)章|第(${ZH_NUM_CLASS}+|\\d+)章(?:所述|所示|规定|内容|要求))`,
-      "g"
-    );
-    const multiSecRefRe =
-      /(?:(?:见|参见|详见|参阅|参考|如)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*(?:小?节|章|部分)|(?:见|参见|详见|参阅)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})(?!\s*(?:[\d.%％万亿元倍年月日版米吨]|公里|千瓦|GB\b|MB\b|TB\b|G\b|ms\b|Hz\b))|第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*小?节)/g;
-    const singleSecRefRe = new RegExp(
-      `(?:见|参见|详见|参阅|参考|如)\\s*第(${ZH_NUM_CLASS}+|\\d+)节`,
-      "g"
-    );
-    const enRefRe =
-      /\b(?:see|refer\s+to)\s+(Chapter|Section|Sec\.?)\s+(\d+(?:\.\d+)*)\b/gi;
+    const emitStale = (
+      blockId: string,
+      refText: string,
+      expectedTarget: string
+    ) => {
+      const dedupKey = `${blockId}::${refText}`;
+      if (seenRefsPerBlock.has(dedupKey)) return;
+      seenRefsPerBlock.add(dedupKey);
+      issues.push({
+        kind: "stale-cross-reference",
+        severity: "warning",
+        blockId,
+        message: `正文交叉引用“${refText}”指向的“${expectedTarget}”在当前文档章节中不存在，可能因增删或重排章节已过期`,
+        suggestion: "核对文档大纲并更新该处交叉引用的章节编号",
+        autoFixable: false,
+        referenceText: refText,
+      });
+    };
 
-    for (const b of blocks) {
-      const text = extractBlockBodyText(b);
-      if (!text) continue;
-
-      const emitStale = (refText: string, expectedTarget: string) => {
-        const dedupKey = `${b.id}::${refText}`;
-        if (seenRefsPerBlock.has(dedupKey)) return;
-        seenRefsPerBlock.add(dedupKey);
-        issues.push({
-          kind: "stale-cross-reference",
-          severity: "warning",
-          blockId: b.id,
-          message: `正文交叉引用“${refText}”指向的“${expectedTarget}”在当前文档章节中不存在，可能因增删或重排章节已过期`,
-          suggestion: "核对文档大纲并更新该处交叉引用的章节编号",
-          autoFixable: false,
-          referenceText: refText,
-        });
-      };
-
-      // 1. Chinese chapter references: 见第五章 / 第三章所述
-      chapterRefRe.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = chapterRefRe.exec(text)) !== null) {
-        if (isExternalLawOrBookReference(text, m.index)) continue;
-        const numRaw = m[1] ?? m[2];
-        const chapNum = parseChineseNumeral(numRaw);
-        if (chapNum !== null && validChapters.size > 0 && !validChapters.has(chapNum)) {
-          emitStale(m[0].trim(), `第${numRaw}章`);
-        }
-      }
-
-      // 2. Multi-level section references: 见2.3节 / 参见 3.1.2
-      multiSecRefRe.lastIndex = 0;
-      while ((m = multiSecRefRe.exec(text)) !== null) {
-        if (isExternalLawOrBookReference(text, m.index)) continue;
-        const secKey = m[1] ?? m[2] ?? m[3];
-        // Ignore likely version numbers if there are no multi-level headings at all
-        if (
-          secKey &&
-          !validMultiLevels.has(secKey) &&
-          (validMultiLevels.size > 0 || validChapters.size > 0)
-        ) {
-          emitStale(m[0].trim(), `${secKey} 节`);
-        }
-      }
-
-      // 3. Single Chinese section reference: 见第五节
-      singleSecRefRe.lastIndex = 0;
-      while ((m = singleSecRefRe.exec(text)) !== null) {
-        if (isExternalLawOrBookReference(text, m.index)) continue;
-        const numRaw = m[1];
-        const secNum = parseChineseNumeral(numRaw);
-        if (
-          secNum !== null &&
-          !validSections.has(secNum) &&
-          !validChapters.has(secNum)
-        ) {
-          emitStale(m[0].trim(), `第${numRaw}节`);
-        }
-      }
-
-      // 4. English references: see Chapter 5 / see Section 2.4
-      enRefRe.lastIndex = 0;
-      while ((m = enRefRe.exec(text)) !== null) {
-        const kind = m[1].toLowerCase();
-        const refNum = m[2];
-        if (refNum.includes(".")) {
-          if (!validMultiLevels.has(refNum)) {
-            emitStale(m[0].trim(), `${m[1]} ${refNum}`);
+    forEachBodyCrossReference(blocks, (blockId, ref) => {
+      switch (ref.kind) {
+        case "chapter":
+          if (validChapters.size > 0 && !validChapters.has(ref.chapNum)) {
+            emitStale(blockId, ref.refText, `第${ref.numRaw}章`);
           }
-        } else {
-          const n = Number(refNum);
-          if (kind.startsWith("chap")) {
-            if (validChapters.size > 0 && !validChapters.has(n)) {
-              emitStale(m[0].trim(), `${m[1]} ${refNum}`);
-            }
-          } else if (!validSections.has(n) && !validChapters.has(n)) {
-            emitStale(m[0].trim(), `${m[1]} ${refNum}`);
+          break;
+        case "multi":
+          if (
+            !validMultiLevels.has(ref.secKey) &&
+            (validMultiLevels.size > 0 || validChapters.size > 0)
+          ) {
+            emitStale(blockId, ref.refText, `${ref.secKey} 节`);
           }
-        }
+          break;
+        case "section":
+          if (!validSections.has(ref.secNum) && !validChapters.has(ref.secNum)) {
+            emitStale(blockId, ref.refText, `第${ref.numRaw}节`);
+          }
+          break;
+        case "en_multi":
+          if (!validMultiLevels.has(ref.secKey)) {
+            emitStale(blockId, ref.refText, `${ref.label} ${ref.secKey}`);
+          }
+          break;
+        case "en_chapter":
+          if (validChapters.size > 0 && !validChapters.has(ref.num)) {
+            emitStale(blockId, ref.refText, `${ref.label} ${ref.num}`);
+          }
+          break;
+        case "en_section":
+          if (!validSections.has(ref.num) && !validChapters.has(ref.num)) {
+            emitStale(blockId, ref.refText, `${ref.label} ${ref.num}`);
+          }
+          break;
       }
-    }
+    });
   }
 
   return {
@@ -890,15 +1202,28 @@ export interface ChangedNumberReferenceHit {
 }
 
 /**
- * After `renumberDocumentHeadings` shifts heading numbers (e.g. Chapter 2 -> Chapter 3),
- * body references like "见第二章" may still point to an *existing* chapter number that now
- * refers to a different chapter! This helper finds all body cross-references that matched
- * a heading's old number whose numeric value shifted, so Wave 2 UI can alert the user.
+ * Find body cross-references pointing to headings whose numbers shifted between
+ * edits. Accepts either an explicit `HeadingRenumberChange[]` list or before/after
+ * `Map<string, string>` heading number maps produced by `computeHeadingNumbers`.
  */
 export function findReferencesToChangedNumbers(
   blocks: DocBlock[],
   changes: HeadingRenumberChange[]
+): ChangedNumberReferenceHit[];
+export function findReferencesToChangedNumbers(
+  blocks: DocBlock[],
+  prevNumbers: Map<string, string>,
+  nextNumbers: Map<string, string>
+): ChangedNumberReferenceHit[];
+export function findReferencesToChangedNumbers(
+  blocks: DocBlock[],
+  changesOrPrev: HeadingRenumberChange[] | Map<string, string>,
+  nextNumbers?: Map<string, string>
 ): ChangedNumberReferenceHit[] {
+  const changes = Array.isArray(changesOrPrev)
+    ? changesOrPrev
+    : diffHeadingNumbers(changesOrPrev, nextNumbers ?? new Map(), blocks);
+
   if (changes.length === 0) return [];
 
   const shiftedChapters = new Map<number, HeadingRenumberChange>();
@@ -942,19 +1267,6 @@ export function findReferencesToChangedNumbers(
   const hits: ChangedNumberReferenceHit[] = [];
   const seen = new Set<string>();
 
-  const chapterRefRe = new RegExp(
-    `(?:(?:见|参见|详见|参阅|参考|如|据|在)\\s*第(${ZH_NUM_CLASS}+|\\d+)章|第(${ZH_NUM_CLASS}+|\\d+)章(?:所述|所示|规定|内容|要求))`,
-    "g"
-  );
-  const multiSecRefRe =
-    /(?:(?:见|参见|详见|参阅|参考|如)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*(?:小?节|章|部分)|(?:见|参见|详见|参阅)\s*第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})(?!\s*(?:[\d.%％万亿元倍年月日版米吨]|公里|千瓦|GB\b|MB\b|TB\b|G\b|ms\b|Hz\b))|第?\s*(\d{1,3}(?:\.\d{1,3}){1,3})\s*小?节)/g;
-  const singleSecRefRe = new RegExp(
-    `(?:见|参见|详见|参阅|参考|如)\\s*第(${ZH_NUM_CLASS}+|\\d+)节`,
-    "g"
-  );
-  const enRefRe =
-    /\b(?:see|refer\s+to)\s+(Chapter|Section|Sec\.?)\s+(\d+(?:\.\d+)*)\b/gi;
-
   const recordHit = (
     blockId: string,
     referenceText: string,
@@ -977,57 +1289,37 @@ export function findReferencesToChangedNumbers(
     });
   };
 
-  for (const b of blocks) {
-    const text = extractBlockBodyText(b);
-    if (!text) continue;
-
-    chapterRefRe.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = chapterRefRe.exec(text)) !== null) {
-      if (isExternalLawOrBookReference(text, m.index)) continue;
-      const chapNum = parseChineseNumeral(m[1] ?? m[2]);
-      if (chapNum !== null) {
-        const ch = shiftedChapters.get(chapNum);
-        if (ch) recordHit(b.id, m[0].trim(), ch);
+  forEachBodyCrossReference(blocks, (blockId, ref) => {
+    switch (ref.kind) {
+      case "chapter": {
+        const ch = shiftedChapters.get(ref.chapNum);
+        if (ch) recordHit(blockId, ref.refText, ch);
+        break;
+      }
+      case "multi":
+      case "en_multi": {
+        const ch = shiftedMultiLevels.get(ref.secKey);
+        if (ch) recordHit(blockId, ref.refText, ch);
+        break;
+      }
+      case "section": {
+        const ch = shiftedSections.get(ref.secNum);
+        if (ch) recordHit(blockId, ref.refText, ch);
+        break;
+      }
+      case "en_chapter": {
+        const ch = shiftedChapters.get(ref.num);
+        if (ch) recordHit(blockId, ref.refText, ch);
+        break;
+      }
+      case "en_section": {
+        const ch =
+          shiftedSections.get(ref.num) ?? shiftedChapters.get(ref.num);
+        if (ch) recordHit(blockId, ref.refText, ch);
+        break;
       }
     }
-
-    multiSecRefRe.lastIndex = 0;
-    while ((m = multiSecRefRe.exec(text)) !== null) {
-      if (isExternalLawOrBookReference(text, m.index)) continue;
-      const secKey = m[1] ?? m[2] ?? m[3];
-      if (secKey) {
-        const ch = shiftedMultiLevels.get(secKey);
-        if (ch) recordHit(b.id, m[0].trim(), ch);
-      }
-    }
-
-    singleSecRefRe.lastIndex = 0;
-    while ((m = singleSecRefRe.exec(text)) !== null) {
-      if (isExternalLawOrBookReference(text, m.index)) continue;
-      const secNum = parseChineseNumeral(m[1]);
-      if (secNum !== null) {
-        const ch = shiftedSections.get(secNum);
-        if (ch) recordHit(b.id, m[0].trim(), ch);
-      }
-    }
-
-    enRefRe.lastIndex = 0;
-    while ((m = enRefRe.exec(text)) !== null) {
-      const kind = m[1].toLowerCase();
-      const refNum = m[2];
-      if (refNum.includes(".")) {
-        const ch = shiftedMultiLevels.get(refNum);
-        if (ch) recordHit(b.id, m[0].trim(), ch);
-      } else {
-        const n = Number(refNum);
-        const ch = kind.startsWith("chap")
-          ? shiftedChapters.get(n)
-          : shiftedSections.get(n) ?? shiftedChapters.get(n);
-        if (ch) recordHit(b.id, m[0].trim(), ch);
-      }
-    }
-  }
+  });
 
   return hits;
 }

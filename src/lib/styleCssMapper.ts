@@ -1,70 +1,18 @@
 import type { CSSProperties } from "react";
 import type { DocBlock } from "../types/document";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../types/style";
+import {
+  computeHeadingNumbers,
+  formatHeadingNumberByPattern,
+  toChineseNumeral,
+} from "./headingNumbering";
 
-export function toChineseNumeral(num: number): string {
-  if (num <= 0) return "零";
-  const digits = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-  if (num <= 9) return digits[num];
-  if (num < 20) return `十${digits[num - 10]}`;
-  if (num < 100) {
-    const tens = Math.floor(num / 10);
-    const ones = num % 10;
-    return `${digits[tens]}十${digits[ones]}`;
-  }
-  if (num < 1000) {
-    const h = Math.floor(num / 100);
-    const rem = num % 100;
-    if (rem === 0) return `${digits[h]}百`;
-    const tens = Math.floor(rem / 10);
-    const ones = rem % 10;
-    if (tens === 0) return `${digits[h]}百零${digits[ones]}`;
-    return `${digits[h]}百${digits[tens]}十${digits[ones]}`;
-  }
-  return String(num);
-}
-
-/**
- * Format a heading number prefix using the template's numbering pattern contract.
- * Evaluates patterns regardless of `numbering.enabled`, for use by rule previews
- * and the deterministic heading renumber engine.
- */
-export function formatHeadingNumberByPattern(
-  level: 1 | 2 | 3 | 4,
-  counters: [number, number, number, number],
-  numbering: HeadingNumbering
-): string {
-  const pattern =
-    level === 1
-      ? numbering.h1Pattern
-      : level === 2
-      ? numbering.h2Pattern
-      : level === 3
-      ? numbering.h3Pattern
-      : numbering.h4Pattern;
-
-  if (!pattern.trim()) return "";
-
-  return pattern
-    .replaceAll("{n1}", String(counters[0]))
-    .replaceAll("{n2}", String(counters[1]))
-    .replaceAll("{n3}", String(counters[2]))
-    .replaceAll("{n4}", String(counters[3]))
-    .replaceAll("{zh1}", toChineseNumeral(counters[0]))
-    .replaceAll("{zh2}", toChineseNumeral(counters[1]))
-    .replaceAll("{zh3}", toChineseNumeral(counters[2]))
-    .replaceAll("{zh4}", toChineseNumeral(counters[3]));
-}
+export { formatHeadingNumberByPattern, toChineseNumeral };
 
 /**
  * Legacy-compatible helper retained for rule previews and renumber engine.
- *
- * IMPORTANT: Rendering and compilation NEVER auto-inject heading numbers
- * (`numbering.enabled` governs AI/Lint/renumber compliance only).
- * Therefore calling `formatHeadingNumber` without `force = true` always returns `""`
- * so legacy renderers cannot accidentally inject duplicate prefixes.
  * Pass `force = true` (or call `formatHeadingNumberByPattern`) when evaluating
- * pattern previews in Style Studio or inside the deterministic renumber engine.
+ * pattern previews in Style Studio.
  */
 export function formatHeadingNumber(
   level: 1 | 2 | 3 | 4,
@@ -77,12 +25,43 @@ export function formatHeadingNumber(
 }
 
 /**
- * Canonical heading display text without implicit compile/render-time prefix injection.
+ * Compute all heading display prefixes for a block list according to `style.numbering`.
+ */
+export function computeDocumentHeadingPrefixes(
+  blocks: DocBlock[],
+  style: Pick<StyleProfile, "numbering">
+): Map<string, string> {
+  return computeHeadingNumbers(blocks, style.numbering);
+}
+
+/**
+ * Resolve the display prefix for a single heading block:
+ * - When `numbering?.enabled === true`: strictly uses `computedNumbers` (ignoring any legacy `numPrefix`).
+ * - When `numbering?.enabled === false` or omitted: uses `computedNumbers` if present, else `block.numPrefix`.
+ */
+export function getHeadingDisplayPrefix(
+  block: Pick<Extract<DocBlock, { type: "heading" }>, "id" | "numPrefix">,
+  computedNumbers?: Map<string, string>,
+  numbering?: HeadingNumbering
+): string {
+  if (numbering?.enabled) {
+    return computedNumbers?.get(block.id) ?? "";
+  }
+  if (computedNumbers) {
+    return computedNumbers.get(block.id) ?? block.numPrefix ?? "";
+  }
+  return block.numPrefix ?? "";
+}
+
+/**
+ * Canonical heading display text combining resolved prefix and pure heading title text.
  */
 export function getHeadingDisplayText(
-  block: Pick<Extract<DocBlock, { type: "heading" }>, "numPrefix" | "text">
+  block: Pick<Extract<DocBlock, { type: "heading" }>, "id" | "numPrefix" | "text">,
+  computedNumbers?: Map<string, string>,
+  numbering?: HeadingNumbering
 ): string {
-  return `${block.numPrefix ?? ""}${block.text}`;
+  return `${getHeadingDisplayPrefix(block, computedNumbers, numbering)}${block.text}`;
 }
 
 export function buildFontFamily(spec: TextStyleSpec): string {
