@@ -6,27 +6,16 @@ import {
   useRef,
   useState,
 } from "react";
-import { isSafeImageSrc } from "../../lib/imagePolicy";
-import {
-  computeHeadingDisplay,
-  isHeadingLevelManaged,
-} from "../../lib/numbering";
-import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
-import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
+import { computeHeadingDisplay } from "../../lib/numbering";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { BlockDiffEntry, DocBlock } from "../../types/document";
 import { BlockCard } from "./BlockCard";
 import { DiffReviewBlock, PendingDiffBanner } from "./DiffReviewBlock";
 import {
-  applyInlineEditToDocument,
-  isHeadingExcludedByDefaultTitle,
   isHeadingExcludedFromNumbering,
   splitIntoSections,
-  uid,
   type HeadingBlock,
   type HighlightConfig,
-  type InlineEditPayload,
-  type SectionBreakBlock,
 } from "./previewHelpers";
 import {
   HeadingContextMenu,
@@ -34,6 +23,7 @@ import {
   SectionDividerPill,
 } from "./SectionChrome";
 import { SectionSheetChrome } from "./SectionSheetChrome";
+import { usePreviewBlockActions } from "./usePreviewBlockActions";
 
 export interface PagedPreviewProps {
   onFocusPromptForBlock?: (blockId: string) => void;
@@ -52,26 +42,19 @@ export function PagedPreview({
   const zoom = useAppStore((s) => s.zoom);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
-  const workspacePath = useAppStore((s) => s.workspacePath);
   const scrollToBlockId = useAppStore((s) => s.scrollToBlockId);
   const findReplaceOpen = useAppStore((s) => s.findReplaceOpen);
   const findQuery = useAppStore((s) => s.findQuery);
 
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
-  const updateDocument = useAppStore((s) => s.updateDocument);
-  const insertBlockAfterSelected = useAppStore(
-    (s) => s.insertBlockAfterSelected
-  );
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
   const acceptDiffEntry = useAppStore((s) => s.acceptDiffEntry);
   const rejectDiffEntry = useAppStore((s) => s.rejectDiffEntry);
   const acceptAllDiffs = useAppStore((s) => s.acceptAllDiffs);
   const rejectAllDiffs = useAppStore((s) => s.rejectAllDiffs);
-  const showToast = useAppStore((s) => s.showToast);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [manualImageOpen, setManualImageOpen] = useState(false);
-  const [manualImageSrc, setManualImageSrc] = useState("");
+  const actions = usePreviewBlockActions();
+
   const [blockDiffModeIds, setBlockDiffModeIds] = useState<
     Record<string, boolean>
   >({});
@@ -79,11 +62,6 @@ export function PagedPreview({
     Record<string, boolean>
   >({});
   const [pulsedBlockId, setPulsedBlockId] = useState<string | null>(null);
-  const [headingContextMenu, setHeadingContextMenu] = useState<{
-    blockId: string;
-    x: number;
-    y: number;
-  } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -114,7 +92,7 @@ export function PagedPreview({
     style.page.heightMm,
     doc.blocks,
     pendingDiff,
-    editingId,
+    actions.editingId,
   ]);
 
   useEffect(() => {
@@ -149,26 +127,6 @@ export function PagedPreview({
     }
   }, [scrollToBlockId]);
 
-  useEffect(() => {
-    if (!headingContextMenu) return;
-    const closeMenu = () => setHeadingContextMenu(null);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHeadingContextMenu(null);
-    };
-    window.addEventListener("click", closeMenu);
-    window.addEventListener("contextmenu", closeMenu);
-    window.addEventListener("scroll", closeMenu, true);
-    window.addEventListener("resize", closeMenu);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("click", closeMenu);
-      window.removeEventListener("contextmenu", closeMenu);
-      window.removeEventListener("scroll", closeMenu, true);
-      window.removeEventListener("resize", closeMenu);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [headingContextMenu]);
-
   const fallbackWidth = Math.ceil((style.page.widthMm * 96) / 25.4);
   const fallbackHeight = Math.ceil((style.page.heightMm * 96) / 25.4) + 36;
   const naturalWidth =
@@ -190,195 +148,6 @@ export function PagedPreview({
         : baseHeadingDisplayMap,
     [pendingDiff, baseHeadingDisplayMap, style.numbering]
   );
-
-  const toggleHeadingNumbered = useCallback(
-    (blockId: string) => {
-      const state = useAppStore.getState();
-      if (state.pendingDiff) return;
-      const numbering = state.effectiveStyle.numbering;
-      let nextExcluded = false;
-      const nextBlocks = state.document.blocks.map((item) => {
-        if (item.id !== blockId || item.type !== "heading") return item;
-        const currentlyExcluded = isHeadingExcludedFromNumbering(
-          item,
-          numbering
-        );
-        nextExcluded = !currentlyExcluded;
-        const nextHeading: HeadingBlock = { ...item };
-        if (currentlyExcluded) {
-          if (
-            numbering.enabled &&
-            isHeadingExcludedByDefaultTitle(item, numbering)
-          ) {
-            nextHeading.numbered = true;
-          } else {
-            delete nextHeading.numbered;
-          }
-          if (numbering.enabled && isHeadingLevelManaged(item.level, numbering)) {
-            delete nextHeading.numPrefix;
-          }
-        } else {
-          nextHeading.numbered = false;
-          delete nextHeading.numPrefix;
-        }
-        return nextHeading;
-      });
-      updateDocument({ ...state.document, blocks: nextBlocks }, true);
-      setHeadingContextMenu(null);
-      showToast(
-        "info",
-        nextExcluded ? "已将该标题设为不参与编号" : "已恢复该标题参与自动编号"
-      );
-    },
-    [updateDocument, showToast]
-  );
-
-  const handleBeginEdit = useCallback((blockId: string) => {
-    setEditingId(blockId);
-  }, []);
-
-  const handleCancelEdit = useCallback(() => {
-    setEditingId(null);
-  }, []);
-
-  const handleCommitEdit = useCallback(
-    (blockId: string, payload: InlineEditPayload) => {
-      const state = useAppStore.getState();
-      const nextDoc = applyInlineEditToDocument(
-        state.document,
-        blockId,
-        payload,
-        state.effectiveStyle.numbering
-      );
-      updateDocument(nextDoc, true);
-      setEditingId(null);
-    },
-    [updateDocument]
-  );
-
-  const handleOpenHeadingContextMenu = useCallback(
-    (blockId: string, x: number, y: number) => {
-      setHeadingContextMenu({ blockId, x, y });
-    },
-    []
-  );
-
-  const moveBlock = useCallback(
-    (id: string, delta: -1 | 1) => {
-      const curDoc = useAppStore.getState().document;
-      const idx = curDoc.blocks.findIndex((b) => b.id === id);
-      const target = idx + delta;
-      if (idx < 0 || target < 0 || target >= curDoc.blocks.length) return;
-      const copy = [...curDoc.blocks];
-      const [item] = copy.splice(idx, 1);
-      copy.splice(target, 0, item);
-      updateDocument({ ...curDoc, blocks: copy }, true);
-    },
-    [updateDocument]
-  );
-
-  const deleteBlock = useCallback(
-    (id: string) => {
-      const curDoc = useAppStore.getState().document;
-      updateDocument(
-        { ...curDoc, blocks: curDoc.blocks.filter((b) => b.id !== id) },
-        true
-      );
-    },
-    [updateDocument]
-  );
-
-  const toggleSectionOrientation = useCallback(
-    (sb: SectionBreakBlock) => {
-      const curDoc = useAppStore.getState().document;
-      const nextOrientation: "portrait" | "landscape" =
-        sb.orientation === "landscape" ? "portrait" : "landscape";
-      const nextBlocks = curDoc.blocks.map((item) =>
-        item.id === sb.id && item.type === "section_break"
-          ? { ...item, orientation: nextOrientation }
-          : item
-      );
-      updateDocument({ ...curDoc, blocks: nextBlocks }, true);
-    },
-    [updateDocument]
-  );
-
-  const handleInsertParagraph = () => {
-    insertBlockAfterSelected({
-      type: "paragraph",
-      id: uid("p"),
-      runs: [{ text: "在此输入新段落内容..." }],
-    });
-  };
-
-  const handleInsertImage = async () => {
-    if (isTauriRuntime()) {
-      const picked = await pickImageFile();
-      if (!picked) return;
-      try {
-        const dataUri = await readLocalImageDataUri(picked, workspacePath);
-        const fileName = picked.split(/[\\/]/).pop() ?? "图片";
-        insertBlockAfterSelected({
-          type: "image",
-          id: uid("img"),
-          src: dataUri,
-          alt: fileName,
-          caption: fileName.replace(/\.[^.]+$/, ""),
-          widthMm: 120,
-          align: "center",
-        });
-      } catch (e) {
-        showToast("error", `读取所选图片失败: ${String(e)}`);
-      }
-      return;
-    }
-    setManualImageOpen((v) => !v);
-  };
-
-  const handleConfirmManualImage = () => {
-    const src = manualImageSrc.trim();
-    if (!src) {
-      showToast("info", "请输入图片 URL 或 data:image/...;base64,...");
-      return;
-    }
-    if (!isSafeImageSrc(src)) {
-      showToast(
-        "error",
-        "仅支持 https:// 图片链接、光栅 data:image/... 或 assets/ 内嵌资产，禁止写入本机路径"
-      );
-      return;
-    }
-    insertBlockAfterSelected({
-      type: "image",
-      id: uid("img"),
-      src,
-      alt: "插图",
-      widthMm: 120,
-      align: "center",
-    });
-    setManualImageSrc("");
-    setManualImageOpen(false);
-  };
-
-  const handleInsertToc = () => {
-    insertBlockAfterSelected({
-      type: "toc",
-      id: uid("toc"),
-      title: "目录",
-      maxLevel: 3,
-    });
-  };
-
-  const handleInsertSectionBreak = (orientation: "portrait" | "landscape") => {
-    insertBlockAfterSelected({
-      type: "section_break",
-      id: uid("sec"),
-      breakType: "nextPage",
-      orientation,
-      pageNumberStyle: "decimal",
-      label: orientation === "landscape" ? "横向宽表节" : "新分节",
-    });
-  };
 
   const activeBlocksForMeta = useMemo(
     () =>
@@ -449,18 +218,18 @@ export function PagedPreview({
           : undefined
       }
       isSelected={selectedIdSet.has(b.id)}
-      isEditing={editingId === b.id}
+      isEditing={actions.editingId === b.id}
       isPulsed={pulsedBlockId === b.id}
       hasPendingDiff={Boolean(pendingDiff)}
       onSelect={toggleBlockSelection}
-      onBeginEdit={handleBeginEdit}
-      onCancelEdit={handleCancelEdit}
-      onCommitEdit={handleCommitEdit}
-      onOpenHeadingContextMenu={handleOpenHeadingContextMenu}
-      onToggleHeadingNumbered={toggleHeadingNumbered}
+      onBeginEdit={actions.handleBeginEdit}
+      onCancelEdit={actions.handleCancelEdit}
+      onCommitEdit={actions.handleCommitEdit}
+      onOpenHeadingContextMenu={actions.handleOpenHeadingContextMenu}
+      onToggleHeadingNumbered={actions.toggleHeadingNumbered}
       onFocusPromptForBlock={onFocusPromptForBlock}
-      onMoveBlock={moveBlock}
-      onDeleteBlock={deleteBlock}
+      onMoveBlock={actions.moveBlock}
+      onDeleteBlock={actions.deleteBlock}
       onJumpToHeading={requestScrollToBlock}
     />
   );
@@ -505,10 +274,11 @@ export function PagedPreview({
 
   let runningPageNum = 1;
 
-  const contextMenuTargetHeading = headingContextMenu
+  const contextMenuTargetHeading = actions.headingContextMenu
     ? doc.blocks.find(
         (item): item is HeadingBlock =>
-          item.id === headingContextMenu.blockId && item.type === "heading"
+          item.id === actions.headingContextMenu!.blockId &&
+          item.type === "heading"
       )
     : undefined;
 
@@ -589,10 +359,12 @@ export function PagedPreview({
                             isPulsed={pulsedBlockId === sb.id}
                             hasPendingDiff={Boolean(pendingDiff)}
                             onSelect={toggleBlockSelection}
-                            onToggleOrientation={toggleSectionOrientation}
+                            onToggleOrientation={
+                              actions.toggleSectionOrientation
+                            }
                             onFocusPromptForBlock={onFocusPromptForBlock}
-                            onMoveBlock={moveBlock}
-                            onDeleteBlock={deleteBlock}
+                            onMoveBlock={actions.moveBlock}
+                            onDeleteBlock={actions.deleteBlock}
                           />
                         )
                       ) : undefined
@@ -600,15 +372,21 @@ export function PagedPreview({
                     insertToolbarSlot={
                       isLastSection && !pendingDiff ? (
                         <InsertToolbar
-                          manualImageOpen={manualImageOpen}
-                          manualImageSrc={manualImageSrc}
-                          onInsertParagraph={handleInsertParagraph}
-                          onInsertImage={() => void handleInsertImage()}
-                          onInsertToc={handleInsertToc}
-                          onInsertSectionBreak={handleInsertSectionBreak}
-                          onManualImageSrcChange={setManualImageSrc}
-                          onConfirmManualImage={handleConfirmManualImage}
-                          onCloseManualImage={() => setManualImageOpen(false)}
+                          manualImageOpen={actions.manualImageOpen}
+                          manualImageSrc={actions.manualImageSrc}
+                          onInsertParagraph={actions.handleInsertParagraph}
+                          onInsertImage={() => void actions.handleInsertImage()}
+                          onInsertToc={actions.handleInsertToc}
+                          onInsertSectionBreak={
+                            actions.handleInsertSectionBreak
+                          }
+                          onManualImageSrcChange={actions.setManualImageSrc}
+                          onConfirmManualImage={
+                            actions.handleConfirmManualImage
+                          }
+                          onCloseManualImage={() =>
+                            actions.setManualImageOpen(false)
+                          }
                         />
                       ) : undefined
                     }
@@ -643,16 +421,16 @@ export function PagedPreview({
         </div>
       </div>
 
-      {headingContextMenu && contextMenuTargetHeading && (
+      {actions.headingContextMenu && contextMenuTargetHeading && (
         <HeadingContextMenu
-          x={headingContextMenu.x}
-          y={headingContextMenu.y}
+          x={actions.headingContextMenu.x}
+          y={actions.headingContextMenu.y}
           excluded={isHeadingExcludedFromNumbering(
             contextMenuTargetHeading,
             style.numbering
           )}
           onToggleNumbered={() =>
-            toggleHeadingNumbered(contextMenuTargetHeading.id)
+            actions.toggleHeadingNumbered(contextMenuTargetHeading.id)
           }
         />
       )}

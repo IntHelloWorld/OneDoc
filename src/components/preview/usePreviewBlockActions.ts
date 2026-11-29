@@ -1,0 +1,264 @@
+import { useCallback, useEffect, useState } from "react";
+import { isSafeImageSrc } from "../../lib/imagePolicy";
+import { isHeadingLevelManaged } from "../../lib/numbering";
+import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
+import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
+import { useAppStore } from "../../store/useAppStore";
+import {
+  applyInlineEditToDocument,
+  isHeadingExcludedByDefaultTitle,
+  isHeadingExcludedFromNumbering,
+  uid,
+  type HeadingBlock,
+  type InlineEditPayload,
+  type SectionBreakBlock,
+} from "./previewHelpers";
+
+export function usePreviewBlockActions() {
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const updateDocument = useAppStore((s) => s.updateDocument);
+  const insertBlockAfterSelected = useAppStore(
+    (s) => s.insertBlockAfterSelected
+  );
+  const showToast = useAppStore((s) => s.showToast);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [manualImageOpen, setManualImageOpen] = useState(false);
+  const [manualImageSrc, setManualImageSrc] = useState("");
+  const [headingContextMenu, setHeadingContextMenu] = useState<{
+    blockId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!headingContextMenu) return;
+    const closeMenu = () => setHeadingContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHeadingContextMenu(null);
+    };
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("contextmenu", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("contextmenu", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [headingContextMenu]);
+
+  const toggleHeadingNumbered = useCallback(
+    (blockId: string) => {
+      const state = useAppStore.getState();
+      if (state.pendingDiff) return;
+      const numbering = state.effectiveStyle.numbering;
+      let nextExcluded = false;
+      const nextBlocks = state.document.blocks.map((item) => {
+        if (item.id !== blockId || item.type !== "heading") return item;
+        const currentlyExcluded = isHeadingExcludedFromNumbering(
+          item,
+          numbering
+        );
+        nextExcluded = !currentlyExcluded;
+        const nextHeading: HeadingBlock = { ...item };
+        if (currentlyExcluded) {
+          if (
+            numbering.enabled &&
+            isHeadingExcludedByDefaultTitle(item, numbering)
+          ) {
+            nextHeading.numbered = true;
+          } else {
+            delete nextHeading.numbered;
+          }
+          if (numbering.enabled && isHeadingLevelManaged(item.level, numbering)) {
+            delete nextHeading.numPrefix;
+          }
+        } else {
+          nextHeading.numbered = false;
+          delete nextHeading.numPrefix;
+        }
+        return nextHeading;
+      });
+      updateDocument({ ...state.document, blocks: nextBlocks }, true);
+      setHeadingContextMenu(null);
+      showToast(
+        "info",
+        nextExcluded ? "已将该标题设为不参与编号" : "已恢复该标题参与自动编号"
+      );
+    },
+    [updateDocument, showToast]
+  );
+
+  const handleBeginEdit = useCallback((blockId: string) => {
+    setEditingId(blockId);
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingId(null);
+  }, []);
+
+  const handleCommitEdit = useCallback(
+    (blockId: string, payload: InlineEditPayload) => {
+      const state = useAppStore.getState();
+      const nextDoc = applyInlineEditToDocument(
+        state.document,
+        blockId,
+        payload,
+        state.effectiveStyle.numbering
+      );
+      updateDocument(nextDoc, true);
+      setEditingId(null);
+    },
+    [updateDocument]
+  );
+
+  const handleOpenHeadingContextMenu = useCallback(
+    (blockId: string, x: number, y: number) => {
+      setHeadingContextMenu({ blockId, x, y });
+    },
+    []
+  );
+
+  const moveBlock = useCallback(
+    (id: string, delta: -1 | 1) => {
+      const curDoc = useAppStore.getState().document;
+      const idx = curDoc.blocks.findIndex((b) => b.id === id);
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= curDoc.blocks.length) return;
+      const copy = [...curDoc.blocks];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      updateDocument({ ...curDoc, blocks: copy }, true);
+    },
+    [updateDocument]
+  );
+
+  const deleteBlock = useCallback(
+    (id: string) => {
+      const curDoc = useAppStore.getState().document;
+      updateDocument(
+        { ...curDoc, blocks: curDoc.blocks.filter((b) => b.id !== id) },
+        true
+      );
+    },
+    [updateDocument]
+  );
+
+  const toggleSectionOrientation = useCallback(
+    (sb: SectionBreakBlock) => {
+      const curDoc = useAppStore.getState().document;
+      const nextOrientation: "portrait" | "landscape" =
+        sb.orientation === "landscape" ? "portrait" : "landscape";
+      const nextBlocks = curDoc.blocks.map((item) =>
+        item.id === sb.id && item.type === "section_break"
+          ? { ...item, orientation: nextOrientation }
+          : item
+      );
+      updateDocument({ ...curDoc, blocks: nextBlocks }, true);
+    },
+    [updateDocument]
+  );
+
+  const handleInsertParagraph = () => {
+    insertBlockAfterSelected({
+      type: "paragraph",
+      id: uid("p"),
+      runs: [{ text: "在此输入新段落内容..." }],
+    });
+  };
+
+  const handleInsertImage = async () => {
+    if (isTauriRuntime()) {
+      const picked = await pickImageFile();
+      if (!picked) return;
+      try {
+        const dataUri = await readLocalImageDataUri(picked, workspacePath);
+        const fileName = picked.split(/[\\/]/).pop() ?? "图片";
+        insertBlockAfterSelected({
+          type: "image",
+          id: uid("img"),
+          src: dataUri,
+          alt: fileName,
+          caption: fileName.replace(/\.[^.]+$/, ""),
+          widthMm: 120,
+          align: "center",
+        });
+      } catch (e) {
+        showToast("error", `读取所选图片失败: ${String(e)}`);
+      }
+      return;
+    }
+    setManualImageOpen((v) => !v);
+  };
+
+  const handleConfirmManualImage = () => {
+    const src = manualImageSrc.trim();
+    if (!src) {
+      showToast("info", "请输入图片 URL 或 data:image/...;base64,...");
+      return;
+    }
+    if (!isSafeImageSrc(src)) {
+      showToast(
+        "error",
+        "仅支持 https:// 图片链接、光栅 data:image/... 或 assets/ 内嵌资产，禁止写入本机路径"
+      );
+      return;
+    }
+    insertBlockAfterSelected({
+      type: "image",
+      id: uid("img"),
+      src,
+      alt: "插图",
+      widthMm: 120,
+      align: "center",
+    });
+    setManualImageSrc("");
+    setManualImageOpen(false);
+  };
+
+  const handleInsertToc = () => {
+    insertBlockAfterSelected({
+      type: "toc",
+      id: uid("toc"),
+      title: "目录",
+      maxLevel: 3,
+    });
+  };
+
+  const handleInsertSectionBreak = (orientation: "portrait" | "landscape") => {
+    insertBlockAfterSelected({
+      type: "section_break",
+      id: uid("sec"),
+      breakType: "nextPage",
+      orientation,
+      pageNumberStyle: "decimal",
+      label: orientation === "landscape" ? "横向宽表节" : "新分节",
+    });
+  };
+
+  return {
+    editingId,
+    manualImageOpen,
+    setManualImageOpen,
+    manualImageSrc,
+    setManualImageSrc,
+    headingContextMenu,
+    toggleHeadingNumbered,
+    handleBeginEdit,
+    handleCancelEdit,
+    handleCommitEdit,
+    handleOpenHeadingContextMenu,
+    moveBlock,
+    deleteBlock,
+    toggleSectionOrientation,
+    handleInsertParagraph,
+    handleInsertImage,
+    handleConfirmManualImage,
+    handleInsertToc,
+    handleInsertSectionBreak,
+  };
+}
