@@ -8,13 +8,13 @@
 
 ## 核心特性
 
-- **多格式本地工作区**：在同一工作台内无缝浏览、预览与引用 `.onedoc.json`（语义文档）、`.docx`（Word 原生分页渲染）、`.md`（Markdown）与 `.txt` 参考资料。
+- **多格式本地工作区**：在同一工作台内无缝浏览、预览与引用 `.od`（纯源语义 XML 文档包）、`.docx`（Word 原生分页渲染）、`.pdf`（预览与导入）、`.md`（Markdown）与 `.txt` / `.json` 纯文本参考资料。
 - **声明式 & 可视化样式契约（Style Profile）**：
   - 内置 4 套行业/国标预置规范：`modern-report`（现代技术/商业报告）、`gov-gbt9704`（党政机关公文 GB/T 9704）、`academic-thesis`（高校学术论文）、`bid-proposal`（招投标书 / 商务方案）。
-  - 支持在「样式工作室」逐角色可视化调整页边距、页眉页脚、中西文字体（`w:eastAsia` / `w:ascii`）、中文字号、首行缩进字符数、固定/多倍行距、多级编号规则与三线表/斑马纹/网格表样式，并在画布中 60fps 实时预览。
+  - 支持在「样式工作室」逐角色可视化调整页边距、页眉页脚、中西文字体（`w:eastAsia` / `w:ascii`）、中文字号、Word 常用预设色板、首行缩进字符数、固定/多倍行距、自动计算的多级标题编号规则与三线表/斑马纹/网格表样式，并在画布中 60fps 实时预览。
 - **范文 `.docx` 反向提取与导入**：拖入任意外部 Word 范文，自动解析 `w:sectPr` 与 `w:styles.xml` 继承链生成可复用的 `StyleProfile`，或将存量 `.docx` 导入为可编辑语义文档。
 - **纯 Rust 确定性 OOXML 编译器**：零 Python 运行时依赖，不依赖外部 Office，毫秒级直出完整合法的 `.docx` 压缩包（含 `styles.xml`、`numbering.xml`、`header1.xml`、`footer1.xml` 与动态页码域）。
-- **Pi Agent Sidecar 后端 + 块级 Diff 审核**：基于 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 构建独立 JSONL RPC Sidecar 进程，直接接入 Pi 官方 43 家内置模型服务商与 **9 家 OAuth 订阅账号登录**（Claude Pro/Max、ChatGPT Plus/Pro & Codex、GitHub Copilot、Kimi Code 等，与 `pi` CLI 共享 `~/.pi/agent/auth.json` 并自动刷新 Token），支持 API Key / 本地 Ollama 自定义端点、Thinking 思考流、途中引导纠偏（`steer` / `followUp`）、会话自动压缩以及 `inspect_style_profile` / `replace_document` / `upsert_blocks` 等 9 个结构化工具，修改结果在画布中以红/绿 Diff 审阅。
+- **Pi Agent Sidecar 后端 + 块级 Diff 审核**：基于 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 构建独立 JSONL RPC Sidecar 进程，直接接入 Pi 官方 43 家内置模型服务商与 **9 家 OAuth 订阅账号登录**（Claude Pro/Max、ChatGPT Plus/Pro & Codex、GitHub Copilot、Kimi Code 等，与 `pi` CLI 共享 `~/.pi/agent/auth.json` 并自动刷新 Token），支持 API Key / 本地 Ollama 自定义端点、Thinking 思考流、途中引导纠偏（`steer` / `followUp`）、会话自动压缩以及以 **`.od` 5 件套语义工具**（`od_tree`、`od_read`、`od_search`、`od_edit` 原子批量编辑、`od_write`）为核心的 **15 个结构化工具**（涵盖样式查看与微调、排版质检、工作区检索、无损 `.docx` 修订与 `.docx`/`.pdf` 导出），修改结果在画布中以红/绿 Diff 审阅。
 
 ---
 
@@ -72,7 +72,7 @@ cargo build
 npm run tauri build
 ```
 
-> 首次打开应用后，可直接在左侧栏点击 **「一键生成示例工作区」**，系统会在目标目录下生成包含 `.onedoc.json`、GB/T 9704 `.docx` 范文、`.md` 与 `.txt` 的完整体验目录；点击右上角齿轮图标即可在 **「订阅账号登录」**（Claude Pro/Max、ChatGPT Plus/Pro & Codex、GitHub Copilot、Kimi Code、SuperGrok 等 9 家 OAuth 订阅，若本机已登录过 `pi` CLI 会自动继承 `~/.pi/agent/auth.json`）、**「内置 API 服务商」**（43 家服务商目录）或 **「自定义 / Ollama」** 中完成接入配置。
+> 首次打开应用后，可直接在左侧栏点击 **「一键生成示例工作区」**，系统会在目标目录下生成包含 `.od` 语义文档、GB/T 9704 `.docx` 范文、`.md` 与 `.txt` 的完整体验目录；点击右上角齿轮图标即可在 **「订阅账号登录」**（Claude Pro/Max、ChatGPT Plus/Pro & Codex、GitHub Copilot、Kimi Code、SuperGrok 等 9 家 OAuth 订阅，若本机已登录过 `pi` CLI 会自动继承 `~/.pi/agent/auth.json`）、**「内置 API 服务商」**（43 家服务商目录）或 **「自定义 / Ollama」** 中完成接入配置。
 
 ---
 
@@ -87,7 +87,7 @@ OneDoc/
 │   │   ├── protocol.ts           # JSONL RPC 指令与事件协议类型
 │   │   ├── streamRouter.ts       # Pi 43 服务商目录、多协议路由与连接测试
 │   │   ├── sessionStore.ts       # JSONL 会话落盘与自动上下文压缩
-│   │   ├── tools.ts              # 9 个文档语义工具与双向宿主回调桥
+│   │   ├── tools.ts              # 15 个文档与工作区工具（含 .od 5 件套）与双向宿主回调桥
 │   │   └── server.ts             # Pi Agent 实例、事件订阅与 stdin/stdout 循环
 │   └── test/rpc-smoke.mjs        # Sidecar JSONL RPC 自动化冒烟测试
 ├── docs/

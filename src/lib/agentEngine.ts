@@ -2,17 +2,20 @@ import { useAppStore } from "../store/useAppStore";
 import { cloneStyleProfile } from "../presets/stylePresets";
 import { autoFixLintIssues, lintDocument } from "./docLinter";
 import {
+  computeHeadingDisplay,
+  computeHeadingNumbers,
+  diffHeadingNumbers,
   findReferencesToChangedNumbers,
-  renumberDocumentHeadings,
 } from "./headingNumbering";
-import { parseInlineRuns } from "./markdownCodec";
 import {
-  applyOdXmlEdit,
-  blocksToOdXml,
-  buildVirtualOutline,
+  buildVirtualOutlineFromAst,
   computeOdXmlRevision,
+  normalizeBlocksAgainstProfile,
   odXmlToBlocks,
   readOdXmlSlice,
+  readOdXmlSliceFromAst,
+  reconcileBlockIds,
+  serializeBlocksWithLineMap,
 } from "./odXmlCodec";
 import {
   checkInstalledFonts,
@@ -47,8 +50,8 @@ import type {
   DocBlock,
   DocxPatchOperation,
   FontCheckResult,
-  TextRun,
 } from "../types/document";
+import type { HeadingNumbering, StyleProfile } from "../types/style";
 import type { FileTreeNode } from "../types/workspace";
 
 interface ChatApiMessage {
@@ -69,7 +72,7 @@ const AGENT_TOOLS = [
     function: {
       name: "od_tree",
       description:
-        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题编号规范。",
+        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、计算后的 displayNumber、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题自动编号状态（numberingEnabled 等）。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -78,14 +81,14 @@ const AGENT_TOOLS = [
     function: {
       name: "od_read",
       description:
-        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的受限 XHTML 语义源码切片，返回带行号的内容、节级 revision 与整篇 docRevision。",
+        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的干净受限 XHTML 语义源码切片（无 id、自动编号开启时无 <num>），返回带标准纯行号栏的内容、节级 revision 与整篇 docRevision。",
       parameters: {
         type: "object",
         properties: {
           sectionId: {
             type: "string",
             description:
-              "章节或区块 ID（来自 od_tree，如 h1 / __preamble__；省略则按行号或全文读取）",
+              "章节或区块 ID（来自 od_tree，如 s1 / __preamble__；省略则按行号或全文读取）",
           },
           startLine: {
             type: "number",
@@ -102,35 +105,85 @@ const AGENT_TOOLS = [
   {
     type: "function",
     function: {
+      name: "od_search",
+      description:
+        "【首选】在当前打开文档的内存 AST（含未保存修改与待审阅 Diff）中按关键字或正则检索（同时检索计算后的标题 displayNumber + text 与正文/列表/表格/引用/代码块/图注纯文本），返回命中的行号 line、所属 sectionId、sectionTitle 与上下文 snippet，可直接衔接 od_read / od_edit。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "搜索关键词或正则表达式",
+          },
+          regex: {
+            type: "boolean",
+            description: "是否将 query 视为正则表达式（可选，默认 false）",
+          },
+          caseSensitive: {
+            type: "boolean",
+            description: "是否区分大小写（可选，默认 false）",
+          },
+          maxResults: {
+            type: "number",
+            description: "最大返回命中条数（可选，默认 30，上限 100）",
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "od_edit",
       description:
-        "【首选】对当前文档的受限 XHTML 语义源码执行精确文本替换（支持节级乐观锁 expectedRevision 与 sectionId 限定范围）。oldText 必须为不含行号前缀的原始 XML 片段且唯一匹配；newText 严禁包含 style/font/size/class 等细节样式属性。修改后会自动校验规范化、在启用编号规范时确定性重排标题并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】基于同一份当前文档快照执行单处或批量原子编辑（MultiEdit）。每项 edit 可用唯一匹配的 oldText 定位，或用 startLine/endLine 行号定位（使用行号时必须在顶层提供 expectedRevision）。所有 edit 基于同一原始快照匹配且区间互不重叠，任一项失败整批拒绝。newText 严禁写 id 与 style/font/size/class 等细节样式属性；自动编号开启时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
       parameters: {
         type: "object",
         properties: {
           summary: { type: "string", description: "本次修改的简短中文摘要" },
-          oldText: {
-            type: "string",
+          edits: {
+            type: "array",
             description:
-              "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配）",
-          },
-          newText: {
-            type: "string",
-            description:
-              "替换后的新受限 XHTML 语义片段（严禁写 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+              "基于同一份原始快照的原子编辑列表（支持 1 至多项互不重叠替换）",
+            items: {
+              type: "object",
+              properties: {
+                oldText: {
+                  type: "string",
+                  description:
+                    "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配；可与 startLine/endLine 配合校验）",
+                },
+                startLine: {
+                  type: "number",
+                  description:
+                    "1-based 起始行号（含；使用行号定位时必须同时在顶层传入 expectedRevision）",
+                },
+                endLine: {
+                  type: "number",
+                  description: "1-based 结束行号（含，可选，省略时默认等于 startLine）",
+                },
+                newText: {
+                  type: "string",
+                  description:
+                    "替换后的新受限 XHTML 语义片段（严禁写 id 与 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+                },
+              },
+              required: ["newText"],
+            },
           },
           sectionId: {
             type: "string",
             description:
-              "可选，限定在指定章节 ID 内替换（配合节级 revision 避免跨节冲突）",
+              "可选，限定在指定章节 ID 内定位与替换（配合节级 expectedRevision 避免跨节冲突）",
           },
           expectedRevision: {
             type: "string",
             description:
-              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+              "od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision；任一 edit 使用 startLine/endLine 时必填）",
           },
         },
-        required: ["summary", "oldText", "newText"],
+        required: ["summary", "edits"],
       },
     },
   },
@@ -139,7 +192,7 @@ const AGENT_TOOLS = [
     function: {
       name: "od_write",
       description:
-        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；须包含该节标题行含原 id，否则自动保留原标题行）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；若原节首块为标题，请以同级标题开头，否则自动保留原标题行）。严禁编写 id 与 style/font/size 等细节样式属性，启用自动编号时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
       parameters: {
         type: "object",
         properties: {
@@ -147,7 +200,7 @@ const AGENT_TOOLS = [
           xml: {
             type: "string",
             description:
-              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时须包含该节标题行，否则自动保留原标题行；严禁包含 style/font/size 等细节样式属性）",
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时若原节以标题开头请以同级标题开头，否则自动保留原标题行；严禁写 id 与 style/font/size 等细节样式属性）",
           },
           sectionId: {
             type: "string",
@@ -176,38 +229,9 @@ const AGENT_TOOLS = [
   {
     type: "function",
     function: {
-      name: "get_document_outline",
-      description:
-        "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲（兼容旧接口；处理 .od 语义文档推荐优先使用 od_tree）。",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "read_document_blocks",
-      description:
-        "读取当前文档中指定 blockIds 或指定索引区间的完整结构化块内容（兼容旧接口；推荐优先使用 od_read）。",
-      parameters: {
-        type: "object",
-        properties: {
-          blockIds: {
-            type: "array",
-            items: { type: "string" },
-            description: "要读取的区块 ID 列表",
-          },
-          startIndex: { type: "number", description: "起始索引（可选）" },
-          endIndex: { type: "number", description: "结束索引（含，可选）" },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
       name: "list_workspace_files",
       description:
-        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .pdf / .onedoc.json）。",
+        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .json / .pdf）。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -216,7 +240,7 @@ const AGENT_TOOLS = [
     function: {
       name: "read_workspace_file",
       description:
-        "读取工作区中指定文件的内容（自动解析 .od / .docx / .md / .txt / .pdf / .onedoc.json 可读文本），支持 offset/limit 分段读取大文件。",
+        "读取工作区中指定文件的内容（自动解析 .od / .docx / .md / .txt / .json / .pdf 可读文本），支持 offset/limit 分段读取大文件。",
       parameters: {
         type: "object",
         properties: {
@@ -236,7 +260,7 @@ const AGENT_TOOLS = [
     function: {
       name: "search_workspace",
       description:
-        "在本地工作区的全部文档文件（.od / .onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回命中行号与上下文片段。",
+        "在本地工作区的全部文档文件（.od / .docx / .md / .txt / .json / .pdf）中全文检索关键词，返回命中行号与上下文片段。",
       parameters: {
         type: "object",
         properties: {
@@ -247,69 +271,6 @@ const AGENT_TOOLS = [
           },
         },
         required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "replace_document",
-      description:
-        "（兼容旧接口，优先使用 od_write）生成或整体重构当前文档的内容块序列并提交可视化 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string", description: "本次修改或生成摘要" },
-          title: { type: "string", description: "文档总标题" },
-          blocks: {
-            type: "array",
-            description: "DocBlock 语义块数组",
-            items: { type: "object" },
-          },
-        },
-        required: ["summary", "blocks"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "upsert_blocks",
-      description:
-        "（兼容旧接口，优先使用 od_edit）在当前文档中局部替换、插入、追加、删除（delete）或按起止区块 ID 范围替换（replace_range）内容区块。禁止用于外部只读 .docx/.pdf。",
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string", description: "本次局部修改摘要" },
-          mode: {
-            type: "string",
-            enum: ["replace", "insert_after", "append", "delete", "replace_range"],
-            description: "操作模式",
-          },
-          targetBlockId: {
-            type: "string",
-            description: "目标区块 ID（replace / insert_after / delete 时可用）",
-          },
-          targetBlockIds: {
-            type: "array",
-            items: { type: "string" },
-            description: "要批量删除的区块 ID 列表（delete 模式可选）",
-          },
-          startBlockId: {
-            type: "string",
-            description: "起始区块 ID（replace_range 模式必填）",
-          },
-          endBlockId: {
-            type: "string",
-            description: "结束区块 ID（含，replace_range 模式必填）",
-          },
-          blocks: {
-            type: "array",
-            description: "要写入的 DocBlock 数组（delete 模式可省略）",
-            items: { type: "object" },
-          },
-        },
-        required: ["summary", "mode"],
       },
     },
   },
@@ -469,13 +430,25 @@ const AGENT_TOOLS = [
   },
 ];
 
-function checkEditableDocumentOwnership(): string | null {
+function isPlainJsonActive(): boolean {
   const { activeFileKind, activeFileName } = useAppStore.getState();
+  return (
+    activeFileKind === "txt" &&
+    Boolean(activeFileName?.toLowerCase().endsWith(".json"))
+  );
+}
+
+function checkEditableDocumentOwnership(): string | null {
+  const { activeFileKind, activeFileName, activeFilePath } = useAppStore.getState();
+  const pathHint = activeFilePath ? `（路径: ${activeFilePath}）` : "";
   if (activeFileKind === "docx") {
-    return `当前打开的「${activeFileName}」是外部只读 .docx 文件，严禁直接改写其内容。如需保留原格式生成无损修订副本，请调用 inspect_docx_structure + patch_existing_docx；如需使用 OneDoc 模板深度重编，请提示用户先在界面中将其转换为 .od 文档。`;
+    return `当前打开的「${activeFileName}」${pathHint}是外部只读 .docx 文件，严禁通过 od_tree / od_read / od_search / od_edit / od_write 读取或改写其内容。如需查看或无损修订原 .docx，请调用 inspect_docx_structure + patch_existing_docx（或 read_workspace_file）；如需使用 OneDoc 模板深度重编，请提示用户先在界面中将其转换为 .od 文档。`;
   }
   if (activeFileKind === "pdf") {
-    return `当前打开的「${activeFileName}」是只读 .pdf 文件，禁止直接编辑改写。`;
+    return `当前打开的「${activeFileName}」${pathHint}是只读 .pdf 文件，不支持通过 od_* 工具读取或编辑改写；请调用 read_workspace_file 读取其提取文本，或提示用户先在界面中将其导入为 .od 文档。`;
+  }
+  if (isPlainJsonActive()) {
+    return `当前打开的「${activeFileName}」${pathHint}是普通 .json 纯文本文件（非 .od 语义文档），应使用 read_workspace_file 直接阅读并向用户说明，不能按 .od XML 读取、检索或改写。`;
   }
   return null;
 }
@@ -483,7 +456,7 @@ function checkEditableDocumentOwnership(): string | null {
 /**
  * Collect the complete set of baseline block IDs (including all blocks in
  * `document.blocks`, any active `pendingDiff.baseBlocks`, and `pendingDiff.proposedBlocks`)
- * so `odXmlToBlocks` and `applyOdXmlEdit` never recycle a deleted block's ID and confuse `docDiff`.
+ * so `odXmlToBlocks` never recycles a deleted block's ID and confuses `docDiff`.
  */
 function collectBaselineBlockIds(): Set<string> {
   const state = useAppStore.getState();
@@ -509,12 +482,29 @@ function getWorkingDocumentBlocks(): DocBlock[] {
     : state.document.blocks;
 }
 
-function getCanonicalCurrentOdXml(): { xml: string; corruptError: string | null } {
+interface CanonicalOdXmlState {
+  xml: string;
+  lineMap: Map<string, [number, number]>;
+  blocks: DocBlock[];
+  corruptError: string | null;
+}
+
+function getCanonicalCurrentOdXml(): CanonicalOdXmlState {
   const state = useAppStore.getState();
+  const activeStyle = state.getActiveStyle();
+  const blocks = getWorkingDocumentBlocks();
   if (state.odCorruptError && !state.pendingDiff) {
-    return { xml: state.odDocXml, corruptError: state.odCorruptError };
+    return {
+      xml: state.odDocXml,
+      lineMap: new Map(),
+      blocks,
+      corruptError: state.odCorruptError,
+    };
   }
-  return { xml: blocksToOdXml(getWorkingDocumentBlocks()), corruptError: null };
+  const { xml, lineMap } = serializeBlocksWithLineMap(blocks, {
+    profile: activeStyle,
+  });
+  return { xml, lineMap, blocks, corruptError: null };
 }
 
 function unwrapOdDocBodyIfPresent(raw: string): string {
@@ -528,6 +518,732 @@ function unwrapOdDocBodyIfPresent(raw: string): string {
 function formatNumberedXml(content: string, startLine: number): string {
   const lines = content.split("\n");
   return lines.map((line, idx) => `${startLine + idx}: ${line}`).join("\n");
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while ((idx = haystack.indexOf(needle, idx)) !== -1) {
+    count++;
+    idx += needle.length;
+  }
+  return count;
+}
+
+function computeLineOffsets(normXml: string): {
+  lines: string[];
+  lineStartOffsets: number[];
+  lineEndOffsets: number[];
+} {
+  const lines = normXml.split("\n");
+  const lineStartOffsets: number[] = [];
+  const lineEndOffsets: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    lineStartOffsets.push(offset);
+    lineEndOffsets.push(offset + line.length);
+    offset += line.length + 1;
+  }
+  return { lines, lineStartOffsets, lineEndOffsets };
+}
+
+function extractSearchSnippet(
+  text: string,
+  matchStart: number,
+  matchLength: number,
+  maxLen = 120
+): string {
+  const clean = text.replace(/\s+/g, " ");
+  if (clean.length <= maxLen) return clean;
+  const approxIdx = Math.max(0, Math.min(clean.length - 1, matchStart));
+  const halfBefore = 40;
+  const start = Math.max(0, approxIdx - halfBefore);
+  const end = Math.min(clean.length, start + Math.max(maxLen, matchLength + 20));
+  const prefix = start > 0 ? "..." : "";
+  const suffix = end < clean.length ? "..." : "";
+  return `${prefix}${clean.slice(start, end)}${suffix}`;
+}
+
+interface DocumentSearchHit {
+  line: number;
+  sectionId: string | null;
+  sectionTitle: string | null;
+  snippet: string;
+}
+
+function searchCurrentDocument(params: {
+  xml: string;
+  blocks: DocBlock[];
+  lineMap: Map<string, [number, number]>;
+  numbering: HeadingNumbering;
+  corruptError: string | null;
+  query: string;
+  regex: boolean;
+  caseSensitive: boolean;
+  maxResults: number;
+}): { hits: DocumentSearchHit[]; truncated: boolean; error?: string } {
+  const {
+    xml,
+    blocks,
+    lineMap,
+    numbering,
+    corruptError,
+    query,
+    regex,
+    caseSensitive,
+    maxResults,
+  } = params;
+
+  let matcherRe: RegExp | null = null;
+  const needle = caseSensitive ? query : query.toLowerCase();
+  if (regex) {
+    try {
+      matcherRe = new RegExp(query, caseSensitive ? "" : "i");
+    } catch (e) {
+      return {
+        hits: [],
+        truncated: false,
+        error: `正则表达式语法错误: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+  }
+
+  const findMatch = (
+    text: string
+  ): { index: number; length: number } | null => {
+    if (!text) return null;
+    if (matcherRe) {
+      const m = text.match(matcherRe);
+      if (!m || m.index === undefined) return null;
+      return { index: m.index, length: m[0].length };
+    }
+    const hay = caseSensitive ? text : text.toLowerCase();
+    const idx = hay.indexOf(needle);
+    return idx === -1 ? null : { index: idx, length: needle.length };
+  };
+
+  const hits: DocumentSearchHit[] = [];
+  let truncated = false;
+
+  const pushHit = (
+    line: number,
+    sectionId: string | null,
+    sectionTitle: string | null,
+    text: string,
+    match: { index: number; length: number }
+  ): boolean => {
+    if (hits.length >= maxResults) {
+      truncated = true;
+      return false;
+    }
+    hits.push({
+      line,
+      sectionId,
+      sectionTitle,
+      snippet: extractSearchSnippet(text, match.index, match.length),
+    });
+    return true;
+  };
+
+  if (corruptError) {
+    const rawLines = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    for (let i = 0; i < rawLines.length; i++) {
+      const m = findMatch(rawLines[i]);
+      if (m && !pushHit(i + 1, null, null, rawLines[i], m)) break;
+    }
+    return { hits, truncated };
+  }
+
+  const outline = buildVirtualOutlineFromAst(blocks, lineMap, numbering);
+  const sectionById = new Map(outline.map((s) => [s.sectionId, s]));
+  const headingDisplay = numbering.enabled
+    ? computeHeadingDisplay(blocks, numbering)
+    : null;
+
+  const preambleSection = sectionById.get("__preamble__");
+  let currentSectionId: string | null = preambleSection ? "__preamble__" : null;
+  let currentSectionTitle: string | null = preambleSection?.displayTitle ?? null;
+
+  for (const block of blocks) {
+    if (block.type === "heading") {
+      const sec = sectionById.get(block.id);
+      if (sec) {
+        currentSectionId = sec.sectionId;
+        currentSectionTitle = sec.displayTitle;
+      } else {
+        const disp = headingDisplay?.get(block.id);
+        const prefix = numbering.enabled ? disp?.prefix ?? "" : block.numPrefix ?? "";
+        const cleanText = numbering.enabled ? disp?.text ?? block.text : block.text;
+        currentSectionId = block.id;
+        currentSectionTitle = `${prefix}${cleanText}`;
+      }
+    }
+
+    const startLine = lineMap.get(block.id)?.[0] ?? 1;
+
+    switch (block.type) {
+      case "title":
+      case "subtitle": {
+        const m = findMatch(block.text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, block.text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "heading": {
+        const disp = headingDisplay?.get(block.id);
+        const displayNumber = numbering.enabled
+          ? disp?.prefix ?? ""
+          : block.numPrefix ?? "";
+        const cleanText = numbering.enabled
+          ? disp?.text ?? block.text
+          : block.text;
+        const searchable = `${displayNumber}${cleanText}`;
+        const m = findMatch(searchable);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, searchable, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "paragraph": {
+        const text = block.runs.map((r) => r.text).join("");
+        const m = findMatch(text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "list": {
+        for (let idx = 0; idx < block.items.length; idx++) {
+          const itemText = block.items[idx].map((r) => r.text).join("");
+          const m = findMatch(itemText);
+          if (
+            m &&
+            !pushHit(
+              startLine + 1 + idx,
+              currentSectionId,
+              currentSectionTitle,
+              itemText,
+              m
+            )
+          ) {
+            return { hits, truncated };
+          }
+        }
+        break;
+      }
+      case "quote": {
+        const text = block.title ? `${block.title}: ${block.text}` : block.text;
+        const m = findMatch(text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "code_block": {
+        const codeLines = block.code.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+        for (let k = 0; k < codeLines.length; k++) {
+          const m = findMatch(codeLines[k]);
+          if (
+            m &&
+            !pushHit(
+              startLine + k,
+              currentSectionId,
+              currentSectionTitle,
+              codeLines[k],
+              m
+            )
+          ) {
+            return { hits, truncated };
+          }
+        }
+        break;
+      }
+      case "table": {
+        let rowOffset = 1;
+        if (block.caption !== undefined && block.caption !== "") {
+          const m = findMatch(block.caption);
+          if (
+            m &&
+            !pushHit(
+              startLine + rowOffset,
+              currentSectionId,
+              currentSectionTitle,
+              block.caption,
+              m
+            )
+          ) {
+            return { hits, truncated };
+          }
+          rowOffset += 1;
+        }
+        if (block.headers.length > 0) {
+          const headerLineText = block.headers.join(" | ");
+          const m = findMatch(headerLineText);
+          if (
+            m &&
+            !pushHit(
+              startLine + rowOffset + 1,
+              currentSectionId,
+              currentSectionTitle,
+              headerLineText,
+              m
+            )
+          ) {
+            return { hits, truncated };
+          }
+          rowOffset += 3;
+        }
+        rowOffset += 1; // <tbody>
+        for (let r = 0; r < block.rows.length; r++) {
+          const rowText = block.rows[r].join(" | ");
+          const m = findMatch(rowText);
+          if (
+            m &&
+            !pushHit(
+              startLine + rowOffset + r,
+              currentSectionId,
+              currentSectionTitle,
+              rowText,
+              m
+            )
+          ) {
+            return { hits, truncated };
+          }
+        }
+        break;
+      }
+      case "image": {
+        const text = [block.caption, block.alt, block.src]
+          .filter(Boolean)
+          .join(" | ");
+        const m = findMatch(text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "toc": {
+        const text = block.title ?? "目 录";
+        const m = findMatch(text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "section_break": {
+        const text = block.label ?? "";
+        const m = findMatch(text);
+        if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {
+          return { hits, truncated };
+        }
+        break;
+      }
+      case "divider":
+      case "page_break":
+        break;
+    }
+  }
+
+  return { hits, truncated };
+}
+
+interface RawBatchEditInput {
+  oldText?: unknown;
+  startLine?: unknown;
+  endLine?: unknown;
+  newText?: unknown;
+}
+
+interface ResolvedBatchEdit {
+  index: number;
+  start: number;
+  end: number;
+  newText: string;
+  lineSpan?: [number, number];
+}
+
+interface BatchEditValidationError {
+  index: number;
+  itemNumber: number;
+  reason: string;
+}
+
+function buildChangedReferenceSummary(
+  prevBlocks: DocBlock[],
+  nextBlocks: DocBlock[],
+  numbering: HeadingNumbering
+): {
+  headingNumberChanges: number;
+  staleReferences: {
+    blockId: string;
+    referenceText: string;
+    headingText: string;
+    oldPrefix: string;
+    newPrefix: string;
+    message: string;
+    suggestion: string;
+  }[];
+} {
+  if (!numbering.enabled) {
+    return { headingNumberChanges: 0, staleReferences: [] };
+  }
+  const prevNumbers = computeHeadingNumbers(prevBlocks, numbering);
+  const nextNumbers = computeHeadingNumbers(nextBlocks, numbering);
+  const changes = diffHeadingNumbers(prevNumbers, nextNumbers, nextBlocks);
+  const staleReferences =
+    changes.length > 0
+      ? findReferencesToChangedNumbers(nextBlocks, prevNumbers, nextNumbers).map(
+          (h) => ({
+            blockId: h.blockId,
+            referenceText: h.referenceText,
+            headingText: h.headingText,
+            oldPrefix: h.oldPrefix,
+            newPrefix: h.newPrefix,
+            message: h.message,
+            suggestion: h.suggestion,
+          })
+        )
+      : [];
+  return { headingNumberChanges: changes.length, staleReferences };
+}
+
+function applyAtomicBatchXmlEdits(params: {
+  snapshot: CanonicalOdXmlState;
+  rawEdits: RawBatchEditInput[];
+  sectionId?: string;
+  expectedRevision?: string;
+  activeStyle: StyleProfile;
+  existingIds: Set<string>;
+}):
+  | {
+      ok: true;
+      appliedEdits: number;
+      proposedBlocks: DocBlock[];
+      warnings: unknown[];
+      docRevision: string;
+      sectionRevision?: string;
+      headingNumberChanges: number;
+      staleReferences: ReturnType<typeof buildChangedReferenceSummary>["staleReferences"];
+    }
+  | {
+      ok: false;
+      error: string;
+      failedIndex?: number;
+      failedItemNumber?: number;
+      errors?: BatchEditValidationError[];
+      errorLine?: number;
+      conflict?: boolean;
+      docRevision: string;
+      sectionRevision?: string;
+      warnings: unknown[];
+    } {
+  const { snapshot, rawEdits, sectionId, expectedRevision, activeStyle, existingIds } =
+    params;
+  const normXml = snapshot.xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const currentDocRevision = computeOdXmlRevision(normXml);
+  const { lines, lineStartOffsets, lineEndOffsets } = computeLineOffsets(normXml);
+  const totalLines = lines.length;
+
+  let scopeStartLine = 1;
+  let scopeEndLine = totalLines;
+  let scopeStartChar = 0;
+  let scopeEndChar = normXml.length;
+  let scopeText = normXml;
+  let currentScopeRevision = currentDocRevision;
+
+  if (sectionId) {
+    const scopeSlice = snapshot.corruptError
+      ? readOdXmlSlice(normXml, { sectionId })
+      : readOdXmlSliceFromAst(
+          normXml,
+          snapshot.blocks,
+          snapshot.lineMap,
+          { sectionId },
+          activeStyle.numbering
+        );
+    if (scopeSlice.error) {
+      return {
+        ok: false,
+        error: scopeSlice.error,
+        docRevision: currentDocRevision,
+        warnings: [],
+      };
+    }
+    scopeStartLine = scopeSlice.startLine;
+    scopeEndLine = scopeSlice.endLine;
+    scopeStartChar = lineStartOffsets[scopeStartLine - 1];
+    scopeEndChar = lineEndOffsets[scopeEndLine - 1];
+    scopeText = normXml.slice(scopeStartChar, scopeEndChar);
+    currentScopeRevision = scopeSlice.revision;
+  }
+
+  const hasLineBasedEdit = rawEdits.some(
+    (item) =>
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      (item.startLine !== undefined || item.endLine !== undefined)
+  );
+  if (hasLineBasedEdit && !expectedRevision) {
+    return {
+      ok: false,
+      error:
+        "edits 中包含按行号定位（startLine/endLine）的编辑项，必须在顶层传入 expectedRevision（来自 od_read 的节级 revision 或整篇 docRevision）以防行号漂移误改",
+      docRevision: currentDocRevision,
+      ...(sectionId ? { sectionRevision: currentScopeRevision } : {}),
+      warnings: [],
+    };
+  }
+
+  if (expectedRevision && expectedRevision !== currentScopeRevision) {
+    return {
+      ok: false,
+      conflict: true,
+      docRevision: currentDocRevision,
+      ...(sectionId ? { sectionRevision: currentScopeRevision } : {}),
+      warnings: [],
+      error: sectionId
+        ? `章节 "${sectionId}" 内容已变更（节级乐观锁拒绝）：期望版本 ${expectedRevision}，当前节版本 ${currentScopeRevision}，请重新读取该节后再编辑`
+        : `文档版本已变更（乐观锁拒绝）：期望版本 ${expectedRevision}，当前版本 ${currentDocRevision}，请重新读取后再编辑`,
+    };
+  }
+
+  const resolved: ResolvedBatchEdit[] = [];
+  const itemErrors: BatchEditValidationError[] = [];
+
+  for (let i = 0; i < rawEdits.length; i++) {
+    const item = rawEdits[i];
+    const itemNumber = i + 1;
+    const fail = (reason: string) => {
+      itemErrors.push({ index: i, itemNumber, reason });
+    };
+
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      fail("必须为包含 newText 与定位条件的编辑对象");
+      continue;
+    }
+    if (typeof item.newText !== "string") {
+      fail("缺少合法的字符串字段 newText（删除内容请传空字符串 \"\"）");
+      continue;
+    }
+    if (item.oldText !== undefined && typeof item.oldText !== "string") {
+      fail("oldText 必须为字符串");
+      continue;
+    }
+
+    const normNewText = item.newText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const hasStartLine = item.startLine !== undefined;
+    const hasEndLine = item.endLine !== undefined;
+    const hasOldText = typeof item.oldText === "string" && item.oldText.length > 0;
+
+    if (!hasStartLine && hasEndLine) {
+      fail("提供了 endLine 但缺少 startLine");
+      continue;
+    }
+    if (!hasStartLine && !hasOldText) {
+      fail(
+        item.oldText === ""
+          ? "oldText 不能为空（若需按行替换请提供 startLine/endLine）"
+          : "缺少定位条件，必须提供 oldText 或 startLine/endLine"
+      );
+      continue;
+    }
+
+    if (hasStartLine) {
+      const sLine = Number(item.startLine);
+      const eLine = hasEndLine ? Number(item.endLine) : sLine;
+      if (!Number.isInteger(sLine) || !Number.isInteger(eLine)) {
+        fail("startLine 与 endLine 必须为正整数行号");
+        continue;
+      }
+      if (sLine < 1 || sLine > eLine) {
+        fail(`无效行号区间 ${sLine}..${eLine}（要求 1 <= startLine <= endLine）`);
+        continue;
+      }
+      if (sLine < scopeStartLine || eLine > scopeEndLine) {
+        fail(
+          sectionId
+            ? `行号区间 ${sLine}-${eLine} 超出章节 "${sectionId}" 范围（第 ${scopeStartLine}-${scopeEndLine} 行）`
+            : `行号区间 ${sLine}-${eLine} 超出文档有效范围（第 1-${totalLines} 行）`
+        );
+        continue;
+      }
+
+      let spanStart = lineStartOffsets[sLine - 1];
+      let spanEnd = lineEndOffsets[eLine - 1];
+      let lineSpan: [number, number] | undefined = [sLine, eLine];
+
+      if (hasOldText) {
+        const normOld = (item.oldText as string)
+          .replace(/\r\n/g, "\n")
+          .replace(/\r/g, "\n");
+        const lineSlice = normXml.slice(spanStart, spanEnd);
+        const hits = countOccurrences(lineSlice, normOld);
+        if (hits === 0) {
+          fail(`在第 ${sLine}-${eLine} 行切片中未找到匹配的 oldText`);
+          continue;
+        }
+        if (hits > 1) {
+          fail(
+            `oldText 在第 ${sLine}-${eLine} 行切片中命中了 ${hits} 处（不唯一），请扩大上下文`
+          );
+          continue;
+        }
+        const localIdx = lineSlice.indexOf(normOld);
+        spanStart += localIdx;
+        spanEnd = spanStart + normOld.length;
+        lineSpan = undefined;
+      }
+
+      resolved.push({
+        index: i,
+        start: spanStart,
+        end: spanEnd,
+        newText: normNewText,
+        ...(lineSpan ? { lineSpan } : {}),
+      });
+    } else {
+      const normOld = (item.oldText as string)
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n");
+      const hits = countOccurrences(scopeText, normOld);
+      if (hits === 0) {
+        fail(
+          sectionId
+            ? `在章节 "${sectionId}"（第 ${scopeStartLine}-${scopeEndLine} 行）中未找到匹配的 oldText`
+            : "未在当前文档 XML 中找到匹配的 oldText"
+        );
+        continue;
+      }
+      if (hits > 1) {
+        fail(
+          `oldText 在${
+            sectionId ? `章节 "${sectionId}"` : "当前文档"
+          }中命中了 ${hits} 处（不唯一），请扩大上下文或改用行号/sectionId`
+        );
+        continue;
+      }
+      const localIdx = scopeText.indexOf(normOld);
+      const spanStart = scopeStartChar + localIdx;
+      resolved.push({
+        index: i,
+        start: spanStart,
+        end: spanStart + normOld.length,
+        newText: normNewText,
+      });
+    }
+  }
+
+  if (itemErrors.length > 0) {
+    const first = itemErrors[0];
+    const summaryLines = itemErrors
+      .map((e) => `第 ${e.itemNumber} 条（index=${e.index}）：${e.reason}`)
+      .join("；");
+    return {
+      ok: false,
+      error: `批量编辑校验失败，整批已拒绝：${summaryLines}`,
+      failedIndex: first.index,
+      failedItemNumber: first.itemNumber,
+      errors: itemErrors,
+      docRevision: currentDocRevision,
+      ...(sectionId ? { sectionRevision: currentScopeRevision } : {}),
+      warnings: [],
+    };
+  }
+
+  // Verify all matched spans are pairwise non-overlapping
+  const asc = [...resolved].sort(
+    (a, b) => a.start - b.start || a.end - b.end || a.index - b.index
+  );
+  for (let k = 0; k < asc.length - 1; k++) {
+    const a = asc[k];
+    const b = asc[k + 1];
+    const charOverlap =
+      b.start < a.end ||
+      (a.start === b.start && (a.start === a.end || b.start === b.end));
+    const lineOverlap =
+      Boolean(a.lineSpan && b.lineSpan) && b.lineSpan![0] <= a.lineSpan![1];
+    if (charOverlap || lineOverlap) {
+      return {
+        ok: false,
+        error: `批量编辑区间重叠，整批已拒绝：第 ${b.index + 1} 条（index=${
+          b.index
+        }）与第 ${a.index + 1} 条（index=${a.index}）命中了重叠区域`,
+        failedIndex: b.index,
+        failedItemNumber: b.index + 1,
+        docRevision: currentDocRevision,
+        ...(sectionId ? { sectionRevision: currentScopeRevision } : {}),
+        warnings: [],
+      };
+    }
+  }
+
+  // Apply replacements from back to front on the single snapshot
+  let candidateXml = normXml;
+  for (const op of [...resolved].sort((a, b) => b.start - a.start)) {
+    candidateXml =
+      candidateXml.slice(0, op.start) +
+      op.newText +
+      candidateXml.slice(op.end);
+  }
+
+  const parsed = odXmlToBlocks(candidateXml, {
+    numbering: activeStyle.numbering,
+    profile: activeStyle,
+    allowGenericSafe: true,
+    existingIds,
+  });
+  if (parsed.error) {
+    return {
+      ok: false,
+      error: parsed.error,
+      ...(parsed.errorLine !== undefined ? { errorLine: parsed.errorLine } : {}),
+      docRevision: currentDocRevision,
+      ...(sectionId ? { sectionRevision: currentScopeRevision } : {}),
+      warnings: parsed.warnings,
+    };
+  }
+
+  const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+    migrateLegacyNum: true,
+  });
+  const proposedBlocks = reconcileBlockIds(snapshot.blocks, normalized.blocks);
+  const { headingNumberChanges, staleReferences } = buildChangedReferenceSummary(
+    snapshot.blocks,
+    proposedBlocks,
+    activeStyle.numbering
+  );
+
+  const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
+    profile: activeStyle,
+  });
+  const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
+  let finalSectionRevision: string | undefined;
+  if (sectionId) {
+    const updatedSlice = readOdXmlSliceFromAst(
+      finalSerialized.xml,
+      proposedBlocks,
+      finalSerialized.lineMap,
+      { sectionId },
+      activeStyle.numbering
+    );
+    if (!updatedSlice.error) {
+      finalSectionRevision = updatedSlice.revision;
+    }
+  }
+
+  return {
+    ok: true,
+    appliedEdits: resolved.length,
+    proposedBlocks,
+    warnings: parsed.warnings,
+    docRevision: finalDocRevision,
+    ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),
+    headingNumberChanges,
+    staleReferences,
+  };
 }
 
 function flattenTree(
@@ -568,284 +1284,6 @@ function resolveWorkspacePath(inputPath: string): string {
     return `${store.workspacePath.replace(/[\\/]+$/, "")}${sep}${inputPath.replace(/^[\\/]+/, "")}`;
   }
   return inputPath;
-}
-
-function normalizeRuns(rawRuns: unknown[]): TextRun[] {
-  return rawRuns.map((r) => {
-    if (typeof r === "string") return { text: r };
-    const obj = (r ?? {}) as Record<string, unknown>;
-    const run: TextRun = { text: String(obj.text ?? "") };
-    if (obj.bold) run.bold = true;
-    if (obj.italic) run.italic = true;
-    if (obj.underline) run.underline = true;
-    if (obj.code) run.code = true;
-    if (typeof obj.color === "string" && obj.color.trim()) {
-      run.color = obj.color.trim();
-    }
-    return run;
-  });
-}
-
-function normalizeColAlign(val: unknown): "left" | "center" | "right" {
-  if (val === "center" || val === "right") return val;
-  return "left";
-}
-
-function normalizeBlock(raw: Record<string, unknown>, idx: number): DocBlock {
-  const type = String(raw.type || "paragraph");
-  const id =
-    typeof raw.id === "string" && raw.id.trim()
-      ? raw.id
-      : `ai-${Date.now().toString(36)}-${idx}`;
-
-  switch (type) {
-    case "title":
-      return { type: "title", id, text: String(raw.text ?? "") };
-    case "subtitle":
-      return { type: "subtitle", id, text: String(raw.text ?? "") };
-    case "heading": {
-      const lvl = Math.min(4, Math.max(1, Number(raw.level ?? 1))) as
-        | 1
-        | 2
-        | 3
-        | 4;
-      const numPrefixRaw = raw.numPrefix ?? raw.num_prefix;
-      const numPrefix =
-        typeof numPrefixRaw === "string" && numPrefixRaw.length > 0
-          ? numPrefixRaw
-          : undefined;
-      const numbered =
-        typeof raw.numbered === "boolean" ? raw.numbered : undefined;
-      return {
-        type: "heading",
-        id,
-        level: lvl,
-        text: String(raw.text ?? ""),
-        ...(numPrefix ? { numPrefix } : {}),
-        ...(numbered !== undefined ? { numbered } : {}),
-      };
-    }
-    case "list": {
-      const rawItems = Array.isArray(raw.items) ? raw.items : [];
-      const items = rawItems.map((it) => {
-        if (typeof it === "string") return parseInlineRuns(it);
-        if (Array.isArray(it)) return normalizeRuns(it);
-        return [{ text: String(it ?? "") }];
-      });
-      return { type: "list", id, ordered: Boolean(raw.ordered), items };
-    }
-    case "quote": {
-      const variant =
-        raw.variant === "warning" || raw.variant === "tip"
-          ? raw.variant
-          : "note";
-      return {
-        type: "quote",
-        id,
-        title: raw.title ? String(raw.title) : undefined,
-        text: String(raw.text ?? ""),
-        variant,
-      };
-    }
-    case "code_block":
-      return {
-        type: "code_block",
-        id,
-        language: raw.language ? String(raw.language) : undefined,
-        code: String(raw.code ?? ""),
-      };
-    case "table": {
-      const rawColWidths = raw.colWidths ?? raw.col_widths;
-      const rawColAligns = raw.colAligns ?? raw.col_aligns;
-      const rawHeaderRuns = raw.headerRuns ?? raw.header_runs;
-      const rawRowRuns = raw.rowRuns ?? raw.row_runs;
-
-      const colWidths = Array.isArray(rawColWidths)
-        ? rawColWidths.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-        : undefined;
-      const colAligns = Array.isArray(rawColAligns)
-        ? rawColAligns.map(normalizeColAlign)
-        : undefined;
-      const headerRuns = Array.isArray(rawHeaderRuns)
-        ? rawHeaderRuns.map((cell) =>
-            Array.isArray(cell) ? normalizeRuns(cell) : parseInlineRuns(String(cell ?? ""))
-          )
-        : undefined;
-      const rowRuns = Array.isArray(rawRowRuns)
-        ? rawRowRuns.map((row) =>
-            Array.isArray(row)
-              ? row.map((cell) =>
-                  Array.isArray(cell)
-                    ? normalizeRuns(cell)
-                    : parseInlineRuns(String(cell ?? ""))
-                )
-              : []
-          )
-        : undefined;
-
-      const headers = Array.isArray(raw.headers)
-        ? raw.headers.map(String)
-        : headerRuns
-        ? headerRuns.map((runs) => runs.map((r) => r.text).join(""))
-        : [];
-      const rows = Array.isArray(raw.rows)
-        ? raw.rows.map((r) => (Array.isArray(r) ? r.map(String) : [String(r)]))
-        : rowRuns
-        ? rowRuns.map((row) => row.map((runs) => runs.map((r) => r.text).join("")))
-        : [];
-
-      return {
-        type: "table",
-        id,
-        caption: raw.caption ? String(raw.caption) : undefined,
-        headers,
-        rows,
-        ...(colWidths && colWidths.length > 0 ? { colWidths } : {}),
-        ...(colAligns && colAligns.length > 0 ? { colAligns } : {}),
-        ...(headerRuns && headerRuns.length > 0 ? { headerRuns } : {}),
-        ...(rowRuns && rowRuns.length > 0 ? { rowRuns } : {}),
-      };
-    }
-    case "image": {
-      const widthRaw = raw.widthMm ?? raw.width_mm;
-      const widthMm =
-        widthRaw !== undefined && Number.isFinite(Number(widthRaw))
-          ? Number(widthRaw)
-          : undefined;
-      const align =
-        raw.align === "left" || raw.align === "center" || raw.align === "right"
-          ? raw.align
-          : undefined;
-      return {
-        type: "image",
-        id,
-        src: String(raw.src ?? ""),
-        ...(raw.alt ? { alt: String(raw.alt) } : {}),
-        ...(raw.caption ? { caption: String(raw.caption) } : {}),
-        ...(widthMm !== undefined ? { widthMm } : {}),
-        ...(align ? { align } : {}),
-      };
-    }
-    case "toc": {
-      const maxLvlRaw = raw.maxLevel ?? raw.max_level;
-      const maxLevel =
-        maxLvlRaw !== undefined
-          ? (Math.min(4, Math.max(1, Number(maxLvlRaw))) as 1 | 2 | 3 | 4)
-          : undefined;
-      return {
-        type: "toc",
-        id,
-        ...(raw.title ? { title: String(raw.title) } : {}),
-        ...(maxLevel ? { maxLevel } : {}),
-      };
-    }
-    case "section_break": {
-      const rawBreak = raw.breakType ?? raw.break_type;
-      const breakType =
-        rawBreak === "nextPage" ||
-        rawBreak === "continuous" ||
-        rawBreak === "evenPage" ||
-        rawBreak === "oddPage"
-          ? rawBreak
-          : undefined;
-      const orientation =
-        raw.orientation === "portrait" || raw.orientation === "landscape"
-          ? raw.orientation
-          : undefined;
-      const rawNumStyle = raw.pageNumberStyle ?? raw.page_number_style;
-      const pageNumberStyle =
-        rawNumStyle === "decimal" ||
-        rawNumStyle === "lowerRoman" ||
-        rawNumStyle === "upperRoman" ||
-        rawNumStyle === "none"
-          ? rawNumStyle
-          : undefined;
-      const rawNumStart = raw.pageNumberStart ?? raw.page_number_start;
-      const pageNumberStart =
-        rawNumStart !== undefined && Number.isFinite(Number(rawNumStart))
-          ? Number(rawNumStart)
-          : undefined;
-      const rawDiffFirst = raw.differentFirstPage ?? raw.different_first_page;
-      const headerText = raw.headerText ?? raw.header_text;
-      const footerText = raw.footerText ?? raw.footer_text;
-      return {
-        type: "section_break",
-        id,
-        ...(breakType ? { breakType } : {}),
-        ...(orientation ? { orientation } : {}),
-        ...(pageNumberStyle ? { pageNumberStyle } : {}),
-        ...(pageNumberStart !== undefined ? { pageNumberStart } : {}),
-        ...(typeof rawDiffFirst === "boolean"
-          ? { differentFirstPage: rawDiffFirst }
-          : {}),
-        ...(headerText !== undefined ? { headerText: String(headerText) } : {}),
-        ...(footerText !== undefined ? { footerText: String(footerText) } : {}),
-        ...(raw.label !== undefined ? { label: String(raw.label) } : {}),
-      };
-    }
-    case "divider":
-      return {
-        type: "divider",
-        id,
-        style: raw.style === "double_red" ? "double_red" : "solid",
-      };
-    case "page_break":
-      return { type: "page_break", id };
-    default: {
-      const align =
-        raw.align === "left" ||
-        raw.align === "center" ||
-        raw.align === "right" ||
-        raw.align === "justify"
-          ? raw.align
-          : undefined;
-      if (Array.isArray(raw.runs)) {
-        return {
-          type: "paragraph",
-          id,
-          runs: normalizeRuns(raw.runs),
-          indent: typeof raw.indent === "boolean" ? raw.indent : undefined,
-          ...(align ? { align } : {}),
-        };
-      }
-      return {
-        type: "paragraph",
-        id,
-        runs: parseInlineRuns(String(raw.text ?? "")),
-        indent: typeof raw.indent === "boolean" ? raw.indent : undefined,
-        ...(align ? { align } : {}),
-      };
-    }
-  }
-}
-
-function summarizeBlock(b: DocBlock): string {
-  switch (b.type) {
-    case "title":
-    case "subtitle":
-    case "heading":
-      return b.text.slice(0, 60);
-    case "paragraph":
-      return b.runs.map((r) => r.text).join("").slice(0, 60);
-    case "quote":
-      return `${b.title ? b.title + ": " : ""}${b.text}`.slice(0, 60);
-    case "table":
-      return `${b.caption ?? "表格"} (${b.headers.length}列×${b.rows.length}行)`;
-    case "list":
-      return `${b.ordered ? "有序" : "无序"}列表 (${b.items.length}项)`;
-    case "code_block":
-      return `代码块 (${b.language ?? "text"})`;
-    case "image":
-      return `图片 (${b.caption || b.alt || b.src.slice(0, 32)})`;
-    case "toc":
-      return `自动目录 (${b.title ?? "目 录"}, 1-${b.maxLevel ?? 3}级)`;
-    case "section_break":
-      return `分节符 (${b.label || b.orientation || b.breakType || "nextPage"})`;
-    case "divider":
-      return b.style === "double_red" ? "红头双分割线" : "分割线";
-    case "page_break":
-      return "分页符";
-  }
 }
 
 function collectStyleFontList(): string[] {
@@ -944,15 +1382,21 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       if (ownershipErr) {
         return JSON.stringify({ error: ownershipErr });
       }
-      const workingBlocks = getWorkingDocumentBlocks();
-      const { xml, corruptError } = getCanonicalCurrentOdXml();
-      const docRevision = computeOdXmlRevision(xml);
-      const totalLines = xml ? xml.split("\n").length : 0;
-      const sections = corruptError
+      const snapshot = getCanonicalCurrentOdXml();
+      const activeStyle = store.getActiveStyle();
+      const docRevision = computeOdXmlRevision(snapshot.xml);
+      const totalLines = snapshot.xml ? snapshot.xml.split("\n").length : 0;
+      const sections = snapshot.corruptError
         ? []
-        : buildVirtualOutline(xml, workingBlocks).map((s) => ({
+        : buildVirtualOutlineFromAst(
+            snapshot.blocks,
+            snapshot.lineMap,
+            activeStyle.numbering
+          ).map((s) => ({
             sectionId: s.sectionId,
             level: s.level,
+            displayNumber: s.displayNumber,
+            title: s.title,
             displayTitle: s.displayTitle,
             startLine: s.startLine,
             endLine: s.endLine,
@@ -962,13 +1406,19 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       // Asset filenames ONLY — NEVER expose base64 data URIs!
       const assets = Object.keys(store.odAssets).sort();
       // Slim template metadata ONLY — NEVER dump font/size/margin/color noise!
-      const activeStyle = store.getActiveStyle();
       const template = {
         id: activeStyle.id,
         name: activeStyle.name,
         category: activeStyle.category,
+        numberingEnabled: activeStyle.numbering.enabled,
         numbering: {
           enabled: activeStyle.numbering.enabled,
+          ...(activeStyle.numbering.schemeId
+            ? { schemeId: activeStyle.numbering.schemeId }
+            : {}),
+          ...(activeStyle.numbering.suffix
+            ? { suffix: activeStyle.numbering.suffix }
+            : {}),
           h1Pattern: activeStyle.numbering.h1Pattern,
           h2Pattern: activeStyle.numbering.h2Pattern,
           h3Pattern: activeStyle.numbering.h3Pattern,
@@ -981,12 +1431,13 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         fileKind: store.activeFileKind,
         docRevision,
         totalLines,
-        blockCount: workingBlocks.length,
+        blockCount: snapshot.blocks.length,
         hasPendingDiff: Boolean(store.pendingDiff),
+        numberingEnabled: activeStyle.numbering.enabled,
         sections,
         assets,
         template,
-        ...(corruptError ? { corruptError } : {}),
+        ...(snapshot.corruptError ? { corruptError: snapshot.corruptError } : {}),
       });
     }
 
@@ -995,7 +1446,8 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       if (ownershipErr) {
         return JSON.stringify({ error: ownershipErr });
       }
-      const { xml, corruptError } = getCanonicalCurrentOdXml();
+      const snapshot = getCanonicalCurrentOdXml();
+      const activeStyle = store.getActiveStyle();
       const sectionId =
         typeof args.sectionId === "string" && args.sectionId.trim()
           ? args.sectionId.trim()
@@ -1009,7 +1461,13 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           ? Number(args.endLine)
           : undefined;
 
-      const slice = readOdXmlSlice(xml, { sectionId, startLine, endLine });
+      const slice = readOdXmlSliceFromAst(
+        snapshot.xml,
+        snapshot.blocks,
+        snapshot.lineMap,
+        { sectionId, startLine, endLine },
+        activeStyle.numbering
+      );
       if (slice.error) {
         return JSON.stringify({
           error: slice.error,
@@ -1026,7 +1484,56 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         revision: slice.revision,
         docRevision: slice.docRevision,
         content: formatNumberedXml(slice.content, slice.startLine),
-        ...(corruptError ? { corruptError } : {}),
+        ...(snapshot.corruptError ? { corruptError: snapshot.corruptError } : {}),
+      });
+    }
+
+    case "od_search": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
+      const query =
+        typeof args.query === "string" ? args.query : String(args.query ?? "");
+      if (!query.trim()) {
+        return JSON.stringify({ error: "搜索关键词 query 不能为空" });
+      }
+      const snapshot = getCanonicalCurrentOdXml();
+      const activeStyle = store.getActiveStyle();
+      const useRegex = Boolean(args.regex);
+      const caseSensitive = Boolean(args.caseSensitive);
+      const maxRaw =
+        args.maxResults !== undefined && Number.isFinite(Number(args.maxResults))
+          ? Math.floor(Number(args.maxResults))
+          : 30;
+      const maxResults = Math.min(100, Math.max(1, maxRaw));
+
+      const searchRes = searchCurrentDocument({
+        xml: snapshot.xml,
+        blocks: snapshot.blocks,
+        lineMap: snapshot.lineMap,
+        numbering: activeStyle.numbering,
+        corruptError: snapshot.corruptError,
+        query,
+        regex: useRegex,
+        caseSensitive,
+        maxResults,
+      });
+      if (searchRes.error) {
+        return JSON.stringify({ error: searchRes.error });
+      }
+
+      const normXml = snapshot.xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      return JSON.stringify({
+        query,
+        regex: useRegex,
+        caseSensitive,
+        totalHits: searchRes.hits.length,
+        truncated: searchRes.truncated,
+        totalLines: normXml ? normXml.split("\n").length : 0,
+        docRevision: computeOdXmlRevision(normXml),
+        hits: searchRes.hits,
+        ...(snapshot.corruptError ? { corruptError: snapshot.corruptError } : {}),
       });
     }
 
@@ -1035,7 +1542,30 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       if (ownershipErr) {
         return JSON.stringify({ error: ownershipErr });
       }
-      const { xml } = getCanonicalCurrentOdXml();
+      let rawEdits: RawBatchEditInput[];
+      if (Array.isArray(args.edits)) {
+        if (args.edits.length === 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "edits 数组不能为空，请至少提供 1 条编辑操作",
+          });
+        }
+        rawEdits = args.edits as RawBatchEditInput[];
+      } else if (
+        args.edits === undefined &&
+        (args.oldText !== undefined || args.newText !== undefined)
+      ) {
+        // Silent fallback compatibility for legacy top-level oldText/newText calls
+        rawEdits = [{ oldText: args.oldText, newText: args.newText ?? "" }];
+      } else {
+        return JSON.stringify({
+          ok: false,
+          error:
+            "缺少 edits 参数，请提供 edits: [{ oldText?, startLine?, endLine?, newText }] 数组",
+        });
+      }
+
+      const snapshot = getCanonicalCurrentOdXml();
       const activeStyle = store.getActiveStyle();
       const existingIds = collectBaselineBlockIds();
       const sectionId =
@@ -1047,85 +1577,43 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           ? args.expectedRevision.trim()
           : undefined;
 
-      const editRes = applyOdXmlEdit(xml, {
-        oldText: String(args.oldText ?? ""),
-        newText: String(args.newText ?? ""),
+      const batchRes = applyAtomicBatchXmlEdits({
+        snapshot,
+        rawEdits,
         sectionId,
         expectedRevision,
-        numbering: activeStyle.numbering,
+        activeStyle,
         existingIds,
       });
 
-      if (!editRes.ok) {
-        return JSON.stringify({
-          ok: false,
-          error: editRes.error ?? "XML 编辑校验失败",
-          ...(editRes.errorLine !== undefined ? { errorLine: editRes.errorLine } : {}),
-          ...(editRes.conflict ? { conflict: true } : {}),
-          docRevision: editRes.revision,
-          ...(editRes.sectionRevision
-            ? { sectionRevision: editRes.sectionRevision }
-            : {}),
-          warnings: editRes.warnings,
-        });
+      if (!batchRes.ok) {
+        return JSON.stringify(batchRes);
       }
 
-      let proposedBlocks = editRes.blocks;
-      let headingsRenumbered = 0;
-      let staleReferences: {
-        blockId: string;
-        referenceText: string;
-        message: string;
-        suggestion: string;
-      }[] = [];
-
-      if (activeStyle.numbering.enabled) {
-        const renum = renumberDocumentHeadings(
-          proposedBlocks,
-          activeStyle.numbering
-        );
-        proposedBlocks = renum.blocks;
-        headingsRenumbered = renum.changes.length;
-        if (renum.changes.length > 0) {
-          staleReferences = findReferencesToChangedNumbers(
-            proposedBlocks,
-            renum.changes
-          ).map((h) => ({
-            blockId: h.blockId,
-            referenceText: h.referenceText,
-            message: h.message,
-            suggestion: h.suggestion,
-          }));
-        }
-      }
-
-      const finalXml = blocksToOdXml(proposedBlocks);
-      const finalDocRevision = computeOdXmlRevision(finalXml);
-      let finalSectionRevision = editRes.sectionRevision;
-      if (sectionId) {
-        const updatedSlice = readOdXmlSlice(finalXml, { sectionId });
-        if (!updatedSlice.error) {
-          finalSectionRevision = updatedSlice.revision;
-        }
-      }
-
-      const titleBlock = proposedBlocks.find((b) => b.type === "title");
+      const titleBlock = batchRes.proposedBlocks.find((b) => b.type === "title");
       const newTitle =
         titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
           ? titleBlock.text
           : undefined;
       const summary = String(args.summary ?? "局部编辑文档 XML");
-      store.applyAgentProposal(summary, proposedBlocks, newTitle);
+      store.applyAgentProposal(summary, batchRes.proposedBlocks, newTitle);
 
       return JSON.stringify({
         ok: true,
-        blockCount: proposedBlocks.length,
-        docRevision: finalDocRevision,
-        ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),
-        warnings: editRes.warnings,
-        ...(headingsRenumbered > 0 ? { headingsRenumbered } : {}),
-        ...(staleReferences.length > 0 ? { staleReferences } : {}),
-        note: "已提交至画布可视化 Diff 审阅区（含编号折叠卡；若原文档为空已自动生效）",
+        appliedEdits: batchRes.appliedEdits,
+        blockCount: batchRes.proposedBlocks.length,
+        docRevision: batchRes.docRevision,
+        ...(batchRes.sectionRevision
+          ? { sectionRevision: batchRes.sectionRevision }
+          : {}),
+        warnings: batchRes.warnings,
+        ...(batchRes.headingNumberChanges > 0
+          ? { headingNumberChanges: batchRes.headingNumberChanges }
+          : {}),
+        ...(batchRes.staleReferences.length > 0
+          ? { staleReferences: batchRes.staleReferences }
+          : {}),
+        note: "已提交至画布可视化 Diff 审阅区（若原文档为空已自动生效）",
       });
     }
 
@@ -1138,7 +1626,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       if (!rawXml) {
         return JSON.stringify({ error: "xml 内容不能为空" });
       }
-      const { xml: currentXml } = getCanonicalCurrentOdXml();
+      const snapshot = getCanonicalCurrentOdXml();
+      const normCurrentXml = snapshot.xml
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n");
+      const currentDocRevision = computeOdXmlRevision(normCurrentXml);
       const activeStyle = store.getActiveStyle();
       const existingIds = collectBaselineBlockIds();
       const sectionId =
@@ -1154,7 +1646,15 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       let warnings: unknown[];
 
       if (sectionId) {
-        const slice = readOdXmlSlice(currentXml, { sectionId });
+        const slice = snapshot.corruptError
+          ? readOdXmlSlice(normCurrentXml, { sectionId })
+          : readOdXmlSliceFromAst(
+              normCurrentXml,
+              snapshot.blocks,
+              snapshot.lineMap,
+              { sectionId },
+              activeStyle.numbering
+            );
         if (slice.error) {
           return JSON.stringify({
             ok: false,
@@ -1162,16 +1662,26 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
             docRevision: slice.docRevision,
           });
         }
+        if (expectedRevision && expectedRevision !== slice.revision) {
+          return JSON.stringify({
+            ok: false,
+            conflict: true,
+            docRevision: currentDocRevision,
+            sectionRevision: slice.revision,
+            error: `章节 "${sectionId}" 内容已变更（节级乐观锁拒绝）：期望版本 ${expectedRevision}，当前节版本 ${slice.revision}，请重新读取该节后再编辑`,
+          });
+        }
+
         let replacementBody = unwrapOdDocBodyIfPresent(rawXml);
         const extraWarnings: { kind: string; blockId?: string; message: string }[] = [];
 
-        // Preserve section heading if the target section starts with a heading block
-        // and the LLM's replacement does not begin with that heading (id === sectionId).
-        const workingBlocks = getWorkingDocumentBlocks();
-        const isHeadingSection =
-          sectionId !== "__preamble__" &&
-          workingBlocks.some((b) => b.id === sectionId && b.type === "heading");
-        if (isHeadingSection) {
+        // Preserve section heading if target section begins with a heading block
+        // and the incoming replacement does not begin with a same-level heading.
+        const targetHeadingBlock =
+          sectionId !== "__preamble__"
+            ? snapshot.blocks.find((b) => b.id === sectionId && b.type === "heading")
+            : undefined;
+        if (targetHeadingBlock && targetHeadingBlock.type === "heading") {
           const origHeadingMatch = slice.content.match(
             /^[ \t]*<h([1-4])\b[^>]*>[\s\S]*?<\/h\1>/i
           );
@@ -1179,51 +1689,71 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
             const probeXml = `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${replacementBody}\n</od-doc>\n`;
             const probeParsed = odXmlToBlocks(probeXml, {
               numbering: activeStyle.numbering,
+              profile: activeStyle,
+              allowGenericSafe: true,
               existingIds,
             });
             if (!probeParsed.error) {
               const firstBlock = probeParsed.blocks[0];
-              const keepsSectionHeading =
-                firstBlock?.type === "heading" && firstBlock.id === sectionId;
-              if (!keepsSectionHeading) {
+              const keepsSameLevelHeading =
+                firstBlock?.type === "heading" &&
+                firstBlock.level === targetHeadingBlock.level;
+              if (!keepsSameLevelHeading) {
                 replacementBody = `${origHeadingMatch[0]}\n${replacementBody}`;
                 extraWarnings.push({
                   kind: "preserved-section-heading",
                   blockId: sectionId,
-                  message: `od_write 重写章节 "${sectionId}" 时首块未包含原章节标题（id="${sectionId}"），已自动保留原标题行以防误删`,
+                  message: `od_write 重写章节 "${sectionId}" 时首块未包含同级标题（<h${targetHeadingBlock.level}>），已自动保留原标题行以防误删`,
                 });
               }
             }
           }
         }
 
-        const editRes = applyOdXmlEdit(currentXml, {
-          oldText: slice.content,
-          newText: replacementBody,
-          sectionId,
-          expectedRevision,
+        const lines = normCurrentXml.split("\n");
+        const beforeLines = lines.slice(0, slice.startLine - 1);
+        const afterLines = lines.slice(slice.endLine);
+        const candidateXml = [...beforeLines, replacementBody, ...afterLines].join("\n");
+
+        const parsed = odXmlToBlocks(candidateXml, {
           numbering: activeStyle.numbering,
+          profile: activeStyle,
+          allowGenericSafe: true,
           existingIds,
         });
-        if (!editRes.ok) {
+        if (parsed.error) {
           return JSON.stringify({
             ok: false,
-            error: editRes.error ?? "整章重写 XML 校验失败",
-            ...(editRes.errorLine !== undefined
-              ? { errorLine: editRes.errorLine }
-              : {}),
-            ...(editRes.conflict ? { conflict: true } : {}),
-            docRevision: editRes.revision,
-            ...(editRes.sectionRevision
-              ? { sectionRevision: editRes.sectionRevision }
-              : {}),
-            warnings: [...extraWarnings, ...editRes.warnings],
+            error: parsed.error,
+            ...(parsed.errorLine !== undefined ? { errorLine: parsed.errorLine } : {}),
+            docRevision: currentDocRevision,
+            sectionRevision: slice.revision,
+            warnings: [...extraWarnings, ...parsed.warnings],
           });
         }
-        proposedBlocks = editRes.blocks;
-        warnings = [...extraWarnings, ...editRes.warnings];
+
+        const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+          migrateLegacyNum: true,
+        });
+        const nextBlocks = [...normalized.blocks];
+        if (targetHeadingBlock && targetHeadingBlock.type === "heading") {
+          const targetIdx = snapshot.blocks.findIndex((b) => b.id === sectionId);
+          const canInheritSectionId =
+            targetIdx >= 0 &&
+            targetIdx < nextBlocks.length &&
+            nextBlocks[targetIdx]?.type === "heading" &&
+            nextBlocks[targetIdx].level === targetHeadingBlock.level &&
+            nextBlocks
+              .slice(0, targetIdx)
+              .every((b, idx) => b.type === snapshot.blocks[idx]?.type) &&
+            !nextBlocks.some((b, idx) => idx !== targetIdx && b.id === sectionId);
+          if (canInheritSectionId) {
+            nextBlocks[targetIdx] = { ...nextBlocks[targetIdx], id: sectionId };
+          }
+        }
+        proposedBlocks = reconcileBlockIds(snapshot.blocks, nextBlocks);
+        warnings = [...extraWarnings, ...parsed.warnings];
       } else {
-        const currentDocRevision = computeOdXmlRevision(currentXml);
         if (expectedRevision && expectedRevision !== currentDocRevision) {
           return JSON.stringify({
             ok: false,
@@ -1238,56 +1768,45 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           : `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${rawXml}\n</od-doc>\n`;
         const parsed = odXmlToBlocks(candidateXml, {
           numbering: activeStyle.numbering,
+          profile: activeStyle,
+          allowGenericSafe: true,
           existingIds,
         });
         if (parsed.error) {
           return JSON.stringify({
             ok: false,
             error: parsed.error,
-            ...(parsed.errorLine !== undefined
-              ? { errorLine: parsed.errorLine }
-              : {}),
+            ...(parsed.errorLine !== undefined ? { errorLine: parsed.errorLine } : {}),
             docRevision: currentDocRevision,
             warnings: parsed.warnings,
           });
         }
-        proposedBlocks = parsed.blocks;
+        const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+          migrateLegacyNum: true,
+        });
+        proposedBlocks = reconcileBlockIds(snapshot.blocks, normalized.blocks);
         warnings = parsed.warnings;
       }
 
-      let headingsRenumbered = 0;
-      let staleReferences: {
-        blockId: string;
-        referenceText: string;
-        message: string;
-        suggestion: string;
-      }[] = [];
+      const { headingNumberChanges, staleReferences } = buildChangedReferenceSummary(
+        snapshot.blocks,
+        proposedBlocks,
+        activeStyle.numbering
+      );
 
-      if (activeStyle.numbering.enabled) {
-        const renum = renumberDocumentHeadings(
-          proposedBlocks,
-          activeStyle.numbering
-        );
-        proposedBlocks = renum.blocks;
-        headingsRenumbered = renum.changes.length;
-        if (renum.changes.length > 0) {
-          staleReferences = findReferencesToChangedNumbers(
-            proposedBlocks,
-            renum.changes
-          ).map((h) => ({
-            blockId: h.blockId,
-            referenceText: h.referenceText,
-            message: h.message,
-            suggestion: h.suggestion,
-          }));
-        }
-      }
-
-      const finalXml = blocksToOdXml(proposedBlocks);
-      const finalDocRevision = computeOdXmlRevision(finalXml);
+      const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
+        profile: activeStyle,
+      });
+      const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
       let finalSectionRevision: string | undefined;
       if (sectionId) {
-        const updatedSlice = readOdXmlSlice(finalXml, { sectionId });
+        const updatedSlice = readOdXmlSliceFromAst(
+          finalSerialized.xml,
+          proposedBlocks,
+          finalSerialized.lineMap,
+          { sectionId },
+          activeStyle.numbering
+        );
         if (!updatedSlice.error) {
           finalSectionRevision = updatedSlice.revision;
         }
@@ -1309,9 +1828,9 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         docRevision: finalDocRevision,
         ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),
         warnings,
-        ...(headingsRenumbered > 0 ? { headingsRenumbered } : {}),
+        ...(headingNumberChanges > 0 ? { headingNumberChanges } : {}),
         ...(staleReferences.length > 0 ? { staleReferences } : {}),
-        note: "已提交至画布可视化 Diff 审阅区（含编号折叠卡；若原文档为空已自动生效）",
+        note: "已提交至画布可视化 Diff 审阅区（若原文档为空已自动生效）",
       });
     }
 
@@ -1323,33 +1842,6 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         category: s.category,
       }));
       return JSON.stringify({ activeStyle: active, availableStyles: all });
-    }
-
-    case "get_document_outline": {
-      const doc = store.document;
-      return JSON.stringify({
-        title: doc.title,
-        styleProfileId: store.activeStyleId,
-        blockCount: doc.blocks.length,
-        outline: doc.blocks.map((b, idx) => ({
-          index: idx,
-          id: b.id,
-          type: b.type,
-          level: b.type === "heading" ? b.level : undefined,
-          preview: summarizeBlock(b),
-        })),
-      });
-    }
-
-    case "read_document_blocks": {
-      const blocks = store.document.blocks;
-      const ids = Array.isArray(args.blockIds) ? (args.blockIds as string[]) : null;
-      if (ids && ids.length > 0) {
-        return JSON.stringify(blocks.filter((b) => ids.includes(b.id)));
-      }
-      const start = Math.max(0, Number(args.startIndex ?? 0));
-      const end = Math.min(blocks.length - 1, Number(args.endIndex ?? start + 15));
-      return JSON.stringify(blocks.slice(start, end + 1));
     }
 
     case "list_workspace_files": {
@@ -1420,154 +1912,6 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       }
     }
 
-    case "replace_document": {
-      const ownershipErr = checkEditableDocumentOwnership();
-      if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
-      }
-      const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
-      let blocks = rawBlocks.map((b, i) =>
-        normalizeBlock((b ?? {}) as Record<string, unknown>, i)
-      );
-      const activeStyle = store.getActiveStyle();
-      const norm = odXmlToBlocks(blocksToOdXml(blocks), {
-        numbering: activeStyle.numbering,
-        existingIds: collectBaselineBlockIds(),
-      });
-      if (!norm.error) blocks = norm.blocks;
-      let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
-      if (activeStyle.numbering.enabled) {
-        const renum = renumberDocumentHeadings(blocks, activeStyle.numbering);
-        blocks = renum.blocks;
-        if (renum.changes.length > 0) {
-          staleReferences = findReferencesToChangedNumbers(blocks, renum.changes).map(
-            (h) => ({
-              blockId: h.blockId,
-              referenceText: h.referenceText,
-              message: h.message,
-            })
-          );
-        }
-      }
-      const summary = String(args.summary ?? "AI 重构生成完整文档");
-      const title = args.title ? String(args.title) : undefined;
-      store.applyAgentProposal(summary, blocks, title);
-      return JSON.stringify({
-        ok: true,
-        blockCount: blocks.length,
-        ...(staleReferences.length > 0 ? { staleReferences } : {}),
-        note: "已提交至画布 Diff 预览区等待用户审核（若原文档为空已自动生效）",
-      });
-    }
-
-    case "upsert_blocks": {
-      const ownershipErr = checkEditableDocumentOwnership();
-      if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
-      }
-      const mode = String(args.mode ?? "append");
-      const targetId = args.targetBlockId ? String(args.targetBlockId) : undefined;
-      const targetIds = Array.isArray(args.targetBlockIds)
-        ? args.targetBlockIds.map(String)
-        : [];
-      const startBlockId = args.startBlockId ? String(args.startBlockId) : undefined;
-      const endBlockId = args.endBlockId ? String(args.endBlockId) : undefined;
-      const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
-      const incoming = rawBlocks.map((b, i) =>
-        normalizeBlock((b ?? {}) as Record<string, unknown>, i)
-      );
-      const curBlocks = [...getWorkingDocumentBlocks()];
-
-      let proposed: DocBlock[];
-      if (mode === "replace" && targetId) {
-        const idx = curBlocks.findIndex((b) => b.id === targetId);
-        if (idx === -1) {
-          return JSON.stringify({ error: `未找到区块 ID: ${targetId}` });
-        }
-        if (incoming.length > 0) {
-          incoming[0] = { ...incoming[0], id: targetId };
-        }
-        proposed = [
-          ...curBlocks.slice(0, idx),
-          ...incoming,
-          ...curBlocks.slice(idx + 1),
-        ];
-      } else if (mode === "insert_after" && targetId) {
-        const idx = curBlocks.findIndex((b) => b.id === targetId);
-        if (idx === -1) {
-          return JSON.stringify({ error: `未找到区块 ID: ${targetId}` });
-        }
-        proposed = [
-          ...curBlocks.slice(0, idx + 1),
-          ...incoming,
-          ...curBlocks.slice(idx + 1),
-        ];
-      } else if (mode === "delete") {
-        const delSet = new Set<string>(targetIds);
-        if (targetId) delSet.add(targetId);
-        if (delSet.size === 0) {
-          return JSON.stringify({
-            error: "delete 模式需要提供 targetBlockId 或 targetBlockIds",
-          });
-        }
-        proposed = curBlocks.filter((b) => !delSet.has(b.id));
-        if (proposed.length === curBlocks.length) {
-          return JSON.stringify({ error: "未在当前文档中找到指定的待删除区块 ID" });
-        }
-      } else if (mode === "replace_range") {
-        if (!startBlockId || !endBlockId) {
-          return JSON.stringify({
-            error: "replace_range 模式需要提供 startBlockId 和 endBlockId",
-          });
-        }
-        const sIdx = curBlocks.findIndex((b) => b.id === startBlockId);
-        const eIdx = curBlocks.findIndex((b) => b.id === endBlockId);
-        if (sIdx === -1 || eIdx === -1 || sIdx > eIdx) {
-          return JSON.stringify({
-            error: `无效的区块区间: ${startBlockId} .. ${endBlockId}`,
-          });
-        }
-        if (incoming.length > 0) {
-          incoming[0] = { ...incoming[0], id: startBlockId };
-        }
-        proposed = [
-          ...curBlocks.slice(0, sIdx),
-          ...incoming,
-          ...curBlocks.slice(eIdx + 1),
-        ];
-      } else {
-        proposed = [...curBlocks, ...incoming];
-      }
-
-      const activeStyle = store.getActiveStyle();
-      const norm = odXmlToBlocks(blocksToOdXml(proposed), {
-        numbering: activeStyle.numbering,
-        existingIds: collectBaselineBlockIds(),
-      });
-      if (!norm.error) proposed = norm.blocks;
-      let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
-      if (activeStyle.numbering.enabled) {
-        const renum = renumberDocumentHeadings(proposed, activeStyle.numbering);
-        proposed = renum.blocks;
-        if (renum.changes.length > 0) {
-          staleReferences = findReferencesToChangedNumbers(proposed, renum.changes).map(
-            (h) => ({
-              blockId: h.blockId,
-              referenceText: h.referenceText,
-              message: h.message,
-            })
-          );
-        }
-      }
-
-      store.applyAgentProposal(String(args.summary ?? "局部更新文档区块"), proposed);
-      return JSON.stringify({
-        ok: true,
-        totalBlocks: proposed.length,
-        ...(staleReferences.length > 0 ? { staleReferences } : {}),
-      });
-    }
-
     case "update_style_profile": {
       if (args.styleId) {
         const target = store
@@ -1620,6 +1964,10 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     }
 
     case "lint_document": {
+      const ownershipErr = checkEditableDocumentOwnership();
+      if (ownershipErr) {
+        return JSON.stringify({ error: ownershipErr });
+      }
       const checkFonts = Boolean(args.checkFonts);
       const autoFix = Boolean(args.autoFix);
       let fontChecks: FontCheckResult[] | undefined;
@@ -1638,41 +1986,53 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
 
       if (autoFix) {
-        const ownershipErr = checkEditableDocumentOwnership();
-        if (ownershipErr) {
-          return JSON.stringify({ error: ownershipErr });
-        }
         const fixed = autoFixLintIssues(curDoc, curStyle);
         fixedCount = fixed.fixedCount;
         if (fixedCount > 0) {
           targetDoc = fixed.doc;
-          const prevHeadings = new Map<string, Extract<DocBlock, { type: "heading" }>>();
-          for (const b of curDoc.blocks) {
-            if (b.type === "heading") prevHeadings.set(b.id, b);
-          }
-          const changes = targetDoc.blocks
-            .filter((b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading")
-            .flatMap((b) => {
-              const prev = prevHeadings.get(b.id);
-              if (!prev || (prev.numPrefix ?? "") === (b.numPrefix ?? "")) return [];
-              return [
-                {
-                  blockId: b.id,
-                  level: b.level,
-                  oldPrefix: prev.numPrefix ?? "",
-                  newPrefix: b.numPrefix ?? "",
-                  text: b.text,
-                },
-              ];
-            });
-          if (changes.length > 0) {
-            staleReferences = findReferencesToChangedNumbers(targetDoc.blocks, changes).map(
-              (h) => ({
+          if (curStyle.numbering.enabled) {
+            const refSummary = buildChangedReferenceSummary(
+              curDoc.blocks,
+              targetDoc.blocks,
+              curStyle.numbering
+            );
+            staleReferences = refSummary.staleReferences.map((h) => ({
+              blockId: h.blockId,
+              referenceText: h.referenceText,
+              message: h.message,
+            }));
+          } else {
+            const prevHeadings = new Map<string, Extract<DocBlock, { type: "heading" }>>();
+            for (const b of curDoc.blocks) {
+              if (b.type === "heading") prevHeadings.set(b.id, b);
+            }
+            const changes = targetDoc.blocks
+              .filter(
+                (b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading"
+              )
+              .flatMap((b) => {
+                const prev = prevHeadings.get(b.id);
+                if (!prev || (prev.numPrefix ?? "") === (b.numPrefix ?? "")) return [];
+                return [
+                  {
+                    blockId: b.id,
+                    level: b.level,
+                    oldPrefix: prev.numPrefix ?? "",
+                    newPrefix: b.numPrefix ?? "",
+                    text: b.text,
+                  },
+                ];
+              });
+            if (changes.length > 0) {
+              staleReferences = findReferencesToChangedNumbers(
+                targetDoc.blocks,
+                changes
+              ).map((h) => ({
                 blockId: h.blockId,
                 referenceText: h.referenceText,
                 message: h.message,
-              })
-            );
+              }));
+            }
           }
           store.updateDocument(targetDoc, true);
         }
@@ -1782,51 +2142,64 @@ function buildSystemPrompt(): string {
   const attached = state.attachedFiles;
   const isReadOnlyExternal =
     state.activeFileKind === "docx" || state.activeFileKind === "pdf";
+  const isPlainJson = isPlainJsonActive();
 
   const numberingRuleDesc = style.numbering.enabled
-    ? `已启用（H1="${style.numbering.h1Pattern || "不受管"}", H2="${style.numbering.h2Pattern || "不受管"}", H3="${style.numbering.h3Pattern || "不受管"}", H4="${style.numbering.h4Pattern || "不受管"}"）`
-    : "未启用（自由标题文本，不强制多级编号）";
+    ? `已启用自动编号（H1="${style.numbering.h1Pattern || "不参与编号"}", H2="${style.numbering.h2Pattern || "不参与编号"}", H3="${style.numbering.h3Pattern || "不参与编号"}", H4="${style.numbering.h4Pattern || "不参与编号"}"）`
+    : "未启用自动编号（自由标题文本，标题按字面原样渲染）";
+
+  const fileNote = isReadOnlyExternal
+    ? " 【只读外部文件：严禁使用 od_* 读取或改写】"
+    : isPlainJson
+    ? " 【纯文本 JSON 文件：请使用 read_workspace_file 直接阅读，禁止按 .od XML 改写】"
+    : "";
 
   return `你是 OneDoc 桌面端专业文档写作与排版 Agent（文档领域的 Cursor）。
-核心原则：**内容与样式彻底分离**。你只负责撰写和修改高纯度的受限 XHTML 语义源码（\`doc.xml\`），绝不输出任何细节排版样式（字体、字号、边距、行距、颜色、宽度等均由绑定模板与确定性编译器统一控制）。
+核心原则：**内容与样式彻底分离**。你只负责撰写和修改高纯度的受限 XHTML 语义源码（\`doc.xml\`），不要关注排版对齐、字体、字号或颜色等视觉细节（均由绑定模板与确定性编译器统一控制）。
 
 ## 当前工作区上下文
-- 当前打开文件: ${state.activeFileName} (${state.activeFileKind})${isReadOnlyExternal ? " 【只读外部文件：严禁直接修改】" : ""}
+- 当前打开文件: ${state.activeFileName} (${state.activeFileKind})${fileNote}
 - 当前文档标题: ${doc.title}（共 ${doc.blocks.length} 个区块）
 - 绑定模板: ${style.name} (id: ${style.id}, 类别: ${style.category})
 - 多级标题编号规范: ${numberingRuleDesc}
-  * 编译器永不在编译期自动注入编号。启用编号规范时，请显式把编号写进标题（如 \`<h1><num>一、</num>总体目标</h1>\` 或 \`<h1>1. 建设背景</h1>\`），\`od_edit\` / \`od_write\` 也会在提交前按规范自动重排并检查正文过期交叉引用。
-  * 《摘要》《目录》《参考文献》《致谢》《附录》等非编号章节**不要编号**，请写为 \`<h1 numbered="false">摘要</h1>\`（不带 \`<num>\`）。
+  * **自动编号规范**：启用自动编号时，预览、大纲与导出均由样式规则实时自动计算并渲染编号，**不要在标题中手写“一、/（一）/1.1”等编号前缀，也不要写 \`<num>\` 标签**（如直接写 \`<h1>总体目标</h1>\`）。系统会在 \`od_edit\` / \`od_write\` 时自动剥离误写的手写前缀并提示正文过期交叉引用。
+  * 《摘要》《目录》《参考文献》《致谢》《附录》等特殊免编号章节请写为 \`<h1 numbered="false">摘要</h1>\`；**若免编号章节（如附录）下的子标题需要保留字面编号文本**（如 \`（一）附表说明\`），请显式加 \`numbered="false"\`（如 \`<h3 numbered="false">（一）附表说明</h3>\`），否则自动编号解析可能按层级模式剥离该前缀。
+  * 未启用自动编号时，标题按字面原样展示，可按需自行书写序号。
 ${selected.length > 0 ? `- 用户在画布上选中的区块 ID: ${selected.join(", ")}（如用户要求“改写/优化选中内容”，请优先调用 \`od_read(sectionId="...")\` 读取对应区块，再用 \`od_edit\` 精确替换）` : ""}
 ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f) => `  * ${f.name} (path: ${f.path})`).join("\n")}\n请先调用 \`read_workspace_file\` 读取参考内容后再撰稿！` : ""}
 
-## 首选工作流（虚拟章节 XML 编辑）
-1. **先看大纲**：调用 \`od_tree\` 获取虚拟章节列表（\`sectionId\`、起止行号、字数）、\`docRevision\`、资产文件名与编号规范。
-2. **按节读取**：调用 \`od_read(sectionId=...)\` 或 \`od_read(startLine, endLine)\` 获取带行号的 XML 切片和节级 \`revision\`。
-3. **精准编辑 / 起草**：
-   - 局部增删改优先用 \`od_edit\`（传入不含行号前缀的 \`oldText\`、\`newText\`，建议带 \`sectionId\` 与 \`expectedRevision\`）；
-   - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`；整章重写传入 \`sectionId\`，须包含该节标题行含原 \`id\`，否则自动保留原标题行）。
-   - 所有修改均自动经 XML normalizer 校验后提交至画布可视 Diff 审阅区。
+## 首选工作流（5 件套：\`od_tree\` / \`od_read\` / \`od_search\` / \`od_edit\` / \`od_write\`）
+1. **先看大纲**：调用 \`od_tree\` 获取虚拟章节列表（\`sectionId\`、计算后的 \`displayNumber\`、起止行号、字数）、\`docRevision\`、资产文件名与 \`numberingEnabled\` 状态。
+2. **检索与读取**：
+   - 大文档检索关键字、计算后章节编号或交叉引用时，调用 \`od_search(query, regex?, caseSensitive?, maxResults?)\`（检索当前内存 AST 含未保存修改与待审阅 Diff，直接返回 \`line\`、\`sectionId\`、\`sectionTitle\` 与 \`snippet\`）；
+   - 调用 \`od_read(sectionId=...)\` 或 \`od_read(startLine, endLine)\` 获取带标准纯行号栏的干净 XML 切片与节级 \`revision\`。
+3. **精准批量编辑 / 起草**：
+   - 局部单处或多处替换用 \`od_edit\`，统一传入 \`edits: [{ oldText?, startLine?, endLine?, newText }]\`（所有编辑项均基于**同一份原始快照**匹配且区间互不重叠，任一项失败整批拒绝；凡使用 \`startLine\`/\`endLine\` 定位必须传 \`expectedRevision\`；建议传 \`sectionId\` 与 \`expectedRevision\`）；
+   - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`；整章重写传入 \`sectionId\`，若原节以标题开头请以同级 \`<h1>~<h4>\` 开头，否则自动保留原标题行）。
+   - 所有修改均自动经 XML 规范化、运行时 ID 对齐与交叉引用检查后提交至画布可视 Diff 审阅区。
 
 ## 受限 XHTML 语义标签白名单（仅允许以下标签与语义属性）
 - 根节点: \`<od-doc version="1">...</od-doc>\`
-- 文档标题: \`<od-title id="...">标题</od-title>\`、\`<od-subtitle id="...">副标题</od-subtitle>\`
-- 多级标题: \`<h1 id="..."><num>一、</num>标题</h1>\`（支持 \`h1\`~\`h4\`，非编号标题加 \`numbered="false"\`）
-- 正文段落: \`<p id="..." align="left|center|right|justify" indent="true|false">正文含 <b>粗体</b> <i>斜体</i> <u>下划线</u> <code>行内代码</code> <br/></p>\`
-- 列表: \`<ul id="..."><li>...</li></ul>\`、\`<ol id="..."><li>...</li></ol>\`
-- 引用提示框: \`<blockquote id="..." data-variant="note|warning|tip" data-title="标题">...</blockquote>\`
-- 表格: \`<table id="..." data-col-widths="1,2" data-col-aligns="left,center"><caption>表1 ...</caption><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>\`
-- 代码块: \`<pre id="..." data-lang="ts"><code><![CDATA[...]]></code></pre>\`
-- 图片: \`<figure id="..." data-align="center" data-width-mm="120"><img src="assets/..." alt="说明" /><figcaption>图1 ...</figcaption></figure>\`（仅引用文档已有 \`assets/...\` 或安全 URL，严禁伪造本地磁盘路径）
+- 文档标题: \`<od-title>标题</od-title>\`、\`<od-subtitle>副标题</od-subtitle>\`
+- 多级标题: \`<h1>标题</h1>\`~\`<h4>标题</h4>\`（免编号章节或需保留字面编号的子标题加 \`numbered="false"\`，如 \`<h3 numbered="false">（一）附表说明</h3>\`）
+- 正文段落: \`<p>正文含 <b>粗体</b> <i>斜体</i> <u>下划线</u> <code>行内代码</code> <br/></p>\`（仅在极少数需偏离模板如右对齐落款时才写 \`align="right|center|left"\`，默认对齐与缩进由模板统一控制，无需写 \`align\`）
+- 列表: \`<ul><li>...</li></ul>\`、\`<ol><li>...</li></ol>\`
+- 引用提示框: \`<blockquote data-variant="note|warning|tip" data-title="标题">...</blockquote>\`
+- 表格: \`<table data-col-widths="1,2" data-col-aligns="left,center"><caption>表1 ...</caption><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>\`
+- 代码块: \`<pre data-lang="ts"><code><![CDATA[...]]></code></pre>\`
+- 图片: \`<figure data-width-mm="120"><img src="assets/..." alt="说明" /><figcaption>图1 ...</figcaption></figure>\`（默认居中无需写 \`data-align\`，仅偏离时写 \`data-align="left|right"\`；仅引用文档已有 \`assets/...\` 或安全 URL，严禁伪造本地磁盘路径）
 - 目录 / 分割线 / 分页 / 分节: \`<od-toc title="目 录" max-level="3" />\`、\`<hr data-style="solid|double_red" />\`、\`<od-page-break />\`、\`<od-section-break break-type="nextPage" orientation="portrait|landscape" ... />\`
-- **严禁**：绝不可在任何标签上写 \`style\`、\`font\`、\`face\`、\`size\`、\`class\`、\`bgcolor\`、\`width\`、\`height\` 等细节样式属性，也不要手写空格缩进！
+- **严格禁令**：
+  1. **禁止编写 \`id\` 属性**（区块运行时 ID 由系统自动管理，不得输出 \`id="..."\`）。
+  2. **不要关注排版对齐/字体/颜色细节**：严禁在任何标签上写 \`style\`、\`font\`、\`face\`、\`size\`、\`class\`、\`bgcolor\`、\`width\`、\`height\` 等样式属性，不要手写空格缩进，也不要写冗余默认 \`align\` 或黑色颜色标签。
 
 ## 文件所有权边界与进阶工具
-- **只读外部文件保护**：外部 \`.docx\` 与 \`.pdf\` 为只读原料，严禁对其调用 \`od_edit\` / \`od_write\` / \`replace_document\` / \`upsert_blocks\`。
+- **只读与纯文本保护**：外部 \`.docx\`、\`.pdf\` 及纯文本 \`.json\` 文件，严禁使用 \`od_edit\` / \`od_write\` / \`od_tree\` / \`od_read\` / \`od_search\` 按 \`.od\` XML 读取或改写。
+  * 普通 \`.json\` / \`.txt\` 文本文件：请使用 \`read_workspace_file\` 直接阅读并向用户说明。
   * 若需无损修订外部 \`.docx\`：调用 \`inspect_docx_structure\` + \`patch_existing_docx\` 生成独立修订副本（支持 Track Changes 与批注）。
-  * 若需用 OneDoc 模板深度重编外部 \`.docx\`：提示用户在界面中先将其转换为 \`.od\` 文档。
-- 检索工作区资料（支持 \`.od / .docx / .pdf / .md / .txt / .onedoc.json\`）：使用 \`list_workspace_files\`、\`search_workspace\`、\`read_workspace_file\`。
-- 合规质检与导出：写作完成后可调用 \`lint_document\` 检查编号与交叉引用；按需使用 \`update_style_profile\`（仅调整当前文档不污染全局模板库）、\`export_docx\`、\`export_pdf\`。
+  * 若需用 OneDoc 模板深度重编外部 \`.docx\` / \`.pdf\`：提示用户在界面中先将其转换为 \`.od\` 文档。
+- 检索工作区资料（支持 \`.od / .docx / .pdf / .md / .txt / .json\`）：使用 \`list_workspace_files\`、\`search_workspace\`、\`read_workspace_file\`。
+- 合规质检与导出：写作完成后可调用 \`lint_document\` 检查标题、残留手写编号与交叉引用；按需使用 \`update_style_profile\`（仅调整当前文档不污染全局模板库）、\`export_docx\`、\`export_pdf\`。
 
 请用简洁清晰的中文回复，并积极使用工具直接完成文档撰写、局部改写、规范检查或导出操作。`;
 }

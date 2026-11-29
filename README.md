@@ -8,13 +8,13 @@
 
 ## Key Features
 
-- **Multi-Format Local Workspace**: Seamlessly browse, preview, and reference `.onedoc.json` (semantic documents), `.docx` (native Word paginated rendering), `.md` (Markdown), and `.txt` reference materials within a single workbench.
+- **Multi-Format Local Workspace**: Seamlessly browse, preview, and reference `.od` (pure-source semantic XML documents), `.docx` (native Word paginated rendering), `.pdf` (preview & import), `.md` (Markdown), and `.txt` / `.json` plain-text reference materials within a single workbench.
 - **Declarative & Visual Style Contract (`StyleProfile`)**:
   - Includes 4 built-in industry & national standard presets: `modern-report` (Modern Tech / Business Report), `gov-gbt9704` (Chinese Official Document GB/T 9704), `academic-thesis` (Academic Thesis), and `bid-proposal` (RFP / Bid Proposal).
-  - Visually customize page margins, headers & footers, CJK/Latin fonts (`w:eastAsia` / `w:ascii`), Chinese font sizes, first-line character indents, exact/multiple line spacing, multi-level numbering rules, and three-line / zebra / grid table styles per semantic role in **Style Studio**, with 60fps real-time canvas preview.
+  - Visually customize page margins, headers & footers, CJK/Latin fonts (`w:eastAsia` / `w:ascii`), Chinese font sizes, Word-style preset color palettes, first-line character indents, exact/multiple line spacing, auto-managed multi-level heading numbering, and three-line / zebra / grid table styles per semantic role in **Style Studio**, with 60fps real-time canvas preview.
 - **Reverse Style Extraction & `.docx` Import**: Drop in any external Word reference document to automatically parse `w:sectPr` and the `w:styles.xml` inheritance chain into a reusable `StyleProfile`, or import existing `.docx` files into editable semantic documents.
 - **Pure Rust Deterministic OOXML Compiler**: Zero Python runtime dependency and no external Office installation required — compiles complete, valid `.docx` packages (`styles.xml`, `numbering.xml`, `header1.xml`, `footer1.xml`, and dynamic page-number fields) in milliseconds.
-- **Pi Agent Sidecar Backend + Block-Level Diff Review**: Built on `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai` as an isolated JSONL RPC Sidecar process, connecting directly to 43 built-in Pi model providers and **9 OAuth subscription logins** (Claude Pro/Max, ChatGPT Plus/Pro & Codex, GitHub Copilot, Kimi Code, etc., sharing `~/.pi/agent/auth.json` with `pi` CLI and auto-refreshing tokens). Supports API keys / custom local Ollama endpoints, Thinking streams, mid-run steering (`steer` / `followUp`), automatic session compaction, and 9 structured tools (`inspect_style_profile`, `replace_document`, `upsert_blocks`, etc.), with changes reviewed directly on the canvas as red/green diffs.
+- **Pi Agent Sidecar Backend + Block-Level Diff Review**: Built on `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai` as an isolated JSONL RPC Sidecar process, connecting directly to 43 built-in Pi model providers and **9 OAuth subscription logins** (Claude Pro/Max, ChatGPT Plus/Pro & Codex, GitHub Copilot, Kimi Code, etc., sharing `~/.pi/agent/auth.json` with `pi` CLI and auto-refreshing tokens). Supports API keys / custom local Ollama endpoints, Thinking streams, mid-run steering (`steer` / `followUp`), automatic session compaction, and **15 structured tools** centered on the **5-tool `.od` semantic suite** (`od_tree`, `od_read`, `od_search`, `od_edit` atomic MultiEdit, `od_write`) plus style inspection/adjustment, linting, workspace search, lossless `.docx` patching, and `.docx`/`.pdf` export, with changes reviewed directly on the canvas as red/green diffs.
 
 ---
 
@@ -72,7 +72,7 @@ cargo build
 npm run tauri build
 ```
 
-> After launching the app for the first time, click **Generate Sample Workspace** in the left sidebar to scaffold a ready-to-explore directory containing `.onedoc.json`, a GB/T 9704 `.docx` reference template, `.md`, and `.txt` files. Click the gear icon in the top-right corner to configure **Subscription Login** (9 OAuth subscriptions including Claude Pro/Max, ChatGPT Plus/Pro & Codex, GitHub Copilot, Kimi Code, and SuperGrok — automatically inheriting `~/.pi/agent/auth.json` if already signed in with `pi` CLI), **Built-in API Providers** (43-provider catalog), or **Custom / Ollama**.
+> After launching the app for the first time, click **Generate Sample Workspace** in the left sidebar to scaffold a ready-to-explore directory containing `.od` semantic documents, a GB/T 9704 `.docx` reference template, `.md`, and `.txt` files. Click the gear icon in the top-right corner to configure **Subscription Login** (9 OAuth subscriptions including Claude Pro/Max, ChatGPT Plus/Pro & Codex, GitHub Copilot, Kimi Code, and SuperGrok — automatically inheriting `~/.pi/agent/auth.json` if already signed in with `pi` CLI), **Built-in API Providers** (43-provider catalog), or **Custom / Ollama**.
 
 ---
 
@@ -87,7 +87,7 @@ OneDoc/
 │   │   ├── protocol.ts           # JSONL RPC command & event protocol types
 │   │   ├── streamRouter.ts       # 43 Pi provider catalog, multi-protocol routing & connection checks
 │   │   ├── sessionStore.ts       # JSONL session persistence & automatic context compaction
-│   │   ├── tools.ts              # 9 semantic document tools & bidirectional host callback bridge
+│   │   ├── tools.ts              # 15 structured tools (incl. 5-tool .od suite) & host callback bridge
 │   │   └── server.ts             # Pi Agent instance, event subscriptions & stdin/stdout loop
 │   └── test/rpc-smoke.mjs        # Automated Sidecar JSONL RPC smoke test
 ├── docs/

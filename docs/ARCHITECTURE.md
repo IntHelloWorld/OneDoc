@@ -23,7 +23,7 @@ flowchart TD
         ST["useAppStore: 文档 AST / 样式 / Diff / Sidecar 与认证状态"]
         MP["stylePresets & styleCssMapper: 样式契约与 60fps CSS 映射"]
         MC["markdownCodec & docDiff: Markdown 编解码与块级 Diff"]
-        AE["agentEngine: Pi RPC 客户端、OAuth 事件与 9 工具执行器"]
+        AE["agentEngine: Pi RPC 客户端、OAuth 事件与 15 工具执行器（含 .od 5 件套）"]
         BR["tauriBridge: 类型安全的 IPC 与事件订阅封装"]
     end
 
@@ -69,7 +69,7 @@ flowchart TD
 | 组件文件 | 核心职责 |
 | :--- | :--- |
 | [TitleBar.tsx](../src/components/TitleBar.tsx) | 顶部控制栏：工作区挂载入口、样式契约下拉即时切换、视图模式切换（`排版预览` / `分屏` / `Markdown 源码`）、撤销、保存、`.docx` 编译导出与模型设置入口 |
-| [FileTreeSidebar.tsx](../src/components/FileTreeSidebar.tsx) | 左侧文件树：扫描过滤 `.onedoc.json` / `.docx` / `.md` / `.txt`，支持新建文档、一键生成示例工作区、点击悬停 `📎` 附加为 Agent `@参考资料` |
+| [FileTreeSidebar.tsx](../src/components/FileTreeSidebar.tsx) | 左侧文件树：扫描过滤 `.od` / `.docx` / `.pdf` / `.md` / `.txt` / `.json`，支持新建文档、一键生成示例工作区、点击悬停 `📎` 附加为 Agent `@参考资料` |
 | [DocumentCanvas.tsx](../src/components/DocumentCanvas.tsx) | 中央画布路由与状态栏：根据当前文件类型分派至 `DocxPreviewPane` 或 `CodeEditor` + `PagedPreview`，底部展示纸张规格、正文字体、区块数、字数及缩放控制 |
 | [PagedPreview.tsx](../src/components/PagedPreview.tsx) | 核心分页排版预览器：按真实毫米比例渲染纸张、页眉页脚与页码，支持单击选中区块触发 AI 局部改写、双击直接文字微调、上下移动与删除，以及块级红/绿 Diff 审阅浮条 |
 | [CodeEditor.tsx](../src/components/CodeEditor.tsx) | 基于 CodeMirror 6 的高性能源码编辑器（行号、语法高亮、软换行、`Ctrl+S` 保存、120ms 防抖同步至 AST） |
@@ -102,7 +102,7 @@ flowchart TD
 - **[authManager.ts](../agent-sidecar/src/authManager.ts)**：`PiAuthManager` 驱动 `models.login(providerId, authType, interaction, { agentName: "OneDoc" })`，实时转发 `auth_url`、`device_code`、`info`、`progress` 与交互式问答提示，监听 `prompt.signal` 取消信号并在本地回调完成后发出 `auth_prompt_cancelled`，同时支持 `logout` 与 API Key 存储。
 - **[streamRouter.ts](../agent-sidecar/src/streamRouter.ts)**：挂载 `builtinModels({ credentials: credentialStore })`（全部 43 家内置服务商与 9 家 OAuth 订阅认证）与 `syncCustomProvider()`（自定义端点 / Ollama 隔离为 `"custom-endpoint"`）；调用 `piModels.streamSimple()` 时对内置服务商保持 OAuth 凭据自动解析与续期路径不被 `options.apiKey` 覆盖。
 - **[server.ts](../agent-sidecar/src/server.ts)**：实例化 `@earendil-works/pi-agent-core` 的 `Agent` 运行时（不注入静态 `getApiKey`，将鉴权完全交由 Pi CredentialStore 管理；支持顺序工具执行、单条队列 Steer/FollowUp、消息量 >24 或估算 Token >60k 时触发 `transformContext` 自动压缩），启动时主动派发 `providers_catalog` 并处理认证与对话 RPC 指令。
-- **[tools.ts](../agent-sidecar/src/tools.ts)**：注册全部 9 个 OneDoc `AgentTool`，通过 `HostToolBridge` 以 `tool_call_request` / `tool_call_result` 双向回调宿主工作台。
+- **[tools.ts](../agent-sidecar/src/tools.ts)**：注册全部 15 个 OneDoc `AgentTool`（核心为 `.od` 5 件套：`od_tree` / `od_read` / `od_search` / `od_edit` / `od_write`），通过 `HostToolBridge` 以 `tool_call_request` / `tool_call_result` 双向回调宿主工作台。
 - **[sessionStore.ts](../agent-sidecar/src/sessionStore.ts)**：将每次运行的新增消息追加持久化到 `<workspace>/.onedoc/sessions/<sessionId>.jsonl`，并提供调用 `streamFn` 生成结构化中文摘要的会话压缩器。
 - **[protocol.ts](../agent-sidecar/src/protocol.ts)**：定义严格的 JSONL RPC 指令（含 `list_providers` / `login_start` / `login_prompt_response` / `login_cancel` / `logout` / `set_api_key`）与事件联合类型，并将诊断日志隔离至 `stderr`。
 
@@ -154,7 +154,7 @@ sequenceDiagram
     end
     Sidecar-->>Rust: stdout JSONL tool_call_request
     Rust-->>AP: emit("pi-tool-request")
-    AP->>AP: 本地执行工具 (如 replace_document / upsert_blocks)
+    AP->>AP: 本地执行工具 (如 od_edit / od_write)
     AP->>Diff: applyAgentProposal() 生成 PendingDiff
     AP->>Rust: invoke("pi_send_command", tool_call_result)
     Rust->>Sidecar: stdin 回传工具结果，Pi 继续下一轮决策
@@ -217,25 +217,34 @@ sequenceDiagram
 
 ---
 
-## 5. Agent 内置工具集 (`agentEngine.ts`)
+## 5. Agent 内置工具集 (`agentEngine.ts` & `tools.ts`)
 
-目前系统向模型暴露了 **9 个高语义工具**，刻意隐藏底层 OOXML 细节：
+目前系统向模型暴露了 **15 个结构化工具**，其中以 **5 件套 `.od` 语义源码工具**为核心（隐藏 `id` 与样式细节，启用自动编号时不输出 `<num>`，并拒绝直接读写外部只读 `.docx`/`.pdf` 与纯文本 `.json`）：
 
-1. `inspect_style_profile`：读取当前激活的完整 `StyleProfile` 及可用样式 ID 列表。
-2. `get_document_outline`：获取当前文档标题、样式 ID 及每个区块的 ID、类型与摘要预览。
-3. `read_document_blocks`：按 `blockIds` 或 `[startIndex, endIndex]` 按需读取区块详情。
-4. `list_workspace_files`：列出工作区内所有受支持文档的相对路径与类型。
-5. `read_workspace_file`：读取 `.md` / `.txt` / `.onedoc.json` 或自动提取 `.docx` 纯文本（单次上限 12,000 字符）。
-6. `replace_document`：生成或整体重构 `DocBlock[]`，提交至 `PendingDiff` 审核队列。
-7. `upsert_blocks`：按 `replace` / `insert_after` / `append` 模式局部增删改区块，提交至 `PendingDiff`。
-8. `update_style_profile`：切换内置预置样式 ID，或微调正文字体、字号、行距、缩进、表格样式与编号开关。
-9. `export_docx`：调用 Rust 编译器导出 `.docx` 文件。
+### 5.1 `.od` 核心读写与检索 5 件套
+1. `od_tree`：基于工作区 AST + `lineMap` 生成虚拟章节大纲（含 `sectionId`、计算后的 `displayNumber`、起止行号、块数、字数）、`docRevision`、资产文件名与 `numberingEnabled` 等编号规范状态。
+2. `od_read`：按 `sectionId` 或 1-based `[startLine, endLine]` 读取带标准纯行号栏的干净受限 XHTML 切片、节级 `revision` 与整篇 `docRevision`。
+3. `od_search`：在当前内存 AST（含未保存修改与 `pendingDiff`）中按关键词或正则检索（纳入计算后的标题编号 + 标题文本与正文纯文本），返回 `{ line, sectionId, sectionTitle, snippet }`，可直接衔接 `od_read` / `od_edit`。
+4. `od_edit`：对齐编程智能体 MultiEdit 的批量原子编辑工具，接收 `edits: [{ oldText?, startLine?, endLine?, newText }]`（支持可选 `sectionId` 与 `expectedRevision`；含行号项时强制校验 `expectedRevision`）。所有项基于同一原始快照匹配且区间互不重叠，任一项失败整批拒绝；校验通过后按偏移从后往前替换，经 `odXmlToBlocks` + `normalizeBlocksAgainstProfile` + `reconcileBlockIds` 对齐运行时 ID 后提交单次 `PendingDiff`，并返回过期交叉引用提示 `staleReferences`。
+5. `od_write`：用于整篇起草（完整 `<od-doc version="1">`）或整章重写（传入 `sectionId` 时自动校验并保护同级章节标题），经自动编号前缀剥离、归一化与 `reconcileBlockIds` 后提交 `PendingDiff`。
+
+### 5.2 样式、工作区、质检与 DOCX/PDF 工具（其余 10 项）
+6. `inspect_style_profile`：读取当前激活的完整 `StyleProfile` 及可用样式 ID 列表。
+7. `list_workspace_files`：列出工作区内所有受支持文件（`.od` / `.docx` / `.md` / `.txt` / `.json` / `.pdf`）。
+8. `read_workspace_file`：读取 `.md` / `.txt` / `.json` 或自动提取 `.od` / `.docx` / `.pdf` 纯文本（支持 `offset`/`limit` 分段读取）。
+9. `search_workspace`：在工作区磁盘文档中全文检索关键词，返回匹配行号与上下文片段。
+10. `update_style_profile`：切换模板 `styleId`，或微调当前文档覆写参数（正文字体、字号、行距、缩进、表格样式与编号开关）。
+11. `lint_document`：执行标题层级、残留手写编号、过期交叉引用、图表题注序列、表格列数与系统字体检查，可选 `autoFix`。
+12. `inspect_docx_structure`：无损解析外部只读 `.docx` 的段落索引、文本、样式 ID 与表格/图片分布。
+13. `patch_existing_docx`：对外部 `.docx` 执行字节/格式保留式增量修订（Track Changes 与批注）并生成独立副本。
+14. `export_docx`：调用 Rust 编译器确定性导出标准 `.docx` 文件。
+15. `export_pdf`：将当前文档按激活样式导出为 PDF 文件。
 
 ---
 
 ## 6. 数据与文件持久化布局
 
-- **语义文档源文件**：`<workspace>/*.onedoc.json`（JSON 格式存储 `DocDocument` AST 及绑定的 `styleProfileId`）。
+- **语义文档源文件**：`<workspace>/*.od`（纯源语义 XML 容器包，ZIP 内含 `manifest.json`、`doc.xml`、`style.json`、`overrides.json` 及 `assets/*`；源码无运行时 `id`，启用自动编号时不落盘 `<num>`）。
 - **自定义样式目录**：`<workspace>/.onedoc/styles/<styleId>.json`（工作区扫描时默认跳过 `.` 开头目录，避免干扰用户文档树，但由 `load_workspace_styles` 专属加载）。
 - **Pi Agent 会话记录**：`<workspace>/.onedoc/sessions/<sessionId>.jsonl`（由 `sessionStore.ts` 按轮次追加存储对话与工具记录）。
 - **Pi 订阅与 API 凭据存储**：`$PI_CODING_AGENT_DIR/auth.json`（默认 `~/.pi/agent/auth.json`，Windows 下为 `%USERPROFILE%\.pi\agent\auth.json`），存储 OAuth Access/Refresh Token 与内置服务商 API Key，并与原生 `pi` CLI 共享登录态。

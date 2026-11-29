@@ -125,21 +125,21 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "od_tree",
       label: "读取文档章节大纲",
       description:
-        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题编号规范。",
+        "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、计算后的 displayNumber、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题自动编号状态（numberingEnabled 等）。",
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
       name: "od_read",
       label: "读取文档 XML 切片",
       description:
-        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的受限 XHTML 语义源码切片，返回带行号的内容、节级 revision 与整篇 docRevision。",
+        "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的干净受限 XHTML 语义源码切片（无 id、自动编号开启时无 <num>），返回带标准纯行号栏的内容、节级 revision 与整篇 docRevision。",
       parameters: {
         type: "object",
         properties: {
           sectionId: {
             type: "string",
             description:
-              "章节或区块 ID（来自 od_tree，如 h1 / __preamble__；省略则按行号或全文读取）",
+              "章节或区块 ID（来自 od_tree，如 s1 / __preamble__；省略则按行号或全文读取）",
           },
           startLine: {
             type: "number",
@@ -153,43 +153,91 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       },
     }),
     makeHostTool(bridge, {
-      name: "od_edit",
-      label: "精准编辑文档 XML",
+      name: "od_search",
+      label: "搜索当前文档内容",
       description:
-        "【首选】对当前文档的受限 XHTML 语义源码执行精确文本替换（支持节级乐观锁 expectedRevision 与 sectionId 限定范围）。oldText 必须为不含行号前缀的原始 XML 片段且唯一匹配；newText 严禁包含 style/font/size/class 等细节样式属性。修改后会自动校验规范化、在启用编号规范时确定性重排标题并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】在当前打开文档的内存 AST（含未保存修改与待审阅 Diff）中按关键字或正则检索（同时检索计算后的标题 displayNumber + text 与正文/列表/表格/引用/代码块/图注纯文本），返回命中的行号 line、所属 sectionId、sectionTitle 与上下文 snippet，可直接衔接 od_read / od_edit。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "搜索关键词或正则表达式",
+          },
+          regex: {
+            type: "boolean",
+            description: "是否将 query 视为正则表达式（可选，默认 false）",
+          },
+          caseSensitive: {
+            type: "boolean",
+            description: "是否区分大小写（可选，默认 false）",
+          },
+          maxResults: {
+            type: "number",
+            description: "最大返回命中条数（可选，默认 30，上限 100）",
+          },
+        },
+        required: ["query"],
+      },
+    }),
+    makeHostTool(bridge, {
+      name: "od_edit",
+      label: "精准批量编辑文档 XML",
+      description:
+        "【首选】基于同一份当前文档快照执行单处或批量原子编辑（MultiEdit）。每项 edit 可用唯一匹配的 oldText 定位，或用 startLine/endLine 行号定位（使用行号时必须在顶层提供 expectedRevision）。所有 edit 基于同一原始快照匹配且区间互不重叠，任一项失败整批拒绝。newText 严禁写 id 与 style/font/size/class 等细节样式属性；自动编号开启时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
       parameters: {
         type: "object",
         properties: {
           summary: { type: "string", description: "本次修改的简短中文摘要" },
-          oldText: {
-            type: "string",
+          edits: {
+            type: "array",
             description:
-              "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配）",
-          },
-          newText: {
-            type: "string",
-            description:
-              "替换后的新受限 XHTML 语义片段（严禁写 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+              "基于同一份原始快照的原子编辑列表（支持 1 至多项互不重叠替换）",
+            items: {
+              type: "object",
+              properties: {
+                oldText: {
+                  type: "string",
+                  description:
+                    "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配；可与 startLine/endLine 配合校验）",
+                },
+                startLine: {
+                  type: "number",
+                  description:
+                    "1-based 起始行号（含；使用行号定位时必须同时在顶层传入 expectedRevision）",
+                },
+                endLine: {
+                  type: "number",
+                  description: "1-based 结束行号（含，可选，省略时默认等于 startLine）",
+                },
+                newText: {
+                  type: "string",
+                  description:
+                    "替换后的新受限 XHTML 语义片段（严禁写 id 与 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+                },
+              },
+              required: ["newText"],
+            },
           },
           sectionId: {
             type: "string",
             description:
-              "可选，限定在指定章节 ID 内替换（配合节级 revision 避免跨节冲突）",
+              "可选，限定在指定章节 ID 内定位与替换（配合节级 expectedRevision 避免跨节冲突）",
           },
           expectedRevision: {
             type: "string",
             description:
-              "可选，od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision）",
+              "od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision；任一 edit 使用 startLine/endLine 时必填）",
           },
         },
-        required: ["summary", "oldText", "newText"],
+        required: ["summary", "edits"],
       },
     }),
     makeHostTool(bridge, {
       name: "od_write",
       label: "起草或整章重写 XML",
       description:
-        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；须包含该节标题行含原 id，否则自动保留原标题行）。自动经过 XML 规范化、剥离禁用样式属性、确定性重排标题编号并检查过期交叉引用，提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
+        "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；若原节首块为标题，请以同级标题开头，否则自动保留原标题行）。严禁编写 id 与 style/font/size 等细节样式属性，启用自动编号时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
       parameters: {
         type: "object",
         properties: {
@@ -197,7 +245,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           xml: {
             type: "string",
             description:
-              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时须包含该节标题行，否则自动保留原标题行；严禁包含 style/font/size 等细节样式属性）",
+              "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时若原节以标题开头请以同级标题开头，否则自动保留原标题行；严禁写 id 与 style/font/size 等细节样式属性）",
           },
           sectionId: {
             type: "string",
@@ -221,42 +269,17 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
-      name: "get_document_outline",
-      label: "读取文档大纲（兼容）",
-      description:
-        "获取当前文档的标题、样式 ID、各区块 ID 与摘要大纲（兼容旧接口；处理 .od 语义文档推荐优先使用 od_tree）。",
-      parameters: { type: "object", properties: {} },
-    }),
-    makeHostTool(bridge, {
-      name: "read_document_blocks",
-      label: "读取文档区块（兼容）",
-      description:
-        "读取当前文档中指定 blockIds 或指定索引区间的结构化块内容（兼容旧接口；推荐优先使用 od_read）。",
-      parameters: {
-        type: "object",
-        properties: {
-          blockIds: {
-            type: "array",
-            items: { type: "string" },
-            description: "要读取的区块 ID 列表",
-          },
-          startIndex: { type: "number", description: "起始索引（可选）" },
-          endIndex: { type: "number", description: "结束索引（含，可选）" },
-        },
-      },
-    }),
-    makeHostTool(bridge, {
       name: "list_workspace_files",
       label: "列出工作区文件",
       description:
-        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .pdf / .onedoc.json）。",
+        "列出当前本地工作区中的全部支持文件（.od / .docx / .md / .txt / .json / .pdf）。",
       parameters: { type: "object", properties: {} },
     }),
     makeHostTool(bridge, {
       name: "read_workspace_file",
       label: "读取参考文件",
       description:
-        "读取工作区中指定文件的内容（自动解析 .od / .docx / .pdf / .md / .txt / .onedoc.json 可读文本，支持 offset/limit 分段读取）。",
+        "读取工作区中指定文件的内容（自动解析 .od / .docx / .pdf / .md / .txt / .json 可读文本，支持 offset/limit 分段读取）。",
       parameters: {
         type: "object",
         properties: {
@@ -271,7 +294,7 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
       name: "search_workspace",
       label: "搜索工作区",
       description:
-        "在当前工作区的文档文件（.od / .onedoc.json / .docx / .md / .txt / .pdf）中全文检索关键词，返回匹配行号与上下文片段。",
+        "在当前工作区的文档文件（.od / .docx / .md / .txt / .json / .pdf）中全文检索关键词，返回匹配行号与上下文片段。",
       parameters: {
         type: "object",
         properties: {
@@ -282,65 +305,6 @@ export function createOneDocTools(bridge: HostToolBridge): AgentTool<any>[] {
           },
         },
         required: ["query"],
-      },
-    }),
-    makeHostTool(bridge, {
-      name: "replace_document",
-      label: "生成/重构整篇文档（兼容）",
-      description:
-        "（兼容旧接口，优先使用 od_write）生成或整体重构当前文档的内容块序列并提交可视化 Diff 审阅。禁止用于外部只读 .docx/.pdf。",
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string", description: "本次修改或生成摘要" },
-          title: { type: "string", description: "文档总标题" },
-          blocks: {
-            type: "array",
-            description: "DocBlock 语义块数组",
-            items: { type: "object" },
-          },
-        },
-        required: ["summary", "blocks"],
-      },
-    }),
-    makeHostTool(bridge, {
-      name: "upsert_blocks",
-      label: "局部更新区块（兼容）",
-      description:
-        "（兼容旧接口，优先使用 od_edit）在当前文档中局部替换区块、替换连续区块区间、插入、追加或删除指定区块。禁止用于外部只读 .docx/.pdf。",
-      parameters: {
-        type: "object",
-        properties: {
-          summary: { type: "string", description: "本次局部修改摘要" },
-          mode: {
-            type: "string",
-            enum: ["replace", "insert_after", "append", "delete", "replace_range"],
-            description: "操作模式",
-          },
-          targetBlockId: {
-            type: "string",
-            description: "目标区块 ID（replace / insert_after / 单块 delete 时使用）",
-          },
-          targetBlockIds: {
-            type: "array",
-            items: { type: "string" },
-            description: "要批量删除的区块 ID 列表（delete 模式可选）",
-          },
-          startBlockId: {
-            type: "string",
-            description: "区间替换起始区块 ID（replace_range 时必填）",
-          },
-          endBlockId: {
-            type: "string",
-            description: "区间替换结束区块 ID（replace_range 时必填）",
-          },
-          blocks: {
-            type: "array",
-            description: "要写入的 DocBlock 数组（delete 模式可省略）",
-            items: { type: "object" },
-          },
-        },
-        required: ["summary", "mode"],
       },
     }),
     makeHostTool(bridge, {

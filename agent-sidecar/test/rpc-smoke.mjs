@@ -18,16 +18,13 @@ import { createOneDocTools, HostToolBridge } from "../dist/tools.js";
 const EXPECTED_TOOLS = [
   "od_tree",
   "od_read",
+  "od_search",
   "od_edit",
   "od_write",
   "inspect_style_profile",
-  "get_document_outline",
-  "read_document_blocks",
   "list_workspace_files",
   "read_workspace_file",
   "search_workspace",
-  "replace_document",
-  "upsert_blocks",
   "update_style_profile",
   "lint_document",
   "inspect_docx_structure",
@@ -99,9 +96,9 @@ function send(cmd) {
 }
 
 try {
-  // Verify all 18 tool definitions compile cleanly against pi-schema and exclude Excel/CSV
+  // Verify all 15 tool definitions compile cleanly against pi-schema and exclude Excel/CSV & legacy JSON tools
   const builtTools = createOneDocTools(new HostToolBridge());
-  assert.equal(builtTools.length, 18);
+  assert.equal(builtTools.length, 15);
   assert.deepEqual(
     builtTools.map((t) => t.name),
     EXPECTED_TOOLS
@@ -110,6 +107,28 @@ try {
     assert.ok(!/excel|xlsx|csv/i.test(t.name));
     assert.ok(!/excel|xlsx|csv/i.test(t.description));
   }
+  const searchTool = builtTools.find((t) => t.name === "od_search");
+  validateToolArguments(searchTool, {
+    type: "toolCall",
+    id: "tc-val-search",
+    name: "od_search",
+    arguments: { query: "总体目标", regex: false, caseSensitive: false, maxResults: 10 },
+  });
+  const editTool = builtTools.find((t) => t.name === "od_edit");
+  validateToolArguments(editTool, {
+    type: "toolCall",
+    id: "tc-val-edit",
+    name: "od_edit",
+    arguments: {
+      summary: "批量更新两处段落",
+      sectionId: "s1",
+      expectedRevision: "rev_0123456789ab",
+      edits: [
+        { oldText: "<p>旧文</p>", newText: "<p>新文</p>" },
+        { startLine: 12, endLine: 13, newText: "<p>行号替换</p>" },
+      ],
+    },
+  });
   const patchTool = builtTools.find((t) => t.name === "patch_existing_docx");
   validateToolArguments(patchTool, {
     type: "toolCall",
@@ -123,7 +142,7 @@ try {
 
   const ready = await waitForEvent((e) => e.type === "ready", "ready");
   assert.equal(ready.version, "1.6.0");
-  assert.equal(ready.tools.length, 18);
+  assert.equal(ready.tools.length, 15);
   assert.deepEqual(ready.tools, EXPECTED_TOOLS);
 
   // Initial providers catalog
@@ -210,7 +229,7 @@ try {
     });
     const st = await waitForEvent((e) => e.type === "state", `state:${cfg.provider}`);
     assert.equal(st.config.mode, cfg.mode);
-    assert.equal(st.tools.length, 18);
+    assert.equal(st.tools.length, 15);
     assert.deepEqual(st.tools, EXPECTED_TOOLS);
   }
 
@@ -227,14 +246,14 @@ try {
     temperature: 0.3,
     thinkingLevel: "off",
     workspacePath: tmpWsDir,
-    docKey: "doc-alpha.onedoc.json",
+    docKey: "doc-alpha.od",
   });
   const cfgState = await waitForEvent(
-    (e) => e.type === "state" && e.config.docKey === "doc-alpha.onedoc.json",
+    (e) => e.type === "state" && e.config.docKey === "doc-alpha.od",
     "configure docKey state"
   );
   assert.equal(cfgState.config.workspacePath, tmpWsDir);
-  assert.equal(cfgState.config.docKey, "doc-alpha.onedoc.json");
+  assert.equal(cfgState.config.docKey, "doc-alpha.od");
 
   // Seed sessions in tmpWsDir: two with meta.json + one legacy .jsonl without meta.json
   appendSessionMessages(tmpWsDir, "sess-alpha", [
@@ -296,7 +315,7 @@ try {
   ]);
   saveSessionMeta(tmpWsDir, {
     sessionId: "sess-alpha",
-    docKey: "doc-alpha.onedoc.json",
+    docKey: "doc-alpha.od",
     title: "请起草年度工作总结报告，包含关键数据与下一阶段规划。",
     updatedAt: "2026-11-26T10:00:00.000Z",
     messageCount: 2,
@@ -329,7 +348,7 @@ try {
   ]);
   saveSessionMeta(tmpWsDir, {
     sessionId: "sess-beta",
-    docKey: "doc-beta.onedoc.json",
+    docKey: "doc-beta.od",
     title: "帮我审阅投标文件技术方案。",
     updatedAt: "2026-11-26T12:00:00.000Z",
     messageCount: 2,
@@ -363,7 +382,7 @@ try {
   ]);
   saveSessionMeta(tmpWsDir, {
     sessionId: "sess-alpha-2",
-    docKey: "doc-alpha.onedoc.json",
+    docKey: "doc-alpha.od",
     title: "继续补充年度报告第三章",
     updatedAt: "2026-11-26T11:00:00.000Z",
     messageCount: 2,
@@ -398,7 +417,7 @@ try {
 
   // Direct sessionStore sanity checks
   assert.equal(listSessions(tmpWsDir).length, 4);
-  assert.equal(listSessions(tmpWsDir, "doc-alpha.onedoc.json").length, 2);
+  assert.equal(listSessions(tmpWsDir, "doc-alpha.od").length, 2);
   const directLegacy = loadSession(tmpWsDir, "sess-legacy");
   assert.ok(directLegacy);
   assert.equal(directLegacy.meta, undefined);
@@ -422,7 +441,7 @@ try {
   send({
     type: "list_sessions",
     workspacePath: tmpWsDir,
-    docKey: "doc-alpha.onedoc.json",
+    docKey: "doc-alpha.od",
   });
   const filteredList = await waitForEvent(
     (e) => e.type === "sessions_list",
@@ -443,14 +462,14 @@ try {
     ),
   ]);
   assert.equal(loadedEv.sessionId, "sess-alpha");
-  assert.equal(loadedEv.docKey, "doc-alpha.onedoc.json");
+  assert.equal(loadedEv.docKey, "doc-alpha.od");
   assert.equal(loadedEv.messages.length, 2);
   assert.equal(loadedEv.messages[0].role, "user");
   assert.match(loadedEv.messages[0].content, /年度工作总结报告/);
   assert.equal(loadedEv.messages[1].role, "assistant");
   assert.equal(loadedEv.messages[1].content, "已完成年度工作总结报告初稿。");
   assert.equal(loadedEv.messages[1].thinking, "先检查当前样式规范与文档大纲。");
-  assert.equal(loadedState.config.docKey, "doc-alpha.onedoc.json");
+  assert.equal(loadedState.config.docKey, "doc-alpha.od");
   assert.equal(loadedState.messageCount, 5); // 1 system + 4 AgentMessages
 
   // RPC load_session (legacy without meta.json)
@@ -469,7 +488,7 @@ try {
     type: "delete_session",
     workspacePath: tmpWsDir,
     sessionId: "sess-alpha",
-    docKey: "doc-alpha.onedoc.json",
+    docKey: "doc-alpha.od",
   });
   const afterFilteredDeleteList = await waitForEvent(
     (e) => e.type === "sessions_list",
@@ -498,20 +517,20 @@ try {
   send({
     type: "reset",
     sessionId: "smoke-reset",
-    docKey: "doc-gamma.onedoc.json",
+    docKey: "doc-gamma.od",
   });
   const resetState = await waitForEvent(
     (e) => e.type === "state" && e.sessionId === "smoke-reset",
     "reset state"
   );
   assert.equal(resetState.isStreaming, false);
-  assert.equal(resetState.config.docKey, "doc-gamma.onedoc.json");
+  assert.equal(resetState.config.docKey, "doc-gamma.od");
 
   child.stdin.end();
   const exitCode = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(exitCode, 0);
   console.log(
-    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 18 tools, session CRUD, OAuth/API-key store, all protocols).`
+    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 15 tools, session CRUD, OAuth/API-key store, all protocols).`
   );
 } catch (err) {
   child.kill();

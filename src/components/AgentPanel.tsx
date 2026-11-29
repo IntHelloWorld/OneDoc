@@ -96,6 +96,7 @@ const TOOL_META: Record<
 > = {
   od_tree: { label: "查看文档章节树", icon: ListTree },
   od_read: { label: "读取语义源码切片", icon: FileSearch },
+  od_search: { label: "搜索当前文档内容", icon: Search },
   od_edit: { label: "精准编辑语义源码", icon: FileCode2 },
   od_write: { label: "起草 / 重写章节源码", icon: PenLine },
   inspect_style_profile: { label: "读取样式契约", icon: Palette },
@@ -956,7 +957,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
             <button
               type="button"
               onClick={() => setStyleStudioOpen(true)}
-              title="点击打开样式契约工作室"
+              title="点击打开样式工作室"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-indigo-50/75 hover:bg-indigo-100/75 text-indigo-700 border border-indigo-200/60 max-w-[148px] transition-colors cursor-pointer"
             >
               <Sparkles className="w-2.5 h-2.5 shrink-0" />
