@@ -4,6 +4,7 @@ import type {
   XmlNormalizeWarning,
 } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { assertNever } from "../assertNever";
 import {
   computeHeadingNumbers,
   isHeadingLevelManaged,
@@ -300,8 +301,18 @@ export function normalizeBlocksAgainstProfile(
           return rest;
         }
 
-        default:
+        case "title":
+        case "subtitle":
+        case "quote":
+        case "code_block":
+        case "divider":
+        case "page_break":
+        case "toc":
+        case "section_break":
           return block;
+
+        default:
+          return assertNever(block, "normalizeBlocksAgainstProfile");
       }
     })();
 

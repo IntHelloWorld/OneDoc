@@ -1,4 +1,5 @@
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
+import { assertNever } from "./assertNever";
 
 export type MatchField =
   | "title"
@@ -152,6 +153,8 @@ export function collectDocumentMatches(
       case "toc":
       case "section_break":
         break;
+      default:
+        assertNever(b, "collectDocumentMatches");
     }
   }
 
@@ -310,6 +313,8 @@ export function applySingleMatchReplace(
       case "toc":
       case "section_break":
         return b;
+      default:
+        return assertNever(b, "applySingleMatchReplace");
     }
   });
 
@@ -406,6 +411,8 @@ export function replaceAllInDocumentBlocks(
       case "divider":
       case "page_break":
         return b;
+      default:
+        return assertNever(b, "replaceAllInDocumentBlocks");
     }
   });
 

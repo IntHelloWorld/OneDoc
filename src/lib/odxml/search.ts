@@ -1,5 +1,6 @@
 import type { DocBlock } from "../../types/document";
 import type { HeadingNumbering } from "../../types/style";
+import { assertNever } from "../assertNever";
 import { computeHeadingDisplay } from "../numbering/index";
 import { buildVirtualOutlineFromAst } from "./outlineSlice";
 
@@ -298,6 +299,8 @@ export function searchCurrentDocument(params: {
       case "divider":
       case "page_break":
         break;
+      default:
+        assertNever(block, "searchCurrentDocument");
     }
   }
 

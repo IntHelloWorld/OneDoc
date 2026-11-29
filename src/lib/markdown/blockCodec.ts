@@ -1,4 +1,5 @@
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
+import { assertNever } from "../assertNever";
 import { parseInlineRuns, runsToMarkdown } from "./inlineRuns";
 
 function uid(prefix = "b"): string {
@@ -695,6 +696,8 @@ export function astToMarkdown(doc: DocDocument): string {
       case "page_break":
         chunks.push("<!-- pagebreak -->");
         break;
+      default:
+        assertNever(b, "astToMarkdown");
     }
   }
   return chunks.join("\n\n");

@@ -1,5 +1,6 @@
 import type { DocBlock, VirtualSectionInfo } from "../../types/document";
 import type { HeadingNumbering } from "../../types/style";
+import { assertNever } from "../assertNever";
 import { sha256HexUtf8 } from "../crypto/canonicalHash";
 import { computeHeadingDisplay } from "../numbering/index";
 import { parseOdXmlInternal } from "./converter";
@@ -59,6 +60,8 @@ function countBlockChars(block: DocBlock): number {
     case "divider":
     case "page_break":
       return 0;
+    default:
+      return assertNever(block, "countBlockChars");
   }
 }
 

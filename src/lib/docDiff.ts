@@ -5,6 +5,7 @@ import type {
   InlineDiffSpan,
   PendingDiff,
 } from "../types/document";
+import { assertNever } from "./assertNever";
 import {
   findMonotonicIdAnchors,
   pairSimilarityScore,
@@ -151,8 +152,17 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
       return b.runs.map((r) => r.text).join("");
     case "quote":
       return b.text;
-    default:
+    case "list":
+    case "code_block":
+    case "table":
+    case "image":
+    case "divider":
+    case "page_break":
+    case "toc":
+    case "section_break":
       return null;
+    default:
+      return assertNever(b, "getBlockPlainTextForInlineDiff");
   }
 }
 

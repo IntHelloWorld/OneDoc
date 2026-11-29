@@ -6,6 +6,7 @@ import type {
   LintReport,
 } from "../types/document";
 import type { StyleProfile } from "../types/style";
+import { assertNever } from "./assertNever";
 import {
   checkHeadingNumberingCompliance,
   renumberDocumentHeadings,
@@ -35,87 +36,111 @@ export function lintDocument(
   let imageSeq = 0;
 
   for (const b of blocks) {
-    // 1. empty-block
-    if (
-      (b.type === "title" || b.type === "subtitle" || b.type === "heading") &&
-      !b.text.trim()
-    ) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "warning",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: `存在空${b.type === "title" ? "主标题" : b.type === "subtitle" ? "副标题" : "章节标题"}区块`,
-        suggestion: "补充标题内容或删除该空区块",
-      });
-    } else if (
-      b.type === "paragraph" &&
-      b.runs.map((r) => r.text).join("").trim() === ""
-    ) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "info",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "存在空白正文段落",
-        suggestion: "删除多余空段落，改用样式间距控制段距",
-      });
-    } else if (
-      b.type === "list" &&
-      (b.items.length === 0 ||
-        b.items.every((it) => it.map((r) => r.text).join("").trim() === ""))
-    ) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "warning",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "存在空列表区块",
-        suggestion: "补充列表项或移除空列表",
-      });
-    } else if (b.type === "quote" && !b.text.trim() && !(b.title ?? "").trim()) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "warning",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "存在空引用提示框",
-        suggestion: "补充引用正文或删除该区块",
-      });
-    } else if (b.type === "code_block" && !b.code.trim()) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "warning",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "存在空代码块",
-        suggestion: "补充代码内容或移除该代码块",
-      });
-    } else if (b.type === "table" && b.headers.length === 0 && b.rows.length === 0) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "error",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "存在没有任何表头与数据行的空表格",
-        suggestion: "补充表格列与行数据，或删除该表格",
-      });
-    } else if (b.type === "image" && !b.src.trim()) {
-      issues.push({
-        id: `empty-block-${b.id}`,
-        severity: "error",
-        rule: "empty-block",
-        blockId: b.id,
-        autoFixable: false,
-        message: "图片区块缺少有效的图片路径或数据 URI (src)",
-        suggestion: "重新选择图片文件或移除该图片区块",
-      });
+    // 1. empty-block (exhaustive DocBlock switch with fail-fast assertNever)
+    switch (b.type) {
+      case "title":
+      case "subtitle":
+      case "heading":
+        if (!b.text.trim()) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "warning",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: `存在空${b.type === "title" ? "主标题" : b.type === "subtitle" ? "副标题" : "章节标题"}区块`,
+            suggestion: "补充标题内容或删除该空区块",
+          });
+        }
+        break;
+      case "paragraph":
+        if (b.runs.map((r) => r.text).join("").trim() === "") {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "info",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "存在空白正文段落",
+            suggestion: "删除多余空段落，改用样式间距控制段距",
+          });
+        }
+        break;
+      case "list":
+        if (
+          b.items.length === 0 ||
+          b.items.every((it) => it.map((r) => r.text).join("").trim() === "")
+        ) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "warning",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "存在空列表区块",
+            suggestion: "补充列表项或移除空列表",
+          });
+        }
+        break;
+      case "quote":
+        if (!b.text.trim() && !(b.title ?? "").trim()) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "warning",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "存在空引用提示框",
+            suggestion: "补充引用正文或删除该区块",
+          });
+        }
+        break;
+      case "code_block":
+        if (!b.code.trim()) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "warning",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "存在空代码块",
+            suggestion: "补充代码内容或移除该代码块",
+          });
+        }
+        break;
+      case "table":
+        if (b.headers.length === 0 && b.rows.length === 0) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "error",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "存在没有任何表头与数据行的空表格",
+            suggestion: "补充表格列与行数据，或删除该表格",
+          });
+        }
+        break;
+      case "image":
+        if (!b.src.trim()) {
+          issues.push({
+            id: `empty-block-${b.id}`,
+            severity: "error",
+            rule: "empty-block",
+            blockId: b.id,
+            autoFixable: false,
+            message: "图片区块缺少有效的图片路径或数据 URI (src)",
+            suggestion: "重新选择图片文件或移除该图片区块",
+          });
+        }
+        break;
+      case "divider":
+      case "page_break":
+      case "toc":
+      case "section_break":
+        break;
+      default:
+        assertNever(b, "lintDocument:empty-block");
     }
 
     // 2. heading-level-skip

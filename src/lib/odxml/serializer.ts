@@ -1,5 +1,6 @@
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { assertNever } from "../assertNever";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
 import {
@@ -324,6 +325,9 @@ function serializeBlock(
       const attrs = attrsToString([idPair(block.id)]);
       return `  <od-page-break${attrs} />`;
     }
+
+    default:
+      return assertNever(block, "serializeBlock");
   }
 }
 

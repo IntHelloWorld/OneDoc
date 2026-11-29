@@ -1,4 +1,5 @@
 import type { DocBlock } from "../../types/document";
+import { assertNever } from "../assertNever";
 import { canonicalJsonStringify } from "../crypto/canonicalHash";
 import { BlockIdAllocator } from "./normalizer";
 
@@ -49,6 +50,8 @@ export function getBlockTextForSimilarity(b: DocBlock): string {
       return b.style ?? "solid";
     case "page_break":
       return "page_break";
+    default:
+      return assertNever(b, "getBlockTextForSimilarity");
   }
 }
 

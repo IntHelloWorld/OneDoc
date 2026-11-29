@@ -1,5 +1,6 @@
 import type { DocBlock, HeadingRenumberChange } from "../../types/document";
 import type { HeadingNumbering } from "../../types/style";
+import { assertNever } from "../assertNever";
 import {
   ZH_NUM_CLASS,
   parseChineseNumeral,
@@ -104,8 +105,18 @@ function extractBlockBodyText(block: DocBlock): string | null {
         ...block.headers,
         ...block.rows.flat(),
       ].join("\n");
-    default:
+    case "title":
+    case "subtitle":
+    case "heading":
+    case "code_block":
+    case "image":
+    case "divider":
+    case "page_break":
+    case "toc":
+    case "section_break":
       return null;
+    default:
+      return assertNever(block, "extractBlockBodyText");
   }
 }
 
