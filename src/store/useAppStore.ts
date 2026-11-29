@@ -39,6 +39,8 @@ import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
   diffStyleToOverrides,
+  MAX_STYLE_ID_LEN,
+  sanitizeStyleId,
   validateStyleProfile,
 } from "../lib/styleOverrides";
 import {
@@ -390,15 +392,6 @@ function markWorkspaceStylesMigrated(wsPath: string): void {
   } catch {
     // ignore
   }
-}
-
-function sanitizeStyleId(rawId: string): string {
-  const cleaned = rawId
-    .trim()
-    .replace(/[^A-Za-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 96);
-  return cleaned || `custom-${Date.now().toString(36)}`;
 }
 
 function normalizeProfileSchema(profile: StyleProfile): StyleProfile {
@@ -1147,7 +1140,7 @@ export const useAppStore = create<AppState>((set, get) => {
   isAgentRunning: false,
   activeRequestId: null,
   providerConfig: loadProviderConfig(),
-  piSidecarStatus: { running: false, entryPath: null, lastError: null },
+  piSidecarStatus: { running: false },
   queuedSteerCount: 0,
   providerCatalog: [],
   authFilePath: "",
@@ -2135,7 +2128,12 @@ export const useAppStore = create<AppState>((set, get) => {
         get().showToast("info", "当前文档使用的已是内置预置模板，无需重复安装");
         return builtinMatch;
       }
-      snap.id = `custom-${sanitizeStyleId(snap.id)}-${Date.now().toString(36)}`;
+      const suffix = `-${Date.now().toString(36)}`;
+      const baseId = sanitizeStyleId(snap.id).slice(
+        0,
+        Math.max(1, MAX_STYLE_ID_LEN - "custom-".length - suffix.length)
+      );
+      snap.id = sanitizeStyleId(`custom-${baseId}${suffix}`);
       snap.name = `${snap.name} (文档内嵌)`;
       snap.category = "custom";
     } else {
@@ -4462,7 +4460,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().showToast("info", res.message);
       return res;
     }
-    const { document, workspacePath } = get();
+    const { document, workspacePath, activeFileKind, activeFilePath } = get();
     const style = get().getActiveStyle();
 
     const candidate = resolveExportOutputPath(
@@ -4476,7 +4474,15 @@ export const useAppStore = create<AppState>((set, get) => {
 
     if (!outputPath) return null;
     try {
-      const res = await exportPdf(document, style, outputPath, workspacePath);
+      const odPath = activeFileKind === "od" ? activeFilePath : null;
+      const res = await exportPdf(
+        document,
+        style,
+        outputPath,
+        workspacePath,
+        null,
+        odPath
+      );
       if (res.ok) {
         await get().refreshFileTree();
         get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
@@ -4509,7 +4515,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().showToast("info", "请在 Tauri 桌面端中导出带修订痕迹的 .docx 文档");
       return null;
     }
-    const { document, workspacePath } = get();
+    const { document, workspacePath, activeFileKind, activeFilePath } = get();
     const style = get().getActiveStyle();
 
     const candidate = resolveExportOutputPath(
@@ -4525,12 +4531,14 @@ export const useAppStore = create<AppState>((set, get) => {
     try {
       const baseDoc: DocDocument = { ...document, blocks: diff.baseBlocks };
       const proposedDoc: DocDocument = { ...document, blocks: diff.proposedBlocks };
+      const odPath = activeFileKind === "od" ? activeFilePath : null;
       const written = await exportDocxRedline(
         baseDoc,
         proposedDoc,
         style,
         outputPath,
-        "OneDoc AI"
+        "OneDoc AI",
+        odPath
       );
       await get().refreshFileTree();
       get().showToast("success", `已导出修订对比 Word 文档：${written}`);

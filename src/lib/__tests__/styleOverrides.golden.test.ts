@@ -10,7 +10,10 @@ import {
   escapePointerToken,
   getByPointer,
   getStylePointerLabel,
+  isWindowsReservedStyleId,
+  MAX_STYLE_ID_LEN,
   parseJsonPointer,
+  sanitizeStyleId,
   setByPointer,
   sha256HexUtf8,
   unescapePointerToken,
@@ -447,38 +450,71 @@ describe("styleOverrides golden: applyStyleOverrides, validation, diff, and upgr
     });
   });
 
-  // Known Phase 1 bug B10: TS applyStyleOverrides does not reject scalar type mismatches
-  // (e.g. boolean field overridden with string/number), whereas Rust serde rejects them.
-  it("characterizes B10 current TS applyStyleOverrides accepting mismatched scalar types", () => {
+  it("rejects scalar and array type mismatches in applyStyleOverrides matching Rust StyleProfile schema (B10)", () => {
     const base = getGovPreset();
-    const res = applyStyleOverrides(base, {
-      "/headerFooter/showHeader": "yes",
-      "/typography/body/bold": 123,
-    });
-    expect(res.validationError).toBeNull();
+
+    expect(
+      applyStyleOverrides(base, { "/headerFooter/showHeader": "yes" })
+        .validationError
+    ).toContain("布尔值");
+
+    expect(
+      applyStyleOverrides(base, { "/typography/body/bold": 123 })
+        .validationError
+    ).toContain("布尔值");
+
+    expect(
+      applyStyleOverrides(base, { "/headerFooter/headerText": 42 })
+        .validationError
+    ).toContain("字符串");
+
+    expect(
+      applyStyleOverrides(base, { "/page/size": 4 }).validationError
+    ).toContain("字符串");
+
+    expect(
+      applyStyleOverrides(base, { "/numbering/unnumberedTitles": [123] })
+        .validationError
+    ).toContain("字符串数组");
+
+    expect(
+      applyStyleOverrides(base, { "/table/repeatHeader": "true" })
+        .validationError
+    ).toContain("布尔值");
   });
 
-  it.fails(
-    "[B10 Phase 1] rejects scalar type mismatches in applyStyleOverrides to match Rust StyleProfile schema",
-    () => {
-      const base = getGovPreset();
-      const res = applyStyleOverrides(base, {
-        "/headerFooter/showHeader": "yes",
-        "/typography/body/bold": 123,
-      });
-      expect(res.validationError).not.toBeNull();
-    }
-  );
-
-  // Known Phase 1 bug B10: Rust decode_json_pointer("") returns Err, TS parseJsonPointer("") returns [].
-  it("characterizes B10 current TS parseJsonPointer('') returning empty array", () => {
-    expect(parseJsonPointer("")).toEqual([]);
+  it("rejects empty JSON pointer '' consistently with Rust decode_json_pointer (B10)", () => {
+    expect(parseJsonPointer("")).toBeNull();
   });
 
-  it.fails(
-    "[B10 Phase 1] rejects empty JSON pointer '' consistently with Rust decode_json_pointer",
-    () => {
-      expect(parseJsonPointer("")).toBeNull();
+  it("sanitizes style IDs up to 128 chars and guards all Windows reserved device names (B10)", () => {
+    expect(MAX_STYLE_ID_LEN).toBe(128);
+
+    // Preserves IDs between 97 and 128 chars without premature 96-char truncation
+    const id120 = "a".repeat(120);
+    expect(sanitizeStyleId(id120)).toBe(id120);
+    expect(sanitizeStyleId("b".repeat(160))).toHaveLength(128);
+
+    // Guards all Windows reserved names case-insensitively
+    for (const reserved of [
+      "CON",
+      "con",
+      "PRN",
+      "AUX",
+      "NUL",
+      "COM1",
+      "com9",
+      "LPT1",
+      "lpt9",
+    ]) {
+      expect(isWindowsReservedStyleId(reserved)).toBe(true);
+      const sanitized = sanitizeStyleId(reserved);
+      expect(isWindowsReservedStyleId(sanitized)).toBe(false);
+      expect(sanitized).toMatch(/^[A-Za-z0-9_-]+$/);
     }
-  );
+
+    // Invalid punctuation trimmed/collapsed and empty input falls back cleanly
+    expect(sanitizeStyleId("  my style / v1!  ")).toBe("my-style-v1");
+    expect(sanitizeStyleId("!!!")).toMatch(/^custom-[a-z0-9]+$/);
+  });
 });

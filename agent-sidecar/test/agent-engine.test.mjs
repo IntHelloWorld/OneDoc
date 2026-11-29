@@ -96,7 +96,6 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
     "subscribePiAgentEvent",
     "subscribePiToolRequest",
     "subscribePiSidecarExit",
-    "subscribeLlmStream",
     "subscribeWorkspaceChanged",
     "subscribeWorkspaceWatchError",
   ]);
@@ -120,10 +119,10 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
       }
       const instanceId = ++st.instanceCounter;
       st.running = true;
-      return { running: true, instanceId, entryPath: "/mock/server.js", lastError: null };
+      return { running: true, instanceId, entryPath: "/mock/server.js" };
     }
     export async function piSidecarStatus() {
-      return { running: st.running && st.instanceCounter > 0, instanceId: st.instanceCounter, entryPath: "/mock/server.js", lastError: null };
+      return { running: st.running && st.instanceCounter > 0, instanceId: st.instanceCounter, entryPath: "/mock/server.js" };
     }
     export async function piSendCommand(cmd, expectedInstanceId) {
       st.sentCalls.push({ cmd, expectedInstanceId: expectedInstanceId ?? null });
@@ -178,7 +177,6 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
         if (idx !== -1) st.sidecarExitHandlers.splice(idx, 1);
       };
     }
-    export async function subscribeLlmStream() { return () => {}; }
     export async function subscribeWorkspaceChanged() { return () => {}; }
     export async function subscribeWorkspaceWatchError() { return () => {}; }
     ${extraStubs.join("\n")}

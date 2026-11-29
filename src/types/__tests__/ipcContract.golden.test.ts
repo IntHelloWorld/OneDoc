@@ -69,35 +69,44 @@ function assertExactKeys(
   );
 }
 
-/**
- * Strip ONLY explicitly documented OD-3 B historical `null` keys (Rust `Option<T>`
- * serialized as `null` prior to Phase 1 `#[serde(skip_serializing_if = "Option::is_none")]`)
- * so we can run strict TypeScript `satisfies` against unmodified Phase 0 TS DTOs.
- */
-function stripDocumentedOd3Nulls(
+function assertAllowedKeys(
   obj: Record<string, unknown>,
-  allowedNullKeys: readonly string[]
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const allowedSet = new Set(allowedNullKeys);
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === null && allowedSet.has(k)) {
-      continue;
-    }
-    out[k] = v;
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[],
+  label: string
+): void {
+  const keys = Object.keys(obj);
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
+  for (const req of requiredKeys) {
+    expect(keys, `${label} missing required key "${req}"`).toContain(req);
   }
-  return out;
+  for (const key of keys) {
+    expect(allowed.has(key), `${label} has unexpected key "${key}"`).toBe(true);
+  }
+}
+
+function assertNoNullValues(value: unknown, pathLabel: string): void {
+  expect(value, `${pathLabel} must not be null (OD-3 B)`).not.toBeNull();
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) =>
+      assertNoNullValues(item, `${pathLabel}[${idx}]`)
+    );
+  } else if (typeof value === "object" && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      assertNoNullValues(v, `${pathLabel}.${k}`);
+    }
+  }
 }
 
 describe("IPC contract: Rust generate_handler! == TS tauriBridge invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 40 == 40 after OD-2 A)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriBridge = readRepoTextFile("src", "lib", "tauriBridge.ts");
 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tauriBridge);
 
-    expect(rustCommands.length).toBeGreaterThanOrEqual(44);
+    expect(rustCommands).toHaveLength(40);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -207,7 +216,7 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     const dto = rec as unknown as DocxStyleAnalysis satisfies DocxStyleAnalysis;
     expect(dto.clusters.length).toBeGreaterThanOrEqual(2);
     for (const cluster of dto.clusters) {
-      assertExactKeys(
+      assertAllowedKeys(
         assertRecord(cluster, "InferredRoleCluster"),
         [
           "clusterId",
@@ -216,17 +225,18 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
           "paragraphCount",
           "sampleTexts",
           "spec",
-          "detectedNumberingPattern",
         ],
+        ["detectedNumberingPattern"],
         `cluster ${cluster.clusterId}`
       );
       expect(typeof cluster.clusterId).toBe("string");
       expect(typeof cluster.confidence).toBe("number");
-      expect(
-        cluster.detectedNumberingPattern === null ||
-          typeof cluster.detectedNumberingPattern === "string"
-      ).toBe(true);
+      if ("detectedNumberingPattern" in cluster) {
+        expect(typeof cluster.detectedNumberingPattern).toBe("string");
+      }
     }
+    expect("detectedNumberingPattern" in dto.clusters[0]).toBe(true);
+    expect("detectedNumberingPattern" in dto.clusters[1]).toBe(false);
   },
 
   "docx_paragraph_info.json": (raw) => {
@@ -237,21 +247,21 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     expect(items.length).toBeGreaterThanOrEqual(2);
     for (let i = 0; i < items.length; i += 1) {
       const rec = assertRecord(items[i], `docx_paragraph_info[${i}]`);
-      assertExactKeys(
+      assertAllowedKeys(
         rec,
-        ["index", "text", "styleId", "inTable", "hasDrawing"],
+        ["index", "text", "inTable", "hasDrawing"],
+        ["styleId"],
         `docx_paragraph_info[${i}]`
       );
-      expect(typeof rec.index).toBe("number");
-      expect(typeof rec.text).toBe("string");
-      // OD-3 B historical wire drift: Rust `Option<String>` currently serializes `None` as `null`
-      expect(rec.styleId === null || typeof rec.styleId === "string").toBe(true);
-      expect(typeof rec.inTable).toBe("boolean");
-      expect(typeof rec.hasDrawing).toBe("boolean");
-      const normalized = stripDocumentedOd3Nulls(rec, [
-        "styleId",
-      ]) as unknown as DocxParagraphInfo satisfies DocxParagraphInfo;
-      expect(normalized.index).toBe(rec.index);
+      const dto =
+        rec as unknown as DocxParagraphInfo satisfies DocxParagraphInfo;
+      expect(typeof dto.index).toBe("number");
+      expect(typeof dto.text).toBe("string");
+      if ("styleId" in rec) {
+        expect(typeof dto.styleId).toBe("string");
+      }
+      expect(typeof dto.inTable).toBe("boolean");
+      expect(typeof dto.hasDrawing).toBe("boolean");
     }
   },
 
@@ -270,37 +280,42 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
 
       switch (rec.op) {
         case "replace_paragraph":
-          assertExactKeys(
+          assertAllowedKeys(
             rec,
-            ["op", "paragraphIndex", "newText", "asTrackChange"],
+            ["op", "paragraphIndex", "newText"],
+            ["asTrackChange"],
             `docx_patch_operation[${i}]`
           );
           break;
         case "find_replace":
-          assertExactKeys(
+          assertAllowedKeys(
             rec,
-            ["op", "find", "replace", "occurrence", "asTrackChange"],
+            ["op", "find", "replace"],
+            ["occurrence", "asTrackChange"],
             `docx_patch_operation[${i}]`
           );
           break;
         case "insert_after":
-          assertExactKeys(
+          assertAllowedKeys(
             rec,
-            ["op", "paragraphIndex", "text", "styleId", "asTrackChange"],
+            ["op", "paragraphIndex", "text"],
+            ["styleId", "asTrackChange"],
             `docx_patch_operation[${i}]`
           );
           break;
         case "delete_paragraph":
-          assertExactKeys(
+          assertAllowedKeys(
             rec,
-            ["op", "paragraphIndex", "asTrackChange"],
+            ["op", "paragraphIndex"],
+            ["asTrackChange"],
             `docx_patch_operation[${i}]`
           );
           break;
         case "add_comment":
-          assertExactKeys(
+          assertAllowedKeys(
             rec,
-            ["op", "paragraphIndex", "targetText", "comment", "author"],
+            ["op", "paragraphIndex", "comment"],
+            ["targetText", "author"],
             `docx_patch_operation[${i}]`
           );
           break;
@@ -308,15 +323,9 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
           throw new Error(`Unexpected DocxPatchOperation op: ${String(rec.op)}`);
       }
 
-      // OD-3 B historical wire drift: Rust serializes optional fields (`asTrackChange`, `styleId`, `author`, `occurrence`, `targetText`) as explicit `null`.
-      const normalized = stripDocumentedOd3Nulls(rec, [
-        "asTrackChange",
-        "styleId",
-        "author",
-        "occurrence",
-        "targetText",
-      ]) as unknown as DocxPatchOperation satisfies DocxPatchOperation;
-      expect(normalized.op).toBe(rec.op);
+      const dto =
+        rec as unknown as DocxPatchOperation satisfies DocxPatchOperation;
+      expect(dto.op).toBe(rec.op);
     }
 
     expect(seenOps.sort()).toEqual([
@@ -351,24 +360,18 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
 
   "pdf_export_result.json": (raw) => {
     const rec = assertRecord(raw, "pdf_export_result.json");
-    assertExactKeys(
+    assertAllowedKeys(
       rec,
-      ["ok", "outputPath", "engine", "fallbackPrint", "message"],
+      ["ok", "fallbackPrint", "message"],
+      ["outputPath", "engine"],
       "pdf_export_result.json"
     );
-    expect(typeof rec.ok).toBe("boolean");
-    // OD-3 B historical wire drift: Rust `Option<String>` emits explicit `null`
-    expect(rec.outputPath === null || typeof rec.outputPath === "string").toBe(
-      true
-    );
-    expect(rec.engine === null || typeof rec.engine === "string").toBe(true);
-    expect(typeof rec.fallbackPrint).toBe("boolean");
-    expect(typeof rec.message).toBe("string");
-    const normalized = stripDocumentedOd3Nulls(rec, [
-      "outputPath",
-      "engine",
-    ]) as unknown as PdfExportResult satisfies PdfExportResult;
-    expect(normalized.ok).toBe(rec.ok);
+    const dto = rec as unknown as PdfExportResult satisfies PdfExportResult;
+    expect(typeof dto.ok).toBe("boolean");
+    if ("outputPath" in rec) expect(typeof dto.outputPath).toBe("string");
+    if ("engine" in rec) expect(typeof dto.engine).toBe("string");
+    expect(typeof dto.fallbackPrint).toBe("boolean");
+    expect(typeof dto.message).toBe("string");
   },
 
   "font_check_result.json": (raw) => {
@@ -379,21 +382,18 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     expect(items.length).toBeGreaterThanOrEqual(2);
     for (let i = 0; i < items.length; i += 1) {
       const rec = assertRecord(items[i], `font_check_result[${i}]`);
-      assertExactKeys(
+      assertAllowedKeys(
         rec,
-        ["font", "installed", "matchedFile"],
+        ["font", "installed"],
+        ["matchedFile"],
         `font_check_result[${i}]`
       );
-      expect(typeof rec.font).toBe("string");
-      expect(typeof rec.installed).toBe("boolean");
-      // OD-3 B historical wire drift: Rust `Option<String>` emits explicit `null`
-      expect(
-        rec.matchedFile === null || typeof rec.matchedFile === "string"
-      ).toBe(true);
-      const normalized = stripDocumentedOd3Nulls(rec, [
-        "matchedFile",
-      ]) as unknown as FontCheckResult satisfies FontCheckResult;
-      expect(normalized.font).toBe(rec.font);
+      const dto = rec as unknown as FontCheckResult satisfies FontCheckResult;
+      expect(typeof dto.font).toBe("string");
+      expect(typeof dto.installed).toBe("boolean");
+      if ("matchedFile" in rec) {
+        expect(typeof dto.matchedFile).toBe("string");
+      }
     }
   },
 
@@ -428,27 +428,25 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
 
   "pi_sidecar_status.json": (raw) => {
     const rec = assertRecord(raw, "pi_sidecar_status.json");
-    assertExactKeys(
+    assertAllowedKeys(
       rec,
-      ["running", "instanceId", "entryPath", "lastError"],
+      ["running", "instanceId"],
+      ["entryPath", "lastError"],
       "pi_sidecar_status.json"
     );
     const dto = rec as unknown as PiSidecarStatus satisfies PiSidecarStatus;
     expect(typeof dto.running).toBe("boolean");
     expect(typeof dto.instanceId).toBe("number");
-    expect(dto.entryPath === null || typeof dto.entryPath === "string").toBe(
-      true
-    );
-    expect(dto.lastError === null || typeof dto.lastError === "string").toBe(
-      true
-    );
+    if ("entryPath" in rec) expect(typeof dto.entryPath).toBe("string");
+    if ("lastError" in rec) expect(typeof dto.lastError).toBe("string");
   },
 
   "workspace_watch_status.json": (raw) => {
     const rec = assertRecord(raw, "workspace_watch_status.json");
-    assertExactKeys(
+    assertAllowedKeys(
       rec,
-      ["watchId", "active", "state", "rootPath", "reason"],
+      ["watchId", "active", "state"],
+      ["rootPath", "reason"],
       "workspace_watch_status.json"
     );
     const dto =
@@ -456,10 +454,8 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     expect(typeof dto.watchId).toBe("number");
     expect(typeof dto.active).toBe("boolean");
     expect(typeof dto.state).toBe("string");
-    expect(dto.rootPath === null || typeof dto.rootPath === "string").toBe(
-      true
-    );
-    expect(dto.reason === null || typeof dto.reason === "string").toBe(true);
+    if ("rootPath" in rec) expect(typeof dto.rootPath).toBe("string");
+    if ("reason" in rec) expect(typeof dto.reason).toBe("string");
   },
 };
 
@@ -474,19 +470,18 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 12 DTOs)", () => {
   });
 
   for (const file of files) {
-    it(`validates ${file} keys, runtime types, and TS contract`, () => {
+    it(`validates ${file} keys, zero-null wire contract, runtime types, and TS contract`, () => {
       const validator = G1_FIXTURE_VALIDATORS[file];
       if (!validator) {
         throw new Error(`Unregistered G1 IPC fixture: ${file}`);
       }
       const raw = readRepoJsonFile(...IPC_FIXTURE_PARTS, file);
+      assertNoNullValues(raw, file);
       validator(raw);
     });
   }
 
-  // OD-3 B characterization: currently Rust serializes Option::None as explicit `null` in 4 DTOs
-  // while TS optional fields use `?: T` without `| null`; Phase 1 adds `skip_serializing_if = "Option::is_none"`.
-  it("characterizes OD-3 B current Rust Option::None explicit null wire output in G1 fixtures", () => {
+  it("Rust G1 IPC fixtures omit Option::None optional fields instead of emitting explicit null (OD-3 B)", () => {
     const pdf = readRepoJsonFile<Record<string, unknown>>(
       ...IPC_FIXTURE_PARTS,
       "pdf_export_result.json"
@@ -499,31 +494,19 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 12 DTOs)", () => {
       ...IPC_FIXTURE_PARTS,
       "docx_paragraph_info.json"
     );
-    expect(pdf.outputPath).toBeNull();
-    expect(pdf.engine).toBeNull();
-    expect(fonts[1].matchedFile).toBeNull();
-    expect(paras[1].styleId).toBeNull();
+    const sidecar = readRepoJsonFile<Record<string, unknown>>(
+      ...IPC_FIXTURE_PARTS,
+      "pi_sidecar_status.json"
+    );
+    const watch = readRepoJsonFile<Record<string, unknown>>(
+      ...IPC_FIXTURE_PARTS,
+      "workspace_watch_status.json"
+    );
+    expect("outputPath" in pdf).toBe(false);
+    expect("engine" in pdf).toBe(false);
+    expect("matchedFile" in fonts[1]).toBe(false);
+    expect("styleId" in paras[1]).toBe(false);
+    expect("lastError" in sidecar).toBe(false);
+    expect("reason" in watch).toBe(false);
   });
-
-  it.fails(
-    "[OD-3 B Phase 1] Rust G1 IPC fixtures omit None optional fields instead of emitting explicit null",
-    () => {
-      const pdf = readRepoJsonFile<Record<string, unknown>>(
-        ...IPC_FIXTURE_PARTS,
-        "pdf_export_result.json"
-      );
-      const fonts = readRepoJsonFile<Record<string, unknown>[]>(
-        ...IPC_FIXTURE_PARTS,
-        "font_check_result.json"
-      );
-      const paras = readRepoJsonFile<Record<string, unknown>[]>(
-        ...IPC_FIXTURE_PARTS,
-        "docx_paragraph_info.json"
-      );
-      expect("outputPath" in pdf).toBe(false);
-      expect("engine" in pdf).toBe(false);
-      expect("matchedFile" in fonts[1]).toBe(false);
-      expect("styleId" in paras[1]).toBe(false);
-    }
-  );
 });

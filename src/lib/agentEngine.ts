@@ -24,15 +24,12 @@ import {
   extractPdfText,
   inspectDocxParagraphs,
   isTauriRuntime,
-  llmCancelStream,
-  llmChatStream,
   openExternalUrl,
   patchDocx,
   piSendCommand,
   piStartSidecar,
   readTextFile,
   searchWorkspace,
-  subscribeLlmStream,
   subscribePiAgentEvent,
   subscribePiSidecarExit,
   subscribePiToolRequest,
@@ -1381,20 +1378,36 @@ function normalizePatchOperations(rawOps: unknown[]): DocxPatchOperation[] {
   return ops;
 }
 
-async function executeTool(name: string, argsRaw: string): Promise<string> {
+interface ToolExecutionOutcome {
+  result: string;
+  isError: boolean;
+}
+
+function toolOk(payload: unknown): ToolExecutionOutcome {
+  return { result: JSON.stringify(payload), isError: false };
+}
+
+function toolErr(payload: unknown): ToolExecutionOutcome {
+  return { result: JSON.stringify(payload), isError: true };
+}
+
+async function executeTool(
+  name: string,
+  argsRaw: string
+): Promise<ToolExecutionOutcome> {
   const store = useAppStore.getState();
   let args: Record<string, unknown> = {};
   try {
     args = argsRaw.trim() ? JSON.parse(argsRaw) : {};
   } catch {
-    return JSON.stringify({ error: "工具参数 JSON 解析失败" });
+    return toolErr({ error: "工具参数 JSON 解析失败" });
   }
 
   switch (name) {
     case "od_tree": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       const snapshot = getCanonicalCurrentOdXml();
       const activeStyle = store.getActiveStyle();
@@ -1439,7 +1452,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           h4Pattern: activeStyle.numbering.h4Pattern,
         },
       };
-      return JSON.stringify({
+      return toolOk({
         title: store.document.title,
         fileName: store.activeFileName,
         fileKind: store.activeFileKind,
@@ -1458,7 +1471,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "od_read": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       const snapshot = getCanonicalCurrentOdXml();
       const activeStyle = store.getActiveStyle();
@@ -1483,14 +1496,14 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         activeStyle.numbering
       );
       if (slice.error) {
-        return JSON.stringify({
+        return toolErr({
           error: slice.error,
           totalLines: slice.totalLines,
           docRevision: slice.docRevision,
         });
       }
 
-      return JSON.stringify({
+      return toolOk({
         sectionId: sectionId ?? null,
         startLine: slice.startLine,
         endLine: slice.endLine,
@@ -1505,12 +1518,12 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "od_search": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       const query =
         typeof args.query === "string" ? args.query : String(args.query ?? "");
       if (!query.trim()) {
-        return JSON.stringify({ error: "搜索关键词 query 不能为空" });
+        return toolErr({ error: "搜索关键词 query 不能为空" });
       }
       const snapshot = getCanonicalCurrentOdXml();
       const activeStyle = store.getActiveStyle();
@@ -1534,11 +1547,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         maxResults,
       });
       if (searchRes.error) {
-        return JSON.stringify({ error: searchRes.error });
+        return toolErr({ error: searchRes.error });
       }
 
       const normXml = snapshot.xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      return JSON.stringify({
+      return toolOk({
         query,
         regex: useRegex,
         caseSensitive,
@@ -1554,12 +1567,12 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "od_edit": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       let rawEdits: RawBatchEditInput[];
       if (Array.isArray(args.edits)) {
         if (args.edits.length === 0) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             error: "edits 数组不能为空，请至少提供 1 条编辑操作",
           });
@@ -1572,7 +1585,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         // Silent fallback compatibility for legacy top-level oldText/newText calls
         rawEdits = [{ oldText: args.oldText, newText: args.newText ?? "" }];
       } else {
-        return JSON.stringify({
+        return toolErr({
           ok: false,
           error:
             "缺少 edits 参数，请提供 edits: [{ oldText?, startLine?, endLine?, newText }] 数组",
@@ -1601,7 +1614,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       });
 
       if (!batchRes.ok) {
-        return JSON.stringify(batchRes);
+        return toolErr(batchRes);
       }
 
       const titleBlock = batchRes.proposedBlocks.find((b) => b.type === "title");
@@ -1612,7 +1625,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       const summary = String(args.summary ?? "局部编辑文档 XML");
       store.applyAgentProposal(summary, batchRes.proposedBlocks, newTitle);
 
-      return JSON.stringify({
+      return toolOk({
         ok: true,
         appliedEdits: batchRes.appliedEdits,
         blockCount: batchRes.proposedBlocks.length,
@@ -1634,11 +1647,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "od_write": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       const rawXml = String(args.xml ?? "").trim();
       if (!rawXml) {
-        return JSON.stringify({ error: "xml 内容不能为空" });
+        return toolErr({ error: "xml 内容不能为空" });
       }
       const snapshot = getCanonicalCurrentOdXml();
       const normCurrentXml = snapshot.xml
@@ -1670,14 +1683,14 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
               activeStyle.numbering
             );
         if (slice.error) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             error: slice.error,
             docRevision: slice.docRevision,
           });
         }
         if (expectedRevision && expectedRevision !== slice.revision) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             conflict: true,
             docRevision: currentDocRevision,
@@ -1736,7 +1749,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           existingIds,
         });
         if (parsed.error) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             error: parsed.error,
             ...(parsed.errorLine !== undefined ? { errorLine: parsed.errorLine } : {}),
@@ -1769,7 +1782,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         warnings = [...extraWarnings, ...parsed.warnings];
       } else {
         if (expectedRevision && expectedRevision !== currentDocRevision) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             conflict: true,
             docRevision: currentDocRevision,
@@ -1787,7 +1800,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           existingIds,
         });
         if (parsed.error) {
-          return JSON.stringify({
+          return toolErr({
             ok: false,
             error: parsed.error,
             ...(parsed.errorLine !== undefined ? { errorLine: parsed.errorLine } : {}),
@@ -1836,7 +1849,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       );
       store.applyAgentProposal(summary, proposedBlocks, newTitle);
 
-      return JSON.stringify({
+      return toolOk({
         ok: true,
         blockCount: proposedBlocks.length,
         docRevision: finalDocRevision,
@@ -1855,11 +1868,11 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         name: s.name,
         category: s.category,
       }));
-      return JSON.stringify({ activeStyle: active, availableStyles: all });
+      return toolOk({ activeStyle: active, availableStyles: all });
     }
 
     case "list_workspace_files": {
-      return JSON.stringify({
+      return toolOk({
         workspacePath: store.workspacePath,
         files: flattenTree(store.fileTree),
       });
@@ -1869,7 +1882,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       const inputPath = String(args.path ?? "");
       const resolved = resolveWorkspacePath(inputPath);
       if (!isTauriRuntime()) {
-        return JSON.stringify({
+        return toolErr({
           error: "当前处于纯浏览器预览模式，无法读取本地文件系统",
         });
       }
@@ -1889,7 +1902,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         );
         const content = text.slice(offset, offset + limit);
         const hasMore = offset + content.length < text.length;
-        return JSON.stringify({
+        return toolOk({
           path: resolved,
           totalLength: text.length,
           offset,
@@ -1899,30 +1912,30 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           truncated: hasMore,
         });
       } catch (e) {
-        return JSON.stringify({ error: String(e) });
+        return toolErr({ error: String(e) });
       }
     }
 
     case "search_workspace": {
       const query = String(args.query ?? "").trim();
       if (!query) {
-        return JSON.stringify({ error: "搜索关键词 query 不能为空" });
+        return toolErr({ error: "搜索关键词 query 不能为空" });
       }
       if (!isTauriRuntime()) {
-        return JSON.stringify({
+        return toolErr({
           error: "当前处于纯浏览器预览模式，无法搜索本地工作区",
         });
       }
       if (!store.workspacePath) {
-        return JSON.stringify({ error: "尚未打开本地工作区目录" });
+        return toolErr({ error: "尚未打开本地工作区目录" });
       }
       try {
         const maxResults =
           args.maxResults !== undefined ? Number(args.maxResults) : 30;
         const hits = await searchWorkspace(store.workspacePath, query, maxResults);
-        return JSON.stringify({ query, totalHits: hits.length, hits });
+        return toolOk({ query, totalHits: hits.length, hits });
       } catch (e) {
-        return JSON.stringify({ error: String(e) });
+        return toolErr({ error: String(e) });
       }
     }
 
@@ -1932,7 +1945,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           .getAllStyles()
           .find((s) => s.id === String(args.styleId));
         if (!target) {
-          return JSON.stringify({ error: `未找到样式 ID: ${String(args.styleId)}` });
+          return toolErr({ error: `未找到样式 ID: ${String(args.styleId)}` });
         }
         store.switchDocumentTemplate(target.id);
       }
@@ -1963,14 +1976,14 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
         }
         const ok = useAppStore.getState().applyStyleToCurrentDoc(next);
         if (!ok) {
-          return JSON.stringify({
+          return toolErr({
             error: "文档级样式覆写校验未通过（请检查字号/行距/缩进等参数合法性）",
           });
         }
       }
 
       const latest = useAppStore.getState();
-      return JSON.stringify({
+      return toolOk({
         ok: true,
         activeStyleId: latest.activeStyleId,
         overrideCount: Object.keys(latest.docOverrides).length,
@@ -1980,7 +1993,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
     case "lint_document": {
       const ownershipErr = checkEditableDocumentOwnership();
       if (ownershipErr) {
-        return JSON.stringify({ error: ownershipErr });
+        return toolErr({ error: ownershipErr });
       }
       const checkFonts = Boolean(args.checkFonts);
       const autoFix = Boolean(args.autoFix);
@@ -2054,7 +2067,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
 
       const report = lintDocument(targetDoc, curStyle, { fontChecks });
       useAppStore.setState({ lintReport: report });
-      return JSON.stringify({
+      return toolOk({
         ok: true,
         autoFixed: autoFix,
         fixedCount,
@@ -2065,13 +2078,13 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
 
     case "inspect_docx_structure": {
       if (!isTauriRuntime()) {
-        return JSON.stringify({
+        return toolErr({
           error: "当前处于纯浏览器预览模式，无法解析本地 .docx 文件",
         });
       }
       const inputPath = String(args.path ?? "");
       if (!inputPath.trim()) {
-        return JSON.stringify({ error: "缺少 .docx 文件路径 path" });
+        return toolErr({ error: "缺少 .docx 文件路径 path" });
       }
       const resolved = resolveWorkspacePath(inputPath);
       try {
@@ -2085,7 +2098,7 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           Math.max(1, Math.floor(Number(args.limit ?? 80) || 80))
         );
         const paragraphs = all.slice(startIndex, startIndex + limit);
-        return JSON.stringify({
+        return toolOk({
           path: resolved,
           totalParagraphs: all.length,
           startIndex,
@@ -2093,19 +2106,19 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
           hasMore: startIndex + paragraphs.length < all.length,
         });
       } catch (e) {
-        return JSON.stringify({ error: String(e) });
+        return toolErr({ error: String(e) });
       }
     }
 
     case "patch_existing_docx": {
       if (!isTauriRuntime()) {
-        return JSON.stringify({
+        return toolErr({
           error: "当前处于纯浏览器预览模式，无法修补本地 .docx 文件",
         });
       }
       const sourceRaw = String(args.sourcePath ?? "");
       if (!sourceRaw.trim()) {
-        return JSON.stringify({ error: "缺少源 .docx 文件路径 sourcePath" });
+        return toolErr({ error: "缺少源 .docx 文件路径 sourcePath" });
       }
       const resolvedSource = resolveWorkspacePath(sourceRaw);
       const outputRaw = args.outputPath ? String(args.outputPath).trim() : "";
@@ -2117,34 +2130,37 @@ async function executeTool(name: string, argsRaw: string): Promise<string> {
       const rawOps = Array.isArray(args.operations) ? args.operations : [];
       const ops = normalizePatchOperations(rawOps);
       if (ops.length === 0) {
-        return JSON.stringify({ error: "缺少有效的修补操作 operations" });
+        return toolErr({ error: "缺少有效的修补操作 operations" });
       }
       const author = args.author ? String(args.author) : "OneDoc AI";
       try {
         const result = await patchDocx(resolvedSource, resolvedOutput, ops, author);
         await store.refreshFileTree();
-        return JSON.stringify({ ok: true, ...result });
+        return toolOk({ ok: true, ...result });
       } catch (e) {
-        return JSON.stringify({ error: String(e) });
+        return toolErr({ error: String(e) });
       }
     }
 
     case "export_docx": {
       const filename = args.filename ? String(args.filename) : undefined;
       const out = await store.exportActiveDocx(filename);
-      return JSON.stringify({ ok: Boolean(out), outputPath: out });
+      return out
+        ? toolOk({ ok: true, outputPath: out })
+        : toolErr({ ok: false, outputPath: null });
     }
 
     case "export_pdf": {
       const filename = args.filename ? String(args.filename) : undefined;
       const res = await store.exportActivePdf(filename);
-      return JSON.stringify(
-        res ?? { ok: false, message: "用户取消导出或未生成输出路径" }
-      );
+      if (!res) {
+        return toolErr({ ok: false, message: "用户取消导出或未生成输出路径" });
+      }
+      return res.ok || res.fallbackPrint ? toolOk(res) : toolErr(res);
     }
 
     default:
-      return JSON.stringify({ error: `未知工具: ${name}` });
+      return toolErr({ error: `未知工具: ${name}` });
   }
 }
 
@@ -2228,6 +2244,8 @@ interface StreamTurnResult {
   aborted: boolean;
 }
 
+let activeBrowserAbortController: AbortController | null = null;
+
 async function runSingleLlmTurn(
   apiMessages: ChatApiMessage[],
   onDeltaContent: (text: string) => void,
@@ -2267,7 +2285,7 @@ async function runSingleLlmTurn(
           if (!toolAcc[idx]) {
             toolAcc[idx] = {
               id: tc.id || `call-${idx}-${Date.now()}`,
-              name: tc.function?.name || "",
+              name: "",
               arguments: "",
             };
           } else if (tc.id) {
@@ -2287,44 +2305,6 @@ async function runSingleLlmTurn(
     }
   };
 
-  if (isTauriRuntime()) {
-    return new Promise<StreamTurnResult>((resolve, reject) => {
-      let settled = false;
-      let unlisten: (() => void) | null = null;
-
-      const finish = (err?: string) => {
-        if (settled) return;
-        settled = true;
-        if (unlisten) unlisten();
-        if (err) {
-          reject(new Error(err));
-        } else {
-          resolve({
-            content: accContent,
-            toolCalls: Object.values(toolAcc),
-            aborted: !useAppStore.getState().isAgentRunning,
-          });
-        }
-      };
-
-      subscribeLlmStream(requestId, {
-        onChunk: parseSseData,
-        onDone: () => finish(),
-        onError: (err) => finish(err),
-      })
-        .then((u) => {
-          unlisten = u;
-          return llmChatStream({
-            requestId,
-            baseUrl: cfg.baseUrl,
-            apiKey: cfg.apiKey,
-            payloadJson: JSON.stringify(payload),
-          });
-        })
-        .catch((e) => finish(String(e)));
-    });
-  }
-
   // Fallback for browser dev mode (non-Tauri)
   const browserCheck = validateProviderExecution(cfg, {
     isDesktop: false,
@@ -2340,56 +2320,86 @@ async function runSingleLlmTurn(
     browserCheck.chatCompletionsUrl,
     browserCheck.origin
   );
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}),
-    },
-    body: JSON.stringify(payload),
-  });
-  if (resp.redirected || (resp.status >= 300 && resp.status < 400)) {
-    throw new Error("私有端点请求返回重定向，已拒绝跟随以防正文跨源泄漏");
-  }
 
-  if (!resp.ok || !resp.body) {
-    throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
-  }
+  const abortController = new AbortController();
+  activeBrowserAbortController = abortController;
 
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: abortController.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (resp.redirected || (resp.status >= 300 && resp.status < 400)) {
+      throw new Error("私有端点请求返回重定向，已拒绝跟随以防正文跨源泄漏");
+    }
 
-  while (true) {
-    if (!useAppStore.getState().isAgentRunning) break;
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl = buf.indexOf("\n");
-    while (nl !== -1) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (line.startsWith("data:")) {
-        const d = line.slice(5).trim();
-        if (d === "[DONE]") {
-          return {
-            content: accContent,
-            toolCalls: Object.values(toolAcc),
-            aborted: false,
-          };
-        }
-        if (d) parseSseData(d);
+    if (!resp.ok || !resp.body) {
+      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+
+    while (true) {
+      if (abortController.signal.aborted || !useAppStore.getState().isAgentRunning) {
+        await reader.cancel().catch(() => {});
+        return {
+          content: accContent,
+          toolCalls: Object.values(toolAcc),
+          aborted: true,
+        };
       }
-      nl = buf.indexOf("\n");
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl = buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line.startsWith("data:")) {
+          const d = line.slice(5).trim();
+          if (d === "[DONE]") {
+            return {
+              content: accContent,
+              toolCalls: Object.values(toolAcc),
+              aborted: false,
+            };
+          }
+          if (d) parseSseData(d);
+        }
+        nl = buf.indexOf("\n");
+      }
+    }
+
+    return {
+      content: accContent,
+      toolCalls: Object.values(toolAcc),
+      aborted: abortController.signal.aborted || !useAppStore.getState().isAgentRunning,
+    };
+  } catch (err) {
+    if (
+      abortController.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      return {
+        content: accContent,
+        toolCalls: Object.values(toolAcc),
+        aborted: true,
+      };
+    }
+    throw err;
+  } finally {
+    if (activeBrowserAbortController === abortController) {
+      activeBrowserAbortController = null;
     }
   }
-
-  return {
-    content: accContent,
-    toolCalls: Object.values(toolAcc),
-    aborted: !useAppStore.getState().isAgentRunning,
-  };
 }
 
 // =========================================================================
@@ -3787,7 +3797,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       ...store.piSidecarStatus,
       running: true,
       instanceId: evInstanceId,
-      lastError: null,
+      lastError: undefined,
     });
     if (evType === "state") {
       alignConfigRevisionFromServer(ev.configRevision);
@@ -4636,7 +4646,7 @@ async function ensurePiListenersWired(): Promise<void> {
           }
 
           try {
-            const result = await executeTool(
+            const outcome = await executeTool(
               req.name,
               JSON.stringify(req.args ?? {})
             );
@@ -4652,8 +4662,8 @@ async function ensurePiListenersWired(): Promise<void> {
               {
                 type: "tool_call_result",
                 callId: req.callId,
-                result,
-                isError: false,
+                result: outcome.result,
+                isError: outcome.isError,
               },
               reqInstanceId
             );
@@ -5587,7 +5597,7 @@ export async function clearPiProviderApiKey(
 }
 
 export async function stopAgentExecution(): Promise<void> {
-  const { activeRequestId, setAgentRunning } = useAppStore.getState();
+  const { setAgentRunning } = useAppStore.getState();
   if (isTauriRuntime()) {
     const abortInstanceId = activeAssistantInstanceId ?? currentSidecarInstanceId;
     if (abortInstanceId !== null && !isSidecarInstanceExited(abortInstanceId)) {
@@ -5600,9 +5610,11 @@ export async function stopAgentExecution(): Promise<void> {
     setAgentRunning(false, null);
     return;
   }
+  const controller = activeBrowserAbortController;
+  activeBrowserAbortController = null;
   setAgentRunning(false, null);
-  if (activeRequestId) {
-    await llmCancelStream(activeRequestId);
+  if (controller) {
+    controller.abort();
   }
 }
 
@@ -5675,6 +5687,11 @@ export async function resetAgentSession(): Promise<boolean> {
   const store = useAppStore.getState();
   if (!isTauriRuntime()) {
     sessionTransitionGeneration += 1;
+    const controller = activeBrowserAbortController;
+    activeBrowserAbortController = null;
+    if (controller) {
+      controller.abort();
+    }
     store.clearMessages();
     store.setActiveSessionId(null);
     store.setQueuedSteerCount(0);
@@ -5957,12 +5974,11 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
           tools: [...allToolLogs],
         });
 
-        const resultStr = await executeTool(tc.name, tc.arguments);
-        const hasErr = resultStr.includes('"error"');
+        const outcome = await executeTool(tc.name, tc.arguments);
         allToolLogs[logIdx] = {
           ...allToolLogs[logIdx],
-          resultPreview: resultStr.slice(0, 180),
-          status: hasErr ? "error" : "done",
+          resultPreview: outcome.result.slice(0, 180),
+          status: outcome.isError ? "error" : "done",
         };
         useAppStore.getState().updateMessage(assistantMsgId, {
           tools: [...allToolLogs],
@@ -5972,7 +5988,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
           role: "tool",
           tool_call_id: tc.id,
           name: tc.name,
-          content: resultStr,
+          content: outcome.result,
         });
       }
 

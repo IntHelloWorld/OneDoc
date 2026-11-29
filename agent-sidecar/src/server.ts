@@ -30,6 +30,7 @@ import {
   estimateTranscriptTokens,
   listSessions,
   loadSession,
+  replaceSessionMessages,
   saveSessionMeta,
 } from "./sessionStore.js";
 import {
@@ -95,7 +96,7 @@ export function createSidecarRuntime(
     docKey: null,
   };
 
-  const bridge = new HostToolBridge();
+  const bridge = new HostToolBridge(emit);
   const tools = createOneDocTools(bridge);
   const authManager = new PiAuthManager(
     activeModels,
@@ -654,27 +655,58 @@ export function createSidecarRuntime(
       }
 
       case "compact": {
-        if (agent.state.isStreaming) {
-          throw new Error("生成进行中，无法立即压缩上下文");
-        }
-        const res = await compactAgentTranscript({
-          messages: agent.state.messages,
-          model: agent.state.model,
-          streamFn,
-          keepRecent: 6,
+        return enqueueSessionOp(async () => {
+          if (agent.state.isStreaming) {
+            throw new Error("生成进行中，无法立即压缩上下文");
+          }
+          const targetSessionId = currentSessionId;
+          const targetWorkspacePath = config.workspacePath;
+          const targetDocKey = currentDocKey;
+          const res = await compactAgentTranscript({
+            messages: agent.state.messages,
+            model: agent.state.model,
+            streamFn,
+            keepRecent: 6,
+          });
+          if (res.removedCount > 0) {
+            if (
+              targetWorkspacePath &&
+              !suppressedPersistenceSessionIds.has(targetSessionId)
+            ) {
+              const existingTitle = loadSession(
+                targetWorkspacePath,
+                targetSessionId
+              )?.meta?.title;
+              replaceSessionMessages(
+                targetWorkspacePath,
+                targetSessionId,
+                res.compactedMessages
+              );
+              const meta = buildSessionSummary({
+                sessionId: targetSessionId,
+                docKey: targetDocKey,
+                agentMessages: res.compactedMessages,
+                updatedAt: new Date().toISOString(),
+                existingTitle,
+              });
+              if (meta) {
+                saveSessionMeta(targetWorkspacePath, meta);
+              }
+            }
+            agent.state.messages = res.compactedMessages;
+            lastPersistedCount = agent.state.messages.length;
+          }
+          emit({
+            type: "compacted",
+            removedCount: res.removedCount,
+            summary: res.summary,
+            messageCount: res.compactedMessages.length,
+          });
+          return {
+            removedCount: res.removedCount,
+            messageCount: res.compactedMessages.length,
+          };
         });
-        agent.state.messages = res.compactedMessages;
-        lastPersistedCount = agent.state.messages.length;
-        emit({
-          type: "compacted",
-          removedCount: res.removedCount,
-          summary: res.summary,
-          messageCount: res.compactedMessages.length,
-        });
-        return {
-          removedCount: res.removedCount,
-          messageCount: res.compactedMessages.length,
-        };
       }
 
       case "reset": {

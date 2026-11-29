@@ -1,8 +1,13 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { emitEvent } from "./protocol.js";
+import { emitEvent, type RpcEvent } from "./protocol.js";
+
+export interface HostToolOutcome {
+  result: string;
+  isError: boolean;
+}
 
 interface PendingToolCall {
-  resolve: (result: string) => void;
+  resolve: (outcome: HostToolOutcome) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
@@ -10,18 +15,20 @@ interface PendingToolCall {
 export class HostToolBridge {
   private pending = new Map<string, PendingToolCall>();
 
+  constructor(private readonly emit: (ev: RpcEvent) => void = emitEvent) {}
+
   callHostTool(
     callId: string,
     name: string,
     args: unknown,
     signal?: AbortSignal,
     timeoutMs = 60000
-  ): Promise<string> {
+  ): Promise<HostToolOutcome> {
     if (signal?.aborted) {
       return Promise.reject(new Error("工具调用已取消"));
     }
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<HostToolOutcome>((resolve, reject) => {
       const cleanup = () => {
         const entry = this.pending.get(callId);
         if (entry) {
@@ -55,7 +62,7 @@ export class HostToolBridge {
 
       signal?.addEventListener("abort", onAbort, { once: true });
 
-      emitEvent({
+      this.emit({
         type: "tool_call_request",
         callId,
         name,
@@ -64,14 +71,10 @@ export class HostToolBridge {
     });
   }
 
-  resolveHostResult(callId: string, result: string, isError?: boolean): void {
+  resolveHostResult(callId: string, result: string, isError = false): void {
     const entry = this.pending.get(callId);
     if (!entry) return;
-    if (isError) {
-      entry.reject(new Error(result));
-    } else {
-      entry.resolve(result);
-    }
+    entry.resolve({ result, isError: Boolean(isError) });
   }
 }
 
@@ -96,16 +99,18 @@ function makeHostTool(
       signal?: AbortSignal
     ): Promise<AgentToolResult<unknown>> => {
       try {
-        const resultText = await bridge.callHostTool(
+        const outcome = await bridge.callHostTool(
           toolCallId,
           def.name,
           params,
           signal
         );
         return {
-          content: [{ type: "text", text: resultText }],
-          details: { toolName: def.name },
-          isError: resultText.includes('"error"'),
+          content: [{ type: "text", text: outcome.result }],
+          details: outcome.isError
+            ? { toolName: def.name, error: outcome.result }
+            : { toolName: def.name },
+          isError: outcome.isError,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

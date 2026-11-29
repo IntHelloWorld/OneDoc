@@ -193,8 +193,8 @@ export interface WorkspaceWatchStatus {
   watchId: number;
   active: boolean;
   state: string;
-  rootPath: string | null;
-  reason: string | null;
+  rootPath?: string;
+  reason?: string;
 }
 
 export async function getWorkspaceWatchStatus(
@@ -274,17 +274,6 @@ export async function searchWorkspace(
     maxResults: maxResults ?? null,
     caseSensitive: caseSensitive ?? null,
   });
-}
-
-export async function loadWorkspaceStyles(rootPath: string): Promise<StyleProfile[]> {
-  return invoke<StyleProfile[]>("load_workspace_styles", { rootPath });
-}
-
-export async function saveWorkspaceStyle(
-  rootPath: string,
-  profile: StyleProfile
-): Promise<void> {
-  return invoke<void>("save_workspace_style", { rootPath, profile });
 }
 
 export async function listInstalledStyles(): Promise<StyleProfile[]> {
@@ -415,7 +404,8 @@ export async function exportDocxRedline(
   proposedDoc: DocDocument,
   style: StyleProfile,
   outputPath: string,
-  author?: string
+  author?: string,
+  odPath?: string | null
 ): Promise<string> {
   const preparedBase = prepareDocForCompile(baseDoc, style);
   const preparedProposed = prepareDocForCompile(proposedDoc, style);
@@ -425,6 +415,7 @@ export async function exportDocxRedline(
     style,
     outputPath,
     author: author ?? null,
+    odPath: odPath ?? null,
   });
 }
 
@@ -433,7 +424,8 @@ export async function exportPdf(
   style: StyleProfile,
   outputPath: string,
   workspaceRoot?: string | null,
-  htmlContent?: string | null
+  htmlContent?: string | null,
+  odPath?: string | null
 ): Promise<PdfExportResult> {
   const preparedDoc = prepareDocForCompile(doc, style);
   return invoke<PdfExportResult>("export_pdf", {
@@ -442,6 +434,7 @@ export async function exportPdf(
     outputPath,
     workspaceRoot: workspaceRoot ?? null,
     htmlContent: htmlContent ?? null,
+    odPath: odPath ?? null,
   });
 }
 
@@ -477,13 +470,6 @@ export async function applyRoleMappingToProfile(
     analysis,
     mapping,
   });
-}
-
-export async function importDocxToAst(
-  path: string,
-  styleProfileId: string
-): Promise<DocDocument> {
-  return invoke<DocDocument>("import_docx_to_ast", { path, styleProfileId });
 }
 
 export async function importDocxToAstWithMapping(
@@ -528,68 +514,6 @@ export async function patchDocx(
 
 export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
-}
-
-export async function llmChatStream(params: {
-  requestId: string;
-  baseUrl: string;
-  apiKey: string;
-  payloadJson: string;
-}): Promise<void> {
-  return invoke<void>("llm_chat_stream", params);
-}
-
-export async function llmCancelStream(requestId: string): Promise<void> {
-  return invoke<void>("llm_cancel_stream", { requestId });
-}
-
-export async function llmTestConnection(params: {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}): Promise<string> {
-  return invoke<string>("llm_test_connection", params);
-}
-
-export interface StreamListeners {
-  onChunk: (data: string) => void;
-  onDone: () => void;
-  onError: (err: string) => void;
-}
-
-export async function subscribeLlmStream(
-  requestId: string,
-  handlers: StreamListeners
-): Promise<() => void> {
-  const unlisteners: UnlistenFn[] = [];
-
-  unlisteners.push(
-    await listen<{ requestId: string; data: string }>("llm-stream-chunk", (ev) => {
-      if (ev.payload.requestId === requestId) {
-        handlers.onChunk(ev.payload.data);
-      }
-    })
-  );
-
-  unlisteners.push(
-    await listen<{ requestId: string }>("llm-stream-done", (ev) => {
-      if (ev.payload.requestId === requestId) {
-        handlers.onDone();
-      }
-    })
-  );
-
-  unlisteners.push(
-    await listen<{ requestId: string; error: string }>("llm-stream-error", (ev) => {
-      if (ev.payload.requestId === requestId) {
-        handlers.onError(ev.payload.error);
-      }
-    })
-  );
-
-  return () => {
-    unlisteners.forEach((u) => u());
-  };
 }
 
 export async function piSidecarStatus(): Promise<PiSidecarStatus> {

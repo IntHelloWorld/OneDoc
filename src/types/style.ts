@@ -159,7 +159,7 @@ export interface InferredRoleCluster {
   paragraphCount: number;
   sampleTexts: string[];
   spec: TextStyleSpec;
-  detectedNumberingPattern?: string | null;
+  detectedNumberingPattern?: string;
 }
 
 export interface DocxStyleAnalysis {

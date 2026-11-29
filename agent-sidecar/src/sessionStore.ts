@@ -300,6 +300,39 @@ function readSessionMetaFile(
   };
 }
 
+function writeFileAtomic(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmpPath, "w", 0o600);
+    fs.writeFileSync(fd, content, "utf-8");
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error during cleanup
+      }
+    }
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    } catch {
+      // ignore temp cleanup error
+    }
+    throw err;
+  }
+}
+
 export function appendSessionMessages(
   workspacePath: string | null | undefined,
   sessionId: string,
@@ -321,6 +354,25 @@ export function appendSessionMessages(
   }
 }
 
+/**
+ * Atomically replaces `<sessionId>.jsonl` with the provided transcript messages
+ * (excluding leading system prompts). Used after context compaction so reloading
+ * the session never resurrects compacted messages.
+ */
+export function replaceSessionMessages(
+  workspacePath: string | null | undefined,
+  sessionId: string,
+  messages: AgentMessage[]
+): void {
+  if (!workspacePath || !sessionId?.trim()) return;
+  const file = sessionFilePath(workspacePath, sessionId);
+  const lines = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => JSON.stringify(m))
+    .join("\n");
+  writeFileAtomic(file, lines ? `${lines}\n` : "");
+}
+
 export function saveSessionMeta(
   workspacePath: string | null | undefined,
   meta: SessionSummary
@@ -328,8 +380,7 @@ export function saveSessionMeta(
   if (!workspacePath || !meta.sessionId?.trim()) return;
   try {
     const file = sessionMetaPath(workspacePath, meta.sessionId);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(meta, null, 2), "utf-8");
+    writeFileAtomic(file, JSON.stringify(meta, null, 2));
   } catch (err) {
     process.stderr.write(
       `[pi-sidecar] session meta persist failed: ${String(err)}\n`

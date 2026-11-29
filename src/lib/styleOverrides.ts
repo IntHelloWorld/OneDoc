@@ -197,12 +197,43 @@ export function unescapePointerToken(token: string): string {
   return token.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
+export const MAX_STYLE_ID_LEN = 128;
+
+const WINDOWS_RESERVED_STYLE_ID_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+export function isWindowsReservedStyleId(id: string): boolean {
+  return WINDOWS_RESERVED_STYLE_ID_RE.test(id);
+}
+
+/**
+ * Sanitize an arbitrary candidate string into a valid OneDoc style ID
+ * aligned with Rust `style_store::validate_style_id`:
+ * - Allowed characters: `[A-Za-z0-9_-]`
+ * - Trims leading/trailing hyphens
+ * - Max length: 128 characters
+ * - Guards Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`)
+ */
+export function sanitizeStyleId(rawId: string): string {
+  const cleaned = rawId
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_STYLE_ID_LEN);
+  if (!cleaned) {
+    return `custom-${Date.now().toString(36)}`;
+  }
+  if (isWindowsReservedStyleId(cleaned)) {
+    return `custom-${cleaned.toLowerCase()}`;
+  }
+  return cleaned;
+}
+
 /**
  * Parse an RFC 6901 JSON Pointer into reference tokens.
- * Returns `null` for syntactically invalid pointers or unsafe prototype keys.
+ * Aligned with Rust `style_store::decode_json_pointer`: rejects empty `""`,
+ * non-`/` prefixes, malformed `~` escapes, and prototype pollution keys.
  */
 export function parseJsonPointer(pointer: string): string[] | null {
-  if (pointer === "") return [];
   if (!pointer.startsWith("/")) return null;
   const rawTokens = pointer.slice(1).split("/");
   const tokens: string[] = [];
@@ -380,19 +411,41 @@ function isKnownOptionalStylePointer(tokens: readonly string[]): boolean {
 }
 
 /**
- * Validate effective StyleProfile geometric and typographic invariants.
+ * Validate effective StyleProfile schema types, geometric, and typographic invariants
+ * (strictly aligned with Rust `models::StyleProfile` — zero defensive coercion).
  * Returns a clear Chinese error message if invalid, or `null` if valid.
  */
 export function validateStyleProfile(profile: StyleProfile): string | null {
-  const { page, typography, table } = profile;
+  if (!isPlainObject(profile)) {
+    return "样式配置必须为对象";
+  }
 
-  if (!page || typeof page !== "object") {
+  for (const field of ["id", "name", "description", "category"] as const) {
+    if (typeof profile[field] !== "string") {
+      return `样式字段 "${field}" 必须为字符串`;
+    }
+  }
+  if (
+    profile.schemaVersion !== undefined &&
+    (typeof profile.schemaVersion !== "number" ||
+      !Number.isInteger(profile.schemaVersion) ||
+      profile.schemaVersion < 0)
+  ) {
+    return `样式字段 "schemaVersion" 必须为非负整数`;
+  }
+
+  const { page, headerFooter, colors, typography, numbering, table } = profile;
+
+  if (!isPlainObject(page)) {
     return "样式缺少有效的页面设置 (page)";
   }
-  if (!Number.isFinite(page.widthMm) || page.widthMm <= 0) {
+  if (typeof page.size !== "string") {
+    return `页面纸张规格 (page.size) 必须为字符串`;
+  }
+  if (typeof page.widthMm !== "number" || !Number.isFinite(page.widthMm) || page.widthMm <= 0) {
     return `页面宽度必须大于 0（当前为 ${page.widthMm}mm）`;
   }
-  if (!Number.isFinite(page.heightMm) || page.heightMm <= 0) {
+  if (typeof page.heightMm !== "number" || !Number.isFinite(page.heightMm) || page.heightMm <= 0) {
     return `页面高度必须大于 0（当前为 ${page.heightMm}mm）`;
   }
   const margins = [
@@ -402,7 +455,7 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     ["右边距", page.marginRightMm],
   ] as const;
   for (const [label, val] of margins) {
-    if (!Number.isFinite(val) || val < 0) {
+    if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
       return `页面${label}不能为负数或非数值（当前为 ${val}mm）`;
     }
   }
@@ -413,35 +466,190 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     return `版心高度非法：上下页边距之和 (${page.marginTopMm} + ${page.marginBottomMm}mm) 必须小于纸张高度 (${page.heightMm}mm)`;
   }
 
-  if (!typography || typeof typography !== "object") {
+  if (!isPlainObject(headerFooter)) {
+    return "样式缺少有效的页眉页脚设置 (headerFooter)";
+  }
+  for (const field of [
+    "showHeader",
+    "headerBorderBottom",
+    "showFooter",
+    "showPageNumber",
+  ] as const) {
+    if (typeof headerFooter[field] !== "boolean") {
+      return `页眉页脚字段 "headerFooter.${field}" 必须为布尔值`;
+    }
+  }
+  for (const field of [
+    "headerText",
+    "footerText",
+    "pageNumberFormat",
+    "pageNumberAlign",
+  ] as const) {
+    if (typeof headerFooter[field] !== "string") {
+      return `页眉页脚字段 "headerFooter.${field}" 必须为字符串`;
+    }
+  }
+  for (const field of ["differentFirstPage", "differentOddEven"] as const) {
+    if (
+      headerFooter[field] !== undefined &&
+      typeof headerFooter[field] !== "boolean"
+    ) {
+      return `页眉页脚可选字段 "headerFooter.${field}" 必须为布尔值`;
+    }
+  }
+  for (const field of [
+    "evenHeaderText",
+    "firstPageHeaderText",
+    "firstPageFooterText",
+  ] as const) {
+    if (
+      headerFooter[field] !== undefined &&
+      typeof headerFooter[field] !== "string"
+    ) {
+      return `页眉页脚可选字段 "headerFooter.${field}" 必须为字符串`;
+    }
+  }
+
+  if (!isPlainObject(colors)) {
+    return "样式缺少有效的主题色配置 (colors)";
+  }
+  for (const field of [
+    "primary",
+    "accent",
+    "text",
+    "muted",
+    "border",
+    "tableHeaderBg",
+    "tableZebraBg",
+    "calloutBg",
+  ] as const) {
+    if (typeof colors[field] !== "string") {
+      return `主题色字段 "colors.${field}" 必须为字符串`;
+    }
+  }
+
+  if (!isPlainObject(typography)) {
     return "样式缺少有效的字号排版配置 (typography)";
   }
   for (const role of TYPOGRAPHY_ROLES) {
     const spec: TextStyleSpec | undefined = typography[role];
-    if (!spec || typeof spec !== "object") {
+    if (!isPlainObject(spec)) {
       return `样式缺少角色 "${role}" 的排版配置`;
     }
-    if (!Number.isFinite(spec.sizePt) || spec.sizePt <= 0) {
+    for (const field of [
+      "fontZh",
+      "fontEn",
+      "color",
+      "align",
+      "lineSpacingRule",
+    ] as const) {
+      if (typeof spec[field] !== "string") {
+        return `角色 "${role}" 的字段 "${field}" 必须为字符串`;
+      }
+    }
+    for (const field of ["bold", "italic"] as const) {
+      if (typeof spec[field] !== "boolean") {
+        return `角色 "${role}" 的字段 "${field}" 必须为布尔值`;
+      }
+    }
+    if (typeof spec.sizePt !== "number" || !Number.isFinite(spec.sizePt) || spec.sizePt <= 0) {
       return `角色 "${role}" 的字号必须大于 0pt（当前为 ${spec.sizePt}）`;
     }
-    if (!Number.isFinite(spec.lineSpacingValue) || spec.lineSpacingValue <= 0) {
+    if (
+      typeof spec.lineSpacingValue !== "number" ||
+      !Number.isFinite(spec.lineSpacingValue) ||
+      spec.lineSpacingValue <= 0
+    ) {
       return `角色 "${role}" 的行距值必须大于 0（当前为 ${spec.lineSpacingValue}）`;
     }
-    if (!Number.isFinite(spec.spaceBeforePt) || spec.spaceBeforePt < 0) {
+    if (
+      typeof spec.spaceBeforePt !== "number" ||
+      !Number.isFinite(spec.spaceBeforePt) ||
+      spec.spaceBeforePt < 0
+    ) {
       return `角色 "${role}" 的段前间距不能为负数（当前为 ${spec.spaceBeforePt}）`;
     }
-    if (!Number.isFinite(spec.spaceAfterPt) || spec.spaceAfterPt < 0) {
+    if (
+      typeof spec.spaceAfterPt !== "number" ||
+      !Number.isFinite(spec.spaceAfterPt) ||
+      spec.spaceAfterPt < 0
+    ) {
       return `角色 "${role}" 的段后间距不能为负数（当前为 ${spec.spaceAfterPt}）`;
     }
     if (
+      typeof spec.firstLineIndentChars !== "number" ||
       !Number.isFinite(spec.firstLineIndentChars) ||
       spec.firstLineIndentChars < 0
     ) {
       return `角色 "${role}" 的首行缩进不能为负数（当前为 ${spec.firstLineIndentChars}）`;
     }
+    for (const field of ["keepWithNext", "borderBottom"] as const) {
+      if (spec[field] !== undefined && typeof spec[field] !== "boolean") {
+        return `角色 "${role}" 的可选字段 "${field}" 必须为布尔值`;
+      }
+    }
+    if (
+      spec.backgroundColor !== undefined &&
+      typeof spec.backgroundColor !== "string"
+    ) {
+      return `角色 "${role}" 的可选字段 "backgroundColor" 必须为字符串`;
+    }
   }
 
-  if (table && (!Number.isFinite(table.cellPaddingPt) || table.cellPaddingPt < 0)) {
+  if (!isPlainObject(numbering)) {
+    return "样式缺少有效的多级编号配置 (numbering)";
+  }
+  if (typeof numbering.enabled !== "boolean") {
+    return `编号配置字段 "numbering.enabled" 必须为布尔值`;
+  }
+  for (const field of [
+    "h1Pattern",
+    "h2Pattern",
+    "h3Pattern",
+    "h4Pattern",
+  ] as const) {
+    if (typeof numbering[field] !== "string") {
+      return `编号配置字段 "numbering.${field}" 必须为字符串`;
+    }
+  }
+  for (const field of ["schemeId", "suffix", "exportMode"] as const) {
+    if (
+      numbering[field] !== undefined &&
+      typeof numbering[field] !== "string"
+    ) {
+      return `编号配置可选字段 "numbering.${field}" 必须为字符串`;
+    }
+  }
+  if (
+    numbering.unnumberedTitles !== undefined &&
+    (!Array.isArray(numbering.unnumberedTitles) ||
+      !numbering.unnumberedTitles.every((item) => typeof item === "string"))
+  ) {
+    return `编号配置可选字段 "numbering.unnumberedTitles" 必须为字符串数组`;
+  }
+
+  if (!isPlainObject(table)) {
+    return "样式缺少有效的表格样式配置 (table)";
+  }
+  for (const field of [
+    "style",
+    "borderColor",
+    "headerBg",
+    "headerTextColor",
+    "zebraBg",
+  ] as const) {
+    if (typeof table[field] !== "string") {
+      return `表格样式字段 "table.${field}" 必须为字符串`;
+    }
+  }
+  if (typeof table.repeatHeader !== "boolean") {
+    return `表格样式字段 "table.repeatHeader" 必须为布尔值`;
+  }
+  if (
+    typeof table.cellPaddingPt !== "number" ||
+    !Number.isFinite(table.cellPaddingPt) ||
+    table.cellPaddingPt < 0
+  ) {
     return `表格单元格内边距不能为负数（当前为 ${table.cellPaddingPt}）`;
   }
 

@@ -18,7 +18,6 @@ interface MockBridgeController {
     command: Record<string, unknown>;
     expectedInstanceId?: number | null;
   }>;
-  llmCancelCalls: string[];
   toolRequestHandler: ((req: ToolRequestPayload) => void | Promise<void>) | null;
   agentEventHandler: ((ev: Record<string, unknown>) => void) | null;
   sidecarExitHandler: ((ev: PiSidecarExitEvent) => void) | null;
@@ -29,7 +28,6 @@ const bridge: MockBridgeController = {
   isTauri: true,
   instanceId: 1,
   sentCommands: [],
-  llmCancelCalls: [],
   toolRequestHandler: null,
   agentEventHandler: null,
   sidecarExitHandler: null,
@@ -40,7 +38,6 @@ function resetBridgeController(): void {
   bridge.isTauri = true;
   bridge.instanceId = 1;
   bridge.sentCommands = [];
-  bridge.llmCancelCalls = [];
   bridge.toolRequestHandler = null;
   bridge.agentEventHandler = null;
   bridge.sidecarExitHandler = null;
@@ -55,12 +52,10 @@ vi.mock("../tauriBridge", async (importOriginal) => {
     piStartSidecar: vi.fn(async (): Promise<PiSidecarStatus> => ({
       running: true,
       instanceId: bridge.instanceId,
-      lastError: null,
     })),
     piSidecarStatus: vi.fn(async (): Promise<PiSidecarStatus> => ({
       running: true,
       instanceId: bridge.instanceId,
-      lastError: null,
     })),
     piSendCommand: vi.fn(
       async (
@@ -183,9 +178,6 @@ vi.mock("../tauriBridge", async (importOriginal) => {
         };
       }
     ),
-    llmCancelStream: vi.fn(async (requestId: string) => {
-      bridge.llmCancelCalls.push(requestId);
-    }),
     openExternalUrl: vi.fn(async () => {}),
     checkInstalledFonts: vi.fn(async (fonts: string[]) =>
       fonts.map((font) => ({ font, installed: true }))
@@ -526,66 +518,71 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     ]);
   });
 
-  // Known Phase 1 bug B2: agentEngine.ts:4656 hardcodes `isError: false` even when executeTool
-  // returns a structured `{ error: "..." }` failure payload.
-  it("characterizes B2 current Sidecar tool_call_result hardcoding isError: false on error payload", async () => {
+  it("propagates real boolean isError in Sidecar tool_call_result (true on tool failure, false when content contains '\"error\"') (B2)", async () => {
     const { useAppStore } = await import("../../store/useAppStore");
     const { ensurePiSidecarWired } = await import("../agentEngine");
 
     await ensurePiSidecarWired();
+
+    // 1. Failure on read-only PDF -> isError MUST be true
     useAppStore.setState({
       activeFileKind: "pdf",
       activeFilePath: "C:\\ws\\manual.pdf",
       activeFileName: "manual.pdf",
     });
-
     await bridge.toolRequestHandler!({
-      callId: "call-b2-char",
+      callId: "call-b2-err",
       name: "od_tree",
       args: {},
       instanceId: 1,
     });
-    const reply = bridge.sentCommands.find(
+    const errReply = bridge.sentCommands.find(
       (c) =>
         c.command.type === "tool_call_result" &&
-        c.command.callId === "call-b2-char"
+        c.command.callId === "call-b2-err"
     );
-    expect(reply).toBeDefined();
-    expect(JSON.parse(String(reply!.command.result)).error).toBeTruthy();
-    expect(reply!.command.isError).toBe(false);
+    expect(errReply).toBeDefined();
+    expect(errReply!.command.isError).toBe(true);
+    expect(JSON.parse(String(errReply!.command.result)).error).toContain("只读");
+
+    // 2. Successful od_search matching literal "error" -> isError MUST be false
+    const store = useAppStore.getState();
+    store.updateDocument(
+      {
+        ...store.document,
+        blocks: [
+          {
+            type: "paragraph",
+            id: "p1",
+            runs: [{ text: '日志说明：出现 "error" 时请重试。' }],
+          },
+        ],
+      },
+      false
+    );
+    useAppStore.setState({
+      activeFileKind: "od",
+      activeFilePath: "C:\\ws\\doc.od",
+      activeFileName: "doc.od",
+    });
+    await bridge.toolRequestHandler!({
+      callId: "call-b2-ok-literal-error",
+      name: "od_search",
+      args: { query: "error" },
+      instanceId: 1,
+    });
+    const okReply = bridge.sentCommands.find(
+      (c) =>
+        c.command.type === "tool_call_result" &&
+        c.command.callId === "call-b2-ok-literal-error"
+    );
+    expect(okReply).toBeDefined();
+    expect(okReply!.command.isError).toBe(false);
+    expect(String(okReply!.command.result)).toContain('"error"');
+    expect(JSON.parse(String(okReply!.command.result)).totalHits).toBe(1);
   });
 
-  it.fails(
-    "[B2 Phase 1] sends isError: true in tool_call_result when executeTool returns an error JSON payload",
-    async () => {
-      const { useAppStore } = await import("../../store/useAppStore");
-      const { ensurePiSidecarWired } = await import("../agentEngine");
-
-      await ensurePiSidecarWired();
-      useAppStore.setState({
-        activeFileKind: "pdf",
-        activeFilePath: "C:\\ws\\manual.pdf",
-        activeFileName: "manual.pdf",
-      });
-
-      await bridge.toolRequestHandler!({
-        callId: "call-b2-err",
-        name: "od_tree",
-        args: {},
-        instanceId: 1,
-      });
-      const reply = bridge.sentCommands.find(
-        (c) =>
-          c.command.type === "tool_call_result" &&
-          c.command.callId === "call-b2-err"
-      );
-      expect(reply?.command.isError).toBe(true);
-    }
-  );
-
-  // Known Phase 1 bug B2: browser fallback uses `resultStr.includes('"error"')` at agentEngine.ts:5961,
-  // falsely flagging successful `od_search({ query: "error" })` as status="error" because JSON has `"query":"error"`.
-  async function runBrowserSearchForLiteralError() {
+  it("accumulates first-chunk SSE tool_calls.function.name once and does not misclassify successful od_search(query='error') as error (B2)", async () => {
     bridge.isTauri = false;
     const { useAppStore } = await import("../../store/useAppStore");
     const { sendAgentPrompt } = await import("../agentEngine");
@@ -618,10 +615,10 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     globalThis.fetch = vi.fn(async () => {
       fetchCall += 1;
       if (fetchCall === 1) {
+        // Send id + function.name in the FIRST SSE chunk (standard OpenAI format)
+        // to verify function.name is NOT doubled to "od_searchod_search".
         return new Response(
           makeSseStream([
-            // Note: agentEngine.ts:2270+2277 doubles `name` if `name` is present in the first chunk;
-            // send `id` first and `name`+`arguments` in the delta chunk to exercise real `od_search`.
             `data: ${JSON.stringify({
               choices: [
                 {
@@ -630,20 +627,6 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
                       {
                         index: 0,
                         id: "tc-search-literal-error",
-                        function: { arguments: "" },
-                      },
-                    ],
-                  },
-                },
-              ],
-            })}\n\n`,
-            `data: ${JSON.stringify({
-              choices: [
-                {
-                  delta: {
-                    tool_calls: [
-                      {
-                        index: 0,
                         function: {
                           name: "od_search",
                           arguments: JSON.stringify({ query: "error" }),
@@ -676,61 +659,59 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     const assistantMsg = [...useAppStore.getState().messages]
       .reverse()
       .find((m) => m.role === "assistant");
-    return {
-      fetchCall,
-      toast: useAppStore.getState().toast,
-      assistantMsg,
-      searchLog: assistantMsg?.tools?.find((t) => t.name === "od_search"),
-    };
-  }
-
-  it("characterizes B2 browser fallback false-positive error status on successful od_search(query='error')", async () => {
-    const { fetchCall, toast, assistantMsg, searchLog } =
-      await runBrowserSearchForLiteralError();
-    expect(toast).toBeNull();
     expect(fetchCall).toBe(2);
     expect(assistantMsg?.error).toBeUndefined();
+    const searchLog = assistantMsg?.tools?.find((t) => t.name === "od_search");
     expect(searchLog).toBeDefined();
     expect(searchLog?.resultPreview).toContain('"totalHits":1');
-    expect(searchLog?.status).toBe("error");
+    expect(searchLog?.status).toBe("done");
   });
 
-  it.fails(
-    '[B2 Phase 1] does not misclassify successful od_search(query="error") as tool error in browser fallback',
-    async () => {
-      const { assistantMsg, searchLog } = await runBrowserSearchForLiteralError();
-      expect(assistantMsg?.error).toBeUndefined();
-      expect(searchLog).toBeDefined();
-      expect(searchLog?.status).toBe("done");
-    }
-  );
-
-  // Known Phase 1 bug B3: stopAgentExecution() calls Tauri `llmCancelStream` in browser (!isTauriRuntime) mode
-  // instead of aborting the active browser fetch via AbortController.
-  it("characterizes B3 current browser stopAgentExecution calling Tauri llmCancelStream", async () => {
+  it("aborts in-flight browser fetch via AbortController when stopAgentExecution() is called in non-Tauri mode (B3)", async () => {
     bridge.isTauri = false;
     const { useAppStore } = await import("../../store/useAppStore");
-    const { stopAgentExecution } = await import("../agentEngine");
+    const { sendAgentPrompt, stopAgentExecution } = await import("../agentEngine");
 
-    useAppStore.getState().setAgentRunning(true, "browser-req-1");
+    const store = useAppStore.getState();
+    store.setProviderConfig({
+      ...store.providerConfig,
+      mode: "custom",
+      id: "custom",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "qwen2.5",
+    });
+
+    let capturedSignal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          capturedSignal = init?.signal ?? undefined;
+          capturedSignal?.addEventListener("abort", () => {
+            const abortErr = new Error("The operation was aborted");
+            abortErr.name = "AbortError";
+            reject(abortErr);
+          });
+        })
+    ) as typeof fetch;
+
+    const promptPromise = sendAgentPrompt("请长文生成");
+    await flushMicrotasks();
+
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal!.aborted).toBe(false);
+    expect(useAppStore.getState().isAgentRunning).toBe(true);
+
     await stopAgentExecution();
+    await promptPromise;
 
+    expect(capturedSignal!.aborted).toBe(true);
     expect(useAppStore.getState().isAgentRunning).toBe(false);
-    expect(bridge.llmCancelCalls).toEqual(["browser-req-1"]);
+    const assistantMsg = [...useAppStore.getState().messages]
+      .reverse()
+      .find((m) => m.role === "assistant");
+    expect(assistantMsg?.isStreaming).toBe(false);
+    expect(assistantMsg?.error).toBeUndefined();
   });
-
-  it.fails(
-    "[B3 Phase 1] stopAgentExecution in browser mode does not invoke Tauri llmCancelStream",
-    async () => {
-      bridge.isTauri = false;
-      const { useAppStore } = await import("../../store/useAppStore");
-      const { stopAgentExecution } = await import("../agentEngine");
-
-      useAppStore.getState().setAgentRunning(true, "browser-req-1");
-      await stopAgentExecution();
-
-      expect(useAppStore.getState().isAgentRunning).toBe(false);
-      expect(bridge.llmCancelCalls).toEqual([]);
-    }
-  );
 });

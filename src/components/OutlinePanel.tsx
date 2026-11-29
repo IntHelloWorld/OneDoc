@@ -154,7 +154,7 @@ export function OutlinePanel() {
     }
 
     return out;
-  }, [doc.blocks]);
+  }, [doc.blocks, headingDisplayMap, activeStyle.numbering]);
 
   if (activeFileKind === "docx" || activeFileKind === "pdf") {
     const extLabel = activeFileKind === "pdf" ? "PDF" : "DOCX";

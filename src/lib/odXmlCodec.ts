@@ -551,6 +551,10 @@ function serializeRuns(
     .join("");
 }
 
+function nonEmptyAttr(val: string | undefined): string | undefined {
+  return val !== undefined && val.trim().length > 0 ? val : undefined;
+}
+
 function attrsToString(attrs: [string, string | undefined][]): string {
   const parts: string[] = [];
   for (const [k, v] of attrs) {
@@ -599,7 +603,7 @@ function serializeBlock(
       ]);
       const suppressNum = Boolean(profile?.numbering.enabled);
       const prefixXml =
-        !suppressNum && block.numPrefix
+        !suppressNum && block.numPrefix && block.numPrefix.trim().length > 0
           ? `<num>${escapeXmlText(block.numPrefix)}</num>`
           : "";
       return `  <${tag}${attrs}>${prefixXml}${escapeXmlText(
@@ -611,7 +615,7 @@ function serializeBlock(
       const effectiveAlign =
         profile && isDefaultParagraphAlign(block.align, profile)
           ? undefined
-          : block.align;
+          : nonEmptyAttr(block.align);
       const attrs = attrsToString([
         idPair(block.id),
         ["align", effectiveAlign],
@@ -631,7 +635,7 @@ function serializeBlock(
       const tag = block.ordered ? "ol" : "ul";
       const attrs = attrsToString([idPair(block.id)]);
       if (block.items.length === 0) {
-        return `  <${tag}${attrs}></${tag}>`;
+        return `  <${tag}${attrs}>\n  </${tag}>`;
       }
       const itemsXml = block.items
         .map(
@@ -649,8 +653,8 @@ function serializeBlock(
     case "quote": {
       const attrs = attrsToString([
         idPair(block.id),
-        ["data-variant", block.variant],
-        ["data-title", block.title],
+        ["data-variant", nonEmptyAttr(block.variant)],
+        ["data-title", nonEmptyAttr(block.title)],
       ]);
       return `  <blockquote${attrs}>${serializeInlineTextWithBreaks(
         block.text
@@ -660,7 +664,7 @@ function serializeBlock(
     case "code_block": {
       const attrs = attrsToString([
         idPair(block.id),
-        ["data-lang", block.language],
+        ["data-lang", nonEmptyAttr(block.language)],
       ]);
       return `  <pre${attrs}><code><![CDATA[${escapeCdata(
         block.code
@@ -684,46 +688,54 @@ function serializeBlock(
         ],
       ]);
       const lines: string[] = [`  <table${attrs}>`];
-      if (block.caption !== undefined && block.caption !== "") {
+      if (block.caption !== undefined && block.caption.trim() !== "") {
         lines.push(`    <caption>${escapeXmlText(block.caption)}</caption>`);
       }
-      if (block.headers.length > 0) {
-        const ths = block.headers
-          .map((h, i) => {
-            const runs = block.headerRuns?.[i];
-            const inner =
-              runs && runs.length > 0
-                ? serializeRuns(
-                    runs,
-                    profile?.typography.tableHeader.color,
-                    stripDefaults
-                  )
-                : serializeInlineTextWithBreaks(h);
-            return `<th>${inner}</th>`;
-          })
-          .join("");
+      const headerCols = Math.max(
+        block.headers.length,
+        block.headerRuns?.length ?? 0
+      );
+      if (headerCols > 0) {
+        const thParts: string[] = [];
+        for (let c = 0; c < headerCols; c++) {
+          const runs = block.headerRuns?.[c];
+          const inner =
+            runs && runs.length > 0
+              ? serializeRuns(
+                  runs,
+                  profile?.typography.tableHeader.color,
+                  stripDefaults
+                )
+              : serializeInlineTextWithBreaks(block.headers[c] ?? "");
+          thParts.push(`<th>${inner}</th>`);
+        }
         lines.push(`    <thead>`);
-        lines.push(`      <tr>${ths}</tr>`);
+        lines.push(`      <tr>${thParts.join("")}</tr>`);
         lines.push(`    </thead>`);
       }
+      const rowCount = Math.max(
+        block.rows.length,
+        block.rowRuns?.length ?? 0
+      );
       lines.push(`    <tbody>`);
-      for (let r = 0; r < block.rows.length; r++) {
-        const row = block.rows[r];
-        const tds = row
-          .map((cell, c) => {
-            const runs = block.rowRuns?.[r]?.[c];
-            const inner =
-              runs && runs.length > 0
-                ? serializeRuns(
-                    runs,
-                    profile?.typography.tableCell.color,
-                    stripDefaults
-                  )
-                : serializeInlineTextWithBreaks(cell);
-            return `<td>${inner}</td>`;
-          })
-          .join("");
-        lines.push(`      <tr>${tds}</tr>`);
+      for (let r = 0; r < rowCount; r++) {
+        const row = block.rows[r] ?? [];
+        const rowRuns = block.rowRuns?.[r];
+        const cols = Math.max(row.length, rowRuns?.length ?? 0, headerCols);
+        const tdParts: string[] = [];
+        for (let c = 0; c < cols; c++) {
+          const runs = rowRuns?.[c];
+          const inner =
+            runs && runs.length > 0
+              ? serializeRuns(
+                  runs,
+                  profile?.typography.tableCell.color,
+                  stripDefaults
+                )
+              : serializeInlineTextWithBreaks(row[c] ?? "");
+          tdParts.push(`<td>${inner}</td>`);
+        }
+        lines.push(`      <tr>${tdParts.join("")}</tr>`);
       }
       lines.push(`    </tbody>`);
       lines.push(`  </table>`);
@@ -732,7 +744,9 @@ function serializeBlock(
 
     case "image": {
       const effectiveAlign =
-        profile && isDefaultImageAlign(block.align) ? undefined : block.align;
+        profile && isDefaultImageAlign(block.align)
+          ? undefined
+          : nonEmptyAttr(block.align);
       const figAttrs = attrsToString([
         idPair(block.id),
         ["data-align", effectiveAlign],
@@ -741,12 +755,14 @@ function serializeBlock(
           block.widthMm !== undefined ? String(block.widthMm) : undefined,
         ],
       ]);
+      const safeSrc =
+        block.src && isSafeImageSrc(block.src) ? block.src.trim() : "";
       const imgAttrs = attrsToString([
-        ["src", block.src],
-        ["alt", block.alt],
+        ["src", safeSrc],
+        ["alt", nonEmptyAttr(block.alt)],
       ]);
       const capXml =
-        block.caption !== undefined && block.caption !== ""
+        block.caption !== undefined && block.caption.trim() !== ""
           ? `<figcaption>${escapeXmlText(block.caption)}</figcaption>`
           : "";
       return `  <figure${figAttrs}><img${imgAttrs} />${capXml}</figure>`;
@@ -755,7 +771,7 @@ function serializeBlock(
     case "toc": {
       const attrs = attrsToString([
         idPair(block.id),
-        ["title", block.title],
+        ["title", nonEmptyAttr(block.title)],
         [
           "max-level",
           block.maxLevel !== undefined ? String(block.maxLevel) : undefined,
@@ -767,9 +783,9 @@ function serializeBlock(
     case "section_break": {
       const attrs = attrsToString([
         idPair(block.id),
-        ["break-type", block.breakType],
-        ["orientation", block.orientation],
-        ["page-number-style", block.pageNumberStyle],
+        ["break-type", nonEmptyAttr(block.breakType)],
+        ["orientation", nonEmptyAttr(block.orientation)],
+        ["page-number-style", nonEmptyAttr(block.pageNumberStyle)],
         [
           "page-number-start",
           block.pageNumberStart !== undefined
@@ -784,7 +800,7 @@ function serializeBlock(
         ],
         ["header-text", block.headerText],
         ["footer-text", block.footerText],
-        ["label", block.label],
+        ["label", nonEmptyAttr(block.label)],
       ]);
       return `  <od-section-break${attrs} />`;
     }
@@ -792,7 +808,7 @@ function serializeBlock(
     case "divider": {
       const attrs = attrsToString([
         idPair(block.id),
-        ["data-style", block.style],
+        ["data-style", nonEmptyAttr(block.style)],
       ]);
       return `  <hr${attrs} />`;
     }
@@ -1253,10 +1269,10 @@ function isSafeColorValue(color: string): boolean {
  * Unified `doc.xml` image src security policy (aligned with Rust `od_format.rs`):
  * ONLY permits:
  * - `assets/<safe-filename>` (single segment under `assets/`, no traversal or backslashes)
- * - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp|tiff);base64,...`
+ * - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp);base64,...`
  * - `http://` or `https://` URLs (retained as-is, never fetched locally)
  * Rejects absolute paths (`C:\...`, `/...`), UNC paths (`\\host\share`), `file:`,
- * `javascript:`, `data:image/svg+xml`, `data:text/html`, and relative `..` paths.
+ * `javascript:`, `data:image/svg+xml`, `data:image/tiff`, `data:text/html`, and relative `..` paths.
  */
 function isSafeImageSrc(src: string): boolean {
   const trimmed = src.trim();
@@ -1265,7 +1281,7 @@ function isSafeImageSrc(src: string): boolean {
     return trimmed !== "assets/." && trimmed !== "assets/..";
   }
   if (/^data:/i.test(trimmed)) {
-    return /^data:image\/(?:png|jpe?g|gif|webp|bmp|tiff?);base64,[A-Za-z0-9+/=\s]+$/i.test(
+    return /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(
       trimmed
     );
   }
@@ -1700,7 +1716,7 @@ function convertTopLevelElementsToBlocks(
         level,
         text,
       };
-      if (numPrefix !== undefined && numPrefix.length > 0) {
+      if (numPrefix !== undefined && numPrefix.trim().length > 0) {
         headingBlock.numPrefix = numPrefix;
       }
       if (numbered !== undefined) {
@@ -1791,7 +1807,7 @@ function convertTopLevelElementsToBlocks(
         id,
         text,
       };
-      if (title !== undefined) qBlock.title = title;
+      if (title !== undefined && title.trim().length > 0) qBlock.title = title;
       if (variant !== undefined) qBlock.variant = variant;
       results.push({ block: qBlock, startLine: el.startLine, endLine: el.endLine });
       continue;
@@ -1820,7 +1836,7 @@ function convertTopLevelElementsToBlocks(
         id,
         code,
       };
-      if (language !== undefined) cBlock.language = language;
+      if (language !== undefined && language.trim().length > 0) cBlock.language = language;
       results.push({ block: cBlock, startLine: el.startLine, endLine: el.endLine });
       continue;
     }
@@ -2001,7 +2017,7 @@ function convertTopLevelElementsToBlocks(
         id,
         src,
       };
-      if (alt !== undefined) imgBlock.alt = alt;
+      if (alt !== undefined && alt.trim().length > 0) imgBlock.alt = alt;
       if (caption !== undefined && caption !== "") imgBlock.caption = caption;
       if (widthMm !== undefined) imgBlock.widthMm = widthMm;
       if (align !== undefined) imgBlock.align = align;
@@ -2029,7 +2045,7 @@ function convertTopLevelElementsToBlocks(
           : undefined;
 
       const tocBlock: Extract<DocBlock, { type: "toc" }> = { type: "toc", id };
-      if (title !== undefined) tocBlock.title = title;
+      if (title !== undefined && title.trim().length > 0) tocBlock.title = title;
       if (maxLevel !== undefined) tocBlock.maxLevel = maxLevel;
 
       results.push({
@@ -2098,7 +2114,7 @@ function convertTopLevelElementsToBlocks(
       }
       if (headerText !== undefined) sbBlock.headerText = headerText;
       if (footerText !== undefined) sbBlock.footerText = footerText;
-      if (label !== undefined) sbBlock.label = label;
+      if (label !== undefined && label.trim().length > 0) sbBlock.label = label;
 
       results.push({
         block: sbBlock,
@@ -3072,278 +3088,4 @@ export function readOdXmlSliceFromAst(
     ...opts,
     ast: { blocks, lineMap, numbering },
   });
-}
-
-export interface ApplyOdXmlEditOptions {
-  oldText: string;
-  newText: string;
-  /**
-   * Optimistic-lock revision token returned by `readOdXmlSlice`:
-   * - When `sectionId` is set, checked against that section slice's revision (enabling conflict-free concurrent edits across different sections).
-   * - When `sectionId` is omitted, checked against the full document's revision.
-   */
-  expectedRevision?: string;
-  sectionId?: string;
-  numbering?: HeadingNumbering;
-  profile?: StyleProfile;
-  allowGenericSafe?: boolean;
-  ast?: AstSliceContext;
-  /**
-   * All block IDs from the baseline document **including blocks deleted by this edit**.
-   * Callers MUST pass the complete baseline ID set so newly created blocks never reuse a deleted
-   * block's ID and trick `docDiff` into aligning a delete+add as a `modified` block.
-   */
-  existingIds?: Set<string>;
-}
-
-export interface ApplyOdXmlEditResult {
-  ok: boolean;
-  xml: string;
-  blocks: DocBlock[];
-  lineMap?: Map<string, [number, number]>;
-  /** Whole-document revision hash after edit (or current whole-document revision on failure) */
-  revision: string;
-  /** Updated section-slice revision when `opts.sectionId` was specified */
-  sectionRevision?: string;
-  warnings: XmlNormalizeWarning[];
-  error?: string;
-  errorLine?: number;
-  conflict?: boolean;
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  let idx = 0;
-  while ((idx = haystack.indexOf(needle, idx)) !== -1) {
-    count++;
-    idx += needle.length;
-  }
-  return count;
-}
-
-/**
- * Apply a targeted XML edit with:
- * - Optimistic concurrency control (`expectedRevision`, section-scoped when `sectionId` is set)
- * - Optional section scoping (`sectionId`, using `opts.ast` `lineMap` when supplied)
- * - Uniqueness check for `oldText`
- * - Automatic restricted-XHTML syntax validation and normalization (errors carry exact line numbers)
- */
-export function applyOdXmlEdit(
-  xml: string,
-  opts: ApplyOdXmlEditOptions
-): ApplyOdXmlEditResult {
-  const normXml = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const currentDocRevision = computeOdXmlRevision(normXml);
-
-  const oldText = opts.oldText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const newText = opts.newText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-
-  let candidateXml: string;
-
-  if (opts.sectionId) {
-    const range = findLineRangeForSectionOrBlock(
-      normXml,
-      opts.sectionId,
-      opts.ast
-    );
-    if (!range) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        warnings: [],
-        error: `未找到指定的章节或区块 ID: "${opts.sectionId}"`,
-      };
-    }
-
-    const lines = normXml.split("\n");
-    const beforeLines = lines.slice(0, range.startLine - 1);
-    const targetSlice = lines
-      .slice(range.startLine - 1, range.endLine)
-      .join("\n");
-    const afterLines = lines.slice(range.endLine);
-    const currentSectionRevision = computeOdXmlRevision(targetSlice);
-
-    if (
-      opts.expectedRevision &&
-      opts.expectedRevision !== currentSectionRevision
-    ) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        sectionRevision: currentSectionRevision,
-        warnings: [],
-        conflict: true,
-        error: `章节 "${opts.sectionId}" 内容已变更（节级乐观锁拒绝）：期望版本 ${opts.expectedRevision}，当前节版本 ${currentSectionRevision}，请重新读取该节后再编辑`,
-      };
-    }
-
-    if (!oldText) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        sectionRevision: currentSectionRevision,
-        warnings: [],
-        error: "oldText 不能为空，请提供要替换的目标 XML 片段",
-      };
-    }
-
-    const hits = countOccurrences(targetSlice, oldText);
-    if (hits === 0) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        sectionRevision: currentSectionRevision,
-        warnings: [],
-        error: `在章节 "${opts.sectionId}"（第 ${range.startLine}-${range.endLine} 行）中未找到匹配的 oldText`,
-      };
-    }
-    if (hits > 1) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        sectionRevision: currentSectionRevision,
-        warnings: [],
-        error: `oldText 在章节 "${opts.sectionId}" 中命中了 ${hits} 处，请提供更多上下文以唯一定位`,
-      };
-    }
-
-    const matchIdx = targetSlice.indexOf(oldText);
-    const replacedSlice =
-      targetSlice.slice(0, matchIdx) +
-      newText +
-      targetSlice.slice(matchIdx + oldText.length);
-
-    candidateXml = [...beforeLines, replacedSlice, ...afterLines].join("\n");
-  } else {
-    if (
-      opts.expectedRevision &&
-      opts.expectedRevision !== currentDocRevision
-    ) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        warnings: [],
-        conflict: true,
-        error: `文档版本已变更（乐观锁拒绝）：期望版本 ${opts.expectedRevision}，当前版本 ${currentDocRevision}，请重新读取后再编辑`,
-      };
-    }
-
-    if (!oldText) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        warnings: [],
-        error: "oldText 不能为空，请提供要替换的目标 XML 片段",
-      };
-    }
-
-    const hits = countOccurrences(normXml, oldText);
-    if (hits === 0) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        warnings: [],
-        error: "未在当前文档 XML 中找到匹配的 oldText",
-      };
-    }
-    if (hits > 1) {
-      return {
-        ok: false,
-        xml: normXml,
-        blocks: [],
-        revision: currentDocRevision,
-        warnings: [],
-        error: `oldText 在文档中命中了 ${hits} 处，请提供更多上下文或指定 sectionId 以唯一定位`,
-      };
-    }
-
-    const matchIdx = normXml.indexOf(oldText);
-    candidateXml =
-      normXml.slice(0, matchIdx) +
-      newText +
-      normXml.slice(matchIdx + oldText.length);
-  }
-
-  const effectiveNumbering =
-    opts.numbering ?? opts.profile?.numbering ?? opts.ast?.numbering;
-  const effectiveExistingIds = new Set<string>(opts.existingIds ?? []);
-  if (opts.ast) {
-    for (const b of opts.ast.blocks) {
-      if (b.id) effectiveExistingIds.add(b.id);
-    }
-  }
-  const parsed = odXmlToBlocks(candidateXml, {
-    numbering: effectiveNumbering,
-    profile: opts.profile,
-    allowGenericSafe: opts.allowGenericSafe,
-    existingIds: effectiveExistingIds,
-  });
-
-  if (parsed.error) {
-    return {
-      ok: false,
-      xml: normXml,
-      blocks: [],
-      revision: currentDocRevision,
-      warnings: parsed.warnings,
-      error: parsed.error,
-      errorLine: parsed.errorLine,
-    };
-  }
-
-  const finalBlocks = opts.ast
-    ? reconcileBlockIds(opts.ast.blocks, parsed.blocks)
-    : parsed.blocks;
-  const serialized = serializeBlocksWithLineMap(
-    finalBlocks,
-    opts.profile ? { profile: opts.profile } : undefined
-  );
-
-  const nextDocRevision = computeOdXmlRevision(serialized.xml);
-  let nextSectionRevision: string | undefined;
-  if (opts.sectionId) {
-    const updatedRange = opts.ast
-      ? findLineRangeInAst(
-          finalBlocks,
-          serialized.lineMap,
-          opts.sectionId,
-          effectiveNumbering
-        )
-      : findLineRangeForSectionOrBlock(serialized.xml, opts.sectionId);
-    if (updatedRange) {
-      const nextLines = serialized.xml.split("\n");
-      nextSectionRevision = computeOdXmlRevision(
-        nextLines
-          .slice(updatedRange.startLine - 1, updatedRange.endLine)
-          .join("\n")
-      );
-    }
-  }
-
-  return {
-    ok: true,
-    xml: serialized.xml,
-    blocks: finalBlocks,
-    lineMap: serialized.lineMap,
-    revision: nextDocRevision,
-    sectionRevision: nextSectionRevision,
-    warnings: parsed.warnings,
-  };
 }

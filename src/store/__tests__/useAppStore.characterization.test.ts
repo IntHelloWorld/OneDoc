@@ -25,6 +25,17 @@ interface StoreBridgeMock {
     templateSnapshot: StyleProfile;
     docOverrides?: DocStyleOverrides | null;
   }>;
+  exportPdfCalls: Array<{
+    outputPath: string;
+    workspaceRoot?: string | null;
+    htmlContent?: string | null;
+    odPath?: string | null;
+  }>;
+  exportDocxRedlineCalls: Array<{
+    outputPath: string;
+    author?: string;
+    odPath?: string | null;
+  }>;
   savedInstalledStyles: StyleProfile[];
   switchedDocSessions: string[];
 }
@@ -33,6 +44,8 @@ const bridge: StoreBridgeMock = {
   isTauri: true,
   odDiskStore: new Map(),
   writeOdCalls: [],
+  exportPdfCalls: [],
+  exportDocxRedlineCalls: [],
   savedInstalledStyles: [],
   switchedDocSessions: [],
 };
@@ -41,6 +54,8 @@ function resetStoreBridge(): void {
   bridge.isTauri = true;
   bridge.odDiskStore.clear();
   bridge.writeOdCalls = [];
+  bridge.exportPdfCalls = [];
+  bridge.exportDocxRedlineCalls = [];
   bridge.savedInstalledStyles = [];
   bridge.switchedDocSessions = [];
 }
@@ -127,12 +142,37 @@ vi.mock("../../lib/tauriBridge", async (importOriginal) => {
       bridge.savedInstalledStyles.push(cloned);
       return cloned;
     }),
+    exportPdf: vi.fn(
+      async (
+        _doc: DocDocument,
+        _style: StyleProfile,
+        outputPath: string,
+        workspaceRoot?: string | null,
+        htmlContent?: string | null,
+        odPath?: string | null
+      ) => {
+        bridge.exportPdfCalls.push({ outputPath, workspaceRoot, htmlContent, odPath });
+        return { ok: true, outputPath, engine: "mock", message: "ok" };
+      }
+    ),
+    exportDocxRedline: vi.fn(
+      async (
+        _baseDoc: DocDocument,
+        _proposedDoc: DocDocument,
+        _style: StyleProfile,
+        outputPath: string,
+        author?: string,
+        odPath?: string | null
+      ) => {
+        bridge.exportDocxRedlineCalls.push({ outputPath, author, odPath });
+        return outputPath;
+      }
+    ),
     listInstalledStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
     migrateLegacyStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
     piStartSidecar: vi.fn(async () => ({
       running: false,
       instanceId: 1,
-      lastError: null,
     })),
     piSendCommand: vi.fn(async () => 1),
     subscribePiToolRequest: vi.fn(async () => () => {}),
@@ -582,9 +622,7 @@ describe("useAppStore P0 characterization suite", () => {
     expect(finalTexts).toEqual(["第一段终稿", "第二段终稿"]);
   });
 
-  // Known Phase 1 bug B4: OutlinePanel.tsx:157 memoizes `entries` with `[doc.blocks]` only,
-  // omitting `headingDisplayMap` and `activeStyle.numbering`.
-  it("characterizes B4 current OutlinePanel entries useMemo missing numbering dependencies", () => {
+  it("OutlinePanel entries useMemo depends on headingDisplayMap and activeStyle.numbering (B4)", () => {
     const outlineSource = readRepoTextFile(
       "src",
       "components",
@@ -594,53 +632,68 @@ describe("useAppStore P0 characterization suite", () => {
       /const entries = useMemo<OutlineEntry\[\]>\([\s\S]*?\n\s*\}, \[([^\]]+)\]\);/
     );
     expect(entriesMemoMatch).not.toBeNull();
-    expect(entriesMemoMatch![1].trim()).toBe("doc.blocks");
+    const deps = entriesMemoMatch![1];
+    expect(deps).toContain("headingDisplayMap");
+    expect(deps).toContain("activeStyle.numbering");
   });
 
-  it.fails(
-    "[B4 Phase 1] OutlinePanel entries useMemo depends on headingDisplayMap and activeStyle.numbering",
-    () => {
-      const outlineSource = readRepoTextFile(
-        "src",
-        "components",
-        "OutlinePanel.tsx"
-      );
-      const entriesMemoMatch = outlineSource.match(
-        /const entries = useMemo<OutlineEntry\[\]>\([\s\S]*?\n\s*\}, \[([^\]]+)\]\);/
-      );
-      expect(entriesMemoMatch).not.toBeNull();
-      const deps = entriesMemoMatch![1];
-      expect(deps).toContain("headingDisplayMap");
-      expect(deps).toContain("activeStyle.numbering");
-    }
-  );
-
-  // Known Phase 1 bug B10: sanitizeStyleId in useAppStore.ts allows Windows reserved device names
-  // like "CON" and truncates to 96 chars instead of Rust style_store.rs's 128-char / reserved-name guard.
-  it("characterizes B10 current saveStyleProfile passing Windows reserved ID 'CON' unsanitized", async () => {
+  it("saveStyleProfile sanitizes Windows reserved style IDs and preserves IDs up to 128 chars (B10)", async () => {
     const { useAppStore } = await import("../useAppStore");
-    const custom = getPreset("gov-gbt9704");
-    custom.id = "CON";
-    custom.name = "保留名测试";
-    custom.category = "custom";
+    const reserved = getPreset("gov-gbt9704");
+    reserved.id = "CON";
+    reserved.name = "保留名测试";
+    reserved.category = "custom";
 
-    await useAppStore.getState().saveStyleProfile(custom);
+    await useAppStore.getState().saveStyleProfile(reserved);
     expect(bridge.savedInstalledStyles).toHaveLength(1);
-    expect(bridge.savedInstalledStyles[0].id).toBe("CON");
+    expect(bridge.savedInstalledStyles[0].id.toUpperCase()).not.toBe("CON");
+    expect(bridge.savedInstalledStyles[0].id).toBe("custom-con");
+
+    const longCustom = getPreset("gov-gbt9704");
+    longCustom.id = "x".repeat(120);
+    longCustom.name = "长 ID 测试";
+    longCustom.category = "custom";
+
+    await useAppStore.getState().saveStyleProfile(longCustom);
+    expect(bridge.savedInstalledStyles[1].id).toHaveLength(120);
   });
 
-  it.fails(
-    "[B10 Phase 1] saveStyleProfile sanitizes Windows reserved style IDs like 'CON' matching Rust style_store.rs",
-    async () => {
-      const { useAppStore } = await import("../useAppStore");
-      const custom = getPreset("gov-gbt9704");
-      custom.id = "CON";
-      custom.name = "保留名测试";
-      custom.category = "custom";
+  it("forwards active .od path to exportPdf and exportDocxRedline (OD-3 B)", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const store = useAppStore.getState();
 
-      await useAppStore.getState().saveStyleProfile(custom);
-      expect(bridge.savedInstalledStyles).toHaveLength(1);
-      expect(bridge.savedInstalledStyles[0].id.toUpperCase()).not.toBe("CON");
-    }
-  );
+    useAppStore.setState({
+      workspacePath: "C:\\ws",
+      activeFileKind: "od",
+      activeFilePath: "C:\\ws\\report.od",
+      activeFileName: "report.od",
+      pendingDiff: {
+        id: "diff-export-1",
+        summary: "修订测试",
+        baseBlocks: store.document.blocks,
+        proposedBlocks: [
+          ...store.document.blocks,
+          { type: "paragraph", id: "p-added", runs: [{ text: "新增内容" }] },
+        ],
+        entries: [],
+      },
+    });
+
+    await useAppStore.getState().exportActivePdf("C:\\ws\\out.pdf");
+    expect(bridge.exportPdfCalls).toHaveLength(1);
+    expect(bridge.exportPdfCalls[0].odPath).toBe("C:\\ws\\report.od");
+
+    await useAppStore.getState().exportActiveRedlineDocx("C:\\ws\\out_redline.docx");
+    expect(bridge.exportDocxRedlineCalls).toHaveLength(1);
+    expect(bridge.exportDocxRedlineCalls[0].odPath).toBe("C:\\ws\\report.od");
+
+    // Non-.od active file passes null odPath
+    useAppStore.setState({
+      activeFileKind: "md",
+      activeFilePath: "C:\\ws\\notes.md",
+      activeFileName: "notes.md",
+    });
+    await useAppStore.getState().exportActivePdf("C:\\ws\\out2.pdf");
+    expect(bridge.exportPdfCalls[1].odPath).toBeNull();
+  });
 });

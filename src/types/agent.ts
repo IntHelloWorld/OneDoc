@@ -124,14 +124,14 @@ export interface AttachedContextFile {
 export interface PiSidecarStatus {
   running: boolean;
   instanceId?: number;
-  entryPath?: string | null;
-  lastError?: string | null;
+  entryPath?: string;
+  lastError?: string;
 }
 
 export interface PiSidecarExitEvent {
   instanceId: number;
   reason: string;
-  lastError?: string | null;
+  lastError?: string;
 }
 
 export interface SessionSummary {

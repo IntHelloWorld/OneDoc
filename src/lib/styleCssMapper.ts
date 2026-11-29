@@ -1,56 +1,11 @@
 import type { CSSProperties } from "react";
 import type { DocBlock } from "../types/document";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../types/style";
-import {
-  computeHeadingDisplay,
-  computeHeadingNumbers,
-  formatHeadingNumberByPattern,
-  toChineseNumeral,
-  type ComputedHeadingDisplay,
-} from "./headingNumbering";
-
-export { formatHeadingNumberByPattern, toChineseNumeral };
-export type { ComputedHeadingDisplay };
+import type { ComputedHeadingDisplay } from "./headingNumbering";
 
 export type HeadingDisplayMap =
   | Map<string, string>
   | Map<string, ComputedHeadingDisplay>;
-
-/**
- * Legacy-compatible helper retained for rule previews and renumber engine.
- * Pass `force = true` (or call `formatHeadingNumberByPattern`) when evaluating
- * pattern previews in Style Studio.
- */
-export function formatHeadingNumber(
-  level: 1 | 2 | 3 | 4,
-  counters: [number, number, number, number],
-  numbering: HeadingNumbering,
-  force = false
-): string {
-  if (!force) return "";
-  return formatHeadingNumberByPattern(level, counters, numbering);
-}
-
-/**
- * Compute all heading display prefixes for a block list according to `style.numbering`.
- */
-export function computeDocumentHeadingPrefixes(
-  blocks: DocBlock[],
-  style: Pick<StyleProfile, "numbering">
-): Map<string, string> {
-  return computeHeadingNumbers(blocks, style.numbering);
-}
-
-/**
- * Compute `{ prefix, text }` display entries for all headings according to `style.numbering`,
- * cleaning any residual handwritten prefixes from `text` to prevent double numbering.
- */
-export function computeDocumentHeadingDisplay(
-  blocks: DocBlock[],
-  style: Pick<StyleProfile, "numbering">
-): Map<string, ComputedHeadingDisplay> {
-  return computeHeadingDisplay(blocks, style.numbering);
-}
 
 /**
  * Resolve the display prefix for a single heading block:

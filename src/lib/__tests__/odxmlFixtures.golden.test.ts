@@ -19,27 +19,19 @@ function normalizeLf(s: string): string {
 }
 
 const FIXTURE_DIR_PARTS = ["src-tauri", "tests", "fixtures", "odxml"] as const;
-const allInFiles = listRepoDir(...FIXTURE_DIR_PARTS).filter((f) =>
-  f.endsWith(".in.xml")
-);
-// Per §2.4: fixtures 01..12 + #13 (13-heading-numbered-true, settled to TS form) MUST pass on TS today.
-// Fixtures #14, #15, #16 represent TS-side Phase 1 PR-1a alignment targets.
-const passingFixtures = allInFiles.filter((f) => /^(0[1-9]|1[0-3])-/.test(f));
-const phase1DriftFixtures = allInFiles.filter((f) => /^(1[4-6])-/.test(f));
+const allInFiles = listRepoDir(...FIXTURE_DIR_PARTS)
+  .filter((f) => f.endsWith(".in.xml"))
+  .sort();
 
-describe("odXmlCodec golden: cross-language fixtures 01..13 (no-profile mode)", () => {
-  it("discovers all 13 TS-passing cross-language ODXML fixture pairs (01..13) and 3 Phase 1 drift pairs (14..16)", () => {
-    expect(passingFixtures).toHaveLength(13);
-    expect(phase1DriftFixtures).toHaveLength(3);
-    expect(passingFixtures.length + phase1DriftFixtures.length).toBe(
-      allInFiles.length
-    );
+describe("odXmlCodec golden: all 16 cross-language fixtures (01..16, no-profile mode)", () => {
+  it("discovers all 16 cross-language ODXML fixture pairs (01..16)", () => {
+    expect(allInFiles).toHaveLength(16);
   });
 
-  for (const inFile of passingFixtures) {
+  for (const inFile of allInFiles) {
     const outFile = inFile.replace(/\.in\.xml$/, ".out.xml");
 
-    it(`matches settled canonical output & 0-warning idempotency for ${inFile}`, () => {
+    it(`matches settled canonical output & 0-warning 2nd-save byte stability for ${inFile}`, () => {
       expect(repoPathExists(...FIXTURE_DIR_PARTS, outFile)).toBe(true);
 
       const inputXml = normalizeLf(readRepoTextFile(...FIXTURE_DIR_PARTS, inFile));
@@ -71,7 +63,7 @@ describe("odXmlCodec golden: cross-language fixtures 01..13 (no-profile mode)", 
       const actualXml = blocksToOdXml(parsed.blocks);
       expect(actualXml).toBe(expectedXml);
 
-      // Idempotency: re-parsing canonical output must yield 0 warnings & identical XML
+      // Idempotency / 2nd-save stability: re-parsing canonical output must yield 0 warnings & identical bytes
       const reparsed = odXmlToBlocks(actualXml);
       expect(reparsed.error).toBeUndefined();
       expect(reparsed.warnings).toEqual([]);
@@ -80,122 +72,87 @@ describe("odXmlCodec golden: cross-language fixtures 01..13 (no-profile mode)", 
   }
 });
 
-describe("odXmlCodec golden: Phase 1 drift fixtures (#14-#16) & known B6/B9 drifts", () => {
-  for (const inFile of phase1DriftFixtures) {
-    const outFile = inFile.replace(/\.in\.xml$/, ".out.xml");
-    it(`characterizes ${inFile} parses cleanly today while diverging from settled Phase 1 output`, () => {
-      expect(repoPathExists(...FIXTURE_DIR_PARTS, outFile)).toBe(true);
-      const inputXml = normalizeLf(readRepoTextFile(...FIXTURE_DIR_PARTS, inFile));
-      const expectedXml = normalizeLf(readRepoTextFile(...FIXTURE_DIR_PARTS, outFile));
-      const parsed = odXmlToBlocks(inputXml);
-      expect(parsed.error).toBeUndefined();
-      expect(blocksToOdXml(parsed.blocks)).not.toBe(expectedXml);
-    });
-
-    it.fails(
-      `[Phase 1 drift fixture] ${inFile} matches settled spec after PR-1a`,
-      () => {
-        const inputXml = normalizeLf(readRepoTextFile(...FIXTURE_DIR_PARTS, inFile));
-        const expectedXml = normalizeLf(readRepoTextFile(...FIXTURE_DIR_PARTS, outFile));
-        const parsed = odXmlToBlocks(inputXml);
-        expect(parsed.error).toBeUndefined();
-        expect(blocksToOdXml(parsed.blocks)).toBe(expectedXml);
-      }
-    );
-  }
-
-  // Known Phase 1 drift B9 (#14): TS outputs single-line empty <ul></ul> whereas Rust outputs 2 lines.
-  it("characterizes current TS single-line empty list output before B9 fix", () => {
-    const blocks: DocBlock[] = [{ type: "list", id: "l1", ordered: false, items: [] }];
-    expect(blocksToOdXml(blocks)).toContain("  <ul></ul>");
+describe("odXmlCodec B6/B9 aligned serialization & security invariants", () => {
+  it("serializes empty <ul> and <ol> across two lines matching Rust writer (#14)", () => {
+    const ulXml = blocksToOdXml([
+      { type: "list", id: "l1", ordered: false, items: [] },
+    ]);
+    const olXml = blocksToOdXml([
+      { type: "list", id: "l2", ordered: true, items: [] },
+    ]);
+    expect(ulXml).toContain("  <ul>\n  </ul>");
+    expect(olXml).toContain("  <ol>\n  </ol>");
   });
 
-  it.fails(
-    "[B9 Phase 1 · #14] serializes empty list across two lines matching Rust writer",
-    () => {
-      const blocks: DocBlock[] = [{ type: "list", id: "l1", ordered: false, items: [] }];
-      const xml = blocksToOdXml(blocks);
-      expect(xml).toContain("  <ul>\n  </ul>");
-    }
-  );
-
-  // Known Phase 1 drift B9 (#16a): TS outputs jagged table rows verbatim whereas Rust pads <td> to header_cols.
-  it("characterizes current TS unpadded jagged table row before B9 fix", () => {
-    const blocks: DocBlock[] = [
-      { type: "table", id: "t1", headers: ["A", "B", "C"], rows: [["1"]] },
-    ];
-    expect(blocksToOdXml(blocks)).toContain("<tr><td>1</td></tr>");
-  });
-
-  it.fails(
-    "[B9 Phase 1 · #16a] pads jagged table rows to header column count matching Rust writer",
-    () => {
-      const blocks: DocBlock[] = [
-        {
-          type: "table",
-          id: "t1",
-          headers: ["A", "B", "C"],
-          rows: [["1"]],
-        },
-      ];
-      const xml = blocksToOdXml(blocks);
-      expect(xml).toContain("<tr><td>1</td><td></td><td></td></tr>");
-    }
-  );
-
-  // Known Phase 1 drift B9 (#16b): TS emits decorative empty attrs (e.g. data-title="   ") whereas Rust omits whitespace-only decorative attrs.
-  it("characterizes current TS whitespace decorative attribute emission before B9 fix", () => {
-    const blocks: DocBlock[] = [
-      { type: "quote", id: "q1", text: "内容", title: "   " },
-    ];
-    expect(blocksToOdXml(blocks)).toContain('  <blockquote data-title="   ">内容</blockquote>');
-  });
-
-  it.fails(
-    "[B9 Phase 1 · #16b] omits whitespace-only decorative attributes matching Rust writer",
-    () => {
-      const blocks: DocBlock[] = [
-        { type: "quote", id: "q1", text: "内容", title: "   " },
-      ];
-      const xml = blocksToOdXml(blocks);
-      expect(xml).toContain("  <blockquote>内容</blockquote>");
-    }
-  );
-
-  // Preserved TS semantics (#16c): SectionBreak explicit empty header-text="" / footer-text="" MUST be emitted.
-  it("preserves explicit empty header-text='' and footer-text='' on SectionBreak (#16c)", () => {
+  it("pads jagged table rows to header/max column count matching Rust writer (#16a)", () => {
     const blocks: DocBlock[] = [
       {
-        type: "section_break",
-        id: "sb1",
-        headerText: "",
-        footerText: "",
+        type: "table",
+        id: "t1",
+        headers: ["A", "B", "C"],
+        rows: [["1"], ["甲", "乙"]],
       },
     ];
     const xml = blocksToOdXml(blocks);
-    expect(xml).toContain('header-text=""');
-    expect(xml).toContain('footer-text=""');
+    expect(xml).toContain("<tr><td>1</td><td></td><td></td></tr>");
+    expect(xml).toContain("<tr><td>甲</td><td>乙</td><td></td></tr>");
   });
 
-  // Known Phase 1 drift B6 (#15): TS currently accepts data:image/tiff in writer; aligned raster whitelist excludes tiff.
-  it("characterizes current TS acceptance of data:image/tiff without warnings before B6 fix", () => {
-    const input =
-      '<od-doc version="1">\n  <figure id="img1"><img src="data:image/tiff;base64,SUkqAA==" alt="t" /></figure>\n</od-doc>';
+  it("omits whitespace-only decorative attributes while preserving explicit empty SectionBreak header/footer (#16b/#16c)", () => {
+    const blocks: DocBlock[] = [
+      { type: "heading", id: "h1", level: 2, numPrefix: "   ", text: "纯标题" },
+      { type: "quote", id: "q1", text: "内容", title: "   " },
+      { type: "code_block", id: "c1", language: "  ", code: "x" },
+      { type: "toc", id: "toc1", title: "  ", maxLevel: 2 },
+      {
+        type: "section_break",
+        id: "sb1",
+        breakType: "nextPage",
+        headerText: "",
+        footerText: "",
+        label: "  ",
+      },
+    ];
+    const xml = blocksToOdXml(blocks);
+    expect(xml).toContain("  <h2>纯标题</h2>");
+    expect(xml).toContain("  <blockquote>内容</blockquote>");
+    expect(xml).toContain("  <pre><code><![CDATA[x]]></code></pre>");
+    expect(xml).toContain('  <od-toc max-level="2" />');
+    expect(xml).toContain(
+      '  <od-section-break break-type="nextPage" header-text="" footer-text="" />'
+    );
+    expect(xml).not.toContain("label=");
+  });
+
+  it("enforces single-segment assets/ and 6 raster data URI types on both read and write (#15)", () => {
+    const input = `<od-doc version="1">
+  <figure id="i1"><img src="data:image/tiff;base64,SUkqAA==" /></figure>
+  <figure id="i2"><img src="data:image/tif;base64,SUkqAA==" /></figure>
+  <figure id="i3"><img src="assets/sub/nested.png" /></figure>
+  <figure id="i4"><img src="assets/.." /></figure>
+  <figure id="i5"><img src="assets/." /></figure>
+</od-doc>`;
     const parsed = odXmlToBlocks(input);
     expect(parsed.error).toBeUndefined();
-    expect(parsed.warnings).toEqual([]);
-  });
-
-  it.fails(
-    "[B6 Phase 1 · #15] warns/rejects data:image/tiff aligned with Rust raster image whitelist",
-    () => {
-      const input =
-        '<od-doc version="1">\n  <figure id="img1"><img src="data:image/tiff;base64,SUkqAA==" alt="t" /></figure>\n</od-doc>';
-      const parsed = odXmlToBlocks(input);
-      expect(parsed.error).toBeUndefined();
-      expect(parsed.warnings.length).toBeGreaterThan(0);
+    expect(parsed.warnings).toHaveLength(5);
+    for (const block of parsed.blocks) {
+      expect(block.type).toBe("image");
+      if (block.type === "image") {
+        expect(block.src).toBe("");
+      }
     }
-  );
+
+    // Write-side guard: direct AST with disallowed src must serialize as src=""
+    const directXml = blocksToOdXml([
+      { type: "image", id: "img1", src: "assets/sub/escape.png" },
+      { type: "image", id: "img2", src: "data:image/tiff;base64,SUkqAA==" },
+      { type: "image", id: "img3", src: "assets/ok_01.bmp" },
+    ]);
+    expect(directXml).toContain('<figure><img src="" /></figure>');
+    expect(directXml).not.toContain("escape.png");
+    expect(directXml).not.toContain("image/tiff");
+    expect(directXml).toContain('<figure><img src="assets/ok_01.bmp" /></figure>');
+  });
 });
 
 describe("odXmlCodec: reconcileBlockIds, virtual outline, and slice reading", () => {
