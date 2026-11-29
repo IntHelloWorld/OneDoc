@@ -75,7 +75,7 @@ fn test_odxml_cross_language_fixtures() {
             assert_eq!(
                 ids,
                 vec![
-                    "ttl1", "sub1", "h1", "p2", "p1", "p3", "l1", "q1", "c1", "t1", "img1", "toc1",
+                    "ttl1", "sub1", "s1", "p2", "p1", "p3", "l1", "q1", "c1", "t1", "img1", "toc1",
                     "sb1", "hr1", "pb1"
                 ]
             );

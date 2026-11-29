@@ -5918,7 +5918,7 @@ enum LoadedImage {
 }
 
 /// Deterministic per-type short block ID allocator aligned with `.od` prefix table:
-/// `ttl`/`sub`/`h`/`p`/`l`/`q`/`c`/`t`/`img`/`toc`/`sb`/`hr`/`pb`.
+/// `ttl`/`sub`/`s`/`p`/`l`/`q`/`c`/`t`/`img`/`toc`/`sb`/`hr`/`pb`.
 #[derive(Default)]
 struct BlockIdAlloc {
     counters: HashMap<&'static str, usize>,
@@ -6188,7 +6188,7 @@ pub fn import_docx_to_ast_with_mapping(
         })
         .collect();
     let inference = infer_roles(&paragraphs);
-    let (role_map, _, numbering_enabled) =
+    let (role_map, _, _) =
         resolve_effective_role_map(&inference.clusters, role_overrides);
 
     let title_fallback = Path::new(path)
@@ -6378,24 +6378,20 @@ pub fn import_docx_to_ast_with_mapping(
                         };
                         let split = split_numbering_prefix(&p.text);
                         let has_source_numbering = split.is_some() || p.prefix_kind.is_some();
-                        let (raw_num_prefix, pure_text) = match split {
+                        let (num_prefix, pure_text) = match split {
                             Some((_, pref, rest)) => (Some(pref), rest),
                             None => (None, p.text.clone()),
                         };
-                        let (num_prefix, numbered) = if numbering_enabled {
-                            let is_unnumbered =
-                                !has_source_numbering && is_unnumbered_heading_title(&pure_text);
-                            (None, if is_unnumbered { Some(false) } else { None })
+                        let numbered = if num_prefix.is_some() {
+                            Some(true)
+                        } else if !has_source_numbering && is_unnumbered_heading_title(&pure_text)
+                        {
+                            Some(false)
                         } else {
-                            let num_flag = if raw_num_prefix.is_some() {
-                                Some(true)
-                            } else {
-                                None
-                            };
-                            (raw_num_prefix, num_flag)
+                            None
                         };
                         blocks.push(DocBlock::Heading {
-                            id: id_alloc.next("h"),
+                            id: id_alloc.next("s"),
                             level: lvl,
                             text: pure_text,
                             num_prefix,
@@ -6636,7 +6632,7 @@ mod tests {
         let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
         assert_eq!(imported.title, "年度工作总结报告");
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { id, .. } if id == "ttl1")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { id, level: 1, text, .. } if id == "h1" && text.contains("工作成效"))));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { id, level: 1, text, .. } if id == "s1" && text.contains("工作成效"))));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { id, headers, rows, .. } if id == "t1" && headers == &vec!["指标", "数值"] && rows.len() == 1)));
 
         let _ = std::fs::remove_file(&file_path);
@@ -6954,14 +6950,17 @@ mod tests {
             .collect();
         assert_eq!(
             h1s,
-            vec![(None, None, "总体要求"), (None, None, "重点任务")]
+            vec![
+                (Some("一、"), Some(true), "总体要求"),
+                (Some("二、"), Some(true), "重点任务"),
+            ]
         );
         assert_eq!(
             h2s,
             vec![
-                (None, None, "指导思想"),
-                (None, None, "基本原则"),
-                (None, None, "完善模板治理体系"),
+                (Some("（一）"), Some(true), "指导思想"),
+                (Some("（二）"), Some(true), "基本原则"),
+                (Some("（一）"), Some(true), "完善模板治理体系"),
             ]
         );
         assert_eq!(paras.len(), 3);
@@ -7448,12 +7447,12 @@ mod tests {
             })
             .collect();
         assert_eq!(ids1, ids2);
-        assert_eq!(ids1, vec!["ttl1", "sub1", "h1", "h2", "p1", "h3", "q1", "t1"]);
+        assert_eq!(ids1, vec!["ttl1", "sub1", "s1", "s2", "p1", "s3", "q1", "t1"]);
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { text, .. } if text == "系统架构设计说明书")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Subtitle { text, .. } if text == "技术评审版 V1.0")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, num_prefix: None, numbered: None, text, .. } if text == "总体架构")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 2, num_prefix: None, numbered: None, text, .. } if text == "核心组件")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 3, num_prefix: None, numbered: None, text, .. } if text == "安全边界")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1. ") && *numbered == Some(true) && text == "总体架构")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 2, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1 ") && *numbered == Some(true) && text == "核心组件")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 3, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1.1 ") && *numbered == Some(true) && text == "安全边界")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Quote { text, .. } if text.contains("路径穿越"))));
 
         // Deleted tracked-change text must NOT appear in imported AST or extracted text
@@ -7936,22 +7935,27 @@ mod tests {
         let imported = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
             .expect("import failed");
 
-        // 1. Headings when numbering.enabled == true: num_prefix stripped, only unnumbered titles get numbered = Some(false)
+        // 1. Headings preserve raw num_prefix + numbered=Some(true) (TS handles template-side cleanup);
+        // unnumbered titles without source numbering get numbered=Some(false); IDs use "s" prefix.
         assert!(imported.blocks.iter().any(|b| matches!(
             b,
-            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: Some(false), .. } if text == "摘要"
+            DocBlock::Heading { id, level: 1, text, num_prefix: None, numbered: Some(false), .. }
+                if id == "s1" && text == "摘要"
         )));
         assert!(imported.blocks.iter().any(|b| matches!(
             b,
-            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: None, .. } if text == "总体方案"
+            DocBlock::Heading { id, level: 1, text, num_prefix, numbered, .. }
+                if id == "s2" && num_prefix.as_deref() == Some("1. ") && *numbered == Some(true) && text == "总体方案"
         )));
         assert!(imported.blocks.iter().any(|b| matches!(
             b,
-            DocBlock::Heading { level: 2, text, num_prefix: None, numbered: None, .. } if text == "技术架构"
+            DocBlock::Heading { id, level: 2, text, num_prefix, numbered, .. }
+                if id == "s3" && num_prefix.as_deref() == Some("1.1 ") && *numbered == Some(true) && text == "技术架构"
         )));
         assert!(imported.blocks.iter().any(|b| matches!(
             b,
-            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: Some(false), .. } if text == "参考文献"
+            DocBlock::Heading { id, level: 1, text, num_prefix: None, numbered: Some(false), .. }
+                if id == "s4" && text == "参考文献"
         )));
 
         // 2. Body paragraph matching spec.align ("justify") has align = None; deviating right-align kept

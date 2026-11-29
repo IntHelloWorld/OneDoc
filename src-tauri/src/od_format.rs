@@ -1322,7 +1322,7 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             let level = tag.as_bytes()[1] - b'0';
                             let id = alloc_block_id(
                                 attrs.get("id").map(String::as_str),
-                                "h",
+                                "s",
                                 &reserved_ids,
                                 &mut assigned_ids,
                                 &mut prefix_counters,
