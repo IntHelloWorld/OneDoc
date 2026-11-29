@@ -10,14 +10,62 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 pub const WORKSPACE_CHANGED_EVENT: &str = "workspace-changed";
+pub const WORKSPACE_WATCH_ERROR_EVENT: &str = "workspace-watch-error";
+
 const DEBOUNCE_DELAY_MS: u64 = 250;
 const DEBOUNCE_MAX_WAIT_MS: u64 = 1000;
 const MAX_TREE_COMPONENTS: usize = 7;
+const ERROR_CHANNEL_CAPACITY: usize = 16;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceChangedPayload {
     pub root_path: String,
+    pub watch_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceWatchErrorPayload {
+    pub root_path: String,
+    pub watch_id: u64,
+    pub kind: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceWatchEvent {
+    Changed(WorkspaceChangedPayload),
+    Error(WorkspaceWatchErrorPayload),
+}
+
+pub type WatchEventSink = Arc<dyn Fn(WorkspaceWatchEvent) -> Result<(), String> + Send + Sync>;
+
+#[derive(Debug, Clone)]
+struct NotifyWatchError {
+    kind: &'static str,
+    message: String,
+}
+
+fn classify_notify_error(err: &notify::Error) -> &'static str {
+    match &err.kind {
+        notify::ErrorKind::PathNotFound | notify::ErrorKind::WatchNotFound => "not_found",
+        notify::ErrorKind::Io(io_err) => match io_err.kind() {
+            std::io::ErrorKind::NotFound => "not_found",
+            std::io::ErrorKind::PermissionDenied => "permission",
+            _ => "io",
+        },
+        _ => "watcher",
+    }
+}
+
+fn format_watch_io_error(prefix: &str, err: &std::io::Error) -> String {
+    let code = match err.kind() {
+        std::io::ErrorKind::NotFound => "WORKSPACE_NOT_FOUND",
+        std::io::ErrorKind::PermissionDenied => "PERMISSION_DENIED",
+        _ => "IO_ERROR",
+    };
+    format!("[{code}] {prefix}: {err}")
 }
 
 fn strip_verbatim_prefix(path: &Path) -> PathBuf {
@@ -163,35 +211,132 @@ pub(crate) fn should_trigger_refresh(
     false
 }
 
-fn spawn_debounced_loop(
-    mut rx: mpsc::Receiver<()>,
+struct WatchLoopParams {
+    watch_id: u64,
+    root_path: String,
+    changed_rx: mpsc::Receiver<()>,
+    error_rx: mpsc::Receiver<NotifyWatchError>,
     debounce: Duration,
     max_wait: Duration,
-    on_emit: Arc<dyn Fn() + Send + Sync>,
-) -> JoinHandle<()> {
+    on_event: WatchEventSink,
+    state_ref: Arc<Mutex<WatcherState>>,
+}
+
+fn detach_on_emit_failure(
+    state_ref: &Arc<Mutex<WatcherState>>,
+    watch_id: u64,
+    root_path: &str,
+    emit_err: &str,
+) {
+    eprintln!(
+        "[OneDoc][workspace-watcher] emit failed for watch_id={watch_id} root={root_path}: {emit_err}"
+    );
+    let mut state = state_ref.lock().unwrap_or_else(|e| e.into_inner());
+    if state.active.as_ref().is_some_and(|a| a.id == watch_id) {
+        if let Some(active) = state.active.take() {
+            drop(active._watcher);
+        }
+    }
+}
+
+fn spawn_watch_event_loop(params: WatchLoopParams) -> JoinHandle<()> {
+    let WatchLoopParams {
+        watch_id,
+        root_path,
+        mut changed_rx,
+        mut error_rx,
+        debounce,
+        max_wait,
+        on_event,
+        state_ref,
+    } = params;
+
     tokio::spawn(async move {
-        while rx.recv().await.is_some() {
-            let start = tokio::time::Instant::now();
-            loop {
-                let elapsed = start.elapsed();
-                if elapsed >= max_wait {
-                    break;
+        loop {
+            tokio::select! {
+                biased;
+                maybe_err = error_rx.recv() => {
+                    let Some(err_info) = maybe_err else {
+                        return;
+                    };
+                    let payload = WorkspaceWatchErrorPayload {
+                        root_path: root_path.clone(),
+                        watch_id,
+                        kind: err_info.kind.to_string(),
+                        message: err_info.message,
+                    };
+                    if let Err(emit_err) = on_event(WorkspaceWatchEvent::Error(payload)) {
+                        detach_on_emit_failure(&state_ref, watch_id, &root_path, &emit_err);
+                        return;
+                    }
                 }
-                let remaining_max = max_wait.saturating_sub(elapsed);
-                let wait_dur = debounce.min(remaining_max);
-                match tokio::time::timeout(wait_dur, rx.recv()).await {
-                    Ok(Some(())) => continue,
-                    Ok(None) => return,
-                    Err(_) => break,
+                maybe_changed = changed_rx.recv() => {
+                    if maybe_changed.is_none() {
+                        return;
+                    }
+                    let start = tokio::time::Instant::now();
+                    let mut should_emit_changed = true;
+                    loop {
+                        let elapsed = start.elapsed();
+                        if elapsed >= max_wait {
+                            break;
+                        }
+                        let remaining_max = max_wait.saturating_sub(elapsed);
+                        let wait_dur = debounce.min(remaining_max);
+                        tokio::select! {
+                            biased;
+                            maybe_err = error_rx.recv() => {
+                                let Some(err_info) = maybe_err else {
+                                    should_emit_changed = false;
+                                    break;
+                                };
+                                let payload = WorkspaceWatchErrorPayload {
+                                    root_path: root_path.clone(),
+                                    watch_id,
+                                    kind: err_info.kind.to_string(),
+                                    message: err_info.message,
+                                };
+                                if let Err(emit_err) = on_event(WorkspaceWatchEvent::Error(payload)) {
+                                    detach_on_emit_failure(&state_ref, watch_id, &root_path, &emit_err);
+                                    return;
+                                }
+                            }
+                            next_changed = changed_rx.recv() => {
+                                match next_changed {
+                                    Some(()) => continue,
+                                    None => {
+                                        should_emit_changed = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            () = tokio::time::sleep(wait_dur) => {
+                                break;
+                            }
+                        }
+                    }
+                    if !should_emit_changed {
+                        return;
+                    }
+                    let payload = WorkspaceChangedPayload {
+                        root_path: root_path.clone(),
+                        watch_id,
+                    };
+                    if let Err(emit_err) = on_event(WorkspaceWatchEvent::Changed(payload)) {
+                        detach_on_emit_failure(&state_ref, watch_id, &root_path, &emit_err);
+                        return;
+                    }
                 }
             }
-            on_emit();
         }
     })
 }
 
 struct ActiveWatch {
+    id: u64,
+    #[cfg(test)]
     canonical_root: PathBuf,
+    #[cfg(test)]
     root_path: String,
     _watcher: RecommendedWatcher,
     task: JoinHandle<()>,
@@ -200,7 +345,68 @@ struct ActiveWatch {
 #[derive(Default)]
 struct WatcherState {
     generation: u64,
+    pending_id: Option<u64>,
     active: Option<ActiveWatch>,
+}
+
+struct PendingWatchBuild {
+    #[cfg(test)]
+    canonical_root: PathBuf,
+    watcher: RecommendedWatcher,
+    changed_rx: mpsc::Receiver<()>,
+    error_rx: mpsc::Receiver<NotifyWatchError>,
+}
+
+fn build_os_watcher(root: PathBuf) -> Result<PendingWatchBuild, String> {
+    let meta = fs::metadata(&root).map_err(|e| format_watch_io_error("工作区目录不可访问", &e))?;
+    if !meta.is_dir() {
+        return Err("[WORKSPACE_NOT_FOUND] 监听目标不是有效目录".to_string());
+    }
+    let canonical_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+
+    let (changed_tx, changed_rx) = mpsc::channel::<()>(1);
+    let (error_tx, error_rx) = mpsc::channel::<NotifyWatchError>(ERROR_CHANNEL_CAPACITY);
+    let raw_for_cb = root.clone();
+    let canon_for_cb = canonical_root.clone();
+
+    let mut watcher = RecommendedWatcher::new(
+        move |res: notify::Result<Event>| match res {
+            Ok(ev) => {
+                if should_trigger_refresh(&raw_for_cb, &canon_for_cb, &ev) {
+                    match changed_tx.try_send(()) {
+                        Ok(())
+                        | Err(mpsc::error::TrySendError::Full(()))
+                        | Err(mpsc::error::TrySendError::Closed(())) => {}
+                    }
+                }
+            }
+            Err(err) => {
+                let info = NotifyWatchError {
+                    kind: classify_notify_error(&err),
+                    message: format!("文件监听运行期错误: {err}"),
+                };
+                if let Err(send_err) = error_tx.try_send(info) {
+                    eprintln!(
+                        "[OneDoc][workspace-watcher] failed to enqueue notify error: {send_err}"
+                    );
+                }
+            }
+        },
+        Config::default(),
+    )
+    .map_err(|e| format!("[WATCHER_ERROR] 初始化文件监听器失败: {e}"))?;
+
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(|e| format!("[WATCHER_ERROR] 监听工作区目录失败: {e}"))?;
+
+    Ok(PendingWatchBuild {
+        #[cfg(test)]
+        canonical_root,
+        watcher,
+        changed_rx,
+        error_rx,
+    })
 }
 
 #[derive(Clone, Default)]
@@ -209,101 +415,163 @@ pub struct WorkspaceWatcherManager {
 }
 
 impl WorkspaceWatcherManager {
-    pub async fn watch(&self, app: AppHandle, root_path: String) -> Result<(), String> {
-        let root = PathBuf::from(&root_path);
-        if !root.exists() || !root.is_dir() {
-            return Err("工作区目录不存在".to_string());
-        }
-        let canonical_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-
-        let my_gen = {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(active) = &state.active {
-                if active.canonical_root == canonical_root
-                    && active.root_path == root_path
-                    && !active.task.is_finished()
-                {
-                    return Ok(());
-                }
-            }
-            state.generation += 1;
-            if let Some(prev) = state.active.take() {
-                prev.task.abort();
-                drop(prev._watcher);
-            }
-            state.generation
-        };
-
-        let (tx, rx) = mpsc::channel::<()>(1);
-        let raw_for_cb = root.clone();
-        let canon_for_cb = canonical_root.clone();
-        let root_for_watch = root.clone();
-
-        let watcher = tokio::task::spawn_blocking(move || -> Result<RecommendedWatcher, String> {
-            let mut watcher = RecommendedWatcher::new(
-                move |res: notify::Result<Event>| match res {
-                    Ok(ev) => {
-                        if should_trigger_refresh(&raw_for_cb, &canon_for_cb, &ev) {
-                            let _ = tx.try_send(());
-                        }
-                    }
-                    Err(_) => {
-                        let _ = tx.try_send(());
-                    }
-                },
-                Config::default(),
-            )
-            .map_err(|e| format!("初始化文件监听器失败: {e}"))?;
-
-            watcher
-                .watch(&root_for_watch, RecursiveMode::Recursive)
-                .map_err(|e| format!("监听工作区目录失败: {e}"))?;
-
-            Ok(watcher)
-        })
-        .await
-        .map_err(|e| format!("启动文件监听任务失败: {e}"))??;
-
+    fn reserve_watch_slot(&self) -> u64 {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if state.generation != my_gen {
-            drop(watcher);
-            return Ok(());
+        state.generation += 1;
+        let my_id = state.generation;
+        state.pending_id = Some(my_id);
+        if let Some(prev) = state.active.take() {
+            prev.task.abort();
+            drop(prev._watcher);
         }
+        my_id
+    }
 
-        let emit_root = root_path.clone();
-        let on_emit: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = app.emit(
-                WORKSPACE_CHANGED_EVENT,
-                WorkspaceChangedPayload {
-                    root_path: emit_root.clone(),
-                },
-            );
+    fn clear_pending_if_matches(&self, watch_id: u64) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending_id == Some(watch_id) {
+            state.pending_id = None;
+        }
+    }
+
+    fn commit_watch_slot(
+        &self,
+        my_id: u64,
+        root_path: String,
+        built: PendingWatchBuild,
+        debounce: Duration,
+        max_wait: Duration,
+        on_event: WatchEventSink,
+    ) -> bool {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.generation != my_id || state.pending_id != Some(my_id) {
+            drop(built.watcher);
+            return false;
+        }
+        state.pending_id = None;
+
+        let task = spawn_watch_event_loop(WatchLoopParams {
+            watch_id: my_id,
+            root_path: root_path.clone(),
+            changed_rx: built.changed_rx,
+            error_rx: built.error_rx,
+            debounce,
+            max_wait,
+            on_event,
+            state_ref: Arc::clone(&self.inner),
         });
-
-        let task = spawn_debounced_loop(
-            rx,
-            Duration::from_millis(DEBOUNCE_DELAY_MS),
-            Duration::from_millis(DEBOUNCE_MAX_WAIT_MS),
-            on_emit,
-        );
 
         state.active = Some(ActiveWatch {
-            canonical_root,
+            id: my_id,
+            #[cfg(test)]
+            canonical_root: built.canonical_root,
+            #[cfg(test)]
             root_path,
-            _watcher: watcher,
+            _watcher: built.watcher,
             task,
         });
+        true
+    }
 
-        Ok(())
+    pub async fn watch_with_sink(
+        &self,
+        root_path: String,
+        on_event: WatchEventSink,
+    ) -> Result<u64, String> {
+        self.watch_with_sink_and_timing(
+            root_path,
+            on_event,
+            Duration::from_millis(DEBOUNCE_DELAY_MS),
+            Duration::from_millis(DEBOUNCE_MAX_WAIT_MS),
+        )
+        .await
+    }
+
+    async fn watch_with_sink_and_timing(
+        &self,
+        root_path: String,
+        on_event: WatchEventSink,
+        debounce: Duration,
+        max_wait: Duration,
+    ) -> Result<u64, String> {
+        // Stop any existing watcher BEFORE validating the new path so failed switches never leave zombie handles.
+        let my_id = self.reserve_watch_slot();
+        let root_for_watch = PathBuf::from(&root_path);
+
+        let build_res = tokio::task::spawn_blocking(move || build_os_watcher(root_for_watch))
+            .await
+            .map_err(|e| format!("[WATCHER_ERROR] 启动文件监听任务失败: {e}"));
+
+        let built = match build_res {
+            Ok(Ok(built)) => built,
+            Ok(Err(err)) => {
+                self.clear_pending_if_matches(my_id);
+                return Err(err);
+            }
+            Err(err) => {
+                self.clear_pending_if_matches(my_id);
+                return Err(err);
+            }
+        };
+
+        let _committed =
+            self.commit_watch_slot(my_id, root_path, built, debounce, max_wait, on_event);
+        Ok(my_id)
+    }
+
+    pub async fn watch(&self, app: AppHandle, root_path: String) -> Result<u64, String> {
+        let sink: WatchEventSink = Arc::new(move |event| match event {
+            WorkspaceWatchEvent::Changed(payload) => app
+                .emit(WORKSPACE_CHANGED_EVENT, payload)
+                .map_err(|e| format!("发射 {WORKSPACE_CHANGED_EVENT} 事件失败: {e}")),
+            WorkspaceWatchEvent::Error(payload) => app
+                .emit(WORKSPACE_WATCH_ERROR_EVENT, payload)
+                .map_err(|e| format!("发射 {WORKSPACE_WATCH_ERROR_EVENT} 事件失败: {e}")),
+        });
+        self.watch_with_sink(root_path, sink).await
+    }
+
+    pub fn stop_by_id(&self, watch_id: u64) -> bool {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.active.as_ref().is_some_and(|a| a.id == watch_id) {
+            state.generation += 1;
+            if let Some(active) = state.active.take() {
+                active.task.abort();
+                drop(active._watcher);
+            }
+            return true;
+        }
+        if state.pending_id == Some(watch_id) {
+            state.generation += 1;
+            state.pending_id = None;
+            return true;
+        }
+        false
     }
 
     pub fn stop_sync(&self) {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         state.generation += 1;
+        state.pending_id = None;
         if let Some(active) = state.active.take() {
             active.task.abort();
             drop(active._watcher);
         }
+    }
+
+    #[cfg(test)]
+    fn active_count(&self) -> usize {
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        usize::from(state.active.is_some())
+    }
+
+    #[cfg(test)]
+    fn active_info(&self) -> Option<(u64, PathBuf, String)> {
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .active
+            .as_ref()
+            .map(|a| (a.id, a.canonical_root.clone(), a.root_path.clone()))
     }
 }
 
@@ -312,14 +580,16 @@ pub async fn watch_workspace(
     app: AppHandle,
     manager: State<'_, WorkspaceWatcherManager>,
     root_path: String,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     manager.watch(app, root_path).await
 }
 
 #[tauri::command]
-pub async fn unwatch_workspace(manager: State<'_, WorkspaceWatcherManager>) -> Result<(), String> {
-    manager.stop_sync();
-    Ok(())
+pub async fn unwatch_workspace(
+    manager: State<'_, WorkspaceWatcherManager>,
+    watch_id: u64,
+) -> Result<bool, String> {
+    Ok(manager.stop_by_id(watch_id))
 }
 
 #[cfg(test)]
@@ -327,13 +597,33 @@ mod tests {
     use super::*;
     use notify::event::Flag;
     use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, RemoveKind, RenameMode};
+    use uuid::Uuid;
+
+    struct TempTestDir(PathBuf);
+
+    impl TempTestDir {
+        fn new(prefix: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("{prefix}_{}", Uuid::new_v4()));
+            fs::create_dir_all(&dir).expect("create unique temp test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn test_should_trigger_refresh_filters_ignored_and_unsupported() {
-        let tmp = std::env::temp_dir().join("onedoc_watcher_filter_test");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let canonical = fs::canonicalize(&tmp).unwrap_or_else(|_| tmp.clone());
+        let tmp_dir = TempTestDir::new("onedoc_watcher_filter_test");
+        let tmp = tmp_dir.path();
+        let canonical = fs::canonicalize(tmp).unwrap_or_else(|_| tmp.to_path_buf());
 
         // Create some real files on disk to verify `p.is_file()` handling
         let doc_md = tmp.join("note.md");
@@ -358,7 +648,7 @@ mod tests {
         for path in [&doc_md, &doc_od, &doc_docx, &doc_pdf, &doc_txt, &doc_json] {
             let ev = Event::new(EventKind::Create(CreateKind::File)).add_path(path.clone());
             assert!(
-                should_trigger_refresh(&tmp, &canonical, &ev),
+                should_trigger_refresh(tmp, &canonical, &ev),
                 "expected {:?} to trigger",
                 path
             );
@@ -366,10 +656,10 @@ mod tests {
 
         // Directories (including dotted names like v1.2) trigger
         let dir_ev = Event::new(EventKind::Create(CreateKind::Folder)).add_path(dotted_dir.clone());
-        assert!(should_trigger_refresh(&tmp, &canonical, &dir_ev));
+        assert!(should_trigger_refresh(tmp, &canonical, &dir_ev));
         let del_dir_ev =
             Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(tmp.join("deleted_v1.2"));
-        assert!(should_trigger_refresh(&tmp, &canonical, &del_dir_ev));
+        assert!(should_trigger_refresh(tmp, &canonical, &del_dir_ev));
 
         // Ignored folders & dotfiles do NOT trigger
         for ignored_path in [
@@ -382,7 +672,7 @@ mod tests {
         ] {
             let ev = Event::new(EventKind::Create(CreateKind::File)).add_path(ignored_path.clone());
             assert!(
-                !should_trigger_refresh(&tmp, &canonical, &ev),
+                !should_trigger_refresh(tmp, &canonical, &ev),
                 "expected {:?} to be ignored",
                 ignored_path
             );
@@ -390,20 +680,20 @@ mod tests {
 
         // Access & Metadata events do NOT trigger
         let access_ev = Event::new(EventKind::Access(AccessKind::Any)).add_path(doc_md.clone());
-        assert!(!should_trigger_refresh(&tmp, &canonical, &access_ev));
+        assert!(!should_trigger_refresh(tmp, &canonical, &access_ev));
         let meta_ev = Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
             .add_path(doc_md.clone());
-        assert!(!should_trigger_refresh(&tmp, &canonical, &meta_ev));
+        assert!(!should_trigger_refresh(tmp, &canonical, &meta_ev));
 
         // Unsupported existing file (.log) does NOT trigger
         let log_ev =
             Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any))).add_path(log_file);
-        assert!(!should_trigger_refresh(&tmp, &canonical, &log_ev));
+        assert!(!should_trigger_refresh(tmp, &canonical, &log_ev));
 
         // Deleted supported file triggers
         let deleted_md = tmp.join("removed.md");
         let del_ev = Event::new(EventKind::Remove(RemoveKind::File)).add_path(deleted_md);
-        assert!(should_trigger_refresh(&tmp, &canonical, &del_ev));
+        assert!(should_trigger_refresh(tmp, &canonical, &del_ev));
 
         // Depth > MAX_TREE_COMPONENTS (7) ignored
         let deep = tmp
@@ -416,24 +706,24 @@ mod tests {
             .join("g")
             .join("too_deep.md");
         let deep_ev = Event::new(EventKind::Create(CreateKind::File)).add_path(deep);
-        assert!(!should_trigger_refresh(&tmp, &canonical, &deep_ev));
+        assert!(!should_trigger_refresh(tmp, &canonical, &deep_ev));
 
         // Rename event triggers
         let rename_ev = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(tmp.join("old.md"))
             .add_path(tmp.join("new.md"));
-        assert!(should_trigger_refresh(&tmp, &canonical, &rename_ev));
+        assert!(should_trigger_refresh(tmp, &canonical, &rename_ev));
 
         // Flag::Rescan always triggers even with ignored path
         let rescan_ev = Event::new(EventKind::Other)
             .add_path(tmp.join(".git").join("HEAD"))
             .set_flag(Flag::Rescan);
-        assert!(should_trigger_refresh(&tmp, &canonical, &rescan_ev));
+        assert!(should_trigger_refresh(tmp, &canonical, &rescan_ev));
 
         // Root modify without structural change does not trigger
         let root_mod_ev =
             Event::new(EventKind::Modify(ModifyKind::Any)).add_path(canonical.clone());
-        assert!(!should_trigger_refresh(&tmp, &canonical, &root_mod_ev));
+        assert!(!should_trigger_refresh(tmp, &canonical, &root_mod_ev));
 
         // Windows verbatim prefix & case-insensitive prefix matching
         #[cfg(target_os = "windows")]
@@ -446,50 +736,37 @@ mod tests {
             let win_ev = Event::new(EventKind::Create(CreateKind::File)).add_path(upper_file);
             assert!(should_trigger_refresh(&lower_raw, &canonical, &win_ev));
         }
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[tokio::test]
     async fn test_real_watcher_detects_create_delete_and_releases_handle() {
-        let tmp = std::env::temp_dir().join("onedoc_real_watcher_test");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let canonical = fs::canonicalize(&tmp).unwrap_or_else(|_| tmp.clone());
+        let tmp_dir = TempTestDir::new("onedoc_real_watcher_test");
+        let tmp = tmp_dir.path();
+        let root_str = tmp.to_string_lossy().to_string();
 
-        let (tx, rx) = mpsc::channel::<()>(1);
-        let (notify_tx, mut notify_rx) = mpsc::unbounded_channel::<()>();
+        let (changed_tx, mut changed_rx) = mpsc::unbounded_channel::<WorkspaceChangedPayload>();
+        let (error_tx, mut error_rx) = mpsc::unbounded_channel::<WorkspaceWatchErrorPayload>();
 
-        let raw_cb = tmp.clone();
-        let canon_cb = canonical.clone();
-        let mut watcher = RecommendedWatcher::new(
-            move |res: notify::Result<Event>| match res {
-                Ok(ev) => {
-                    if should_trigger_refresh(&raw_cb, &canon_cb, &ev) {
-                        let _ = tx.try_send(());
-                    }
-                }
-                Err(_) => {
-                    let _ = tx.try_send(());
-                }
-            },
-            Config::default(),
-        )
-        .expect("create watcher");
-
-        watcher
-            .watch(&tmp, RecursiveMode::Recursive)
-            .expect("watch tmp");
-
-        let on_emit: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = notify_tx.send(());
+        let sink: WatchEventSink = Arc::new(move |ev| match ev {
+            WorkspaceWatchEvent::Changed(payload) => changed_tx
+                .send(payload)
+                .map_err(|e| format!("send changed test event failed: {e}")),
+            WorkspaceWatchEvent::Error(payload) => error_tx
+                .send(payload)
+                .map_err(|e| format!("send error test event failed: {e}")),
         });
-        let task = spawn_debounced_loop(
-            rx,
-            Duration::from_millis(50),
-            Duration::from_millis(200),
-            on_emit,
-        );
+
+        let manager = WorkspaceWatcherManager::default();
+        let watch_id = manager
+            .watch_with_sink_and_timing(
+                root_str.clone(),
+                sink,
+                Duration::from_millis(50),
+                Duration::from_millis(200),
+            )
+            .await
+            .expect("start real watcher");
+        assert_eq!(manager.active_count(), 1);
 
         // Give the OS watcher a brief moment to settle
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -500,33 +777,300 @@ mod tests {
         fs::write(sessions_dir.join("s1.jsonl"), "{}\n").unwrap();
         tokio::time::sleep(Duration::from_millis(160)).await;
         assert!(
-            notify_rx.try_recv().is_err(),
+            changed_rx.try_recv().is_err(),
             "writing inside .onedoc/sessions must not trigger workspace refresh"
         );
+        assert!(
+            error_rx.try_recv().is_err(),
+            "expected zero notify errors while ignoring dotfiles"
+        );
 
-        // Creating a markdown file MUST trigger
+        // Creating a markdown file MUST trigger changed event and appear in scan_workspace
         let md_path = tmp.join("hello.md");
         fs::write(&md_path, "# Hello").unwrap();
-        tokio::time::timeout(Duration::from_secs(2), notify_rx.recv())
+        let create_payload = tokio::time::timeout(Duration::from_secs(2), changed_rx.recv())
             .await
             .expect("timed out waiting for create notification")
             .expect("notification channel closed");
+        assert_eq!(create_payload.watch_id, watch_id);
+        assert_eq!(create_payload.root_path, root_str);
+        assert!(
+            error_rx.try_recv().is_err(),
+            "expected zero notify errors on file creation"
+        );
+        let tree_after_create =
+            crate::workspace::scan_workspace(&root_str).expect("scan after create");
+        assert!(
+            tree_after_create.iter().any(|n| n.name == "hello.md"),
+            "scan_workspace must contain hello.md after create"
+        );
 
         // Drain any trailing coalesced event before testing deletion
         tokio::time::sleep(Duration::from_millis(120)).await;
-        while notify_rx.try_recv().is_ok() {}
+        while changed_rx.try_recv().is_ok() {}
 
-        // Deleting the markdown file MUST trigger
+        // Deleting the markdown file MUST trigger changed event and disappear from scan_workspace
         fs::remove_file(&md_path).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), notify_rx.recv())
+        let delete_payload = tokio::time::timeout(Duration::from_secs(2), changed_rx.recv())
             .await
             .expect("timed out waiting for delete notification")
             .expect("notification channel closed");
+        assert_eq!(delete_payload.watch_id, watch_id);
+        assert_eq!(delete_payload.root_path, root_str);
+        assert!(
+            error_rx.try_recv().is_err(),
+            "expected zero notify errors on file deletion"
+        );
+        let tree_after_delete =
+            crate::workspace::scan_workspace(&root_str).expect("scan after delete");
+        assert!(
+            !tree_after_delete.iter().any(|n| n.name == "hello.md"),
+            "scan_workspace must not contain hello.md after delete"
+        );
 
-        // Dropping watcher and aborting task must release directory handle
-        task.abort();
-        drop(watcher);
+        // Stopping by watch_id must release directory handle cleanly
+        assert!(manager.stop_by_id(watch_id));
+        assert_eq!(manager.active_count(), 0);
         tokio::time::sleep(Duration::from_millis(30)).await;
-        fs::remove_dir_all(&tmp).expect("failed to remove watched dir after drop");
+        fs::remove_dir_all(tmp).expect("failed to remove watched dir after stop_by_id");
+    }
+
+    #[tokio::test]
+    async fn test_watcher_lifecycle_switch_invalid_strict_mode_and_inflight_stop() {
+        let dir_a = TempTestDir::new("onedoc_lifecycle_a");
+        let dir_b = TempTestDir::new("onedoc_lifecycle_b");
+        let dir_c = TempTestDir::new("onedoc_lifecycle_c");
+        let dir_d = TempTestDir::new("onedoc_lifecycle_d");
+        let missing_dir = dir_b.path().join("nonexistent_subdir");
+
+        let (changed_tx, mut changed_rx) = mpsc::unbounded_channel::<WorkspaceChangedPayload>();
+        let (error_tx, mut error_rx) = mpsc::unbounded_channel::<WorkspaceWatchErrorPayload>();
+        let make_sink = || -> WatchEventSink {
+            let ctx = changed_tx.clone();
+            let etx = error_tx.clone();
+            Arc::new(move |ev| match ev {
+                WorkspaceWatchEvent::Changed(p) => ctx.send(p).map_err(|e| e.to_string()),
+                WorkspaceWatchEvent::Error(p) => etx.send(p).map_err(|e| e.to_string()),
+            })
+        };
+
+        let manager = WorkspaceWatcherManager::default();
+
+        // 1. Start watching A
+        let root_a = dir_a.path().to_string_lossy().to_string();
+        let id_a = manager
+            .watch_with_sink_and_timing(
+                root_a.clone(),
+                make_sink(),
+                Duration::from_millis(40),
+                Duration::from_millis(160),
+            )
+            .await
+            .expect("watch A");
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(
+            manager.active_info().map(|(id, _, r)| (id, r)),
+            Some((id_a, root_a.clone()))
+        );
+
+        // 2. Switch A -> B: old A handle must be released, active must be B with newer token
+        let root_b = dir_b.path().to_string_lossy().to_string();
+        let id_b = manager
+            .watch_with_sink_and_timing(
+                root_b.clone(),
+                make_sink(),
+                Duration::from_millis(40),
+                Duration::from_millis(160),
+            )
+            .await
+            .expect("watch B");
+        assert!(id_b > id_a);
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(
+            manager.active_info().map(|(id, _, r)| (id, r)),
+            Some((id_b, root_b.clone()))
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir_a.path()).expect("old dir A handle must be released after switch");
+
+        // 3. StrictMode / out-of-order stale unwatch(id_a) must NOT stop active watcher B
+        assert!(
+            !manager.stop_by_id(id_a),
+            "stale watch_id must not stop newer active watcher"
+        );
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(
+            manager.active_info().map(|(id, _, r)| (id, r)),
+            Some((id_b, root_b.clone()))
+        );
+
+        // Verify B is still actively delivering events
+        fs::write(dir_b.path().join("still_alive.md"), "# alive").unwrap();
+        let ev_b = tokio::time::timeout(Duration::from_secs(2), changed_rx.recv())
+            .await
+            .expect("watcher B must remain alive after stale unwatch")
+            .expect("channel open");
+        assert_eq!(ev_b.watch_id, id_b);
+        assert_eq!(ev_b.root_path, root_b);
+        assert!(error_rx.try_recv().is_err());
+
+        // 4. Switch B -> invalid path: must fail AND stop old watcher B (active count == 0, handle released)
+        let invalid_err = manager
+            .watch_with_sink_and_timing(
+                missing_dir.to_string_lossy().to_string(),
+                make_sink(),
+                Duration::from_millis(40),
+                Duration::from_millis(160),
+            )
+            .await
+            .expect_err("watching invalid dir must return Err");
+        assert!(invalid_err.contains("[WORKSPACE_NOT_FOUND]"));
+        assert_eq!(
+            manager.active_count(),
+            0,
+            "failed watch switch must not leave old watcher running"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir_b.path())
+            .expect("old dir B handle must be released after switching to invalid path");
+
+        // 5. Stop before in-flight start completes: cancelled build must NOT register and must release handle
+        let pending_id = manager.reserve_watch_slot();
+        let built_c = build_os_watcher(dir_c.path().to_path_buf()).expect("build watcher C");
+        assert!(
+            manager.stop_by_id(pending_id),
+            "stop_by_id must cancel matching in-flight watch"
+        );
+        let committed_c = manager.commit_watch_slot(
+            pending_id,
+            dir_c.path().to_string_lossy().to_string(),
+            built_c,
+            Duration::from_millis(40),
+            Duration::from_millis(160),
+            make_sink(),
+        );
+        assert!(
+            !committed_c,
+            "cancelled in-flight watcher must not be committed"
+        );
+        assert_eq!(manager.active_count(), 0);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir_c.path())
+            .expect("cancelled in-flight dir C handle must be released");
+
+        // 6. StrictMode remount same path: superseded in-flight watcher must not overwrite newer watcher D
+        let stale_pending_id = manager.reserve_watch_slot();
+        let stale_built_d = build_os_watcher(dir_d.path().to_path_buf()).expect("stale build D");
+        let root_d = dir_d.path().to_string_lossy().to_string();
+        let fresh_id_d = manager
+            .watch_with_sink_and_timing(
+                root_d.clone(),
+                make_sink(),
+                Duration::from_millis(40),
+                Duration::from_millis(160),
+            )
+            .await
+            .expect("fresh watch D");
+        assert!(fresh_id_d > stale_pending_id);
+        let committed_stale = manager.commit_watch_slot(
+            stale_pending_id,
+            root_d.clone(),
+            stale_built_d,
+            Duration::from_millis(40),
+            Duration::from_millis(160),
+            make_sink(),
+        );
+        assert!(
+            !committed_stale,
+            "superseded in-flight watcher must not overwrite fresh watcher"
+        );
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(
+            manager.active_info().map(|(id, _, r)| (id, r)),
+            Some((fresh_id_d, root_d))
+        );
+
+        assert!(manager.stop_by_id(fresh_id_d));
+        assert_eq!(manager.active_count(), 0);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir_d.path()).expect("dir D handle must be released");
+    }
+
+    #[tokio::test]
+    async fn test_watch_loop_emits_notify_errors_and_detaches_on_emit_failure() {
+        let dir = TempTestDir::new("onedoc_watch_error_loop_test");
+        let root_str = dir.path().to_string_lossy().to_string();
+
+        // Part A: notify error must be emitted as WorkspaceWatchEvent::Error, NOT Changed
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel::<WorkspaceWatchEvent>();
+        let (_changed_tx, changed_rx) = mpsc::channel::<()>(1);
+        let (error_tx, error_rx) = mpsc::channel::<NotifyWatchError>(4);
+        let state_ref = Arc::new(Mutex::new(WatcherState::default()));
+
+        let loop_task = spawn_watch_event_loop(WatchLoopParams {
+            watch_id: 42,
+            root_path: root_str.clone(),
+            changed_rx,
+            error_rx,
+            debounce: Duration::from_millis(30),
+            max_wait: Duration::from_millis(100),
+            on_event: Arc::new(move |ev| event_tx.send(ev).map_err(|e| e.to_string())),
+            state_ref: Arc::clone(&state_ref),
+        });
+
+        error_tx
+            .send(NotifyWatchError {
+                kind: "permission",
+                message: "permission denied".to_string(),
+            })
+            .await
+            .unwrap();
+
+        let emitted = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
+            .await
+            .expect("timed out waiting for error event")
+            .expect("event channel closed");
+        assert_eq!(
+            emitted,
+            WorkspaceWatchEvent::Error(WorkspaceWatchErrorPayload {
+                root_path: root_str.clone(),
+                watch_id: 42,
+                kind: "permission".to_string(),
+                message: "permission denied".to_string(),
+            })
+        );
+        loop_task.abort();
+
+        // Part B: when sink returns Err, watcher must log & detach (not silently stay zombie)
+        let manager = WorkspaceWatcherManager::default();
+        let failing_sink: WatchEventSink =
+            Arc::new(|_| Err("simulated app.emit IPC failure".to_string()));
+        let watch_id = manager
+            .watch_with_sink_and_timing(
+                root_str.clone(),
+                failing_sink,
+                Duration::from_millis(30),
+                Duration::from_millis(100),
+            )
+            .await
+            .expect("watch with failing sink");
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(manager.active_info().map(|(id, _, _)| id), Some(watch_id));
+
+        // Trigger a real change so sink gets invoked and fails
+        fs::write(dir.path().join("trigger.md"), "# trigger").unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while manager.active_count() > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            manager.active_count(),
+            0,
+            "watcher must detach after emit failure so handle is not leaked"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir.path())
+            .expect("watched directory handle must be released after emit failure detach");
     }
 }

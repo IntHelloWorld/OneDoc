@@ -445,6 +445,50 @@ fn decode_data_uri_image(src: &str) -> Result<(Vec<u8>, &'static str, &'static s
     Ok((bytes, ext, mime))
 }
 
+fn decode_fallback_asset_bytes(asset_key: &str, raw: &str) -> Result<Vec<u8>, String> {
+    if !asset_key.starts_with("assets/") {
+        return Err(format!("非法缓存资源键: {asset_key}"));
+    }
+    validate_zip_entry_path(asset_key)?;
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("缓存资源 {asset_key} 内容为空"));
+    }
+
+    let bytes = if trimmed.to_ascii_lowercase().starts_with("data:") {
+        match classify_safe_img_src(trimmed)? {
+            ImageSrcKind::RasterDataUri(uri) => decode_data_uri_image(&uri)?.0,
+            _ => {
+                return Err(format!("缓存资源 {asset_key} 不是合法的栅格 data URI 图片"));
+            }
+        }
+    } else {
+        let payload: String = trimmed
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        let decoded = STANDARD
+            .decode(payload)
+            .map_err(|e| format!("缓存资源 {asset_key} Base64 解码失败: {e}"))?;
+        if (decoded.len() as u64) > MAX_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(format!("缓存资源 {asset_key} 大小超过 20MB 限制"));
+        }
+        decoded
+    };
+
+    if bytes.is_empty() {
+        return Err(format!("缓存资源 {asset_key} 解码结果为空"));
+    }
+    if sniff_image_ext_and_mime(&bytes, None).is_none() {
+        return Err(format!(
+            "缓存资源 {asset_key} 不是有效的 PNG / JPEG / GIF / WebP / BMP 图片数据"
+        ));
+    }
+
+    Ok(bytes)
+}
+
 // ============================================================================
 // Restricted XHTML (`doc.xml`) Serializer
 // ============================================================================
@@ -2088,6 +2132,7 @@ pub fn write_od_file(
         doc_overrides,
         existing_or_workspace_root,
         None,
+        None,
     )
 }
 
@@ -2098,6 +2143,7 @@ pub fn write_od_file_with_source(
     doc_overrides: &BTreeMap<String, serde_json::Value>,
     existing_or_workspace_root: Option<&Path>,
     source_od_path: Option<&Path>,
+    fallback_assets: Option<&BTreeMap<String, String>>,
 ) -> Result<OdSaveResult, String> {
     // Style validation MUST NOT block saving user prose (autosave must never drop content);
     // validation errors are collected into warnings and enforced in the Style Studio UI.
@@ -2138,6 +2184,8 @@ pub fn write_od_file_with_source(
     saved_doc.style_profile_id = template_snapshot.id.clone();
 
     let mut final_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut missing_assets: Vec<String> = Vec::new();
+    let mut total_asset_bytes: u64 = 0;
 
     for block in &mut saved_doc.blocks {
         if let DocBlock::Image { src, .. } = block {
@@ -2146,19 +2194,52 @@ pub fn write_od_file_with_source(
                     *src = String::new();
                 }
                 Ok(ImageSrcKind::Asset(asset_ref)) => {
-                    if let Some(bytes) = existing_assets.get(&asset_ref) {
+                    if final_assets.contains_key(&asset_ref) {
+                        *src = asset_ref;
+                    } else if let Some(bytes) = existing_assets.get(&asset_ref) {
+                        total_asset_bytes = total_asset_bytes.saturating_add(bytes.len() as u64);
+                        if total_asset_bytes > MAX_TOTAL_UNCOMPRESSED_BYTES {
+                            return Err("安全拦截：内嵌图片资源总大小超过 64MB 上限".to_string());
+                        }
                         final_assets.insert(asset_ref.clone(), bytes.clone());
                         *src = asset_ref;
+                    } else if let Some(cached_raw) =
+                        fallback_assets.and_then(|map| map.get(&asset_ref))
+                    {
+                        match decode_fallback_asset_bytes(&asset_ref, cached_raw) {
+                            Ok(bytes) => {
+                                total_asset_bytes =
+                                    total_asset_bytes.saturating_add(bytes.len() as u64);
+                                if total_asset_bytes > MAX_TOTAL_UNCOMPRESSED_BYTES {
+                                    return Err(
+                                        "安全拦截：内嵌图片资源总大小超过 64MB 上限".to_string()
+                                    );
+                                }
+                                final_assets.insert(asset_ref.clone(), bytes);
+                                *src = asset_ref;
+                            }
+                            Err(err) => {
+                                missing_assets.push(format!("{asset_ref}（{err}）"));
+                            }
+                        }
                     } else {
-                        warnings.push(format!("未找到引用的内嵌图片资源: {asset_ref}"));
-                        *src = asset_ref;
+                        missing_assets.push(asset_ref);
                     }
                 }
                 Ok(ImageSrcKind::RasterDataUri(uri)) => match decode_data_uri_image(&uri) {
                     Ok((bytes, ext, _)) => {
                         let hash16 = &sha256_hex(&bytes)[..16];
                         let asset_key = format!("assets/{hash16}.{ext}");
-                        final_assets.entry(asset_key.clone()).or_insert(bytes);
+                        if !final_assets.contains_key(&asset_key) {
+                            total_asset_bytes =
+                                total_asset_bytes.saturating_add(bytes.len() as u64);
+                            if total_asset_bytes > MAX_TOTAL_UNCOMPRESSED_BYTES {
+                                return Err(
+                                    "安全拦截：内嵌图片资源总大小超过 64MB 上限".to_string()
+                                );
+                            }
+                            final_assets.insert(asset_key.clone(), bytes);
+                        }
                         *src = asset_key;
                     }
                     Err(err) => {
@@ -2177,6 +2258,13 @@ pub fn write_od_file_with_source(
                 }
             }
         }
+    }
+
+    if !missing_assets.is_empty() {
+        return Err(format!(
+            "无法保存 .od 文档：缺少被引用的内嵌图片资源，已拒绝写入不完整文档（{}）",
+            missing_assets.join("、")
+        ));
     }
 
     let assets_removed = existing_assets
@@ -2914,6 +3002,7 @@ mod tests {
             &BTreeMap::new(),
             Some(&dir),
             Some(&target_od),
+            None,
         )
         .expect("save as failed");
         assert_eq!(save_as.assets_written, 1);
@@ -3141,6 +3230,196 @@ mod tests {
         let sub_ws = dir.join("subws");
         fs::create_dir_all(&sub_ws).unwrap();
         assert!(read_local_image_data_uri(&secret_png, Some(&sub_ws)).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_bytes() {
+        let dir = std::env::temp_dir().join(format!("onedoc_od_recover_ok_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let od_path = dir.join("recover_me.od");
+        let style = sample_gbt9704_style();
+
+        let original_png_bytes = STANDARD.decode(TINY_PNG_B64).unwrap();
+        let original_gif_bytes = STANDARD.decode(TINY_GIF_B64).unwrap();
+
+        let doc = DocDocument {
+            id: "doc-recover-1".to_string(),
+            title: "外删恢复保存测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun::plain("初始正文")],
+                    indent: None,
+                    align: None,
+                },
+                DocBlock::Image {
+                    id: "img-png".to_string(),
+                    src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                    alt: Some("png".to_string()),
+                    caption: None,
+                    width_mm: Some(50.0),
+                    align: Some("center".to_string()),
+                },
+                DocBlock::Image {
+                    id: "img-gif".to_string(),
+                    src: format!("data:image/gif;base64,{TINY_GIF_B64}"),
+                    alt: Some("gif".to_string()),
+                    caption: None,
+                    width_mm: Some(40.0),
+                    align: Some("left".to_string()),
+                },
+            ],
+        };
+
+        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(&dir))
+            .expect("initial write_od_file failed");
+        let original_raw_assets = load_od_assets_map(&od_path).expect("load original assets");
+        assert_eq!(original_raw_assets.len(), 2);
+
+        let loaded = read_od_file(&od_path).expect("read_od_file before delete failed");
+        assert_eq!(loaded.assets.len(), 2);
+
+        // Simulate external deletion on disk
+        fs::remove_file(&od_path).expect("delete .od on disk");
+        assert!(!od_path.exists());
+
+        // Edit prose in memory while image blocks still reference assets/...
+        let mut edited_doc = loaded.document.clone();
+        if let DocBlock::Paragraph { runs, .. } = &mut edited_doc.blocks[0] {
+            *runs = vec![TextRun::plain("外删后继续编辑的正文")];
+        }
+
+        // Recover save using cached data-URI fallback assets (odAssets from frontend)
+        let recovered_save = write_od_file_with_source(
+            &od_path,
+            &edited_doc,
+            &loaded.template_snapshot,
+            &loaded.doc_overrides,
+            Some(&dir),
+            Some(&od_path),
+            Some(&loaded.assets),
+        )
+        .expect("recovery save with cached data URI assets should succeed");
+        assert_eq!(recovered_save.assets_written, 2);
+        assert!(recovered_save.warnings.is_empty());
+        assert!(od_path.is_file());
+
+        // Re-open and compare every embedded asset byte-for-byte
+        let reopened = read_od_file(&od_path).expect("reopen recovered .od failed");
+        assert_eq!(reopened.assets.len(), 2);
+        assert_eq!(reopened.assets, loaded.assets);
+
+        let recovered_raw_assets = load_od_assets_map(&od_path).expect("load recovered raw assets");
+        assert_eq!(recovered_raw_assets, original_raw_assets);
+        assert!(recovered_raw_assets
+            .values()
+            .any(|bytes| bytes == &original_png_bytes));
+        assert!(recovered_raw_assets
+            .values()
+            .any(|bytes| bytes == &original_gif_bytes));
+
+        // Also verify raw base64 (non-data-URI) fallback assets work identically
+        fs::remove_file(&od_path).expect("delete .od for raw base64 test");
+        assert!(!od_path.exists());
+        let raw_b64_fallback: BTreeMap<String, String> = original_raw_assets
+            .iter()
+            .map(|(k, v)| (k.clone(), STANDARD.encode(v)))
+            .collect();
+        let raw_b64_save = write_od_file_with_source(
+            &od_path,
+            &edited_doc,
+            &loaded.template_snapshot,
+            &loaded.doc_overrides,
+            Some(&dir),
+            Some(&od_path),
+            Some(&raw_b64_fallback),
+        )
+        .expect("recovery save with raw base64 fallback assets should succeed");
+        assert_eq!(raw_b64_save.assets_written, 2);
+        let raw_b64_assets = load_od_assets_map(&od_path).expect("load raw b64 recovered assets");
+        assert_eq!(raw_b64_assets, original_raw_assets);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_od_recovery_save_rejects_missing_or_invalid_fallback_assets_without_writing() {
+        let dir = std::env::temp_dir().join(format!("onedoc_od_recover_err_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let od_path = dir.join("missing_assets.od");
+        let style = sample_gbt9704_style();
+
+        let doc = DocDocument {
+            id: "doc-recover-err".to_string(),
+            title: "缺失资源拒写测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![DocBlock::Image {
+                id: "img1".to_string(),
+                src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                alt: Some("logo".to_string()),
+                caption: None,
+                width_mm: Some(50.0),
+                align: None,
+            }],
+        };
+
+        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(&dir))
+            .expect("initial write_od_file failed");
+        let loaded = read_od_file(&od_path).expect("read_od_file failed");
+        let asset_key = loaded
+            .assets
+            .keys()
+            .next()
+            .expect("must contain asset key")
+            .clone();
+
+        // Externally delete the file
+        fs::remove_file(&od_path).expect("delete .od on disk");
+        assert!(!od_path.exists());
+
+        // 1. Without fallback assets -> MUST fail and MUST NOT write a broken ZIP
+        let err_none = write_od_file_with_source(
+            &od_path,
+            &loaded.document,
+            &loaded.template_snapshot,
+            &loaded.doc_overrides,
+            Some(&dir),
+            Some(&od_path),
+            None,
+        )
+        .expect_err("saving without cached assets after disk deletion must fail");
+        assert!(err_none.contains(&asset_key));
+        assert!(
+            !od_path.exists(),
+            "failed save must not write a broken .od ZIP to disk"
+        );
+
+        // 2. With corrupt / non-raster fallback asset -> MUST fail and MUST NOT write a broken ZIP
+        let mut corrupt_fallback = BTreeMap::new();
+        corrupt_fallback.insert(
+            asset_key.clone(),
+            "data:image/png;base64,bm90LWEtcmVhbC1wbmc=".to_string(),
+        );
+        let err_corrupt = write_od_file_with_source(
+            &od_path,
+            &loaded.document,
+            &loaded.template_snapshot,
+            &loaded.doc_overrides,
+            Some(&dir),
+            Some(&od_path),
+            Some(&corrupt_fallback),
+        )
+        .expect_err("saving with corrupt fallback asset must fail");
+        assert!(err_corrupt.contains(&asset_key));
+        assert!(
+            !od_path.exists(),
+            "corrupt fallback asset must not write a broken .od ZIP to disk"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

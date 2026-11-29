@@ -27,8 +27,10 @@ use workspace_search::WorkspaceSearchHit;
 use workspace_watcher::WorkspaceWatcherManager;
 
 #[tauri::command]
-fn scan_workspace(root_path: String) -> Result<Vec<FileTreeNode>, String> {
-    workspace::scan_workspace(&root_path)
+async fn scan_workspace(root_path: String) -> Result<Vec<FileTreeNode>, String> {
+    tokio::task::spawn_blocking(move || workspace::scan_workspace(&root_path))
+        .await
+        .map_err(|e| format!("扫描工作区任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -156,6 +158,7 @@ async fn write_od_file(
     doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
     workspace_root: Option<String>,
     source_od_path: Option<String>,
+    fallback_assets: Option<BTreeMap<String, String>>,
 ) -> Result<OdSaveResult, String> {
     tokio::task::spawn_blocking(move || {
         let overrides = doc_overrides.unwrap_or_default();
@@ -174,6 +177,7 @@ async fn write_od_file(
             &overrides,
             ws.as_deref(),
             src_od.as_deref(),
+            fallback_assets.as_ref(),
         )
     })
     .await

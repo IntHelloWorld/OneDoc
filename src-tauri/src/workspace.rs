@@ -40,15 +40,42 @@ pub(crate) fn should_ignore(name: &str) -> bool {
         )
 }
 
+fn format_scan_io_error(is_root: bool, prefix: &str, err: &std::io::Error) -> String {
+    let code = match err.kind() {
+        std::io::ErrorKind::NotFound => {
+            if is_root {
+                "WORKSPACE_NOT_FOUND"
+            } else {
+                "NOT_FOUND"
+            }
+        }
+        std::io::ErrorKind::PermissionDenied => "PERMISSION_DENIED",
+        _ => "IO_ERROR",
+    };
+    format!("[{code}] {prefix}: {err}")
+}
+
 fn build_tree(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, String> {
     if depth > 6 {
         return Ok(Vec::new());
     }
-    let entries = fs::read_dir(dir).map_err(|e| format!("读取目录失败: {e}"))?;
+    let is_root = dir == root;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if !is_root && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(format_scan_io_error(is_root, "读取目录失败", &e)),
+    };
     let mut dirs = Vec::new();
     let mut files = Vec::new();
 
-    for entry in entries.flatten() {
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format_scan_io_error(false, "遍历目录项失败", &e)),
+        };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if should_ignore(&name) {
@@ -94,8 +121,10 @@ fn build_tree(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>
 
 pub fn scan_workspace(root_path: &str) -> Result<Vec<FileTreeNode>, String> {
     let root = Path::new(root_path);
-    if !root.exists() || !root.is_dir() {
-        return Err("工作区目录不存在".to_string());
+    let meta =
+        fs::metadata(root).map_err(|e| format_scan_io_error(true, "工作区目录不可访问", &e))?;
+    if !meta.is_dir() {
+        return Err("[WORKSPACE_NOT_FOUND] 工作区路径不是有效目录".to_string());
     }
     build_tree(root, root, 0)
 }
@@ -731,12 +760,33 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::io::Read;
+    use uuid::Uuid;
     use zip::ZipArchive;
+
+    struct TempTestDir(PathBuf);
+
+    impl TempTestDir {
+        fn new(prefix: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("{prefix}_{}", Uuid::new_v4()));
+            fs::create_dir_all(&dir).expect("create unique temp test dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn test_sample_workspace_smoke_and_docx_zip() {
-        let tmp = std::env::temp_dir().join("onedoc_workspace_smoke");
-        let _ = fs::remove_dir_all(&tmp);
+        let tmp_dir = TempTestDir::new("onedoc_workspace_smoke");
+        let tmp = tmp_dir.path();
         let dir_str = tmp.to_string_lossy().to_string();
 
         create_sample_workspace(&dir_str).expect("create_sample_workspace failed");
@@ -775,15 +825,12 @@ mod tests {
             zf.read_to_string(&mut xml).expect("read xml");
             assert!(!xml.is_empty());
         }
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_json_treated_as_txt_and_lockfiles_ignored() {
-        let tmp = std::env::temp_dir().join("onedoc_workspace_json_txt_test");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_workspace_json_txt_test");
+        let tmp = tmp_dir.path();
 
         fs::write(tmp.join("legacy.onedoc.json"), r#"{"title":"旧格式"}"#).unwrap();
         fs::write(tmp.join("config.json"), r#"{"ok":true}"#).unwrap();
@@ -805,22 +852,36 @@ mod tests {
             .expect("read_workspace_file failed");
         assert_eq!(file.kind, "txt");
         assert_eq!(file.content, r#"{"title":"旧格式"}"#);
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_read_workspace_file_rejects_missing_docx_and_od() {
-        let tmp = std::env::temp_dir().join("onedoc_workspace_missing_file_test");
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_workspace_missing_file_test");
+        let tmp = tmp_dir.path();
 
         let missing_docx = tmp.join("missing.docx");
         let missing_od = tmp.join("missing.od");
 
         assert!(read_workspace_file(&missing_docx.to_string_lossy()).is_err());
         assert!(read_workspace_file(&missing_od.to_string_lossy()).is_err());
+    }
 
-        let _ = fs::remove_dir_all(&tmp);
+    #[test]
+    fn test_scan_workspace_classifies_missing_root_and_non_dir() {
+        let tmp_dir = TempTestDir::new("onedoc_workspace_err_kind_test");
+        let missing = tmp_dir.path().join("does_not_exist");
+        let missing_err = scan_workspace(&missing.to_string_lossy()).unwrap_err();
+        assert!(
+            missing_err.contains("[WORKSPACE_NOT_FOUND]"),
+            "expected [WORKSPACE_NOT_FOUND], got: {missing_err}"
+        );
+
+        let file_path = tmp_dir.path().join("plain.txt");
+        fs::write(&file_path, "hello").unwrap();
+        let file_err = scan_workspace(&file_path.to_string_lossy()).unwrap_err();
+        assert!(
+            file_err.contains("[WORKSPACE_NOT_FOUND]"),
+            "expected [WORKSPACE_NOT_FOUND] for non-dir, got: {file_err}"
+        );
     }
 }
