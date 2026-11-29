@@ -1,15 +1,14 @@
-use crate::models::{DocBlock, HeadingNumbering};
-use crate::numbering::numerals::{
+use super::numerals::{
     format_heading_number_by_pattern, get_pattern_for_level, is_heading_level_managed,
 };
-use crate::numbering::parser::{
-    matches_configured_unnumbered_title, split_heading_num_prefix, strip_auto_numbering_prefix,
-};
-use crate::numbering::{ComputedHeadingDisplay, HeadingRenumberChange};
+use super::parser::{split_heading_num_prefix, strip_auto_numbering_prefix};
+use super::unnumbered::{matches_configured_unnumbered_title, UnnumberedMatch};
+use super::{ComputedHeadingDisplay, HeadingRenumberChange};
+use crate::models::{DocBlock, HeadingNumbering};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
-pub(crate) struct HeadingPlanEntry {
+pub(super) struct HeadingPlanEntry {
     pub block_id: String,
     pub level: u8,
     pub raw_text: String,
@@ -25,7 +24,7 @@ pub(crate) struct HeadingPlanEntry {
 
 /// Single deterministic multi-level heading numbering state machine shared by
 /// `compute_heading_display`, `renumber_document_headings`, and `check_heading_numbering_compliance`.
-pub(crate) fn compute_heading_numbering_plan(
+pub(super) fn compute_heading_numbering_plan(
     blocks: &[DocBlock],
     numbering: &HeadingNumbering,
 ) -> Vec<HeadingPlanEntry> {
@@ -75,7 +74,7 @@ pub(crate) fn compute_heading_numbering_plan(
         let unnumbered_match = if lvl == 1 {
             matches_configured_unnumbered_title(trimmed_clean, numbering)
         } else {
-            crate::numbering::parser::UnnumberedMatch {
+            UnnumberedMatch {
                 matched: false,
                 is_optional_intro: false,
             }

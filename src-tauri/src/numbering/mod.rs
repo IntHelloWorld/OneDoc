@@ -1,7 +1,11 @@
 pub mod cross_ref;
+mod cross_ref_scan;
+mod cross_ref_tokens;
 pub mod numerals;
 pub mod parser;
+mod pattern_matcher;
 pub mod plan;
+mod unnumbered;
 
 #[cfg(test)]
 mod tests;
