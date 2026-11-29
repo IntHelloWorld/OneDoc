@@ -4,6 +4,7 @@ import {
   Check,
   CopyPlus,
   Download,
+  Eye,
   FileText,
   FileUp,
   FolderInput,
@@ -12,6 +13,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  Plus,
   RotateCcw,
   Save,
   Sparkles,
@@ -19,25 +21,36 @@ import {
   Type,
   X,
 } from "lucide-react";
+import { ColorPickerField } from "./common/ColorPickerField";
+import { dedupeTemplateColors } from "../presets/colorPalette";
 import {
   BUILTIN_STYLE_PRESETS,
   CHINESE_FONT_SIZES,
   COMMON_EN_FONTS,
   COMMON_ZH_FONTS,
+  DEFAULT_UNNUMBERED_TITLES,
   cloneStyleProfile,
 } from "../presets/stylePresets";
 import {
-  buildFontFamily,
-  formatHeadingNumber,
-  specToCss,
-} from "../lib/styleCssMapper";
+  NON_NUMBERED_HEADING_RE,
+  computeHeadingDisplay,
+  computeHeadingNumbers,
+  formatHeadingNumberByPattern,
+  isHeadingLevelManaged,
+  stripAutoNumberingPrefix,
+  type ComputedHeadingDisplay,
+} from "../lib/headingNumbering";
+import { buildFontFamily, specToCss } from "../lib/styleCssMapper";
 import {
   diffStyleToOverrides,
   getStylePointerLabel,
   validateStyleProfile,
 } from "../lib/styleOverrides";
 import { useAppStore } from "../store/useAppStore";
+import type { DocBlock } from "../types/document";
 import type {
+  HeadingNumbering,
+  HeadingNumberingSchemeId,
   StyleProfile,
   TextStyleSpec,
   TypographySet,
@@ -45,6 +58,11 @@ import type {
 
 type StudioTab = "page" | "typography" | "numbering";
 type TypographyRole = keyof TypographySet;
+type LevelPatternKey =
+  | "h1Pattern"
+  | "h2Pattern"
+  | "h3Pattern"
+  | "h4Pattern";
 
 const IDENTITY_OVERRIDE_POINTERS = new Set([
   "/id",
@@ -71,6 +89,400 @@ const ROLE_LABELS: {
   { key: "tableHeader", label: "表格表头", short: "Th" },
   { key: "tableCell", label: "表格正文", short: "Td" },
 ];
+
+const NUMBERING_LEVEL_META: {
+  key: LevelPatternKey;
+  level: 1 | 2 | 3 | 4;
+  label: string;
+  short: string;
+  defaultPattern: string;
+  tokens: string[];
+}[] = [
+  {
+    key: "h1Pattern",
+    level: 1,
+    label: "一级标题 (H1)",
+    short: "H1",
+    defaultPattern: "{n1}.",
+    tokens: ["{zh1}", "{n1}"],
+  },
+  {
+    key: "h2Pattern",
+    level: 2,
+    label: "二级标题 (H2)",
+    short: "H2",
+    defaultPattern: "{n1}.{n2}",
+    tokens: ["{zh1}", "{zh2}", "{n1}", "{n2}"],
+  },
+  {
+    key: "h3Pattern",
+    level: 3,
+    label: "三级标题 (H3)",
+    short: "H3",
+    defaultPattern: "{n1}.{n2}.{n3}",
+    tokens: ["{zh1}", "{zh2}", "{zh3}", "{n1}", "{n2}", "{n3}"],
+  },
+  {
+    key: "h4Pattern",
+    level: 4,
+    label: "四级标题 (H4)",
+    short: "H4",
+    defaultPattern: "（{n4}）",
+    tokens: [
+      "{zh1}",
+      "{zh2}",
+      "{zh3}",
+      "{zh4}",
+      "{n1}",
+      "{n2}",
+      "{n3}",
+      "{n4}",
+    ],
+  },
+];
+
+const NUMBERING_PRESET_SCHEMES: {
+  id: HeadingNumberingSchemeId;
+  label: string;
+  preview: string;
+  apply?: Pick<
+    HeadingNumbering,
+    | "enabled"
+    | "schemeId"
+    | "h1Pattern"
+    | "h2Pattern"
+    | "h3Pattern"
+    | "h4Pattern"
+    | "suffix"
+  >;
+}[] = [
+  {
+    id: "none",
+    label: "无编号",
+    preview: "自由标题 · 不自动编号",
+  },
+  {
+    id: "gov",
+    label: "公文体",
+    preview: "一、（一）1.（1）",
+    apply: {
+      enabled: true,
+      schemeId: "gov",
+      h1Pattern: "{zh1}、",
+      h2Pattern: "（{zh2}）",
+      h3Pattern: "{n3}.",
+      h4Pattern: "（{n4}）",
+      suffix: "none",
+    },
+  },
+  {
+    id: "academic",
+    label: "学术体",
+    preview: "1 / 1.1 / 1.1.1 / 1.1.1.1",
+    apply: {
+      enabled: true,
+      schemeId: "academic",
+      h1Pattern: "{n1}",
+      h2Pattern: "{n1}.{n2}",
+      h3Pattern: "{n1}.{n2}.{n3}",
+      h4Pattern: "{n1}.{n2}.{n3}.{n4}",
+      suffix: "space",
+    },
+  },
+  {
+    id: "chapter",
+    label: "章节体",
+    preview: "第一章 / 第一节 / 一、 / （一）",
+    apply: {
+      enabled: true,
+      schemeId: "chapter",
+      h1Pattern: "第{zh1}章 ",
+      h2Pattern: "第{zh2}节 ",
+      h3Pattern: "{zh3}、",
+      h4Pattern: "（{zh4}）",
+      suffix: "none",
+    },
+  },
+  {
+    id: "custom",
+    label: "自定义",
+    preview: "自由组合各级模板与间隔",
+  },
+];
+
+const SAMPLE_OUTLINE_BLOCKS: DocBlock[] = [
+  { type: "heading", id: "outline-abs", level: 1, text: "摘要" },
+  { type: "heading", id: "outline-h1-1", level: 1, text: "项目背景与建设目标" },
+  { type: "heading", id: "outline-h2-1", level: 2, text: "业务现状与痛点" },
+  { type: "heading", id: "outline-h3-1", level: 3, text: "核心流程瓶颈" },
+  { type: "heading", id: "outline-h4-1", level: 4, text: "人工核对耗时分析" },
+  { type: "heading", id: "outline-h2-2", level: 2, text: "总体技术路线" },
+  { type: "heading", id: "outline-h1-2", level: 1, text: "实施方案与进度" },
+  { type: "heading", id: "outline-ref", level: 1, text: "参考文献" },
+];
+
+const SPECIMEN_HEADING_BLOCKS: DocBlock[] = [
+  { type: "heading", id: "spec-h1", level: 1, text: "项目背景与目标" },
+  { type: "heading", id: "spec-h2", level: 2, text: "核心技术路线" },
+];
+
+function resolveNumberingSchemeId(
+  numbering: HeadingNumbering
+): HeadingNumberingSchemeId {
+  if (!numbering.enabled) return "none";
+  if (numbering.schemeId && numbering.schemeId !== "none") {
+    return numbering.schemeId;
+  }
+  const p1 = numbering.h1Pattern.trim();
+  const p2 = numbering.h2Pattern.trim();
+  const p3 = numbering.h3Pattern.trim();
+  const p4 = numbering.h4Pattern.trim();
+  const effSuffix = resolveNumberingSuffix(numbering);
+  for (const preset of NUMBERING_PRESET_SCHEMES) {
+    if (!preset.apply) continue;
+    if (
+      p1 === preset.apply.h1Pattern.trim() &&
+      p2 === preset.apply.h2Pattern.trim() &&
+      p3 === preset.apply.h3Pattern.trim() &&
+      p4 === preset.apply.h4Pattern.trim() &&
+      (preset.apply.suffix === undefined || effSuffix === preset.apply.suffix)
+    ) {
+      return preset.id;
+    }
+  }
+  return "custom";
+}
+
+function resolveNumberingSuffix(numbering: HeadingNumbering): "none" | "space" {
+  if (numbering.suffix === "space" || numbering.suffix === "none") {
+    return numbering.suffix;
+  }
+  const hasTrailingSpace = [
+    numbering.h1Pattern,
+    numbering.h2Pattern,
+    numbering.h3Pattern,
+    numbering.h4Pattern,
+  ].some((p) => p.trim().length > 0 && /\s$/.test(p));
+  return hasTrailingSpace ? "space" : "none";
+}
+
+function areStringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function parseUnnumberedTitlesText(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const token of raw.split(/[,，;；\r\n]+/)) {
+    const clean = token.trim();
+    if (!clean) continue;
+    const key = clean.replace(/\s+/g, "").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+function isUnnumberedH1Title(
+  cleanText: string,
+  numbering: HeadingNumbering
+): boolean {
+  const trimmed = cleanText.trim();
+  if (!trimmed) return false;
+  if (numbering.unnumberedTitles === undefined) {
+    return NON_NUMBERED_HEADING_RE.test(trimmed);
+  }
+  const normTitle = trimmed.replace(/\s+/g, " ").toLowerCase();
+  const compactTitle = trimmed.replace(/\s+/g, "").toLowerCase();
+  for (const rawEntry of numbering.unnumberedTitles) {
+    const entry = rawEntry.trim();
+    if (!entry) continue;
+    const normEntry = entry.replace(/\s+/g, " ").toLowerCase();
+    const compactEntry = entry.replace(/\s+/g, "").toLowerCase();
+    if (normTitle === normEntry || compactTitle === compactEntry) return true;
+    if (
+      compactEntry === "摘要" &&
+      /^(?:中英文|中文|英文|内容)?摘\s*要$/i.test(trimmed)
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "附录" &&
+      /^附\s*录(?:\s*[A-Za-z\d一二三四五六七八九十]+)?(?:\s*[:：].*)?$/i.test(
+        trimmed
+      )
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "附件" &&
+      /^附\s*件(?:\s*\d+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "appendix" &&
+      /^appendix(?:\s+[A-Za-z\d]+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Normalize patterns for prefix detection so bare `{n1}` with `suffix: "space"`
+ * behaves as `"{n1} "` (never splitting years like "2026年") and bare `{n1}`
+ * without delimiters/spaces safely falls back to `GENERIC_SAFE_PATTERNS`.
+ */
+function buildSuffixAwareNumberingForStrip(
+  numbering: HeadingNumbering
+): HeadingNumbering {
+  const effectiveSuffix = resolveNumberingSuffix(numbering);
+  const normalizePat = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (effectiveSuffix === "space") {
+      return /\s$/.test(raw) ? raw : `${raw} `;
+    }
+    if (/^\{(?:n|zh)[1-4]\}$/.test(trimmed)) {
+      return "";
+    }
+    return raw.replace(/[ \t]+$/, "");
+  };
+  return {
+    ...numbering,
+    enabled: true,
+    h1Pattern: normalizePat(numbering.h1Pattern),
+    h2Pattern: normalizePat(numbering.h2Pattern),
+    h3Pattern: normalizePat(numbering.h3Pattern),
+    h4Pattern: normalizePat(numbering.h4Pattern),
+  };
+}
+
+interface ManualPrefixDetectionResult {
+  count: number;
+  hitsById: Map<string, { prefix: string; cleanText: string }>;
+  samples: { id: string; before: string; after: string }[];
+}
+
+function detectManualHeadingPrefixes(
+  blocks: DocBlock[],
+  targetNumbering: HeadingNumbering
+): ManualPrefixDetectionResult {
+  const hitsById = new Map<string, { prefix: string; cleanText: string }>();
+  const samples: { id: string; before: string; after: string }[] = [];
+  if (!targetNumbering.enabled) {
+    return { count: 0, hitsById, samples };
+  }
+
+  const safeNumbering = buildSuffixAwareNumberingForStrip(targetNumbering);
+  let inUnnumberedH1 = false;
+
+  for (const b of blocks) {
+    if (b.type !== "heading") continue;
+    if (b.numbered === false) {
+      if (b.level === 1) inUnnumberedH1 = true;
+      continue;
+    }
+
+    const managed = isHeadingLevelManaged(b.level, targetNumbering);
+    const stripped = managed
+      ? stripAutoNumberingPrefix(b.text, b.level, safeNumbering, {
+          allowGenericSafe: true,
+        })
+      : { stripped: false, text: b.text };
+
+    const strippedClean = stripped.stripped
+      ? stripped.text.trimStart()
+      : b.text;
+
+    if (b.level === 1) {
+      if (b.numbered !== true && isUnnumberedH1Title(strippedClean, targetNumbering)) {
+        inUnnumberedH1 = true;
+        continue;
+      }
+      inUnnumberedH1 = false;
+    } else if (inUnnumberedH1) {
+      continue;
+    }
+
+    if (!managed) continue;
+
+    if (stripped.stripped && strippedClean.length > 0) {
+      const prefix = `${b.numPrefix ?? ""}${stripped.prefix ?? ""}`;
+      hitsById.set(b.id, { prefix, cleanText: strippedClean });
+      if (samples.length < 3) {
+        samples.push({
+          id: b.id,
+          before: `${b.numPrefix ?? ""}${b.text}`,
+          after: strippedClean,
+        });
+      }
+    } else if (b.numPrefix) {
+      hitsById.set(b.id, { prefix: b.numPrefix, cleanText: b.text });
+      if (samples.length < 3) {
+        samples.push({
+          id: b.id,
+          before: `${b.numPrefix}${b.text}`,
+          after: b.text,
+        });
+      }
+    }
+  }
+
+  return { count: hitsById.size, hitsById, samples };
+}
+
+function applySolidifiedHeadingNumbers(
+  blocks: DocBlock[],
+  displayMap: Map<string, ComputedHeadingDisplay>
+): { blocks: DocBlock[]; changedCount: number } {
+  let changedCount = 0;
+  const nextBlocks = blocks.map((b) => {
+    if (b.type !== "heading") return b;
+    const entry = displayMap.get(b.id);
+    if (!entry || !entry.prefix) return b;
+    const solidifiedText = `${entry.prefix}${entry.text}`;
+    if (b.text === solidifiedText && b.numPrefix === undefined) {
+      return b;
+    }
+    changedCount++;
+    const { numPrefix: _omit, ...rest } = b;
+    return {
+      ...rest,
+      text: solidifiedText,
+    };
+  });
+  return { blocks: nextBlocks, changedCount };
+}
+
+function applyStrippedHeadingPrefixes(
+  blocks: DocBlock[],
+  hitsById: Map<string, { prefix: string; cleanText: string }>
+): { blocks: DocBlock[]; changedCount: number } {
+  let changedCount = 0;
+  const nextBlocks = blocks.map((b) => {
+    if (b.type !== "heading") return b;
+    const hit = hitsById.get(b.id);
+    if (!hit) return b;
+    if (b.text === hit.cleanText && b.numPrefix === undefined) {
+      return b;
+    }
+    changedCount++;
+    const { numPrefix: _omit, ...rest } = b;
+    return {
+      ...rest,
+      text: hit.cleanText,
+    };
+  });
+  return { blocks: nextBlocks, changedCount };
+}
 
 const PAGE_SIZES: Record<string, { w: number; h: number }> = {
   A4: { w: 210, h: 297 },
@@ -112,54 +524,14 @@ function UnitNumberInput({
   );
 }
 
-function ColorSwatchInput({
-  value,
-  onChange,
-  allowTransparent = false,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  allowTransparent?: boolean;
-}) {
-  const isValidHex = /^#[0-9a-fA-F]{6}$/.test(value);
-  const pickerColor = isValidHex ? value : "#18181B";
-
-  return (
-    <div className="flex items-center gap-1.5 bg-white border border-zinc-200/90 rounded-lg px-1.5 py-1 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10 transition-all">
-      <label className="relative w-5 h-5 rounded-md border border-zinc-200/90 overflow-hidden shrink-0 cursor-pointer shadow-2xs">
-        <span
-          className="absolute inset-0"
-          style={{
-            background:
-              value === "transparent"
-                ? "repeating-conic-gradient(#e4e4e7 0% 25%, #ffffff 0% 50%) 50% / 8px 8px"
-                : value,
-          }}
-        />
-        <input
-          type="color"
-          value={pickerColor}
-          onChange={(e) => onChange(e.target.value)}
-          className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-        />
-      </label>
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={allowTransparent ? "#1E3A8A / transparent" : "#1E293B"}
-        className="w-full min-w-0 text-xs font-mono text-zinc-800 bg-transparent outline-none tabular-nums select-text"
-      />
-    </div>
-  );
-}
-
 export function StyleStudioModal() {
   const open = useAppStore((s) => s.styleStudioOpen);
   const setOpen = useAppStore((s) => s.setStyleStudioOpen);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const customStyles = useAppStore((s) => s.customStyles);
   const pendingStyleAnalysis = useAppStore((s) => s.pendingStyleAnalysis);
+  const activeFileKind = useAppStore((s) => s.activeFileKind);
+  const activeDoc = useAppStore((s) => s.document);
 
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
   const applyStyleToCurrentDoc = useAppStore((s) => s.applyStyleToCurrentDoc);
@@ -170,9 +542,13 @@ export function StyleStudioModal() {
   const startAnalyzeDocxForStyle = useAppStore(
     (s) => s.startAnalyzeDocxForStyle
   );
+  const updateDocument = useAppStore((s) => s.updateDocument);
   const showToast = useAppStore((s) => s.showToast);
 
   // Local modal state — NEVER mutates the background document until explicit Apply/Save
+  const [initialActiveStyle, setInitialActiveStyle] = useState<StyleProfile>(
+    () => cloneStyleProfile(useAppStore.getState().getActiveStyle())
+  );
   const [baseTemplate, setBaseTemplate] = useState<StyleProfile>(() =>
     cloneStyleProfile(useAppStore.getState().templateSnapshot)
   );
@@ -192,18 +568,61 @@ export function StyleStudioModal() {
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Numbering UI & switch-guidance state
+  const [unnumberedInput, setUnnumberedInput] = useState("");
+  const [unnumberedBatchMode, setUnnumberedBatchMode] = useState(false);
+  const [unnumberedBatchText, setUnnumberedBatchText] = useState("");
+  const [headingMigrationChoice, setHeadingMigrationChoice] = useState<
+    "apply" | "skip" | null
+  >(null);
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [pendingSubmitAction, setPendingSubmitAction] = useState<
+    "apply_doc" | "save_ods" | null
+  >(null);
+
+  const lastActiveSchemeRef = useRef<HeadingNumberingSchemeId>("custom");
+  const lastLevelPatternsRef = useRef<Partial<Record<LevelPatternKey, string>>>(
+    {}
+  );
+  const patternInputRefs = useRef<
+    Partial<Record<LevelPatternKey, HTMLInputElement | null>>
+  >({});
+
   // Track extraction completion while modal is open so newly extracted .ods can be previewed cleanly
   const prevAnalysisModeRef = useRef<"extract" | "convert" | null>(null);
   const customIdsBeforeExtractRef = useRef<Set<string>>(new Set());
+
+  const syncModalDraftSelection = (
+    nextBase: StyleProfile,
+    nextDraft: StyleProfile,
+    opts: { isNew: boolean; switchedId: string | null }
+  ) => {
+    setBaseTemplate(cloneStyleProfile(nextBase));
+    setDraft(cloneStyleProfile(nextDraft));
+    setIsNewDraft(opts.isNew);
+    setSwitchedTemplateId(opts.switchedId);
+    setHeadingMigrationChoice(null);
+    setUnnumberedBatchMode(false);
+    setUnnumberedInput("");
+    lastLevelPatternsRef.current = {};
+    const resolved = resolveNumberingSchemeId(nextDraft.numbering);
+    if (resolved !== "none") {
+      lastActiveSchemeRef.current = resolved;
+    }
+  };
 
   // Initialize draft strictly when modal transitions from closed -> open
   useEffect(() => {
     if (!open) return;
     const state = useAppStore.getState();
-    setBaseTemplate(cloneStyleProfile(state.templateSnapshot));
-    setDraft(cloneStyleProfile(state.getActiveStyle()));
-    setIsNewDraft(false);
-    setSwitchedTemplateId(null);
+    const active = cloneStyleProfile(state.getActiveStyle());
+    setInitialActiveStyle(cloneStyleProfile(active));
+    syncModalDraftSelection(state.templateSnapshot, active, {
+      isNew: false,
+      switchedId: null,
+    });
+    setConfirmModalOpen(false);
+    setPendingSubmitAction(null);
   }, [open]);
 
   // If user ran DOCX extraction from inside StyleStudioModal and confirmed it in StyleRoleMappingModal,
@@ -224,27 +643,128 @@ export function StyleStudioModal() {
         (s) => !customIdsBeforeExtractRef.current.has(s.id)
       );
       if (added) {
-        setBaseTemplate(cloneStyleProfile(added));
-        setDraft(cloneStyleProfile(added));
-        setIsNewDraft(false);
-        setSwitchedTemplateId(added.id);
+        syncModalDraftSelection(added, added, {
+          isNew: false,
+          switchedId: added.id,
+        });
       }
     }
     prevAnalysisModeRef.current = curMode;
   }, [open, pendingStyleAnalysis, customStyles]);
 
-  // Escape closes StyleStudioModal ONLY when StyleRoleMappingModal is not stacked on top
+  // Escape closes confirm modal first, otherwise closes StyleStudioModal ONLY when StyleRoleMappingModal is not stacked on top
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (useAppStore.getState().pendingStyleAnalysis) return;
+        if (confirmModalOpen) {
+          setConfirmModalOpen(false);
+          setPendingSubmitAction(null);
+          return;
+        }
         setOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, setOpen]);
+  }, [open, confirmModalOpen, setOpen]);
+
+  // Collect & deduplicate palette colors from current draft typography + colors + table
+  const templateColors = useMemo(() => {
+    const raw: string[] = [];
+    if (draft.colors) {
+      raw.push(
+        draft.colors.primary,
+        draft.colors.accent,
+        draft.colors.text,
+        draft.colors.muted,
+        draft.colors.border,
+        draft.colors.tableHeaderBg,
+        draft.colors.tableZebraBg,
+        draft.colors.calloutBg
+      );
+    }
+    for (const meta of ROLE_LABELS) {
+      const spec = draft.typography[meta.key];
+      if (spec?.color) raw.push(spec.color);
+      if (spec?.backgroundColor) raw.push(spec.backgroundColor);
+    }
+    if (draft.table) {
+      raw.push(
+        draft.table.headerBg,
+        draft.table.headerTextColor,
+        draft.table.borderColor,
+        draft.table.zebraBg
+      );
+    }
+    return dedupeTemplateColors(raw);
+  }, [draft]);
+
+  // Live numbering computations (outline tree & specimen preview)
+  const sampleOutlineNumbers = useMemo(
+    () => computeHeadingNumbers(SAMPLE_OUTLINE_BLOCKS, draft.numbering),
+    [draft.numbering]
+  );
+
+  const specimenHeadingNumbers = useMemo(
+    () => computeHeadingNumbers(SPECIMEN_HEADING_BLOCKS, draft.numbering),
+    [draft.numbering]
+  );
+
+  // Detect auto-numbering on <-> off transitions for .od documents
+  const transitionDirection: "disable" | "enable" | null = useMemo(() => {
+    if (activeFileKind !== "od") return null;
+    const initialEnabled = initialActiveStyle.numbering.enabled;
+    const draftEnabled = draft.numbering.enabled;
+    if (initialEnabled && !draftEnabled) return "disable";
+    if (!initialEnabled && draftEnabled) return "enable";
+    return null;
+  }, [activeFileKind, initialActiveStyle.numbering.enabled, draft.numbering.enabled]);
+
+  useEffect(() => {
+    setHeadingMigrationChoice(null);
+    setConfirmModalOpen(false);
+    setPendingSubmitAction(null);
+  }, [transitionDirection]);
+
+  const solidifyPlan = useMemo(() => {
+    if (transitionDirection !== "disable") {
+      return {
+        count: 0,
+        samples: [] as { id: string; before: string; after: string }[],
+        displayMap: new Map<string, ComputedHeadingDisplay>(),
+      };
+    }
+    const displayMap = computeHeadingDisplay(
+      activeDoc.blocks,
+      initialActiveStyle.numbering
+    );
+    const samples: { id: string; before: string; after: string }[] = [];
+    let count = 0;
+    for (const b of activeDoc.blocks) {
+      if (b.type !== "heading") continue;
+      const entry = displayMap.get(b.id);
+      if (entry && entry.prefix) {
+        count++;
+        if (samples.length < 3) {
+          samples.push({
+            id: b.id,
+            before: b.text,
+            after: `${entry.prefix}${entry.text}`,
+          });
+        }
+      }
+    }
+    return { count, samples, displayMap };
+  }, [transitionDirection, activeDoc.blocks, initialActiveStyle.numbering]);
+
+  const stripPlan = useMemo<ManualPrefixDetectionResult>(() => {
+    if (transitionDirection !== "enable") {
+      return { count: 0, hitsById: new Map(), samples: [] };
+    }
+    return detectManualHeadingPrefixes(activeDoc.blocks, draft.numbering);
+  }, [transitionDirection, activeDoc.blocks, draft.numbering]);
 
   // Compute overrides relative to current baseTemplate (excluding identity fields)
   const effectiveOverrideEntries = useMemo(() => {
@@ -295,6 +815,50 @@ export function StyleStudioModal() {
 
   const activeRoleSpec = draft.typography[role];
   const activeRoleMeta = ROLE_LABELS.find((x) => x.key === role);
+  const activeSchemeId = resolveNumberingSchemeId(draft.numbering);
+  const activeSuffix = resolveNumberingSuffix(draft.numbering);
+  const activeUnnumberedTitles =
+    draft.numbering.unnumberedTitles ?? DEFAULT_UNNUMBERED_TITLES;
+  const isDefaultUnnumberedList = areStringArraysEqual(
+    activeUnnumberedTitles,
+    DEFAULT_UNNUMBERED_TITLES
+  );
+
+  const migrationPromptMeta = useMemo(() => {
+    if (transitionDirection === "disable" && solidifyPlan.count > 0) {
+      const sampleHint = solidifyPlan.samples[0]
+        ? `（如「${solidifyPlan.samples[0].before}」→「${solidifyPlan.samples[0].after}」）`
+        : "";
+      return {
+        title: "是否将当前计算出的编号固化为标题文本？",
+        inlineDesc: `当前 .od 文档共有 ${solidifyPlan.count} 个自动编号标题${sampleHint}。固化后关闭自动编号仍会保留现有编号文字。`,
+        modalDesc: `当前 .od 文档共有 ${solidifyPlan.count} 个自动编号标题。关闭自动编号后，选择「固化」可将现有编号写入标题正文；选择「不固化」则保持纯文本标题。`,
+        applyInlineLabel: "固化编号到标题文本（应用时执行）",
+        skipInlineLabel: "不固化，保留纯标题文本",
+        applyModalLabel: "固化编号并应用",
+        skipModalLabel: "不固化直接应用",
+        samples: solidifyPlan.samples,
+      };
+    }
+    if (transitionDirection === "enable" && stripPlan.count > 0) {
+      const sampleHint = stripPlan.samples[0]
+        ? `（如「${stripPlan.samples[0].before}」→「${stripPlan.samples[0].after}」）`
+        : "";
+      return {
+        title: "检测到手写编号前缀，是否自动剥离并交由样式统一管理编号？",
+        inlineDesc: `当前 .od 文档中有 ${stripPlan.count} 个标题存在疑似手写前缀${sampleHint}，建议剥离以避免重复编号。`,
+        modalDesc: `检测到当前 .od 文档中有 ${stripPlan.count} 个标题包含疑似手写编号前缀。建议自动剥离，避免与样式自动计算的编号叠加造成双重编号。`,
+        applyInlineLabel: "自动剥离手写前缀（应用时执行）",
+        skipInlineLabel: "保留原标题文本",
+        applyModalLabel: "自动剥离并应用",
+        skipModalLabel: "保留原文本直接应用",
+        samples: stripPlan.samples,
+      };
+    }
+    return null;
+  }, [transitionDirection, solidifyPlan, stripPlan]);
+
+  const hasMigrationWork = migrationPromptMeta !== null;
 
   const updateSpec = (patch: Partial<TextStyleSpec>) => {
     setDraft((prev) => ({
@@ -309,12 +873,208 @@ export function StyleStudioModal() {
     }));
   };
 
+  const updateNumbering = (
+    updater: (prev: HeadingNumbering) => HeadingNumbering
+  ) => {
+    setDraft((prev) => {
+      const nextNum = updater(prev.numbering);
+      const nextScheme = resolveNumberingSchemeId(nextNum);
+      if (nextScheme !== "none") {
+        lastActiveSchemeRef.current = nextScheme;
+      }
+      return {
+        ...prev,
+        numbering: nextNum,
+      };
+    });
+  };
+
+  const handleToggleNumberingEnabled = (enabled: boolean) => {
+    updateNumbering((prev) => {
+      if (!enabled) {
+        const curScheme = resolveNumberingSchemeId(prev);
+        if (curScheme !== "none") {
+          lastActiveSchemeRef.current = curScheme;
+        }
+        return {
+          ...prev,
+          enabled: false,
+          schemeId: "none",
+        };
+      }
+      const restoredScheme =
+        lastActiveSchemeRef.current !== "none"
+          ? lastActiveSchemeRef.current
+          : resolveNumberingSchemeId({ ...prev, enabled: true });
+      const hasAnyPattern = [
+        prev.h1Pattern,
+        prev.h2Pattern,
+        prev.h3Pattern,
+        prev.h4Pattern,
+      ].some((p) => p.trim().length > 0);
+      return {
+        ...prev,
+        enabled: true,
+        schemeId: restoredScheme === "none" ? "custom" : restoredScheme,
+        ...(hasAnyPattern
+          ? {}
+          : {
+              h1Pattern: NUMBERING_LEVEL_META[0].defaultPattern,
+              h2Pattern: NUMBERING_LEVEL_META[1].defaultPattern,
+              h3Pattern: NUMBERING_LEVEL_META[2].defaultPattern,
+              h4Pattern: NUMBERING_LEVEL_META[3].defaultPattern,
+            }),
+      };
+    });
+  };
+
+  const handleSelectNumberingScheme = (schemeId: HeadingNumberingSchemeId) => {
+    if (schemeId === "none") {
+      handleToggleNumberingEnabled(false);
+      return;
+    }
+    const preset = NUMBERING_PRESET_SCHEMES.find((s) => s.id === schemeId);
+    if (preset?.apply) {
+      const applySpec = preset.apply;
+      updateNumbering((prev) => ({
+        ...prev,
+        ...applySpec,
+      }));
+      return;
+    }
+    // Custom scheme
+    updateNumbering((prev) => {
+      const hasAnyPattern = [
+        prev.h1Pattern,
+        prev.h2Pattern,
+        prev.h3Pattern,
+        prev.h4Pattern,
+      ].some((p) => p.trim().length > 0);
+      return {
+        ...prev,
+        enabled: true,
+        schemeId: "custom",
+        ...(hasAnyPattern
+          ? {}
+          : {
+              h1Pattern: NUMBERING_LEVEL_META[0].defaultPattern,
+              h2Pattern: NUMBERING_LEVEL_META[1].defaultPattern,
+              h3Pattern: NUMBERING_LEVEL_META[2].defaultPattern,
+              h4Pattern: NUMBERING_LEVEL_META[3].defaultPattern,
+            }),
+      };
+    });
+  };
+
+  const handleToggleLevelParticipate = (
+    meta: (typeof NUMBERING_LEVEL_META)[number],
+    participate: boolean
+  ) => {
+    updateNumbering((prev) => {
+      if (!participate) {
+        if (prev[meta.key].trim()) {
+          lastLevelPatternsRef.current[meta.key] = prev[meta.key];
+        }
+        return {
+          ...prev,
+          enabled: true,
+          schemeId: "custom",
+          [meta.key]: "",
+        };
+      }
+      const restored =
+        lastLevelPatternsRef.current[meta.key] || meta.defaultPattern;
+      return {
+        ...prev,
+        enabled: true,
+        schemeId: "custom",
+        [meta.key]: restored,
+      };
+    });
+  };
+
+  const handleInsertLevelToken = (key: LevelPatternKey, token: string) => {
+    const inputEl = patternInputRefs.current[key];
+    const current = draft.numbering[key];
+    let nextVal = `${current}${token}`;
+    let caretPos = nextVal.length;
+
+    if (
+      inputEl &&
+      typeof inputEl.selectionStart === "number" &&
+      typeof inputEl.selectionEnd === "number"
+    ) {
+      const start = inputEl.selectionStart;
+      const end = inputEl.selectionEnd;
+      nextVal = current.slice(0, start) + token + current.slice(end);
+      caretPos = start + token.length;
+    }
+
+    updateNumbering((prev) => ({
+      ...prev,
+      enabled: true,
+      schemeId: "custom",
+      [key]: nextVal,
+    }));
+
+    if (inputEl) {
+      requestAnimationFrame(() => {
+        inputEl.focus();
+        inputEl.setSelectionRange(caretPos, caretPos);
+      });
+    }
+  };
+
+  const handleAddUnnumberedTitles = (rawText: string) => {
+    const additions = parseUnnumberedTitlesText(rawText);
+    if (additions.length === 0) return;
+    updateNumbering((prev) => {
+      const current = prev.unnumberedTitles ?? [...DEFAULT_UNNUMBERED_TITLES];
+      const existingKeys = new Set(
+        current.map((t) => t.trim().replace(/\s+/g, "").toLowerCase())
+      );
+      const nextList = [...current];
+      for (const item of additions) {
+        const key = item.replace(/\s+/g, "").toLowerCase();
+        if (!existingKeys.has(key)) {
+          existingKeys.add(key);
+          nextList.push(item);
+        }
+      }
+      return { ...prev, unnumberedTitles: nextList };
+    });
+    setUnnumberedInput("");
+  };
+
+  const handleRemoveUnnumberedTitle = (idxToRemove: number) => {
+    updateNumbering((prev) => {
+      const current = prev.unnumberedTitles ?? [...DEFAULT_UNNUMBERED_TITLES];
+      return {
+        ...prev,
+        unnumberedTitles: current.filter((_, idx) => idx !== idxToRemove),
+      };
+    });
+  };
+
+  const handleResetUnnumberedTitles = () => {
+    updateNumbering((prev) => ({
+      ...prev,
+      unnumberedTitles:
+        baseTemplate.numbering.unnumberedTitles === undefined
+          ? undefined
+          : [...DEFAULT_UNNUMBERED_TITLES],
+    }));
+    if (unnumberedBatchMode) {
+      setUnnumberedBatchText(DEFAULT_UNNUMBERED_TITLES.join("\n"));
+    }
+  };
+
   // ONLY switch preview inside modal — NEVER touch background document
   const handleSelectProfile = (p: StyleProfile, isLibraryTemplate: boolean) => {
-    setBaseTemplate(cloneStyleProfile(p));
-    setDraft(cloneStyleProfile(p));
-    setIsNewDraft(false);
-    setSwitchedTemplateId(isLibraryTemplate ? p.id : null);
+    syncModalDraftSelection(p, p, {
+      isNew: false,
+      switchedId: isLibraryTemplate ? p.id : null,
+    });
   };
 
   const handleCreateBlankCustom = () => {
@@ -332,6 +1092,13 @@ export function StyleStudioModal() {
 
   const handleResetToTemplateDefault = () => {
     const freshBase = cloneStyleProfile(baseTemplate);
+    lastLevelPatternsRef.current = {};
+    setHeadingMigrationChoice(null);
+    setUnnumberedBatchMode(false);
+    const resolved = resolveNumberingSchemeId(freshBase.numbering);
+    if (resolved !== "none") {
+      lastActiveSchemeRef.current = resolved;
+    }
     if (isNewDraft) {
       setDraft({
         ...freshBase,
@@ -350,10 +1117,10 @@ export function StyleStudioModal() {
     try {
       const imported = await importStyleOdsDialog();
       if (imported) {
-        setBaseTemplate(cloneStyleProfile(imported));
-        setDraft(cloneStyleProfile(imported));
-        setIsNewDraft(false);
-        setSwitchedTemplateId(imported.id);
+        syncModalDraftSelection(imported, imported, {
+          isNew: false,
+          switchedId: imported.id,
+        });
       }
     } finally {
       setImportingOds(false);
@@ -405,8 +1172,49 @@ export function StyleStudioModal() {
     }
   };
 
+  const applyHeadingAstMigrationIfRequested = (
+    migrationMode: "apply" | "skip"
+  ): { migratedCount: number; blockedByCorruptXml: boolean; actionLabel: string } => {
+    if (migrationMode !== "apply" || !hasMigrationWork) {
+      return { migratedCount: 0, blockedByCorruptXml: false, actionLabel: "" };
+    }
+    const latestState = useAppStore.getState();
+    if (latestState.odCorruptError) {
+      return { migratedCount: 0, blockedByCorruptXml: true, actionLabel: "" };
+    }
+    if (transitionDirection === "disable" && solidifyPlan.count > 0) {
+      const { blocks: nextBlocks, changedCount } = applySolidifiedHeadingNumbers(
+        latestState.document.blocks,
+        solidifyPlan.displayMap
+      );
+      if (changedCount > 0) {
+        updateDocument({ ...latestState.document, blocks: nextBlocks }, true);
+      }
+      return {
+        migratedCount: changedCount,
+        blockedByCorruptXml: false,
+        actionLabel: "固化标题编号",
+      };
+    }
+    if (transitionDirection === "enable" && stripPlan.count > 0) {
+      const { blocks: nextBlocks, changedCount } = applyStrippedHeadingPrefixes(
+        latestState.document.blocks,
+        stripPlan.hitsById
+      );
+      if (changedCount > 0) {
+        updateDocument({ ...latestState.document, blocks: nextBlocks }, true);
+      }
+      return {
+        migratedCount: changedCount,
+        blockedByCorruptXml: false,
+        actionLabel: "剥离手写编号前缀",
+      };
+    }
+    return { migratedCount: 0, blockedByCorruptXml: false, actionLabel: "" };
+  };
+
   // Primary action: Apply to current document ONLY (without polluting global template library)
-  const handleApplyToCurrentDoc = () => {
+  const executeApplyToCurrentDoc = (migrationMode: "apply" | "skip") => {
     if (validationError) {
       showToast("error", `文档样式校验失败：${validationError}`);
       return;
@@ -418,27 +1226,37 @@ export function StyleStudioModal() {
 
     const ok = applyStyleToCurrentDoc(draft);
     if (ok) {
-      if (switchedTemplateId !== null && overrideCount > 0) {
+      const mig = applyHeadingAstMigrationIfRequested(migrationMode);
+      const baseMsg =
+        switchedTemplateId !== null && overrideCount > 0
+          ? `已切换至「${baseTemplate.name}」并应用 ${overrideCount} 项文档微调`
+          : switchedTemplateId !== null
+          ? `已将模板「${baseTemplate.name}」应用到当前文档`
+          : overrideCount > 0
+          ? `已将 ${overrideCount} 项样式微调应用到当前文档（不影响全局模板库）`
+          : "当前文档样式已恢复为模板默认";
+
+      if (mig.blockedByCorruptXml) {
         showToast(
-          "success",
-          `已切换至「${baseTemplate.name}」并应用 ${overrideCount} 项文档微调`
+          "info",
+          `${baseMsg}（当前 doc.xml 有语法错误，暂未自动改写标题文本）`
         );
-      } else if (switchedTemplateId !== null) {
-        showToast("success", `已将模板「${baseTemplate.name}」应用到当前文档`);
-      } else if (overrideCount > 0) {
+      } else if (mig.migratedCount > 0) {
         showToast(
           "success",
-          `已将 ${overrideCount} 项样式微调应用到当前文档（不影响全局模板库）`
+          `${baseMsg}，并已${mig.actionLabel}（${mig.migratedCount} 处）`
         );
       } else {
-        showToast("success", "当前文档样式已恢复为模板默认");
+        showToast("success", baseMsg);
       }
+      setConfirmModalOpen(false);
+      setPendingSubmitAction(null);
       setOpen(false);
     }
   };
 
   // Secondary action: Save / update .ods template in local app data library AND apply to current doc
-  const handleSaveAsOdsTemplate = async () => {
+  const executeSaveAsOdsTemplate = async (migrationMode: "apply" | "skip") => {
     if (validationError) {
       showToast("error", `模板样式校验失败：${validationError}`);
       return;
@@ -479,25 +1297,68 @@ export function StyleStudioModal() {
       }
 
       switchDocumentTemplate(saved.id, { keepOverrides: false });
-      showToast(
-        "success",
-        isUpdatingExisting
-          ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
-          : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`
-      );
+      const mig = applyHeadingAstMigrationIfRequested(migrationMode);
+      const baseMsg = isUpdatingExisting
+        ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
+        : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`;
+
+      if (mig.blockedByCorruptXml) {
+        showToast(
+          "info",
+          `${baseMsg}（当前 doc.xml 有语法错误，暂未自动改写标题文本）`
+        );
+      } else if (mig.migratedCount > 0) {
+        showToast(
+          "success",
+          `${baseMsg}，并已${mig.actionLabel}（${mig.migratedCount} 处）`
+        );
+      } else {
+        showToast("success", baseMsg);
+      }
+      setConfirmModalOpen(false);
+      setPendingSubmitAction(null);
       setOpen(false);
     } finally {
       setSavingTemplate(false);
     }
   };
 
-  // Rule specimen preview: evaluate pattern explicitly with force=true when numbering.enabled is true
-  const h1SamplePrefix = draft.numbering.enabled
-    ? formatHeadingNumber(1, [1, 0, 0, 0], draft.numbering, true)
-    : "";
-  const h2SamplePrefix = draft.numbering.enabled
-    ? formatHeadingNumber(2, [1, 1, 0, 0], draft.numbering, true)
-    : "";
+  const requestSubmitAction = (action: "apply_doc" | "save_ods") => {
+    if (validationError) {
+      showToast(
+        "error",
+        action === "save_ods"
+          ? `模板样式校验失败：${validationError}`
+          : `文档样式校验失败：${validationError}`
+      );
+      return;
+    }
+    if (hasMigrationWork && headingMigrationChoice === null) {
+      setPendingSubmitAction(action);
+      setConfirmModalOpen(true);
+      return;
+    }
+    const mode = headingMigrationChoice ?? "skip";
+    if (action === "apply_doc") {
+      executeApplyToCurrentDoc(mode);
+    } else {
+      void executeSaveAsOdsTemplate(mode);
+    }
+  };
+
+  const handleConfirmDialogDecision = (mode: "apply" | "skip") => {
+    const action = pendingSubmitAction ?? "apply_doc";
+    setHeadingMigrationChoice(mode);
+    if (action === "apply_doc") {
+      executeApplyToCurrentDoc(mode);
+    } else {
+      void executeSaveAsOdsTemplate(mode);
+    }
+  };
+
+  // Rule specimen preview powered by computeHeadingNumbers
+  const h1SamplePrefix = specimenHeadingNumbers.get("spec-h1") ?? "";
+  const h2SamplePrefix = specimenHeadingNumbers.get("spec-h2") ?? "";
   const h1Preview = `${h1SamplePrefix}项目背景与目标`;
   const h2Preview = `${h2SamplePrefix}核心技术路线`;
 
@@ -613,7 +1474,7 @@ export function StyleStudioModal() {
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-[14px] font-semibold tracking-tight text-zinc-900">
-                  样式契约工作室
+                  样式工作室
                 </h2>
                 <span
                   className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded-md ${statusBadge.className}`}
@@ -635,7 +1496,7 @@ export function StyleStudioModal() {
                 )}
               </div>
               <p className="text-[11.5px] text-zinc-500 truncate mt-0.5">
-                精确控制 Word (.docx) 版心、中西文字体、行距、编号契约与表格规范；点击取消不改动主文档
+                精确控制 Word (.docx) 版心、中西文字体、行距、自动编号与表格规范；点击取消不改动主文档
               </p>
             </div>
           </div>
@@ -998,11 +1859,10 @@ export function StyleStudioModal() {
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-zinc-500 mb-1">
-                            文字颜色
-                          </label>
-                          <ColorSwatchInput
+                          <ColorPickerField
+                            label="文字颜色"
                             value={activeRoleSpec.color}
+                            templateColors={templateColors}
                             onChange={(c) => updateSpec({ color: c })}
                           />
                         </div>
@@ -1544,112 +2404,497 @@ export function StyleStudioModal() {
               {/* TAB: NUMBERING & TABLE */}
               {tab === "numbering" && (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-                        <Hash className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>多级编号规范契约</span>
-                      </div>
-                      <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={draft.numbering.enabled}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              numbering: {
-                                ...draft.numbering,
-                                enabled: e.target.checked,
-                              },
-                            })
-                          }
-                          className="rounded accent-zinc-900 cursor-pointer"
-                        />
-                        <span>启用编号规范管理</span>
-                      </label>
-                    </div>
-
-                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-200/70 text-[11.5px] text-indigo-900 leading-relaxed">
-                      <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
-                      <span>
-                        多级编号规范契约（供 AI 写作参考、合规定检与一键重排；编译与预览永不自动注入编号，留空层级不受管）。
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-zinc-500">
-                      支持占位符：
-                      <code className="mx-1 px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10.5px] text-zinc-700">
-                        {"{zh1}"}~{"{zh4}"}
-                      </code>
-                      中文数字（一、二），
-                      <code className="mx-1 px-1.5 py-0.5 rounded bg-white border border-zinc-200/80 font-mono text-[10.5px] text-zinc-700">
-                        {"{n1}"}~{"{n4}"}
-                      </code>
-                      阿拉伯数字（1, 2）；任意层级留空则不校验、重排时保留原文前缀。
-                    </p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {(
-                        [
-                          {
-                            key: "h1Pattern",
-                            level: 1 as const,
-                            label: "一级标题格式 (H1)",
-                          },
-                          {
-                            key: "h2Pattern",
-                            level: 2 as const,
-                            label: "二级标题格式 (H2)",
-                          },
-                          {
-                            key: "h3Pattern",
-                            level: 3 as const,
-                            label: "三级标题格式 (H3)",
-                          },
-                          {
-                            key: "h4Pattern",
-                            level: 4 as const,
-                            label: "四级标题格式 (H4)",
-                          },
-                        ] as const
-                      ).map((item) => {
-                        const patternVal = draft.numbering[item.key];
-                        const sample = patternVal.trim()
-                          ? formatHeadingNumber(
-                              item.level,
-                              [1, 1, 1, 1],
-                              draft.numbering,
-                              true
-                            )
-                          : "";
-                        return (
-                          <div key={item.key}>
-                            <div className="flex items-center justify-between mb-1">
-                              <label className="text-[11px] text-zinc-500">
-                                {item.label}
-                              </label>
-                              <span className="text-[10.5px] font-mono text-zinc-400">
-                                {sample ? `样例：${sample}标题` : "不受管"}
-                              </span>
-                            </div>
-                            <input
-                              type="text"
-                              value={patternVal}
-                              placeholder="留空表示该级不受管"
-                              onChange={(e) =>
-                                setDraft({
-                                  ...draft,
-                                  numbering: {
-                                    ...draft.numbering,
-                                    [item.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              className={`${FIELD_INPUT} font-mono`}
-                            />
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                    {/* Left: Numbering Scheme, Level Controls & Unnumbered Titles */}
+                    <div className="lg:col-span-7 space-y-4">
+                      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+                            <Hash className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>多级标题自动编号</span>
                           </div>
-                        );
-                      })}
+                          <label className="flex items-center gap-2 text-xs font-medium text-zinc-700 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={draft.numbering.enabled}
+                              onChange={(e) =>
+                                handleToggleNumberingEnabled(e.target.checked)
+                              }
+                              className="rounded accent-zinc-900 cursor-pointer"
+                            />
+                            <span>启用自动编号</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-200/70 text-[11.5px] text-indigo-900 leading-relaxed">
+                          <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                          <span>
+                            启用后由样式工作室统一自动计算标题编号，文档源码与 AI 均无需维护编号；关闭编号（或单级关闭参与）时对应标题保留字面文本。
+                          </span>
+                        </div>
+
+                        {/* Switch Transition Guidance Banner (.od documents) */}
+                        {migrationPromptMeta && (
+                          <div className="p-3 rounded-xl bg-amber-50/85 border border-amber-200/80 space-y-2.5">
+                            <div className="flex items-start gap-2 text-xs text-amber-950">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                              <div className="space-y-1 min-w-0">
+                                <div className="font-semibold">
+                                  {migrationPromptMeta.title}
+                                </div>
+                                <p className="text-[11px] text-amber-800 leading-relaxed">
+                                  {migrationPromptMeta.inlineDesc}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 pl-6">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHeadingMigrationChoice("apply")
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                  headingMigrationChoice === "apply"
+                                    ? "bg-amber-600 text-white border-amber-600"
+                                    : "bg-white text-amber-900 border-amber-300 hover:bg-amber-100/70"
+                                }`}
+                              >
+                                {migrationPromptMeta.applyInlineLabel}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHeadingMigrationChoice("skip")
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                  headingMigrationChoice === "skip"
+                                    ? "bg-zinc-800 text-white border-zinc-800"
+                                    : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100"
+                                }`}
+                              >
+                                {migrationPromptMeta.skipInlineLabel}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* One-Click Preset Scheme Selector */}
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-medium text-zinc-500">
+                            一键方案预设
+                          </label>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {NUMBERING_PRESET_SCHEMES.map((scheme) => {
+                              const selected = activeSchemeId === scheme.id;
+                              return (
+                                <button
+                                  key={scheme.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleSelectNumberingScheme(scheme.id)
+                                  }
+                                  className={`text-left px-2.5 py-2 rounded-lg border transition-all cursor-pointer ${
+                                    selected
+                                      ? "bg-white border-indigo-400 ring-2 ring-indigo-500/15 shadow-2xs"
+                                      : "bg-white/75 border-zinc-200/80 hover:bg-white hover:border-zinc-300"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span
+                                      className={`text-xs font-semibold ${
+                                        selected
+                                          ? "text-indigo-700"
+                                          : "text-zinc-800"
+                                      }`}
+                                    >
+                                      {scheme.label}
+                                    </span>
+                                    {selected && (
+                                      <Check className="w-3 h-3 text-indigo-600 shrink-0" />
+                                    )}
+                                  </div>
+                                  <div className="text-[10.5px] text-zinc-400 truncate mt-0.5 font-mono">
+                                    {scheme.preview}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Suffix Spacing Selector */}
+                        <div className="flex items-center justify-between gap-3 pt-1 border-t border-zinc-200/70 flex-wrap">
+                          <div>
+                            <div className="text-[11px] font-medium text-zinc-600">
+                              编号与标题间隔
+                            </div>
+                            <div className="text-[10.5px] text-zinc-400">
+                              控制自动编号后缀与标题文字之间是否保留空格
+                            </div>
+                          </div>
+                          <div className="inline-flex rounded-lg border border-zinc-200/90 bg-white p-0.5">
+                            {(
+                              [
+                                { id: "none", label: "无间隔" },
+                                { id: "space", label: "空格" },
+                              ] as const
+                            ).map((opt) => {
+                              const active = activeSuffix === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={!draft.numbering.enabled}
+                                  onClick={() =>
+                                    updateNumbering((prev) => ({
+                                      ...prev,
+                                      schemeId: "custom",
+                                      suffix: opt.id,
+                                    }))
+                                  }
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    active
+                                      ? "bg-zinc-900 text-white"
+                                      : "text-zinc-600 hover:text-zinc-900"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Per-Level H1-H4 Controls */}
+                        <div className="space-y-2.5 pt-1 border-t border-zinc-200/70">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-medium text-zinc-600">
+                              H1–H4 分级格式配置
+                            </span>
+                            <span className="text-[10.5px] text-zinc-400">
+                              点击下方令牌按钮可插入当前级或父级编号
+                            </span>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {NUMBERING_LEVEL_META.map((meta) => {
+                              const patternVal = draft.numbering[meta.key];
+                              const participates =
+                                patternVal.trim().length > 0;
+                              const levelActive =
+                                draft.numbering.enabled && participates;
+                              const sample = levelActive
+                                ? formatHeadingNumberByPattern(
+                                    meta.level,
+                                    [1, 1, 1, 1],
+                                    draft.numbering
+                                  )
+                                : "";
+                              return (
+                                <div
+                                  key={meta.key}
+                                  className={`p-2.5 rounded-lg border transition-colors space-y-2 ${
+                                    levelActive
+                                      ? "bg-white border-zinc-200/90"
+                                      : "bg-zinc-100/60 border-zinc-200/60 opacity-80"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <label className="flex items-center gap-2 text-xs font-medium text-zinc-800 cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        disabled={!draft.numbering.enabled}
+                                        checked={participates}
+                                        onChange={(e) =>
+                                          handleToggleLevelParticipate(
+                                            meta,
+                                            e.target.checked
+                                          )
+                                        }
+                                        className="rounded accent-zinc-900 cursor-pointer disabled:cursor-not-allowed"
+                                      />
+                                      <span>{meta.label}</span>
+                                      <span className="text-[10.5px] font-normal text-zinc-400">
+                                        本级参与编号
+                                      </span>
+                                    </label>
+                                    <span className="text-[10.5px] font-mono text-zinc-500">
+                                      {!draft.numbering.enabled
+                                        ? "已关闭自动编号"
+                                        : levelActive
+                                        ? `示例：${sample}标题`
+                                        : "本级不编号"}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      ref={(el) => {
+                                        patternInputRefs.current[meta.key] = el;
+                                      }}
+                                      type="text"
+                                      disabled={!levelActive}
+                                      value={patternVal}
+                                      placeholder={
+                                        draft.numbering.enabled
+                                          ? "留空表示该级不编号"
+                                          : "启用自动编号后可编辑"
+                                      }
+                                      onChange={(e) =>
+                                        updateNumbering((prev) => ({
+                                          ...prev,
+                                          schemeId: "custom",
+                                          [meta.key]: e.target.value,
+                                        }))
+                                      }
+                                      className={`${FIELD_INPUT} font-mono disabled:bg-zinc-100/80 disabled:text-zinc-400 disabled:cursor-not-allowed`}
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    <span className="text-[10px] text-zinc-400 mr-0.5">
+                                      快捷插入：
+                                    </span>
+                                    {meta.tokens.map((tok) => (
+                                      <button
+                                        key={tok}
+                                        type="button"
+                                        disabled={!levelActive}
+                                        onClick={() =>
+                                          handleInsertLevelToken(meta.key, tok)
+                                        }
+                                        className="px-1.5 py-0.5 rounded bg-zinc-100 hover:bg-indigo-50 hover:text-indigo-700 border border-zinc-200/80 text-[10.5px] font-mono text-zinc-700 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                      >
+                                        {tok}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Unnumbered H1 Titles Allowlist */}
+                      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div>
+                            <div className="text-xs font-semibold text-zinc-900">
+                              自动不编号标题名单
+                            </div>
+                            <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                              匹配的一级标题及其下级子标题自动跳过编号（如摘要、参考文献）
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!unnumberedBatchMode) {
+                                  setUnnumberedBatchText(
+                                    activeUnnumberedTitles.join("\n")
+                                  );
+                                }
+                                setUnnumberedBatchMode((prev) => !prev);
+                              }}
+                              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200/80 transition-colors cursor-pointer"
+                            >
+                              {unnumberedBatchMode ? "标签模式" : "逗号/换行编辑"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDefaultUnnumberedList}
+                              onClick={handleResetUnnumberedTitles}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200/80 disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>恢复默认</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {unnumberedBatchMode ? (
+                          <div className="space-y-1.5">
+                            <textarea
+                              rows={3}
+                              value={unnumberedBatchText}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setUnnumberedBatchText(raw);
+                                updateNumbering((prev) => ({
+                                  ...prev,
+                                  unnumberedTitles:
+                                    parseUnnumberedTitlesText(raw),
+                                }));
+                              }}
+                              placeholder="每行或用逗号分隔一个标题名称，如：摘要、目录、参考文献"
+                              className={`${FIELD_INPUT} font-mono leading-relaxed`}
+                            />
+                            <p className="text-[10.5px] text-zinc-400">
+                              支持使用中文/英文逗号、分号或换行分隔，当前共{" "}
+                              {activeUnnumberedTitles.length} 项。
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeUnnumberedTitles.length > 0 ? (
+                                activeUnnumberedTitles.map((title, idx) => (
+                                  <span
+                                    key={`${title}-${idx}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-zinc-200/90 text-[11.5px] text-zinc-700"
+                                  >
+                                    <span>{title}</span>
+                                    <button
+                                      type="button"
+                                      title={`移除「${title}」`}
+                                      onClick={() =>
+                                        handleRemoveUnnumberedTitle(idx)
+                                      }
+                                      className="text-zinc-400 hover:text-rose-600 transition-colors cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-[11px] text-zinc-400">
+                                  名单为空（所有一级标题均参与自动编号）
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={unnumberedInput}
+                                onChange={(e) =>
+                                  setUnnumberedInput(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleAddUnnumberedTitles(unnumberedInput);
+                                  }
+                                }}
+                                onPaste={(e) => {
+                                  const pasted =
+                                    e.clipboardData.getData("text");
+                                  if (/[,，;；\r\n]/.test(pasted)) {
+                                    e.preventDefault();
+                                    handleAddUnnumberedTitles(
+                                      `${unnumberedInput},${pasted}`
+                                    );
+                                  }
+                                }}
+                                placeholder="输入标题（支持逗号分隔多条），回车添加"
+                                className={FIELD_INPUT}
+                              />
+                              <button
+                                type="button"
+                                disabled={!unnumberedInput.trim()}
+                                onClick={() =>
+                                  handleAddUnnumberedTitles(unnumberedInput)
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200/90 disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>添加</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right: Live Hierarchical Outline Preview */}
+                    <div className="lg:col-span-5 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+                          <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>实时层级大纲预览</span>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                            draft.numbering.enabled
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200/70"
+                              : "bg-zinc-100 text-zinc-500 border-zinc-200/80"
+                          }`}
+                        >
+                          {draft.numbering.enabled
+                            ? NUMBERING_PRESET_SCHEMES.find(
+                                (s) => s.id === activeSchemeId
+                              )?.label ?? "已启用"
+                            : "未启用编号"}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        基于示例 H1→H2→H3→H4 与排除标题实时调用{" "}
+                        <code className="font-mono text-[10px] text-zinc-500">
+                          computeHeadingNumbers
+                        </code>{" "}
+                        渲染结果。
+                      </p>
+
+                      <div className="p-3 rounded-xl bg-white border border-zinc-200/80 space-y-1.5">
+                        {SAMPLE_OUTLINE_BLOCKS.map((b) => {
+                          if (b.type !== "heading") return null;
+                          const prefix = sampleOutlineNumbers.get(b.id) ?? "";
+                          const managed = isHeadingLevelManaged(
+                            b.level,
+                            draft.numbering
+                          );
+                          const isExcluded =
+                            draft.numbering.enabled &&
+                            b.level === 1 &&
+                            managed &&
+                            !prefix;
+                          const indentClass =
+                            b.level === 1
+                              ? "pl-0"
+                              : b.level === 2
+                              ? "pl-3"
+                              : b.level === 3
+                              ? "pl-6"
+                              : "pl-9";
+                          return (
+                            <div
+                              key={b.id}
+                              className={`flex items-center justify-between gap-2 py-1 px-2 rounded-md ${indentClass} ${
+                                b.level === 1
+                                  ? "bg-zinc-50/80 font-medium text-zinc-900"
+                                  : "text-zinc-700"
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-[9.5px] font-mono px-1 py-px rounded bg-zinc-100 text-zinc-500 border border-zinc-200/70 shrink-0">
+                                  H{b.level}
+                                </span>
+                                <span className="text-xs truncate">
+                                  {prefix && (
+                                    <span className="text-indigo-700 font-semibold whitespace-pre">
+                                      {prefix}
+                                    </span>
+                                  )}
+                                  <span>{b.text}</span>
+                                </span>
+                              </div>
+                              {isExcluded && (
+                                <span className="px-1.5 py-px rounded text-[9.5px] bg-zinc-100 text-zinc-500 border border-zinc-200/70 shrink-0">
+                                  免编号
+                                </span>
+                              )}
+                              {draft.numbering.enabled && !managed && (
+                                <span className="px-1.5 py-px rounded text-[9.5px] bg-zinc-100 text-zinc-400 border border-zinc-200/70 shrink-0">
+                                  未参与
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
@@ -1680,11 +2925,10 @@ export function StyleStudioModal() {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] text-zinc-500 mb-1">
-                          表头底色 (斑马纹 / 网格)
-                        </label>
-                        <ColorSwatchInput
+                        <ColorPickerField
+                          label="表头底色 (斑马纹 / 网格)"
                           value={draft.table.headerBg}
+                          templateColors={templateColors}
                           allowTransparent
                           onChange={(c) =>
                             setDraft({
@@ -1885,7 +3129,7 @@ export function StyleStudioModal() {
             <button
               type="button"
               disabled={savingTemplate || validationError !== null}
-              onClick={() => void handleSaveAsOdsTemplate()}
+              onClick={() => requestSubmitAction("save_ods")}
               title={
                 isInstalledCustomDraft
                   ? "更新本机应用数据目录中的 .ods 模板文件并应用到当前文档"
@@ -1905,7 +3149,7 @@ export function StyleStudioModal() {
             <button
               type="button"
               disabled={savingTemplate || validationError !== null}
-              onClick={handleApplyToCurrentDoc}
+              onClick={() => requestSubmitAction("apply_doc")}
               title="将当前排版参数仅应用到当前文档（不修改本机全局模板库）"
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 disabled:pointer-events-none text-white shadow-xs transition-colors cursor-pointer"
             >
@@ -1915,6 +3159,81 @@ export function StyleStudioModal() {
           </div>
         </div>
       </div>
+
+      {/* Confirmation dialog when switching auto-numbering on <-> off on an .od document */}
+      {confirmModalOpen && migrationPromptMeta && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setConfirmModalOpen(false);
+            setPendingSubmitAction(null);
+          }}
+          className="fixed inset-0 z-[60] bg-zinc-950/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-2xl border border-zinc-200/90 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  {migrationPromptMeta.title}
+                </h3>
+                <p className="text-xs text-zinc-500 leading-relaxed">
+                  {migrationPromptMeta.modalDesc}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-zinc-50 border border-zinc-200/75 space-y-1">
+              {migrationPromptMeta.samples.map((sample) => (
+                <div
+                  key={sample.id}
+                  className="text-[11px] text-zinc-600 flex items-center gap-1.5 truncate"
+                >
+                  <span className="text-zinc-400 truncate max-w-[44%]">
+                    {sample.before}
+                  </span>
+                  <span className="text-zinc-400 shrink-0">→</span>
+                  <span className="text-zinc-900 font-medium truncate max-w-[48%]">
+                    {sample.after}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmModalOpen(false);
+                  setPendingSubmitAction(null);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                返回
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmDialogDecision("skip")}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-300/90 transition-colors cursor-pointer"
+              >
+                {migrationPromptMeta.skipModalLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmDialogDecision("apply")}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+              >
+                {migrationPromptMeta.applyModalLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
