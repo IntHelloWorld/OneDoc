@@ -100,6 +100,94 @@ const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";
 
 const MAX_UNDO_STEPS = 50;
 
+const TRACKED_IGNORE_NAMES = new Set([
+  "node_modules",
+  "target",
+  "dist",
+  "build",
+  "__pycache__",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+]);
+const TRACKED_EXT_RE = /\.(od|docx|pdf|md|markdown|txt|json)$/i;
+const MAX_TREE_COMPONENTS = 7;
+
+let workspaceLoadSeq = 0;
+let fileTreeScanSeq = 0;
+
+function normalizeFsPath(p: string): string {
+  let norm = p.replace(/\\/g, "/");
+  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
+    norm = norm.replace(/\/+$/, "");
+  }
+  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
+    norm = norm.toLowerCase();
+  }
+  return norm;
+}
+
+function isWorkspaceTrackedPath(
+  filePath: string,
+  workspacePath: string
+): boolean {
+  const normFile = normalizeFsPath(filePath);
+  const normWs = normalizeFsPath(workspacePath);
+  if (!normFile || !normWs) return false;
+  const prefix = normWs.endsWith("/") ? normWs : `${normWs}/`;
+  if (!normFile.startsWith(prefix)) return false;
+  const rel = normFile.slice(prefix.length);
+  if (!rel) return false;
+  const segments = rel.split("/").filter(Boolean);
+  if (segments.length === 0 || segments.length > MAX_TREE_COMPONENTS) {
+    return false;
+  }
+  for (const seg of segments) {
+    if (seg.startsWith(".") || TRACKED_IGNORE_NAMES.has(seg.toLowerCase())) {
+      return false;
+    }
+  }
+  return TRACKED_EXT_RE.test(segments[segments.length - 1]);
+}
+
+function collectFilePathsFromTree(
+  nodes: FileTreeNode[],
+  out: Set<string> = new Set()
+): Set<string> {
+  for (const node of nodes) {
+    if (node.isDir) {
+      if (node.children) {
+        collectFilePathsFromTree(node.children, out);
+      }
+    } else {
+      out.add(normalizeFsPath(node.path));
+    }
+  }
+  return out;
+}
+
+function areFileTreesEqual(a: FileTreeNode[], b: FileTreeNode[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const na = a[i];
+    const nb = b[i];
+    if (
+      na.name !== nb.name ||
+      na.path !== nb.path ||
+      na.relativePath !== nb.relativePath ||
+      na.isDir !== nb.isDir ||
+      na.kind !== nb.kind
+    ) {
+      return false;
+    }
+    if (!areFileTreesEqual(na.children ?? [], nb.children ?? [])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const IDENTITY_OVERRIDE_POINTERS = new Set([
   "/id",
   "/name",
@@ -683,6 +771,7 @@ function scheduleAutoSaveIfNeeded(get: () => AppState): void {
     !state.autoSaveEnabled ||
     !state.isDirty ||
     !state.activeFilePath ||
+    state.activeFileDeletedOnDisk ||
     !isTauriRuntime() ||
     (state.activeFileKind !== "od" &&
       state.activeFileKind !== "md" &&
@@ -700,11 +789,72 @@ function scheduleAutoSaveIfNeeded(get: () => AppState): void {
       latest.autoSaveEnabled &&
       latest.isDirty &&
       latest.activeFilePath &&
+      !latest.activeFileDeletedOnDisk &&
       !(latest.activeFileKind === "od" && latest.odCorruptError)
     ) {
       void latest.saveActiveFile({ silent: true });
     }
   }, 1500);
+}
+
+function applyScannedWorkspaceTree(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+  ws: string,
+  tree: FileTreeNode[],
+  opts: { forceSetTree?: boolean } = {}
+): void {
+  const state = get();
+  const existingPaths = collectFilePathsFromTree(tree);
+  const nextAttached = state.attachedFiles.filter(
+    (f) =>
+      !isWorkspaceTrackedPath(f.path, ws) ||
+      existingPaths.has(normalizeFsPath(f.path))
+  );
+  const attachedChanged = nextAttached.length !== state.attachedFiles.length;
+
+  let nextDeletedOnDisk = false;
+  let markDirty = false;
+  if (state.activeFilePath && isWorkspaceTrackedPath(state.activeFilePath, ws)) {
+    const exists = existingPaths.has(normalizeFsPath(state.activeFilePath));
+    if (!exists) {
+      nextDeletedOnDisk = true;
+      if (!state.activeFileDeletedOnDisk) {
+        cancelAutoSaveTimer();
+        if (
+          state.activeFileKind === "od" ||
+          state.activeFileKind === "md" ||
+          state.activeFileKind === "txt"
+        ) {
+          markDirty = true;
+        }
+      }
+    } else {
+      nextDeletedOnDisk = false;
+    }
+  }
+
+  const treeChanged = !areFileTreesEqual(state.fileTree, tree);
+  const deletedStateChanged =
+    nextDeletedOnDisk !== state.activeFileDeletedOnDisk;
+
+  if (
+    opts.forceSetTree ||
+    treeChanged ||
+    attachedChanged ||
+    deletedStateChanged ||
+    markDirty
+  ) {
+    set({
+      ...(opts.forceSetTree ? { workspacePath: ws } : {}),
+      ...(opts.forceSetTree || treeChanged ? { fileTree: tree } : {}),
+      ...(attachedChanged ? { attachedFiles: nextAttached } : {}),
+      ...(deletedStateChanged
+        ? { activeFileDeletedOnDisk: nextDeletedOnDisk }
+        : {}),
+      ...(markDirty ? { isDirty: true } : {}),
+    });
+  }
 }
 
 export interface ToastNotice {
@@ -731,6 +881,7 @@ export interface AppState {
   activeFilePath: string | null;
   activeFileName: string;
   activeFileKind: FileKind | "welcome";
+  activeFileDeletedOnDisk: boolean;
   document: DocDocument;
   rawText: string;
   isDirty: boolean;
@@ -939,6 +1090,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeFilePath: null,
   activeFileName: "示例文档 · 智能平台方案.od",
   activeFileKind: "welcome",
+  activeFileDeletedOnDisk: false,
   document: initialDoc,
   rawText: initialRaw,
   isDirty: false,
@@ -2715,8 +2867,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadWorkspace: async (path) => {
     if (!isTauriRuntime()) return;
+    const loadSeq = ++workspaceLoadSeq;
+    const scanSeq = ++fileTreeScanSeq;
     try {
       const tree = await scanWorkspace(path);
+      if (loadSeq !== workspaceLoadSeq) return;
+      fileTreeScanSeq = Math.max(fileTreeScanSeq, scanSeq);
 
       try {
         localStorage.setItem(STORAGE_WORKSPACE_KEY, path);
@@ -2724,10 +2880,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         // ignore
       }
 
-      set({
-        workspacePath: path,
-        fileTree: tree,
-      });
+      applyScannedWorkspaceTree(get, set, path, tree, { forceSetTree: true });
 
       // Silently migrate any legacy `.onedoc/styles/*.json` in this workspace to local `.ods` store once
       const migratedSet = loadMigratedWorkspaces();
@@ -2757,9 +2910,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshFileTree: async () => {
     const ws = get().workspacePath;
     if (!ws || !isTauriRuntime()) return;
+    const loadSeqAtStart = workspaceLoadSeq;
+    const seq = ++fileTreeScanSeq;
     try {
       const tree = await scanWorkspace(ws);
-      set({ fileTree: tree });
+      if (
+        loadSeqAtStart !== workspaceLoadSeq ||
+        seq !== fileTreeScanSeq ||
+        get().workspacePath !== ws
+      ) {
+        return;
+      }
+      applyScannedWorkspaceTree(get, set, ws, tree, { forceSetTree: false });
     } catch {
       // ignore
     }
@@ -2906,6 +3068,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: payload.path,
           activeFileName: node.name,
           activeFileKind: "od",
+          activeFileDeletedOnDisk: false,
           document: loadedDoc,
           rawText: astToMarkdown(loadedDoc),
           activeStyleId: templateSnapshot.id,
@@ -2963,6 +3126,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "docx",
+          activeFileDeletedOnDisk: false,
           document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
           rawText: "",
           docOverrides: {},
@@ -2991,6 +3155,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "pdf",
+          activeFileDeletedOnDisk: false,
           document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
           rawText: res.content,
           docOverrides: {},
@@ -3049,6 +3214,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "txt",
+          activeFileDeletedOnDisk: false,
           document: doc,
           rawText: res.content,
           viewMode: "source",
@@ -3087,6 +3253,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeFilePath: res.path,
         activeFileName: res.name,
         activeFileKind: "md",
+        activeFileDeletedOnDisk: false,
         document: doc,
         rawText: res.content,
         odManifest: null,
@@ -3110,6 +3277,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       void switchDocumentSession(res.path);
     } catch (e) {
       get().showToast("error", `读取文件失败: ${String(e)}`);
+      void get().refreshFileTree();
     }
   },
 
@@ -3206,6 +3374,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             activeFilePath: saved.path,
             activeFileName: fileName,
             activeFileKind: "od",
+            activeFileDeletedOnDisk: false,
             document: finalSavedDoc,
             rawText: astToMarkdown(finalSavedDoc),
             activeStyleId: templateSnap.id,
@@ -3237,6 +3406,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: null,
           activeFileName: fileName,
           activeFileKind: "od",
+          activeFileDeletedOnDisk: false,
           document: newDoc,
           rawText: astToMarkdown(newDoc),
           activeStyleId: templateSnap.id,
@@ -3282,6 +3452,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeFilePath: fullPath,
           activeFileName: fileName,
           activeFileKind: kind,
+          activeFileDeletedOnDisk: false,
           document: fileDoc,
           rawText: raw,
           viewMode: kind === "txt" ? "source" : state.viewMode,
@@ -3314,6 +3485,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeFilePath: null,
         activeFileName: fileName,
         activeFileKind: kind,
+        activeFileDeletedOnDisk: false,
         document: fileDoc,
         rawText: raw,
         viewMode: kind === "txt" ? "source" : state.viewMode,
@@ -3346,6 +3518,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveActiveFile: async (opts) => {
     cancelAutoSaveTimer();
     const silent = Boolean(opts?.silent);
+    const wasDeletedOnDisk = get().activeFileDeletedOnDisk;
     const {
       activeFilePath,
       activeFileKind,
@@ -3415,6 +3588,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           set((state) => ({
             activeFilePath: saved.path,
             activeFileName: fileName,
+            activeFileDeletedOnDisk: false,
             document: nextDoc,
             odManifest: saved.manifest,
             odDocXml: nextXml,
@@ -3467,6 +3641,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 odManifest: saved.manifest,
                 odCorruptError: null,
                 pendingOdRecoveryDraft: null,
+                activeFileDeletedOnDisk: false,
                 isDirty: false,
                 lastSavedAt: new Date().toISOString(),
               });
@@ -3500,6 +3675,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 odAssets: saved.assets,
                 odCorruptError: null,
                 pendingOdRecoveryDraft: null,
+                activeFileDeletedOnDisk: false,
                 isDirty: false,
                 lastSavedAt: new Date().toISOString(),
                 ...(contentChanged
@@ -3513,9 +3689,13 @@ export const useAppStore = create<AppState>((set, get) => ({
               odManifest: saved.manifest,
               odAssets: { ...latest.odAssets, ...saved.assets },
               pendingOdRecoveryDraft: null,
+              activeFileDeletedOnDisk: false,
               lastSavedAt: new Date().toISOString(),
             });
           }
+        }
+        if (wasDeletedOnDisk) {
+          await get().refreshFileTree();
         }
         if (!silent) {
           if (saved.warnings.length > 0) {
@@ -3537,7 +3717,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     try {
       await writeTextFile(activeFilePath, rawText);
-      set({ isDirty: false, lastSavedAt: new Date().toISOString() });
+      set({
+        isDirty: false,
+        activeFileDeletedOnDisk: false,
+        lastSavedAt: new Date().toISOString(),
+      });
+      if (wasDeletedOnDisk) {
+        await get().refreshFileTree();
+      }
       if (!silent) {
         get().showToast("success", `已保存 ${get().activeFileName}`);
       }

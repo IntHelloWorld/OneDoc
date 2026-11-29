@@ -9,8 +9,23 @@ import { StyleStudioModal } from "./components/StyleStudioModal";
 import { TitleBar } from "./components/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { initPiSidecar } from "./lib/agentEngine";
-import { isTauriRuntime } from "./lib/tauriBridge";
+import {
+  isTauriRuntime,
+  subscribeWorkspaceChanged,
+  watchWorkspace,
+} from "./lib/tauriBridge";
 import { useAppStore } from "./store/useAppStore";
+
+function normalizeWorkspaceComparePath(p: string): string {
+  let norm = p.replace(/\\/g, "/");
+  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
+    norm = norm.replace(/\/+$/, "");
+  }
+  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
+    norm = norm.toLowerCase();
+  }
+  return norm;
+}
 
 export default function App() {
   const [promptSignal, setPromptSignal] = useState<{
@@ -44,6 +59,96 @@ export default function App() {
       void initInstalledStyles();
     }
   }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    let focusRefreshTimer: number | null = null;
+
+    void subscribeWorkspaceChanged((payload) => {
+      if (disposed) return;
+      const currentWs = useAppStore.getState().workspacePath;
+      if (!currentWs) return;
+      if (
+        normalizeWorkspaceComparePath(payload.rootPath) ===
+        normalizeWorkspaceComparePath(currentWs)
+      ) {
+        void useAppStore.getState().refreshFileTree();
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch((err) => {
+        console.error("[OneDoc] subscribeWorkspaceChanged failed:", err);
+      });
+
+    const scheduleFocusRefresh = () => {
+      if (disposed) return;
+      if (!useAppStore.getState().workspacePath) return;
+      if (focusRefreshTimer !== null) {
+        window.clearTimeout(focusRefreshTimer);
+      }
+      focusRefreshTimer = window.setTimeout(() => {
+        focusRefreshTimer = null;
+        if (!disposed && useAppStore.getState().workspacePath) {
+          void useAppStore.getState().refreshFileTree();
+        }
+      }, 120);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        scheduleFocusRefresh();
+      }
+    };
+
+    window.addEventListener("focus", scheduleFocusRefresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      if (focusRefreshTimer !== null) {
+        window.clearTimeout(focusRefreshTimer);
+      }
+      window.removeEventListener("focus", scheduleFocusRefresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || !workspacePath) return;
+
+    let disposed = false;
+    let pollTimer: number | null = null;
+
+    void watchWorkspace(workspacePath).catch((err) => {
+      console.error(
+        "[OneDoc] watchWorkspace failed, enabling poll fallback:",
+        err
+      );
+      if (disposed) return;
+      pollTimer = window.setInterval(() => {
+        if (!disposed && document.visibilityState === "visible") {
+          void useAppStore.getState().refreshFileTree();
+        }
+      }, 2500);
+    });
+
+    return () => {
+      disposed = true;
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+      }
+    };
+  }, [workspacePath]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

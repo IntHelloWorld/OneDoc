@@ -21,6 +21,7 @@ export function TitleBar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
+  const activeFileDeletedOnDisk = useAppStore((s) => s.activeFileDeletedOnDisk);
   const isDirty = useAppStore((s) => s.isDirty);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
@@ -252,9 +253,21 @@ export function TitleBar() {
               ? "inline-flex bg-zinc-100/80 border border-zinc-200/60 px-2.5 py-1 rounded-full"
               : "hidden 2xl:inline-flex"
           } items-center gap-1.5 text-xs text-zinc-500 max-w-[170px] truncate`}
-          title={activeFileName}
+          title={
+            activeFileDeletedOnDisk
+              ? `${activeFileName}（已在磁盘上被外部删除或移动）`
+              : activeFileName
+          }
         >
-          <span className="truncate font-normal">{activeFileName}</span>
+          <span
+            className={`truncate font-normal ${
+              activeFileDeletedOnDisk
+                ? "line-through text-rose-600 decoration-rose-500/80"
+                : ""
+            }`}
+          >
+            {activeFileName}
+          </span>
           {isDirty && !isReadOnlyExternal && (
             <span
               className="w-1.5 h-1.5 rounded-full bg-amber-500 ring-2 ring-amber-500/20 shrink-0"

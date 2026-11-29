@@ -181,6 +181,22 @@ export async function scanWorkspace(rootPath: string): Promise<FileTreeNode[]> {
   return invoke<FileTreeNode[]>("scan_workspace", { rootPath });
 }
 
+export async function watchWorkspace(rootPath: string): Promise<void> {
+  return invoke<void>("watch_workspace", { rootPath });
+}
+
+export async function unwatchWorkspace(): Promise<void> {
+  return invoke<void>("unwatch_workspace");
+}
+
+export async function subscribeWorkspaceChanged(
+  handler: (payload: { rootPath: string }) => void
+): Promise<UnlistenFn> {
+  return listen<{ rootPath: string }>("workspace-changed", (ev) => {
+    handler(ev.payload);
+  });
+}
+
 export async function readWorkspaceFile(path: string): Promise<WorkspaceFileContent> {
   return invoke<WorkspaceFileContent>("read_workspace_file", { path });
 }

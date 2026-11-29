@@ -9,7 +9,7 @@ use base64::Engine;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn detect_kind(path: &Path) -> Option<&'static str> {
+pub(crate) fn detect_kind(path: &Path) -> Option<&'static str> {
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -25,7 +25,7 @@ fn detect_kind(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn should_ignore(name: &str) -> bool {
+pub(crate) fn should_ignore(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
             name.to_ascii_lowercase().as_str(),
@@ -102,6 +102,9 @@ pub fn scan_workspace(root_path: &str) -> Result<Vec<FileTreeNode>, String> {
 
 pub fn read_workspace_file(path: &str) -> Result<WorkspaceFileContent, String> {
     let p = Path::new(path);
+    if !p.is_file() {
+        return Err("文件不存在或已被移除".to_string());
+    }
     let name = p
         .file_name()
         .and_then(|s| s.to_str())
@@ -625,6 +628,21 @@ mod tests {
             .expect("read_workspace_file failed");
         assert_eq!(file.kind, "txt");
         assert_eq!(file.content, r#"{"title":"旧格式"}"#);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_read_workspace_file_rejects_missing_docx_and_od() {
+        let tmp = std::env::temp_dir().join("onedoc_workspace_missing_file_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let missing_docx = tmp.join("missing.docx");
+        let missing_od = tmp.join("missing.od");
+
+        assert!(read_workspace_file(&missing_docx.to_string_lossy()).is_err());
+        assert!(read_workspace_file(&missing_od.to_string_lossy()).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

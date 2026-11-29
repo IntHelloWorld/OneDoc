@@ -280,6 +280,7 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
           activeFilePath: null,
           activeFileName: targetName,
           activeFileKind: "od",
+          activeFileDeletedOnDisk: false,
           odManifest: null,
           odDocXml: canonicalXml,
           odAssets: {},

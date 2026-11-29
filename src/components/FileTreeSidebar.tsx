@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -22,11 +22,195 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
-import type { FileTreeNode } from "../types/workspace";
+import type { FileKind, FileTreeNode } from "../types/workspace";
 import { LintPanel } from "./LintPanel";
 import { OutlinePanel } from "./OutlinePanel";
 
-function KindBadge({ kind, active }: { kind: string; active?: boolean }) {
+type DisplayFileTreeNode = Omit<FileTreeNode, "children"> & {
+  deletedOnDisk?: boolean;
+  children?: DisplayFileTreeNode[];
+};
+
+function normalizePathForTree(p: string): string {
+  let norm = p.replace(/\\/g, "/");
+  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
+    norm = norm.replace(/\/+$/, "");
+  }
+  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
+    norm = norm.toLowerCase();
+  }
+  return norm;
+}
+
+function treeContainsNormalizedPath(
+  nodes: DisplayFileTreeNode[],
+  targetNorm: string
+): boolean {
+  for (const node of nodes) {
+    if (!node.isDir && normalizePathForTree(node.path) === targetNorm) {
+      return true;
+    }
+    if (node.children && treeContainsNormalizedPath(node.children, targetNorm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function insertSortedNodes(
+  nodes: DisplayFileTreeNode[],
+  inserted: DisplayFileTreeNode
+): DisplayFileTreeNode[] {
+  const next = [...nodes, inserted];
+  next.sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    const an = a.name.toLowerCase();
+    const bn = b.name.toLowerCase();
+    return an < bn ? -1 : an > bn ? 1 : 0;
+  });
+  return next;
+}
+
+function insertGhostDeletedNode(
+  nodes: DisplayFileTreeNode[],
+  relSegs: string[],
+  parentPath: string,
+  relPrefix: string,
+  sep: string,
+  ghostFile: DisplayFileTreeNode
+): DisplayFileTreeNode[] {
+  if (relSegs.length === 0) return nodes;
+  if (relSegs.length === 1) {
+    const targetNorm = normalizePathForTree(ghostFile.path);
+    if (
+      nodes.some(
+        (n) => !n.isDir && normalizePathForTree(n.path) === targetNorm
+      )
+    ) {
+      return nodes;
+    }
+    return insertSortedNodes(nodes, ghostFile);
+  }
+
+  const [dirName, ...rest] = relSegs;
+  const isPosixRoot = parentPath === "/";
+  const cleanParent = isPosixRoot ? "" : parentPath.replace(/[\\/]+$/, "");
+  const dirPath = isPosixRoot
+    ? `/${dirName}`
+    : cleanParent
+    ? `${cleanParent}${sep}${dirName}`
+    : dirName;
+  const nextRel = relPrefix ? `${relPrefix}/${dirName}` : dirName;
+  const dirNorm = normalizePathForTree(dirPath);
+
+  const existingIdx = nodes.findIndex(
+    (n) =>
+      n.isDir &&
+      (normalizePathForTree(n.path) === dirNorm ||
+        n.name.toLowerCase() === dirName.toLowerCase())
+  );
+
+  if (existingIdx !== -1) {
+    const existingDir = nodes[existingIdx];
+    const updatedChild = insertGhostDeletedNode(
+      existingDir.children ?? [],
+      rest,
+      existingDir.path,
+      existingDir.relativePath || nextRel,
+      sep,
+      ghostFile
+    );
+    return nodes.map((n, idx) =>
+      idx === existingIdx ? { ...n, children: updatedChild } : n
+    );
+  }
+
+  const ghostDir: DisplayFileTreeNode = {
+    name: dirName,
+    path: dirPath,
+    relativePath: nextRel,
+    isDir: true,
+    kind: "dir",
+    deletedOnDisk: true,
+    children: insertGhostDeletedNode(
+      [],
+      rest,
+      dirPath,
+      nextRel,
+      sep,
+      ghostFile
+    ),
+  };
+  return insertSortedNodes(nodes, ghostDir);
+}
+
+function buildDisplayFileTree(
+  fileTree: FileTreeNode[],
+  workspacePath: string | null,
+  activeFilePath: string | null,
+  activeFileName: string,
+  activeFileKind: FileKind | "welcome",
+  activeFileDeletedOnDisk: boolean
+): DisplayFileTreeNode[] {
+  if (
+    !activeFileDeletedOnDisk ||
+    !workspacePath ||
+    !activeFilePath ||
+    activeFileKind === "welcome"
+  ) {
+    return fileTree;
+  }
+
+  const normWs = normalizePathForTree(workspacePath);
+  const normFile = normalizePathForTree(activeFilePath);
+  const wsPrefix = normWs.endsWith("/") ? normWs : `${normWs}/`;
+  if (!normFile.startsWith(wsPrefix)) {
+    return fileTree;
+  }
+
+  if (treeContainsNormalizedPath(fileTree, normFile)) {
+    return fileTree;
+  }
+
+  const wsSegs = workspacePath.split(/[\\/]/).filter(Boolean);
+  const fileSegs = activeFilePath.split(/[\\/]/).filter(Boolean);
+  if (fileSegs.length <= wsSegs.length) {
+    return fileTree;
+  }
+
+  const relSegs = fileSegs.slice(wsSegs.length);
+  const sep =
+    workspacePath.includes("/") && !workspacePath.includes("\\") ? "/" : "\\";
+  const relPath = relSegs.join("/");
+  const displayName = relSegs[relSegs.length - 1] || activeFileName;
+  const ghostFile: DisplayFileTreeNode = {
+    name: displayName,
+    path: activeFilePath,
+    relativePath: relPath,
+    isDir: false,
+    kind: activeFileKind,
+    deletedOnDisk: true,
+  };
+
+  return insertGhostDeletedNode(
+    fileTree,
+    relSegs,
+    workspacePath,
+    "",
+    sep,
+    ghostFile
+  );
+}
+
+function KindBadge({
+  kind,
+  active,
+  deleted,
+}: {
+  kind: string;
+  active?: boolean;
+  deleted?: boolean;
+}) {
   const map: Record<string, { label: string; cls: string }> = {
     od: {
       label: "OD",
@@ -57,16 +241,19 @@ function KindBadge({ kind, active }: { kind: string; active?: boolean }) {
     label: "FILE",
     cls: "bg-zinc-100 text-zinc-500 border-zinc-200/70",
   };
+  const cls = deleted
+    ? "bg-rose-100/80 text-rose-600 border-rose-200/80"
+    : info.cls;
   return (
     <span
-      className={`text-[9px] font-medium tracking-wide px-1.5 py-[2px] rounded-md border leading-none shrink-0 ${info.cls}`}
+      className={`text-[9px] font-medium tracking-wide px-1.5 py-[2px] rounded-md border leading-none shrink-0 ${cls}`}
     >
       {info.label}
     </span>
   );
 }
 
-function nodeMatchesFilter(n: FileTreeNode, filter: string): boolean {
+function nodeMatchesFilter(n: DisplayFileTreeNode, filter: string): boolean {
   if (!filter.trim()) return true;
   const f = filter.trim().toLowerCase();
   if (n.name.toLowerCase().includes(f)) return true;
@@ -78,7 +265,7 @@ function TreeRow({
   depth,
   filter,
 }: {
-  node: FileTreeNode;
+  node: DisplayFileTreeNode;
   depth: number;
   filter: string;
 }) {
@@ -91,25 +278,62 @@ function TreeRow({
 
   if (!nodeMatchesFilter(node, filter)) return null;
 
+  const isDeleted = Boolean(node.deletedOnDisk);
+
   if (node.isDir) {
     return (
       <div>
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="group w-full flex items-center gap-1.5 px-2 py-1.5 text-xs text-zinc-700 hover:bg-zinc-200/50 hover:text-zinc-900 rounded-lg transition-colors cursor-pointer"
+          title={
+            isDeleted
+              ? `${node.path}（目录已在磁盘上被外部删除或移动）`
+              : node.path
+          }
+          className={`group w-full flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg transition-colors cursor-pointer ${
+            isDeleted
+              ? "text-rose-600 hover:bg-rose-50/70"
+              : "text-zinc-700 hover:bg-zinc-200/50 hover:text-zinc-900"
+          }`}
         >
           {expanded ? (
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 ${
+                isDeleted ? "text-rose-400" : "text-zinc-400"
+              }`}
+            />
           ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <ChevronRight
+              className={`w-3.5 h-3.5 shrink-0 ${
+                isDeleted ? "text-rose-400" : "text-zinc-400"
+              }`}
+            />
           )}
           {expanded ? (
-            <FolderOpen className="w-3.5 h-3.5 text-zinc-400 group-hover:text-zinc-600 transition-colors shrink-0" />
+            <FolderOpen
+              className={`w-3.5 h-3.5 transition-colors shrink-0 ${
+                isDeleted
+                  ? "text-rose-400"
+                  : "text-zinc-400 group-hover:text-zinc-600"
+              }`}
+            />
           ) : (
-            <Folder className="w-3.5 h-3.5 text-zinc-400 group-hover:text-zinc-600 transition-colors shrink-0" />
+            <Folder
+              className={`w-3.5 h-3.5 transition-colors shrink-0 ${
+                isDeleted
+                  ? "text-rose-400"
+                  : "text-zinc-400 group-hover:text-zinc-600"
+              }`}
+            />
           )}
-          <span className="truncate font-medium">{node.name}</span>
+          <span
+            className={`truncate font-medium ${
+              isDeleted ? "line-through text-rose-600 decoration-rose-500/80" : ""
+            }`}
+          >
+            {node.name}
+          </span>
         </button>
 
         {expanded && node.children && node.children.length > 0 && (
@@ -128,24 +352,32 @@ function TreeRow({
     );
   }
 
-  const isActive = activeFilePath === node.path;
+  const isActive =
+    activeFilePath !== null &&
+    normalizePathForTree(activeFilePath) === normalizePathForTree(node.path);
   const isAttached = attachedFiles.some((f) => f.path === node.path);
 
   return (
     <div
       className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
-        isActive
+        isDeleted
+          ? "bg-rose-50/85 text-rose-600 font-medium hover:bg-rose-100/70"
+          : isActive
           ? "bg-zinc-200/65 text-zinc-900 font-medium"
           : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
       }`}
       onClick={() => void requestOpenFileNode(node)}
-      title={node.path}
+      title={
+        isDeleted ? `${node.path}（已在磁盘上被外部删除或移动）` : node.path
+      }
     >
       <div className="flex items-center gap-2 min-w-0">
         {node.kind === "od" ? (
           <FileCode2
             className={`w-3.5 h-3.5 shrink-0 ${
-              isActive
+              isDeleted
+                ? "text-rose-500"
+                : isActive
                 ? "text-indigo-600"
                 : "text-indigo-500/85 group-hover:text-indigo-600"
             }`}
@@ -153,7 +385,9 @@ function TreeRow({
         ) : node.kind === "docx" ? (
           <FileType2
             className={`w-3.5 h-3.5 shrink-0 ${
-              isActive
+              isDeleted
+                ? "text-rose-500"
+                : isActive
                 ? "text-zinc-800"
                 : "text-zinc-400 group-hover:text-zinc-600"
             }`}
@@ -161,7 +395,9 @@ function TreeRow({
         ) : node.kind === "pdf" ? (
           <FileText
             className={`w-3.5 h-3.5 shrink-0 ${
-              isActive
+              isDeleted
+                ? "text-rose-500"
+                : isActive
                 ? "text-rose-600"
                 : "text-rose-400 group-hover:text-rose-600"
             }`}
@@ -169,44 +405,54 @@ function TreeRow({
         ) : (
           <FileText
             className={`w-3.5 h-3.5 shrink-0 ${
-              isActive
+              isDeleted
+                ? "text-rose-500"
+                : isActive
                 ? "text-zinc-800"
                 : "text-zinc-400 group-hover:text-zinc-600"
             }`}
           />
         )}
-        <span className="truncate">{node.name}</span>
+        <span
+          className={`truncate ${
+            isDeleted ? "line-through text-rose-600 decoration-rose-500/80" : ""
+          }`}
+        >
+          {node.name}
+        </span>
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isAttached) {
-              detachContextFile(node.path);
-            } else {
-              attachContextFile({
-                path: node.path,
-                name: node.name,
-                kind: node.kind,
-              });
+        {!isDeleted && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isAttached) {
+                detachContextFile(node.path);
+              } else {
+                attachContextFile({
+                  path: node.path,
+                  name: node.name,
+                  kind: node.kind,
+                });
+              }
+            }}
+            title={
+              isAttached
+                ? "已引用到 Agent 上下文（点击取消引用）"
+                : "附加为 Agent 参考资料 (@引用)"
             }
-          }}
-          title={
-            isAttached
-              ? "已引用到 Agent 上下文（点击取消引用）"
-              : "附加为 Agent 参考资料 (@引用)"
-          }
-          className={`p-1 rounded-md transition-all cursor-pointer ${
-            isAttached
-              ? "opacity-100 text-indigo-600 bg-indigo-50/90 border border-indigo-200/70"
-              : "opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-indigo-600 hover:bg-white"
-          }`}
-        >
-          <Paperclip className="w-3 h-3" />
-        </button>
-        <KindBadge kind={node.kind} active={isActive} />
+            className={`p-1 rounded-md transition-all cursor-pointer ${
+              isAttached
+                ? "opacity-100 text-indigo-600 bg-indigo-50/90 border border-indigo-200/70"
+                : "opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-indigo-600 hover:bg-white"
+            }`}
+          >
+            <Paperclip className="w-3 h-3" />
+          </button>
+        )}
+        <KindBadge kind={node.kind} active={isActive} deleted={isDeleted} />
       </div>
     </div>
   );
@@ -221,9 +467,33 @@ export function FileTreeSidebar() {
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
+  const activeFilePath = useAppStore((s) => s.activeFilePath);
+  const activeFileName = useAppStore((s) => s.activeFileName);
+  const activeFileKind = useAppStore((s) => s.activeFileKind);
+  const activeFileDeletedOnDisk = useAppStore((s) => s.activeFileDeletedOnDisk);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const sidebarTab = useAppStore((s) => s.sidebarTab);
   const lintReport = useAppStore((s) => s.lintReport);
+
+  const displayFileTree = useMemo(
+    () =>
+      buildDisplayFileTree(
+        fileTree,
+        workspacePath,
+        activeFilePath,
+        activeFileName,
+        activeFileKind,
+        activeFileDeletedOnDisk
+      ),
+    [
+      fileTree,
+      workspacePath,
+      activeFilePath,
+      activeFileName,
+      activeFileKind,
+      activeFileDeletedOnDisk,
+    ]
+  );
 
   const setSidebarTab = useAppStore((s) => s.setSidebarTab);
   const openWorkspaceDialog = useAppStore((s) => s.openWorkspaceDialog);
@@ -571,7 +841,7 @@ export function FileTreeSidebar() {
                   </button>
                 </div>
               </div>
-            ) : fileTree.length === 0 ? (
+            ) : displayFileTree.length === 0 ? (
               <div className="mx-1 my-4 p-4 rounded-xl border border-dashed border-zinc-200/90 text-center space-y-2">
                 <p className="text-xs text-zinc-400">暂无支持的文档文件</p>
                 <button
@@ -584,7 +854,9 @@ export function FileTreeSidebar() {
                 </button>
               </div>
             ) : filter.trim() &&
-              !fileTree.some((node) => nodeMatchesFilter(node, filter)) ? (
+              !displayFileTree.some((node) =>
+                nodeMatchesFilter(node, filter)
+              ) ? (
               <div className="px-3 py-8 text-center text-xs text-zinc-400 space-y-1.5">
                 <p>未找到匹配 “{filter.trim()}” 的文档</p>
                 <button
@@ -596,7 +868,7 @@ export function FileTreeSidebar() {
                 </button>
               </div>
             ) : (
-              fileTree.map((node) => (
+              displayFileTree.map((node) => (
                 <TreeRow key={node.path} node={node} depth={0} filter={filter} />
               ))
             )}

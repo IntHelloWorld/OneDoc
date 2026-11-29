@@ -10,6 +10,7 @@ pub mod pi_sidecar;
 pub mod style_store;
 pub mod workspace;
 pub mod workspace_search;
+pub mod workspace_watcher;
 
 use docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use llm_proxy::StreamRegistry;
@@ -23,6 +24,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 use workspace_search::WorkspaceSearchHit;
+use workspace_watcher::WorkspaceWatcherManager;
 
 #[tauri::command]
 fn scan_workspace(root_path: String) -> Result<Vec<FileTreeNode>, String> {
@@ -423,9 +425,12 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(StreamRegistry::default())
         .manage(PiSidecarManager::default())
+        .manage(WorkspaceWatcherManager::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             scan_workspace,
+            workspace_watcher::watch_workspace,
+            workspace_watcher::unwatch_workspace,
             read_workspace_file,
             read_text_file,
             write_text_file,
@@ -475,6 +480,8 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             let mgr = app_handle.state::<PiSidecarManager>();
             mgr.stop_sync();
+            let watcher_mgr = app_handle.state::<WorkspaceWatcherManager>();
+            watcher_mgr.stop_sync();
         }
     });
 }
