@@ -5,27 +5,31 @@ use crate::{common, docx_compiler, od_format, pdf_reader};
 use std::path::Path;
 
 #[tauri::command]
-pub fn export_docx(
+pub async fn export_docx(
     doc: DocDocument,
     style: StyleProfile,
     output_path: String,
     workspace_root: Option<String>,
     od_path: Option<String>,
 ) -> Result<String, String> {
-    let assets_map = match od_path.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(p) if Path::new(p).is_file() => Some(od_format::load_od_assets_map(Path::new(p))?),
-        _ => None,
-    };
-    docx_compiler::compile_docx_to_file_with_assets(
-        &doc,
-        &style,
-        &output_path,
-        workspace_root
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(Path::new),
-        assets_map.as_ref(),
-    )
+    tokio::task::spawn_blocking(move || {
+        let assets_map = match od_path.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(p) if Path::new(p).is_file() => Some(od_format::load_od_assets_map(Path::new(p))?),
+            _ => None,
+        };
+        docx_compiler::compile_docx_to_file_with_assets(
+            &doc,
+            &style,
+            &output_path,
+            workspace_root
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(Path::new),
+            assets_map.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("DOCX 导出任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -117,6 +121,9 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{DocBlock, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704;
+    use crate::test_support::TempTestDir;
 
     #[test]
     fn test_validate_external_url() {
@@ -124,5 +131,42 @@ mod tests {
         assert!(validate_external_url("http://127.0.0.1:53692/callback").is_ok());
         assert!(validate_external_url("file:///C:/Windows/System32").is_err());
         assert!(validate_external_url("javascript:alert(1)").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_async_export_docx_offloads_to_blocking_pool() {
+        let tmp = TempTestDir::new("onedoc_cmd_export_docx_async");
+        let out_docx = tmp.path().join("exported.docx");
+        let style = preset_gov_gbt9704();
+        let doc = DocDocument {
+            id: "doc-async-export".to_string(),
+            title: "异步导出验证".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-30T00:00:00Z".to_string(),
+            blocks: vec![DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun {
+                    text: "异步编译导出正文".to_string(),
+                    bold: None,
+                    italic: None,
+                    underline: None,
+                    code: None,
+                    color: None,
+                }],
+                align: None,
+                indent: None,
+            }],
+        };
+
+        let result_path = export_docx(
+            doc,
+            style,
+            out_docx.to_string_lossy().to_string(),
+            Some(tmp.path().to_string_lossy().to_string()),
+            None,
+        )
+        .await
+        .expect("async export_docx should succeed");
+        assert!(Path::new(&result_path).is_file());
     }
 }

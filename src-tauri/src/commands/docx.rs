@@ -48,11 +48,15 @@ pub async fn export_docx_redline(
 }
 
 #[tauri::command]
-pub fn extract_docx_style_profile(
+pub async fn extract_docx_style_profile(
     path: String,
     base_profile: StyleProfile,
 ) -> Result<ExtractedStyleResult, String> {
-    docx_inspector::extract_docx_style_profile(&path, base_profile)
+    tokio::task::spawn_blocking(move || {
+        docx_inspector::extract_docx_style_profile(&path, base_profile)
+    })
+    .await
+    .map_err(|e| format!("提取 DOCX 样式规范任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -91,6 +95,68 @@ pub async fn import_docx_to_ast_with_mapping(
 }
 
 #[tauri::command]
-pub fn extract_docx_text(path: String) -> Result<String, String> {
-    docx_inspector::extract_docx_text(&path)
+pub async fn extract_docx_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || docx_inspector::extract_docx_text(&path))
+        .await
+        .map_err(|e| format!("提取 DOCX 文本任务失败: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::docx_compiler::compile_docx_to_file;
+    use crate::models::{DocBlock, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704;
+    use crate::test_support::TempTestDir;
+
+    #[tokio::test]
+    async fn test_async_extract_docx_style_profile_and_text_offload() {
+        let tmp = TempTestDir::new("onedoc_cmd_docx_async");
+        let docx_path = tmp.path().join("sample.docx");
+        let style = preset_gov_gbt9704();
+        let doc = DocDocument {
+            id: "doc-async-inspect".to_string(),
+            title: "异步提取验证".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-30T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "第一章 总则".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun {
+                        text: "这是异步解析验证正文段落内容。".to_string(),
+                        bold: None,
+                        italic: None,
+                        underline: None,
+                        code: None,
+                        color: None,
+                    }],
+                    align: None,
+                    indent: None,
+                },
+            ],
+        };
+        let path_str = docx_path.to_string_lossy().to_string();
+        compile_docx_to_file(&doc, &style, &path_str).expect("compile sample docx");
+
+        let extracted_text = extract_docx_text(path_str.clone())
+            .await
+            .expect("async extract_docx_text should succeed");
+        assert!(extracted_text.contains("异步解析验证正文段落内容"));
+
+        let extracted_style = extract_docx_style_profile(path_str, style)
+            .await
+            .expect("async extract_docx_style_profile should succeed");
+        assert!(!extracted_style.profile.id.is_empty());
+
+        let missing =
+            extract_docx_text(tmp.path().join("nope.docx").to_string_lossy().to_string()).await;
+        assert!(missing.is_err(), "missing docx must propagate error");
+    }
 }
