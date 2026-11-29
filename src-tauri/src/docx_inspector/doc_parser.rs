@@ -1,0 +1,252 @@
+use super::doc_parser_para::DocParaParser;
+use super::doc_parser_table::DocTableParser;
+use super::header_footer::ParsedSectPr;
+use super::numbering_parse::ParsedNumberingDef;
+use super::outline::{default_fallback_spec, ParsedBodyElement, ParsedDocument};
+use super::styles_xml::ParsedStylesSheet;
+use super::theme::{parse_on_off_attr, ThemeInfo};
+use crate::common::xml::{attr_val, local_name_str as local_name};
+use crate::ooxml::spec::twips_to_mm;
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use std::collections::HashSet;
+
+pub(super) fn parse_document_xml(
+    doc_xml: &str,
+    styles: &ParsedStylesSheet,
+    numbering: &ParsedNumberingDef,
+    theme: &ThemeInfo,
+    referenced_theme: &mut bool,
+) -> Result<ParsedDocument, String> {
+    let mut reader = Reader::from_str(doc_xml);
+    let mut buf = Vec::new();
+
+    let mut elements: Vec<ParsedBodyElement> = Vec::new();
+    let mut sections: Vec<ParsedSectPr> = Vec::new();
+    let mut used_style_ids: HashSet<String> = HashSet::new();
+    let mut paras_in_current_section: usize = 0;
+    let mut next_para_index: usize = 0;
+
+    let mut del_depth: usize = 0;
+    let mut txbx_depth: usize = 0;
+    let mut fallback_depth: usize = 0;
+
+    let mut in_sect_pr = false;
+    let mut cur_sect = ParsedSectPr::default();
+
+    let mut table_parser = DocTableParser::default();
+    let mut para_parser = DocParaParser::default();
+    let fallback_spec = default_fallback_spec();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(ref ev @ (Event::Start(ref e) | Event::Empty(ref e))) => {
+                let is_start = matches!(ev, Event::Start(_));
+                let local = local_name(e.name().as_ref());
+
+                if local == "del" && is_start {
+                    del_depth += 1;
+                    buf.clear();
+                    continue;
+                }
+                if del_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                if local == "txbxContent" && is_start {
+                    txbx_depth += 1;
+                    buf.clear();
+                    continue;
+                }
+                if txbx_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                if local == "Fallback" && is_start {
+                    fallback_depth += 1;
+                    buf.clear();
+                    continue;
+                }
+                if fallback_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+
+                let tbl_depth = table_parser.tbl_depth;
+                if local == "sectPr" && is_start && tbl_depth == 0 {
+                    in_sect_pr = true;
+                    cur_sect = ParsedSectPr {
+                        para_count: paras_in_current_section,
+                        ..Default::default()
+                    };
+                    buf.clear();
+                    continue;
+                }
+                if in_sect_pr {
+                    match local.as_str() {
+                        "pgSz" => {
+                            if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                if w > 0.0 {
+                                    cur_sect.pg_w_mm = Some(twips_to_mm(w));
+                                }
+                            }
+                            if let Some(h) = attr_val(e, "w:h").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                if h > 0.0 {
+                                    cur_sect.pg_h_mm = Some(twips_to_mm(h));
+                                }
+                            }
+                        }
+                        "pgMar" => {
+                            if let Some(v) =
+                                attr_val(e, "w:top").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                cur_sect.margin_top_mm = Some(twips_to_mm(v));
+                            }
+                            if let Some(v) =
+                                attr_val(e, "w:bottom").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                cur_sect.margin_bottom_mm = Some(twips_to_mm(v));
+                            }
+                            if let Some(v) =
+                                attr_val(e, "w:left").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                cur_sect.margin_left_mm = Some(twips_to_mm(v));
+                            }
+                            if let Some(v) =
+                                attr_val(e, "w:right").and_then(|v| v.parse::<f64>().ok())
+                            {
+                                cur_sect.margin_right_mm = Some(twips_to_mm(v));
+                            }
+                        }
+                        "titlePg" => {
+                            cur_sect.title_pg = parse_on_off_attr(e);
+                        }
+                        "headerReference" => {
+                            let htype = attr_val(e, "w:type")
+                                .unwrap_or_else(|| "default".to_string())
+                                .to_ascii_lowercase();
+                            if let Some(rid) = attr_val(e, "r:id").or_else(|| attr_val(e, "id")) {
+                                cur_sect.header_refs.insert(htype, rid);
+                            }
+                        }
+                        "footerReference" => {
+                            let ftype = attr_val(e, "w:type")
+                                .unwrap_or_else(|| "default".to_string())
+                                .to_ascii_lowercase();
+                            if let Some(rid) = attr_val(e, "r:id").or_else(|| attr_val(e, "id")) {
+                                cur_sect.footer_refs.insert(ftype, rid);
+                            }
+                        }
+                        _ => {}
+                    }
+                    buf.clear();
+                    continue;
+                }
+
+                if local == "tbl" && is_start {
+                    table_parser.enter_table();
+                    buf.clear();
+                    continue;
+                }
+                if table_parser.tbl_depth > 0 {
+                    table_parser.handle_start_or_empty(
+                        &local,
+                        is_start,
+                        e,
+                        theme,
+                        referenced_theme,
+                    );
+                    buf.clear();
+                    continue;
+                }
+
+                para_parser.handle_start_or_empty(&local, is_start, e, theme, referenced_theme);
+            }
+            Ok(Event::Text(ref e)) => {
+                if del_depth > 0 || txbx_depth > 0 || fallback_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                if let Ok(txt) = e.unescape() {
+                    if table_parser.tbl_depth > 0 {
+                        table_parser.handle_text(&txt);
+                    } else {
+                        para_parser.handle_text(&txt);
+                    }
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let local = local_name(e.name().as_ref());
+                if local == "del" && del_depth > 0 {
+                    del_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
+                if del_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                if local == "txbxContent" && txbx_depth > 0 {
+                    txbx_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
+                if txbx_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                if local == "Fallback" && fallback_depth > 0 {
+                    fallback_depth -= 1;
+                    buf.clear();
+                    continue;
+                }
+                if fallback_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+
+                if in_sect_pr && local == "sectPr" {
+                    in_sect_pr = false;
+                    sections.push(std::mem::take(&mut cur_sect));
+                    paras_in_current_section = 0;
+                    buf.clear();
+                    continue;
+                }
+                if in_sect_pr {
+                    buf.clear();
+                    continue;
+                }
+
+                if table_parser.tbl_depth > 0 {
+                    table_parser.handle_end(&local, &mut elements);
+                    buf.clear();
+                    continue;
+                }
+
+                para_parser.handle_end(
+                    &local,
+                    styles,
+                    numbering,
+                    theme,
+                    &fallback_spec,
+                    &mut elements,
+                    &mut used_style_ids,
+                    &mut paras_in_current_section,
+                    &mut next_para_index,
+                );
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("解析文档 XML 出错: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(ParsedDocument {
+        elements,
+        sections,
+        used_style_ids,
+    })
+}

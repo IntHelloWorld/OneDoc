@@ -1,3 +1,46 @@
+mod ast_import;
+mod doc_parser;
+mod doc_parser_para;
+mod doc_parser_table;
+mod header_footer;
+mod image_import;
+mod numbering_parse;
+mod outline;
+mod role_assign;
+mod role_cluster;
 mod style_analysis;
+mod style_profile;
+mod style_resolve;
+mod styles_xml;
+mod table_infer;
+mod theme;
 
-pub use style_analysis::*;
+use crate::models::{StyleProfile, TextStyleSpec};
+use serde::{Deserialize, Serialize};
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferredRoleCluster {
+    pub cluster_id: String,
+    pub suggested_role: String,
+    pub confidence: f64,
+    pub paragraph_count: usize,
+    pub sample_texts: Vec<String>,
+    pub spec: TextStyleSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_numbering_pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxStyleAnalysis {
+    pub profile: StyleProfile,
+    pub summary: Vec<String>,
+    pub clusters: Vec<InferredRoleCluster>,
+    pub warnings: Vec<String>,
+}
+pub use ast_import::{extract_docx_text, import_docx_to_ast_with_mapping};
+pub use style_analysis::analyze_docx_styles;
+pub use style_profile::{apply_role_mapping_to_profile, extract_docx_style_profile};
+
+#[cfg(test)]
+mod tests;
