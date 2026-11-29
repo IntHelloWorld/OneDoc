@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   ChevronDown,
   FileDown,
@@ -15,7 +16,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { isWorkspaceTrackedPath } from "../../lib/pathUtils";
-import { useAppStore } from "../../store/useAppStore";
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 
 export function TitleBar() {
@@ -43,8 +45,7 @@ export function TitleBar() {
   const lintRunning = useAppStore((s) => s.lintRunning);
   const sidebarTab = useAppStore((s) => s.sidebarTab);
 
-  const getAllStyles = useAppStore((s) => s.getAllStyles);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
+  const activeStyle = useActiveStyle();
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
   const renumberCurrentDocument = useAppStore((s) => s.renumberCurrentDocument);
   const setViewMode = useAppStore((s) => s.setViewMode);
@@ -64,10 +65,10 @@ export function TitleBar() {
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
 
-  // Re-evaluate whenever customStyles, templateSnapshot, or docOverrides change
-  void customStyles;
-  const allStyles = getAllStyles();
-  const activeStyle = getActiveStyle();
+  const allStyles = useMemo(
+    () => [...BUILTIN_STYLE_PRESETS, ...customStyles],
+    [customStyles]
+  );
 
   const isReadOnlyExternal =
     activeFileKind === "docx" || activeFileKind === "pdf";

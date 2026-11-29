@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -9,9 +9,10 @@ import {
   FolderOpen,
   Paperclip,
 } from "lucide-react";
-import { pathsEqual } from "../../lib/pathUtils";
+import { normalizeFsPath, pathsEqual } from "../../lib/pathUtils";
 import type { DisplayFileTreeNode } from "../../lib/workspaceSync";
-import { useAppStore } from "../../store/useAppStore";
+import type { AttachedContextFile } from "../../types/agent";
+import type { FileTreeNode } from "../../types/workspace";
 
 export function KindBadge({
   kind,
@@ -78,15 +79,60 @@ export interface FileTreeRowProps {
   node: DisplayFileTreeNode;
   depth: number;
   filter: string;
+  activeFilePath: string | null;
+  attachedPathSet: ReadonlySet<string>;
+  onOpenFile: (node: FileTreeNode) => void;
+  onAttachFile: (file: AttachedContextFile) => void;
+  onDetachFile: (path: string) => void;
 }
 
-export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
+function areFileTreeRowPropsEqual(
+  prev: FileTreeRowProps,
+  next: FileTreeRowProps
+): boolean {
+  if (
+    prev.node !== next.node ||
+    prev.depth !== next.depth ||
+    prev.filter !== next.filter ||
+    prev.onOpenFile !== next.onOpenFile ||
+    prev.onAttachFile !== next.onAttachFile ||
+    prev.onDetachFile !== next.onDetachFile
+  ) {
+    return false;
+  }
+
+  if (!prev.node.isDir) {
+    const prevActive =
+      prev.activeFilePath !== null &&
+      pathsEqual(prev.activeFilePath, prev.node.path);
+    const nextActive =
+      next.activeFilePath !== null &&
+      pathsEqual(next.activeFilePath, next.node.path);
+    if (prevActive !== nextActive) return false;
+
+    const normPath = normalizeFsPath(prev.node.path);
+    const prevAttached = prev.attachedPathSet.has(normPath);
+    const nextAttached = next.attachedPathSet.has(normPath);
+    return prevAttached === nextAttached;
+  }
+
+  return (
+    prev.activeFilePath === next.activeFilePath &&
+    prev.attachedPathSet === next.attachedPathSet
+  );
+}
+
+function FileTreeRowImpl({
+  node,
+  depth,
+  filter,
+  activeFilePath,
+  attachedPathSet,
+  onOpenFile,
+  onAttachFile,
+  onDetachFile,
+}: FileTreeRowProps) {
   const [expanded, setExpanded] = useState(true);
-  const activeFilePath = useAppStore((s) => s.activeFilePath);
-  const attachedFiles = useAppStore((s) => s.attachedFiles);
-  const requestOpenFileNode = useAppStore((s) => s.requestOpenFileNode);
-  const attachContextFile = useAppStore((s) => s.attachContextFile);
-  const detachContextFile = useAppStore((s) => s.detachContextFile);
 
   if (!nodeMatchesFilter(node, filter)) return null;
 
@@ -156,6 +202,11 @@ export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
                 node={child}
                 depth={depth + 1}
                 filter={filter}
+                activeFilePath={activeFilePath}
+                attachedPathSet={attachedPathSet}
+                onOpenFile={onOpenFile}
+                onAttachFile={onAttachFile}
+                onDetachFile={onDetachFile}
               />
             ))}
           </div>
@@ -166,7 +217,7 @@ export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
 
   const isActive =
     activeFilePath !== null && pathsEqual(activeFilePath, node.path);
-  const isAttached = attachedFiles.some((f) => pathsEqual(f.path, node.path));
+  const isAttached = attachedPathSet.has(normalizeFsPath(node.path));
 
   return (
     <div
@@ -177,7 +228,7 @@ export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
           ? "bg-zinc-200/65 text-zinc-900 font-medium"
           : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
       }`}
-      onClick={() => void requestOpenFileNode(node)}
+      onClick={() => onOpenFile(node)}
       title={
         isDeleted ? `${node.path}（已在磁盘上被外部删除或移动）` : node.path
       }
@@ -240,9 +291,9 @@ export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
             onClick={(e) => {
               e.stopPropagation();
               if (isAttached) {
-                detachContextFile(node.path);
+                onDetachFile(node.path);
               } else {
-                attachContextFile({
+                onAttachFile({
                   path: node.path,
                   name: node.name,
                   kind: node.kind,
@@ -268,3 +319,5 @@ export function FileTreeRow({ node, depth, filter }: FileTreeRowProps) {
     </div>
   );
 }
+
+export const FileTreeRow = memo(FileTreeRowImpl, areFileTreeRowPropsEqual);

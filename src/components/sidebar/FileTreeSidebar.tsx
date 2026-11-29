@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   FilePlus,
@@ -12,8 +12,10 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { normalizeFsPath } from "../../lib/pathUtils";
 import { buildDisplayFileTree } from "../../lib/workspaceSync";
 import { useAppStore } from "../../store/useAppStore";
+import type { FileTreeNode } from "../../types/workspace";
 import { CollapsedSidebarRail } from "./CollapsedSidebarRail";
 import { FileTreeRow, nodeMatchesFilter } from "./FileTreeRow";
 import { LintPanel } from "./LintPanel";
@@ -66,6 +68,21 @@ export function FileTreeSidebar() {
   const createNewDocumentFile = useAppStore((s) => s.createNewDocumentFile);
   const startAnalyzeDocxForStyle = useAppStore(
     (s) => s.startAnalyzeDocxForStyle
+  );
+  const requestOpenFileNode = useAppStore((s) => s.requestOpenFileNode);
+  const attachContextFile = useAppStore((s) => s.attachContextFile);
+  const detachContextFile = useAppStore((s) => s.detachContextFile);
+
+  const attachedPathSet = useMemo(
+    () => new Set(attachedFiles.map((f) => normalizeFsPath(f.path))),
+    [attachedFiles]
+  );
+
+  const handleOpenFile = useCallback(
+    (node: FileTreeNode) => {
+      void requestOpenFileNode(node);
+    },
+    [requestOpenFileNode]
   );
 
   const handleCreate = async () => {
@@ -411,7 +428,17 @@ export function FileTreeSidebar() {
               </div>
             ) : (
               displayFileTree.map((node) => (
-                <FileTreeRow key={node.path} node={node} depth={0} filter={filter} />
+                <FileTreeRow
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  filter={filter}
+                  activeFilePath={activeFilePath}
+                  attachedPathSet={attachedPathSet}
+                  onOpenFile={handleOpenFile}
+                  onAttachFile={attachContextFile}
+                  onDetachFile={detachContextFile}
+                />
               ))
             )}
           </div>

@@ -315,12 +315,17 @@ function applySingleMatchReplace(
   };
 }
 
-export function FindReplaceBar({
+export function FindReplaceBar(props: FindReplaceBarProps) {
+  const open = useAppStore((s) => s.findReplaceOpen);
+  if (!open) return null;
+  return <FindReplaceBarContent {...props} />;
+}
+
+function FindReplaceBarContent({
   caseSensitive,
   onCaseSensitiveChange,
   onActiveBlockChange,
 }: FindReplaceBarProps) {
-  const open = useAppStore((s) => s.findReplaceOpen);
   const mode = useAppStore((s) => s.findReplaceMode);
   const findQuery = useAppStore((s) => s.findQuery);
   const replaceQuery = useAppStore((s) => s.replaceQuery);
@@ -338,8 +343,8 @@ export function FindReplaceBar({
   const [activeIndex, setActiveIndex] = useState(0);
 
   const matches = useMemo(
-    () => (open ? collectMatches(doc, findQuery, caseSensitive) : []),
-    [open, doc, findQuery, caseSensitive]
+    () => collectMatches(doc, findQuery, caseSensitive),
+    [doc, findQuery, caseSensitive]
   );
 
   const safeIndex =
@@ -348,15 +353,15 @@ export function FindReplaceBar({
       : 0;
 
   useEffect(() => {
-    if (open) {
-      requestAnimationFrame(() => {
-        findInputRef.current?.focus();
-        findInputRef.current?.select();
-      });
-    } else {
+    const rafId = requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
       onActiveBlockChange?.(null);
-    }
-  }, [open, onActiveBlockChange]);
+    };
+  }, [onActiveBlockChange]);
 
   const focusMatchBlock = useCallback(
     (match: FindMatch | undefined) => {
@@ -376,7 +381,6 @@ export function FindReplaceBar({
 
   // Sync active block highlight when query/caseSensitive changes
   useEffect(() => {
-    if (!open) return;
     setActiveIndex(0);
     if (findQuery.trim() && matches.length > 0) {
       onActiveBlockChange?.(matches[0].blockId);
@@ -386,9 +390,7 @@ export function FindReplaceBar({
     }
     // Intentionally react to query/case changes rather than document edits
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, findQuery, caseSensitive]);
-
-  if (!open) return null;
+  }, [findQuery, caseSensitive]);
 
   const goToIndex = (nextIdx: number) => {
     if (matches.length === 0) return;

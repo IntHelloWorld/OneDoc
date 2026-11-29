@@ -12,7 +12,7 @@ import {
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
 } from "../../lib/styleCssMapper";
-import { useAppStore } from "../../store/useAppStore";
+import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import { ReadOnlyExternalNotice } from "../common/ReadOnlyExternalNotice";
 
 type OutlineEntry =
@@ -68,22 +68,7 @@ export function OutlinePanel() {
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const handleJump = useJumpToBlock();
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
-  const customStyles = useAppStore((s) => s.customStyles);
-  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
-  const docOverrides = useAppStore((s) => s.docOverrides);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
-
-  const activeStyle = useMemo(
-    () => {
-      void activeStyleId;
-      void customStyles;
-      void templateSnapshot;
-      void docOverrides;
-      return getActiveStyle();
-    },
-    [getActiveStyle, activeStyleId, customStyles, templateSnapshot, docOverrides]
-  );
+  const activeStyle = useActiveStyle();
 
   const headingDisplayMap = useMemo(
     () => computeHeadingDisplay(doc.blocks, activeStyle.numbering),
