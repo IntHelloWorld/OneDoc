@@ -83,10 +83,14 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
     location: new URL("https://preview.example/"),
   };
 
-  const realBridgeText = fs.readFileSync(
-    path.join(repoRoot, "src/lib/tauriBridge.ts"),
-    "utf-8"
-  );
+  const tauriDir = path.join(repoRoot, "src/lib/tauri");
+  const tauriApiSources = fs.existsSync(tauriDir)
+    ? fs
+        .readdirSync(tauriDir)
+        .filter((f) => f.endsWith(".ts"))
+        .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf-8"))
+        .join("\n")
+    : fs.readFileSync(path.join(repoRoot, "src/lib/tauriBridge.ts"), "utf-8");
   const overriddenNames = new Set([
     "isTauriRuntime",
     "piStartSidecar",
@@ -100,7 +104,7 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
     "subscribeWorkspaceWatchError",
   ]);
   const extraStubs = [];
-  for (const match of realBridgeText.matchAll(
+  for (const match of tauriApiSources.matchAll(
     /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g
   )) {
     const fnName = match[1];

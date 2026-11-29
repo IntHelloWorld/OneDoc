@@ -54,6 +54,7 @@ import type {
   ProviderConfig,
   ProviderMode,
   RestoredUiMessage,
+  RpcCommand,
   SessionSummary,
   ThinkingLevel,
   ToolExecutionLog,
@@ -3251,7 +3252,7 @@ interface SendPiCommandAckOptions<T = unknown> {
 }
 
 function sendPiCommandWithAckMeta<T = unknown>(
-  cmd: Record<string, unknown> & { type: string },
+  cmd: RpcCommand,
   timeoutMs = 15000,
   validateData?: (data: unknown) => T,
   meta?: ReconcileMetadata,
@@ -3311,7 +3312,10 @@ function sendPiCommandWithAckMeta<T = unknown>(
 
     pendingRpcCommands.set(requestId, waiter);
 
-    void piSendCommand({ ...cmd, requestId }, targetExpectedInstanceId).then(
+    void piSendCommand(
+      { ...cmd, requestId } as RpcCommand,
+      targetExpectedInstanceId
+    ).then(
       (deliveredId) => {
         const resolvedId =
           typeof deliveredId === "number" &&
@@ -3374,7 +3378,7 @@ function sendPiCommandWithAckMeta<T = unknown>(
 }
 
 function sendPiCommandWithAck<T = unknown>(
-  cmd: Record<string, unknown> & { type: string },
+  cmd: RpcCommand,
   timeoutMs = 15000,
   validateData?: (data: unknown) => T,
   meta?: ReconcileMetadata,
@@ -3393,7 +3397,7 @@ function getCurrentDocKey(): string {
 function buildConfigureCommand(
   cfg: ProviderConfig,
   configRevision = allocateNextConfigRevision()
-) {
+): Extract<RpcCommand, { type: "configure" }> {
   const st = useAppStore.getState();
   return {
     type: "configure",
@@ -4335,7 +4339,7 @@ async function ensurePiListenersWired(): Promise<void> {
 
       unlisteners.push(
         await subscribePiAgentEvent((ev) => {
-          handlePiRpcEvent(ev);
+          handlePiRpcEvent(ev as unknown as Record<string, unknown>);
         })
       );
 
