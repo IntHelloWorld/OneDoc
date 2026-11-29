@@ -41,8 +41,12 @@ import {
 } from "./styleStudioHelpers";
 import { useStyleStudioActions } from "./useStyleStudioActions";
 
+/**
+ * Mounted ONLY while `styleStudioOpen === true` (Mount-Gated by `StyleStudioModal`).
+ * Initializes a fresh sandbox snapshot on mount so closed state incurs zero subscriptions
+ * or derivations and cancelling never mutates the background document.
+ */
 export function useStyleStudioDraft() {
-  const open = useAppStore((s) => s.styleStudioOpen);
   const setOpen = useAppStore((s) => s.setStyleStudioOpen);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const customStyles = useAppStore((s) => s.customStyles);
@@ -50,15 +54,14 @@ export function useStyleStudioDraft() {
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const activeDoc = useAppStore((s) => s.document);
 
-  // Local modal state — NEVER mutates the background document until explicit Apply/Save
-  const [initialActiveStyle, setInitialActiveStyle] = useState<StyleProfile>(
-    () => cloneStyleProfile(useAppStore.getState().getActiveStyle())
+  const [initialActiveStyle] = useState<StyleProfile>(() =>
+    cloneStyleProfile(useAppStore.getState().effectiveStyle)
   );
   const [baseTemplate, setBaseTemplate] = useState<StyleProfile>(() =>
     cloneStyleProfile(useAppStore.getState().templateSnapshot)
   );
   const [draft, setDraft] = useState<StyleProfile>(() =>
-    cloneStyleProfile(useAppStore.getState().getActiveStyle())
+    cloneStyleProfile(useAppStore.getState().effectiveStyle)
   );
   const [isNewDraft, setIsNewDraft] = useState(false);
   const [switchedTemplateId, setSwitchedTemplateId] = useState<string | null>(
@@ -77,11 +80,18 @@ export function useStyleStudioDraft() {
     "apply_doc" | "save_ods" | null
   >(null);
 
-  const lastActiveSchemeRef = useRef<HeadingNumberingSchemeId>("custom");
+  const lastActiveSchemeRef = useRef<HeadingNumberingSchemeId>(
+    (() => {
+      const resolved = resolveNumberingSchemeId(initialActiveStyle.numbering);
+      return resolved !== "none" ? resolved : "custom";
+    })()
+  );
   const lastLevelPatternsRef = useRef<Partial<Record<LevelPatternKey, string>>>(
     {}
   );
-  const prevAnalysisModeRef = useRef<"extract" | "convert" | null>(null);
+  const prevAnalysisModeRef = useRef<"extract" | "convert" | null>(
+    pendingStyleAnalysis?.mode ?? null
+  );
   const customIdsBeforeExtractRef = useRef<Set<string>>(new Set());
 
   const syncModalDraftSelection = (
@@ -102,27 +112,9 @@ export function useStyleStudioDraft() {
     }
   };
 
-  // Initialize draft strictly when modal transitions from closed -> open
-  useEffect(() => {
-    if (!open) return;
-    const state = useAppStore.getState();
-    const active = cloneStyleProfile(state.getActiveStyle());
-    setInitialActiveStyle(cloneStyleProfile(active));
-    syncModalDraftSelection(state.templateSnapshot, active, {
-      isNew: false,
-      switchedId: null,
-    });
-    setConfirmModalOpen(false);
-    setPendingSubmitAction(null);
-  }, [open]);
-
   // If user ran DOCX extraction from inside StyleStudioModal and confirmed it in StyleRoleMappingModal,
   // load the newly installed .ods into the modal draft preview (still without mutating main doc).
   useEffect(() => {
-    if (!open) {
-      prevAnalysisModeRef.current = null;
-      return;
-    }
     const prevMode = prevAnalysisModeRef.current;
     const curMode = pendingStyleAnalysis?.mode ?? null;
     if (curMode === "extract" && prevMode !== "extract") {
@@ -141,25 +133,7 @@ export function useStyleStudioDraft() {
       }
     }
     prevAnalysisModeRef.current = curMode;
-  }, [open, pendingStyleAnalysis, customStyles]);
-
-  // Escape closes confirm modal first, otherwise closes StyleStudioModal ONLY when StyleRoleMappingModal is not stacked on top
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (useAppStore.getState().pendingStyleAnalysis) return;
-        if (confirmModalOpen) {
-          setConfirmModalOpen(false);
-          setPendingSubmitAction(null);
-          return;
-        }
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, confirmModalOpen, setOpen]);
+  }, [pendingStyleAnalysis, customStyles]);
 
   const templateColors = useMemo(
     () => collectDraftTemplateColors(draft),
@@ -439,7 +413,6 @@ export function useStyleStudioDraft() {
   });
 
   return {
-    open,
     setOpen,
     templateSnapshot,
     customStyles,

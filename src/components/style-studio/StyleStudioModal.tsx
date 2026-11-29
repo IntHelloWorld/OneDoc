@@ -1,5 +1,7 @@
 import { AlertTriangle, Check, Loader2, RotateCcw, Save } from "lucide-react";
 import { UI_INPUT_CLS } from "../common/FormControls";
+import { ModalDialog } from "../common/ModalDialog";
+import { useAppStore } from "../../store/useAppStore";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
@@ -9,19 +11,28 @@ import { StyleTemplateSidebar } from "./StyleTemplateSidebar";
 import { TypographyTab } from "./TypographyTab";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
 
+/**
+ * Mount-Gated outer shell: closed state keeps 0 subscriptions, 0 effects, and 0 derivations.
+ */
 export function StyleStudioModal() {
+  const open = useAppStore((s) => s.styleStudioOpen);
+  if (!open) return null;
+  return <StyleStudioModalBody />;
+}
+
+function StyleStudioModalBody() {
   const studio = useStyleStudioDraft();
 
-  if (!studio.open) return null;
-
   return (
-    <div
-      onClick={() => studio.setOpen(false)}
-      className="fixed inset-0 z-50 bg-zinc-950/35 backdrop-blur-xs flex items-center justify-center p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-6xl h-[88vh] max-h-[850px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+    <>
+      <ModalDialog
+        open
+        onClose={() => studio.setOpen(false)}
+        layer="base"
+        size="full"
+        closeDisabled={Boolean(studio.pendingStyleAnalysis)}
+        ariaLabelledBy="style-studio-modal-title"
+        panelClassName="max-w-6xl! h-[88vh] max-h-[850px] flex flex-col border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)]"
       >
         <StyleStudioHeader
           statusBadge={studio.statusBadge}
@@ -219,7 +230,7 @@ export function StyleStudioModal() {
             </button>
           </div>
         </div>
-      </div>
+      </ModalDialog>
 
       <HeadingMigrationDialog
         open={studio.confirmModalOpen}
@@ -227,6 +238,6 @@ export function StyleStudioModal() {
         onCancel={studio.closeConfirmModal}
         onDecide={studio.handleConfirmDialogDecision}
       />
-    </div>
+    </>
   );
 }
