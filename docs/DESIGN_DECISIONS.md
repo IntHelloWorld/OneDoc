@@ -36,7 +36,7 @@ OneDoc 明确追求“秒开启动、低内存驻留、毫秒级大文档编译�
    - 统一采用纯 Rust 生态：`zip`（`default-features = false, features = ["deflate"]`）、`quick-xml`、`walkdir`、`tokio`、`reqwest`（`default-features = false, features = ["json", "stream", "native-tls"]`，直接调用 Windows 原生 `schannel`）。
 
 ### 权衡与后果
-- **优点**：打包体积精简（约 10–20MB 量级，调试版 [onedoc.exe](../src-tauri/target/debug/onedoc.exe) 约 18MB），在老旧/精简 MSVC 宿主机上也可一次链接通过；`zip + quick-xml` 编译百页 `.docx` 仅需数十毫秒。
+- **优点**：打包体积精简（约 10–20MB 量级，调试版 `onedoc.exe` 约 18MB），在老旧/精简 MSVC 宿主机上也可一次链接通过；`zip + quick-xml` 编译百页 `.docx` 仅需数十毫秒。
 - **代价**：若未来需要本地全文检索引擎（Phase 2），应选用纯 Rust 存储方案（如 `tantivy` 或纯 Rust 内存倒排索引）而非绑定 C 库的 `rusqlite` FTS5。
 
 ---
