@@ -23,8 +23,8 @@ import { createRuntimeSessionHandlers } from "./runtimeSessionHandlers.js";
 import {
   compactAgentTranscript,
   estimateTranscriptTokens,
-  listSessions,
-} from "./sessionStore.js";
+} from "./sessionCompaction.js";
+import { listSessions } from "./sessionStore.js";
 import {
   createPiStreamFn,
   resolveActiveModel,

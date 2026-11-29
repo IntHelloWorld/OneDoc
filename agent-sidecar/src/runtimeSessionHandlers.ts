@@ -5,10 +5,10 @@ import {
 } from "@earendil-works/pi-ai";
 import type { RpcCommand, SessionSummary } from "./protocol/index.js";
 import type { RuntimeConfigController } from "./runtimeConfig.js";
+import { compactAgentTranscript } from "./sessionCompaction.js";
 import {
   appendSessionMessages,
   buildSessionSummary,
-  compactAgentTranscript,
   deleteSession,
   listSessions,
   loadSession,
