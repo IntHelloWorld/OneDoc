@@ -49,7 +49,7 @@ vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
 import * as providerUtils from "../../lib/providerUtils";
 import { useAppStore } from "../../store/useAppStore";
 import type { AgentMessage, ProviderCatalogItem } from "../../types/agent";
-import type { DisplayFileTreeNode } from "../../lib/workspaceSync";
+import type { DisplayFileTreeNode } from "../../lib/workspace";
 import { ModalDialog, resetModalStackForTests } from "../common/ModalDialog";
 import { SettingsModal } from "../settings/SettingsModal";
 import { AgentPanel } from "../agent/AgentPanel";

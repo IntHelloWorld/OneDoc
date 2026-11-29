@@ -10,7 +10,7 @@ import {
   Paperclip,
 } from "lucide-react";
 import { normalizeFsPath, pathsEqual } from "../../lib/pathUtils";
-import type { DisplayFileTreeNode } from "../../lib/workspaceSync";
+import type { DisplayFileTreeNode } from "../../lib/workspace";
 import type { AttachedContextFile } from "../../types/agent";
 import type { FileTreeNode } from "../../types/workspace";
 

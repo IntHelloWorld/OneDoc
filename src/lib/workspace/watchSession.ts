@@ -2,7 +2,7 @@ import type {
   FileKind,
   FileTreeNode,
   WorkspaceWatchStatus,
-} from "../types/workspace.ts";
+} from "../../types/workspace.ts";
 import {
   dirNamesEqualForPath,
   getRelativeSegmentsWithinRoot,
@@ -10,7 +10,7 @@ import {
   joinFsPath,
   normalizeFsPath,
   pathsEqual,
-} from "./pathUtils.ts";
+} from "../pathUtils.ts";
 
 export type { WorkspaceWatchStatus };
 

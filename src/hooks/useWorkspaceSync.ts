@@ -11,7 +11,7 @@ import {
 import {
   startWorkspaceWatchSession,
   type WorkspaceWatchSessionHandle,
-} from "../lib/workspaceSync";
+} from "../lib/workspace";
 import { useAppStore } from "../store/useAppStore";
 
 /**

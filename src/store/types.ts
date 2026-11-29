@@ -31,7 +31,7 @@ import type {
   WorkspaceScanCoordinator,
   WorkspaceScanError,
   WorkspaceWatchDegraded,
-} from "../lib/workspaceSync";
+} from "../lib/workspace";
 import type { HistoryManager } from "./services/historyManager";
 
 export type OdRecoveryDraft = RecoveryDraft;

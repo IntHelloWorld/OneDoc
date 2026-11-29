@@ -13,7 +13,7 @@ import {
   computeWorkspaceScanFailure,
   computeWorkspaceScanSuccess,
   type WorkspaceScanError,
-} from "../../lib/workspaceSync";
+} from "../../lib/workspace";
 import type { ProviderConfig } from "../../types/agent";
 import type {
   AppState,

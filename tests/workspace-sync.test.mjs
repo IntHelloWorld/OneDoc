@@ -28,7 +28,7 @@ import {
   computeWorkspaceScanSuccess,
   evaluateSaveCommit,
   startWorkspaceWatchSession,
-} from "../src/lib/workspaceSync.ts";
+} from "../src/lib/workspace/index.ts";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, "..");

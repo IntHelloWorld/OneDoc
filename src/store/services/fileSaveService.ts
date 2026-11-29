@@ -15,7 +15,7 @@ import {
   canExecuteQueuedAutoSave,
   evaluateSaveCommit,
   type SaveWriteIntent,
-} from "../../lib/workspaceSync";
+} from "../../lib/workspace";
 import type { DocDocument } from "../../types/document";
 import type {
   AppState,

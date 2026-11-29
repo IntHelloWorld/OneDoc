@@ -1,5 +1,5 @@
 import { isTauriRuntime } from "../../lib/tauri";
-import { canScheduleAutoSave } from "../../lib/workspaceSync";
+import { canScheduleAutoSave } from "../../lib/workspace";
 import type { AppState } from "../types";
 
 export const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";

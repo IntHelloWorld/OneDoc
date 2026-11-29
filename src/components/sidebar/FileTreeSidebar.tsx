@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { normalizeFsPath } from "../../lib/pathUtils";
-import { buildDisplayFileTree } from "../../lib/workspaceSync";
+import { buildDisplayFileTree } from "../../lib/workspace";
 import { useAppStore } from "../../store/useAppStore";
 import type { FileTreeNode } from "../../types/workspace";
 import { CollapsedSidebarRail } from "./CollapsedSidebarRail";
