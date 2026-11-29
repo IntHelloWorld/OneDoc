@@ -2756,3 +2756,277 @@ test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevisi
   assert.equal(useAppStore.getState().toast?.type, "info");
   assert.match(useAppStore.getState().toast?.text ?? "", /同步 AI 会话列表失败/);
 });
+
+// ============================================================================
+// Round-4 Hardening Tests: R4-P0-01 (createNewDocumentFile commit gate)
+// ============================================================================
+
+test("R4-P0-01 (REAL useAppStore, .md): editing clean source A while creating B.md preserves A edits & dirty, still creates B on disk and refreshes file tree", async () => {
+  resetStoreHarness();
+  const ws = "/ws/r4-md";
+  const pathA = "/ws/r4-md/A.md";
+  const pathB = "/ws/r4-md/B.md";
+  const pathC = "/ws/r4-md/C.md";
+  const pathD = "/ws/r4-md/D.md";
+  const diskFiles = new Map([[pathA, "# Source A"]]);
+  const writeCalls = [];
+  const createBGate = deferred();
+  let scanCount = 0;
+
+  const currentTree = () =>
+    [...diskFiles.keys()].sort().map((p) => {
+      const name = getBaseName(p);
+      return makeFileNode(name, p, name, "md");
+    });
+
+  bridgeState.scanWorkspace = async (root) => {
+    assert.equal(root, ws);
+    scanCount += 1;
+    return currentTree();
+  };
+  bridgeState.readWorkspaceFile = async (p) => ({
+    path: p,
+    name: getBaseName(p),
+    kind: "md",
+    content: diskFiles.get(p) ?? "",
+  });
+  bridgeState.writeTextFile = async (p, content, opts) => {
+    writeCalls.push({ path: p, content, createNew: Boolean(opts?.createNew) });
+    if (p === pathB) {
+      await createBGate.promise;
+    }
+    if (opts?.createNew && diskFiles.has(p)) {
+      throw new Error(`[ALREADY_EXISTS] 文件已存在，拒绝覆盖: ${p}`);
+    }
+    diskFiles.set(p, content);
+  };
+
+  useAppStore.setState({ autoSaveEnabled: false });
+  await useAppStore.getState().loadWorkspace(ws);
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("A.md", pathA, "A.md", "md"));
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().isDirty, false);
+  const docAId = useAppStore.getState().document.id;
+  bridgeState.switchDocumentSessionCalls = [];
+  const scansBeforeCreate = scanCount;
+
+  // 1. Start creating B.md while A.md is clean -> suspend B's disk write
+  const createBPromise = useAppStore
+    .getState()
+    .createNewDocumentFile("B", "md");
+  await Promise.resolve();
+  assert.equal(writeCalls.length, 1);
+  assert.equal(writeCalls[0].path, pathB);
+  assert.equal(writeCalls[0].createNew, true);
+
+  // 2. Edit A while B's disk creation is in flight -> confirm isDirty === true
+  const editedAText = "# Source A\n\nunsaved edit during B.md creation";
+  useAppStore.getState().updateRawText(editedAText);
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.equal(useAppStore.getState().rawText, editedAText);
+
+  // 3. Release B's disk write
+  createBGate.resolve();
+  await createBPromise;
+
+  // Assertions: B succeeded on disk & file tree refreshed, while A & its edit are 100% preserved
+  assert.equal(diskFiles.has(pathB), true, "B.md must be written to disk");
+  assert.equal(
+    writeCalls.some((c) => c.path === pathA),
+    false,
+    "A.md must NOT be written during B.md creation"
+  );
+  assert.ok(scanCount > scansBeforeCreate, "file tree must be refreshed after B.md creation");
+  assert.equal(
+    useAppStore.getState().fileTree.some((n) => n.path === pathB),
+    true,
+    "refreshed fileTree must include newly created B.md"
+  );
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().document.id, docAId);
+  assert.equal(useAppStore.getState().rawText, editedAText);
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.deepEqual(
+    bridgeState.switchDocumentSessionCalls,
+    [],
+    "must NOT switch agent document session to B.md when A was preserved"
+  );
+  assert.equal(useAppStore.getState().toast?.type, "info");
+  assert.match(useAppStore.getState().toast?.text ?? "", /B\.md/);
+
+  // 4. Creating C.md when A is ALREADY dirty must also create C & refresh tree without overwriting A
+  await useAppStore.getState().createNewDocumentFile("C", "md");
+  assert.equal(diskFiles.has(pathC), true);
+  assert.equal(
+    useAppStore.getState().fileTree.some((n) => n.path === pathC),
+    true
+  );
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().rawText, editedAText);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  // 5. After saving A (clean & unchanged), creating D.md activates D.md normally
+  assert.equal(await useAppStore.getState().saveActiveFile(), true);
+  assert.equal(useAppStore.getState().isDirty, false);
+  await useAppStore.getState().createNewDocumentFile("D", "md");
+  assert.equal(diskFiles.has(pathD), true);
+  assert.equal(useAppStore.getState().activeFilePath, pathD);
+  assert.equal(useAppStore.getState().isDirty, false);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, [pathD]);
+});
+
+test("R4-P0-01 (REAL useAppStore, .od): editing clean source A while creating B.od (or switching to C.od) preserves active edits & state while creating B.od and refreshing file tree", async () => {
+  resetStoreHarness();
+  const ws = "/ws/r4-od";
+  const pathA = "/ws/r4-od/A.od";
+  const pathB = "/ws/r4-od/B.od";
+  const pathC = "/ws/r4-od/C.od";
+  const pathD = "/ws/r4-od/D.od";
+  const pathE = "/ws/r4-od/E.od";
+  const diskOd = new Map([
+    [pathA, makeOdPayload(pathA, "doc-r4-a", "Initial A")],
+    [pathC, makeOdPayload(pathC, "doc-r4-c", "Initial C")],
+  ]);
+  const writeCalls = [];
+  const createBGate = deferred();
+  const createDGate = deferred();
+  let scanCount = 0;
+
+  const currentTree = () =>
+    [...diskOd.keys()].sort().map((p) => {
+      const name = getBaseName(p);
+      return makeFileNode(name, p, name, "od");
+    });
+
+  bridgeState.scanWorkspace = async (root) => {
+    assert.equal(root, ws);
+    scanCount += 1;
+    return currentTree();
+  };
+  bridgeState.readOdFile = async (p) => {
+    const payload = diskOd.get(p);
+    if (!payload) throw new Error(`missing ${p}`);
+    return structuredClone(payload);
+  };
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets, opts) => {
+    writeCalls.push({
+      path: p,
+      text: getParagraphText(doc),
+      createNew: Boolean(opts?.createNew),
+    });
+    if (p === pathB) {
+      await createBGate.promise;
+    } else if (p === pathD) {
+      await createDGate.promise;
+    }
+    if (opts?.createNew && diskOd.has(p)) {
+      throw new Error(`[ALREADY_EXISTS] 文件已存在，拒绝覆盖: ${p}`);
+    }
+    const saved = makeOdSaveResult(p, doc, tpl, assets ?? {});
+    diskOd.set(p, {
+      path: p,
+      manifest: saved.manifest,
+      document: structuredClone(saved.document),
+      docXml: saved.docXml,
+      templateSnapshot: structuredClone(tpl),
+      docOverrides: {},
+      assets: { ...saved.assets },
+      warnings: [],
+      error: null,
+    });
+    return saved;
+  };
+
+  useAppStore.setState({ autoSaveEnabled: false });
+  await useAppStore.getState().loadWorkspace(ws);
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("A.od", pathA, "A.od", "od"));
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().isDirty, false);
+  const docAId = useAppStore.getState().document.id;
+  bridgeState.switchDocumentSessionCalls = [];
+  const scansBeforeCreate = scanCount;
+
+  // 1. Start creating B.od while A.od is clean -> suspend B's disk write
+  const createBPromise = useAppStore
+    .getState()
+    .createNewDocumentFile("B", "od");
+  await Promise.resolve();
+  assert.equal(writeCalls.length, 1);
+  assert.equal(writeCalls[0].path, pathB);
+  assert.equal(writeCalls[0].createNew, true);
+
+  // 2. Edit A while B.od is writing -> confirm isDirty === true
+  const editedADoc = structuredClone(useAppStore.getState().document);
+  editedADoc.blocks[0].runs = [{ text: "Edited A during B.od creation" }];
+  useAppStore.getState().updateDocument(editedADoc);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  // 3. Release B's disk write
+  createBGate.resolve();
+  await createBPromise;
+
+  // Assertions: B.od written & tree refreshed; A.od kept active with new edit & isDirty=true; A never written
+  assert.equal(diskOd.has(pathB), true, "B.od must be created on disk");
+  assert.equal(
+    writeCalls.some((c) => c.path === pathA),
+    false,
+    "A.od must NOT be written during B.od creation"
+  );
+  assert.ok(scanCount > scansBeforeCreate, "file tree must be refreshed after B.od creation");
+  assert.equal(
+    useAppStore.getState().fileTree.some((n) => n.path === pathB),
+    true,
+    "refreshed fileTree must include B.od"
+  );
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().document.id, docAId);
+  assert.equal(
+    getParagraphText(useAppStore.getState().document),
+    "Edited A during B.od creation"
+  );
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, []);
+  assert.equal(useAppStore.getState().toast?.type, "info");
+  assert.match(useAppStore.getState().toast?.text ?? "", /B\.od/);
+
+  // 4. Save A (now clean) -> start creating D.od -> switch to C.od before D finishes -> C stays active
+  assert.equal(await useAppStore.getState().saveActiveFile(), true);
+  assert.equal(useAppStore.getState().isDirty, false);
+  bridgeState.switchDocumentSessionCalls = [];
+
+  const createDPromise = useAppStore
+    .getState()
+    .createNewDocumentFile("D", "od");
+  await Promise.resolve();
+
+  await useAppStore
+    .getState()
+    .requestOpenFileNode(makeFileNode("C.od", pathC, "C.od", "od"));
+  assert.equal(useAppStore.getState().activeFilePath, pathC);
+
+  createDGate.resolve();
+  await createDPromise;
+  assert.equal(diskOd.has(pathD), true, "D.od must still be created on disk");
+  assert.equal(
+    useAppStore.getState().fileTree.some((n) => n.path === pathD),
+    true,
+    "refreshed fileTree must include D.od"
+  );
+  assert.equal(
+    useAppStore.getState().activeFilePath,
+    pathC,
+    "completing older create D.od must NOT overwrite newly opened C.od"
+  );
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, [pathC]);
+
+  // 5. Clean C with no concurrent edit/switch -> creating E.od activates E.od normally
+  await useAppStore.getState().createNewDocumentFile("E", "od");
+  assert.equal(diskOd.has(pathE), true);
+  assert.equal(useAppStore.getState().activeFilePath, pathE);
+  assert.equal(useAppStore.getState().isDirty, false);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, [pathC, pathE]);
+});

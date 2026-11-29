@@ -3521,10 +3521,50 @@ export const useAppStore = create<AppState>((set, get) => {
         ? cleanBase
         : `${cleanBase}${ext}`;
 
-    const allStyles = get().getAllStyles();
+    const before = get();
+    const source = {
+      docId: before.document.id,
+      path: before.activeFilePath,
+      editRevision: before.editRevision,
+    };
+    const createSwitchSeq = ++openSwitchSeq;
+
+    const verifyReadyToActivateCreatedFile = (createdName: string): boolean => {
+      const latest = get();
+      const sameSeq = createSwitchSeq === openSwitchSeq;
+      const sameDoc = latest.document.id === source.docId;
+      const samePath =
+        source.path === null
+          ? latest.activeFilePath === null
+          : pathsEqual(latest.activeFilePath, source.path);
+      const sameRev = latest.editRevision === source.editRevision;
+      const cleanSatisfied =
+        !latest.isDirty &&
+        !latest.odCorruptError &&
+        !fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath);
+      if (!sameSeq || !sameDoc || !samePath || !sameRev || !cleanSatisfied) {
+        const hasUnsavedOrPending =
+          latest.isDirty ||
+          Boolean(latest.odCorruptError) ||
+          fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath);
+        get().showToast(
+          "info",
+          hasUnsavedOrPending
+            ? `已创建文件 ${createdName}，但当前文档有未保存修改，暂未切换`
+            : `已创建文件 ${createdName}，因当前文档状态已变更，暂未切换`
+        );
+        return false;
+      }
+      cancelAutoSaveTimer();
+      cancelOdRecoveryTimer();
+      lastCommittedSave = null;
+      return true;
+    };
+
+    const allStyles = before.getAllStyles();
     const baseStyle =
-      allStyles.find((s) => s.id === get().activeStyleId) ??
-      get().templateSnapshot ??
+      allStyles.find((s) => s.id === before.activeStyleId) ??
+      before.templateSnapshot ??
       BUILTIN_STYLE_PRESETS[0];
     const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
@@ -3567,7 +3607,7 @@ export const useAppStore = create<AppState>((set, get) => {
       profile: templateSnap,
     }).xml;
 
-    const ws = get().workspacePath;
+    const ws = before.workspacePath;
     if (kind === "od") {
       if (ws && isTauriRuntime()) {
         const fullPath = joinFsPath(ws, fileName);
@@ -3584,10 +3624,10 @@ export const useAppStore = create<AppState>((set, get) => {
                 createNew: true,
               }),
           });
-          cancelAutoSaveTimer();
-          cancelOdRecoveryTimer();
-          lastCommittedSave = null;
-          openSwitchSeq += 1;
+          await get().refreshFileTree();
+          if (!verifyReadyToActivateCreatedFile(fileName)) {
+            return;
+          }
           const savedNorm = normalizeBlocksAgainstProfile(
             saved.document.blocks,
             templateSnap,
@@ -3624,6 +3664,7 @@ export const useAppStore = create<AppState>((set, get) => {
             lastRenumberRefHits: [],
             pendingDiff: null,
             pendingSwitchNode: null,
+            selectedBlockIds: [],
             undoStack: [],
             redoStack: [],
             lintReport: null,
@@ -3632,7 +3673,6 @@ export const useAppStore = create<AppState>((set, get) => {
             editRevision: state.editRevision + 1,
             isDirty: false,
           }));
-          await get().refreshFileTree();
           void switchDocumentSession(saved.path);
           get().showToast("success", `已创建文档 ${fileName}`);
         } catch (e) {
@@ -3642,7 +3682,6 @@ export const useAppStore = create<AppState>((set, get) => {
         cancelAutoSaveTimer();
         cancelOdRecoveryTimer();
         lastCommittedSave = null;
-        openSwitchSeq += 1;
         set((state) => ({
           activeFilePath: null,
           activeFileName: fileName,
@@ -3663,6 +3702,7 @@ export const useAppStore = create<AppState>((set, get) => {
           lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
+          selectedBlockIds: [],
           undoStack: [],
           redoStack: [],
           lintReport: null,
@@ -3697,10 +3737,10 @@ export const useAppStore = create<AppState>((set, get) => {
           coalescable: false,
           execute: () => writeTextFile(fullPath, raw, { createNew: true }),
         });
-        cancelAutoSaveTimer();
-        cancelOdRecoveryTimer();
-        lastCommittedSave = null;
-        openSwitchSeq += 1;
+        await get().refreshFileTree();
+        if (!verifyReadyToActivateCreatedFile(fileName)) {
+          return;
+        }
         set((state) => ({
           activeFilePath: fullPath,
           activeFileName: fileName,
@@ -3722,6 +3762,7 @@ export const useAppStore = create<AppState>((set, get) => {
           lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
+          selectedBlockIds: [],
           undoStack: [],
           redoStack: [],
           lintReport: null,
@@ -3730,7 +3771,6 @@ export const useAppStore = create<AppState>((set, get) => {
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
-        await get().refreshFileTree();
         void switchDocumentSession(fullPath);
         get().showToast("success", `已创建文件 ${fileName}`);
       } catch (e) {
@@ -3740,7 +3780,6 @@ export const useAppStore = create<AppState>((set, get) => {
       cancelAutoSaveTimer();
       cancelOdRecoveryTimer();
       lastCommittedSave = null;
-      openSwitchSeq += 1;
       set((state) => ({
         activeFilePath: null,
         activeFileName: fileName,
@@ -3762,6 +3801,7 @@ export const useAppStore = create<AppState>((set, get) => {
         lastRenumberRefHits: [],
         pendingDiff: null,
         pendingSwitchNode: null,
+        selectedBlockIds: [],
         undoStack: [],
         redoStack: [],
         lintReport: null,
