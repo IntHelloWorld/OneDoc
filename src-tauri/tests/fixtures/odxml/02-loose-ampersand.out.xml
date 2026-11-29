@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <p id="p1">R&amp;D 部门 &amp; 质量部 &amp; &lt;测试&gt;</p>
-  <blockquote id="q1" data-title="A&amp;B 提示">满足 x &lt; y &amp; y &gt; 0 条件</blockquote>
+  <p>R&amp;D 部门 &amp; 质量部 &amp; &lt;测试&gt;</p>
+  <blockquote data-title="A&amp;B 提示">满足 x &lt; y &amp; y &gt; 0 条件</blockquote>
 </od-doc>

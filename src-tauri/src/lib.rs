@@ -179,23 +179,6 @@ async fn write_od_file(
 }
 
 #[tauri::command]
-async fn migrate_onedoc_to_od(
-    onedoc_json_path: String,
-    template_snapshot: StyleProfile,
-    target_od_path: String,
-) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || {
-        od_format::migrate_onedoc_json_to_od(
-            Path::new(&onedoc_json_path),
-            &template_snapshot,
-            Path::new(&target_od_path),
-        )
-    })
-    .await
-    .map_err(|e| format!("迁移 .onedoc.json 任务失败: {e}"))?
-}
-
-#[tauri::command]
 async fn compile_od_preview_base64(
     doc: DocDocument,
     style: StyleProfile,
@@ -460,7 +443,6 @@ pub fn run() {
             migrate_legacy_styles,
             read_od_file,
             write_od_file,
-            migrate_onedoc_to_od,
             compile_od_preview_base64,
             extract_od_text,
             read_local_image_data_uri,

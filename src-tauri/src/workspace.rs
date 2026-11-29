@@ -10,16 +10,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn detect_kind(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
-    if name.ends_with(".onedoc.json") {
-        return Some("onedoc");
-    }
-    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_lowercase()).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .as_deref()
+    {
         Some("od") => Some("od"),
         Some("docx") => Some("docx"),
         Some("pdf") => Some("pdf"),
         Some("md") | Some("markdown") => Some("md"),
-        Some("txt") => Some("txt"),
+        Some("txt") | Some("json") => Some("txt"),
         _ => None,
     }
 }
@@ -27,8 +28,15 @@ fn detect_kind(path: &Path) -> Option<&'static str> {
 fn should_ignore(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
-            name,
-            "node_modules" | "target" | "dist" | "build" | "__pycache__"
+            name.to_ascii_lowercase().as_str(),
+            "node_modules"
+                | "target"
+                | "dist"
+                | "build"
+                | "__pycache__"
+                | "package-lock.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
         )
 }
 
@@ -107,7 +115,6 @@ pub fn read_workspace_file(path: &str) -> Result<WorkspaceFileContent, String> {
             name,
             kind,
             content: String::new(),
-            document: None,
         });
     }
 
@@ -118,23 +125,16 @@ pub fn read_workspace_file(path: &str) -> Result<WorkspaceFileContent, String> {
             name,
             kind,
             content,
-            document: None,
         });
     }
 
     let content = fs::read_to_string(p).map_err(|e| format!("读取文件失败: {e}"))?;
-    let document = if kind == "onedoc" {
-        serde_json::from_str::<DocDocument>(&content).ok()
-    } else {
-        None
-    };
 
     Ok(WorkspaceFileContent {
         path: path.to_string(),
         name,
         kind,
         content,
-        document,
     })
 }
 
@@ -285,6 +285,10 @@ fn demo_gov_style() -> StyleProfile {
             h2_pattern: "（{zh2}）".to_string(),
             h3_pattern: "{n3}.".to_string(),
             h4_pattern: "（{n4}）".to_string(),
+            scheme_id: None,
+            suffix: None,
+            unnumbered_titles: None,
+            export_mode: None,
         },
         table: TableStyleSpec {
             style: "three_line".to_string(),
@@ -384,6 +388,10 @@ fn demo_modern_report_style() -> StyleProfile {
             h2_pattern: "{n1}.{n2} ".to_string(),
             h3_pattern: "{n1}.{n2}.{n3} ".to_string(),
             h4_pattern: "{n1}.{n2}.{n3}.{n4} ".to_string(),
+            scheme_id: None,
+            suffix: None,
+            unnumbered_titles: None,
+            export_mode: None,
         },
         table: TableStyleSpec {
             style: "zebra".to_string(),
@@ -587,6 +595,36 @@ mod tests {
             zf.read_to_string(&mut xml).expect("read xml");
             assert!(!xml.is_empty());
         }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_json_treated_as_txt_and_lockfiles_ignored() {
+        let tmp = std::env::temp_dir().join("onedoc_workspace_json_txt_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        fs::write(tmp.join("legacy.onedoc.json"), r#"{"title":"旧格式"}"#).unwrap();
+        fs::write(tmp.join("config.json"), r#"{"ok":true}"#).unwrap();
+        fs::write(tmp.join("package-lock.json"), "{}").unwrap();
+        fs::write(tmp.join("pnpm-lock.yaml"), "lockfileVersion: 9").unwrap();
+        fs::write(tmp.join("yarn.lock"), "# yarn").unwrap();
+
+        let tree = scan_workspace(&tmp.to_string_lossy()).expect("scan_workspace failed");
+        let names: Vec<(&str, &str)> = tree
+            .iter()
+            .map(|n| (n.name.as_str(), n.kind.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![("config.json", "txt"), ("legacy.onedoc.json", "txt")]
+        );
+
+        let file = read_workspace_file(&tmp.join("legacy.onedoc.json").to_string_lossy())
+            .expect("read_workspace_file failed");
+        assert_eq!(file.kind, "txt");
+        assert_eq!(file.content, r#"{"title":"旧格式"}"#);
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -2841,12 +2841,28 @@ pub fn compile_docx_bytes_with_assets(
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<Vec<u8>, String> {
+    compile_docx_bytes_with_assets_with_compression(
+        doc,
+        style,
+        base_dir,
+        extra_assets,
+        CompressionMethod::Deflated,
+    )
+}
+
+pub fn compile_docx_bytes_with_assets_with_compression(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    compression: CompressionMethod,
+) -> Result<Vec<u8>, String> {
     let (doc_xml, manifest, ordered_list_count) =
         build_document_xml_and_manifest(doc, style, base_dir, extra_assets)?;
 
     let buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(buf);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(compression);
 
     let fixed_entries: [(&str, Vec<u8>); 5] = [
         ("[Content_Types].xml", build_content_types(&manifest)?),
@@ -3017,6 +3033,10 @@ pub fn sample_gbt9704_style() -> StyleProfile {
             h2_pattern: "（{zh2}）".to_string(),
             h3_pattern: "{n3}.".to_string(),
             h4_pattern: "（{n4}）".to_string(),
+            scheme_id: None,
+            suffix: None,
+            unnumbered_titles: None,
+            export_mode: None,
         },
         table: TableStyleSpec {
             style: "three_line".to_string(),
@@ -3050,6 +3070,10 @@ mod tests {
             h2_pattern: "（{zh2}）".to_string(),
             h3_pattern: "{n1}.{n2}.{n3} ".to_string(),
             h4_pattern: "({n4}) ".to_string(),
+            scheme_id: None,
+            suffix: None,
+            unnumbered_titles: None,
+            export_mode: None,
         };
         assert_eq!(format_heading_number(1, &[2, 0, 0, 0], &numbering), "二、");
         assert_eq!(format_heading_number(2, &[2, 3, 0, 0], &numbering), "（三）");

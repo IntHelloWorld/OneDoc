@@ -109,23 +109,159 @@ fn is_white_hex(hex: &str) -> bool {
     hex.eq_ignore_ascii_case("#FFFFFF")
 }
 
-fn is_chromatic_color(hex: &str) -> bool {
-    let clean = hex.trim_start_matches('#');
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let clean = hex.trim().trim_start_matches('#');
     if clean.len() != 6 {
-        return false;
+        return None;
     }
-    let Ok(r) = u8::from_str_radix(&clean[0..2], 16) else {
-        return false;
-    };
-    let Ok(g) = u8::from_str_radix(&clean[2..4], 16) else {
-        return false;
-    };
-    let Ok(b) = u8::from_str_radix(&clean[4..6], 16) else {
+    let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn is_chromatic_color(hex: &str) -> bool {
+    let Some((r, g, b)) = parse_hex_rgb(hex) else {
         return false;
     };
     let max_c = r.max(g).max(b);
     let min_c = r.min(g).min(b);
     max_c.saturating_sub(min_c) >= 35
+}
+
+fn is_near_black_color(hex: &str) -> bool {
+    let Some((r, g, b)) = parse_hex_rgb(hex) else {
+        return false;
+    };
+    let max_c = r.max(g).max(b);
+    let min_c = r.min(g).min(b);
+    max_c <= 60 && max_c.saturating_sub(min_c) < 35
+}
+
+fn relative_luminance(hex: &str) -> Option<f64> {
+    let (r, g, b) = parse_hex_rgb(hex)?;
+    let lin = |c: u8| -> f64 {
+        let v = c as f64 / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b))
+}
+
+fn is_dark_background(bg_hex: Option<&str>) -> bool {
+    bg_hex
+        .and_then(relative_luminance)
+        .map(|lum| lum < 0.4)
+        .unwrap_or(false)
+}
+
+fn resolve_auto_color_for_bg(bg_hex: Option<&str>) -> String {
+    if is_dark_background(bg_hex) {
+        "#FFFFFF".to_string()
+    } else {
+        "#000000".to_string()
+    }
+}
+
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < f64::EPSILON {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - rf).abs() < f64::EPSILON {
+        let mut v = (gf - bf) / d;
+        if gf < bf {
+            v += 6.0;
+        }
+        v
+    } else if (max - gf).abs() < f64::EPSILON {
+        (bf - rf) / d + 2.0
+    } else {
+        (rf - gf) / d + 4.0
+    } / 6.0;
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
+    if s.abs() < f64::EPSILON {
+        let v = (l.clamp(0.0, 1.0) * 255.0).round() as u8;
+        return (v, v, v);
+    }
+    let hue_to_rgb = |p: f64, q: f64, mut t: f64| -> f64 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
+        p
+    };
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let r = (hue_to_rgb(p, q, h + 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (hue_to_rgb(p, q, h).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (hue_to_rgb(p, q, h - 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+    (r, g, b)
+}
+
+fn apply_theme_tint_shade(
+    base_hex: &str,
+    theme_shade: Option<&str>,
+    theme_tint: Option<&str>,
+) -> String {
+    let parse_mod = |raw: Option<&str>| -> Option<f64> {
+        let s = raw?.trim();
+        if s.is_empty() {
+            return None;
+        }
+        u8::from_str_radix(s, 16)
+            .ok()
+            .map(|v| (v as f64) / 255.0)
+    };
+    let tint = parse_mod(theme_tint);
+    let shade = parse_mod(theme_shade);
+    if tint.is_none() && shade.is_none() {
+        return base_hex.to_string();
+    }
+    let Some((r, g, b)) = parse_hex_rgb(base_hex) else {
+        return base_hex.to_string();
+    };
+    let (h, s, mut l) = rgb_to_hsl(r, g, b);
+    if let Some(t) = tint {
+        l = (l + (1.0 - l) * (1.0 - t)).clamp(0.0, 1.0);
+    }
+    if let Some(sh) = shade {
+        l = (l * sh).clamp(0.0, 1.0);
+    }
+    let (nr, ng, nb) = hsl_to_rgb(h, s, l);
+    format!("#{:02X}{:02X}{:02X}", nr, ng, nb)
 }
 
 fn contains_cjk(s: &str) -> bool {
@@ -418,7 +554,12 @@ impl ThemeInfo {
         }
     }
 
-    fn resolve_theme_color(&self, theme_color: &str) -> Option<String> {
+    fn resolve_theme_color_with_mod(
+        &self,
+        theme_color: &str,
+        theme_shade: Option<&str>,
+        theme_tint: Option<&str>,
+    ) -> Option<String> {
         let lower = theme_color.to_ascii_lowercase();
         let k = match lower.as_str() {
             "dark1" | "text1" | "dk1" => "dk1",
@@ -435,7 +576,8 @@ impl ThemeInfo {
             "followedhyperlink" | "folhlink" => "folhlink",
             other => other,
         };
-        self.colors.get(k).cloned()
+        let base = self.colors.get(k)?;
+        Some(apply_theme_tint_shade(base, theme_shade, theme_tint))
     }
 }
 
@@ -596,14 +738,53 @@ fn extract_rfonts(
     (font_zh, font_en)
 }
 
-fn extract_color(e: &BytesStart<'_>, theme: &ThemeInfo) -> Option<String> {
-    if let Some(hex) = attr_val(e, "w:val").and_then(|v| normalize_hex_color(&v)) {
-        return Some(hex);
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+enum ExtractedColor {
+    Explicit(String),
+    Auto,
+    #[default]
+    Unset,
+}
+
+impl ExtractedColor {
+    fn is_set(&self) -> bool {
+        !matches!(self, ExtractedColor::Unset)
     }
+}
+
+fn extract_color(e: &BytesStart<'_>, theme: &ThemeInfo) -> ExtractedColor {
+    // OOXML spec: w:themeColor (with optional w:themeShade/w:themeTint) takes precedence over cached w:val
     if let Some(tc) = attr_val(e, "w:themeColor") {
-        return theme.resolve_theme_color(&tc);
+        let shade = attr_val(e, "w:themeShade");
+        let tint = attr_val(e, "w:themeTint");
+        if let Some(hex) =
+            theme.resolve_theme_color_with_mod(&tc, shade.as_deref(), tint.as_deref())
+        {
+            return ExtractedColor::Explicit(hex);
+        }
     }
-    None
+    if let Some(val) = attr_val(e, "w:val") {
+        if val.trim().eq_ignore_ascii_case("auto") {
+            return ExtractedColor::Auto;
+        }
+        if let Some(hex) = normalize_hex_color(&val) {
+            return ExtractedColor::Explicit(hex);
+        }
+    }
+    ExtractedColor::Unset
+}
+
+fn extract_shading_fill(e: &BytesStart<'_>, theme: &ThemeInfo) -> Option<String> {
+    if let Some(tf) = attr_val(e, "w:themeFill") {
+        let shade = attr_val(e, "w:themeFillShade");
+        let tint = attr_val(e, "w:themeFillTint");
+        if let Some(hex) =
+            theme.resolve_theme_color_with_mod(&tf, shade.as_deref(), tint.as_deref())
+        {
+            return Some(hex);
+        }
+    }
+    attr_val(e, "w:fill").and_then(|v| normalize_hex_color(&v))
 }
 
 // ---------------------------------------------------------------------------
@@ -631,15 +812,21 @@ fn parse_border_edge(e: &BytesStart<'_>, theme: &ThemeInfo) -> ParsedBorderEdge 
     let sz = attr_val(e, "w:sz").and_then(|v| v.parse::<f64>().ok());
     let visible = !val.is_empty() && val != "none" && val != "nil" && sz != Some(0.0);
     let color = if visible {
-        attr_val(e, "w:color")
-            .and_then(|c| {
-                if c.eq_ignore_ascii_case("auto") {
-                    Some("#000000".to_string())
-                } else {
-                    normalize_hex_color(&c)
-                }
+        attr_val(e, "w:themeColor")
+            .and_then(|tc| {
+                let shade = attr_val(e, "w:themeShade");
+                let tint = attr_val(e, "w:themeTint");
+                theme.resolve_theme_color_with_mod(&tc, shade.as_deref(), tint.as_deref())
             })
-            .or_else(|| attr_val(e, "w:themeColor").and_then(|tc| theme.resolve_theme_color(&tc)))
+            .or_else(|| {
+                attr_val(e, "w:color").and_then(|c| {
+                    if c.eq_ignore_ascii_case("auto") {
+                        Some("#000000".to_string())
+                    } else {
+                        normalize_hex_color(&c)
+                    }
+                })
+            })
     } else {
         None
     };
@@ -703,7 +890,7 @@ struct ParsedStyleProps {
     size_pt: Option<f64>,
     bold: Option<bool>,
     italic: Option<bool>,
-    color: Option<String>,
+    color: ExtractedColor,
     align: Option<String>,
     line_spacing_rule: Option<String>,
     line_spacing_value: Option<f64>,
@@ -745,7 +932,7 @@ fn merge_style_props(base: &mut ParsedStyleProps, overlay: &ParsedStyleProps) {
     if overlay.italic.is_some() {
         base.italic = overlay.italic;
     }
-    if overlay.color.is_some() {
+    if overlay.color.is_set() {
         base.color = overlay.color.clone();
     }
     if overlay.align.is_some() {
@@ -922,9 +1109,7 @@ fn parse_styles_xml(
                     }
                     "shd" if in_ppr && !in_rpr => {
                         if let Some(ref mut s) = cur_para {
-                            if let Some(fill) =
-                                attr_val(e, "w:fill").and_then(|v| normalize_hex_color(&v))
-                            {
+                            if let Some(fill) = extract_shading_fill(e, theme) {
                                 if !is_white_hex(&fill) {
                                     s.background_color = Some(fill);
                                 }
@@ -1023,8 +1208,9 @@ fn parse_styles_xml(
                             None
                         };
                         if let Some(s) = target {
-                            if let Some(hex) = extract_color(e, theme) {
-                                s.color = Some(hex);
+                            let extracted = extract_color(e, theme);
+                            if extracted.is_set() {
+                                s.color = extracted;
                             }
                         }
                     }
@@ -1251,11 +1437,12 @@ fn resolve_para_base_style(sheet: &ParsedStylesSheet, style_id: Option<&str>) ->
         .unwrap_or_default()
 }
 
-fn parsed_props_to_spec(
+fn parsed_props_to_spec_with_bg(
     parsed: &ParsedStyleProps,
     theme: &ThemeInfo,
     fallback: &TextStyleSpec,
     prefer_major_theme: bool,
+    bg_override: Option<&str>,
 ) -> TextStyleSpec {
     let mut spec = fallback.clone();
     if let Some(ref f) = parsed.font_zh {
@@ -1287,8 +1474,19 @@ fn parsed_props_to_spec(
     if let Some(i) = parsed.italic {
         spec.italic = i;
     }
-    if let Some(ref c) = parsed.color {
-        spec.color = c.clone();
+    let eff_bg = bg_override.or(parsed.background_color.as_deref());
+    match &parsed.color {
+        ExtractedColor::Explicit(c) => {
+            spec.color = c.clone();
+        }
+        ExtractedColor::Auto => {
+            spec.color = resolve_auto_color_for_bg(eff_bg);
+        }
+        ExtractedColor::Unset => {
+            if is_dark_background(eff_bg) {
+                spec.color = "#FFFFFF".to_string();
+            }
+        }
     }
     if let Some(ref a) = parsed.align {
         spec.align = a.clone();
@@ -1325,6 +1523,15 @@ fn parsed_props_to_spec(
         spec.background_color = parsed.background_color.clone();
     }
     spec
+}
+
+fn parsed_props_to_spec(
+    parsed: &ParsedStyleProps,
+    theme: &ThemeInfo,
+    fallback: &TextStyleSpec,
+    prefer_major_theme: bool,
+) -> TextStyleSpec {
+    parsed_props_to_spec_with_bg(parsed, theme, fallback, prefer_major_theme, None)
 }
 
 #[derive(Default)]
@@ -2300,7 +2507,7 @@ struct RunSample {
     size_pt: Option<f64>,
     bold: Option<bool>,
     italic: Option<bool>,
-    color: Option<String>,
+    color: ExtractedColor,
 }
 
 #[derive(Clone, Debug)]
@@ -2357,6 +2564,7 @@ enum ParsedBodyElement {
 struct ParsedDocument {
     elements: Vec<ParsedBodyElement>,
     sections: Vec<ParsedSectPr>,
+    used_style_ids: HashSet<String>,
 }
 
 fn dominant_string(items: &[(String, usize)]) -> Option<String> {
@@ -2404,12 +2612,29 @@ fn dominant_f64_half(items: &[(f64, usize)]) -> Option<f64> {
         .map(|(k, _)| k as f64 / 10.0)
 }
 
-fn aggregate_run_samples(
+fn dominant_extracted_color(items: &[(ExtractedColor, usize)]) -> Option<ExtractedColor> {
+    let mut scores: HashMap<&ExtractedColor, usize> = HashMap::new();
+    let mut first_order: HashMap<&ExtractedColor, usize> = HashMap::new();
+    for (idx, (val, w)) in items.iter().enumerate() {
+        *scores.entry(val).or_insert(0) += *w;
+        first_order.entry(val).or_insert(idx);
+    }
+    scores
+        .into_iter()
+        .max_by(|(k1, w1), (k2, w2)| {
+            w1.cmp(w2)
+                .then_with(|| first_order[k2].cmp(&first_order[k1]))
+        })
+        .map(|(k, _)| k.clone())
+}
+
+fn aggregate_run_samples_with_bg(
     samples: &[RunSample],
     base_props: &ParsedStyleProps,
     theme: &ThemeInfo,
     fallback: &TextStyleSpec,
     prefer_major_theme: bool,
+    effective_bg: Option<&str>,
 ) -> TextStyleSpec {
     let mut merged = base_props.clone();
     if !samples.is_empty() {
@@ -2439,10 +2664,13 @@ fn aggregate_run_samples(
             bolds.push((eff_b, w));
             let eff_i = s.italic.or(base_props.italic).unwrap_or(false);
             italics.push((eff_i, w));
-            if let Some(ref c) = s.color {
-                colors.push((c.clone(), w));
-            } else if let Some(ref c) = base_props.color {
-                colors.push((c.clone(), w));
+            let eff_c = if s.color.is_set() {
+                &s.color
+            } else {
+                &base_props.color
+            };
+            if eff_c.is_set() {
+                colors.push((eff_c.clone(), w));
             }
         }
 
@@ -2461,11 +2689,21 @@ fn aggregate_run_samples(
         if let Some(i) = dominant_bool(&italics) {
             merged.italic = Some(i);
         }
-        if let Some(c) = dominant_string(&colors) {
-            merged.color = Some(c);
+        if let Some(c) = dominant_extracted_color(&colors) {
+            merged.color = c;
         }
     }
-    parsed_props_to_spec(&merged, theme, fallback, prefer_major_theme)
+    parsed_props_to_spec_with_bg(&merged, theme, fallback, prefer_major_theme, effective_bg)
+}
+
+fn aggregate_run_samples(
+    samples: &[RunSample],
+    base_props: &ParsedStyleProps,
+    theme: &ThemeInfo,
+    fallback: &TextStyleSpec,
+    prefer_major_theme: bool,
+) -> TextStyleSpec {
+    aggregate_run_samples_with_bg(samples, base_props, theme, fallback, prefer_major_theme, None)
 }
 
 fn default_fallback_spec() -> TextStyleSpec {
@@ -2500,6 +2738,7 @@ fn parse_document_xml(
 
     let mut elements: Vec<ParsedBodyElement> = Vec::new();
     let mut sections: Vec<ParsedSectPr> = Vec::new();
+    let mut used_style_ids: HashSet<String> = HashSet::new();
     let mut paras_in_current_section: usize = 0;
     let mut next_para_index: usize = 0;
 
@@ -2533,7 +2772,7 @@ fn parse_document_xml(
     let mut cur_p_props = ParsedStyleProps::default();
     let mut cur_p_style: Option<String> = None;
     let mut cur_direct_align: Option<String> = None;
-    let mut cur_runs: Vec<TextRun> = Vec::new();
+    let mut cur_runs: Vec<(TextRun, ExtractedColor)> = Vec::new();
     let mut cur_run_samples: Vec<RunSample> = Vec::new();
     let mut cur_run_text = String::new();
     let mut cur_r_font_zh: Option<String> = None;
@@ -2542,7 +2781,7 @@ fn parse_document_xml(
     let mut cur_r_bold: Option<bool> = None;
     let mut cur_r_italic: Option<bool> = None;
     let mut cur_r_underline = false;
-    let mut cur_r_color: Option<String> = None;
+    let mut cur_r_color: ExtractedColor = ExtractedColor::Unset;
     let mut cur_image_rid: Option<String> = None;
     let mut cur_image_alt: Option<String> = None;
     let mut cur_image_width_mm: Option<f64> = None;
@@ -2572,7 +2811,7 @@ fn parse_document_xml(
     let mut cell_r_size_pt: Option<f64> = None;
     let mut cell_r_bold: Option<bool> = None;
     let mut cell_r_italic: Option<bool> = None;
-    let mut cell_r_color: Option<String> = None;
+    let mut cell_r_color: ExtractedColor = ExtractedColor::Unset;
 
     let fallback_spec = default_fallback_spec();
 
@@ -2795,9 +3034,7 @@ fn parse_document_xml(
                             }
                             "shd" if in_tc_pr => {
                                 if let Some(ref mut cell) = cur_cell {
-                                    if let Some(fill) =
-                                        attr_val(e, "w:fill").and_then(|v| normalize_hex_color(&v))
-                                    {
+                                    if let Some(fill) = extract_shading_fill(e, theme) {
                                         cell.shd_fill = Some(fill);
                                     }
                                 }
@@ -2877,7 +3114,7 @@ fn parse_document_xml(
                                 cell_r_size_pt = None;
                                 cell_r_bold = None;
                                 cell_r_italic = None;
-                                cell_r_color = None;
+                                cell_r_color = ExtractedColor::Unset;
                             }
                             "rPr" if is_start && in_cell_r => in_cell_rpr = true,
                             "rFonts" if in_cell_rpr => {
@@ -2905,8 +3142,9 @@ fn parse_document_xml(
                                 cell_r_italic = Some(parse_on_off_attr(e));
                             }
                             "color" if in_cell_rpr => {
-                                if let Some(hex) = extract_color(e, theme) {
-                                    cell_r_color = Some(hex);
+                                let extracted = extract_color(e, theme);
+                                if extracted.is_set() {
+                                    cell_r_color = extracted;
                                 }
                             }
                             "t" if is_start && in_cell_r => in_t = true,
@@ -2967,9 +3205,7 @@ fn parse_document_xml(
                         cur_p_props.border_left = Some(parse_border_edge(e, theme).visible);
                     }
                     "shd" if in_ppr && !in_ppr_rpr => {
-                        if let Some(fill) =
-                            attr_val(e, "w:fill").and_then(|v| normalize_hex_color(&v))
-                        {
+                        if let Some(fill) = extract_shading_fill(e, theme) {
                             if !is_white_hex(&fill) {
                                 cur_p_props.background_color = Some(fill);
                             }
@@ -3046,7 +3282,7 @@ fn parse_document_xml(
                         cur_r_bold = None;
                         cur_r_italic = None;
                         cur_r_underline = false;
-                        cur_r_color = None;
+                        cur_r_color = ExtractedColor::Unset;
                     }
                     "rPr" if is_start && in_r => in_r_rpr = true,
                     "rFonts" if in_r_rpr => {
@@ -3076,8 +3312,9 @@ fn parse_document_xml(
                         cur_r_underline = !val.eq_ignore_ascii_case("none");
                     }
                     "color" if in_r_rpr => {
-                        if let Some(hex) = extract_color(e, theme) {
-                            cur_r_color = Some(hex);
+                        let extracted = extract_color(e, theme);
+                        if extracted.is_set() {
+                            cur_r_color = extracted;
                         }
                     }
                     "fldChar" if in_r => {
@@ -3242,6 +3479,18 @@ fn parse_document_xml(
                                     .count();
                                 if w > 0 {
                                     if let Some(ref mut cell) = cur_cell {
+                                        let resolved_color = if cell_r_color == ExtractedColor::Auto
+                                        {
+                                            if let Some(ref fill) = cell.shd_fill {
+                                                ExtractedColor::Explicit(resolve_auto_color_for_bg(
+                                                    Some(fill),
+                                                ))
+                                            } else {
+                                                ExtractedColor::Auto
+                                            }
+                                        } else {
+                                            cell_r_color.clone()
+                                        };
                                         cell.run_samples.push(RunSample {
                                             char_weight: w,
                                             font_zh: cell_r_font_zh.clone(),
@@ -3249,7 +3498,7 @@ fn parse_document_xml(
                                             size_pt: cell_r_size_pt,
                                             bold: cell_r_bold,
                                             italic: cell_r_italic,
-                                            color: cell_r_color.clone(),
+                                            color: resolved_color,
                                         });
                                     }
                                 }
@@ -3327,22 +3576,25 @@ fn parse_document_xml(
                                     color: cur_r_color.clone(),
                                 });
                             }
-                            cur_runs.push(TextRun {
-                                text: cur_run_text.clone(),
-                                bold: if cur_r_bold == Some(true) {
-                                    Some(true)
-                                } else {
-                                    None
+                            cur_runs.push((
+                                TextRun {
+                                    text: cur_run_text.clone(),
+                                    bold: if cur_r_bold == Some(true) {
+                                        Some(true)
+                                    } else {
+                                        None
+                                    },
+                                    italic: if cur_r_italic == Some(true) {
+                                        Some(true)
+                                    } else {
+                                        None
+                                    },
+                                    underline: if cur_r_underline { Some(true) } else { None },
+                                    code: None,
+                                    color: None,
                                 },
-                                italic: if cur_r_italic == Some(true) {
-                                    Some(true)
-                                } else {
-                                    None
-                                },
-                                underline: if cur_r_underline { Some(true) } else { None },
-                                code: None,
-                                color: cur_r_color.clone(),
-                            });
+                                cur_r_color.clone(),
+                            ));
                         }
                     }
                     "p" if in_p => {
@@ -3352,7 +3604,8 @@ fn parse_document_xml(
                         in_pbdr = false;
                         in_numpr = false;
 
-                        let full_text: String = cur_runs.iter().map(|r| r.text.as_str()).collect();
+                        let full_text: String =
+                            cur_runs.iter().map(|(r, _)| r.text.as_str()).collect();
                         let trimmed = full_text.trim().to_string();
                         let has_image = cur_image_rid.is_some();
 
@@ -3370,6 +3623,33 @@ fn parse_document_xml(
                             Some(base_props.name.clone())
                         };
                         merge_style_props(&mut base_props, &cur_p_props);
+
+                        if !cur_p_in_toc && (!trimmed.is_empty() || has_image) {
+                            if let Some(ref sid) = cur_p_style {
+                                let s = sid.trim();
+                                if !s.is_empty() {
+                                    used_style_ids.insert(s.to_string());
+                                }
+                                if !base_props.style_id.is_empty()
+                                    && base_props.style_id != "__doc_default__"
+                                {
+                                    used_style_ids.insert(base_props.style_id.clone());
+                                }
+                            }
+                        }
+
+                        let p_bg = base_props.background_color.as_deref();
+                        let settled_runs: Vec<TextRun> = cur_runs
+                            .drain(..)
+                            .map(|(mut r, col)| {
+                                r.color = match col {
+                                    ExtractedColor::Explicit(hex) => Some(hex),
+                                    ExtractedColor::Auto => Some(resolve_auto_color_for_bg(p_bg)),
+                                    ExtractedColor::Unset => None,
+                                };
+                                r
+                            })
+                            .collect();
 
                         let explicit_role = detect_explicit_style_role(
                             cur_p_style.as_deref(),
@@ -3439,7 +3719,7 @@ fn parse_document_xml(
                         elements.push(ParsedBodyElement::Paragraph(ParsedParagraph {
                             para_index,
                             text: trimmed,
-                            runs: cur_runs.clone(),
+                            runs: settled_runs,
                             direct_align: cur_direct_align.clone(),
                             explicit_role,
                             effective_spec,
@@ -3463,7 +3743,11 @@ fn parse_document_xml(
         buf.clear();
     }
 
-    Ok(ParsedDocument { elements, sections })
+    Ok(ParsedDocument {
+        elements,
+        sections,
+        used_style_ids,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -3826,13 +4110,15 @@ fn infer_table_styles(
         None
     };
 
+    let header_bg_eff = header_bg.as_deref().filter(|s| *s != "transparent");
     let header_spec = if !header_run_samples.is_empty() {
-        let mut s = aggregate_run_samples(
+        let mut s = aggregate_run_samples_with_bg(
             &header_run_samples,
             &normal_props,
             theme,
             &base_profile.typography.table_header,
             false,
+            header_bg_eff,
         );
         if let Some(a) = dominant_string(&header_aligns) {
             s.align = a;
@@ -3851,13 +4137,15 @@ fn infer_table_styles(
         None
     };
 
+    let cell_bg_eff = zebra_bg.as_deref().filter(|s| *s != "transparent");
     let cell_spec = if !cell_run_samples.is_empty() {
-        let mut s = aggregate_run_samples(
+        let mut s = aggregate_run_samples_with_bg(
             &cell_run_samples,
             &normal_props,
             theme,
             &base_profile.typography.table_cell,
             false,
+            cell_bg_eff,
         );
         if let Some(a) = dominant_string(&cell_aligns) {
             s.align = a;
@@ -4715,6 +5003,156 @@ fn summarize_spec(label: &str, spec: &TextStyleSpec) -> String {
 // 7. Public Style Analysis & Role Mapping APIs
 // ---------------------------------------------------------------------------
 
+fn finalize_heading_colors_and_primary(
+    profile: &mut StyleProfile,
+    observed_roles: &HashSet<&str>,
+) -> Option<String> {
+    let role_names = ["h1", "h2", "h3", "h4"];
+    let display_names = ["H1", "H2", "H3", "H4"];
+    let initial_colors = [
+        profile.typography.h1.color.clone(),
+        profile.typography.h2.color.clone(),
+        profile.typography.h3.color.clone(),
+        profile.typography.h4.color.clone(),
+    ];
+    let observed: [bool; 4] = [
+        observed_roles.contains(role_names[0]),
+        observed_roles.contains(role_names[1]),
+        observed_roles.contains(role_names[2]),
+        observed_roles.contains(role_names[3]),
+    ];
+
+    let mut inherited_records: Vec<(&'static str, &'static str, String)> = Vec::new();
+    for i in 0..4 {
+        if observed[i] {
+            continue;
+        }
+        let nearest = (0..4)
+            .filter(|&j| observed[j])
+            .min_by_key(|&j| (i.abs_diff(j), j));
+        let (target_color, source_label) = match nearest {
+            Some(j) => (initial_colors[j].clone(), display_names[j]),
+            None => (profile.typography.body.color.clone(), "正文"),
+        };
+        match i {
+            0 => profile.typography.h1.color = target_color.clone(),
+            1 => profile.typography.h2.color = target_color.clone(),
+            2 => profile.typography.h3.color = target_color.clone(),
+            _ => profile.typography.h4.color = target_color.clone(),
+        }
+        inherited_records.push((display_names[i], source_label, target_color));
+    }
+
+    let h1_color = &profile.typography.h1.color;
+    if is_chromatic_color(h1_color) || observed[0] {
+        profile.colors.primary = h1_color.clone();
+    } else {
+        profile.colors.primary = profile.typography.body.color.clone();
+    }
+
+    if inherited_records.is_empty() {
+        return None;
+    }
+
+    let mut groups: Vec<(&'static str, String, Vec<&'static str>)> = Vec::new();
+    for (lvl_name, src_label, col) in inherited_records {
+        if let Some(g) = groups
+            .iter_mut()
+            .find(|(s, c, _)| *s == src_label && *c == col)
+        {
+            g.2.push(lvl_name);
+        } else {
+            groups.push((src_label, col, vec![lvl_name]));
+        }
+    }
+    let parts: Vec<String> = groups
+        .into_iter()
+        .map(|(src, col, lvls)| {
+            if src == "正文" {
+                format!("{} 沿用正文颜色 ({})", lvls.join("、"), col)
+            } else {
+                format!("{} 沿用 {} 颜色 ({})", lvls.join("、"), src, col)
+            }
+        })
+        .collect();
+    Some(format!("未观测标题层级颜色继承：{}", parts.join("；")))
+}
+
+fn resolve_effective_role_map<'a>(
+    clusters: &'a [InferredRoleCluster],
+    mapping: Option<&HashMap<String, String>>,
+) -> (
+    HashMap<&'static str, &'a InferredRoleCluster>,
+    [Option<String>; 4],
+    bool,
+) {
+    let mut candidates: Vec<(&str, bool, &InferredRoleCluster)> = Vec::new();
+    for cluster in clusters {
+        if let Some(override_role) = mapping.and_then(|m| m.get(&cluster.cluster_id)) {
+            candidates.push((override_role.as_str(), true, cluster));
+        } else {
+            candidates.push((cluster.suggested_role.as_str(), false, cluster));
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.paragraph_count.cmp(&a.2.paragraph_count))
+            .then_with(|| {
+                b.2.confidence
+                    .partial_cmp(&a.2.confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    let mut role_map: HashMap<&'static str, &'a InferredRoleCluster> = HashMap::new();
+    let mut mapped_patterns: [Option<String>; 4] = [None, None, None, None];
+    for (role, _, cluster) in candidates {
+        let canonical = match role {
+            "title" => "title",
+            "subtitle" => "subtitle",
+            "h1" => "h1",
+            "h2" => "h2",
+            "h3" => "h3",
+            "h4" => "h4",
+            "body" => "body",
+            "quote" => "quote",
+            "caption" => "caption",
+            _ => continue,
+        };
+        if role_map.contains_key(canonical) {
+            continue;
+        }
+        role_map.insert(canonical, cluster);
+        match canonical {
+            "h1" => {
+                if let Some(ref pat) = cluster.detected_numbering_pattern {
+                    mapped_patterns[0] = Some(retarget_pattern_level(pat, 1));
+                }
+            }
+            "h2" => {
+                if let Some(ref pat) = cluster.detected_numbering_pattern {
+                    mapped_patterns[1] = Some(retarget_pattern_level(pat, 2));
+                }
+            }
+            "h3" => {
+                if let Some(ref pat) = cluster.detected_numbering_pattern {
+                    mapped_patterns[2] = Some(retarget_pattern_level(pat, 3));
+                }
+            }
+            "h4" => {
+                if let Some(ref pat) = cluster.detected_numbering_pattern {
+                    mapped_patterns[3] = Some(retarget_pattern_level(pat, 4));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let has_consistent_h1_h2 = mapped_patterns[0].is_some() || mapped_patterns[1].is_some();
+    (role_map, mapped_patterns, has_consistent_h1_h2)
+}
+
 pub fn analyze_docx_styles(
     path: &str,
     mut base_profile: StyleProfile,
@@ -4782,54 +5220,6 @@ pub fn analyze_docx_styles(
         }
     };
 
-    // Apply stylesheet priors first (fills roles that might not appear in body paragraphs)
-    let apply_prior = |candidates: &[&str], target: &mut TextStyleSpec, prefer_major: bool| {
-        if let Some(s) = resolve_style_chain(&styles.para_styles, candidates) {
-            *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
-        }
-    };
-    apply_prior(&["Normal", "a", "正文"], &mut base_profile.typography.body, false);
-    apply_prior(
-        &["OneDocTitle", "Title", "标题"],
-        &mut base_profile.typography.title,
-        true,
-    );
-    apply_prior(
-        &["OneDocSubtitle", "Subtitle", "副标题"],
-        &mut base_profile.typography.subtitle,
-        false,
-    );
-    apply_prior(
-        &["Heading1", "1", "heading 1", "标题 1"],
-        &mut base_profile.typography.h1,
-        true,
-    );
-    apply_prior(
-        &["Heading2", "2", "heading 2", "标题 2"],
-        &mut base_profile.typography.h2,
-        true,
-    );
-    apply_prior(
-        &["Heading3", "3", "heading 3", "标题 3"],
-        &mut base_profile.typography.h3,
-        true,
-    );
-    apply_prior(
-        &["Heading4", "4", "heading 4", "标题 4"],
-        &mut base_profile.typography.h4,
-        true,
-    );
-    apply_prior(
-        &["OneDocQuote", "Quote", "引文", "引用"],
-        &mut base_profile.typography.quote,
-        false,
-    );
-    apply_prior(
-        &["OneDocCaption", "Caption", "题注"],
-        &mut base_profile.typography.caption,
-        false,
-    );
-
     // 4. Parse word/numbering.xml & word/settings.xml
     let numbering_path = rels
         .numbering_path
@@ -4866,6 +5256,78 @@ pub fn analyze_docx_styles(
             "样式引用了主题字体，但缺少 word/theme/theme1.xml，已回退为默认字体".to_string(),
         );
     }
+
+    // Apply stylesheet priors ONLY for styles actually referenced in document body (except Normal/default)
+    let apply_prior = |candidates: &[&str], target: &mut TextStyleSpec, prefer_major: bool, always: bool| {
+        if let Some(s) = resolve_style_chain(&styles.para_styles, candidates) {
+            if always || parsed_doc.used_style_ids.contains(&s.style_id) {
+                *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
+            }
+        }
+    };
+    if let Some(ref def_id) = styles.default_para_style_id {
+        apply_prior(
+            &[def_id.as_str(), "Normal", "a", "正文"],
+            &mut base_profile.typography.body,
+            false,
+            true,
+        );
+    } else {
+        apply_prior(
+            &["Normal", "a", "正文"],
+            &mut base_profile.typography.body,
+            false,
+            true,
+        );
+    }
+    apply_prior(
+        &["OneDocTitle", "Title", "标题"],
+        &mut base_profile.typography.title,
+        true,
+        false,
+    );
+    apply_prior(
+        &["OneDocSubtitle", "Subtitle", "副标题"],
+        &mut base_profile.typography.subtitle,
+        false,
+        false,
+    );
+    apply_prior(
+        &["Heading1", "1", "heading 1", "标题 1"],
+        &mut base_profile.typography.h1,
+        true,
+        false,
+    );
+    apply_prior(
+        &["Heading2", "2", "heading 2", "标题 2"],
+        &mut base_profile.typography.h2,
+        true,
+        false,
+    );
+    apply_prior(
+        &["Heading3", "3", "heading 3", "标题 3"],
+        &mut base_profile.typography.h3,
+        true,
+        false,
+    );
+    apply_prior(
+        &["Heading4", "4", "heading 4", "标题 4"],
+        &mut base_profile.typography.h4,
+        true,
+        false,
+    );
+    apply_prior(
+        &["OneDocQuote", "Quote", "引文", "引用"],
+        &mut base_profile.typography.quote,
+        false,
+        false,
+    );
+    apply_prior(
+        &["OneDocCaption", "Caption", "题注"],
+        &mut base_profile.typography.caption,
+        false,
+        false,
+    );
 
     // 6. Apply primary section page size, margins, and headers/footers
     let primary_sect = parsed_doc
@@ -5227,9 +5689,6 @@ pub fn analyze_docx_styles(
                     detected_patterns[0] = Some(pat.clone());
                     numbering_notes.push(format!("H1「{}」", pat));
                 }
-                if is_chromatic_color(&cluster.spec.color) {
-                    base_profile.colors.primary = cluster.spec.color.clone();
-                }
                 summary.push(summarize_spec("一级标题", &cluster.spec));
             }
             "h2" => {
@@ -5276,6 +5735,11 @@ pub fn analyze_docx_styles(
         }
     }
 
+    if let Some(inherit_note) = finalize_heading_colors_and_primary(&mut base_profile, &applied_roles)
+    {
+        summary.push(inherit_note);
+    }
+
     // Updated semantics (#18): `numbering.enabled` controls AI/Lint/renumber management
     // (compilation/rendering NEVER auto-injects prefixes). Enable only when a consistent
     // h1 or h2 numbering pattern was detected; leave undetected levels empty (unmanaged).
@@ -5316,65 +5780,19 @@ pub fn apply_role_mapping_to_profile(
     mapping: &HashMap<String, String>,
 ) -> StyleProfile {
     let mut profile = analysis.profile.clone();
-
-    // Collect effective (role, is_explicit_override, cluster) tuples; explicit overrides take priority
-    let mut candidates: Vec<(&str, bool, &InferredRoleCluster)> = Vec::new();
-    for cluster in &analysis.clusters {
-        if let Some(override_role) = mapping.get(&cluster.cluster_id) {
-            candidates.push((override_role.as_str(), true, cluster));
-        } else {
-            candidates.push((cluster.suggested_role.as_str(), false, cluster));
-        }
-    }
-
-    // Process explicit overrides first, then higher paragraph_count / confidence
-    candidates.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| b.2.paragraph_count.cmp(&a.2.paragraph_count))
-            .then_with(|| {
-                b.2.confidence
-                    .partial_cmp(&a.2.confidence)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-    });
+    let (role_map, mapped_patterns, has_consistent_h1_h2) =
+        resolve_effective_role_map(&analysis.clusters, Some(mapping));
 
     let mut applied: HashSet<&str> = HashSet::new();
-    let mut mapped_patterns: [Option<String>; 4] = [None, None, None, None];
-    for (role, _, cluster) in candidates {
-        if role == "ignore" || applied.contains(role) {
-            continue;
-        }
+    for (&role, &cluster) in &role_map {
         applied.insert(role);
         match role {
             "title" => profile.typography.title = cluster.spec.clone(),
             "subtitle" => profile.typography.subtitle = cluster.spec.clone(),
-            "h1" => {
-                profile.typography.h1 = cluster.spec.clone();
-                if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    mapped_patterns[0] = Some(retarget_pattern_level(pat, 1));
-                }
-                if is_chromatic_color(&cluster.spec.color) {
-                    profile.colors.primary = cluster.spec.color.clone();
-                }
-            }
-            "h2" => {
-                profile.typography.h2 = cluster.spec.clone();
-                if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    mapped_patterns[1] = Some(retarget_pattern_level(pat, 2));
-                }
-            }
-            "h3" => {
-                profile.typography.h3 = cluster.spec.clone();
-                if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    mapped_patterns[2] = Some(retarget_pattern_level(pat, 3));
-                }
-            }
-            "h4" => {
-                profile.typography.h4 = cluster.spec.clone();
-                if let Some(ref pat) = cluster.detected_numbering_pattern {
-                    mapped_patterns[3] = Some(retarget_pattern_level(pat, 4));
-                }
-            }
+            "h1" => profile.typography.h1 = cluster.spec.clone(),
+            "h2" => profile.typography.h2 = cluster.spec.clone(),
+            "h3" => profile.typography.h3 = cluster.spec.clone(),
+            "h4" => profile.typography.h4 = cluster.spec.clone(),
             "body" => {
                 profile.typography.body = cluster.spec.clone();
                 profile.colors.text = cluster.spec.color.clone();
@@ -5390,7 +5808,8 @@ pub fn apply_role_mapping_to_profile(
         }
     }
 
-    let has_consistent_h1_h2 = mapped_patterns[0].is_some() || mapped_patterns[1].is_some();
+    let _ = finalize_heading_colors_and_primary(&mut profile, &applied);
+
     profile.numbering.enabled = has_consistent_h1_h2;
     if has_consistent_h1_h2 {
         profile.numbering.h1_pattern = mapped_patterns[0].clone().unwrap_or_default();
@@ -5513,25 +5932,135 @@ impl BlockIdAlloc {
     }
 }
 
-/// Centralized Heading constructor emitting structured `num_prefix` and `numbered` fields.
-fn make_heading_block(
-    id: String,
-    level: u8,
-    num_prefix: Option<String>,
-    pure_text: String,
-) -> DocBlock {
-    let numbered = if num_prefix.is_some() {
-        Some(true)
-    } else {
-        None
-    };
-    DocBlock::Heading {
-        id,
-        level,
-        text: pure_text,
-        num_prefix,
-        numbered,
+fn is_alnum_or_zh_num_seq(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || is_zh_num_char(c))
+}
+
+fn is_unnumbered_heading_title(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
     }
+    let compact_zh: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if matches!(
+        compact_zh.as_str(),
+        "摘要"
+            | "中英文摘要"
+            | "中文摘要"
+            | "英文摘要"
+            | "内容摘要"
+            | "目录"
+            | "参考文献"
+            | "致谢"
+            | "鸣谢"
+            | "谢辞"
+            | "前言"
+            | "序言"
+            | "引言"
+            | "后记"
+    ) {
+        return true;
+    }
+
+    let compact_en: String = trimmed
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if matches!(
+        compact_en.as_str(),
+        "abstract"
+            | "executive summary"
+            | "contents"
+            | "table of contents"
+            | "references"
+            | "bibliography"
+            | "acknowledgement"
+            | "acknowledgements"
+            | "acknowledgment"
+            | "acknowledgments"
+            | "preface"
+            | "foreword"
+    ) {
+        return true;
+    }
+
+    if let Some(rest) = compact_zh.strip_prefix("附录") {
+        if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
+            return true;
+        }
+        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+            return is_alnum_or_zh_num_seq(&rest[..sep_idx]);
+        }
+        return is_alnum_or_zh_num_seq(rest);
+    }
+
+    if let Some(rest) = compact_zh.strip_prefix("附件") {
+        if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
+            return true;
+        }
+        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+            let prefix = &rest[..sep_idx];
+            return !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit());
+        }
+        return rest.chars().all(|c| c.is_ascii_digit());
+    }
+
+    if compact_en == "appendix"
+        || compact_en.starts_with("appendix ")
+        || compact_en.starts_with("appendix:")
+        || compact_en.starts_with("appendix：")
+    {
+        let rest = compact_en["appendix".len()..].trim_start();
+        if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
+            return true;
+        }
+        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+            let prefix = rest[..sep_idx].trim();
+            return !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphanumeric());
+        }
+        return rest.chars().all(|c| c.is_ascii_alphanumeric());
+    }
+
+    false
+}
+
+fn clean_delta_align(direct_align: Option<&str>, target_align: Option<&str>) -> Option<String> {
+    match (direct_align, target_align) {
+        (Some(d), Some(t)) if d.eq_ignore_ascii_case(t) => None,
+        (Some(d), _) => Some(d.to_string()),
+        (None, _) => None,
+    }
+}
+
+fn clean_delta_runs(runs: &[TextRun], role_default_color: &str) -> Vec<TextRun> {
+    let role_is_black = is_near_black_color(role_default_color);
+    let mut cleaned: Vec<TextRun> = Vec::with_capacity(runs.len());
+    for run in runs {
+        let mut r = run.clone();
+        if let Some(ref c) = r.color {
+            if c.eq_ignore_ascii_case(role_default_color)
+                || (role_is_black && is_near_black_color(c))
+            {
+                r.color = None;
+            }
+        }
+        if let Some(prev) = cleaned.last_mut() {
+            if prev.bold == r.bold
+                && prev.italic == r.italic
+                && prev.underline == r.underline
+                && prev.code == r.code
+                && prev.color == r.color
+            {
+                prev.text.push_str(&r.text);
+                continue;
+            }
+        }
+        cleaned.push(r);
+    }
+    cleaned
 }
 
 fn expand_table_row(row: &ParsedTableRow) -> Vec<String> {
@@ -5659,6 +6188,8 @@ pub fn import_docx_to_ast_with_mapping(
         })
         .collect();
     let inference = infer_roles(&paragraphs);
+    let (role_map, _, numbering_enabled) =
+        resolve_effective_role_map(&inference.clusters, role_overrides);
 
     let title_fallback = Path::new(path)
         .file_stem()
@@ -5669,7 +6200,7 @@ pub fn import_docx_to_ast_with_mapping(
     let mut id_alloc = BlockIdAlloc::default();
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut seen_title = false;
-    let mut pending_table_caption: Option<String> = None;
+    let mut pending_table_caption: Option<(String, Vec<TextRun>, Option<String>)> = None;
 
     for (el_idx, elem) in parsed_doc.elements.iter().enumerate() {
         match elem {
@@ -5693,7 +6224,7 @@ pub fn import_docx_to_ast_with_mapping(
                     }
                     blocks.push(DocBlock::Table {
                         id: id_alloc.next("t"),
-                        caption: pending_table_caption.take(),
+                        caption: pending_table_caption.take().map(|(text, _, _)| text),
                         headers,
                         rows,
                         col_widths: None,
@@ -5710,6 +6241,12 @@ pub fn import_docx_to_ast_with_mapping(
                     continue;
                 }
 
+                let img_align = p
+                    .direct_align
+                    .as_deref()
+                    .filter(|a| !a.eq_ignore_ascii_case("center"))
+                    .map(str::to_string);
+
                 if let Some(ref img) = p.image {
                     if let Some(loaded) = loaded_images.get(&img.rid) {
                         match loaded {
@@ -5720,7 +6257,7 @@ pub fn import_docx_to_ast_with_mapping(
                                     alt: img.alt.clone(),
                                     caption: None,
                                     width_mm: img.width_mm,
-                                    align: p.direct_align.clone(),
+                                    align: img_align.clone(),
                                 });
                             }
                             LoadedImage::Placeholder { reason } => {
@@ -5736,7 +6273,7 @@ pub fn import_docx_to_ast_with_mapping(
                                     alt: Some(alt_label),
                                     caption: None,
                                     width_mm: img.width_mm,
-                                    align: p.direct_align.clone(),
+                                    align: img_align,
                                 });
                             }
                         }
@@ -5765,6 +6302,11 @@ pub fn import_docx_to_ast_with_mapping(
                     })
                     .unwrap_or("body");
 
+                let role_spec = role_map
+                    .get(effective_role)
+                    .or_else(|| role_map.get("body"))
+                    .map(|c| &c.spec);
+
                 if effective_role == "caption" {
                     let next_is_table = matches!(
                         parsed_doc.elements.get(el_idx + 1),
@@ -5779,26 +6321,37 @@ pub fn import_docx_to_ast_with_mapping(
                             }
                         }
                     }
+                    let cap_target_align = role_map
+                        .get("caption")
+                        .map(|c| c.spec.align.as_str())
+                        .unwrap_or("center");
+                    let cap_target_color = role_map
+                        .get("caption")
+                        .map(|c| c.spec.color.as_str())
+                        .unwrap_or("#000000");
+                    let cap_runs = clean_delta_runs(&p.runs, cap_target_color);
+                    let cap_align =
+                        clean_delta_align(p.direct_align.as_deref(), Some(cap_target_align));
                     if next_is_table {
-                        pending_table_caption = Some(p.text.clone());
+                        pending_table_caption = Some((p.text.clone(), cap_runs, cap_align));
                         continue;
                     }
                     blocks.push(DocBlock::Paragraph {
                         id: id_alloc.next("p"),
-                        runs: p.runs.clone(),
+                        runs: cap_runs,
                         indent: Some(false),
-                        align: Some(p.effective_spec.align.clone()),
+                        align: cap_align,
                     });
                     continue;
                 }
 
                 // Clear dangling pending_table_caption if a non-table paragraph appears
-                if let Some(dangling) = pending_table_caption.take() {
+                if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
                     blocks.push(DocBlock::Paragraph {
                         id: id_alloc.next("p"),
-                        runs: vec![TextRun::plain(dangling)],
+                        runs: dangling_runs,
                         indent: Some(false),
-                        align: Some("center".to_string()),
+                        align: dangling_align,
                     });
                 }
 
@@ -5823,16 +6376,31 @@ pub fn import_docx_to_ast_with_mapping(
                             "h3" => 3,
                             _ => 4,
                         };
-                        let (num_prefix, pure_text) = match split_numbering_prefix(&p.text) {
+                        let split = split_numbering_prefix(&p.text);
+                        let has_source_numbering = split.is_some() || p.prefix_kind.is_some();
+                        let (raw_num_prefix, pure_text) = match split {
                             Some((_, pref, rest)) => (Some(pref), rest),
                             None => (None, p.text.clone()),
                         };
-                        blocks.push(make_heading_block(
-                            id_alloc.next("h"),
-                            lvl,
+                        let (num_prefix, numbered) = if numbering_enabled {
+                            let is_unnumbered =
+                                !has_source_numbering && is_unnumbered_heading_title(&pure_text);
+                            (None, if is_unnumbered { Some(false) } else { None })
+                        } else {
+                            let num_flag = if raw_num_prefix.is_some() {
+                                Some(true)
+                            } else {
+                                None
+                            };
+                            (raw_num_prefix, num_flag)
+                        };
+                        blocks.push(DocBlock::Heading {
+                            id: id_alloc.next("h"),
+                            level: lvl,
+                            text: pure_text,
                             num_prefix,
-                            pure_text,
-                        ));
+                            numbered,
+                        });
                     }
                     "quote" => {
                         blocks.push(DocBlock::Quote {
@@ -5843,27 +6411,32 @@ pub fn import_docx_to_ast_with_mapping(
                         });
                     }
                     _ => {
+                        let body_color = role_spec
+                            .map(|s| s.color.as_str())
+                            .unwrap_or("#000000");
+                        let cleaned_runs = clean_delta_runs(&p.runs, body_color);
                         if p.is_list_item && overridden_role.is_none() {
                             if let Some(DocBlock::List {
                                 ordered, items, ..
                             }) = blocks.last_mut()
                             {
                                 if *ordered == p.list_ordered {
-                                    items.push(p.runs.clone());
+                                    items.push(cleaned_runs);
                                     continue;
                                 }
                             }
                             blocks.push(DocBlock::List {
                                 id: id_alloc.next("l"),
                                 ordered: p.list_ordered,
-                                items: vec![p.runs.clone()],
+                                items: vec![cleaned_runs],
                             });
                         } else {
+                            let target_align = role_spec.map(|s| s.align.as_str());
                             blocks.push(DocBlock::Paragraph {
                                 id: id_alloc.next("p"),
-                                runs: p.runs.clone(),
+                                runs: cleaned_runs,
                                 indent: None,
-                                align: p.direct_align.clone(),
+                                align: clean_delta_align(p.direct_align.as_deref(), target_align),
                             });
                         }
                     }
@@ -5872,12 +6445,12 @@ pub fn import_docx_to_ast_with_mapping(
         }
     }
 
-    if let Some(dangling) = pending_table_caption.take() {
+    if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
         blocks.push(DocBlock::Paragraph {
             id: id_alloc.next("p"),
-            runs: vec![TextRun::plain(dangling)],
+            runs: dangling_runs,
             indent: Some(false),
-            align: Some("center".to_string()),
+            align: dangling_align,
         });
     }
 
@@ -6341,7 +6914,7 @@ mod tests {
         // Verify import_docx_to_ast imports direct-formatted headings as DocBlock::Heading!
         let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
         assert_eq!(imported.title, "关于深化数字化办公改革的实施方案");
-        let h1s: Vec<(Option<&str>, &str)> = imported
+        let h1s: Vec<(Option<&str>, Option<bool>, &str)> = imported
             .blocks
             .iter()
             .filter_map(|b| match b {
@@ -6349,12 +6922,13 @@ mod tests {
                     level: 1,
                     text,
                     num_prefix,
+                    numbered,
                     ..
-                } => Some((num_prefix.as_deref(), text.as_str())),
+                } => Some((num_prefix.as_deref(), *numbered, text.as_str())),
                 _ => None,
             })
             .collect();
-        let h2s: Vec<(Option<&str>, &str)> = imported
+        let h2s: Vec<(Option<&str>, Option<bool>, &str)> = imported
             .blocks
             .iter()
             .filter_map(|b| match b {
@@ -6362,8 +6936,9 @@ mod tests {
                     level: 2,
                     text,
                     num_prefix,
+                    numbered,
                     ..
-                } => Some((num_prefix.as_deref(), text.as_str())),
+                } => Some((num_prefix.as_deref(), *numbered, text.as_str())),
                 _ => None,
             })
             .collect();
@@ -6379,14 +6954,14 @@ mod tests {
             .collect();
         assert_eq!(
             h1s,
-            vec![(Some("一、"), "总体要求"), (Some("二、"), "重点任务")]
+            vec![(None, None, "总体要求"), (None, None, "重点任务")]
         );
         assert_eq!(
             h2s,
             vec![
-                (Some("（一）"), "指导思想"),
-                (Some("（二）"), "基本原则"),
-                (Some("（一）"), "完善模板治理体系"),
+                (None, None, "指导思想"),
+                (None, None, "基本原则"),
+                (None, None, "完善模板治理体系"),
             ]
         );
         assert_eq!(paras.len(), 3);
@@ -6876,9 +7451,9 @@ mod tests {
         assert_eq!(ids1, vec!["ttl1", "sub1", "h1", "h2", "p1", "h3", "q1", "t1"]);
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { text, .. } if text == "系统架构设计说明书")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Subtitle { text, .. } if text == "技术评审版 V1.0")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1. ") && *numbered == Some(true) && text == "总体架构")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 2, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1 ") && *numbered == Some(true) && text == "核心组件")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 3, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1.1 ") && *numbered == Some(true) && text == "安全边界")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, num_prefix: None, numbered: None, text, .. } if text == "总体架构")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 2, num_prefix: None, numbered: None, text, .. } if text == "核心组件")));
+        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 3, num_prefix: None, numbered: None, text, .. } if text == "安全边界")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Quote { text, .. } if text.contains("路径穿越"))));
 
         // Deleted tracked-change text must NOT appear in imported AST or extracted text
@@ -7048,6 +7623,400 @@ mod tests {
         assert_eq!(tbl.1.len(), 2);
         assert_eq!(tbl.1[0], vec!["跨两列汇总", "", "完成"]);
         assert_eq!(tbl.1[1], vec!["二期", "研发组", ""]);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_auto_color_overrides_parent_blue_and_theme_shade_precedence() {
+        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_auto_theme_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+</Relationships>"#;
+
+        let theme_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office">
+  <a:themeElements>
+    <a:clrScheme name="Office">
+      <a:dk1><a:srgbClr val="000000"/></a:dk1>
+      <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+      <a:accent1><a:srgbClr val="C0504D"/></a:accent1>
+      <a:accent2><a:srgbClr val="2F5496"/></a:accent2>
+    </a:clrScheme>
+    <a:fontScheme name="Office">
+      <a:majorFont><a:latin typeface="Calibri"/><a:ea typeface="黑体"/></a:majorFont>
+      <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:minorFont>
+    </a:fontScheme>
+  </a:themeElements>
+</a:theme>"#;
+
+        // Heading1 uses themeColor="accent1" + themeShade="BF" (stale w:val="000000" must NOT win)
+        // Heading2 is basedOn HeadingBlue (#2F5496) and overrides with w:val="auto" -> must become #000000!
+        // Heading3 is blue (#2F5496) on style, overridden at run level with w:val="auto" -> must become #000000!
+        let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="auto"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/><w:color w:val="000000" w:themeColor="accent1" w:themeShade="BF"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ParentBlue">
+    <w:name w:val="ParentBlue"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/><w:color w:val="2F5496"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="ParentBlue"/>
+    <w:rPr><w:color w:val="auto"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3">
+    <w:name w:val="heading 3"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="24"/><w:color w:val="2F5496"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>一、主题深红标题</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>（一）样式auto覆盖父级蓝</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t>1. run级别auto覆盖父级蓝</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>正文内容段，用于验证常规背景下 auto 结算为纯黑色。</w:t></w:r></w:p>
+    <w:p>
+      <w:pPr><w:pBdr><w:left w:val="single" w:sz="24" w:color="1D4ED8"/></w:pBdr><w:shd w:val="clear" w:fill="1E3A8A"/></w:pPr>
+      <w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t>深色底纹引文里的自动颜色应当变为白色</w:t></w:r>
+    </w:p>
+    <w:tbl>
+      <w:tr>
+        <w:trPr><w:tblHeader/></w:trPr>
+        <w:tc>
+          <w:tcPr><w:shd w:val="clear" w:fill="1E3A8A"/></w:tcPr>
+          <w:p><w:r><w:rPr><w:b/><w:color w:val="auto"/></w:rPr><w:t>深蓝表头</w:t></w:r></w:p>
+        </w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t>浅底单元格</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let path = tmp_dir.join("auto_theme.docx");
+        write_synthetic_docx(
+            &path,
+            &[
+                ("word/_rels/document.xml.rels", rels_xml),
+                ("word/theme/theme1.xml", theme_xml),
+                ("word/styles.xml", styles_xml),
+                ("word/document.xml", doc_xml),
+            ],
+        );
+
+        let analysis = analyze_docx_styles(path.to_str().unwrap(), sample_gbt9704_style())
+            .expect("analyze failed");
+        // accent1 (#C0504D) + themeShade="BF" (191/255) -> ~#943634 (must NOT fall back to w:val="000000")
+        assert!(
+            is_chromatic_color(&analysis.profile.typography.h1.color),
+            "H1 should resolve themeColor+themeShade, got {}",
+            analysis.profile.typography.h1.color
+        );
+        assert_ne!(analysis.profile.typography.h1.color, "#000000");
+        assert_eq!(analysis.profile.typography.h2.color, "#000000");
+        assert_eq!(analysis.profile.typography.h3.color, "#000000");
+        assert_eq!(analysis.profile.typography.body.color, "#000000");
+        assert_eq!(analysis.profile.typography.quote.color, "#FFFFFF");
+        assert_eq!(analysis.profile.typography.table_header.color, "#FFFFFF");
+        assert_eq!(analysis.profile.typography.table_cell.color, "#000000");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_unobserved_headings_never_turn_blue_and_sync_primary_color() {
+        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_unobserved_headings_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+        // Unused Word built-in Heading1..4 in styles.xml are all blue (#2F5496 / #1F3763)
+        let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:rPr><w:color w:val="2F5496"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:rPr><w:color w:val="2F5496"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3">
+    <w:name w:val="heading 3"/>
+    <w:rPr><w:color w:val="1F3763"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading4">
+    <w:name w:val="heading 4"/>
+    <w:rPr><w:color w:val="2F5496"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+
+        // Document body only uses Normal + direct formatting for H1 (#000000) and H2 (#111111); H3 & H4 are absent!
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>一、总体目标</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="楷体"/><w:b/><w:sz w:val="28"/><w:color w:val="111111"/></w:rPr><w:t>（一）实施路径</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>这是一段纯黑正文内容，用于验证未出现的三四级标题不会回落成蓝色。</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let path = tmp_dir.join("h1_h2_only.docx");
+        write_synthetic_docx(
+            &path,
+            &[
+                ("word/_rels/document.xml.rels", rels_xml),
+                ("word/styles.xml", styles_xml),
+                ("word/document.xml", doc_xml),
+            ],
+        );
+
+        // Give base_profile preset blues (like modern-report)
+        let mut base = sample_gbt9704_style();
+        base.colors.primary = "#1D4ED8".to_string();
+        base.typography.h1.color = "#1E3A8A".to_string();
+        base.typography.h2.color = "#1E293B".to_string();
+        base.typography.h3.color = "#2563EB".to_string();
+        base.typography.h4.color = "#3B82F6".to_string();
+
+        let analysis = analyze_docx_styles(path.to_str().unwrap(), base.clone())
+            .expect("analyze failed");
+        assert_eq!(analysis.profile.typography.h1.color, "#000000");
+        assert_eq!(analysis.profile.typography.h2.color, "#111111");
+        assert_eq!(analysis.profile.typography.h3.color, "#111111");
+        assert_eq!(analysis.profile.typography.h4.color, "#111111");
+        assert_eq!(analysis.profile.colors.primary, "#000000");
+        assert!(analysis
+            .summary
+            .iter()
+            .any(|s| s.contains("未观测标题层级颜色继承") && s.contains("H3、H4") && s.contains("H2")));
+
+        // Body-only document (zero headings observed) -> H1..H4 fall back to body color & primary syncs
+        let body_only_doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>只有纯黑正文的文档，没有出现任何标题样式或直接格式标题。</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+        let body_path = tmp_dir.join("body_only.docx");
+        write_synthetic_docx(
+            &body_path,
+            &[
+                ("word/_rels/document.xml.rels", rels_xml),
+                ("word/styles.xml", styles_xml),
+                ("word/document.xml", body_only_doc),
+            ],
+        );
+        let body_analysis = analyze_docx_styles(body_path.to_str().unwrap(), base)
+            .expect("body-only analyze failed");
+        assert_eq!(body_analysis.profile.typography.h1.color, "#000000");
+        assert_eq!(body_analysis.profile.typography.h2.color, "#000000");
+        assert_eq!(body_analysis.profile.typography.h3.color, "#000000");
+        assert_eq!(body_analysis.profile.typography.h4.color, "#000000");
+        assert_eq!(body_analysis.profile.colors.primary, "#000000");
+        assert!(body_analysis
+            .summary
+            .iter()
+            .any(|s| s.contains("未观测标题层级颜色继承") && s.contains("正文")));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_import_delta_only_cleanup_align_color_and_numbered_headings() {
+        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_delta_cleanup_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ok.png"/>
+</Relationships>"#;
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:jc w:val="left"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>摘要</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="left"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>1. 总体方案</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="left"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="楷体"/><w:b/><w:sz w:val="28"/></w:rPr><w:t>1.1 技术架构</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="both"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr><w:t>普通黑字，</w:t></w:r>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="1E293B"/></w:rPr><w:t>近黑文字，</w:t></w:r>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="CC0000"/></w:rPr><w:t>重点红字</w:t></w:r>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr><w:t>。</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="both"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr><w:t>第二段同样是两端对齐，包含足够的文本长度以稳定聚类为正文角色。</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="right"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr><w:t>2026年11月29日</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="center"/></w:pPr>
+      <w:r><w:drawing><wp:inline><wp:docPr id="1" name="Img1"/><a:blip r:embed="rImg"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="right"/></w:pPr>
+      <w:r><w:drawing><wp:inline><wp:docPr id="2" name="Img2"/><a:blip r:embed="rImg"/></wp:inline></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="left"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr><w:t>参考文献</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:jc w:val="center"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:eastAsia="黑体"/><w:sz w:val="19"/><w:color w:val="000000"/></w:rPr><w:t>图1 独立题注</w:t></w:r>
+    </w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let png_1x1 = STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap();
+        let path = tmp_dir.join("delta_cleanup.docx");
+        {
+            let file = File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("word/_rels/document.xml.rels", opts).unwrap();
+            zip.write_all(rels_xml.as_bytes()).unwrap();
+            zip.start_file("word/document.xml", opts).unwrap();
+            zip.write_all(doc_xml.as_bytes()).unwrap();
+            zip.start_file("word/media/ok.png", opts).unwrap();
+            zip.write_all(&png_1x1).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let imported = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
+            .expect("import failed");
+
+        // 1. Headings when numbering.enabled == true: num_prefix stripped, only unnumbered titles get numbered = Some(false)
+        assert!(imported.blocks.iter().any(|b| matches!(
+            b,
+            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: Some(false), .. } if text == "摘要"
+        )));
+        assert!(imported.blocks.iter().any(|b| matches!(
+            b,
+            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: None, .. } if text == "总体方案"
+        )));
+        assert!(imported.blocks.iter().any(|b| matches!(
+            b,
+            DocBlock::Heading { level: 2, text, num_prefix: None, numbered: None, .. } if text == "技术架构"
+        )));
+        assert!(imported.blocks.iter().any(|b| matches!(
+            b,
+            DocBlock::Heading { level: 1, text, num_prefix: None, numbered: Some(false), .. } if text == "参考文献"
+        )));
+
+        // 2. Body paragraph matching spec.align ("justify") has align = None; deviating right-align kept
+        let body_p = imported
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                DocBlock::Paragraph { runs, align, .. }
+                    if runs.iter().any(|r| r.text.contains("重点红字")) =>
+                {
+                    Some((runs, align))
+                }
+                _ => None,
+            })
+            .expect("should find body paragraph");
+        assert_eq!(*body_p.1, None);
+        // Black/near-black runs stripped to color = None (and coalesced); chromatic #CC0000 preserved!
+        assert_eq!(body_p.0.len(), 3);
+        assert_eq!(body_p.0[0].text, "普通黑字，近黑文字，");
+        assert_eq!(body_p.0[0].color, None);
+        assert_eq!(body_p.0[1].text, "重点红字");
+        assert_eq!(body_p.0[1].color.as_deref(), Some("#CC0000"));
+        assert_eq!(body_p.0[2].text, "。");
+        assert_eq!(body_p.0[2].color, None);
+
+        let date_p = imported
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                DocBlock::Paragraph { runs, align, .. }
+                    if runs.iter().any(|r| r.text.contains("2026年11月29日")) =>
+                {
+                    Some(align)
+                }
+                _ => None,
+            })
+            .expect("should find right-aligned date paragraph");
+        assert_eq!(date_p.as_deref(), Some("right"));
+
+        // 3. Images: center -> None, right -> Some("right")
+        let img_aligns: Vec<Option<&str>> = imported
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                DocBlock::Image { align, .. } => Some(align.as_deref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(img_aligns, vec![None, Some("right")]);
+
+        // 4. Standalone caption with default center align -> align = None, black run color = None
+        let cap_p = imported
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                DocBlock::Paragraph { runs, align, .. }
+                    if runs.iter().any(|r| r.text.contains("图1 独立题注")) =>
+                {
+                    Some((runs, align))
+                }
+                _ => None,
+            })
+            .expect("should find standalone caption paragraph");
+        assert_eq!(*cap_p.1, None);
+        assert_eq!(cap_p.0[0].color, None);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

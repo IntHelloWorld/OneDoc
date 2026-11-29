@@ -311,6 +311,14 @@ pub struct HeadingNumbering {
     pub h2_pattern: String,
     pub h3_pattern: String,
     pub h4_pattern: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnumbered_titles: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,8 +420,6 @@ pub struct WorkspaceFileContent {
     pub name: String,
     pub kind: String,
     pub content: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub document: Option<DocDocument>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -511,5 +517,52 @@ mod tests {
             }
             _ => panic!("expected Heading"),
         }
+    }
+
+    #[test]
+    fn test_heading_numbering_new_optional_fields_and_unknown_tolerance() {
+        // Legacy JSON without new optional fields parses and omits None on re-serialize
+        let legacy_json = r#"{
+            "enabled": true,
+            "h1Pattern": "{zh1}、",
+            "h2Pattern": "（{zh2}）",
+            "h3Pattern": "{n3}.",
+            "h4Pattern": "（{n4}）"
+        }"#;
+        let legacy: HeadingNumbering = serde_json::from_str(legacy_json).expect("legacy numbering");
+        assert_eq!(legacy.scheme_id, None);
+        assert_eq!(legacy.suffix, None);
+        assert_eq!(legacy.unnumbered_titles, None);
+        assert_eq!(legacy.export_mode, None);
+        let legacy_ser = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_ser.contains("schemeId"));
+        assert!(!legacy_ser.contains("suffix"));
+        assert!(!legacy_ser.contains("unnumberedTitles"));
+        assert!(!legacy_ser.contains("exportMode"));
+
+        // New TS fields + unknown future field deserialize cleanly and preserve known fields
+        let extended_json = r#"{
+            "enabled": true,
+            "h1Pattern": "{n1}. ",
+            "h2Pattern": "{n1}.{n2} ",
+            "h3Pattern": "{n1}.{n2}.{n3} ",
+            "h4Pattern": "({n4}) ",
+            "schemeId": "academic",
+            "suffix": "space",
+            "unnumberedTitles": ["摘要", "参考文献"],
+            "exportMode": "text",
+            "futureUnknownField": 42
+        }"#;
+        let ext: HeadingNumbering = serde_json::from_str(extended_json).expect("extended numbering");
+        assert_eq!(ext.scheme_id.as_deref(), Some("academic"));
+        assert_eq!(ext.suffix.as_deref(), Some("space"));
+        assert_eq!(
+            ext.unnumbered_titles.as_deref(),
+            Some(&["摘要".to_string(), "参考文献".to_string()][..])
+        );
+        assert_eq!(ext.export_mode.as_deref(), Some("text"));
+        let ext_ser = serde_json::to_string(&ext).unwrap();
+        assert!(ext_ser.contains("\"schemeId\":\"academic\""));
+        assert!(ext_ser.contains("\"unnumberedTitles\":[\"摘要\",\"参考文献\"]"));
     }
 }

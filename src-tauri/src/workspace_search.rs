@@ -15,19 +15,24 @@ pub struct WorkspaceSearchHit {
     pub match_count: usize,
 }
 
+const MAX_PLAIN_TEXT_SEARCH_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
+
 fn should_ignore_name(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
-            name,
-            "node_modules" | "target" | "dist" | "build" | "__pycache__"
+            name.to_ascii_lowercase().as_str(),
+            "node_modules"
+                | "target"
+                | "dist"
+                | "build"
+                | "__pycache__"
+                | "package-lock.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
         )
 }
 
 fn detect_searchable_kind(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
-    if name.ends_with(".onedoc.json") {
-        return Some("onedoc");
-    }
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -37,83 +42,28 @@ fn detect_searchable_kind(path: &Path) -> Option<&'static str> {
         Some("od") => Some("od"),
         Some("docx") => Some("docx"),
         Some("md") | Some("markdown") => Some("md"),
-        Some("txt") => Some("txt"),
+        Some("txt") | Some("json") => Some("txt"),
         Some("pdf") => Some("pdf"),
         _ => None,
-    }
-}
-
-fn collect_onedoc_text_lines(val: &serde_json::Value, out: &mut Vec<String>) {
-    match val {
-        serde_json::Value::Object(map) => {
-            if let Some(title) = map.get("title").and_then(|v| v.as_str()) {
-                if !title.trim().is_empty() {
-                    out.push(title.to_string());
-                }
-            }
-            for (k, v) in map {
-                // Skip structural metadata fields so searches match document prose, not UUIDs/keys
-                if matches!(
-                    k.as_str(),
-                    "id" | "type" | "styleProfileId" | "updatedAt" | "title" | "language" | "variant" | "style" | "align" | "src" | "breakType" | "orientation" | "pageNumberStyle"
-                ) {
-                    continue;
-                }
-                collect_onedoc_text_lines(v, out);
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            // If array of TextRun objects, join their text into one line
-            let is_runs = !arr.is_empty()
-                && arr.iter().all(|item| {
-                    item.as_object()
-                        .map(|o| o.contains_key("text") && !o.contains_key("type"))
-                        .unwrap_or(false)
-                });
-            if is_runs {
-                let joined: String = arr
-                    .iter()
-                    .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-                    .collect();
-                if !joined.trim().is_empty() {
-                    out.push(joined);
-                }
-            } else {
-                for item in arr {
-                    collect_onedoc_text_lines(item, out);
-                }
-            }
-        }
-        serde_json::Value::String(s) => {
-            for line in s.lines() {
-                if !line.trim().is_empty() {
-                    out.push(line.to_string());
-                }
-            }
-        }
-        _ => {}
     }
 }
 
 fn read_searchable_lines(path: &Path, kind: &str) -> Option<Vec<String>> {
     let path_str = path.to_string_lossy();
     match kind {
-        "md" | "txt" => {
+        "md" => {
+            let content = fs::read_to_string(path).ok()?;
+            Some(content.lines().map(|l| l.to_string()).collect())
+        }
+        "txt" => {
+            let meta = fs::metadata(path).ok()?;
+            if meta.len() > MAX_PLAIN_TEXT_SEARCH_BYTES {
+                return None;
+            }
             let content = fs::read_to_string(path).ok()?;
             Some(content.lines().map(|l| l.to_string()).collect())
         }
         "od" => crate::od_format::extract_od_plain_lines(path).ok(),
-        "onedoc" => {
-            let raw = fs::read_to_string(path).ok()?;
-            if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                let mut lines = Vec::new();
-                collect_onedoc_text_lines(&json_val, &mut lines);
-                if !lines.is_empty() {
-                    return Some(lines);
-                }
-            }
-            Some(raw.lines().map(|l| l.to_string()).collect())
-        }
         "docx" => {
             let text = crate::docx_inspector::extract_docx_text(&path_str).ok()?;
             Some(text.lines().map(|l| l.to_string()).collect())
@@ -285,10 +235,16 @@ mod tests {
         // Ignored & excluded files that contain the keyword
         fs::write(dir.join(".git/config"), "QuantumTarget ignored").unwrap();
         fs::write(dir.join("node_modules/pkg.txt"), "QuantumTarget ignored").unwrap();
+        fs::write(dir.join("package-lock.json"), "QuantumTarget ignored").unwrap();
         fs::write(dir.join("budget.xlsx"), "QuantumTarget excluded").unwrap();
         fs::write(dir.join("table.csv"), "QuantumTarget excluded").unwrap();
 
-        // Supported .md and .txt
+        // Oversized > 2MB .json/.txt files must be skipped
+        let mut oversized = "QuantumTarget ".to_string();
+        oversized.push_str(&"x".repeat((MAX_PLAIN_TEXT_SEARCH_BYTES as usize) + 1024));
+        fs::write(dir.join("huge.json"), &oversized).unwrap();
+
+        // Supported .md, .txt, and .json (including legacy .onedoc.json as plain txt)
         fs::write(
             dir.join("notes.md"),
             "# 调研记录\n这里包含 QuantumTarget 与 quantumtarget 两次命中\n",
@@ -296,7 +252,7 @@ mod tests {
         .unwrap();
         fs::write(dir.join("docs/ref.txt"), "第二行参考资料\nQuantumTarget 指标说明\n").unwrap();
 
-        // Supported .onedoc.json
+        // .onedoc.json and .json indexed as plain text (kind == "txt")
         let onedoc = DocDocument {
             id: "d1".to_string(),
             title: "技术方案".to_string(),
@@ -314,6 +270,7 @@ mod tests {
             serde_json::to_string_pretty(&onedoc).unwrap(),
         )
         .unwrap();
+        fs::write(dir.join("config.json"), "{\"target\":\"QuantumTarget\"}\n").unwrap();
 
         // Supported .docx & .od
         let style = sample_gbt9704_style();
@@ -381,12 +338,24 @@ mod tests {
         assert!(kinds.contains(&"md"));
         assert!(kinds.contains(&"txt"));
         assert!(kinds.contains(&"od"));
-        assert!(kinds.contains(&"onedoc"));
+        assert!(!kinds.contains(&"onedoc"));
         assert!(kinds.contains(&"docx"));
         assert!(kinds.contains(&"pdf"));
+        let json_hit = hits
+            .iter()
+            .find(|h| h.name == "plan.onedoc.json")
+            .expect("legacy .onedoc.json should still be searchable as txt");
+        assert_eq!(json_hit.kind, "txt");
+        let cfg_hit = hits
+            .iter()
+            .find(|h| h.name == "config.json")
+            .expect("regular .json should be searchable as txt");
+        assert_eq!(cfg_hit.kind, "txt");
         assert!(hits.iter().all(|h| {
             !h.relative_path.contains(".git")
                 && !h.relative_path.contains("node_modules")
+                && h.name != "package-lock.json"
+                && h.name != "huge.json"
                 && !h.relative_path.ends_with(".xlsx")
                 && !h.relative_path.ends_with(".csv")
         }));

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <pre id="c1" data-lang="rust"><code><![CDATA[fn check(a: i32, b: i32) -> bool {
+  <pre data-lang="rust"><code><![CDATA[fn check(a: i32, b: i32) -> bool {
     // edge token: ]]]]><![CDATA[>
     a < b && b > 0
 }]]></code></pre>

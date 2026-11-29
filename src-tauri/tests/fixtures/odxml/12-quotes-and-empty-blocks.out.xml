@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <blockquote id="q1" data-variant="warning" data-title="注意事项">第一段说明<br/>第二段说明</blockquote>
-  <p id="p-empty"></p>
-  <table id="t1">
+  <blockquote data-variant="warning" data-title="注意事项">第一段说明<br/>第二段说明</blockquote>
+  <p></p>
+  <table>
     <thead>
       <tr><th>A</th><th>B</th></tr>
     </thead>

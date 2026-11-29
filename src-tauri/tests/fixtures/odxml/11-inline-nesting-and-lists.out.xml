@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <p id="p1"><b><i><u><code><span color="#1D4ED8">全样式</span></code></u></i></b> 与 普通<br/>换行</p>
-  <ol id="l1">
+  <p><b><i><u><code><span color="#1D4ED8">全样式</span></code></u></i></b> 与 普通<br/>换行</p>
+  <ol>
     <li>第一项：<b>加粗</b></li>
     <li>第二项：<i>斜体</i></li>
   </ol>
-  <ul id="l2">
+  <ul>
     <li>无序项</li>
   </ul>
 </od-doc>

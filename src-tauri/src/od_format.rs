@@ -1,4 +1,4 @@
-use crate::docx_compiler::compile_docx_bytes_with_assets;
+use crate::docx_compiler::compile_docx_bytes_with_assets_with_compression;
 use crate::models::{
     DocBlock, DocDocument, OdManifest, OdPackagePayload, OdSaveResult, StyleProfile, TextRun,
 };
@@ -489,26 +489,24 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
 
     for block in blocks {
         match block {
-            DocBlock::Title { id, text } => {
+            DocBlock::Title { text, .. } => {
                 out.push_str(&format!(
-                    "  <od-title id=\"{}\">{}</od-title>\n",
-                    escape_xml_attr(id),
+                    "  <od-title>{}</od-title>\n",
                     escape_xml_text(text)
                 ));
             }
-            DocBlock::Subtitle { id, text } => {
+            DocBlock::Subtitle { text, .. } => {
                 out.push_str(&format!(
-                    "  <od-subtitle id=\"{}\">{}</od-subtitle>\n",
-                    escape_xml_attr(id),
+                    "  <od-subtitle>{}</od-subtitle>\n",
                     escape_xml_text(text)
                 ));
             }
             DocBlock::Heading {
-                id,
                 level,
                 text,
                 num_prefix,
                 numbered,
+                ..
             } => {
                 let lvl = (*level).clamp(1, 4);
                 let num_attr = if *numbered == Some(false) {
@@ -516,25 +514,20 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 } else {
                     ""
                 };
-                out.push_str(&format!(
-                    "  <h{} id=\"{}\"{}>",
-                    lvl,
-                    escape_xml_attr(id),
-                    num_attr
-                ));
-                if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.is_empty()) {
+                out.push_str(&format!("  <h{}{}>", lvl, num_attr));
+                if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
                     out.push_str(&format!("<num>{}</num>", escape_xml_text(prefix)));
                 }
                 out.push_str(&escape_xml_text(text));
                 out.push_str(&format!("</h{}>\n", lvl));
             }
             DocBlock::Paragraph {
-                id,
                 runs,
                 indent,
                 align,
+                ..
             } => {
-                out.push_str(&format!("  <p id=\"{}\"", escape_xml_attr(id)));
+                out.push_str("  <p");
                 if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" align=\"{}\"", escape_xml_attr(a)));
                 }
@@ -545,9 +538,9 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str(&serialize_runs_xml(runs));
                 out.push_str("</p>\n");
             }
-            DocBlock::List { id, ordered, items } => {
+            DocBlock::List { ordered, items, .. } => {
                 let tag = if *ordered { "ol" } else { "ul" };
-                out.push_str(&format!("  <{} id=\"{}\">\n", tag, escape_xml_attr(id)));
+                out.push_str(&format!("  <{}>\n", tag));
                 for item in items {
                     out.push_str("    <li>");
                     out.push_str(&serialize_runs_xml(item));
@@ -556,12 +549,12 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str(&format!("  </{}>\n", tag));
             }
             DocBlock::Quote {
-                id,
                 title,
                 text,
                 variant,
+                ..
             } => {
-                out.push_str(&format!("  <blockquote id=\"{}\"", escape_xml_attr(id)));
+                out.push_str("  <blockquote");
                 if let Some(v) = variant.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-variant=\"{}\"", escape_xml_attr(v)));
                 }
@@ -572,8 +565,8 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str(&escape_xml_text_with_br(text));
                 out.push_str("</blockquote>\n");
             }
-            DocBlock::CodeBlock { id, language, code } => {
-                out.push_str(&format!("  <pre id=\"{}\"", escape_xml_attr(id)));
+            DocBlock::CodeBlock { language, code, .. } => {
+                out.push_str("  <pre");
                 if let Some(lang) = language.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-lang=\"{}\"", escape_xml_attr(lang)));
                 }
@@ -582,7 +575,6 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str("]]></code></pre>\n");
             }
             DocBlock::Table {
-                id,
                 caption,
                 headers,
                 rows,
@@ -590,8 +582,9 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 col_aligns,
                 header_runs,
                 row_runs,
+                ..
             } => {
-                out.push_str(&format!("  <table id=\"{}\"", escape_xml_attr(id)));
+                out.push_str("  <table");
                 if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
                     let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();
                     out.push_str(&format!(" data-col-widths=\"{}\"", escape_xml_attr(&s.join(","))));
@@ -671,14 +664,14 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str("    </tbody>\n  </table>\n");
             }
             DocBlock::Image {
-                id,
                 src,
                 alt,
                 caption,
                 width_mm,
                 align,
+                ..
             } => {
-                out.push_str(&format!("  <figure id=\"{}\"", escape_xml_attr(id)));
+                out.push_str("  <figure");
                 if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-align=\"{}\"", escape_xml_attr(a)));
                 }
@@ -701,11 +694,9 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str("</figure>\n");
             }
             DocBlock::Toc {
-                id,
-                title,
-                max_level,
+                title, max_level, ..
             } => {
-                out.push_str(&format!("  <od-toc id=\"{}\"", escape_xml_attr(id)));
+                out.push_str("  <od-toc");
                 if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" title=\"{}\"", escape_xml_attr(t)));
                 }
@@ -715,7 +706,6 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str(" />\n");
             }
             DocBlock::SectionBreak {
-                id,
                 break_type,
                 orientation,
                 page_number_style,
@@ -724,11 +714,9 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 header_text,
                 footer_text,
                 label,
+                ..
             } => {
-                out.push_str(&format!(
-                    "  <od-section-break id=\"{}\"",
-                    escape_xml_attr(id)
-                ));
+                out.push_str("  <od-section-break");
                 if let Some(v) = break_type.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" break-type=\"{}\"", escape_xml_attr(v)));
                 }
@@ -758,15 +746,15 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 }
                 out.push_str(" />\n");
             }
-            DocBlock::Divider { id, style } => {
-                out.push_str(&format!("  <hr id=\"{}\"", escape_xml_attr(id)));
+            DocBlock::Divider { style, .. } => {
+                out.push_str("  <hr");
                 if let Some(st) = style.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-style=\"{}\"", escape_xml_attr(st)));
                 }
                 out.push_str(" />\n");
             }
-            DocBlock::PageBreak { id } => {
-                out.push_str(&format!("  <od-page-break id=\"{}\" />\n", escape_xml_attr(id)));
+            DocBlock::PageBreak { .. } => {
+                out.push_str("  <od-page-break />\n");
             }
         }
     }
@@ -2259,26 +2247,6 @@ pub fn write_od_file_with_source(
     })
 }
 
-pub fn migrate_onedoc_json_to_od(
-    onedoc_json_path: &Path,
-    template_snapshot: &StyleProfile,
-    target_od_path: &Path,
-) -> Result<String, String> {
-    let raw = fs::read_to_string(onedoc_json_path)
-        .map_err(|e| format!("读取旧 .onedoc.json 文件失败: {e}"))?;
-    let doc: DocDocument =
-        serde_json::from_str(&raw).map_err(|e| format!("解析旧 .onedoc.json 失败: {e}"))?;
-    let workspace_hint = onedoc_json_path.parent();
-    let res = write_od_file(
-        target_od_path,
-        &doc,
-        template_snapshot,
-        &BTreeMap::new(),
-        workspace_hint,
-    )?;
-    Ok(res.path)
-}
-
 pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
     let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
@@ -2409,7 +2377,13 @@ pub fn compile_od_preview_base64(
         Some(p) if p.is_file() => Some(load_od_assets_map(p)?),
         _ => None,
     };
-    let docx_bytes = compile_docx_bytes_with_assets(doc, style, workspace_root, assets_map.as_ref())?;
+    let docx_bytes = compile_docx_bytes_with_assets_with_compression(
+        doc,
+        style,
+        workspace_root,
+        assets_map.as_ref(),
+        CompressionMethod::Stored,
+    )?;
     Ok(STANDARD.encode(docx_bytes))
 }
 
@@ -2570,8 +2544,9 @@ mod tests {
         ];
 
         let xml = blocks_to_od_xml(&blocks);
-        assert!(xml.contains("<h1 id=\"h1\"><num>一、</num>总体要求</h1>"));
-        assert!(xml.contains("<h1 id=\"h-abs\" numbered=\"false\">摘要</h1>"));
+        assert!(!xml.contains("id=\""));
+        assert!(xml.contains("<h1><num>一、</num>总体要求</h1>"));
+        assert!(xml.contains("<h1 numbered=\"false\">摘要</h1>"));
         assert!(xml.contains("]]]]><![CDATA[>"));
 
         let (parsed, warnings) = od_xml_to_blocks(&xml).expect("parse failed");
@@ -2749,6 +2724,15 @@ mod tests {
         .expect("compile_od_preview_base64 failed");
         let docx_bytes = STANDARD.decode(&b64_docx).unwrap();
         let mut docx_zip = ZipArchive::new(Cursor::new(docx_bytes)).unwrap();
+        for i in 0..docx_zip.len() {
+            let entry = docx_zip.by_index(i).unwrap();
+            assert_eq!(
+                entry.compression(),
+                CompressionMethod::Stored,
+                "preview DOCX ZIP entry {} must use Stored compression",
+                entry.name()
+            );
+        }
         assert!(docx_zip.by_name("word/media/image1.png").is_ok());
         assert!(docx_zip.by_name("word/media/image2.png").is_ok());
         assert!(docx_zip.by_name("word/media/image3.gif").is_ok());
@@ -2854,14 +2838,14 @@ mod tests {
     }
 
     #[test]
-    fn test_migrate_onedoc_json_save_as_and_unclosed_xml_rejection() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_mig_{}", Uuid::new_v4()));
+    fn test_od_save_as_asset_inheritance_and_unclosed_xml_rejection() {
+        let dir = std::env::temp_dir().join(format!("onedoc_od_saveas_{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let style = sample_gbt9704_style();
 
-        let legacy_doc = DocDocument {
-            id: "legacy-1".to_string(),
-            title: "旧版迁移测试".to_string(),
+        let doc = DocDocument {
+            id: "doc-saveas-1".to_string(),
+            title: "另存为测试".to_string(),
             style_profile_id: style.id.clone(),
             updated_at: "2026-11-28T00:00:00Z".to_string(),
             blocks: vec![
@@ -2869,7 +2853,7 @@ mod tests {
                     id: "h1".to_string(),
                     level: 1,
                     text: "概述".to_string(),
-                    num_prefix: Some("一、".to_string()),
+                    num_prefix: None,
                     numbered: None,
                 },
                 DocBlock::Image {
@@ -2878,17 +2862,15 @@ mod tests {
                     alt: Some("logo".to_string()),
                     caption: None,
                     width_mm: Some(40.0),
-                    align: Some("center".to_string()),
+                    align: None,
                 },
             ],
         };
-        let legacy_json = dir.join("old.onedoc.json");
-        fs::write(&legacy_json, serde_json::to_string_pretty(&legacy_doc).unwrap()).unwrap();
 
-        let target_od = dir.join("migrated.od");
-        migrate_onedoc_json_to_od(&legacy_json, &style, &target_od)
-            .expect("migrate_onedoc_json_to_od failed");
-        let loaded = read_od_file(&target_od).expect("read migrated .od failed");
+        let target_od = dir.join("source.od");
+        write_od_file(&target_od, &doc, &style, &BTreeMap::new(), Some(&dir))
+            .expect("write_od_file failed");
+        let loaded = read_od_file(&target_od).expect("read source .od failed");
         assert_eq!(loaded.assets.len(), 1);
         assert!(loaded.document.blocks.iter().any(|b| matches!(
             b,
@@ -2925,6 +2907,67 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
+        let blocks = vec![
+            DocBlock::Title {
+                id: "ttl9".to_string(),
+                text: "标题".to_string(),
+            },
+            DocBlock::Heading {
+                id: "h9".to_string(),
+                level: 2,
+                text: "自动编号章节".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "h10".to_string(),
+                level: 2,
+                text: "空前缀章节".to_string(),
+                num_prefix: Some("".to_string()),
+                numbered: Some(false),
+            },
+            DocBlock::Paragraph {
+                id: "p9".to_string(),
+                runs: vec![TextRun::plain("正文内容")],
+                indent: None,
+                align: None,
+            },
+        ];
+        let xml = blocks_to_od_xml(&blocks);
+        assert!(!xml.contains("id="));
+        assert!(!xml.contains("<num>"));
+        assert!(xml.contains("<h2>自动编号章节</h2>"));
+        assert!(xml.contains("<h2 numbered=\"false\">空前缀章节</h2>"));
+        assert!(xml.contains("<p>正文内容</p>"));
+
+        // Parser MUST continue reading legacy .od XML containing explicit id="..." and <num>
+        let legacy_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <od-title id="legacy-t">旧标题</od-title>
+  <h3 id="h6"><num>（一）</num>漏洞挖掘面临的突出矛盾</h3>
+  <p id="p2" align="justify">旧正文</p>
+</od-doc>"#;
+        let (parsed, warnings) = od_xml_to_blocks(legacy_xml).expect("legacy parse failed");
+        assert!(warnings.is_empty());
+        assert!(matches!(&parsed[0], DocBlock::Title { id, text } if id == "legacy-t" && text == "旧标题"));
+        assert!(matches!(
+            &parsed[1],
+            DocBlock::Heading { id, level: 3, num_prefix, text, .. }
+                if id == "h6" && num_prefix.as_deref() == Some("（一）") && text == "漏洞挖掘面临的突出矛盾"
+        ));
+        assert!(matches!(
+            &parsed[2],
+            DocBlock::Paragraph { id, align, .. } if id == "p2" && align.as_deref() == Some("justify")
+        ));
+
+        // Re-serializing legacy blocks strips id attributes cleanly
+        let reserialized = blocks_to_od_xml(&parsed);
+        assert!(!reserialized.contains("id=\""));
+        assert!(reserialized.contains("<h3><num>（一）</num>漏洞挖掘面临的突出矛盾</h3>"));
     }
 
     #[test]

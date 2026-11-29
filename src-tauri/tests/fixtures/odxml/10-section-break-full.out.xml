@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <od-toc id="toc1" title="目 录" max-level="3" />
-  <od-section-break id="sb1" break-type="nextPage" orientation="landscape" page-number-style="lowerRoman" page-number-start="1" different-first-page="true" header-text="附录页眉" footer-text="附录页脚" label="横向宽表节" />
-  <hr id="hr1" data-style="double_red" />
-  <od-page-break id="pb1" />
+  <od-toc title="目 录" max-level="3" />
+  <od-section-break break-type="nextPage" orientation="landscape" page-number-style="lowerRoman" page-number-start="1" different-first-page="true" header-text="附录页眉" footer-text="附录页脚" label="横向宽表节" />
+  <hr data-style="double_red" />
+  <od-page-break />
 </od-doc>

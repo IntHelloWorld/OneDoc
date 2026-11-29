@@ -1,6 +1,25 @@
+use onedoc_lib::models::DocBlock;
 use onedoc_lib::od_format::{blocks_to_od_xml, od_xml_to_blocks};
 use std::fs;
 use std::path::PathBuf;
+
+fn block_id(b: &DocBlock) -> &str {
+    match b {
+        DocBlock::Title { id, .. }
+        | DocBlock::Subtitle { id, .. }
+        | DocBlock::Heading { id, .. }
+        | DocBlock::Paragraph { id, .. }
+        | DocBlock::List { id, .. }
+        | DocBlock::Quote { id, .. }
+        | DocBlock::CodeBlock { id, .. }
+        | DocBlock::Table { id, .. }
+        | DocBlock::Divider { id, .. }
+        | DocBlock::PageBreak { id }
+        | DocBlock::Image { id, .. }
+        | DocBlock::Toc { id, .. }
+        | DocBlock::SectionBreak { id, .. } => id.as_str(),
+    }
+}
 
 fn normalize_lf(s: &str) -> String {
     s.replace("\r\n", "\n")
@@ -51,6 +70,16 @@ fn test_odxml_cross_language_fixtures() {
 
         let (blocks, _warnings) = od_xml_to_blocks(&input_xml)
             .unwrap_or_else(|e| panic!("fixture {name} failed to parse: {e}"));
+        if name == "01-missing-dup-reserved-ids.in.xml" {
+            let ids: Vec<&str> = blocks.iter().map(block_id).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    "ttl1", "sub1", "h1", "p2", "p1", "p3", "l1", "q1", "c1", "t1", "img1", "toc1",
+                    "sb1", "hr1", "pb1"
+                ]
+            );
+        }
         let actual_xml = blocks_to_od_xml(&blocks);
 
         assert_eq!(

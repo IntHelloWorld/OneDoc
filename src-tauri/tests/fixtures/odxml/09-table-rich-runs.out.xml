@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">
-  <table id="t1" data-col-widths="1,2.5,1.5" data-col-aligns="center,left,right">
+  <table data-col-widths="1,2.5,1.5" data-col-aligns="center,left,right">
     <caption>表1 能力矩阵</caption>
     <thead>
       <tr><th><b><span color="#1D4ED8">模块</span></b></th><th>说明</th><th>状态</th></tr>
@@ -9,7 +9,7 @@
       <tr><td><code>core</code></td><td><b>核心</b><i>调度</i><br/>第二行</td><td><u>已完成</u></td></tr>
     </tbody>
   </table>
-  <table id="t2">
+  <table>
     <thead>
       <tr><th>简表列1</th><th>简表列2</th></tr>
     </thead>

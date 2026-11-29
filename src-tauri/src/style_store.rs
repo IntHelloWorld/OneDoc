@@ -630,7 +630,7 @@ fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
         1 => tokens[0] == "schemaVersion",
         2 => {
-            tokens[0] == "headerFooter"
+            (tokens[0] == "headerFooter"
                 && matches!(
                     tokens[1].as_str(),
                     "differentFirstPage"
@@ -638,7 +638,12 @@ fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
                         | "evenHeaderText"
                         | "firstPageHeaderText"
                         | "firstPageFooterText"
-                )
+                ))
+                || (tokens[0] == "numbering"
+                    && matches!(
+                        tokens[1].as_str(),
+                        "schemeId" | "suffix" | "unnumberedTitles" | "exportMode"
+                    ))
         }
         3 => {
             tokens[0] == "typography"
@@ -915,6 +920,14 @@ mod tests {
             "/typography/h1/keepWithNext".to_string(),
             serde_json::json!(true),
         );
+        overrides.insert(
+            "/numbering/schemeId".to_string(),
+            serde_json::json!("academic"),
+        );
+        overrides.insert(
+            "/numbering/unnumberedTitles".to_string(),
+            serde_json::json!(["摘要", "参考文献"]),
+        );
         // Orphan pointer must warn instead of crashing
         overrides.insert(
             "/legacyRemovedSection/foo".to_string(),
@@ -931,6 +944,11 @@ mod tests {
         assert!(effective.header_footer.show_header);
         assert_eq!(effective.header_footer.different_first_page, Some(true));
         assert_eq!(effective.typography.h1.keep_with_next, Some(true));
+        assert_eq!(effective.numbering.scheme_id.as_deref(), Some("academic"));
+        assert_eq!(
+            effective.numbering.unnumbered_titles.as_deref(),
+            Some(&["摘要".to_string(), "参考文献".to_string()][..])
+        );
         assert_eq!(warnings.len(), 2);
 
         // Invalid printable width (marginLeft + marginRight >= widthMm) must fail!
