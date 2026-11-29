@@ -9,9 +9,9 @@ import {
   Sparkles,
   Wand2,
 } from "lucide-react";
-import { sendAgentPrompt } from "../lib/agentEngine";
-import { useAppStore } from "../store/useAppStore";
-import type { LintIssue } from "../types/document";
+import { sendAgentPrompt } from "../../lib/agentEngine";
+import { useAppStore } from "../../store/useAppStore";
+import type { LintIssue } from "../../types/document";
 
 function ScoreRing({ score }: { score: number }) {
   const radius = 19;

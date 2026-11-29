@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
-import { FileTreeSidebar } from "./components/FileTreeSidebar";
+import { FileTreeSidebar } from "./components/sidebar/FileTreeSidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
 import { StyleStudioModal } from "./components/StyleStudioModal";
-import { TitleBar } from "./components/TitleBar";
+import { TitleBar } from "./components/titlebar/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { bindAgentStoreLifecycle, initPiSidecar } from "./lib/agentEngine";
 import {

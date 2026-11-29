@@ -22,12 +22,12 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { pathsEqual } from "../lib/pathUtils";
+import { pathsEqual } from "../../lib/pathUtils";
 import {
   buildDisplayFileTree,
   type DisplayFileTreeNode,
-} from "../lib/workspaceSync";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/workspaceSync";
+import { useAppStore } from "../../store/useAppStore";
 import { LintPanel } from "./LintPanel";
 import { OutlinePanel } from "./OutlinePanel";
 

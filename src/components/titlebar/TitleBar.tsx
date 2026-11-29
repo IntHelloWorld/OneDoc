@@ -14,9 +14,9 @@ import {
   Sparkles,
   Undo2,
 } from "lucide-react";
-import { isWorkspaceTrackedPath } from "../lib/pathUtils";
-import { useAppStore } from "../store/useAppStore";
-import type { ViewMode } from "../types/workspace";
+import { isWorkspaceTrackedPath } from "../../lib/pathUtils";
+import { useAppStore } from "../../store/useAppStore";
+import type { ViewMode } from "../../types/workspace";
 
 export function TitleBar() {
   const workspacePath = useAppStore((s) => s.workspacePath);

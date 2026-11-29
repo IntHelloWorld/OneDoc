@@ -6,12 +6,12 @@ import {
   SeparatorHorizontal,
   Sparkles,
 } from "lucide-react";
-import { computeHeadingDisplay } from "../lib/headingNumbering";
+import { computeHeadingDisplay } from "../../lib/headingNumbering";
 import {
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
-} from "../lib/styleCssMapper";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/styleCssMapper";
+import { useAppStore } from "../../store/useAppStore";
 
 type OutlineEntry =
   | { kind: "title"; id: string; text: string }

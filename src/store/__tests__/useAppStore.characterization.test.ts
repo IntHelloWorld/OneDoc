@@ -689,6 +689,7 @@ describe("useAppStore P0 characterization suite", () => {
     const outlineSource = readRepoTextFile(
       "src",
       "components",
+      "sidebar",
       "OutlinePanel.tsx"
     );
     const entriesMemoMatch = outlineSource.match(
