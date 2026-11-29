@@ -3,6 +3,7 @@ import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
+import { isNonSemanticDocument } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   computeStyleFingerprint,
@@ -25,10 +26,7 @@ import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { AppState, StoreGet, StoreSet } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
-import {
-  deriveDocumentRepresentations,
-  isNonSemanticDocument,
-} from "./documentHelpers";
+import { deriveDocumentRepresentations } from "./documentHelpers";
 import {
   STORAGE_CUSTOM_STYLES_KEY,
   computeTemplateUpgradeBanner,

@@ -3,6 +3,10 @@ import {
   cloneStyleProfile,
 } from "../../presets/stylePresets";
 import {
+  isEditableDocumentKind,
+  isNonSemanticDocument,
+} from "../../lib/docUtils";
+import {
   computeHeadingNumbers,
   findReferencesToChangedNumbers,
 } from "../../lib/numbering";
@@ -25,11 +29,7 @@ import type {
   WorkspaceRuntimeContext,
 } from "../types";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
-import {
-  deriveDocumentRepresentations,
-  isEditableDocumentKind,
-  isNonSemanticDocument,
-} from "../services/documentHelpers";
+import { deriveDocumentRepresentations } from "../services/documentHelpers";
 import { createDocxImportActions } from "../services/docxImportService";
 import {
   IDENTITY_OVERRIDE_POINTERS,

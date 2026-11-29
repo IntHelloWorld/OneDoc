@@ -9,55 +9,12 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { parsePdfPages } from "../../lib/docUtils";
 import { useAppStore } from "../../store/useAppStore";
 
 interface PdfPreviewPaneProps {
   filePath: string;
   fileName: string;
-}
-
-interface PdfPageSection {
-  pageNum: number;
-  text: string;
-}
-
-const PAGE_MARKER_RE = /^---\s*第\s*(\d+)\s*页\s*---\s*$/;
-
-function parsePdfPages(rawText: string): PdfPageSection[] {
-  const normalized = rawText.replace(/\r\n/g, "\n");
-  if (!normalized.trim()) return [];
-
-  const lines = normalized.split("\n");
-  const pages: PdfPageSection[] = [];
-  let currentPageNum = 1;
-  let buffer: string[] = [];
-  let sawMarker = false;
-
-  for (const line of lines) {
-    const m = line.trim().match(PAGE_MARKER_RE);
-    if (m) {
-      if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
-        pages.push({
-          pageNum: currentPageNum,
-          text: buffer.join("\n").trim(),
-        });
-      }
-      sawMarker = true;
-      currentPageNum = Number(m[1]) || pages.length + 1;
-      buffer = [];
-    } else {
-      buffer.push(line);
-    }
-  }
-
-  if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
-    pages.push({
-      pageNum: currentPageNum,
-      text: buffer.join("\n").trim(),
-    });
-  }
-
-  return pages;
 }
 
 function escapeRegExp(str: string): string {

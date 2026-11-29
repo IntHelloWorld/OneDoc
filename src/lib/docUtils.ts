@@ -147,7 +147,8 @@ export function parsePdfPages(rawText: string): PdfPageSection[] {
 export function pdfTextToDocument(
   rawText: string,
   fileName: string,
-  styleProfileId: string
+  styleProfileId: string,
+  docId?: string
 ): DocDocument {
   const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
   const pages = parsePdfPages(rawText);
@@ -193,7 +194,7 @@ export function pdfTextToDocument(
   }
 
   return {
-    id: `doc-pdf-${Date.now().toString(36)}`,
+    id: docId ?? `doc-pdf-${Date.now().toString(36)}`,
     title: baseName,
     styleProfileId,
     updatedAt: new Date().toISOString(),

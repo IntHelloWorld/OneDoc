@@ -1,3 +1,4 @@
+import { isEditableDocumentKind } from "../../lib/docUtils";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
   createPendingDiff,
@@ -20,10 +21,7 @@ import {
   pruneUnreferencedOdAssets,
 } from "../services/assetManager";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
-import {
-  deriveDocumentRepresentations,
-  isEditableDocumentKind,
-} from "../services/documentHelpers";
+import { deriveDocumentRepresentations } from "../services/documentHelpers";
 
 export type DiffSlice = Pick<
   AppState,

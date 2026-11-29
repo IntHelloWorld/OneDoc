@@ -1,4 +1,5 @@
 import { autoFixLintIssues, lintDocument } from "../../lib/docLinter";
+import { extractHeadingRenumberChanges } from "../../lib/docUtils";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
 import {
   checkInstalledFonts,
@@ -15,10 +16,7 @@ import type {
   PdfExportResult,
 } from "../../types/document";
 import type { AppState, StoreGet, StoreSet } from "../types";
-import {
-  extractHeadingRenumberChanges,
-  resolveExportOutputPath,
-} from "../services/documentHelpers";
+import { resolveExportOutputPath } from "../services/documentHelpers";
 
 export type LintAndExportSlice = Pick<
   AppState,

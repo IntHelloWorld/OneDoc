@@ -1,5 +1,10 @@
 import { useAppStore } from "../../../store/useAppStore";
 import {
+  collectBaselineBlockIds as collectDocBaselineBlockIds,
+  collectStyleFontList as collectProfileFontList,
+  isPlainTextJsonFile,
+} from "../../docUtils";
+import {
   serializeBlocksWithLineMap,
   type CanonicalOdXmlState,
 } from "../../odxml/index";
@@ -28,10 +33,7 @@ export function toolErr(payload: unknown): ToolExecutionOutcome {
 
 export function isPlainJsonActive(): boolean {
   const { activeFileKind, activeFileName } = useAppStore.getState();
-  return (
-    activeFileKind === "txt" &&
-    Boolean(activeFileName?.toLowerCase().endsWith(".json"))
-  );
+  return isPlainTextJsonFile(activeFileKind, activeFileName ?? "");
 }
 
 export function checkEditableDocumentOwnership(): string | null {
@@ -56,32 +58,19 @@ export function checkEditableDocumentOwnership(): string | null {
  */
 export function collectBaselineBlockIds(): Set<string> {
   const state = useAppStore.getState();
-  const ids = new Set<string>();
-  for (const b of state.document.blocks) {
-    if (b.id) ids.add(b.id);
-  }
-  if (state.pendingDiff) {
-    for (const b of state.pendingDiff.baseBlocks) {
-      if (b.id) ids.add(b.id);
-    }
-    for (const b of state.pendingDiff.proposedBlocks) {
-      if (b.id) ids.add(b.id);
-    }
-  }
-  return ids;
+  return collectDocBaselineBlockIds(state.document, state.pendingDiff);
 }
 
-export function getWorkingDocumentBlocks(): DocBlock[] {
+function getWorkingDocumentBlocks(): DocBlock[] {
   const state = useAppStore.getState();
   return state.pendingDiff
     ? state.pendingDiff.proposedBlocks
     : state.document.blocks;
 }
 
-
 export function getCanonicalCurrentOdXml(): CanonicalOdXmlState {
   const state = useAppStore.getState();
-  const activeStyle = state.getActiveStyle();
+  const activeStyle = state.effectiveStyle;
   const blocks = getWorkingDocumentBlocks();
   if (state.odCorruptError && !state.pendingDiff) {
     return {
@@ -138,17 +127,5 @@ export function resolveWorkspacePath(inputPath: string): string {
 }
 
 export function collectStyleFontList(): string[] {
-  const style = useAppStore.getState().getActiveStyle();
-  const seen = new Set<string>();
-  const fonts: string[] = [];
-  for (const spec of Object.values(style.typography)) {
-    for (const f of [spec.fontZh, spec.fontEn]) {
-      const clean = f?.trim();
-      if (clean && !seen.has(clean)) {
-        seen.add(clean);
-        fonts.push(clean);
-      }
-    }
-  }
-  return fonts;
+  return collectProfileFontList(useAppStore.getState().effectiveStyle);
 }

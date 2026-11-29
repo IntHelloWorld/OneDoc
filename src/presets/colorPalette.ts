@@ -86,11 +86,6 @@ export function dedupeTemplateColors(colors?: readonly string[]): string[] {
   return result;
 }
 
-export function getSwatchName(hex: string): string | undefined {
-  const norm = normalizeHexColor(hex);
-  return norm ? SWATCH_NAME_MAP.get(norm) : undefined;
-}
-
 export function getSwatchTooltip(hex: string, fallbackLabel?: string): string {
   const norm = normalizeHexColor(hex) ?? hex;
   const knownName = SWATCH_NAME_MAP.get(norm);

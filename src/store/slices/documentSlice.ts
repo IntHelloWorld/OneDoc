@@ -1,4 +1,9 @@
 import {
+  collectBaselineBlockIds,
+  isEditableDocumentKind,
+  isPlainTextJsonFile,
+} from "../../lib/docUtils";
+import {
   findReferencesToChangedNumbers,
   renumberDocumentHeadings,
 } from "../../lib/numbering";
@@ -26,10 +31,7 @@ import {
   scheduleAutoSaveIfNeeded,
 } from "../services/autoSaveController";
 import {
-  collectBaselineBlockIds,
   deriveDocumentRepresentations,
-  isEditableDocumentKind,
-  isPlainTextJsonFile,
   replaceTextCount,
   type InitialDocumentBundle,
 } from "../services/documentHelpers";

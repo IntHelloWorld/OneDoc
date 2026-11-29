@@ -2,6 +2,7 @@ import {
   BUILTIN_STYLE_PRESETS,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
+import { pdfTextToDocument } from "../../lib/docUtils";
 import { astToMarkdown } from "../../lib/markdown";
 import {
   normalizeBlocksAgainstProfile,
@@ -14,7 +15,7 @@ import {
   writeOdFile,
   writeTextFile,
 } from "../../lib/tauri";
-import type { DocBlock, DocDocument, OdSaveResult } from "../../types/document";
+import type { DocDocument, OdSaveResult } from "../../types/document";
 import type {
   AppState,
   StoreGet,
@@ -35,84 +36,6 @@ export type FileCreationActions = Pick<
   AppState,
   "createNewDocumentFile" | "writeManagedOdFile" | "importPdfAsEditableOd"
 >;
-
-const PDF_PAGE_MARKER_RE = /^---\s*第\s*(\d+)\s*页\s*---\s*$/;
-
-function pdfTextToDocument(
-  rawText: string,
-  fileName: string,
-  styleProfileId: string
-): DocDocument {
-  const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
-  const normalized = rawText.replace(/\r\n/g, "\n");
-  const pages: string[] = [];
-  if (normalized.trim()) {
-    const lines = normalized.split("\n");
-    let buffer: string[] = [];
-    let sawMarker = false;
-    for (const line of lines) {
-      if (PDF_PAGE_MARKER_RE.test(line.trim())) {
-        if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
-          pages.push(buffer.join("\n").trim());
-        }
-        sawMarker = true;
-        buffer = [];
-      } else {
-        buffer.push(line);
-      }
-    }
-    if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
-      pages.push(buffer.join("\n").trim());
-    }
-  }
-
-  const blocks: DocBlock[] = [
-    {
-      type: "title",
-      id: `pdf-title-${Date.now().toString(36)}`,
-      text: baseName,
-    },
-  ];
-
-  let pSeq = 0;
-  for (const pageText of pages) {
-    const rawParas = pageText
-      .split(/\n{2,}/)
-      .map((chunk) => chunk.replace(/\s*\n\s*/g, " ").trim())
-      .filter((chunk) => chunk.length > 0);
-    const paragraphs =
-      rawParas.length > 0
-        ? rawParas
-        : pageText
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean);
-    for (const para of paragraphs) {
-      pSeq += 1;
-      blocks.push({
-        type: "paragraph",
-        id: `pdf-p-${pSeq}`,
-        runs: [{ text: para }],
-      });
-    }
-  }
-
-  if (blocks.length === 1) {
-    blocks.push({
-      type: "paragraph",
-      id: "pdf-p-empty",
-      runs: [{ text: rawText.trim() || "（未能从 PDF 提取到文本段落）" }],
-    });
-  }
-
-  return {
-    id: createUniqueDocId("doc-pdf"),
-    title: baseName,
-    styleProfileId,
-    updatedAt: new Date().toISOString(),
-    blocks,
-  };
-}
 
 export function createFileCreationActions(
   set: StoreSet,
@@ -475,7 +398,12 @@ export function createFileCreationActions(
     try {
       const state = get();
       const activeStyle = state.effectiveStyle;
-      const rawDoc = pdfTextToDocument(rawText, fileName, activeStyle.id);
+      const rawDoc = pdfTextToDocument(
+        rawText,
+        fileName,
+        activeStyle.id,
+        createUniqueDocId("doc-pdf")
+      );
       const norm = normalizeBlocksAgainstProfile(rawDoc.blocks, activeStyle, {
         migrateLegacyNum: true,
       });
