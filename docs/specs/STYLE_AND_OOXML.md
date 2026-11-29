@@ -1,6 +1,6 @@
 # OneDoc 样式契约、多级编号与 OOXML 编译/修订规范
 
-> 本文档是 OneDoc 样式契约（`StyleProfile` / `.ods` / RFC 6901 Overrides）、4 套内置预置、标题多级自动编号状态机以及 Rust OOXML 编译/逆向分析/无损修订引擎红线的**唯一真相源（SSOT）**，核验基线为 [style.ts](../../src/types/style.ts)、[models/style.rs](../../src-tauri/src/models/style.rs)、[style_store/mod.rs](../../src-tauri/src/style_store/mod.rs)、[style/overrides.ts](../../src/lib/style/overrides.ts)、[stylePresets.ts](../../src/presets/stylePresets.ts)、[numbering/index.ts](../../src/lib/numbering/index.ts)、[numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)、[docx_compiler.rs](../../src-tauri/src/docx_compiler.rs)、[docx_inspector.rs](../../src-tauri/src/docx_inspector.rs) 与 [docx_patcher.rs](../../src-tauri/src/docx_patcher.rs)。`.od` 容器与 ODXML 语法请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
+> 本文档是 OneDoc 样式契约（`StyleProfile` / `.ods` / RFC 6901 Overrides）、4 套内置预置、标题多级自动编号状态机以及 Rust OOXML 编译/逆向分析/无损修订引擎红线的**唯一真相源（SSOT）**，核验基线为 [style.ts](../../src/types/style.ts)、[models/style.rs](../../src-tauri/src/models/style.rs)、[style_store/mod.rs](../../src-tauri/src/style_store/mod.rs)、[style/overrides.ts](../../src/lib/style/overrides.ts)、[stylePresets.ts](../../src/presets/stylePresets.ts)、[numbering/index.ts](../../src/lib/numbering/index.ts)、[numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)、[docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs)、[docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) 与 [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs)。`.od` 容器与 ODXML 语法请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
 
 ---
 
@@ -138,4 +138,4 @@
 
 #### （2）AST 红线对比导出（`export_docx_redline`）
 - 分别调用 `docx_compiler::compile_docx_bytes_with_assets` 编译 `base_doc` 与 `proposed_doc`，按 `DocBlock` 与 `w:body` 顶层元素切片一一映射，经块 ID + CJK Bigram Dice 相似度对齐后，生成带 Word 原生 `<w:ins>` / `<w:del>` 修订痕迹的 `.docx`（支持段落、标题、列表逐项与表格逐行红线）。
-- **演进红线**：按 **OD-3 B**，`export_docx_redline`（及 `export_pdf`）已补齐可选 `od_path: Option<String>` 以端到端渲染 `.od` 内嵌图片；Phase 4（`PR-4a-2`）将内部 `summarize_block_via_json` 替换为强类型穷举 `match DocBlock`。
+- **演进红线**：按 **OD-3 B**，`export_docx_redline`（及 `export_pdf`）已补齐可选 `od_path: Option<String>` 以端到端渲染 `.od` 内嵌图片；Phase 4 已将块摘要全面替换为强类型穷举 `match DocBlock`（`docx_patcher/alignment.rs::summarize_block`）。

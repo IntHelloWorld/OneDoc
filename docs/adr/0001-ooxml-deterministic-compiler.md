@@ -15,7 +15,7 @@
 ### 决策
 - 引入 **语义文档模型（`DocDocument` / `DocBlock`）** 作为 Agent、UI 预览与文件持久化的唯一中间表示。
 - 引入 **声明式样式契约（`StyleProfile`）** 独立描述版心、字体、行距、缩进、编号模式与表格规范。
-- 由纯 Rust 编译器 [docx_compiler.rs](../../src-tauri/src/docx_compiler.rs) 确定性地将 `DocDocument + StyleProfile` 渲染为 `.docx`。
+- 由纯 Rust 编译器 [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) 确定性地将 `DocDocument + StyleProfile` 渲染为 `.docx`。
 
 ### 权衡与后果
 - **优点**：排版质量 100% 确定且可复现；Agent 不必在提示词中浪费 Token 计算磅值/TWIPS；同一份文稿可 1 秒内切换成报告、公文、论文或标书样式。

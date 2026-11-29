@@ -16,7 +16,7 @@
 ### 决策
 - 引入 **语义文档模型（`DocDocument` / `DocBlock`）** 作为 Agent、UI 预览与文件持久化的唯一中间表示。
 - 引入 **声明式样式契约（`StyleProfile`）** 独立描述版心、字体、行距、缩进、编号模式与表格规范。
-- 由纯 Rust 编译器 [docx_compiler.rs](../src-tauri/src/docx_compiler.rs) 确定性地将 `DocDocument + StyleProfile` 渲染为 `.docx`。
+- 由纯 Rust 编译器 [docx_compiler/mod.rs](../src-tauri/src/docx_compiler/mod.rs) 确定性地将 `DocDocument + StyleProfile` 渲染为 `.docx`。
 
 ### 权衡与后果
 - **优点**：排版质量 100% 确定且可复现；Agent 不必在提示词中浪费 Token 计算磅值/TWIPS；同一份文稿可 1 秒内切换成报告、公文、论文或标书样式。
@@ -64,7 +64,7 @@ Microsoft Word 的 `w:numbering` 自动多级列表 XML 结构极为脆弱，一
 
 ### 决策
 - 在 `StyleProfile.numbering` 中显式声明四级编号模板（支持 `{zh1}` 中文数字与 `{n1}` 阿拉伯数字占位符）。
-- 前端 [styleCssMapper.ts](../src/lib/styleCssMapper.ts) 与后端 [docx_compiler.rs](../src-tauri/src/docx_compiler.rs) 实现**完全一致的计数状态机与防重复前缀守卫**（若标题文本已带相同前缀则不再重复拼接），在编译阶段将真实编号文字写入标题段落，同时保留 `<w:outlineLvl>` 以确保 Word 导航窗格与自动目录（TOC）完全可用。
+- 前端 [styleCssMapper.ts](../src/lib/styleCssMapper.ts) 与后端 [docx_compiler/mod.rs](../src-tauri/src/docx_compiler/mod.rs) 实现**完全一致的计数状态机与防重复前缀守卫**（若标题文本已带相同前缀则不再重复拼接），在编译阶段将真实编号文字写入标题段落，同时保留 `<w:outlineLvl>` 以确保 Word 导航窗格与自动目录（TOC）完全可用。
 - 在 System Prompt（[agentEngine.ts](../src/lib/agentEngine.ts)）中明确要求 Agent 在 `heading.text` 中仅输出纯标题文字。
 
 ### 权衡与后果

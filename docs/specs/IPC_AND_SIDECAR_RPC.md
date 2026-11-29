@@ -1,6 +1,6 @@
 # OneDoc Tauri IPC 与 Pi Sidecar RPC 协议规范
 
-> 本文档是 OneDoc 全量 Tauri Commands、Tauri Events、IPC 线缆序列化契约（OD-3 B）、崩溃恢复草稿持久化（OD-4 B）、Pi Sidecar JSONL RPC 协议（`@onedoc/agent-protocol`）以及三通道鉴权与凭据隔离机制的**唯一真相源（SSOT）**，核验基线为 [lib.rs](../../src-tauri/src/lib.rs)、[recovery.rs](../../src-tauri/src/recovery.rs)、[pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs)、[workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs)、[src/lib/tauri/index.ts](../../src/lib/tauri/index.ts)、[rpc.ts](../../agent-sidecar/src/protocol/rpc.ts)、[runtime.ts](../../agent-sidecar/src/runtime.ts)、[streamRouter.ts](../../agent-sidecar/src/streamRouter.ts)、[authManager.ts](../../agent-sidecar/src/authManager.ts)、[credentialStore.ts](../../agent-sidecar/src/credentialStore.ts) 与 [providerUtils.ts](../../src/lib/providerUtils.ts)。Agent 15 个工具的业务逻辑与 `docLinter` 规则请见 [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md)。
+> 本文档是 OneDoc 全量 Tauri Commands、Tauri Events、IPC 线缆序列化契约（OD-3 B）、崩溃恢复草稿持久化（OD-4 B）、Pi Sidecar JSONL RPC 协议（`@onedoc/agent-protocol`）以及三通道鉴权与凭据隔离机制的**唯一真相源（SSOT）**，核验基线为 [lib.rs](../../src-tauri/src/lib.rs)、[commands/mod.rs](../../src-tauri/src/commands/mod.rs)、[recovery.rs](../../src-tauri/src/recovery.rs)、[pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs)、[workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs)、[src/lib/tauri/index.ts](../../src/lib/tauri/index.ts)、[odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts)、[rpc.ts](../../agent-sidecar/src/protocol/rpc.ts)、[runtime.ts](../../agent-sidecar/src/runtime.ts)、[streamRouter.ts](../../agent-sidecar/src/streamRouter.ts)、[authManager.ts](../../agent-sidecar/src/authManager.ts)、[credentialStore.ts](../../agent-sidecar/src/credentialStore.ts) 与 [providerUtils.ts](../../src/lib/providerUtils.ts)。Agent 15 个工具的业务逻辑与 `docLinter` 规则请见 [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md)。
 
 ---
 
@@ -24,13 +24,13 @@
 | `watch_workspace` | `async` (`spawn_blocking`) | `rootPath` | `number` (`watchId`) | 启用 `notify` 递归监听；切换目录前先摘除旧句柄防僵尸监听；返回单调递增 `watchId` |
 | `unwatch_workspace` | `async` | `watchId` | `boolean` | 仅当 `watchId` 匹配当前活跃或待提交监听时终止并返回 `true` |
 | `get_workspace_watch_status` | `async` | `watchId` | `WorkspaceWatchStatus` | 查询监听生命周期状态（`active` / `stopped` / `superseded` / `detached_emit_error` / `detached_task_exited` / `unknown`） |
-| `read_workspace_file` | 同步 | `path` | `WorkspaceFileContent` | 识别文件类型；`.od`/`.docx` 返回空文本由专用命令接管，`.pdf` 经 `lopdf` 提取文本，其余 UTF-8 读取 |
-| `read_text_file` | 同步 | `path` | `string` | 直接读取 UTF-8 文本文件（范围外已知基线：接受绝对路径，见 [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md)） |
-| `write_text_file` | 同步 | `path`, `content`, `createNew?` | `void` | 写入 UTF-8 文本；`createNew: true` 时独占新建（目标已存在即拒错），否则自动创建父目录覆写 |
-| `read_file_base64` | 同步 | `path` | `string` | 读取任意文件并标准 Base64 编码（用于只读 `.docx` 交由前端 `docx-preview` 渲染） |
-| `delete_workspace_file` | 同步 | `workspaceRoot`, `filePath` | `void` | 对两路径执行 `fs::canonicalize`，强制校验 `target.starts_with(root)`，越界直接安全拦截 |
+| `read_workspace_file` | `async` (`spawn_blocking`) | `path` | `WorkspaceFileContent` | 识别文件类型；`.od`/`.docx` 返回空文本由专用命令接管，`.pdf` 经 `lopdf` 提取文本，其余 UTF-8 读取 |
+| `read_text_file` | `async` (`spawn_blocking`) | `path` | `string` | 直接读取 UTF-8 文本文件（范围外已知基线：接受绝对路径，见 [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md)） |
+| `write_text_file` | `async` (`spawn_blocking`) | `path`, `content`, `createNew?` | `void` | 写入 UTF-8 文本；`createNew: true` 时独占新建（目标已存在即拒错），否则自动创建父目录覆写 |
+| `read_file_base64` | `async` (`spawn_blocking`) | `path` | `string` | 读取任意文件并标准 Base64 编码（用于只读 `.docx` 交由前端 `docx-preview` 渲染） |
+| `delete_workspace_file` | `async` (`spawn_blocking`) | `workspaceRoot`, `filePath` | `void` | 对两路径执行 `fs::canonicalize`，强制校验 `target.starts_with(root)`，越界直接安全拦截 |
 | `search_workspace` | `async` (`spawn_blocking`) | `rootPath`, `query`, `maxResults?`, `caseSensitive?` | `WorkspaceSearchHit[]` | 跨 `.od`/`.docx`/`.pdf`/`.md`/`.txt`/`.json` 全文检索；最大深度 8，纯文本单文件上限 2 MiB，结果上限夹紧至 `[1, 500]`（默认 50） |
-| `create_sample_workspace` | 同步 | `targetDir` | `string` | 生成示例工作区（含预置 `.od`、`.docx`、`.md` 示例文稿）并返回规范目录路径 |
+| `create_sample_workspace` | `async` (`spawn_blocking`) | `targetDir` | `string` | 生成示例工作区（含预置 `.od`、`.docx`、`.md` 示例文稿）并返回规范目录路径 |
 
 #### B. `.od` 文档包与受限本地图片读取（6 命令 · [documentApi.ts](../../src/lib/tauri/documentApi.ts)）
 
@@ -55,28 +55,28 @@
 
 | 命令名 | 执行模型 | 核心入参（JS camelCase） | 返回类型 | 语义与安全约束 |
 | :--- | :---: | :--- | :--- | :--- |
-| `list_installed_styles` | 同步 | 无 | `StyleProfile[]` | 枚举 `<app_data_dir>/styles/*.ods` 全部合法自定义样式 |
-| `save_installed_style` | 同步 | `profile` | `StyleProfile` | 校验 `validate_style_id`（1–128 ASCII、拒保留名）与 `validate_style_profile` 几何不变量后原子写入 `.ods` |
-| `delete_installed_style` | 同步 | `styleId` | `boolean` | 校验 `styleId` 后删除 `<app_data_dir>/styles/<styleId>.ods`（禁止删除内置预置） |
-| `export_style_ods` | 同步 | `profile`, `targetPath` | `string` | 将样式模板原子导出为标准 `onedoc-style` v1 `.ods` 文件 |
-| `import_style_ods` | 同步 | `sourcePath` | `StyleProfile` | 拒绝 LibreOffice ZIP `.ods`（拒 `PK` 魔数/NUL/超 5 MiB）；若 ID 与 4 套内置预置冲突自动重命名防遮蔽 |
-| `migrate_legacy_styles` | 同步 | `legacyProfiles`, `workspaceRoot?` | `StyleProfile[]` | 一次性只读导入历史 `localStorage` 与旧工作区样式至 `<app_data_dir>/styles/*.ods`，不覆盖已有同名 `.ods` |
+| `list_installed_styles` | `async` (`spawn_blocking`) | 无 | `StyleProfile[]` | 枚举 `<app_data_dir>/styles/*.ods` 全部合法自定义样式 |
+| `save_installed_style` | `async` (`spawn_blocking`) | `profile` | `StyleProfile` | 校验 `validate_style_id`（1–128 ASCII、拒保留名）与 `validate_style_profile` 几何不变量后原子写入 `.ods` |
+| `delete_installed_style` | `async` (`spawn_blocking`) | `styleId` | `boolean` | 校验 `styleId` 后删除 `<app_data_dir>/styles/<styleId>.ods`（禁止删除内置预置） |
+| `export_style_ods` | `async` (`spawn_blocking`) | `profile`, `targetPath` | `string` | 将样式模板原子导出为标准 `onedoc-style` v1 `.ods` 文件 |
+| `import_style_ods` | `async` (`spawn_blocking`) | `sourcePath` | `StyleProfile` | 拒绝 LibreOffice ZIP `.ods`（拒 `PK` 魔数/NUL/超 5 MiB）；若 ID 与 4 套内置预置冲突自动重命名防遮蔽 |
+| `migrate_legacy_styles` | `async` (`spawn_blocking`) | `legacyProfiles`, `workspaceRoot?` | `StyleProfile[]` | 一次性只读导入历史 `localStorage` 与旧工作区样式至 `<app_data_dir>/styles/*.ods`，不覆盖已有同名 `.ods` |
 
 #### E. DOCX / PDF 编译、导入、无损修订与字体检测（12 命令 · [documentApi.ts](../../src/lib/tauri/documentApi.ts) & [styleApi.ts](../../src/lib/tauri/styleApi.ts)）
 
 | 命令名 | 执行模型 | 核心入参（JS camelCase） | 返回类型 | 语义与安全约束 |
 | :--- | :---: | :--- | :--- | :--- |
-| `export_docx` | 同步 | `doc`, `style`, `outputPath`, `workspaceRoot?`, `odPath?` | `string` | 确定性编译输出 `.docx`；提供 `odPath` 时自动挂载 `.od` 内嵌 `assets/*` |
+| `export_docx` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `odPath?` | `string` | 确定性编译输出 `.docx`；提供 `odPath` 时自动挂载 `.od` 内嵌 `assets/*` |
 | `export_docx_redline` | `async` (`spawn_blocking`) | `baseDoc`, `proposedDoc`, `style`, `outputPath`, `author?`, `odPath?` | `string` | 编译基准与提案双版本并生成带 Word `<w:ins>`/`<w:del>` 修订痕迹的 `.docx`；支持 `odPath` 渲染 `.od` 内嵌图片（OD-3 B） |
 | `export_pdf` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `htmlContent?`, `odPath?` | `PdfExportResult` | 支持 `odPath` 渲染 `.od` 内嵌图片（OD-3 B）；引擎回退顺序：`LibreOffice` → `Word COM (Windows)` → `Edge/Chrome Headless` → `{ ok: false, fallbackPrint: true }` 交由前端系统打印 |
 | `check_installed_fonts` | `async` (`spawn_blocking`) | `fonts: string[]` | `FontCheckResult[]` | 扫描系统字体目录并做中英文字体别名归一化匹配，返回安装状态与命中字体文件路径 |
 | `inspect_docx_paragraphs` | `async` (`spawn_blocking`) | `path` | `DocxParagraphInfo[]` | 经 `common::zip_guard` 安全解包后扫描外部 `.docx` 段落索引、文本、样式 ID、表内标记与绘图对象标记 |
 | `patch_docx` | `async` (`spawn_blocking`) | `sourcePath`, `outputPath`, `operations`, `author?` | `DocxPatchResult` | 无损字节切片修订外部 `.docx`（5 种 `DocxPatchOperation`，支持 Track Changes 与 Word 批注，非修改条目逐字节原样复制） |
-| `extract_docx_style_profile` | 同步 | `path`, `baseProfile` | `ExtractedStyleResult` | `analyze_docx_styles` 的单步快捷包装，直接返回自动映射后的 `StyleProfile` 与摘要 |
+| `extract_docx_style_profile` | `async` (`spawn_blocking`) | `path`, `baseProfile` | `ExtractedStyleResult` | `analyze_docx_styles` 的单步快捷包装，直接返回自动映射后的 `StyleProfile` 与摘要 |
 | `analyze_docx_styles` | `async` (`spawn_blocking`) | `path`, `baseProfile` | `DocxStyleAnalysis` | 逆向解析 `.docx` 主题/样式继承链（≤ 10 层）/编号/版心并输出确定性 `InferredRoleCluster` 聚类 |
 | `apply_role_mapping_to_profile` | 同步 | `analysis`, `mapping` | `StyleProfile` | 按用户确认的聚类-角色映射合成最终 `StyleProfile` |
 | `import_docx_to_ast_with_mapping` | `async` (`spawn_blocking`) | `path`, `styleProfileId`, `roleOverrides?` | `DocDocument` | 按确认后的角色映射将外部 `.docx` 转换为语义 `DocDocument` AST |
-| `extract_docx_text` | 同步 | `path` | `string` | 安全提取外部 `.docx` 纯文本 |
+| `extract_docx_text` | `async` (`spawn_blocking`) | `path` | `string` | 安全提取外部 `.docx` 纯文本 |
 | `extract_pdf_text` | `async` (`spawn_blocking`) | `path` | `string` | 使用纯 Rust `lopdf` 提取 `.pdf` 可读文本 |
 
 #### F. Pi Sidecar 进程监管与外部浏览器唤起（5 命令 · [sidecarApi.ts](../../src/lib/tauri/sidecarApi.ts) & [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts)）
@@ -97,7 +97,7 @@
 2. **OD-4 B 崩溃恢复路径归一化与原子落盘**：
    - 恢复目录固定为 `<app_data_dir>/recovery/`，文件名仅由规范化路径或 `docId` 的 SHA-256 前 32 位小写十六进制派生（`path_<32hex>.json` / `doc_<32hex>.json`），彻底消除路径穿越与 Windows 保留名风险。
    - Windows 路径键归一化（`normalize_recovery_path_key`，与 `src/lib/pathUtils.ts` 对齐）：去 `\\?\` / `\\?\UNC\` 前缀、反斜杠转正斜杠、去尾斜杠（盘符根除外）并全小写折叠，确保同一文件的多种路径形态命中唯一草稿；POSIX 保持大小写敏感。
-   - 写入经 `common::fs_io::atomic_write`（同目录临时文件 + `sync_all()` + 原子替换），不留 `.tmp` 残片；按 OD-4 B 长期方向，前端全面迁离 `localStorage` 草稿，不保留双轨静默回退。
+   - 写入经 `common::fs_io::atomic_write`（同目录临时文件 + `sync_all()` + 原子替换），不留 `.tmp` 残片；按 OD-4 B，前端 [odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts) 已全面切换至原生 [recoveryApi.ts](../../src/lib/tauri/recoveryApi.ts) 并通过 FIFO IPC 队列串行化 save/load/clear 防乱序竞争，历史 `localStorage` 草稿代码已彻底清零（不留双轨回退）。
 
 ---
 

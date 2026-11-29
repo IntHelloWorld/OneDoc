@@ -56,7 +56,7 @@
 
 ## 3. OOXML 编译与中文排版精准映射 (`docx_compiler.rs`)
 
-[docx_compiler.rs](../src-tauri/src/docx_compiler.rs) 打包输出 8 个标准 XML 部件（`[Content_Types].xml`、`_rels/.rels`、`word/_rels/document.xml.rels`、`word/styles.xml`、`word/numbering.xml`、`word/header1.xml`、`word/footer1.xml`、`word/document.xml`）。
+[docx_compiler/mod.rs](../src-tauri/src/docx_compiler/mod.rs) 打包输出 8 个标准 XML 部件（`[Content_Types].xml`、`_rels/.rels`、`word/_rels/document.xml.rels`、`word/styles.xml`、`word/numbering.xml`、`word/header1.xml`、`word/footer1.xml`、`word/document.xml`）。
 
 ### 3.1 物理单位换算
 
@@ -112,5 +112,5 @@
 若要新增诸如 `footnote` 或 `image` 等语义块，需同步更新以下 4 个位置以保证前后端全链路对齐：
 1. 类型定义：[models/mod.rs](../src-tauri/src/models/mod.rs) 与 [document.ts](../src/types/document.ts)。
 2. 编解码与预览：[markdownCodec.ts](../src/lib/markdownCodec.ts) 与 [PagedPreview.tsx](../src/components/PagedPreview.tsx)。
-3. OOXML 编译与导入：[docx_compiler.rs](../src-tauri/src/docx_compiler.rs) 与 [docx_inspector.rs](../src-tauri/src/docx_inspector.rs)。
+3. OOXML 编译与导入：[docx_compiler/mod.rs](../src-tauri/src/docx_compiler/mod.rs) 与 [docx_inspector/mod.rs](../src-tauri/src/docx_inspector/mod.rs)。
 4. Agent 工具 Schema 与归一化：[agentEngine.ts](../src/lib/agentEngine.ts) 中的 `normalizeBlock`、`summarizeBlock` 与 System Prompt 速查表。

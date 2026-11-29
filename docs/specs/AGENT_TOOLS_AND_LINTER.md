@@ -1,6 +1,6 @@
 # OneDoc Agent 工具契约与排版质检规范
 
-> 本文档是 OneDoc 15 个 Agent 工具契约、真实布尔 `isError` 宿主桥接协议、`.od` 五件套乐观锁与原子 MultiEdit 语义以及 `docLinter` 排版质检规则集的**唯一真相源（SSOT）**，核验基线为 [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts)、[tools.ts](../../agent-sidecar/src/tools.ts)、[agentEngine.ts](../../src/lib/agentEngine.ts) 与 [docLinter.ts](../../src/lib/docLinter.ts)。Sidecar JSONL 传输帧、实例栅栏与三通道鉴权请见 [IPC_AND_SIDECAR_RPC.md](./IPC_AND_SIDECAR_RPC.md)；ODXML 标签白名单与 `DocBlock` 规格请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
+> 本文档是 OneDoc 15 个 Agent 工具契约、真实布尔 `isError` 宿主桥接协议、`.od` 五件套乐观锁与原子 MultiEdit 语义以及 `docLinter` 排版质检规则集的**唯一真相源（SSOT）**，核验基线为 [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts)、[tools.ts](../../agent-sidecar/src/tools.ts)、[toolRegistry.ts](../../src/lib/agent/toolRegistry.ts) 与 [docLinter.ts](../../src/lib/docLinter.ts)。Sidecar JSONL 传输帧、实例栅栏与三通道鉴权请见 [IPC_AND_SIDECAR_RPC.md](./IPC_AND_SIDECAR_RPC.md)；ODXML 标签白名单与 `DocBlock` 规格请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
 
 ---
 
@@ -12,7 +12,7 @@
 > **自动校验 Agent Tools 索引（共 15 项，按字母序）**：`export_docx` · `export_pdf` · `inspect_docx_structure` · `inspect_style_profile` · `lint_document` · `list_workspace_files` · `od_edit` · `od_read` · `od_search` · `od_tree` · `od_write` · `patch_existing_docx` · `read_workspace_file` · `search_workspace` · `update_style_profile`
 <!-- /AUTO-GEN:AGENT-TOOLS -->
 
-- **单源定义与编译期锁死**：全部 15 个工具在 [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts) 中通过 `ONEDOC_TOOL_DEFINITIONS as const` 统一声明，并导出 `OneDocToolName`、`ONEDOC_TOOL_NAMES` 与 `toOpenAiToolSchemas()`，经 `@onedoc/agent-protocol` 同时供 Sidecar（[tools.ts](../../agent-sidecar/src/tools.ts)）与前端消费；`node scripts/verify-docs.mjs`（INV-2）校验代码定义与本文档双向一致。
+- **单源定义与编译期锁死**：全部 15 个工具在 [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts) 中通过 `ONEDOC_TOOL_DEFINITIONS as const` 统一声明，并导出 `OneDocToolName`、`ONEDOC_TOOL_NAMES` 与 `toOpenAiToolSchemas()`，经 `@onedoc/agent-protocol` 同时供 Sidecar（[tools.ts](../../agent-sidecar/src/tools.ts)）与前端消费；前端 [toolRegistry.ts](../../src/lib/agent/toolRegistry.ts) 通过 `TOOL_EXECUTORS: Record<OneDocToolName, ToolExecutor>` 在编译期穷举锁死全部 15 个执行器；`node scripts/verify-docs.mjs`（INV-2）校验代码定义与本文档双向一致。
 - **安全隔离红线**：`read_local_image_data_uri` 仅限前端显式文件选择对话框调用，**严禁注册为 Agent 工具**；`od_tree` 仅返回 `assets/*` 文件名列表，严禁向模型暴露 Base64 图片载荷。
 
 ### 1.2 工具规格明细表
@@ -41,7 +41,7 @@
 
 OneDoc 工具调用采用 **Sidecar 调度 + 宿主执行 + 显式布尔错误态** 链路，**严禁**下游通过正则猜测返回文本是否包含 `"error"` 来判定失败：
 
-1. **宿主侧结构化结果（[agentEngine.ts](../../src/lib/agentEngine.ts)）**：
+1. **宿主侧结构化结果（[toolRegistry.ts](../../src/lib/agent/toolRegistry.ts)）**：
    - `executeTool(name, argsRaw)` 统一返回 `ToolExecutionOutcome { result: string; isError: boolean }`（由 `toolOk(payload)` 设 `isError: false`、`toolErr(payload)` 设 `isError: true`）。
    - 参数 JSON 解析失败、未知工具名、只读文件所有权拦截、乐观锁冲突、MultiEdit 校验或重叠错误、ODXML 解析失败、纯浏览器模式调用本地 IPC、异常抛出、用户取消导出等场景全部显式产出 `isError: true`。
 2. **跨进程透传（`pi-tool-request` ↔ `tool_call_result`）**：
