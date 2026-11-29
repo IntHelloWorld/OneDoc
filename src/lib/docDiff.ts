@@ -6,6 +6,7 @@ import type {
   PendingDiff,
 } from "../types/document";
 import {
+  findMonotonicIdAnchors,
   pairSimilarityScore,
   reconcileBlockIds,
   serializeBlockBody,
@@ -261,50 +262,6 @@ function alignGapBlocks(
 
   aligned.reverse();
   return aligned;
-}
-
-function findMonotonicIdAnchors(
-  baseBlocks: DocBlock[],
-  proposedBlocks: DocBlock[]
-): { bIdx: number; pIdx: number }[] {
-  const baseIdxById = new Map<string, number>();
-  baseBlocks.forEach((b, idx) => {
-    if (!baseIdxById.has(b.id)) baseIdxById.set(b.id, idx);
-  });
-
-  const pairs: { bIdx: number; pIdx: number }[] = [];
-  proposedBlocks.forEach((nb, pIdx) => {
-    const bIdx = baseIdxById.get(nb.id);
-    if (bIdx !== undefined) {
-      pairs.push({ bIdx, pIdx });
-    }
-  });
-
-  if (pairs.length <= 1) return pairs;
-
-  // Longest increasing subsequence on bIdx so anchors never cross
-  const n = pairs.length;
-  const lisLen = new Array<number>(n).fill(1);
-  const prev = new Array<number>(n).fill(-1);
-  let bestEnd = 0;
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < i; j++) {
-      if (pairs[j].bIdx < pairs[i].bIdx && lisLen[j] + 1 > lisLen[i]) {
-        lisLen[i] = lisLen[j] + 1;
-        prev[i] = j;
-      }
-    }
-    if (lisLen[i] > lisLen[bestEnd]) {
-      bestEnd = i;
-    }
-  }
-
-  const anchors: { bIdx: number; pIdx: number }[] = [];
-  for (let k = bestEnd; k !== -1; k = prev[k]) {
-    anchors.push(pairs[k]);
-  }
-  anchors.reverse();
-  return anchors;
 }
 
 function computeBlockDiffCore(

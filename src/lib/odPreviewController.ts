@@ -212,14 +212,7 @@ export class OdPreviewController {
   invalidatePath(odPath: string | null | undefined): void {
     const pathKey = normalizePathKey(odPath);
     this.pathEpochs.set(pathKey, (this.pathEpochs.get(pathKey) ?? 0) + 1);
-
-    for (const [key, entry] of this.cache.entries()) {
-      if (entry.pathKey === pathKey) {
-        this.cache.delete(key);
-        this.totalBytes -= entry.byteLength;
-      }
-    }
-    if (this.totalBytes < 0) this.totalBytes = 0;
+    this.evictPathEntries(pathKey);
 
     for (const [key, entry] of this.inFlight.entries()) {
       if (entry.pathKey === pathKey) {
@@ -239,17 +232,24 @@ export class OdPreviewController {
     this.totalBytes = 0;
   }
 
+  private evictPathEntries(pathKey: string): void {
+    for (const [existingKey, existingEntry] of this.cache.entries()) {
+      if (existingEntry.pathKey === pathKey) {
+        this.cache.delete(existingKey);
+        this.totalBytes -= existingEntry.byteLength;
+      }
+    }
+    if (this.totalBytes < 0) this.totalBytes = 0;
+  }
+
   private putCacheEntry(key: string, pathKey: string, bytes: Uint8Array): void {
+    // Evict any prior cached versions of this document so edits never crowd out other documents
+    this.evictPathEntries(pathKey);
+
     const byteLength = bytes.byteLength;
     if (byteLength > this.maxTotalBytes) {
       // Single payload exceeds entire cache budget; skip caching without evicting peers
       return;
-    }
-
-    const prev = this.cache.get(key);
-    if (prev) {
-      this.cache.delete(key);
-      this.totalBytes -= prev.byteLength;
     }
 
     while (

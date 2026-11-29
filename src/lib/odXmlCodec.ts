@@ -6,7 +6,9 @@ import type {
 } from "../types/document";
 import type { HeadingNumbering, StyleProfile } from "../types/style";
 import {
+  computeHeadingDisplay,
   computeHeadingNumbers,
+  isHeadingLevelManaged,
   stripAutoNumberingPrefix,
 } from "./headingNumbering";
 import { sha256HexUtf8 } from "./styleOverrides";
@@ -235,7 +237,10 @@ export function normalizeBlocksAgainstProfile(
         if (!migrateLegacyNum || !block.numPrefix) {
           return block;
         }
-        if (!profile.numbering.enabled) {
+        if (
+          !profile.numbering.enabled ||
+          !isHeadingLevelManaged(block.level, profile.numbering)
+        ) {
           const { numPrefix, ...rest } = block;
           return {
             ...rest,
@@ -2058,10 +2063,11 @@ function parseOdXmlInternal(
  * - Auto-heals lone `&` (e.g. `R&D`) and handles `<![CDATA[...]]>`.
  * - Strips disallowed presentational attributes (`style`, `font`, `face`, `size`, `class`, `bgcolor`, `width`, etc.) with warnings.
  * - Allocates short stable IDs for missing or duplicated block IDs.
- *   **Important `existingIds` contract**: when normalizing an edited proposal against a baseline
- *   document, pass ALL baseline block IDs (including blocks removed in the proposal) in `opts.existingIds`
- *   so new blocks never recycle a deleted block's ID and confuse `docDiff` anchor matching.
- * - Auto-wraps unprefixed heading numbers into `<num>` when `opts.numbering` is provided, leaving ambiguous cases as plain text with a warning.
+ *   **Mandatory `existingIds` contract**: when parsing ID-less XML against a baseline document
+ *   to later reconcile via `reconcileBlockIds` / `docDiff`, callers MUST pass ALL baseline block IDs
+ *   (including deleted blocks) in `opts.existingIds` so newly allocated IDs never collide with
+ *   baseline IDs (allowing `reconcileBlockIds` Step 0 to trust any `next.id ∈ prev`).
+ * - Strips handwritten heading prefixes when `opts.numbering?.enabled === true` (and level is managed).
  */
 export function odXmlToBlocks(
   xml: string,
@@ -2385,9 +2391,65 @@ function matchGapPairsBySimilarity(
 }
 
 /**
- * Three-step runtime block ID reconciliation for ID-less `.od` documents:
- * 1. Exact content LCS (ignoring `id`) inherits original `prev` IDs.
- * 2. Similarity DP inside gaps between LCS anchors pairs same-type edited blocks and inherits IDs.
+ * Compute monotonic longest-increasing-subsequence (LIS) ID anchors between `baseBlocks`
+ * and `proposedBlocks` so anchored blocks never cross.
+ */
+export function findMonotonicIdAnchors(
+  baseBlocks: DocBlock[],
+  proposedBlocks: DocBlock[],
+  opts?: { requireSameType?: boolean }
+): { bIdx: number; pIdx: number }[] {
+  const baseIdxById = new Map<string, number>();
+  baseBlocks.forEach((b, idx) => {
+    if (b.id && !baseIdxById.has(b.id)) baseIdxById.set(b.id, idx);
+  });
+
+  const requireSameType = opts?.requireSameType ?? false;
+  const pairs: { bIdx: number; pIdx: number }[] = [];
+  proposedBlocks.forEach((nb, pIdx) => {
+    if (!nb.id) return;
+    const bIdx = baseIdxById.get(nb.id);
+    if (bIdx !== undefined) {
+      if (!requireSameType || baseBlocks[bIdx].type === nb.type) {
+        pairs.push({ bIdx, pIdx });
+      }
+    }
+  });
+
+  if (pairs.length <= 1) return pairs;
+
+  const n = pairs.length;
+  const lisLen = new Array<number>(n).fill(1);
+  const prev = new Array<number>(n).fill(-1);
+  let bestEnd = 0;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < i; j++) {
+      if (pairs[j].bIdx < pairs[i].bIdx && lisLen[j] + 1 > lisLen[i]) {
+        lisLen[i] = lisLen[j] + 1;
+        prev[i] = j;
+      }
+    }
+    if (lisLen[i] > lisLen[bestEnd]) {
+      bestEnd = i;
+    }
+  }
+
+  const anchors: { bIdx: number; pIdx: number }[] = [];
+  for (let k = bestEnd; k !== -1; k = prev[k]) {
+    anchors.push(pairs[k]);
+  }
+  anchors.reverse();
+  return anchors;
+}
+
+/**
+ * Four-step runtime block ID reconciliation for `.od` documents:
+ * 0. Trusted ID anchors: blocks with `next.id ∈ prev` and matching `block.type` form a monotonic LIS
+ *    (preserving identity even for completely rewritten blocks edited in-place).
+ *    **Prerequisite contract**: ID-less XML parsed against a baseline MUST pass `opts.existingIds`
+ *    to `odXmlToBlocks` so freshly assigned parser IDs never collide with `prev` IDs.
+ * 1. Inside each gap between Step 0 anchors, exact content LCS (ignoring `id`) inherits original `prev` IDs.
+ * 2. Inside sub-gaps between LCS anchors, similarity DP pairs same-type edited blocks and inherits IDs.
  * 3. Remaining blocks receive fresh non-conflicting IDs (using `"s"` prefix for headings).
  */
 export function reconcileBlockIds(
@@ -2396,49 +2458,94 @@ export function reconcileBlockIds(
 ): DocBlock[] {
   if (next.length === 0) return [];
 
-  const prevBodies = prev.map(serializeBlockBody);
-  const nextBodies = next.map(serializeBlockBody);
-
-  // Step 1: exact content LCS
-  const lcsAnchors = findExactLcsPairs(prevBodies, nextBodies);
   const inheritedIds: (string | undefined)[] = new Array(next.length).fill(
     undefined
   );
 
-  let prevP = -1;
-  let prevN = -1;
+  // Step 0: monotonic LIS anchors over trusted matching-type IDs present in `prev`
+  const step0Anchors = findMonotonicIdAnchors(prev, next, {
+    requireSameType: true,
+  });
 
-  for (const anchor of lcsAnchors) {
-    const prevGap = prev.slice(prevP + 1, anchor.prevIdx);
-    const nextGap = next.slice(prevN + 1, anchor.nextIdx);
-    // Step 2: gap similarity DP
-    for (const pair of matchGapPairsBySimilarity(prevGap, nextGap)) {
-      const pid = prev[prevP + 1 + pair.prevIdx]?.id;
+  const prevBodies = prev.map(serializeBlockBody);
+  const nextBodies = next.map(serializeBlockBody);
+
+  const reconcileGap = (
+    prevStart: number,
+    prevEnd: number,
+    nextStart: number,
+    nextEnd: number
+  ) => {
+    if (prevStart >= prevEnd || nextStart >= nextEnd) return;
+
+    const gapPrevBodies = prevBodies.slice(prevStart, prevEnd);
+    const gapNextBodies = nextBodies.slice(nextStart, nextEnd);
+
+    // Step 1: exact content LCS within this Step 0 gap
+    const lcsAnchors = findExactLcsPairs(gapPrevBodies, gapNextBodies);
+
+    let subPrev = 0;
+    let subNext = 0;
+    for (const anchor of lcsAnchors) {
+      if (anchor.prevIdx > subPrev && anchor.nextIdx > subNext) {
+        const subPrevBlocks = prev.slice(
+          prevStart + subPrev,
+          prevStart + anchor.prevIdx
+        );
+        const subNextBlocks = next.slice(
+          nextStart + subNext,
+          nextStart + anchor.nextIdx
+        );
+        // Step 2: gap similarity DP
+        for (const pair of matchGapPairsBySimilarity(
+          subPrevBlocks,
+          subNextBlocks
+        )) {
+          const pid = prev[prevStart + subPrev + pair.prevIdx]?.id;
+          if (pid) {
+            inheritedIds[nextStart + subNext + pair.nextIdx] = pid;
+          }
+        }
+      }
+
+      const pid = prev[prevStart + anchor.prevIdx]?.id;
       if (pid) {
-        inheritedIds[prevN + 1 + pair.nextIdx] = pid;
+        inheritedIds[nextStart + anchor.nextIdx] = pid;
+      }
+      subPrev = anchor.prevIdx + 1;
+      subNext = anchor.nextIdx + 1;
+    }
+
+    // Trailing sub-gap within this Step 0 gap
+    const tailPrevLen = prevEnd - prevStart - subPrev;
+    const tailNextLen = nextEnd - nextStart - subNext;
+    if (tailPrevLen > 0 && tailNextLen > 0) {
+      const subPrevBlocks = prev.slice(prevStart + subPrev, prevEnd);
+      const subNextBlocks = next.slice(nextStart + subNext, nextEnd);
+      for (const pair of matchGapPairsBySimilarity(
+        subPrevBlocks,
+        subNextBlocks
+      )) {
+        const pid = prev[prevStart + subPrev + pair.prevIdx]?.id;
+        if (pid) {
+          inheritedIds[nextStart + subNext + pair.nextIdx] = pid;
+        }
       }
     }
+  };
 
-    const anchorId = prev[anchor.prevIdx]?.id;
-    if (anchorId) {
-      inheritedIds[anchor.nextIdx] = anchorId;
+  let curPrev = 0;
+  let curNext = 0;
+  for (const anchor of step0Anchors) {
+    reconcileGap(curPrev, anchor.bIdx, curNext, anchor.pIdx);
+    const pid = prev[anchor.bIdx]?.id;
+    if (pid) {
+      inheritedIds[anchor.pIdx] = pid;
     }
-
-    prevP = anchor.prevIdx;
-    prevN = anchor.nextIdx;
+    curPrev = anchor.bIdx + 1;
+    curNext = anchor.pIdx + 1;
   }
-
-  // Trailing gap after last LCS anchor
-  if (prevP + 1 < prev.length && prevN + 1 < next.length) {
-    const tailPrev = prev.slice(prevP + 1);
-    const tailNext = next.slice(prevN + 1);
-    for (const pair of matchGapPairsBySimilarity(tailPrev, tailNext)) {
-      const pid = prev[prevP + 1 + pair.prevIdx]?.id;
-      if (pid) {
-        inheritedIds[prevN + 1 + pair.nextIdx] = pid;
-      }
-    }
-  }
+  reconcileGap(curPrev, prev.length, curNext, next.length);
 
   // Step 3: allocate non-conflicting fresh IDs for remaining unmatched blocks
   const reserved = new Set<string>();
@@ -2528,8 +2635,8 @@ function buildVirtualOutlineFromItems(
 ): VirtualOutlineSection[] {
   if (items.length === 0) return [];
 
-  const computedNumbers = numbering
-    ? computeHeadingNumbers(
+  const computedDisplay = numbering?.enabled
+    ? computeHeadingDisplay(
         items.map((x) => x.block),
         numbering
       )
@@ -2575,16 +2682,20 @@ function buildVirtualOutlineFromItems(
     }
 
     const slice = items.slice(i, endIdx + 1);
+    const displayEntry = computedDisplay?.get(h.id);
     const displayNumber = numbering?.enabled
-      ? computedNumbers?.get(h.id) ?? ""
+      ? displayEntry?.prefix ?? ""
       : h.numPrefix ?? "";
-    const displayTitle = `${displayNumber}${h.text}`;
+    const cleanTitle = numbering?.enabled
+      ? displayEntry?.text ?? h.text
+      : h.text;
+    const displayTitle = `${displayNumber}${cleanTitle}`;
     sections.push({
       sectionId: h.id,
       level: h.level,
       displayNumber,
       numPrefix: displayNumber || undefined,
-      title: h.text,
+      title: cleanTitle,
       displayTitle,
       startLine: slice[0].startLine,
       endLine: slice[slice.length - 1].endLine,
@@ -3019,11 +3130,17 @@ export function applyOdXmlEdit(
 
   const effectiveNumbering =
     opts.numbering ?? opts.profile?.numbering ?? opts.ast?.numbering;
+  const effectiveExistingIds = new Set<string>(opts.existingIds ?? []);
+  if (opts.ast) {
+    for (const b of opts.ast.blocks) {
+      if (b.id) effectiveExistingIds.add(b.id);
+    }
+  }
   const parsed = odXmlToBlocks(candidateXml, {
     numbering: effectiveNumbering,
     profile: opts.profile,
     allowGenericSafe: opts.allowGenericSafe,
-    existingIds: opts.existingIds,
+    existingIds: effectiveExistingIds,
   });
 
   if (parsed.error) {

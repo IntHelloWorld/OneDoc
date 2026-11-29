@@ -460,9 +460,17 @@ export interface StripAutoNumberingPrefixResult {
   text: string;
 }
 
+export function isHeadingLevelManaged(
+  level: 1 | 2 | 3 | 4,
+  numbering: HeadingNumbering
+): boolean {
+  return getPatternForLevel(level, numbering).trim().length > 0;
+}
+
 /**
  * Strip a handwritten numbering prefix when automatic numbering is enabled (`numbering.enabled === true`).
- * - Returns `{ stripped: false, text }` immediately when `numbering.enabled !== true`.
+ * - Returns `{ stripped: false, text }` immediately when `numbering.enabled !== true` or when
+ *   `level` is unmanaged (its pattern in `numbering` is empty).
  * - Prioritizes the current level's pattern and other level patterns from `numbering`.
  * - When `opts?.allowGenericSafe` is `true`, falls back to `GENERIC_SAFE_PATTERNS` while
  *   strictly protecting years/decimals/phrases like "2026年", "3.5亿元", "一带一路", "第一阶段".
@@ -473,7 +481,7 @@ export function stripAutoNumberingPrefix(
   numbering: HeadingNumbering,
   opts?: { allowGenericSafe?: boolean }
 ): StripAutoNumberingPrefixResult {
-  if (!numbering.enabled) {
+  if (!numbering.enabled || !isHeadingLevelManaged(level, numbering)) {
     return { stripped: false, text };
   }
   const trimmedStart = text.trimStart();
@@ -761,13 +769,42 @@ export function renumberDocumentHeadings(
   return { blocks: nextBlocks, changes };
 }
 
+export interface ComputedHeadingDisplay {
+  prefix: string;
+  text: string;
+}
+
+/**
+ * Pure deterministic heading display plan:
+ * computes `Map<blockId, { prefix, text }>` for every heading in `blocks`, where `text`
+ * is already cleaned of any residual handwritten prefix (`cleanText`) to guard against
+ * double numbering in preview/export.
+ * - Returns an empty `Map` immediately when `!numbering.enabled`.
+ */
+export function computeHeadingDisplay(
+  blocks: DocBlock[],
+  numbering: HeadingNumbering
+): Map<string, ComputedHeadingDisplay> {
+  const result = new Map<string, ComputedHeadingDisplay>();
+  if (!numbering.enabled) {
+    return result;
+  }
+
+  const plan = computeHeadingNumberingPlan(blocks, numbering);
+  for (const entry of plan) {
+    result.set(entry.block.id, {
+      prefix:
+        entry.managed && entry.shouldNumber ? entry.expectedPrefix : "",
+      text: entry.cleanText,
+    });
+  }
+  return result;
+}
+
 /**
  * Pure deterministic heading numbering function:
- * computes a `Map<blockId, prefix>` for every managed, numbered heading in `blocks`.
- * - Returns an empty `Map` immediately when `!numbering.enabled`.
- * - Skips headings with `numbered === false` or titles matching `unnumberedTitles`
- *   (and their sub-headings; falls back to `NON_NUMBERED_HEADING_RE` when `unnumberedTitles === undefined`).
- * - Respects `numbering.suffix` (`"none"` / `"space"`).
+ * computes a `Map<blockId, prefix>` for every managed, numbered heading in `blocks`
+ * (thin wrapper over `computeHeadingDisplay`).
  */
 export function computeHeadingNumbers(
   blocks: DocBlock[],
@@ -778,10 +815,10 @@ export function computeHeadingNumbers(
     return result;
   }
 
-  const plan = computeHeadingNumberingPlan(blocks, numbering);
-  for (const entry of plan) {
-    if (entry.managed && entry.shouldNumber && entry.expectedPrefix) {
-      result.set(entry.block.id, entry.expectedPrefix);
+  const displayMap = computeHeadingDisplay(blocks, numbering);
+  for (const [id, info] of displayMap.entries()) {
+    if (info.prefix) {
+      result.set(id, info.prefix);
     }
   }
   return result;
@@ -1095,7 +1132,7 @@ export function checkHeadingNumberingCompliance(
       }
     }
 
-    if (!autoMode || block.numbered === false) continue;
+    if (!autoMode || !managed || block.numbered === false) continue;
 
     // In auto-numbering mode, flag residual manual prefixes or leftover numPrefix
     const storedPrefix = block.numPrefix?.trim() ?? "";

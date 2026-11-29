@@ -24,10 +24,13 @@ import type {
   WorkspaceFileContent,
   WorkspaceSearchHit,
 } from "../types/workspace";
-import { computeHeadingNumbers } from "./headingNumbering";
+import {
+  computeHeadingDisplay,
+  isHeadingLevelManaged,
+} from "./headingNumbering";
 
 /**
- * Clone `doc` and inject transient computed `numPrefix` values onto heading blocks
+ * Clone `doc` and inject transient computed `numPrefix` + cleaned `text` onto heading blocks
  * for Rust compilation/export (`exportDocx`, `exportDocxRedline`, `exportPdf`,
  * `compileOdPreviewBase64`) without ever mutating or persisting `numPrefix` in `.od` source.
  */
@@ -43,16 +46,21 @@ export function prepareDocForCompile(
     };
   }
 
-  const computed = computeHeadingNumbers(doc.blocks, numbering);
+  const displayMap = computeHeadingDisplay(doc.blocks, numbering);
   const preparedBlocks: DocBlock[] = doc.blocks.map((block) => {
     if (block.type !== "heading") return block;
-    const prefix = computed.get(block.id);
-    if (prefix) {
-      return { ...block, numPrefix: prefix };
+    if (!isHeadingLevelManaged(block.level, numbering)) {
+      return block;
     }
-    if (block.numPrefix !== undefined) {
+    const display = displayMap.get(block.id);
+    const prefix = display?.prefix ?? "";
+    const cleanText = display?.text ?? block.text;
+    if (prefix) {
+      return { ...block, numPrefix: prefix, text: cleanText };
+    }
+    if (block.numPrefix !== undefined || cleanText !== block.text) {
       const { numPrefix: _omit, ...rest } = block;
-      return rest;
+      return { ...rest, text: cleanText };
     }
     return block;
   });

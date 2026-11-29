@@ -2,12 +2,19 @@ import type { CSSProperties } from "react";
 import type { DocBlock } from "../types/document";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../types/style";
 import {
+  computeHeadingDisplay,
   computeHeadingNumbers,
   formatHeadingNumberByPattern,
   toChineseNumeral,
+  type ComputedHeadingDisplay,
 } from "./headingNumbering";
 
 export { formatHeadingNumberByPattern, toChineseNumeral };
+export type { ComputedHeadingDisplay };
+
+export type HeadingDisplayMap =
+  | Map<string, string>
+  | Map<string, ComputedHeadingDisplay>;
 
 /**
  * Legacy-compatible helper retained for rule previews and renumber engine.
@@ -35,33 +42,53 @@ export function computeDocumentHeadingPrefixes(
 }
 
 /**
+ * Compute `{ prefix, text }` display entries for all headings according to `style.numbering`,
+ * cleaning any residual handwritten prefixes from `text` to prevent double numbering.
+ */
+export function computeDocumentHeadingDisplay(
+  blocks: DocBlock[],
+  style: Pick<StyleProfile, "numbering">
+): Map<string, ComputedHeadingDisplay> {
+  return computeHeadingDisplay(blocks, style.numbering);
+}
+
+/**
  * Resolve the display prefix for a single heading block:
- * - When `numbering?.enabled === true`: strictly uses `computedNumbers` (ignoring any legacy `numPrefix`).
- * - When `numbering?.enabled === false` or omitted: uses `computedNumbers` if present, else `block.numPrefix`.
+ * - When `numbering?.enabled === true`: strictly uses `computedDisplay` (ignoring any legacy `numPrefix`).
+ * - When `numbering?.enabled === false` or omitted: uses `computedDisplay` if present, else `block.numPrefix`.
  */
 export function getHeadingDisplayPrefix(
   block: Pick<Extract<DocBlock, { type: "heading" }>, "id" | "numPrefix">,
-  computedNumbers?: Map<string, string>,
+  computedDisplay?: HeadingDisplayMap,
   numbering?: HeadingNumbering
 ): string {
+  const entry = computedDisplay?.get(block.id);
+  const computedPrefix = typeof entry === "string" ? entry : entry?.prefix;
+
   if (numbering?.enabled) {
-    return computedNumbers?.get(block.id) ?? "";
+    return computedPrefix ?? "";
   }
-  if (computedNumbers) {
-    return computedNumbers.get(block.id) ?? block.numPrefix ?? "";
+  if (computedDisplay) {
+    return computedPrefix ?? block.numPrefix ?? "";
   }
   return block.numPrefix ?? "";
 }
 
 /**
- * Canonical heading display text combining resolved prefix and pure heading title text.
+ * Canonical heading display text combining resolved prefix and clean heading text.
+ * Accepts either a `Map<string, string>` prefix map or `Map<string, ComputedHeadingDisplay>`
+ * (from `computeHeadingDisplay`) so residual handwritten prefixes cannot cause double numbering.
  */
 export function getHeadingDisplayText(
   block: Pick<Extract<DocBlock, { type: "heading" }>, "id" | "numPrefix" | "text">,
-  computedNumbers?: Map<string, string>,
+  computedDisplay?: HeadingDisplayMap,
   numbering?: HeadingNumbering
 ): string {
-  return `${getHeadingDisplayPrefix(block, computedNumbers, numbering)}${block.text}`;
+  const entry = computedDisplay?.get(block.id);
+  const prefix = getHeadingDisplayPrefix(block, computedDisplay, numbering);
+  const cleanText =
+    typeof entry === "object" && entry !== null ? entry.text : block.text;
+  return `${prefix}${cleanText}`;
 }
 
 export function buildFontFamily(spec: TextStyleSpec): string {
