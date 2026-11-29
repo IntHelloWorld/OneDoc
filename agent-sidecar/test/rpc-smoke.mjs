@@ -480,10 +480,11 @@ try {
   assert.equal(intactState.config.mode, "custom");
   assert.equal(intactState.config.model, "gemini-2.5-pro");
 
-  // Test configure with workspacePath & docKey
+  // Test configure with workspacePath (must NOT overwrite session identity / docKey)
   events.length = 0;
   send({
     type: "configure",
+    requestId: "req-cfg-ws-only",
     mode: "custom",
     provider: "custom",
     api: "openai-completions",
@@ -493,14 +494,41 @@ try {
     temperature: 0.3,
     thinkingLevel: "off",
     workspacePath: tmpWsDir,
-    docKey: "doc-alpha.od",
+    docKey: "should-not-overwrite-session-docKey.od",
   });
-  const cfgState = await waitForEvent(
-    (e) => e.type === "state" && e.config.docKey === "doc-alpha.od",
-    "configure docKey state"
-  );
+  const [cfgWsAck, cfgState] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-cfg-ws-only",
+      "configure ws ack"
+    ),
+    waitForEvent(
+      (e) => e.type === "state" && e.config.workspacePath === tmpWsDir,
+      "configure workspacePath state"
+    ),
+  ]);
+  assert.equal(cfgWsAck.ok, true);
   assert.equal(cfgState.config.workspacePath, tmpWsDir);
-  assert.equal(cfgState.config.docKey, "doc-alpha.od");
+  assert.equal(
+    cfgState.config.docKey,
+    null,
+    "configure must NOT write back session docKey"
+  );
+
+  // R4-P0-04: prompt with mismatched expectedConfigRevision must be rejected cleanly
+  events.length = 0;
+  send({
+    type: "prompt",
+    requestId: "req-prompt-stale-rev",
+    message: "should be rejected",
+    systemPrompt: "sys",
+    expectedConfigRevision: cfgWsAck.data.configRevision + 99,
+  });
+  const stalePromptAck = await waitForEvent(
+    (e) => e.type === "command_result" && e.requestId === "req-prompt-stale-rev",
+    "stale prompt revision ack"
+  );
+  assert.equal(stalePromptAck.ok, false);
+  assert.match(stalePromptAck.error, /CONFIG_REVISION_MISMATCH/);
 
   // Seed sessions in tmpWsDir: two with meta.json + one legacy .jsonl without meta.json
   appendSessionMessages(tmpWsDir, "sess-alpha", [

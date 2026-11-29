@@ -782,10 +782,8 @@ export async function listProvidersCatalog(
  * mismatched models immediately abort instead of falling back to active config.
  */
 export function createPiStreamFn(
-  getConfig?: () => SidecarProviderConfig,
-  _registries?: ChannelRegistries
+  getConfig?: () => SidecarProviderConfig
 ): StreamFn {
-  void _registries;
   return (model, context, options) => {
     const bound = executionChannelsByModel.get(model);
     if (!bound) {

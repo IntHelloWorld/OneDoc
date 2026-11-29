@@ -6,6 +6,8 @@ import { Agent, type StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createInitialSystemMessage,
   toToolDeclaration,
+  type Api,
+  type Model,
 } from "@earendil-works/pi-ai";
 import { PiAuthManager } from "./authManager.js";
 import type { AtomicCredentialStore } from "./credentialStore.js";
@@ -47,6 +49,7 @@ export interface SidecarRuntimeOptions {
   testConnection?: typeof testPiConnection;
   streamFnFactory?: (getConfig: () => SidecarProviderConfig) => StreamFn;
   catalogLoader?: typeof listProvidersCatalog;
+  listSessionsImpl?: typeof listSessions;
 }
 
 export interface SidecarRuntime {
@@ -73,6 +76,7 @@ export function createSidecarRuntime(
     options.testConnection ?? ((cfg) => testPiConnection(cfg, registries));
   const catalogLoader =
     options.catalogLoader ?? (() => listProvidersCatalog(registries));
+  const listSessionsFn = options.listSessionsImpl ?? listSessions;
 
   let config: SidecarProviderConfig = {
     mode: "builtin",
@@ -98,7 +102,7 @@ export function createSidecarRuntime(
   );
   const streamFn = options.streamFnFactory
     ? options.streamFnFactory(() => config)
-    : createPiStreamFn(() => config, registries);
+    : createPiStreamFn(() => config);
 
   let currentSessionId = `session-${Date.now().toString(36)}`;
   let currentDocKey: string | null = null;
@@ -113,6 +117,33 @@ export function createSidecarRuntime(
   let sessionQueue: Promise<void> = Promise.resolve();
   const suppressedPersistenceSessionIds = new Set<string>();
 
+  // Immutable per-run binding keyed strictly by each run's unique AbortSignal.
+  // Production `transformContext` MUST use ONLY this run's immutable `{ runId, model, signal }`
+  // and MUST NEVER read mutable `agent.state.model`.
+  interface ActiveRunBinding {
+    readonly runId: number;
+    readonly model: Model<Api>;
+    readonly signal: AbortSignal;
+  }
+  let nextRunId = 0;
+  const runBindingsBySignal = new WeakMap<AbortSignal, ActiveRunBinding>();
+
+  function bindRunContext(
+    signal: AbortSignal | undefined,
+    model: Model<Api>
+  ): ActiveRunBinding | undefined {
+    if (!signal) return undefined;
+    const existing = runBindingsBySignal.get(signal);
+    if (existing) return existing;
+    const binding: ActiveRunBinding = Object.freeze({
+      runId: ++nextRunId,
+      model,
+      signal,
+    });
+    runBindingsBySignal.set(signal, binding);
+    return binding;
+  }
+
   const agent = new Agent({
     initialState: {
       systemPrompt: "你是 OneDoc 专业文档写作助手。",
@@ -120,20 +151,43 @@ export function createSidecarRuntime(
       thinkingLevel: config.thinkingLevel,
       tools,
     },
+    sessionId: currentSessionId,
     streamFn,
     toolExecution: "sequential",
     steeringMode: "one-at-a-time",
     followUpMode: "one-at-a-time",
-    transformContext: async (messages) => {
+    prepareRequest: (request, signal) => {
+      if (signal) {
+        bindRunContext(signal, request.model);
+      }
+    },
+    transformContext: async (messages, signal) => {
+      const runBinding = signal ? runBindingsBySignal.get(signal) : undefined;
+      if (!runBinding || runBinding.signal !== signal) {
+        // Never fall back to mutable `agent.state.model`; if no run binding exists,
+        // skip auto-compaction completely (zero outbound summary requests).
+        return messages;
+      }
+      if (runBinding.signal.aborted) {
+        throw runBinding.signal.reason instanceof Error
+          ? runBinding.signal.reason
+          : Object.assign(new Error("Agent run aborted"), { name: "AbortError" });
+      }
       const estTokens = estimateTranscriptTokens(messages);
       if (messages.length > 24 || estTokens > 60000) {
         const { compactedMessages, removedCount, summary } =
           await compactAgentTranscript({
             messages,
-            model: agent.state.model,
+            model: runBinding.model,
             streamFn,
             keepRecent: 8,
+            signal: runBinding.signal,
           });
+        if (runBinding.signal.aborted) {
+          throw runBinding.signal.reason instanceof Error
+            ? runBinding.signal.reason
+            : Object.assign(new Error("Agent run aborted"), { name: "AbortError" });
+        }
         if (removedCount > 0) {
           emit({
             type: "compacted",
@@ -161,7 +215,7 @@ export function createSidecarRuntime(
 
   function enqueueConfigure<T>(task: () => Promise<T>): Promise<T> {
     const prev = configureQueue;
-    const run = prev.catch(() => {}).then(task);
+    const run = prev.then(task);
     configureQueue = run.then(
       () => undefined,
       () => undefined
@@ -171,7 +225,7 @@ export function createSidecarRuntime(
 
   function enqueueSessionOp<T>(task: () => Promise<T>): Promise<T> {
     const prev = sessionQueue;
-    const run = prev.catch(() => {}).then(task);
+    const run = prev.then(task);
     sessionQueue = run.then(
       () => undefined,
       () => undefined
@@ -179,7 +233,7 @@ export function createSidecarRuntime(
     return run;
   }
 
-  agent.subscribe((ev) => {
+  agent.subscribe((ev, signal) => {
     switch (ev.type) {
       case "agent_start":
         emit({ type: "agent_event", event: { type: "agent_start" } });
@@ -287,6 +341,7 @@ export function createSidecarRuntime(
             errorMessage: agent.state.errorMessage,
           },
         });
+        runBindingsBySignal.delete(signal);
         break;
       }
     }
@@ -313,7 +368,10 @@ export function createSidecarRuntime(
     return snap;
   }
 
-  async function handleCommand(cmd: RpcCommand): Promise<unknown> {
+  async function handleCommand(
+    cmd: RpcCommand,
+    requestId?: string
+  ): Promise<unknown> {
     switch (cmd.type) {
       case "configure": {
         const requestedRev = cmd.configRevision;
@@ -339,9 +397,8 @@ export function createSidecarRuntime(
             }
           }
 
-          const nextDocKey =
-            cmd.docKey !== undefined ? cmd.docKey ?? null : currentDocKey;
-          const nextSessionId = cmd.sessionId || currentSessionId;
+          // Provider/model configure MUST NEVER snapshot or write back session
+          // identity (`currentSessionId` / `currentDocKey`) across async validation.
           const candidateConfig: SidecarProviderConfig = {
             ...config,
             mode: cmd.mode,
@@ -356,8 +413,6 @@ export function createSidecarRuntime(
               cmd.workspacePath !== undefined
                 ? cmd.workspacePath
                 : config.workspacePath,
-            sessionId: nextSessionId,
-            docKey: nextDocKey,
           };
 
           // Validate (mode, provider, model, custom URL/protocol) BEFORE mutating active state
@@ -377,20 +432,28 @@ export function createSidecarRuntime(
             }
           }
 
-          currentDocKey = nextDocKey;
-          currentSessionId = nextSessionId;
           config = {
-            ...candidateConfig,
+            ...config,
+            mode: candidateConfig.mode,
+            provider: candidateConfig.provider,
+            api: resolvedModel.api as SidecarProviderConfig["api"],
             baseUrl:
               candidateConfig.mode === "custom"
                 ? resolvedModel.baseUrl || candidateConfig.baseUrl
                 : "",
-            api: resolvedModel.api as SidecarProviderConfig["api"],
+            apiKey: candidateConfig.mode === "custom" ? candidateConfig.apiKey : "",
             model: resolvedModel.id,
+            temperature: candidateConfig.temperature,
+            thinkingLevel: candidateConfig.thinkingLevel,
+            workspacePath:
+              cmd.workspacePath !== undefined
+                ? cmd.workspacePath
+                : config.workspacePath,
+            sessionId: currentSessionId,
+            docKey: currentDocKey,
           };
           agent.state.model = resolvedModel;
           agent.state.thinkingLevel = config.thinkingLevel;
-          agent.sessionId = currentSessionId;
           if (typeof requestedRev === "number") {
             committedConfigRevision = Math.max(
               committedConfigRevision,
@@ -442,16 +505,31 @@ export function createSidecarRuntime(
       }
 
       case "prompt": {
+        if (
+          typeof cmd.expectedConfigRevision === "number" &&
+          cmd.expectedConfigRevision !== committedConfigRevision
+        ) {
+          throw new Error(
+            `[CONFIG_REVISION_MISMATCH] prompt 期望配置代次 ${cmd.expectedConfigRevision}，但后端已提交代次为 ${committedConfigRevision}，已拒绝启动 run`
+          );
+        }
         if (agent.state.isStreaming) {
           agent.steer({
             role: "user",
             content: [{ type: "text", text: cmd.message }],
             timestamp: Date.now(),
           });
-          return undefined;
+          return {
+            steered: true,
+            configRevision: committedConfigRevision,
+            sessionId: currentSessionId,
+          };
         }
         setLeadingSystemPrompt(cmd.systemPrompt);
-        void agent.prompt(cmd.message).catch((err) => {
+        const runModel = agent.state.model;
+        const promptPromise = agent.prompt(cmd.message);
+        bindRunContext(agent.signal, runModel);
+        void promptPromise.catch((err) => {
           emit({
             type: "agent_event",
             event: {
@@ -460,7 +538,11 @@ export function createSidecarRuntime(
             },
           });
         });
-        return undefined;
+        return {
+          started: true,
+          configRevision: committedConfigRevision,
+          sessionId: currentSessionId,
+        };
       }
 
       case "steer": {
@@ -538,14 +620,17 @@ export function createSidecarRuntime(
       }
 
       case "list_sessions": {
-        await sessionQueue.catch(() => {});
+        await sessionQueue;
         const wsPath =
           cmd.workspacePath !== undefined
             ? cmd.workspacePath
             : config.workspacePath;
-        const sessions = listSessions(wsPath, cmd.docKey);
-        emit({ type: "sessions_list", sessions });
-        return { sessions };
+        const effectiveDocKey = cmd.unfiltered ? null : cmd.docKey;
+        const sessions = listSessionsFn(wsPath, effectiveDocKey);
+        if (!cmd.unfiltered) {
+          emit({ type: "sessions_list", sessions });
+        }
+        return { sessions, unfiltered: Boolean(cmd.unfiltered) };
       }
 
       case "load_session": {
@@ -593,6 +678,7 @@ export function createSidecarRuntime(
           lastPersistedCount = agent.state.messages.length;
           emit({
             type: "session_loaded",
+            ...(requestId ? { requestId } : {}),
             sessionId: currentSessionId,
             docKey: currentDocKey,
             messages: loaded.uiMessages,
@@ -656,7 +742,7 @@ export function createSidecarRuntime(
               emitState();
             }
 
-            const sessions = listSessions(wsPath, cmd.docKey);
+            const sessions = listSessionsFn(wsPath, cmd.docKey);
             emit({ type: "sessions_list", sessions });
             return {
               sessionId: cmd.sessionId,
@@ -674,10 +760,7 @@ export function createSidecarRuntime(
       }
 
       case "get_state": {
-        await Promise.all([
-          configureQueue.catch(() => {}),
-          sessionQueue.catch(() => {}),
-        ]);
+        await Promise.all([configureQueue, sessionQueue]);
         return emitState();
       }
 
@@ -753,7 +836,7 @@ export function createSidecarRuntime(
 
     const { command, requestId } = validated;
     try {
-      const data = await handleCommand(command);
+      const data = await handleCommand(command, requestId);
       if (requestId) {
         emit({
           type: "command_result",

@@ -9,6 +9,11 @@ import { createProvider } from "@earendil-works/pi-ai";
 import * as openAICompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
 import { PiAuthManager } from "../dist/authManager.js";
 import { FileCredentialStore } from "../dist/credentialStore.js";
+import { createSidecarRuntime } from "../dist/server.js";
+import {
+  appendSessionMessages,
+  saveSessionMeta,
+} from "../dist/sessionStore.js";
 import {
   classifyNonStoredApiAuth,
   createChannelRegistries,
@@ -342,7 +347,7 @@ test("B04: concurrent interleaved custom streams & connection tests NEVER mix UR
 
     // Simulate active config switching from A -> B right between resolving modelA and streaming modelA!
     let activeCfg = cfgA;
-    const streamFn = createPiStreamFn(() => activeCfg, registries);
+    const streamFn = createPiStreamFn(() => activeCfg);
 
     const modelA = resolveActiveModel(cfgA, registries);
     // Switch active config to B AND resolve modelB BEFORE modelA starts streaming!
@@ -770,7 +775,7 @@ test("P1-09: stream channel auth selection strictly isolates OAuth vs API Key cr
           thinkingLevel: "off",
         };
         const model = resolveActiveModel(oauthCfg, registries);
-        const streamFn = createPiStreamFn(() => oauthCfg, registries);
+        const streamFn = createPiStreamFn(() => oauthCfg);
         const res = await streamFn(
           model,
           {
@@ -974,7 +979,7 @@ test("P0-04: suspended builtin Agent run NEVER reroutes to newly enabled custom 
     };
 
     let activeCfg = builtinCfgA;
-    const streamFn = createPiStreamFn(() => activeCfg, registries);
+    const streamFn = createPiStreamFn(() => activeCfg);
 
     const boundBuiltinModelA = resolveActiveModel(builtinCfgA, registries);
     const bindingA = getBoundExecutionChannel(boundBuiltinModelA);
@@ -1072,5 +1077,391 @@ test("P0-04: suspended builtin Agent run NEVER reroutes to newly enabled custom 
     releaseTool.resolve();
     await Promise.all([builtinServerA.close(), customServerB.close()]);
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P0-03: production runtime auto-compaction binds run A's immutable model & AbortSignal (0 requests to custom B + abortable by delete_session)", async () => {
+  const dir = makeTempDir("onedoc-r4-p003-summary-");
+  const wsDir = makeTempDir("onedoc-r4-p003-ws-");
+  const authPath = path.join(dir, "auth.json");
+
+  const builtinRequests = [];
+  const customBRequests = [];
+  let hangNextSummary = false;
+  const summaryEntered = deferred();
+  const summaryAborted = deferred();
+
+  const sendSseText = (res, id, text) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      `data: ${JSON.stringify({
+        id,
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "builtin-summary-model",
+        choices: [
+          { index: 0, delta: { role: "assistant", content: text }, finish_reason: null },
+        ],
+      })}\n\n`
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        id,
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "builtin-summary-model",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      })}\n\n`
+    );
+    res.write("data: [DONE]\n\n");
+    res.end();
+  };
+
+  const builtinServerA = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bodyText = Buffer.concat(chunks).toString("utf-8");
+    const isSummaryReq = bodyText.includes("摘要压缩器");
+    builtinRequests.push({
+      url: req.url,
+      authorization: req.headers["authorization"],
+      isSummaryReq,
+      body: bodyText,
+    });
+
+    if (isSummaryReq && hangNextSummary) {
+      hangNextSummary = false;
+      summaryEntered.resolve();
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.flushHeaders?.();
+      res.on("close", () => {
+        summaryAborted.resolve();
+      });
+      return;
+    }
+
+    if (!isSummaryReq && builtinRequests.length === 1) {
+      // Turn 1: invoke real OneDoc host tool `od_tree` to pause mid-run
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-r4-turn1",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "builtin-summary-model",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-od-tree-1",
+                    type: "function",
+                    function: { name: "od_tree", arguments: "{}" },
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        })}\n\n`
+      );
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-r4-turn1",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "builtin-summary-model",
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        })}\n\n`
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+
+    if (isSummaryReq) {
+      sendSseText(res, "cmpl-r4-summary", "压缩摘要：仅在通道 A 内完成。");
+      return;
+    }
+
+    sendSseText(res, "cmpl-r4-turn2", "Turn 2 completed strictly on channel A.");
+  });
+
+  const customServerB = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    customBRequests.push({
+      url: req.url,
+      authorization: req.headers["authorization"],
+      body: Buffer.concat(chunks).toString("utf-8"),
+    });
+    sendSseText(res, "cmpl-b-forbidden", "FORBIDDEN");
+  });
+
+  try {
+    const store = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(store, () => authPath);
+    const builtinRawModel = {
+      id: "builtin-summary-model",
+      name: "Builtin Summary Model",
+      api: "openai-completions",
+      provider: "builtin-summary-provider",
+      baseUrl: `${builtinServerA.baseUrl}/v1`,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128000,
+      maxTokens: 4096,
+    };
+
+    registries.apiKeyModels.setProvider(
+      createProvider({
+        id: "builtin-summary-provider",
+        name: "Builtin Summary Provider",
+        baseUrl: `${builtinServerA.baseUrl}/v1`,
+        auth: {
+          apiKey: {
+            name: "Builtin API key",
+            resolve: async () => ({
+              auth: { apiKey: "sk-summary-A-only" },
+              source: "Builtin loopback test",
+            }),
+          },
+        },
+        models: [builtinRawModel],
+        api: {
+          stream: openAICompletionsApi.stream,
+          streamSimple: openAICompletionsApi.streamSimple,
+        },
+      })
+    );
+
+    const toolReqReceived = deferred();
+    const runACompleted = deferred();
+    let lastToolCallId = null;
+    const events = [];
+
+    const runtime = createSidecarRuntime({
+      registries,
+      credentials: store,
+      emit: (ev) => {
+        events.push(ev);
+        if (
+          ev.type === "agent_event" &&
+          ev.event?.type === "tool_execution_start"
+        ) {
+          lastToolCallId = ev.event.toolCallId;
+          toolReqReceived.resolve(ev.event);
+        }
+        if (ev.type === "agent_event" && ev.event?.type === "agent_end") {
+          runACompleted.resolve(ev);
+        }
+      },
+    });
+
+    // 1. Configure production runtime to builtin A
+    await runtime.dispatchRaw({
+      type: "configure",
+      requestId: "req-cfg-a",
+      configRevision: 1,
+      mode: "apikey",
+      provider: "builtin-summary-provider",
+      api: "openai-completions",
+      baseUrl: "",
+      apiKey: "",
+      model: "builtin-summary-model",
+      temperature: 0,
+      thinkingLevel: "off",
+      workspacePath: wsDir,
+    });
+
+    // Seed 22 history messages so Turn 1 has 24 total (<=24, no summary yet),
+    // and after tool call + tool result Turn 2 crosses >24 and triggers production transformContext!
+    const historyMsgs = [];
+    for (let i = 0; i < 11; i++) {
+      historyMsgs.push({
+        role: "user",
+        content: `CONFIDENTIAL_OLD_HISTORY_MARKER_A turn ${i}`,
+        timestamp: Date.now() - 20000 + i * 100,
+      });
+      historyMsgs.push({
+        role: "assistant",
+        content: [{ type: "text", text: `Answer A ${i}` }],
+        api: "openai-completions",
+        provider: "builtin-summary-provider",
+        model: "builtin-summary-model",
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "stop",
+        timestamp: Date.now() - 19950 + i * 100,
+      });
+    }
+    runtime.agent.state.messages = [
+      ...runtime.agent.state.messages,
+      ...historyMsgs,
+    ];
+
+    // 2. Start run A via real prompt RPC -> pauses waiting for `od_tree` tool result
+    await runtime.dispatchRaw({
+      type: "prompt",
+      message: "Inspect outline then summarize",
+      systemPrompt: "System prompt A",
+      expectedConfigRevision: 1,
+    });
+    await toolReqReceived.promise;
+    // Allow host tool execute() to register callId inside HostToolBridge.pending
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(lastToolCallId);
+    assert.equal(builtinRequests.length, 1);
+    assert.equal(customBRequests.length, 0);
+
+    // 3. While run A is suspended in tool turn, switch active config to custom endpoint B!
+    await runtime.dispatchRaw({
+      type: "configure",
+      requestId: "req-cfg-b",
+      configRevision: 2,
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: `${customServerB.baseUrl}/v1`,
+      apiKey: "sk-custom-B-only",
+      model: "custom-model-b",
+      temperature: 0,
+      thinkingLevel: "off",
+    });
+    assert.equal(runtime.agent.state.model.id, "custom-model-b");
+
+    // 4. Resume run A -> Turn 2 crosses >24 messages and triggers production auto-compaction!
+    await runtime.dispatchRaw({
+      type: "tool_call_result",
+      callId: lastToolCallId,
+      result: JSON.stringify({ sections: ["S1"] }),
+      isError: false,
+    });
+    await runACompleted.promise;
+    await runtime.agent.waitForIdle();
+
+    // Custom endpoint B MUST receive ZERO requests (neither summary nor turn 2)!
+    assert.equal(
+      customBRequests.length,
+      0,
+      "Custom endpoint B MUST receive 0 requests from suspended run A (including auto-summary)"
+    );
+    const summaryReqs = builtinRequests.filter((r) => r.isSummaryReq);
+    assert.equal(
+      summaryReqs.length,
+      1,
+      "Production transformContext must have issued exactly 1 auto-summary request on builtin A"
+    );
+    assert.equal(summaryReqs[0].authorization, "Bearer sk-summary-A-only");
+    assert.ok(
+      summaryReqs[0].body.includes("CONFIDENTIAL_OLD_HISTORY_MARKER_A"),
+      "Auto-summary on builtin A must carry old history without leaking to custom B"
+    );
+    assert.equal(
+      builtinRequests.length,
+      3,
+      "Builtin A must receive Turn 1 + auto-summary + Turn 2"
+    );
+    assert.equal(builtinRequests[2].authorization, "Bearer sk-summary-A-only");
+    assert.ok(events.some((e) => e.type === "compacted" && e.removedCount > 0));
+
+    // 5. Unbound transformContext invocation (missing or unknown AbortSignal) MUST send ZERO requests!
+    const beforeUnboundA = builtinRequests.length;
+    const beforeUnboundB = customBRequests.length;
+    const oversizeMessages = [...historyMsgs, ...historyMsgs.slice(0, 6)];
+    await runtime.agent.transformContext(oversizeMessages, undefined);
+    await runtime.agent.transformContext(
+      oversizeMessages,
+      new AbortController().signal
+    );
+    assert.equal(builtinRequests.length, beforeUnboundA);
+    assert.equal(customBRequests.length, beforeUnboundB);
+
+    // 6. Abort propagation: delete_session aborts an in-flight auto-summary immediately so waitForIdle() never hangs!
+    await runtime.dispatchRaw({
+      type: "configure",
+      requestId: "req-cfg-a-again",
+      configRevision: 3,
+      mode: "apikey",
+      provider: "builtin-summary-provider",
+      api: "openai-completions",
+      baseUrl: "",
+      apiKey: "",
+      model: "builtin-summary-model",
+      temperature: 0,
+      thinkingLevel: "off",
+      workspacePath: wsDir,
+    });
+    const abortSessionId = "sess-abort-during-summary";
+    appendSessionMessages(wsDir, abortSessionId, historyMsgs);
+    saveSessionMeta(wsDir, {
+      sessionId: abortSessionId,
+      docKey: "doc-abort.od",
+      title: "Abort Summary Session",
+      updatedAt: new Date().toISOString(),
+      messageCount: historyMsgs.length,
+      preview: "test",
+    });
+    await runtime.dispatchRaw({
+      type: "load_session",
+      requestId: "req-load-abort-sess",
+      workspacePath: wsDir,
+      sessionId: abortSessionId,
+    });
+    // Push extra messages so the very first turn enters auto-compaction (>24)
+    runtime.agent.state.messages = [
+      ...runtime.agent.state.messages,
+      ...historyMsgs.slice(0, 4),
+    ];
+    hangNextSummary = true;
+
+    await runtime.dispatchRaw({
+      type: "prompt",
+      message: "Trigger hung compaction",
+      systemPrompt: "System prompt abort test",
+      expectedConfigRevision: 3,
+    });
+    await summaryEntered.promise;
+
+    // Delete the active session while compaction is hanging -> MUST abort summary & resolve promptly!
+    const delStart = Date.now();
+    await runtime.dispatchRaw({
+      type: "delete_session",
+      requestId: "req-del-abort-summary",
+      workspacePath: wsDir,
+      sessionId: abortSessionId,
+    });
+    const elapsedMs = Date.now() - delStart;
+    await Promise.race([
+      summaryAborted.promise,
+      new Promise((_, rej) =>
+        setTimeout(() => rej(new Error("Summary request was not aborted")), 3000)
+      ),
+    ]);
+    assert.ok(
+      elapsedMs < 3000,
+      `delete_session must abort in-flight auto-summary immediately (took ${elapsedMs}ms)`
+    );
+    const delAck = events.find(
+      (e) =>
+        e.type === "command_result" &&
+        e.requestId === "req-del-abort-summary"
+    );
+    assert.equal(delAck?.ok, true);
+    assert.equal(customBRequests.length, 0);
+  } finally {
+    await Promise.all([builtinServerA.close(), customServerB.close()]);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(wsDir, { recursive: true, force: true });
   }
 });

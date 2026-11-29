@@ -8,10 +8,13 @@ import { pathToFileURL } from "node:url";
 import lockfile from "proper-lockfile";
 import { PiAuthManager } from "../dist/authManager.js";
 import {
+  atomicReplacePosix,
+  atomicReplaceWindows,
   computeEffectiveUpdateLockMs,
   FileCredentialStore,
   readAuthMapSync,
   resolveRealAuthFilePath,
+  writeBufferFullSync,
 } from "../dist/credentialStore.js";
 
 const credentialStoreDistUrl = new URL(
@@ -518,11 +521,16 @@ test("B02: compromised / lost lock refuses to commit AND refuses to delete forei
   }
 });
 
-test("B02: recovers stale proper-lockfile directory left by crashed process and handles concurrent double-reclaimers", async () => {
+test("R4-P1-01: refuses unsafe path-based automatic rmdir of stale proper-lockfile directory with ELOCKSTALE", async () => {
   const dir = makeTempDir("onedoc-cred-stale-dir-");
   const authPath = path.join(dir, "auth.json");
   try {
-    fs.writeFileSync(authPath, "{}\n", "utf-8");
+    const initialJson = `${JSON.stringify(
+      { existing: { type: "api_key", key: "sk-keep-me" } },
+      null,
+      2
+    )}\n`;
+    fs.writeFileSync(authPath, initialJson, "utf-8");
     const realAuthPath = resolveRealAuthFilePath(authPath);
     const lockDirPath = `${realAuthPath}.lock`;
 
@@ -531,67 +539,67 @@ test("B02: recovers stale proper-lockfile directory left by crashed process and 
     const past = new Date(Date.now() - 60_000);
     fs.utimesSync(lockDirPath, past, past);
 
-    // Spawn two competing reclaimers simultaneously (plus parent) to verify safe
-    // recovery under Windows/POSIX lock contention with zero corruption
-    const reclaimerCode = `
-      import { FileCredentialStore } from ${JSON.stringify(credentialStoreDistUrl)};
-      const [filePath, providerId, key] = process.argv.slice(1);
-      const store = new FileCredentialStore({
-        filePath,
-        staleLockMs: 2_000,
-        lockTimeoutMs: 10_000,
-        retryBaseMs: 10,
-      });
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          await store.modify(providerId, async () => {
-            await new Promise((r) => setTimeout(r, 25));
-            return { type: "api_key", key };
-          });
-          break;
-        } catch (err) {
-          if (err.code === "ECOMPROMISED" && attempt < 2) continue;
-          throw err;
+    let rmdirCalls = 0;
+    let rmdirSyncCalls = 0;
+    const trapFs = {
+      ...fs,
+      rmdir: (p, cbOrOpts, maybeCb) => {
+        rmdirCalls += 1;
+        if (typeof cbOrOpts === "function") {
+          fs.rmdir(p, cbOrOpts);
+        } else {
+          fs.rmdir(p, cbOrOpts, maybeCb);
         }
-      }
-    `;
+      },
+      rmdirSync: (p, opts) => {
+        rmdirSyncCalls += 1;
+        fs.rmdirSync(p, opts);
+      },
+    };
 
     const store = new FileCredentialStore({
       filePath: authPath,
       staleLockMs: 2_000,
       lockTimeoutMs: 10_000,
       retryBaseMs: 10,
+      fs: trapFs,
     });
 
-    await Promise.all([
-      (async () => {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            await store.modify("reclaimer-parent", async () => {
-              await new Promise((r) => setTimeout(r, 25));
-              return { type: "api_key", key: "sk-parent-recovered" };
-            });
-            break;
-          } catch (err) {
-            if (err.code === "ECOMPROMISED" && attempt < 2) continue;
-            throw err;
-          }
-        }
-      })(),
-      runNodeScript(reclaimerCode, [authPath, "reclaimer-child-1", "sk-child-1"]),
-      runNodeScript(reclaimerCode, [authPath, "reclaimer-child-2", "sk-child-2"]),
-    ]);
+    await assert.rejects(
+      () =>
+        store.modify("new-provider", async () => ({
+          type: "api_key",
+          key: "sk-must-not-write",
+        })),
+      (err) => {
+        assert.equal(err?.code, "ELOCKSTALE");
+        assert.ok(
+          err.message.includes(lockDirPath),
+          `Expected ELOCKSTALE to include lockDirPath, got: ${err.message}`
+        );
+        return true;
+      }
+    );
 
-    const finalMap = readAuthMapSync(authPath);
-    assert.deepEqual(Object.keys(finalMap).sort(), [
-      "reclaimer-child-1",
-      "reclaimer-child-2",
-      "reclaimer-parent",
-    ]);
-    assert.equal(finalMap["reclaimer-parent"].key, "sk-parent-recovered");
-    assert.equal(finalMap["reclaimer-child-1"].key, "sk-child-1");
-    assert.equal(finalMap["reclaimer-child-2"].key, "sk-child-2");
+    // Zero unsafe path-based rmdir calls may be issued before acquisition
+    assert.equal(rmdirCalls, 0);
+    assert.equal(rmdirSyncCalls, 0);
+    assert.equal(fs.existsSync(lockDirPath), true);
+    assert.equal(fs.readFileSync(authPath, "utf-8"), initialJson);
+
+    // Once the stale lock dir is explicitly cleared out-of-band, normal acquire -> commit -> release rmdir succeeds!
+    fs.rmdirSync(lockDirPath);
+    await store.modify("after-manual-clear", async () => ({
+      type: "api_key",
+      key: "sk-clean-commit",
+    }));
+    assert.equal(
+      rmdirCalls + rmdirSyncCalls >= 1,
+      true,
+      "Normal post-acquire release with live ownership must still rmdir our own lock"
+    );
     assert.equal(fs.existsSync(lockDirPath), false);
+    assert.equal((await store.read("after-manual-clear"))?.key, "sk-clean-commit");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1131,8 +1139,8 @@ test("P1-02: ENOENT delete/clear NEVER executes lockless write if another proces
   }
 });
 
-test("P1-02: controllable barrier — two reclaimers observing the SAME stale lock NEVER delete winner's fresh lock", async () => {
-  const dir = makeTempDir("onedoc-p102-double-reclaim-barrier-");
+test("R4-P1-01: controllable barrier directly at rmdir boundary — competing stale observers NEVER issue unsafe rmdir against a concurrent fresh lock", async () => {
+  const dir = makeTempDir("onedoc-r4-p101-rmdir-barrier-");
   const authPath = path.join(dir, "auth.json");
   try {
     fs.writeFileSync(authPath, "{}\n", "utf-8");
@@ -1144,15 +1152,66 @@ test("P1-02: controllable barrier — two reclaimers observing the SAME stale lo
     const staleDate = new Date(Date.now() - 60_000);
     fs.utimesSync(lockDirPath, staleDate, staleDate);
 
-    const r1SawStale = deferred();
-    const allowR1AfterStale = deferred();
-    const r2AcquiredLock = deferred();
-    const releaseR2 = deferred();
+    // Part 1: Two competing processes simultaneously observing stale L0 -> BOTH reject with ELOCKSTALE, 0 rmdir issued!
+    let part1UnderlyingRmdirs = 0;
+    const trappingFs1 = {
+      ...fs,
+      rmdir: (p, cbOrOpts, maybeCb) => {
+        part1UnderlyingRmdirs += 1;
+        if (typeof cbOrOpts === "function") fs.rmdir(p, cbOrOpts);
+        else fs.rmdir(p, cbOrOpts, maybeCb);
+      },
+      rmdirSync: (p, opts) => {
+        part1UnderlyingRmdirs += 1;
+        fs.rmdirSync(p, opts);
+      },
+    };
+    const contenderA = new FileCredentialStore({
+      filePath: authPath,
+      staleLockMs: 2_000,
+      lockTimeoutMs: 5_000,
+      retryBaseMs: 10,
+      fs: trappingFs1,
+    });
+    const contenderBWorker = runNodeScript(
+      `
+        import assert from "node:assert/strict";
+        import { FileCredentialStore } from ${JSON.stringify(credentialStoreDistUrl)};
+        const [filePath] = process.argv.slice(1);
+        const store = new FileCredentialStore({ filePath, staleLockMs: 2_000, lockTimeoutMs: 5_000, retryBaseMs: 10 });
+        await assert.rejects(
+          () => store.modify("contender-b", async () => ({ type: "api_key", key: "sk-b" })),
+          (err) => err?.code === "ELOCKSTALE"
+        );
+      `,
+      [authPath]
+    );
 
+    await Promise.all([
+      assert.rejects(
+        () =>
+          contenderA.modify("contender-a", async () => ({
+            type: "api_key",
+            key: "sk-a",
+          })),
+        (err) => err?.code === "ELOCKSTALE"
+      ),
+      contenderBWorker,
+    ]);
+    assert.equal(
+      part1UnderlyingRmdirs,
+      0,
+      "Neither competing stale observer may invoke underlying fs.rmdir"
+    );
+
+    // Part 2: Controllable barrier right before proper-lockfile invokes trackedFs.rmdir(lockDirPath)
+    // while a separate holder clears L0 and acquires fresh live lock L1!
+    const r1AtRmdirEdge = deferred();
+    const releaseR1IntoRmdir = deferred();
+    let r1UnderlyingRmdirCalls = 0;
     let barrierArmed = true;
-    // Wrap reclaimer 1's fs.stat so right AFTER observing stale L0, reclaimer 1
-    // pauses before proper-lockfile attempts removeLock(L0)!
-    const delayedR1Fs = {
+
+    const r1BarrierFs = {
       ...fs,
       stat: (targetPath, optsOrCb, maybeCb) => {
         const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
@@ -1160,8 +1219,8 @@ test("P1-02: controllable barrier — two reclaimers observing the SAME stale lo
         const isLock =
           path.resolve(String(targetPath)).toLowerCase() ===
           path.resolve(lockDirPath).toLowerCase();
-
         const wrappedCb = (err, stats) => {
+          // proper-lockfile calls removeLock -> trackedFs.rmdir IMMEDIATELY after this stat callback!
           if (
             barrierArmed &&
             isLock &&
@@ -1170,102 +1229,99 @@ test("P1-02: controllable barrier — two reclaimers observing the SAME stale lo
             stats.mtime.getTime() < Date.now() - 2_000
           ) {
             barrierArmed = false;
-            r1SawStale.resolve();
-            void allowR1AfterStale.promise.then(() => cb(err, stats));
+            r1AtRmdirEdge.resolve();
+            void releaseR1IntoRmdir.promise.then(() => cb(err, stats));
             return;
           }
           cb(err, stats);
         };
-        if (opts !== undefined) {
-          fs.stat(targetPath, opts, wrappedCb);
-        } else {
-          fs.stat(targetPath, wrappedCb);
-        }
+        if (opts !== undefined) fs.stat(targetPath, opts, wrappedCb);
+        else fs.stat(targetPath, wrappedCb);
+      },
+      rmdir: (p, cbOrOpts, maybeCb) => {
+        r1UnderlyingRmdirCalls += 1;
+        if (typeof cbOrOpts === "function") fs.rmdir(p, cbOrOpts);
+        else fs.rmdir(p, cbOrOpts, maybeCb);
+      },
+      rmdirSync: (p, opts) => {
+        r1UnderlyingRmdirCalls += 1;
+        fs.rmdirSync(p, opts);
       },
     };
 
     const reclaimer1 = new FileCredentialStore({
       filePath: authPath,
       staleLockMs: 2_000,
-      lockTimeoutMs: 10_000,
-      retryBaseMs: 15,
-      fs: delayedR1Fs,
-    });
-    const reclaimer2 = new FileCredentialStore({
-      filePath: authPath,
-      staleLockMs: 2_000,
-      lockTimeoutMs: 10_000,
-      retryBaseMs: 15,
+      lockTimeoutMs: 5_000,
+      retryBaseMs: 10,
+      fs: r1BarrierFs,
     });
 
-    // Note: use a child process for reclaimer2 so both contend on the real
-    // filesystem lock concurrently (bypassing in-process fileQueues)!
     const r1Promise = reclaimer1.modify("reclaimer-1", async () => ({
       type: "api_key",
       key: "sk-r1",
     }));
 
-    // Wait until reclaimer 1 has observed stale L0 and is paused right before rmdir(L0)
-    await r1SawStale.promise;
+    // Pause contender 1 right at the rmdir entry boundary!
+    await r1AtRmdirEdge.promise;
 
-    // Now reclaimer 2 (separate process) reclaims L0, acquires fresh live lock L1, and holds it!
-    const r2ControlFile = path.join(dir, "r2-release.flag");
-    const r2ReadyFile = path.join(dir, "r2-ready.flag");
-    const r2Worker = runNodeScript(
+    // External holder removes L0 and acquires fresh live lock L1 in a separate process
+    fs.rmdirSync(lockDirPath);
+    const holderReadyFile = path.join(dir, "l1-ready.flag");
+    const holderReleaseFile = path.join(dir, "l1-release.flag");
+    const holderWorker = runNodeScript(
       `
         import fs from "node:fs";
         import { FileCredentialStore } from ${JSON.stringify(credentialStoreDistUrl)};
         const [filePath, readyFile, releaseFile] = process.argv.slice(1);
-        const store = new FileCredentialStore({
-          filePath,
-          staleLockMs: 2_000,
-          lockTimeoutMs: 10_000,
-          retryBaseMs: 10,
-        });
-        await store.modify("reclaimer-2", async () => {
-          fs.writeFileSync(readyFile, "acquired", "utf-8");
+        const store = new FileCredentialStore({ filePath, staleLockMs: 5_000, lockTimeoutMs: 10_000, retryBaseMs: 10 });
+        await store.modify("live-holder", async () => {
+          fs.writeFileSync(readyFile, "held", "utf-8");
           while (!fs.existsSync(releaseFile)) {
             await new Promise((r) => setTimeout(r, 15));
           }
-          return { type: "api_key", key: "sk-r2" };
+          return { type: "api_key", key: "sk-live-holder" };
         });
       `,
-      [authPath, r2ReadyFile, r2ControlFile]
+      [authPath, holderReadyFile, holderReleaseFile]
     );
 
-    // Wait until reclaimer 2 has reclaimed L0 and now owns fresh lock L1
-    for (let i = 0; i < 200 && !fs.existsSync(r2ReadyFile); i++) {
+    for (let i = 0; i < 200 && !fs.existsSync(holderReadyFile); i++) {
       await new Promise((r) => setTimeout(r, 15));
     }
-    assert.equal(fs.existsSync(r2ReadyFile), true, "Reclaimer 2 must acquire fresh lock L1");
-    const l1MtimeBefore = fs.statSync(lockDirPath).mtimeMs;
+    assert.equal(fs.existsSync(holderReadyFile), true, "External holder must acquire fresh lock L1");
+    const l1StatBefore = fs.statSync(lockDirPath, { bigint: true });
 
-    // Release reclaimer 1 while reclaimer 2 STILL holds fresh lock L1!
-    // Reclaimer 1's pre-acquire guard MUST refuse to rmdir(L1), get ELOCKED, and retry!
-    allowR1AfterStale.resolve();
-    await new Promise((r) => setTimeout(r, 150));
-
-    // Reclaimer 2's fresh lock L1 MUST STILL exist with the same mtime!
-    assert.equal(
-      fs.existsSync(lockDirPath),
-      true,
-      "Reclaimer 1 MUST NOT delete reclaimer 2's fresh lock L1"
+    // Release contender 1 straight into proper-lockfile's trackedFs.rmdir(lockDirPath)!
+    releaseR1IntoRmdir.resolve();
+    await assert.rejects(
+      () => r1Promise,
+      (err) => {
+        assert.equal(err?.code, "ELOCKSTALE");
+        assert.ok(err.message.includes(lockDirPath));
+        return true;
+      }
     );
-    assert.equal(fs.statSync(lockDirPath).mtimeMs, l1MtimeBefore);
 
-    // Now let reclaimer 2 finish and commit (with ZERO ECOMPROMISED!)
-    fs.writeFileSync(r2ControlFile, "go", "utf-8");
-    await Promise.all([r2Worker, r1Promise]);
+    // Contender 1 MUST have issued ZERO underlying fs.rmdir calls and L1 MUST be 100% untouched!
+    assert.equal(
+      r1UnderlyingRmdirCalls,
+      0,
+      "Contender 1 MUST NOT issue underlying fs.rmdir at the rmdir boundary"
+    );
+    assert.equal(fs.existsSync(lockDirPath), true);
+    const l1StatAfter = fs.statSync(lockDirPath, { bigint: true });
+    assert.equal(l1StatAfter.ino, l1StatBefore.ino);
+    assert.equal(l1StatAfter.mtimeNs, l1StatBefore.mtimeNs);
 
-    const finalMap = readAuthMapSync(authPath);
-    assert.deepEqual(finalMap, {
-      "reclaimer-1": { type: "api_key", key: "sk-r1" },
-      "reclaimer-2": { type: "api_key", key: "sk-r2" },
+    // Let live holder finish and commit cleanly (ZERO ECOMPROMISED!)
+    fs.writeFileSync(holderReleaseFile, "go", "utf-8");
+    await holderWorker;
+
+    assert.deepEqual(readAuthMapSync(authPath), {
+      "live-holder": { type: "api_key", key: "sk-live-holder" },
     });
     assert.equal(fs.existsSync(lockDirPath), false);
-    // Keep unused helper references cleanly suppressed
-    r2AcquiredLock.resolve();
-    releaseR2.resolve();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -1357,5 +1413,469 @@ test("P1-11: single-lock clearApiKey preserves env-only config written concurren
     assert.equal((await store.read("anthropic"))?.type, "oauth");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P0-05: crash-atomic credential replacement preserves exact original bytes on stage/write/replace/interrupt failures and concurrent reads", async () => {
+  const dir = makeTempDir("onedoc-r4-p005-faults-");
+  const authPath = path.join(dir, "auth.json");
+  try {
+    const origContent = `${JSON.stringify(
+      {
+        anthropic: {
+          type: "api_key",
+          key: "sk-original-precious-secret-that-must-stay-byte-identical-1234567890",
+        },
+      },
+      null,
+      2
+    )}\n`;
+    const origBytes = Buffer.from(origContent, "utf-8");
+    fs.writeFileSync(authPath, origBytes);
+
+    if (process.platform === "win32") {
+      // 1. Verify brand-new Windows auth.json is created with protected current-user-only DACL (no inherited ACEs)
+      const freshPath = path.join(dir, "brand-new-auth.json");
+      const freshStore = new FileCredentialStore({ filePath: freshPath });
+      await freshStore.modify("deepseek", async () => ({
+        type: "api_key",
+        key: "sk-brand-new-win",
+      }));
+      const freshAcl = spawnSync("icacls", [freshPath], { encoding: "utf-8" });
+      assert.equal(freshAcl.status, 0);
+      assert.equal(
+        freshAcl.stdout.includes("(I)"),
+        false,
+        `Brand-new Windows auth.json must disable inheritance, got:\n${freshAcl.stdout}`
+      );
+
+      // 2. Stage write failure -> rejects, deletes temp file, original auth.json is 100% byte-identical!
+      const stageFailStore = new FileCredentialStore({
+        filePath: authPath,
+        atomicReplace: (ctx) =>
+          atomicReplaceWindows(ctx, {
+            simulateStageError: "Injected stage write crash",
+          }),
+      });
+      await assert.rejects(
+        () =>
+          stageFailStore.modify("openai", async () => ({
+            type: "api_key",
+            key: "sk-short",
+          })),
+        /Injected stage write crash/
+      );
+      assert.deepEqual(fs.readFileSync(authPath), origBytes);
+      assert.equal(
+        fs.readdirSync(dir).filter((f) => f.includes(".tmp.")).length,
+        0,
+        "Temp file must be cleaned up on stage write failure"
+      );
+
+      // 3. Replace failure -> rejects, deletes temp file, original auth.json is 100% byte-identical!
+      const replaceFailStore = new FileCredentialStore({
+        filePath: authPath,
+        atomicReplace: (ctx) =>
+          atomicReplaceWindows(ctx, {
+            simulateReplaceError: "Injected ReplaceFileW crash",
+          }),
+      });
+      await assert.rejects(
+        () =>
+          replaceFailStore.modify("openai", async () => ({
+            type: "api_key",
+            key: "sk-never-published",
+          })),
+        /Injected ReplaceFileW crash/
+      );
+      assert.deepEqual(fs.readFileSync(authPath), origBytes);
+      assert.equal(
+        fs.readdirSync(dir).filter((f) => f.includes(".tmp.")).length,
+        0,
+        "Temp file must be cleaned up on replace failure"
+      );
+
+      // 4. Interrupt via AbortSignal right before COMMIT (after PREPARED) -> original 100% byte-identical!
+      const ac = new AbortController();
+      const abortStore = new FileCredentialStore({
+        filePath: authPath,
+        atomicReplace: (ctx) =>
+          atomicReplaceWindows(ctx, {
+            beforeCommit: () => {
+              ac.abort(new Error("Injected pre-commit interrupt"));
+            },
+          }),
+      });
+      await assert.rejects(
+        () =>
+          abortStore.modify(
+            "openai",
+            async () => ({ type: "api_key", key: "sk-aborted" }),
+            { signal: ac.signal }
+          ),
+        /Injected pre-commit interrupt/
+      );
+      assert.deepEqual(fs.readFileSync(authPath), origBytes);
+      assert.equal(
+        fs.readdirSync(dir).filter((f) => f.includes(".tmp.")).length,
+        0,
+        "Temp file must be cleaned up on pre-commit interrupt"
+      );
+    }
+
+    // 5. Concurrent locked readers while writer commits -> NEVER observe partial/corrupted JSON!
+    const liveStore = new FileCredentialStore({ filePath: authPath });
+    const [writeRes, ...readResults] = await Promise.all([
+      liveStore.modify("concurrent-writer", async () => ({
+        type: "api_key",
+        key: "sk-concurrent-atomic-ok",
+      })),
+      liveStore.read("anthropic"),
+      liveStore.read("anthropic"),
+      liveStore.read("concurrent-writer"),
+    ]);
+    assert.equal(writeRes?.key, "sk-concurrent-atomic-ok");
+    assert.equal(
+      readResults[0]?.key,
+      "sk-original-precious-secret-that-must-stay-byte-identical-1234567890"
+    );
+    assert.equal(readResults[1]?.key, readResults[0]?.key);
+    assert.equal(
+      readResults[2] === undefined ||
+        readResults[2]?.key === "sk-concurrent-atomic-ok",
+      true
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default mode 0o640, and refuses setgid/gid/uid mismatch or extended ACL without in-place fallback", async () => {
+  // Deterministic in-memory POSIX filesystem harness verifying exact syscall sequence & failure invariants
+  function createMockPosixFs({
+    initialContent,
+    initialMode = 0o100640,
+    origUid = 1000,
+    origGid = 1000,
+    createdTmpUid = 1000,
+    createdTmpGid = 1000,
+    maxWriteChunk = 7,
+    zeroWriteAtOffset = null,
+    failFchown = false,
+    fchownIgnored = false,
+    failFsync = false,
+    failRename = false,
+  }) {
+    const files = new Map();
+    const targetKey = "/mock/auth.json";
+    files.set(targetKey, {
+      buf: Buffer.from(initialContent, "utf-8"),
+      mode: initialMode,
+      uid: origUid,
+      gid: origGid,
+      isDir: false,
+      isSymlink: false,
+    });
+    const openFds = new Map();
+    let nextFd = 10;
+    const ops = [];
+
+    const makeStat = (entry) => ({
+      mode: entry.mode,
+      uid: entry.uid,
+      gid: entry.gid,
+      size: entry.buf.length,
+      isDirectory: () => entry.isDir,
+      isSymbolicLink: () => entry.isSymlink,
+      isFile: () => !entry.isDir && !entry.isSymlink,
+    });
+
+    const mockFs = {
+      mkdirSync: () => {},
+      lstatSync: (p) => {
+        const entry = files.get(String(p));
+        if (!entry) {
+          const e = new Error(`ENOENT: ${p}`);
+          e.code = "ENOENT";
+          throw e;
+        }
+        return makeStat(entry);
+      },
+      openSync: (p, flags, mode) => {
+        const key = String(p);
+        ops.push({ op: "openSync", path: key, flags, mode });
+        if (flags === "r+") {
+          throw new Error("FORBIDDEN: non-atomic in-place openSync('r+') must NEVER be called!");
+        }
+        if (flags === "r") {
+          const fd = nextFd++;
+          openFds.set(fd, { path: key, isDirFd: true });
+          return fd;
+        }
+        if (flags === "wx") {
+          if (files.has(key)) {
+            const e = new Error(`EEXIST: ${key}`);
+            e.code = "EEXIST";
+            throw e;
+          }
+          files.set(key, {
+            buf: Buffer.alloc(0),
+            mode: 0o100000 | (mode ?? 0o600),
+            uid: createdTmpUid,
+            gid: createdTmpGid,
+            isDir: false,
+            isSymlink: false,
+          });
+          const fd = nextFd++;
+          openFds.set(fd, { path: key, isDirFd: false });
+          return fd;
+        }
+        throw new Error(`Unexpected openSync flags: ${flags}`);
+      },
+      fstatSync: (fd) => {
+        const h = openFds.get(fd);
+        assert.ok(h && !h.isDirFd);
+        return makeStat(files.get(h.path));
+      },
+      fchownSync: (fd, uid, gid) => {
+        ops.push({ op: "fchownSync", uid, gid });
+        if (failFchown) {
+          const e = new Error("EPERM: operation not permitted");
+          e.code = "EPERM";
+          throw e;
+        }
+        if (!fchownIgnored) {
+          const h = openFds.get(fd);
+          const entry = files.get(h.path);
+          entry.uid = uid;
+          entry.gid = gid;
+        }
+      },
+      writeSync: (fd, buf, offset, length, position) => {
+        if (zeroWriteAtOffset !== null && offset >= zeroWriteAtOffset) {
+          return 0;
+        }
+        const h = openFds.get(fd);
+        const entry = files.get(h.path);
+        const n = Math.min(length, maxWriteChunk);
+        const slice = buf.subarray(offset, offset + n);
+        const pos = position ?? entry.buf.length;
+        const needed = pos + n;
+        if (entry.buf.length < needed) {
+          const grown = Buffer.alloc(needed);
+          entry.buf.copy(grown);
+          entry.buf = grown;
+        }
+        slice.copy(entry.buf, pos);
+        ops.push({ op: "writeSync", offset, written: n });
+        return n;
+      },
+      fsyncSync: (fd) => {
+        const h = openFds.get(fd);
+        ops.push({ op: "fsyncSync", path: h?.path, isDirFd: h?.isDirFd });
+        if (failFsync && !h?.isDirFd) {
+          throw new Error("EIO: injected fsync failure");
+        }
+      },
+      fchmodSync: (fd, mode) => {
+        ops.push({ op: "fchmodSync", mode });
+        const h = openFds.get(fd);
+        const entry = files.get(h.path);
+        entry.mode = 0o100000 | (mode & 0o7777);
+      },
+      closeSync: (fd) => {
+        openFds.delete(fd);
+      },
+      renameSync: (src, dst) => {
+        ops.push({ op: "renameSync", src: String(src), dst: String(dst) });
+        if (failRename) {
+          throw new Error("EIO: injected rename failure");
+        }
+        const entry = files.get(String(src));
+        assert.ok(entry);
+        files.set(String(dst), entry);
+        files.delete(String(src));
+      },
+      unlinkSync: (p) => {
+        ops.push({ op: "unlinkSync", path: String(p) });
+        files.delete(String(p));
+      },
+    };
+
+    return { files, targetKey, ops, mockFs };
+  }
+
+  const origPayload = '{"anthropic":{"type":"api_key","key":"sk-orig-posix"}}\n';
+  const nextPayload = Buffer.from(
+    '{"anthropic":{"type":"api_key","key":"sk-updated-posix-0640"}}\n',
+    "utf-8"
+  );
+
+  // 1. Short-write loop + non-default 0o640 preservation + temp created with 0o600 + parent dir fsync
+  {
+    const env = createMockPosixFs({
+      initialContent: origPayload,
+      initialMode: 0o100640,
+      maxWriteChunk: 7,
+    });
+    await atomicReplacePosix(
+      {
+        realPath: env.targetKey,
+        payload: nextPayload,
+        existingStat: env.mockFs.lstatSync(env.targetKey),
+        verifyOwnership: () => {},
+        fsImpl: env.mockFs,
+      },
+      { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+    );
+    const openTmp = env.ops.find((o) => o.op === "openSync" && o.flags === "wx");
+    assert.equal(openTmp.mode, 0o600, "Temp file MUST be created with origMode & 0o600");
+    assert.ok(
+      env.ops.filter((o) => o.op === "writeSync").length > 3,
+      "Expected multiple short-write chunks"
+    );
+    assert.ok(
+      env.ops.some((o) => o.op === "fsyncSync" && o.isDirFd === true),
+      "Expected parent directory fsync after rename"
+    );
+    const finalFile = env.files.get(env.targetKey);
+    assert.deepEqual(finalFile.buf, nextPayload);
+    assert.equal(finalFile.mode & 0o7777, 0o640);
+    assert.equal(env.files.size, 1, "No leftover temp file");
+  }
+
+  // 2. Zero-byte short write -> throws, cleans up temp, original untouched!
+  {
+    const env = createMockPosixFs({
+      initialContent: origPayload,
+      zeroWriteAtOffset: 7,
+    });
+    await assert.rejects(
+      () =>
+        atomicReplacePosix(
+          {
+            realPath: env.targetKey,
+            payload: nextPayload,
+            existingStat: env.mockFs.lstatSync(env.targetKey),
+            verifyOwnership: () => {},
+            fsImpl: env.mockFs,
+          },
+          { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+        ),
+      /Short write/
+    );
+    assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);
+    assert.equal(env.files.size, 1);
+  }
+
+  // 3. Setgid parent dir gid mismatch where fchownSync fails -> REFUSES write, NO in-place fallback, original untouched!
+  {
+    const env = createMockPosixFs({
+      initialContent: origPayload,
+      initialMode: 0o100640,
+      origUid: 1000,
+      origGid: 100,
+      createdTmpUid: 1000,
+      createdTmpGid: 200, // setgid dir created temp with wrong gid 200!
+      failFchown: true,
+    });
+    await assert.rejects(
+      () =>
+        atomicReplacePosix(
+          {
+            realPath: env.targetKey,
+            payload: nextPayload,
+            existingStat: env.mockFs.lstatSync(env.targetKey),
+            verifyOwnership: () => {},
+            fsImpl: env.mockFs,
+          },
+          { geteuid: () => 1000, getegid: () => 100, detectExtendedAcl: () => false }
+        ),
+      /cannot match original owner\/group/
+    );
+    assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);
+    assert.equal(env.files.size, 1);
+  }
+
+  // 4. Setgid gid mismatch where fchownSync does not take effect -> re-fstatSync catches it and refuses!
+  {
+    const env = createMockPosixFs({
+      initialContent: origPayload,
+      origUid: 1000,
+      origGid: 100,
+      createdTmpUid: 1000,
+      createdTmpGid: 200,
+      fchownIgnored: true,
+    });
+    await assert.rejects(
+      () =>
+        atomicReplacePosix(
+          {
+            realPath: env.targetKey,
+            payload: nextPayload,
+            existingStat: env.mockFs.lstatSync(env.targetKey),
+            verifyOwnership: () => {},
+            fsImpl: env.mockFs,
+          },
+          { geteuid: () => 1000, getegid: () => 100, detectExtendedAcl: () => false }
+        ),
+      /owner\/group mismatch persisted/
+    );
+    assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);
+    assert.equal(env.files.size, 1);
+  }
+
+  // 5. Extended POSIX ACL present -> refuses write without touching original!
+  {
+    const env = createMockPosixFs({ initialContent: origPayload });
+    await assert.rejects(
+      () =>
+        atomicReplacePosix(
+          {
+            realPath: env.targetKey,
+            payload: nextPayload,
+            existingStat: env.mockFs.lstatSync(env.targetKey),
+            verifyOwnership: () => {},
+            fsImpl: env.mockFs,
+          },
+          { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => true }
+        ),
+      /extended ACL/
+    );
+    assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);
+    assert.equal(env.files.size, 1);
+  }
+
+  // 6. fsyncSync failure & renameSync failure -> temp cleaned up, original byte-identical!
+  for (const flags of [{ failFsync: true }, { failRename: true }]) {
+    const env = createMockPosixFs({ initialContent: origPayload, ...flags });
+    await assert.rejects(() =>
+      atomicReplacePosix(
+        {
+          realPath: env.targetKey,
+          payload: nextPayload,
+          existingStat: env.mockFs.lstatSync(env.targetKey),
+          verifyOwnership: () => {},
+          fsImpl: env.mockFs,
+        },
+        { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+      )
+    );
+    assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);
+    assert.equal(env.files.size, 1);
+  }
+
+  // 7. Direct writeBufferFullSync short-write verification
+  {
+    const chunks = [];
+    const tinyFs = {
+      writeSync: (_fd, buf, off, len) => {
+        const n = Math.min(len, 4);
+        chunks.push(buf.subarray(off, off + n).toString("utf-8"));
+        return n;
+      },
+    };
+    writeBufferFullSync(1, Buffer.from("ABCDEFGHIJK", "utf-8"), tinyFs);
+    assert.deepEqual(chunks, ["ABCD", "EFGH", "IJK"]);
   }
 });

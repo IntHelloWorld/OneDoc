@@ -184,8 +184,10 @@ export type RpcCommand =
     }
   | {
       type: "prompt";
+      requestId?: string;
       message: string;
       systemPrompt: string;
+      expectedConfigRevision?: number;
     }
   | {
       type: "steer";
@@ -213,6 +215,7 @@ export type RpcCommand =
       requestId?: string;
       workspacePath?: string | null;
       docKey?: string | null;
+      unfiltered?: boolean;
     }
   | {
       type: "load_session";
@@ -421,6 +424,14 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
     case "prompt":
       if (typeof raw.message !== "string") return fail("message 必须是字符串");
       if (typeof raw.systemPrompt !== "string") return fail("systemPrompt 必须是字符串");
+      if (
+        raw.expectedConfigRevision !== undefined &&
+        (typeof raw.expectedConfigRevision !== "number" ||
+          !Number.isInteger(raw.expectedConfigRevision) ||
+          raw.expectedConfigRevision < 0)
+      ) {
+        return fail("expectedConfigRevision 必须是非负整数");
+      }
       return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
 
     case "steer":
@@ -443,6 +454,9 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
       }
       if (!isOptionalNullableString(raw.docKey)) {
         return fail("docKey 必须是字符串或 null");
+      }
+      if (raw.unfiltered !== undefined && typeof raw.unfiltered !== "boolean") {
+        return fail("unfiltered 必须是布尔值");
       }
       return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
 
@@ -589,6 +603,7 @@ export type RpcEvent =
     }
   | {
       type: "session_loaded";
+      requestId?: string;
       sessionId: string;
       docKey?: string | null;
       messages: RestoredUiMessage[];

@@ -267,31 +267,46 @@ export function saveSessionMeta(
 
 export function listSessions(
   workspacePath: string | null | undefined,
-  docKey?: string | null
+  docKey?: string | null,
+  fsImpl: typeof fs = fs
 ): SessionSummary[] {
   if (!workspacePath) return [];
   const dir = sessionsDir(workspacePath);
-  if (!fs.existsSync(dir)) return [];
+
+  let dirents: fs.Dirent[];
+  try {
+    dirents = fsImpl.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (
+      err &&
+      typeof err === "object" &&
+      "code" in err &&
+      (err as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      return [];
+    }
+    throw new Error(
+      `读取会话目录失败 (${dir}): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      { cause: err }
+    );
+  }
 
   const entries = new Map<string, { metaPath?: string; jsonlPath?: string }>();
-  try {
-    for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!dirent.isFile()) continue;
-      if (dirent.name.endsWith(".meta.json")) {
-        const key = dirent.name.slice(0, -".meta.json".length);
-        const cur = entries.get(key) ?? {};
-        cur.metaPath = path.join(dir, dirent.name);
-        entries.set(key, cur);
-      } else if (dirent.name.endsWith(".jsonl")) {
-        const key = dirent.name.slice(0, -".jsonl".length);
-        const cur = entries.get(key) ?? {};
-        cur.jsonlPath = path.join(dir, dirent.name);
-        entries.set(key, cur);
-      }
+  for (const dirent of dirents) {
+    if (!dirent.isFile()) continue;
+    if (dirent.name.endsWith(".meta.json")) {
+      const key = dirent.name.slice(0, -".meta.json".length);
+      const cur = entries.get(key) ?? {};
+      cur.metaPath = path.join(dir, dirent.name);
+      entries.set(key, cur);
+    } else if (dirent.name.endsWith(".jsonl")) {
+      const key = dirent.name.slice(0, -".jsonl".length);
+      const cur = entries.get(key) ?? {};
+      cur.jsonlPath = path.join(dir, dirent.name);
+      entries.set(key, cur);
     }
-  } catch (err) {
-    process.stderr.write(`[pi-sidecar] listSessions failed: ${String(err)}\n`);
-    return [];
   }
 
   const summaries: SessionSummary[] = [];
@@ -428,16 +443,55 @@ export function estimateTranscriptTokens(messages: AgentMessage[]): number {
   return total;
 }
 
+function createCompactionAbortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) {
+    return signal.reason;
+  }
+  const err = new Error("上下文摘要已中止");
+  err.name = "AbortError";
+  return err;
+}
+
+function awaitWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(createCompactionAbortError(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(createCompactionAbortError(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function compactAgentTranscript(params: {
   messages: AgentMessage[];
   model: Model<Api>;
   streamFn: StreamFn;
   keepRecent?: number;
+  signal?: AbortSignal;
 }): Promise<{
   compactedMessages: AgentMessage[];
   removedCount: number;
   summary: string;
 }> {
+  if (params.signal?.aborted) {
+    throw createCompactionAbortError(params.signal);
+  }
   const keepRecent = params.keepRecent ?? 6;
   const sysMessages = params.messages.filter(
     (m, idx) => idx === 0 && m.role === "system"
@@ -478,24 +532,45 @@ export async function compactAgentTranscript(params: {
 
   let summaryText = "";
   try {
-    const stream = await params.streamFn(
-      params.model,
-      summaryCtx as unknown as Parameters<StreamFn>[1],
-      {
-        maxTokens: 650,
-        temperature: 0.2,
-      }
+    if (params.signal?.aborted) {
+      throw createCompactionAbortError(params.signal);
+    }
+    const stream = await awaitWithAbortSignal(
+      Promise.resolve(
+        params.streamFn(
+          params.model,
+          summaryCtx as unknown as Parameters<StreamFn>[1],
+          {
+            maxTokens: 650,
+            temperature: 0.2,
+            ...(params.signal ? { signal: params.signal } : {}),
+          }
+        )
+      ),
+      params.signal
     );
-    const res = await stream.result();
+    const res = await awaitWithAbortSignal(stream.result(), params.signal);
+    if (params.signal?.aborted || res.stopReason === "aborted") {
+      throw params.signal
+        ? createCompactionAbortError(params.signal)
+        : Object.assign(new Error("上下文摘要已中止"), { name: "AbortError" });
+    }
     summaryText = res.content
       .filter((c) => c.type === "text")
       .map((c) => c.text)
       .join("")
       .trim();
   } catch (err) {
+    if (params.signal?.aborted) {
+      throw err;
+    }
     process.stderr.write(
       `[pi-sidecar] compact llm failed, falling back: ${String(err)}\n`
     );
+  }
+
+  if (params.signal?.aborted) {
+    throw createCompactionAbortError(params.signal);
   }
 
   if (!summaryText) {

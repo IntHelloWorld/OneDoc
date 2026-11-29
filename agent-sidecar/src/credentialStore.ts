@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,6 +30,29 @@ export interface ClearApiKeyResult {
   reason: ClearApiKeyReason;
 }
 
+export interface AtomicReplaceContext {
+  realPath: string;
+  payload: Buffer;
+  existingStat: fs.Stats | null;
+  verifyOwnership: () => void;
+  signal?: AbortSignal;
+  fsImpl: typeof fs;
+}
+
+export type AtomicReplaceImpl = (ctx: AtomicReplaceContext) => Promise<void>;
+
+export interface PosixAtomicReplaceHooks {
+  geteuid?: () => number | undefined;
+  getegid?: () => number | undefined;
+  detectExtendedAcl?: (filePath: string) => boolean;
+}
+
+export interface WindowsAtomicReplaceHooks {
+  beforeCommit?: (tmpPath: string) => void | Promise<void>;
+  simulateStageError?: string;
+  simulateReplaceError?: string;
+}
+
 export interface FileCredentialStoreOptions {
   /** Override auth.json path (or lazy resolver); defaults to getAuthFilePath(). */
   filePath?: string | (() => string);
@@ -42,6 +66,8 @@ export interface FileCredentialStoreOptions {
   retryBaseMs?: number;
   /** Optional filesystem adapter (defaults to node:fs; useful for barrier tests). */
   fs?: typeof fs;
+  /** Optional injectable low-level atomic replace implementation (useful for fault-injection tests). */
+  atomicReplace?: AtomicReplaceImpl;
 }
 
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
@@ -335,15 +361,19 @@ export function readAuthMapSync(
 /**
  * Ensures parent directory and real target file exist before acquiring
  * `proper-lockfile` (which requires the locked target file to exist).
- * Uses atomic hardlink-into-place (`linkSync` from a fully written temp file,
- * falling back to `wx` only on filesystems without hardlinks) so existing files
- * (including corrupted ones) are NEVER overwritten and racing creators never
+ * On Windows, creates a brand-new file with a strictly protected current-user-only
+ * FileSecurity DACL from kernel CreateFileW creation (zero wide-ACL exposure window)
+ * and publishes via non-overwriting Move.
+ * On POSIX, uses atomic hardlink-into-place (`linkSync` from a fully written 0o600
+ * temp file, falling back to `wx` only on filesystems without hardlinks) so existing
+ * files (including corrupted ones) are NEVER overwritten and racing creators never
  * observe a 0-byte newly created file.
  */
-function ensureAuthFileExistsForLock(
+async function ensureAuthFileExistsForLock(
   realPath: string,
+  signal: AbortSignal | undefined,
   fsImpl: typeof fs = fs
-): void {
+): Promise<void> {
   const dir = path.dirname(realPath);
   fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
@@ -361,19 +391,43 @@ function ensureAuthFileExistsForLock(
     }
   }
 
+  if (process.platform === "win32") {
+    try {
+      await atomicReplaceWindows({
+        realPath,
+        payload: Buffer.from("{}\n", "utf-8"),
+        existingStat: null,
+        verifyOwnership: () => {},
+        signal,
+        fsImpl,
+      });
+      return;
+    } catch (winErr) {
+      // If another process created realPath concurrently while we staged the init
+      // file, verify it now exists as a regular file and leave it untouched.
+      try {
+        const st = fsImpl.statSync(realPath);
+        if (!st.isDirectory()) {
+          return;
+        }
+      } catch {
+        // realPath still missing -> propagate original creation failure
+      }
+      throw winErr;
+    }
+  }
+
   const initTmp = `${realPath}.init.${process.pid}.${Date.now()}.${crypto
     .randomBytes(4)
     .toString("hex")}`;
   let fd: number | undefined;
   try {
     fd = fsImpl.openSync(initTmp, "wx", 0o600);
-    fsImpl.writeFileSync(fd, "{}\n", "utf-8");
+    writeBufferFullSync(fd, Buffer.from("{}\n", "utf-8"), fsImpl, signal);
     fsImpl.fsyncSync(fd);
+    fsImpl.fchmodSync(fd, 0o600);
     fsImpl.closeSync(fd);
     fd = undefined;
-    if (process.platform !== "win32") {
-      fsImpl.chmodSync(initTmp, 0o600);
-    }
 
     try {
       fsImpl.linkSync(initTmp, realPath);
@@ -392,7 +446,12 @@ function ensureAuthFileExistsForLock(
         try {
           const directFd = fsImpl.openSync(realPath, "wx", 0o600);
           try {
-            fsImpl.writeFileSync(directFd, "{}\n", "utf-8");
+            writeBufferFullSync(
+              directFd,
+              Buffer.from("{}\n", "utf-8"),
+              fsImpl,
+              signal
+            );
             fsImpl.fsyncSync(directFd);
           } finally {
             fsImpl.closeSync(directFd);
@@ -441,12 +500,20 @@ function createCompromisedError(
   return err;
 }
 
+function createStaleLockError(lockDirPath: string): NodeJS.ErrnoException {
+  const err = new Error(
+    `Refused unsafe path-based automatic rmdir of stale lock directory (${lockDirPath}): shared Pi CLI directory lock protocol cannot atomically condition rmdir on lock identity; inspect and remove the stale lock directory manually if no holder is active`
+  ) as NodeJS.ErrnoException;
+  err.code = "ELOCKSTALE";
+  return err;
+}
+
 /**
  * Acquires a Pi CLI-compatible `proper-lockfile` directory lock (`<realpath>.lock`)
  * with automatic mtime heartbeat renewal (aligned to sync Pi CLI's 10s stale
- * window), pre-acquire stale-reclaim guard, Windows EPERM retry, live ownership
- * verification before commit, and safe release that refuses to remove another
- * holder's lock if ownership was lost.
+ * window), strict refusal of unsafe path-based stale automatic `rmdir` (`ELOCKSTALE`),
+ * Windows EPERM retry, live ownership verification before commit, and safe release
+ * that refuses to remove another holder's lock if ownership was lost.
  */
 async function acquirePiCompatibleLock(
   realPath: string,
@@ -479,8 +546,6 @@ async function acquirePiCompatibleLock(
     let expectedMtimeMs: number | null = null;
     let pendingUtimesMtimeMs: number | null = null;
     let expectedIno: bigint | null = null;
-    let observedStaleMtimeMs: number | null = null;
-    let observedStaleIno: bigint | null = null;
 
     const checkOwnershipSync = ():
       | { ok: true }
@@ -561,95 +626,15 @@ async function acquirePiCompatibleLock(
 
     const lockDirKey = getFileQueueKey(lockDirPath);
 
-    const checkPreAcquireStaleReclaim = ():
-      | { allow: true }
-      | { allow: false; err: NodeJS.ErrnoException } => {
-      let curSt: fs.Stats;
-      let curBig: fs.BigIntStats;
-      try {
-        curSt = fsImpl.statSync(lockDirPath);
-        curBig = fsImpl.statSync(lockDirPath, { bigint: true });
-      } catch (err) {
-        if (isErrno(err, "ENOENT")) {
-          return { allow: false, err: err as NodeJS.ErrnoException };
-        }
-        return { allow: false, err: err as NodeJS.ErrnoException };
-      }
-
-      const curMtimeMs = curSt.mtime.getTime();
-      const stillStale = curMtimeMs < Date.now() - effectiveStaleMs;
-      const mtimeChanged =
-        observedStaleMtimeMs !== null && curMtimeMs !== observedStaleMtimeMs;
-      const inoChanged =
-        observedStaleIno !== null &&
-        observedStaleIno !== 0n &&
-        curBig.ino !== 0n &&
-        curBig.ino !== observedStaleIno;
-
-      if (!stillStale || mtimeChanged || inoChanged) {
-        observedStaleMtimeMs = null;
-        observedStaleIno = null;
-        const lockedErr = new Error(
-          `Refused to delete reclaimed/live lock directory (${lockDirPath})`
-        ) as NodeJS.ErrnoException;
-        lockedErr.code = "ELOCKED";
-        return { allow: false, err: lockedErr };
-      }
-
-      return { allow: true };
-    };
-
     // Per-lock fs wrapper passed to proper-lockfile:
-    // 1. Records observed stale lock fingerprint before stale reclaim.
-    // 2. Guards rmdir BEFORE acquisition so competing stale reclaimers cannot
-    //    delete a fresh lock directory just acquired by another winner.
-    // 3. Tracks heartbeat mtime updates so verifyOwnership() stays exact.
-    // 4. Guards rmdir/rmdirSync AFTER acquisition so unlock never deletes a
-    //    foreign lock directory if ownership was lost between heartbeats.
+    // 1. Tracks heartbeat mtime updates so verifyOwnership() stays exact.
+    // 2. Strictly REFUSES path-based rmdir/rmdirSync before acquisition (!acquired)
+    //    so proper-lockfile's stale reclaim can NEVER delete a concurrent live lock
+    //    under the shared Pi CLI directory lock protocol (returns ELOCKSTALE).
+    // 3. Guards rmdir/rmdirSync AFTER acquisition so unlock only deletes our own
+    //    verified live lock directory.
     const trackedFs: typeof fs = {
       ...fsImpl,
-      stat: ((
-        targetPath: fs.PathLike,
-        optsOrCb: unknown,
-        maybeCb?: unknown
-      ) => {
-        const cb = (
-          typeof optsOrCb === "function" ? optsOrCb : maybeCb
-        ) as (err: NodeJS.ErrnoException | null, stats: fs.Stats) => void;
-        const opts =
-          typeof optsOrCb === "function" ? undefined : (optsOrCb as fs.StatOptions);
-        const isOurLockDir =
-          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
-
-        const wrappedCb = (
-          err: NodeJS.ErrnoException | null,
-          stats: fs.Stats
-        ) => {
-          if (!err && stats && !acquired && isOurLockDir) {
-            const mtimeMs = stats.mtime.getTime();
-            if (mtimeMs < Date.now() - effectiveStaleMs) {
-              observedStaleMtimeMs = mtimeMs;
-              try {
-                observedStaleIno = fsImpl.statSync(lockDirPath, {
-                  bigint: true,
-                }).ino;
-              } catch {
-                observedStaleIno = null;
-              }
-            } else {
-              observedStaleMtimeMs = null;
-              observedStaleIno = null;
-            }
-          }
-          cb(err, stats);
-        };
-
-        if (opts !== undefined) {
-          fsImpl.stat(targetPath, opts as fs.StatOptions & { bigint?: false }, wrappedCb);
-        } else {
-          fsImpl.stat(targetPath, wrappedCb);
-        }
-      }) as typeof fs.stat,
       utimes: ((
         targetPath: fs.PathLike,
         atime: fs.TimeLike,
@@ -690,24 +675,20 @@ async function acquirePiCompatibleLock(
           getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
 
         if (isOurLockDir) {
-          if (acquired) {
-            const check = checkOwnershipSync();
-            if (!check.ok) {
-              lockCompromised = true;
-              const err = createCompromisedError(
-                lockDirPath,
-                `refused to delete foreign lock on release (${check.reason})`,
-                check.cause
-              );
-              cb(err);
-              return;
-            }
-          } else {
-            const reclaimCheck = checkPreAcquireStaleReclaim();
-            if (!reclaimCheck.allow) {
-              cb(reclaimCheck.err);
-              return;
-            }
+          if (!acquired) {
+            cb(createStaleLockError(lockDirPath));
+            return;
+          }
+          const check = checkOwnershipSync();
+          if (!check.ok) {
+            lockCompromised = true;
+            const err = createCompromisedError(
+              lockDirPath,
+              `refused to delete foreign lock on release (${check.reason})`,
+              check.cause
+            );
+            cb(err);
+            return;
           }
         }
         if (opts !== undefined) {
@@ -720,17 +701,13 @@ async function acquirePiCompatibleLock(
         const isOurLockDir =
           getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
         if (isOurLockDir) {
-          if (acquired) {
-            const check = checkOwnershipSync();
-            if (!check.ok) {
-              lockCompromised = true;
-              return;
-            }
-          } else {
-            const reclaimCheck = checkPreAcquireStaleReclaim();
-            if (!reclaimCheck.allow) {
-              throw reclaimCheck.err;
-            }
+          if (!acquired) {
+            throw createStaleLockError(lockDirPath);
+          }
+          const check = checkOwnershipSync();
+          if (!check.ok) {
+            lockCompromised = true;
+            return;
           }
         }
         fsImpl.rmdirSync(targetPath, opts);
@@ -752,6 +729,9 @@ async function acquirePiCompatibleLock(
       });
     } catch (err) {
       options.signal?.throwIfAborted();
+      if (isErrno(err, "ELOCKSTALE")) {
+        throw err;
+      }
       const retryCode = getRetryableLockErrorCode(err);
       const remainingMs = deadline - Date.now();
       if (!retryCode || remainingMs <= 0) {
@@ -844,14 +824,22 @@ async function acquirePiCompatibleLock(
   }
 }
 
-function writeBufferFullSync(
+export function writeBufferFullSync(
   fd: number,
   buf: Buffer,
-  fsImpl: typeof fs
+  fsImpl: typeof fs,
+  signal?: AbortSignal
 ): void {
   let offset = 0;
   while (offset < buf.length) {
-    const written = fsImpl.writeSync(fd, buf, offset, buf.length - offset, offset);
+    signal?.throwIfAborted();
+    const written = fsImpl.writeSync(
+      fd,
+      buf,
+      offset,
+      buf.length - offset,
+      offset
+    );
     if (written <= 0) {
       throw new Error("Short write to auth.json");
     }
@@ -859,56 +847,584 @@ function writeBufferFullSync(
   }
 }
 
-async function writeExistingInPlace(
-  realPath: string,
-  buf: Buffer,
-  verifyOwnership: () => void,
-  signal: AbortSignal | undefined,
-  fsImpl: typeof fs
-): Promise<void> {
-  const maxOpenAttempts = process.platform === "win32" ? 5 : 1;
-  let fd: number | undefined;
-  let lastErr: unknown;
-
-  for (let attempt = 0; attempt < maxOpenAttempts; attempt++) {
-    verifyOwnership();
-    signal?.throwIfAborted();
-    try {
-      fd = fsImpl.openSync(realPath, "r+");
-      lastErr = undefined;
-      break;
-    } catch (err) {
-      lastErr = err;
-      if (
-        attempt + 1 < maxOpenAttempts &&
-        (isErrno(err, "EPERM") || isErrno(err, "EBUSY"))
-      ) {
-        await sleepAbortable(15 * (attempt + 1), signal);
-        continue;
+function fsyncParentDirBestEffort(dirPath: string, fsImpl: typeof fs): void {
+  let dirFd: number | undefined;
+  try {
+    dirFd = fsImpl.openSync(dirPath, "r");
+    fsImpl.fsyncSync(dirFd);
+  } catch (err) {
+    if (
+      !isErrno(err, "EINVAL") &&
+      !isErrno(err, "EBADF") &&
+      !isErrno(err, "EISDIR") &&
+      !isErrno(err, "EPERM") &&
+      !isErrno(err, "ENOSYS") &&
+      !isErrno(err, "ENOTSUP")
+    ) {
+      throw err;
+    }
+  } finally {
+    if (dirFd !== undefined) {
+      try {
+        fsImpl.closeSync(dirFd);
+      } catch {
+        // ignore close failure
       }
+    }
+  }
+}
+
+function detectPosixExtendedAclDefault(filePath: string): boolean {
+  const res = spawnSync("ls", ["-ld", "--", filePath], {
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (res.error || res.status !== 0) {
+    throw new Error(
+      `Unable to verify absence of POSIX extended ACL on auth.json (${filePath}): ${
+        res.error ? res.error.message : (res.stderr || "").trim() || `exit=${res.status}`
+      }`
+    );
+  }
+  const firstToken = (res.stdout || "").trim().split(/\s+/)[0] ?? "";
+  // POSIX ls -l appends '+' when an extended ACL is present on the file
+  return firstToken.includes("+");
+}
+
+const WINDOWS_ATOMIC_REPLACE_PS_SCRIPT = `
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$target = $env:ONEDOC_AUTH_TARGET
+$tmp = $env:ONEDOC_AUTH_TMP
+$mode = $env:ONEDOC_AUTH_MODE
+$simStageErr = $env:ONEDOC_AUTH_SIM_STAGE_ERR
+$simReplaceErr = $env:ONEDOC_AUTH_SIM_REPLACE_ERR
+$committed = $false
+
+function Read-ExactBytes([System.IO.Stream]$stream, [int]$count) {
+  $buf = New-Object byte[] $count
+  $offset = 0
+  while ($offset -lt $count) {
+    $n = $stream.Read($buf, $offset, $count - $offset)
+    if ($n -le 0) { throw "Unexpected EOF reading stdin payload" }
+    $offset += $n
+  }
+  return $buf
+}
+
+function Expand-FileRights([int64]$raw) {
+  $expanded = $raw -band 0x001FFFFF
+  if (($raw -band 0x10000000) -ne 0) { $expanded = $expanded -bor 0x001F01FF }
+  if (($raw -band 0x80000000) -ne 0) { $expanded = $expanded -bor 0x00120089 }
+  if (($raw -band 0x40000000) -ne 0) { $expanded = $expanded -bor 0x00120116 }
+  if (($raw -band 0x20000000) -ne 0) { $expanded = $expanded -bor 0x001200A9 }
+  return $expanded
+}
+
+try {
+  $stdin = [Console]::OpenStandardInput()
+  $lenBuf = Read-ExactBytes $stdin 4
+  $payloadLen = ([int]$lenBuf[0] -shl 24) -bor ([int]$lenBuf[1] -shl 16) -bor ([int]$lenBuf[2] -shl 8) -bor [int]$lenBuf[3]
+  if ($payloadLen -lt 0) { throw "Invalid negative payload length" }
+  $payload = if ($payloadLen -gt 0) { Read-ExactBytes $stdin $payloadLen } else { New-Object byte[] 0 }
+
+  $tmpAcl = New-Object System.Security.AccessControl.FileSecurity
+  $tmpAcl.SetAccessRuleProtection($true, $false)
+  $origAllowBySid = @{}
+  $origDenyBySid = @{}
+
+  if ($mode -eq "existing") {
+    $origAcl = [System.IO.File]::GetAccessControl(
+      $target,
+      [System.Security.AccessControl.AccessControlSections]::Access -bor
+      [System.Security.AccessControl.AccessControlSections]::Owner
+    )
+    $origOwner = $origAcl.GetOwner([System.Security.Principal.SecurityIdentifier])
+    if ($null -eq $origOwner) { throw "Unable to read original file owner SID" }
+    $origRules = $origAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    if ($origRules.Count -eq 0) { throw "Original file DACL has no verifiable access rules" }
+    foreach ($rule in $origRules) {
+      $sid = $rule.IdentityReference.Value
+      $rights = Expand-FileRights ([int64]$rule.FileSystemRights)
+      if ($rule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow) {
+        if (-not $origAllowBySid.ContainsKey($sid)) { $origAllowBySid[$sid] = [int64]0 }
+        $origAllowBySid[$sid] = $origAllowBySid[$sid] -bor $rights
+      } else {
+        if (-not $origDenyBySid.ContainsKey($sid)) { $origDenyBySid[$sid] = [int64]0 }
+        $origDenyBySid[$sid] = $origDenyBySid[$sid] -bor $rights
+      }
+      $copy = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $rule.IdentityReference,
+        $rule.FileSystemRights,
+        $rule.InheritanceFlags,
+        $rule.PropagationFlags,
+        $rule.AccessControlType
+      )
+      $tmpAcl.AddAccessRule($copy)
+    }
+  } else {
+    $meSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    if ($null -eq $meSid) { throw "Unable to resolve current Windows user SID" }
+    $origAllowBySid[$meSid.Value] = Expand-FileRights ([int64][System.Security.AccessControl.FileSystemRights]::FullControl)
+    $meRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $meSid,
+      [System.Security.AccessControl.FileSystemRights]::FullControl,
+      [System.Security.AccessControl.AccessControlType]::Allow
+    )
+    $tmpAcl.AddAccessRule($meRule)
+  }
+
+  # Create temp file with protected DACL atomically inside CreateFileW (zero wide-ACL window)
+  $fs = New-Object System.IO.FileStream(
+    $tmp,
+    [System.IO.FileMode]::CreateNew,
+    [System.Security.AccessControl.FileSystemRights]::WriteData,
+    [System.IO.FileShare]::None,
+    4096,
+    [System.IO.FileOptions]::WriteThrough,
+    $tmpAcl
+  )
+  try {
+    # Verify actual DACL on temp file is protected and strictly no wider than original BEFORE writing secret bytes
+    $actualAcl = [System.IO.File]::GetAccessControl(
+      $tmp,
+      [System.Security.AccessControl.AccessControlSections]::Access
+    )
+    if (-not $actualAcl.AreAccessRulesProtected) {
+      throw "Temp file DACL is not protected against inheritance"
+    }
+    $actualDenyBySid = @{}
+    foreach ($rule in $actualAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+      if ($rule.IsInherited) {
+        throw "Temp file contains unexpected inherited ACE"
+      }
+      $sid = $rule.IdentityReference.Value
+      $rights = Expand-FileRights ([int64]$rule.FileSystemRights)
+      if ($rule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow) {
+        if (-not $origAllowBySid.ContainsKey($sid)) {
+          throw "Temp file grants access to unexpected SID $sid"
+        }
+        $allowedMask = $origAllowBySid[$sid] -bor [int64][System.Security.AccessControl.FileSystemRights]::Synchronize
+        if (($rights -band (-bnot $allowedMask)) -ne 0) {
+          throw "Temp file grants wider rights than original for SID $sid"
+        }
+      } else {
+        if (-not $actualDenyBySid.ContainsKey($sid)) { $actualDenyBySid[$sid] = [int64]0 }
+        $actualDenyBySid[$sid] = $actualDenyBySid[$sid] -bor $rights
+      }
+    }
+    foreach ($sid in $origDenyBySid.Keys) {
+      $actualDeny = if ($actualDenyBySid.ContainsKey($sid)) { $actualDenyBySid[$sid] } else { [int64]0 }
+      if (($origDenyBySid[$sid] -band (-bnot $actualDeny)) -ne 0) {
+        throw "Temp file missing required Deny ACE for SID $sid"
+      }
+    }
+
+    if ($simStageErr) {
+      throw $simStageErr
+    }
+
+    if ($payload.Length -gt 0) {
+      $fs.Write($payload, 0, $payload.Length)
+    }
+    $fs.Flush($true)
+  } finally {
+    $fs.Dispose()
+  }
+
+  [Console]::Out.WriteLine("PREPARED")
+  [Console]::Out.Flush()
+
+  $decision = $stdin.ReadByte()
+  if ($decision -ne 1) {
+    throw "Commit aborted before atomic publish"
+  }
+
+  if ($simReplaceErr) {
+    throw $simReplaceErr
+  }
+
+  if ($mode -eq "existing") {
+    $attempts = 0
+    while ($true) {
+      try {
+        [System.IO.File]::Replace($tmp, $target, [NullString]::Value)
+        break
+      } catch {
+        $attempts++
+        $inner = if ($null -ne $_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+        $hresult = $inner.HResult
+        # Retry briefly ONLY on transient Win32 sharing / unable-to-remove-replaced IOException
+        # (0x80070020, 0x80070497, 0x80070498 — e.g. Defender scanning newly created temp/target)
+        # without ever mutating $target.
+        if (
+          $attempts -lt 6 -and
+          ($inner -is [System.IO.IOException]) -and
+          ($hresult -eq -2147024864 -or $hresult -eq -2147023721 -or $hresult -eq -2147023720)
+        ) {
+          Start-Sleep -Milliseconds (30 * $attempts)
+          continue
+        }
+        throw
+      }
+    }
+  } else {
+    [System.IO.File]::Move($tmp, $target)
+  }
+
+  $committed = $true
+  [Console]::Out.WriteLine("COMMITTED")
+  [Console]::Out.Flush()
+} finally {
+  if (-not $committed -and $tmp -and [System.IO.File]::Exists($tmp)) {
+    try { [System.IO.File]::Delete($tmp) } catch {}
+  }
+}
+`;
+
+const WINDOWS_ATOMIC_REPLACE_ENCODED = Buffer.from(
+  WINDOWS_ATOMIC_REPLACE_PS_SCRIPT,
+  "utf16le"
+).toString("base64");
+
+export async function atomicReplaceWindows(
+  ctx: AtomicReplaceContext,
+  hooks?: WindowsAtomicReplaceHooks
+): Promise<void> {
+  ctx.verifyOwnership();
+  ctx.signal?.throwIfAborted();
+
+  const dir = path.dirname(ctx.realPath);
+  ctx.fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  const tmpPath = `${ctx.realPath}.tmp.${process.pid}.${Date.now()}.${crypto
+    .randomBytes(4)
+    .toString("hex")}`;
+  const mode = ctx.existingStat !== null ? "existing" : "new";
+
+  let committed = false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let decided = false;
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      let commitGateError: Error | null = null;
+
+      const child = spawn(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-EncodedCommand",
+          WINDOWS_ATOMIC_REPLACE_ENCODED,
+        ],
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          env: {
+            ...process.env,
+            ONEDOC_AUTH_TARGET: ctx.realPath,
+            ONEDOC_AUTH_TMP: tmpPath,
+            ONEDOC_AUTH_MODE: mode,
+            ...(hooks?.simulateStageError
+              ? { ONEDOC_AUTH_SIM_STAGE_ERR: hooks.simulateStageError }
+              : {}),
+            ...(hooks?.simulateReplaceError
+              ? { ONEDOC_AUTH_SIM_REPLACE_ERR: hooks.simulateReplaceError }
+              : {}),
+          },
+        }
+      );
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        ctx.signal?.removeEventListener("abort", onAbort);
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+
+      const onAbort = () => {
+        const abortErr =
+          ctx.signal?.reason instanceof Error
+            ? ctx.signal.reason
+            : new Error("Operation aborted");
+        commitGateError = abortErr;
+        try {
+          if (!decided) {
+            decided = true;
+            child.stdin.write(Buffer.from([0]));
+            child.stdin.end();
+          }
+        } catch {
+          // ignore broken pipe on abort
+        }
+        try {
+          child.kill();
+        } catch {
+          // ignore kill failure
+        }
+        finish(abortErr);
+      };
+
+      if (ctx.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      ctx.signal?.addEventListener("abort", onAbort, { once: true });
+
+      child.on("error", (err) => {
+        finish(
+          new Error(
+            `Failed to invoke Windows atomic replace helper: ${err.message}`,
+            { cause: err }
+          )
+        );
+      });
+
+      child.stdin.on("error", () => {
+        // EPIPE is expected when PowerShell rejects during Stage 1 before reading commit byte
+      });
+
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrBuf += chunk.toString("utf-8");
+      });
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdoutBuf += chunk.toString("utf-8");
+        if (!decided && /\bPREPARED\b/.test(stdoutBuf)) {
+          decided = true;
+          void (async () => {
+            try {
+              if (hooks?.beforeCommit) {
+                await hooks.beforeCommit(tmpPath);
+              }
+              ctx.verifyOwnership();
+              ctx.signal?.throwIfAborted();
+              child.stdin.write(Buffer.from([1]));
+              child.stdin.end();
+            } catch (gateErr) {
+              commitGateError =
+                gateErr instanceof Error ? gateErr : new Error(String(gateErr));
+              try {
+                child.stdin.write(Buffer.from([0]));
+                child.stdin.end();
+              } catch {
+                // ignore broken pipe
+              }
+            }
+          })();
+        }
+      });
+
+      child.on("close", (code) => {
+        if (commitGateError) {
+          finish(commitGateError);
+          return;
+        }
+        if (code === 0 && /\bCOMMITTED\b/.test(stdoutBuf)) {
+          committed = true;
+          finish();
+          return;
+        }
+        const detail = stderrBuf.trim() || `helper exited with code ${code}`;
+        finish(new Error(`Windows atomic credential replace failed: ${detail}`));
+      });
+
+      // Stream payload bytes strictly over stdin (never command-line arguments)
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(ctx.payload.length, 0);
+      child.stdin.write(header);
+      if (ctx.payload.length > 0) {
+        child.stdin.write(ctx.payload);
+      }
+    });
+
+    ctx.verifyOwnership();
+  } finally {
+    if (!committed) {
+      try {
+        ctx.fsImpl.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup failure if helper already deleted tmpPath
+      }
+    }
+  }
+}
+
+export async function atomicReplacePosix(
+  ctx: AtomicReplaceContext,
+  hooks?: PosixAtomicReplaceHooks
+): Promise<void> {
+  const { realPath, payload, verifyOwnership, signal, fsImpl } = ctx;
+  verifyOwnership();
+  signal?.throwIfAborted();
+
+  const dir = path.dirname(realPath);
+  fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  let origStat: fs.Stats | null = null;
+  try {
+    origStat = fsImpl.lstatSync(realPath);
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) {
       throw err;
     }
   }
-  if (lastErr || fd === undefined) {
-    throw lastErr ?? new Error(`Unable to open existing auth.json (${realPath})`);
+
+  if (origStat !== null) {
+    if (origStat.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to atomically replace symlink directly (${realPath})`
+      );
+    }
+    if (origStat.isDirectory()) {
+      throw new Error(
+        `Failed to write auth.json (${realPath}): target path is a directory`
+      );
+    }
   }
 
+  const procUid =
+    hooks?.geteuid !== undefined
+      ? hooks.geteuid()
+      : typeof process.geteuid === "function"
+      ? process.geteuid()
+      : undefined;
+
+  const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
+    .randomBytes(4)
+    .toString("hex")}`;
+  let fd: number | undefined;
+  let renamed = false;
+
   try {
-    // Re-verify lock ownership right before mutating file bytes in place!
-    verifyOwnership();
-    signal?.throwIfAborted();
-    writeBufferFullSync(fd, buf, fsImpl);
-    fsImpl.ftruncateSync(fd, buf.length);
+    if (origStat !== null) {
+      const origMode = origStat.mode & 0o7777;
+      if ((origMode & 0o200) === 0 && procUid !== 0) {
+        const eacces = new Error(
+          `EACCES: refusing to replace read-only auth.json (${realPath}, mode=0o${origMode.toString(
+            8
+          )})`
+        ) as NodeJS.ErrnoException;
+        eacces.code = "EACCES";
+        throw eacces;
+      }
+
+      const hasExtendedAcl = hooks?.detectExtendedAcl
+        ? hooks.detectExtendedAcl(realPath)
+        : fsImpl === fs && process.platform !== "win32"
+        ? detectPosixExtendedAclDefault(realPath)
+        : false;
+      if (hasExtendedAcl) {
+        throw new Error(
+          `Refusing to replace auth.json (${realPath}): target has POSIX extended ACLs that cannot be guaranteed equivalent across atomic rename`
+        );
+      }
+
+      // Create temp file with O_CREAT|O_EXCL and permissions no wider than origMode & 0o600
+      const createMode = origMode & 0o600;
+      fd = fsImpl.openSync(tmpPath, "wx", createMode);
+
+      // Immediately inspect ACTUAL uid & gid of the created temp file (catches setgid parent dirs)
+      let tmpStat = fsImpl.fstatSync(fd);
+      if (tmpStat.uid !== origStat.uid || tmpStat.gid !== origStat.gid) {
+        try {
+          fsImpl.fchownSync(fd, origStat.uid, origStat.gid);
+        } catch (chownErr) {
+          throw new Error(
+            `Refusing to replace auth.json (${realPath}): cannot match original owner/group (expected ${origStat.uid}:${origStat.gid}, temp got ${tmpStat.uid}:${tmpStat.gid})`,
+            { cause: chownErr }
+          );
+        }
+        tmpStat = fsImpl.fstatSync(fd);
+        if (tmpStat.uid !== origStat.uid || tmpStat.gid !== origStat.gid) {
+          throw new Error(
+            `Refusing to replace auth.json (${realPath}): temp owner/group mismatch persisted after fchown (expected ${origStat.uid}:${origStat.gid}, got ${tmpStat.uid}:${tmpStat.gid})`
+          );
+        }
+      }
+
+      writeBufferFullSync(fd, payload, fsImpl, signal);
+      fsImpl.fsyncSync(fd);
+      fsImpl.fchmodSync(fd, origMode);
+
+      // Re-verify mode, uid, and gid ALL match original right before publishing
+      const finalStat = fsImpl.fstatSync(fd);
+      const appliedMode = finalStat.mode & 0o7777;
+      if (
+        appliedMode !== origMode ||
+        finalStat.uid !== origStat.uid ||
+        finalStat.gid !== origStat.gid
+      ) {
+        throw new Error(
+          `Refusing to replace auth.json (${realPath}): final security metadata mismatch (expected mode=0o${origMode.toString(
+            8
+          )} ${origStat.uid}:${origStat.gid}, got mode=0o${appliedMode.toString(
+            8
+          )} ${finalStat.uid}:${finalStat.gid})`
+        );
+      }
+
+      fsImpl.closeSync(fd);
+      fd = undefined;
+
+      verifyOwnership();
+      signal?.throwIfAborted();
+      fsImpl.renameSync(tmpPath, realPath);
+      renamed = true;
+      fsyncParentDirBestEffort(dir, fsImpl);
+      verifyOwnership();
+      return;
+    }
+
+    // POSIX brand-new file: atomic temp file strictly 0o600
+    fd = fsImpl.openSync(tmpPath, "wx", 0o600);
+    writeBufferFullSync(fd, payload, fsImpl, signal);
     fsImpl.fsyncSync(fd);
+    fsImpl.fchmodSync(fd, 0o600);
+
+    const finalStat = fsImpl.fstatSync(fd);
+    const appliedMode = finalStat.mode & 0o7777;
+    if (appliedMode !== 0o600) {
+      throw new Error(
+        `Refusing to publish brand-new auth.json (${realPath}): expected mode 0o600, got 0o${appliedMode.toString(
+          8
+        )}`
+      );
+    }
+    if (procUid !== undefined && finalStat.uid !== procUid) {
+      throw new Error(
+        `Refusing to publish brand-new auth.json (${realPath}): unexpected temp uid ${finalStat.uid} (expected ${procUid})`
+      );
+    }
+
     fsImpl.closeSync(fd);
     fd = undefined;
+
+    verifyOwnership();
+    signal?.throwIfAborted();
+    fsImpl.renameSync(tmpPath, realPath);
+    renamed = true;
+    fsyncParentDirBestEffort(dir, fsImpl);
     verifyOwnership();
   } finally {
     if (fd !== undefined) {
       try {
         fsImpl.closeSync(fd);
       } catch {
-        // ignore close failure during cleanup
+        // ignore close failure
+      }
+    }
+    if (!renamed) {
+      try {
+        fsImpl.unlinkSync(tmpPath);
+      } catch {
+        // ignore temp cleanup failure
       }
     }
   }
@@ -919,7 +1435,8 @@ async function writeAuthMapAtomic(
   data: Record<string, Credential>,
   verifyOwnership: () => void,
   signal?: AbortSignal,
-  fsImpl: typeof fs = fs
+  fsImpl: typeof fs = fs,
+  atomicReplace?: AtomicReplaceImpl
 ): Promise<void> {
   // Validate every entry before writing a single byte
   for (const [providerId, cred] of Object.entries(data)) {
@@ -934,7 +1451,7 @@ async function writeAuthMapAtomic(
 
   let existingStat: fs.Stats | null = null;
   try {
-    existingStat = fsImpl.statSync(realPath);
+    existingStat = fsImpl.lstatSync(realPath);
     if (existingStat.isDirectory()) {
       throw new Error(
         `Failed to write auth.json (${realPath}): target path is a directory`
@@ -951,174 +1468,25 @@ async function writeAuthMapAtomic(
     }
   }
 
+  const ctx: AtomicReplaceContext = {
+    realPath,
+    payload: buf,
+    existingStat,
+    verifyOwnership,
+    signal,
+    fsImpl,
+  };
+
   try {
+    if (atomicReplace) {
+      await atomicReplace(ctx);
+      return;
+    }
     if (process.platform === "win32") {
-      if (existingStat !== null) {
-        // On Windows, mutate the existing file handle in-place while holding
-        // proper-lockfile + live ownership check so NO temp file inherits a
-        // wider parent DACL and the file's explicit NTFS DACL, inheritance
-        // flags (/inheritance:r), and owner are 100% preserved.
-        await writeExistingInPlace(
-          realPath,
-          buf,
-          verifyOwnership,
-          signal,
-          fsImpl
-        );
-        return;
-      }
-
-      // Target does not exist yet: create exclusively with 0o600
-      const dir = path.dirname(realPath);
-      fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      verifyOwnership();
-      signal?.throwIfAborted();
-      let newFd: number | undefined;
-      try {
-        newFd = fsImpl.openSync(realPath, "wx", 0o600);
-        writeBufferFullSync(newFd, buf, fsImpl);
-        fsImpl.fsyncSync(newFd);
-        fsImpl.closeSync(newFd);
-        newFd = undefined;
-        verifyOwnership();
-        return;
-      } catch (wxErr) {
-        if (newFd !== undefined) {
-          try {
-            fsImpl.closeSync(newFd);
-          } catch {
-            // ignore close failure
-          }
-        }
-        if (isErrno(wxErr, "EEXIST")) {
-          await writeExistingInPlace(
-            realPath,
-            buf,
-            verifyOwnership,
-            signal,
-            fsImpl
-          );
-          return;
-        }
-        throw wxErr;
-      }
+      await atomicReplaceWindows(ctx);
+      return;
     }
-
-    // POSIX: preserve existing security metadata (owner uid/gid & exact mode)
-    const dir = path.dirname(realPath);
-    fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-    if (existingStat !== null) {
-      const origMode = existingStat.mode & 0o7777;
-      const procUid =
-        typeof process.geteuid === "function" ? process.geteuid() : undefined;
-      const procGid =
-        typeof process.getegid === "function" ? process.getegid() : undefined;
-      const sameOwner =
-        procUid !== undefined &&
-        procGid !== undefined &&
-        existingStat.uid === procUid &&
-        existingStat.gid === procGid;
-
-      if (!sameOwner) {
-        // Different owner/group cannot be preserved via temp-file rename;
-        // perform locked in-place write (fails with EACCES if not writable).
-        await writeExistingInPlace(
-          realPath,
-          buf,
-          verifyOwnership,
-          signal,
-          fsImpl
-        );
-        return;
-      }
-
-      if ((origMode & 0o200) === 0 && procUid !== 0) {
-        const eacces = new Error(
-          `EACCES: refusing to replace read-only auth.json (${realPath}, mode=0o${origMode.toString(
-            8
-          )})`
-        ) as NodeJS.ErrnoException;
-        eacces.code = "EACCES";
-        throw eacces;
-      }
-
-      const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
-        .randomBytes(4)
-        .toString("hex")}`;
-      // Create strictly no wider than the existing target AND at most 0o600
-      const createMode = origMode & 0o600;
-      let fd: number | undefined;
-      try {
-        fd = fsImpl.openSync(tmpPath, "wx", createMode);
-        writeBufferFullSync(fd, buf, fsImpl);
-        fsImpl.fsyncSync(fd);
-        fsImpl.fchmodSync(fd, origMode);
-        const appliedMode = fsImpl.fstatSync(fd).mode & 0o7777;
-        if (appliedMode !== origMode) {
-          throw new Error(
-            `Failed to preserve auth.json permissions (expected 0o${origMode.toString(
-              8
-            )}, got 0o${appliedMode.toString(8)})`
-          );
-        }
-        fsImpl.closeSync(fd);
-        fd = undefined;
-
-        verifyOwnership();
-        signal?.throwIfAborted();
-        fsImpl.renameSync(tmpPath, realPath);
-        verifyOwnership();
-        return;
-      } catch (err) {
-        if (fd !== undefined) {
-          try {
-            fsImpl.closeSync(fd);
-          } catch {
-            // ignore close failure
-          }
-        }
-        try {
-          fsImpl.unlinkSync(tmpPath);
-        } catch {
-          // ignore temp cleanup failure
-        }
-        throw err;
-      }
-    }
-
-    // POSIX brand-new file: atomic temp file with 0o600
-    const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
-      .randomBytes(4)
-      .toString("hex")}`;
-    let fd: number | undefined;
-    try {
-      fd = fsImpl.openSync(tmpPath, "wx", 0o600);
-      writeBufferFullSync(fd, buf, fsImpl);
-      fsImpl.fsyncSync(fd);
-      fsImpl.fchmodSync(fd, 0o600);
-      fsImpl.closeSync(fd);
-      fd = undefined;
-
-      verifyOwnership();
-      signal?.throwIfAborted();
-      fsImpl.renameSync(tmpPath, realPath);
-      verifyOwnership();
-    } catch (err) {
-      if (fd !== undefined) {
-        try {
-          fsImpl.closeSync(fd);
-        } catch {
-          // ignore close failure
-        }
-      }
-      try {
-        fsImpl.unlinkSync(tmpPath);
-      } catch {
-        // ignore temp cleanup failure
-      }
-      throw err;
-    }
+    await atomicReplacePosix(ctx);
   } catch (err) {
     if (isErrno(err, "ECOMPROMISED")) {
       throw err;
@@ -1154,10 +1522,12 @@ export interface AtomicCredentialStore extends CredentialStore {
  * Pi CLI (`FileAuthStorageBackend`) with:
  * - Realpath resolution across file & parent directory symlinks
  * - Automatic mtime heartbeat renewal aligned to sync CLI's 10s stale threshold
- * - Pre-acquire stale-reclaim guard and post-acquire live ownership checks
+ * - Strict refusal of unsafe path-based stale automatic `rmdir` (`ELOCKSTALE`)
+ * - Post-acquire live ownership checks before every atomic publish & release
  * - Lock-protected reads AND writes (preventing torn reads against Pi CLI writeFileSync)
- * - Security-metadata-preserving writes (Windows in-place preserves NTFS DACL/owner;
- *   POSIX preserves exact mode & owner with strictly bounded temp permissions)
+ * - Crash-atomic AND security-metadata-equivalent writes (Windows protected-ACL
+ *   FileStream CreateNew + WriteThrough + Win32 ReplaceFileW; POSIX O_CREAT|O_EXCL
+ *   + fstat/fchown uid/gid/mode verification + extended ACL refusal + atomic rename)
  * - Strict per-entry credential schema validation refusing to overwrite corrupt files
  */
 export class FileCredentialStore implements AtomicCredentialStore {
@@ -1167,6 +1537,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
   private readonly updateLockMs?: number;
   private readonly retryBaseMs: number;
   private readonly fsImpl: typeof fs;
+  private readonly atomicReplace?: AtomicReplaceImpl;
 
   constructor(options?: FileCredentialStoreOptions) {
     const filePathOpt = options?.filePath;
@@ -1181,6 +1552,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
     this.updateLockMs = options?.updateLockMs;
     this.retryBaseMs = options?.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
     this.fsImpl = options?.fs ?? fs;
+    this.atomicReplace = options?.atomicReplace;
   }
 
   getFilePath(): string {
@@ -1249,7 +1621,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
       const canonicalPath = resolveRealAuthFilePath(rawPath);
 
       if (options.createIfMissing) {
-        ensureAuthFileExistsForLock(canonicalPath, this.fsImpl);
+        await ensureAuthFileExistsForLock(canonicalPath, signal, this.fsImpl);
       } else {
         let st: fs.Stats;
         try {
@@ -1454,7 +1826,8 @@ export class FileCredentialStore implements AtomicCredentialStore {
           latestMap,
           verifyOwnership,
           options?.signal,
-          this.fsImpl
+          this.fsImpl,
+          this.atomicReplace
         );
         return structuredClone(updated);
       }
@@ -1492,7 +1865,8 @@ export class FileCredentialStore implements AtomicCredentialStore {
           map,
           verifyOwnership,
           options?.signal,
-          this.fsImpl
+          this.fsImpl,
+          this.atomicReplace
         );
         return { removed: true, reason: "deleted" };
       }
@@ -1528,7 +1902,8 @@ export class FileCredentialStore implements AtomicCredentialStore {
           map,
           verifyOwnership,
           options?.signal,
-          this.fsImpl
+          this.fsImpl,
+          this.atomicReplace
         );
         return { removed: true, reason: "deleted" };
       }
@@ -1613,7 +1988,8 @@ export class FileCredentialStore implements AtomicCredentialStore {
           map,
           verifyOwnership,
           options?.signal,
-          this.fsImpl
+          this.fsImpl,
+          this.atomicReplace
         );
         return {
           removed: true,
