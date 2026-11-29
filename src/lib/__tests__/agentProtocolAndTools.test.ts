@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ONEDOC_TOOL_NAMES } from "@onedoc/agent-protocol";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { readRepoTextFile } from "../../../tests/setup/fixtureIo.mjs";
 import type { PiSidecarExitEvent, PiSidecarStatus } from "../../types/agent";
@@ -234,9 +235,8 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     globalThis.fetch = originalFetch;
   });
 
-  it("keeps the 15 tool names identical between agentEngine.ts and agent-sidecar/src/tools.ts", () => {
+  it("keeps the 15 tool names identical between agentEngine.ts and @onedoc/agent-protocol SSOT", () => {
     const feSource = readRepoTextFile("src", "lib", "agentEngine.ts");
-    const sidecarSource = readRepoTextFile("agent-sidecar", "src", "tools.ts");
 
     const feToolsSection = feSource.slice(
       feSource.indexOf("const AGENT_TOOLS = ["),
@@ -246,10 +246,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
       feToolsSection,
       /function:\s*\{\s*name:\s*"([a-z0-9_]+)"/g
     );
-    const sidecarNames = extractToolNames(
-      sidecarSource,
-      /makeHostTool\(bridge,\s*\{\s*name:\s*"([a-z0-9_]+)"/g
-    );
+    const sidecarNames = [...ONEDOC_TOOL_NAMES].sort();
 
     expect(feNames).toHaveLength(15);
     expect(feNames).toEqual(sidecarNames);

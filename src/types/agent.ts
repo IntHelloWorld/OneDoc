@@ -1,23 +1,48 @@
-export type CustomApiProtocol =
-  | "openai-completions"
-  | "openai-responses"
-  | "anthropic-messages"
-  | "google-generative-ai";
+import type {
+  ActiveProviderMode,
+  BuiltinApiProtocol,
+  CatalogModelSummary,
+  CustomApiProtocol,
+  ModelApiProtocol,
+  NormalizedAgentEvent,
+  OneDocToolDefinition,
+  OneDocToolName,
+  OpenAiFunctionToolSchema,
+  PiToolRequestEvent,
+  ProviderSummary,
+  RestoredUiMessage,
+  RpcCommand,
+  RpcCommandType,
+  RpcEvent,
+  SerializedAuthPrompt,
+  SessionSummary,
+  SidecarProviderConfig,
+  SidecarRpcEvent,
+  ThinkingLevelOption,
+} from "@onedoc/agent-protocol";
 
-export type BuiltinApiProtocol =
-  | CustomApiProtocol
-  | "openai-codex-responses"
-  | "azure-openai-responses"
-  | "bedrock-converse-stream"
-  | "google-vertex"
-  | "mistral-conversations"
-  | "pi-messages";
+export type {
+  BuiltinApiProtocol,
+  CustomApiProtocol,
+  ModelApiProtocol,
+  NormalizedAgentEvent,
+  OneDocToolDefinition,
+  OneDocToolName,
+  OpenAiFunctionToolSchema,
+  PiToolRequestEvent,
+  RestoredUiMessage,
+  RpcCommand,
+  RpcCommandType,
+  RpcEvent,
+  SerializedAuthPrompt,
+  SessionSummary,
+  SidecarProviderConfig,
+  SidecarRpcEvent,
+};
 
-export type ModelApiProtocol = BuiltinApiProtocol;
+export type ProviderMode = ActiveProviderMode;
 
-export type ProviderMode = "oauth" | "apikey" | "custom";
-
-export type ThinkingLevel = "off" | "low" | "medium" | "high";
+export type ThinkingLevel = ThinkingLevelOption;
 
 export interface ProviderConfig {
   mode: ProviderMode;
@@ -31,51 +56,14 @@ export interface ProviderConfig {
   thinkingLevel: ThinkingLevel;
 }
 
-export interface CatalogModelInfo {
-  id: string;
-  name: string;
-  api: ModelApiProtocol;
-  reasoning: boolean;
-  contextWindow: number;
-  maxTokens: number;
-}
+export type CatalogModelInfo = CatalogModelSummary;
 
-export interface ProviderCatalogItem {
-  id: string;
-  name: string;
-  hasOAuth: boolean;
-  oauthName?: string;
-  hasApiKey: boolean;
-  oauthAuthenticated: boolean;
-  /** True ONLY when auth.json stores an actual non-empty API key string. */
-  hasStoredApiKey: boolean;
-  /** True when auth.json stores a provider env/identity config (e.g. Vertex project/location). */
-  hasStoredConfig: boolean;
-  /** Genuine environment-variable API key / token name (e.g. ANTHROPIC_API_KEY). */
-  envApiKeySource?: string;
-  /** Ambient SDK identity / role / profile or stored identity config (e.g. gcloud ADC, ECS task role, AWS_PROFILE). */
-  ambientAuthSource?: string;
-  apiKeyAuthenticated: boolean;
-  /** Per-channel isolated probe errors (distinct from unauthenticated). */
-  oauthProbeError?: string;
-  apiKeyProbeError?: string;
-  /** Per-channel available model lists. */
-  oauthModels: CatalogModelInfo[];
-  apiKeyModels: CatalogModelInfo[];
-}
+export type ProviderCatalogItem = ProviderSummary;
 
-export interface AuthPromptOption {
-  id: string;
-  label: string;
-  description?: string;
-}
+export type AuthPromptOption = NonNullable<SerializedAuthPrompt["options"]>[number];
 
-export interface AuthPromptUi {
+export interface AuthPromptUi extends SerializedAuthPrompt {
   promptId: string;
-  type: "text" | "secret" | "select" | "manual_code";
-  message: string;
-  placeholder?: string;
-  options?: AuthPromptOption[];
 }
 
 export interface AuthUiState {
@@ -132,21 +120,4 @@ export interface PiSidecarExitEvent {
   instanceId: number;
   reason: string;
   lastError?: string;
-}
-
-export interface SessionSummary {
-  sessionId: string;
-  docKey?: string | null;
-  title: string;
-  updatedAt: string;
-  messageCount: number;
-  preview: string;
-}
-
-export interface RestoredUiMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  thinking?: string;
-  timestamp: string;
 }

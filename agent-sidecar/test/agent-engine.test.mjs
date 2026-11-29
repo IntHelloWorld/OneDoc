@@ -202,6 +202,9 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
       {
         name: "stub-tauri-bridge",
         setup(build) {
+          build.onResolve({ filter: /^@onedoc\/agent-protocol$/ }, () => ({
+            path: path.join(repoRoot, "agent-sidecar/src/protocol/index.ts"),
+          }));
           build.onResolve({ filter: /tauriBridge$/ }, () => ({
             path: "virtual:tauriBridge",
             namespace: "stub",
