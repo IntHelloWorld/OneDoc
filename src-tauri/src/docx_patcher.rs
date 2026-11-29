@@ -2815,6 +2815,7 @@ mod tests {
     use super::*;
     use crate::docx_compiler::sample_gbt9704_style;
     use crate::models::{DocBlock, TextRun};
+    use crate::test_support::TempTestDir;
 
     fn assert_valid_xml(xml: &str, label: &str) {
         let mut reader = Reader::from_str(xml);
@@ -2885,9 +2886,8 @@ mod tests {
 
     #[test]
     fn test_patch_docx_preserves_zip_entries_track_changes_and_comments() {
-        let dir = std::env::temp_dir().join("onedoc_docx_patcher_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_docx_patcher_test");
+        let dir = tmp_dir.path();
 
         let src_path = dir.join("source.docx");
         let out_path = dir.join("patched.docx");
@@ -3004,8 +3004,6 @@ mod tests {
             .unwrap();
         assert_valid_xml(&ct_xml, "[Content_Types].xml");
         assert!(ct_xml.contains("/word/comments.xml"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3044,9 +3042,8 @@ mod tests {
 
     #[test]
     fn test_export_docx_redline_produces_ins_and_del() {
-        let dir = std::env::temp_dir().join("onedoc_redline_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_redline_test");
+        let dir = tmp_dir.path();
         let out_path = dir.join("redline.docx");
 
         let style = sample_gbt9704_style();
@@ -3120,15 +3117,12 @@ mod tests {
         assert!(doc_xml.contains("w:author=\"审校专家\""));
         assert!(doc_xml.contains("八"));
         assert!(doc_xml.contains("五"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_delete_tracked_not_overwritten_by_same_batch_find_replace() {
-        let dir = std::env::temp_dir().join("onedoc_patch_del_find_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_patch_del_find_test");
+        let dir = tmp_dir.path();
         let src_path = dir.join("src.docx");
         let out_path = dir.join("out.docx");
 
@@ -3190,15 +3184,12 @@ mod tests {
         let paras = inspect_docx_paragraphs(&out_path.to_string_lossy()).unwrap();
         assert_eq!(paras[0].text, "");
         assert_eq!(paras[1].text, "保留条款包含新词");
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_export_docx_redline_leading_section_break_and_toc() {
-        let dir = std::env::temp_dir().join("onedoc_redline_sb_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_redline_sb_test");
+        let dir = tmp_dir.path();
         let out_path = dir.join("redline_sb.docx");
 
         let style = sample_gbt9704_style();
@@ -3277,7 +3268,5 @@ mod tests {
         assert!(doc_xml.contains("<w:ins "));
         assert!(doc_xml.contains("一"));
         assert!(doc_xml.contains("二"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

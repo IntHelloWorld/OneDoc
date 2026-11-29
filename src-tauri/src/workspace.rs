@@ -192,11 +192,42 @@ pub fn read_text_file(path: &str) -> Result<String, String> {
 }
 
 pub fn write_text_file(path: &str, content: &str) -> Result<(), String> {
+    write_text_file_with_options(path, content, false)
+}
+
+pub fn write_text_file_with_options(
+    path: &str,
+    content: &str,
+    create_new: bool,
+) -> Result<(), String> {
+    use std::io::Write;
     let p = Path::new(path);
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
         }
+    }
+    if create_new {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(p)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    format!("[ALREADY_EXISTS] 文件已存在，拒绝覆盖: {path}")
+                } else {
+                    format!("排他创建文件失败: {e}")
+                }
+            })?;
+        if let Err(e) = file
+            .write_all(content.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
+            drop(file);
+            let _ = fs::remove_file(p);
+            return Err(format!("写入文件失败: {e}"));
+        }
+        return Ok(());
     }
     fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }
@@ -935,6 +966,66 @@ mod tests {
         assert!(
             io_err.starts_with("[IO_ERROR]"),
             "expected [IO_ERROR], got: {io_err}"
+        );
+    }
+
+    #[test]
+    fn test_write_text_file_create_new_is_exclusive_and_never_overwrites() {
+        let tmp_dir = TempTestDir::new("onedoc_workspace_create_new_test");
+        let target = tmp_dir.path().join("exclusive.md");
+        let target_str = target.to_string_lossy().to_string();
+
+        // 1. Fresh exclusive creation succeeds
+        write_text_file_with_options(&target_str, "# Original Content", true)
+            .expect("fresh create_new text write should succeed");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# Original Content");
+
+        // 2. Second exclusive creation on the same path MUST fail with [ALREADY_EXISTS]
+        //    and leave existing bytes untouched
+        let err = write_text_file_with_options(&target_str, "# Overwritten!", true)
+            .expect_err("create_new must reject existing file");
+        assert!(
+            err.starts_with("[ALREADY_EXISTS]"),
+            "expected [ALREADY_EXISTS], got: {err}"
+        );
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "# Original Content",
+            "rejected create_new must not alter existing file"
+        );
+
+        // 3. Normal overwrite (create_new = false) still works
+        write_text_file_with_options(&target_str, "# Updated Content", false)
+            .expect("overwrite write should succeed");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# Updated Content");
+
+        // 4. Concurrent exclusive creations on a brand-new file: exactly 1 succeeds, others get [ALREADY_EXISTS]
+        let race_path = tmp_dir
+            .path()
+            .join("race.txt")
+            .to_string_lossy()
+            .to_string();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for idx in 0..4 {
+            let p = race_path.clone();
+            let b = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                write_text_file_with_options(&p, &format!("winner-{idx}"), true)
+            }));
+        }
+        let results: Vec<Result<(), String>> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ok_count = results.iter().filter(|r| r.is_ok()).count();
+        let exists_count = results
+            .iter()
+            .filter(|r| matches!(r, Err(e) if e.starts_with("[ALREADY_EXISTS]")))
+            .count();
+        assert_eq!(ok_count, 1, "exactly one thread may win exclusive creation");
+        assert_eq!(
+            exists_count, 3,
+            "other threads must receive [ALREADY_EXISTS]"
         );
     }
 }

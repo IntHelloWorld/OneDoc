@@ -221,13 +221,14 @@ mod tests {
     use super::*;
     use crate::docx_compiler::{compile_docx_to_file, sample_gbt9704_style};
     use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::test_support::TempTestDir;
     use lopdf::content::{Content, Operation};
     use lopdf::{dictionary, Document as PdfDoc, Object, Stream};
 
     #[test]
     fn test_search_workspace_across_supported_types_and_ignores_excluded() {
-        let dir = std::env::temp_dir().join("onedoc_workspace_search_test");
-        let _ = fs::remove_dir_all(&dir);
+        let tmp_dir = TempTestDir::new("onedoc_workspace_search_test");
+        let dir = tmp_dir.path();
         fs::create_dir_all(dir.join(".git")).unwrap();
         fs::create_dir_all(dir.join("node_modules")).unwrap();
         fs::create_dir_all(dir.join("docs")).unwrap();
@@ -283,7 +284,7 @@ mod tests {
             &onedoc,
             &style,
             &std::collections::BTreeMap::new(),
-            Some(&dir),
+            Some(dir),
         )
         .unwrap();
         compile_docx_to_file(&onedoc, &style, &dir.join("spec.docx").to_string_lossy()).unwrap();
@@ -369,7 +370,5 @@ mod tests {
         let cs_hits = search_workspace(&dir_str, "QuantumTarget", None, Some(true)).unwrap();
         let cs_md = cs_hits.iter().find(|h| h.kind == "md").unwrap();
         assert_eq!(cs_md.match_count, 1);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

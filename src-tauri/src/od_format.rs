@@ -14,6 +14,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
@@ -2140,6 +2141,85 @@ fn load_existing_od_assets(path: &Path) -> HashMap<String, Vec<u8>> {
     entries.into_iter().collect()
 }
 
+#[derive(Default)]
+pub struct OdWriteOptions<'a> {
+    pub existing_or_workspace_root: Option<&'a Path>,
+    pub source_od_path: Option<&'a Path>,
+    pub fallback_assets: Option<&'a BTreeMap<String, String>>,
+    pub create_new: bool,
+}
+
+fn write_exclusive_new_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+
+    let base_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("onedoc");
+    let tmp_path = parent.join(format!(".{}.{}.tmp", base_name, Uuid::new_v4()));
+
+    let write_tmp_res = (|| -> Result<(), String> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| format!("创建临时文件失败: {e}"))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("写入临时文件失败: {e}"))?;
+        f.sync_all()
+            .map_err(|e| format!("落盘刷新临时文件失败: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_tmp_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    match fs::hard_link(&tmp_path, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp_path);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp_path);
+            Err(format!(
+                "[ALREADY_EXISTS] 文件已存在，拒绝覆盖: {}",
+                target.display()
+            ))
+        }
+        Err(_) => {
+            // Fallback for filesystems without hard-link support (e.g. FAT32/exFAT):
+            // OpenOptions::create_new still enforces OS-level atomic non-overwrite.
+            let _ = fs::remove_file(&tmp_path);
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        format!(
+                            "[ALREADY_EXISTS] 文件已存在，拒绝覆盖: {}",
+                            target.display()
+                        )
+                    } else {
+                        format!("排他创建目标文件失败: {e}")
+                    }
+                })?;
+            if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+                drop(f);
+                let _ = fs::remove_file(target);
+                return Err(format!("写入目标文件失败: {e}"));
+            }
+            Ok(())
+        }
+    }
+}
+
 pub fn write_od_file(
     path: &Path,
     doc: &DocDocument,
@@ -2147,14 +2227,17 @@ pub fn write_od_file(
     doc_overrides: &BTreeMap<String, serde_json::Value>,
     existing_or_workspace_root: Option<&Path>,
 ) -> Result<OdSaveResult, String> {
-    write_od_file_with_source(
+    write_od_file_with_options(
         path,
         doc,
         template_snapshot,
         doc_overrides,
-        existing_or_workspace_root,
-        None,
-        None,
+        &OdWriteOptions {
+            existing_or_workspace_root,
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: false,
+        },
     )
 }
 
@@ -2167,6 +2250,38 @@ pub fn write_od_file_with_source(
     source_od_path: Option<&Path>,
     fallback_assets: Option<&BTreeMap<String, String>>,
 ) -> Result<OdSaveResult, String> {
+    write_od_file_with_options(
+        path,
+        doc,
+        template_snapshot,
+        doc_overrides,
+        &OdWriteOptions {
+            existing_or_workspace_root,
+            source_od_path,
+            fallback_assets,
+            create_new: false,
+        },
+    )
+}
+
+pub fn write_od_file_with_options(
+    path: &Path,
+    doc: &DocDocument,
+    template_snapshot: &StyleProfile,
+    doc_overrides: &BTreeMap<String, serde_json::Value>,
+    options: &OdWriteOptions<'_>,
+) -> Result<OdSaveResult, String> {
+    let existing_or_workspace_root = options.existing_or_workspace_root;
+    let source_od_path = options.source_od_path;
+    let fallback_assets = options.fallback_assets;
+
+    if options.create_new && fs::symlink_metadata(path).is_ok() {
+        return Err(format!(
+            "[ALREADY_EXISTS] 文件已存在，拒绝覆盖: {}",
+            path.display()
+        ));
+    }
+
     // Style validation MUST NOT block saving user prose (autosave must never drop content);
     // validation errors are collected into warnings and enforced in the Style Studio UI.
     let mut warnings = Vec::new();
@@ -2179,7 +2294,7 @@ pub fn write_od_file_with_source(
     }
 
     // Preserve existing assets from target .od and/or Save-As source .od for dedup & GC
-    let mut existing_assets = if path.is_file() {
+    let mut existing_assets = if !options.create_new && path.is_file() {
         load_existing_od_assets(path)
     } else {
         HashMap::new()
@@ -2364,7 +2479,11 @@ pub fn write_od_file_with_source(
             .map_err(|e| format!("封装 .od 压缩包失败: {e}"))?;
     }
 
-    atomic_write(path, cursor.get_ref())?;
+    if options.create_new {
+        write_exclusive_new_file(path, cursor.get_ref())?;
+    } else {
+        atomic_write(path, cursor.get_ref())?;
+    }
 
     let assets_data_uris = final_assets
         .iter()
@@ -3635,6 +3754,118 @@ mod tests {
             fs::read(&od_count_path).unwrap(),
             original_count_bytes,
             "failed entry-count write must leave existing .od bytes untouched"
+        );
+    }
+
+    #[test]
+    fn test_write_od_file_create_new_is_exclusive_and_never_overwrites() {
+        let tmp_dir = TempTestDir::new("onedoc_od_create_new");
+        let dir = tmp_dir.path();
+        let style = sample_gbt9704_style();
+        let doc_a = DocDocument {
+            id: "doc-orig".to_string(),
+            title: "原始文档".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("原始内容不可被新建覆盖")],
+                indent: None,
+                align: None,
+            }],
+        };
+        let doc_b = DocDocument {
+            id: "doc-new".to_string(),
+            title: "同名新建".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:01:00Z".to_string(),
+            blocks: vec![DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("绝不能覆盖已有文件")],
+                indent: None,
+                align: None,
+            }],
+        };
+
+        let od_path = dir.join("exclusive.od");
+        let create_opts = OdWriteOptions {
+            existing_or_workspace_root: Some(dir),
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: true,
+        };
+
+        // 1. Fresh exclusive creation succeeds
+        let saved =
+            write_od_file_with_options(&od_path, &doc_a, &style, &BTreeMap::new(), &create_opts)
+                .expect("fresh create_new .od should succeed");
+        assert_eq!(saved.manifest.doc_id, "doc-orig");
+        let original_bytes = fs::read(&od_path).unwrap();
+
+        // 2. Second exclusive creation on same path MUST fail with [ALREADY_EXISTS]
+        //    and leave existing .od bytes untouched
+        let err =
+            write_od_file_with_options(&od_path, &doc_b, &style, &BTreeMap::new(), &create_opts)
+                .expect_err("create_new must reject existing .od file");
+        assert!(
+            err.starts_with("[ALREADY_EXISTS]"),
+            "expected [ALREADY_EXISTS], got: {err}"
+        );
+        assert_eq!(
+            fs::read(&od_path).unwrap(),
+            original_bytes,
+            "rejected create_new must leave existing .od bytes untouched"
+        );
+        let reloaded = read_od_file(&od_path).expect("original .od must remain valid");
+        assert_eq!(reloaded.manifest.doc_id, "doc-orig");
+
+        // 3. Concurrent exclusive creations: exactly 1 succeeds, others get [ALREADY_EXISTS]
+        let race_path = dir.join("race.od");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for idx in 0..4 {
+            let p = race_path.clone();
+            let d = dir.to_path_buf();
+            let s = style.clone();
+            let b = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let doc = DocDocument {
+                    id: format!("race-{idx}"),
+                    title: format!("Race {idx}"),
+                    style_profile_id: s.id.clone(),
+                    updated_at: "2026-11-29T00:02:00Z".to_string(),
+                    blocks: vec![DocBlock::Paragraph {
+                        id: "p1".to_string(),
+                        runs: vec![TextRun::plain(format!("winner-{idx}"))],
+                        indent: None,
+                        align: None,
+                    }],
+                };
+                let opts = OdWriteOptions {
+                    existing_or_workspace_root: Some(d.as_path()),
+                    source_od_path: None,
+                    fallback_assets: None,
+                    create_new: true,
+                };
+                b.wait();
+                write_od_file_with_options(&p, &doc, &s, &BTreeMap::new(), &opts)
+            }));
+        }
+        let results: Vec<Result<OdSaveResult, String>> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ok_count = results.iter().filter(|r| r.is_ok()).count();
+        let exists_count = results
+            .iter()
+            .filter(|r| matches!(r, Err(e) if e.starts_with("[ALREADY_EXISTS]")))
+            .count();
+        assert_eq!(
+            ok_count, 1,
+            "exactly one thread may win exclusive .od creation"
+        );
+        assert_eq!(exists_count, 3, "losing threads must get [ALREADY_EXISTS]");
+        assert!(
+            read_od_file(&race_path).is_ok(),
+            "winning .od must be valid"
         );
     }
 }

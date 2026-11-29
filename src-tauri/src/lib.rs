@@ -44,8 +44,8 @@ fn read_text_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
-    workspace::write_text_file(&path, &content)
+fn write_text_file(path: String, content: String, create_new: Option<bool>) -> Result<(), String> {
+    workspace::write_text_file_with_options(&path, &content, create_new.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -182,6 +182,38 @@ async fn write_od_file(
     })
     .await
     .map_err(|e| format!("写入 .od 文档任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn create_od_file(
+    path: String,
+    doc: DocDocument,
+    template_snapshot: StyleProfile,
+    doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
+    workspace_root: Option<String>,
+) -> Result<OdSaveResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let overrides = doc_overrides.unwrap_or_default();
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let opts = od_format::OdWriteOptions {
+            existing_or_workspace_root: ws.as_deref(),
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: true,
+        };
+        od_format::write_od_file_with_options(
+            Path::new(&path),
+            &doc,
+            &template_snapshot,
+            &overrides,
+            &opts,
+        )
+    })
+    .await
+    .map_err(|e| format!("新建 .od 文档任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -440,6 +472,7 @@ pub fn run() {
             migrate_legacy_styles,
             read_od_file,
             write_od_file,
+            create_od_file,
             compile_od_preview_base64,
             extract_od_text,
             read_local_image_data_uri,
