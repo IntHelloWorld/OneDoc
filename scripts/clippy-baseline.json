@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "command": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --message-format=json",
   "clippyVersion": "clippy 0.1.92 (ded5c06cf2 2025-12-08)",
-  "total": 27,
+  "total": 26,
   "byLint": {
     "clippy::collapsible_if": 3,
     "clippy::doc_lazy_continuation": 2,
@@ -15,15 +15,13 @@
     "clippy::manual_strip": 5,
     "clippy::match_like_matches_macro": 1,
     "clippy::too_many_arguments": 1,
-    "clippy::type_complexity": 1,
-    "clippy::unnecessary_unwrap": 1
+    "clippy::type_complexity": 1
   },
   "byFile": {
     "src/docx_compiler.rs": 7,
     "src/docx_inspector.rs": 12,
     "src/docx_patcher.rs": 5,
-    "src/od_format.rs": 2,
-    "src/pi_sidecar.rs": 1
+    "src/od_format.rs": 2
   },
   "byFileLint": {
     "src/docx_compiler.rs": {
@@ -47,9 +45,6 @@
     },
     "src/od_format.rs": {
       "clippy::doc_lazy_continuation": 2
-    },
-    "src/pi_sidecar.rs": {
-      "clippy::unnecessary_unwrap": 1
     }
   },
   "warnings": [
@@ -223,24 +218,17 @@
     },
     {
       "file": "src/od_format.rs",
-      "line": 340,
-      "column": 5,
-      "code": "clippy::doc_lazy_continuation",
-      "message": "doc list item without indentation"
-    },
-    {
-      "file": "src/od_format.rs",
       "line": 341,
       "column": 5,
       "code": "clippy::doc_lazy_continuation",
       "message": "doc list item without indentation"
     },
     {
-      "file": "src/pi_sidecar.rs",
-      "line": 336,
-      "column": 17,
-      "code": "clippy::unnecessary_unwrap",
-      "message": "called `unwrap` on `maybe_stdin` after checking its variant with `is_none`"
+      "file": "src/od_format.rs",
+      "line": 342,
+      "column": 5,
+      "code": "clippy::doc_lazy_continuation",
+      "message": "doc list item without indentation"
     }
   ]
 }
