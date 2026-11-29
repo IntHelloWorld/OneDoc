@@ -9,6 +9,7 @@ pub mod ooxml;
 pub mod pdf_exporter;
 pub mod pdf_reader;
 pub mod pi_sidecar;
+pub mod recovery;
 pub mod style_store;
 pub mod workspace;
 pub mod workspace_search;
@@ -21,6 +22,7 @@ use models::{
 };
 use pdf_exporter::{FontCheckResult, PdfExportResult};
 use pi_sidecar::PiSidecarManager;
+use recovery::RecoveryDraft;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
@@ -252,6 +254,53 @@ async fn read_local_image_data_uri(
     .map_err(|e| format!("读取本地图片任务失败: {e}"))?
 }
 
+fn app_recovery_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+    Ok(base.join("recovery"))
+}
+
+#[tauri::command]
+async fn save_recovery_draft(
+    app: tauri::AppHandle,
+    draft: RecoveryDraft,
+) -> Result<RecoveryDraft, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || recovery::save_recovery_draft_in_dir(&dir, &draft))
+        .await
+        .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn load_recovery_draft(
+    app: tauri::AppHandle,
+    file_path: Option<String>,
+    doc_id: Option<String>,
+) -> Result<Option<RecoveryDraft>, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        recovery::load_recovery_draft_in_dir(&dir, file_path.as_deref(), doc_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取恢复草稿任务失败: {e}"))?
+}
+
+#[tauri::command]
+async fn clear_recovery_draft(
+    app: tauri::AppHandle,
+    file_path: Option<String>,
+    doc_id: Option<String>,
+) -> Result<bool, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        recovery::clear_recovery_draft_in_dir(&dir, file_path.as_deref(), doc_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("清理恢复草稿任务失败: {e}"))?
+}
+
 #[tauri::command]
 async fn extract_pdf_text(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || pdf_reader::extract_pdf_text(&path))
@@ -474,6 +523,9 @@ pub fn run() {
             compile_od_preview_base64,
             extract_od_text,
             read_local_image_data_uri,
+            save_recovery_draft,
+            load_recovery_draft,
+            clear_recovery_draft,
             extract_pdf_text,
             search_workspace,
             inspect_docx_paragraphs,

@@ -7,6 +7,7 @@ use onedoc_lib::models::{
 };
 use onedoc_lib::pdf_exporter::{FontCheckResult, PdfExportResult};
 use onedoc_lib::pi_sidecar::{PiSidecarExitEvent, PiSidecarStatus};
+use onedoc_lib::recovery::RecoveryDraft;
 use onedoc_lib::workspace_search::WorkspaceSearchHit;
 use onedoc_lib::workspace_watcher::{
     WorkspaceChangedPayload, WorkspaceWatchErrorPayload, WorkspaceWatchStatus,
@@ -680,6 +681,32 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     );
     assert_eq!(watch_val["watchId"], 1);
     assert!(watch_val.get("reason").is_none());
+
+    // 13. RecoveryDraft (OD-4 B + OD-3 B: None optional fields omitted, zero null)
+    let recovery_drafts = vec![
+        RecoveryDraft {
+            path: Some("/workspace/demo/report.od".to_string()),
+            doc_id: "doc-ipc-golden-01".to_string(),
+            xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <od-title>未保存恢复草稿</od-title>\n</od-doc>\n".to_string(),
+            saved_at: "2026-11-29T16:00:00Z".to_string(),
+            base_updated_at: Some("2026-11-29T15:55:00Z".to_string()),
+            edit_revision: Some(12),
+        },
+        RecoveryDraft {
+            path: None,
+            doc_id: "doc-unsaved-draft-02".to_string(),
+            xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <p>尚未落盘的新建文档草稿</p>\n</od-doc>\n".to_string(),
+            saved_at: "2026-11-29T16:05:00Z".to_string(),
+            base_updated_at: None,
+            edit_revision: None,
+        },
+    ];
+    let recovery_val =
+        assert_golden_serialize_and_roundtrip("recovery_draft.json", &recovery_drafts);
+    assert_eq!(recovery_val[0]["editRevision"], 12);
+    assert!(recovery_val[1].get("path").is_none());
+    assert!(recovery_val[1].get("baseUpdatedAt").is_none());
+    assert!(recovery_val[1].get("editRevision").is_none());
 }
 
 #[test]

@@ -1,0 +1,15 @@
+[
+  {
+    "path": "/workspace/demo/report.od",
+    "docId": "doc-ipc-golden-01",
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <od-title>未保存恢复草稿</od-title>\n</od-doc>\n",
+    "savedAt": "2026-11-29T16:00:00Z",
+    "baseUpdatedAt": "2026-11-29T15:55:00Z",
+    "editRevision": 12
+  },
+  {
+    "docId": "doc-unsaved-draft-02",
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <p>尚未落盘的新建文档草稿</p>\n</od-doc>\n",
+    "savedAt": "2026-11-29T16:05:00Z"
+  }
+]
