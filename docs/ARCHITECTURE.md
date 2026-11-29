@@ -94,7 +94,7 @@ flowchart TD
 - **[docx_inspector.rs](../src-tauri/src/docx_inspector.rs)**：解包分析外部 `.docx` 的 `word/document.xml` 与 `word/styles.xml`（解析 `basedOn` 与 `docDefaults` 继承链）。
 - **[workspace.rs](../src-tauri/src/workspace.rs)**：递归扫描工作区（深度上限 6 层，忽略 `.git` / `node_modules` / `target` 等）、安全路径校验、样式目录读写及示例工程脚手架。
 - **[pi_sidecar.rs](../src-tauri/src/pi_sidecar.rs)**：异步监管 Node.js Pi Sidecar 子进程（Windows 自动加 `CREATE_NO_WINDOW`），负责 `stdin` JSONL 投递、`stdout` 路由到 `pi-tool-request` / `pi-agent-event` 事件，并在应用退出时清理子进程。
-- **[llm_proxy.rs](../src-tauri/src/llm_proxy.rs)**：保留的轻量直连 SSE 代理（与 Sidecar 并存兼容）。
+- **`llm_proxy.rs`**：保留的轻量直连 SSE 代理（与 Sidecar 并存兼容）。
 
 ### 2.4 Pi Agent Sidecar 后端层 (`agent-sidecar/src/`)
 
