@@ -52,3 +52,19 @@ export {
   type ReadOdXmlSliceResult,
   type VirtualOutlineSection,
 } from "./outlineSlice";
+export {
+  extractSearchSnippet,
+  searchCurrentDocument,
+  type DocumentSearchHit,
+} from "./search";
+export {
+  applyAtomicBatchXmlEdits,
+  buildChangedReferenceSummary,
+  computeLineOffsets,
+  countOccurrences,
+  formatNumberedXml,
+  unwrapOdDocBodyIfPresent,
+  type BatchEditValidationError,
+  type CanonicalOdXmlState,
+  type RawBatchEditInput,
+} from "./multiEdit";
