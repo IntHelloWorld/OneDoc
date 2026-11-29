@@ -113,6 +113,7 @@ pub fn extract_pdf_text(path: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempTestDir;
     use lopdf::content::{Content, Operation};
     use lopdf::{dictionary, Object, Stream};
     use std::fs;
@@ -172,9 +173,8 @@ mod tests {
 
     #[test]
     fn test_extract_pdf_round_trip() {
-        let dir = std::env::temp_dir().join("onedoc_pdf_reader_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_pdf_reader_test");
+        let dir = tmp_dir.path();
 
         let pdf_path = dir.join("sample.pdf");
         let bytes = build_text_pdf_bytes(&["OneDoc Page One", "Second Page Content"]);
@@ -190,15 +190,12 @@ mod tests {
         let full = extract_pdf_text(&pdf_path.to_string_lossy()).expect("extract_pdf_text");
         assert!(full.contains("--- 第 1 页 ---\nOneDoc Page One"));
         assert!(full.contains("--- 第 2 页 ---\nSecond Page Content"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_scanned_and_encrypted_pdf_errors() {
-        let dir = std::env::temp_dir().join("onedoc_pdf_err_test");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_pdf_err_test");
+        let dir = tmp_dir.path();
 
         // Scanned / image-only PDF (no text operators, only an Image XObject)
         let mut doc = Document::with_version("1.5");
@@ -264,7 +261,5 @@ mod tests {
 
         let enc_err = extract_pdf_text(&enc_path.to_string_lossy()).unwrap_err();
         assert!(enc_err.contains("加密"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

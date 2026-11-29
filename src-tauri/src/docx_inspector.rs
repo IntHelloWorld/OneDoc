@@ -6598,6 +6598,7 @@ pub fn extract_docx_text(path: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::docx_compiler::{compile_docx_to_file, sample_gbt9704_style};
+    use crate::test_support::TempTestDir;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
@@ -6655,9 +6656,8 @@ mod tests {
             ],
         };
 
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_test");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        let file_path = tmp_dir.join("roundtrip_test.docx");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_test");
+        let file_path = tmp_guard.path().join("roundtrip_test.docx");
         let path_str = file_path.to_string_lossy().to_string();
 
         compile_docx_to_file(&doc, &style, &path_str).expect("compile failed");
@@ -6688,8 +6688,6 @@ mod tests {
             .any(|b| matches!(b, DocBlock::Title { id, .. } if id == "ttl1")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { id, level: 1, text, .. } if id == "s1" && text.contains("工作成效"))));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { id, headers, rows, .. } if id == "t1" && headers == &vec!["指标", "数值"] && rows.len() == 1)));
-
-        let _ = std::fs::remove_file(&file_path);
     }
 
     #[test]
@@ -6734,9 +6732,8 @@ mod tests {
             ],
         };
 
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_img_test");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        let file_path = tmp_dir.join("img_roundtrip.docx");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_img_test");
+        let file_path = tmp_guard.path().join("img_roundtrip.docx");
         let path_str = file_path.to_string_lossy().to_string();
         compile_docx_to_file(&doc, &style, &path_str).expect("compile failed");
 
@@ -6760,8 +6757,6 @@ mod tests {
 
         let extracted_txt = extract_docx_text(&path_str).expect("extract_docx_text failed");
         assert!(extracted_txt.contains("图1 系统架构"));
-
-        let _ = std::fs::remove_file(&file_path);
     }
 
     #[test]
@@ -6862,8 +6857,8 @@ mod tests {
   </w:body>
 </w:document>"#;
 
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_wps_test");
-        let file_path = tmp_dir.join("wps_direct_format.docx");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_wps_test");
+        let file_path = tmp_guard.path().join("wps_direct_format.docx");
         write_synthetic_docx(
             &file_path,
             &[
@@ -7032,13 +7027,12 @@ mod tests {
             .filter(|b| matches!(b, DocBlock::Heading { level: 3, .. }))
             .count();
         assert_eq!(h3_count, 3);
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_headers_footers_and_table_styles_three_line_and_zebra() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_hf_tbl_test");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_hf_tbl_test");
+        let tmp_dir = tmp_guard.path();
 
         // Fixture A: Header with bottom border, odd/even & titlePg, dash page number footer, three-line table
         let rels_a = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -7281,8 +7275,6 @@ mod tests {
         assert!((res_b.profile.table.cell_padding_pt - 4.5).abs() < 0.1);
         assert_eq!(res_b.profile.typography.table_header.font_zh, "微软雅黑");
         assert_eq!(res_b.profile.typography.table_cell.font_zh, "微软雅黑");
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
@@ -7342,7 +7334,8 @@ mod tests {
 
     #[test]
     fn test_multilevel_numeric_same_font_split_quote_grid_and_resilience() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_edge_test");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_edge_test");
+        let tmp_dir = tmp_guard.path();
 
         // Circular basedOn in styles.xml, missing theme1.xml, fldSimple PAGE,
         // same visual font (14pt bold) for H1 & H2 split by numbering prefix, Quote, Grid table, <w:del> ignored
@@ -7528,15 +7521,12 @@ mod tests {
         let extracted = extract_docx_text(path.to_str().unwrap()).expect("extract text failed");
         assert!(!extracted.contains("已删除的旧描述"));
         assert!(extracted.contains("支持本地零依赖编译"));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_image_budget_isolation_emf_svg_placeholders_merged_table_and_unnumbered_flag() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_review_fixes_test");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        let path = tmp_dir.join("budget_emf_svg_merged.docx");
+        let tmp_guard = TempTestDir::new("onedoc_inspector_review_fixes_test");
+        let path = tmp_guard.path().join("budget_emf_svg_merged.docx");
 
         // Test split_numbering_prefix structured extraction
         let (_, p1, t1) = split_numbering_prefix("一、总体要求").expect("split zh dunhao");
@@ -7693,15 +7683,12 @@ mod tests {
         assert_eq!(tbl.1.len(), 2);
         assert_eq!(tbl.1[0], vec!["跨两列汇总", "", "完成"]);
         assert_eq!(tbl.1[1], vec!["二期", "研发组", ""]);
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_auto_color_overrides_parent_blue_and_theme_shade_precedence() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_auto_theme_test");
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let tmp_guard = TempTestDir::new("onedoc_inspector_auto_theme_test");
+        let tmp_dir = tmp_guard.path();
 
         let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -7809,15 +7796,12 @@ mod tests {
         assert_eq!(analysis.profile.typography.quote.color, "#FFFFFF");
         assert_eq!(analysis.profile.typography.table_header.color, "#FFFFFF");
         assert_eq!(analysis.profile.typography.table_cell.color, "#000000");
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_unobserved_headings_never_turn_blue_and_sync_primary_color() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_unobserved_headings_test");
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let tmp_guard = TempTestDir::new("onedoc_inspector_unobserved_headings_test");
+        let tmp_dir = tmp_guard.path();
 
         let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -7920,15 +7904,12 @@ mod tests {
             .summary
             .iter()
             .any(|s| s.contains("未观测标题层级颜色继承") && s.contains("正文")));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
     fn test_import_delta_only_cleanup_align_color_and_numbered_headings() {
-        let tmp_dir = std::env::temp_dir().join("onedoc_inspector_delta_cleanup_test");
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let tmp_guard = TempTestDir::new("onedoc_inspector_delta_cleanup_test");
+        let tmp_dir = tmp_guard.path();
 
         let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -8095,7 +8076,5 @@ mod tests {
             .expect("should find standalone caption paragraph");
         assert_eq!(*cap_p.1, None);
         assert_eq!(cap_p.0[0].color, None);
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

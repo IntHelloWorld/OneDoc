@@ -200,34 +200,14 @@ pub fn write_text_file_with_options(
     content: &str,
     create_new: bool,
 ) -> Result<(), String> {
-    use std::io::Write;
     let p = Path::new(path);
+    if create_new {
+        return crate::od_format::write_exclusive_new_file(p, content.as_bytes());
+    }
     if let Some(parent) = p.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
         }
-    }
-    if create_new {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(p)
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    format!("[ALREADY_EXISTS] 文件已存在，拒绝覆盖: {path}")
-                } else {
-                    format!("排他创建文件失败: {e}")
-                }
-            })?;
-        if let Err(e) = file
-            .write_all(content.as_bytes())
-            .and_then(|_| file.sync_all())
-        {
-            drop(file);
-            let _ = fs::remove_file(p);
-            return Err(format!("写入文件失败: {e}"));
-        }
-        return Ok(());
     }
     fs::write(p, content).map_err(|e| format!("写入文件失败: {e}"))
 }
@@ -1026,6 +1006,15 @@ mod tests {
         assert_eq!(
             exists_count, 3,
             "other threads must receive [ALREADY_EXISTS]"
+        );
+        let leftover_tmp = fs::read_dir(tmp_dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(
+            leftover_tmp, 0,
+            "atomic exclusive text create must leave zero temporary staging files"
         );
     }
 }
