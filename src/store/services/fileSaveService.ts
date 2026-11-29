@@ -23,7 +23,10 @@ import type {
   StoreSet,
   WorkspaceRuntimeContext,
 } from "../types";
-import { reconcileSavedOdAssets } from "./assetManager";
+import {
+  collectLiveDocumentBlockLists,
+  reconcileSavedOdAssets,
+} from "./assetManager";
 import {
   cancelAutoSaveTimer,
   scheduleAutoSaveIfNeeded,
@@ -211,7 +214,8 @@ export function createFileSaveActions(
                     odAssets: reconcileSavedOdAssets(
                       state.odAssets,
                       saved.assets,
-                      false
+                      false,
+                      collectLiveDocumentBlockLists(state, nextDoc.blocks)
                     ),
                     odCorruptError: null,
                     pendingOdRecoveryDraft: null,
@@ -426,17 +430,19 @@ export function createFileSaveActions(
                   saved.docXml === latest.odDocXml
                     ? latest.document
                     : { ...saved.document, blocks: reconciled };
+                const nextAssets = reconcileSavedOdAssets(
+                  latest.odAssets,
+                  saved.assets,
+                  false,
+                  collectLiveDocumentBlockLists(latest, nextDoc.blocks)
+                );
                 const contentChanged =
-                  nextXml !== latest.odDocXml || !assetsUnchanged;
+                  nextXml !== latest.odDocXml || nextAssets !== latest.odAssets;
                 set({
                   document: nextDoc,
                   odManifest: saved.manifest,
                   odDocXml: nextXml,
-                  odAssets: reconcileSavedOdAssets(
-                    latest.odAssets,
-                    saved.assets,
-                    false
-                  ),
+                  odAssets: nextAssets,
                   odCorruptError: null,
                   pendingOdRecoveryDraft: null,
                   activeFileDeletedOnDisk: false,

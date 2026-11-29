@@ -14,6 +14,11 @@ import { HistoryManager } from "../services/historyManager";
 
 const diskOd = new Map<string, OdPackagePayload>();
 const diskText = new Map<string, { kind: "md" | "txt"; name: string; content: string }>();
+const writeOdCalls: Array<{
+  path: string;
+  doc: DocDocument;
+  fallbackAssets?: Record<string, string> | null;
+}> = [];
 
 vi.mock("../../lib/tauriBridge", () => ({
   isTauriRuntime: () => true,
@@ -32,23 +37,72 @@ vi.mock("../../lib/tauriBridge", () => ({
     if (!found) throw new Error(`missing file: ${p}`);
     return { path: p, ...found };
   }),
-  writeOdFile: vi.fn(async (req: { path: string; docXml: string; document: DocDocument; templateSnapshot: typeof BUILTIN_STYLE_PRESETS[0] }) => ({
-    path: req.path,
-    docXml: req.docXml,
-    document: req.document,
-    manifest: {
-      format: "onedoc-document",
-      schemaVersion: 1,
-      docId: req.document.id,
-      title: req.document.title,
-      templateId: req.templateSnapshot.id,
-      templateName: req.templateSnapshot.name,
-      templateHash: computeStyleFingerprint(req.templateSnapshot),
-      updatedAt: "2026-06-01T12:00:00.000Z",
-    },
-    assets: {},
-    warnings: [],
-  })),
+  writeOdFile: vi.fn(
+    async (
+      filePath: string,
+      doc: DocDocument,
+      templateSnapshot: (typeof BUILTIN_STYLE_PRESETS)[0],
+      docOverrides?: Record<string, unknown> | null,
+      _workspaceRoot?: string | null,
+      _sourceOdPath?: string | null,
+      fallbackAssets?: Record<string, string> | null
+    ) => {
+      writeOdCalls.push({ path: filePath, doc: structuredClone(doc), fallbackAssets });
+      const prevDisk = diskOd.get(filePath);
+      const prevDiskAssets = prevDisk?.assets ?? {};
+      const nextAssets: Record<string, string> = {};
+      for (const b of doc.blocks) {
+        if (b.type === "image" && b.src.startsWith("assets/")) {
+          const resolved = prevDiskAssets[b.src] ?? fallbackAssets?.[b.src];
+          if (!resolved) {
+            throw new Error(`missing_assets: ${b.src}`);
+          }
+          nextAssets[b.src] = resolved;
+        }
+      }
+      const prevKeys = new Set(Object.keys(prevDiskAssets));
+      const nextKeys = new Set(Object.keys(nextAssets));
+      let assetsWritten = 0;
+      let assetsRemoved = 0;
+      for (const k of nextKeys) {
+        if (!prevKeys.has(k)) assetsWritten += 1;
+      }
+      for (const k of prevKeys) {
+        if (!nextKeys.has(k)) assetsRemoved += 1;
+      }
+      const docXml = blocksToOdXml(doc.blocks, { profile: templateSnapshot });
+      const manifest = {
+        format: "onedoc-document" as const,
+        schemaVersion: 1 as const,
+        docId: doc.id,
+        title: doc.title,
+        templateId: templateSnapshot.id,
+        templateName: templateSnapshot.name,
+        templateHash: computeStyleFingerprint(templateSnapshot),
+        updatedAt: "2026-06-01T12:00:00.000Z",
+      };
+      diskOd.set(filePath, {
+        path: filePath,
+        manifest,
+        docXml,
+        document: structuredClone(doc),
+        templateSnapshot: cloneStyleProfile(templateSnapshot),
+        docOverrides: (docOverrides ?? {}) as Record<string, never>,
+        assets: nextAssets,
+        warnings: [],
+      });
+      return {
+        path: filePath,
+        docXml,
+        document: structuredClone(doc),
+        manifest,
+        assets: nextAssets,
+        assetsWritten,
+        assetsRemoved,
+        warnings: [],
+      };
+    }
+  ),
   writeTextFile: vi.fn(async () => {}),
   pickSaveOdPath: vi.fn(async () => null),
   pickWorkspaceFolder: vi.fn(async () => null),
@@ -99,6 +153,7 @@ describe("PR-4d-3: HistoryManager (800ms coalescing), lazy serialization, and od
     resetMemoryStorage();
     diskOd.clear();
     diskText.clear();
+    writeOdCalls.length = 0;
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
   });
@@ -255,5 +310,84 @@ describe("PR-4d-3: HistoryManager (800ms coalescing), lazy serialization, and od
     expect(cleared).toBe(EMPTY_OD_ASSETS);
     expect(revokeSpy).toHaveBeenCalledTimes(2);
     expect(revokeSpy).toHaveBeenLastCalledWith("blob:onedoc/a");
+  });
+
+  it("CB-4F-P1-01: deleting an embedded image, saving (disk GC), then Ctrl+Z Undo preserves odAssets and succeeds on subsequent save", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const template = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const filePath = "C:\\ws\\with-image.od";
+    const assetKey = "assets/pic1.png";
+    const assetData = "data:image/png;base64,iVBORw0KGgo=";
+
+    const docWithImg: DocDocument = {
+      id: "od-img-undo-1",
+      title: "含图文档",
+      styleProfileId: template.id,
+      updatedAt: "2026-06-01T12:00:00.000Z",
+      blocks: [
+        { type: "paragraph", id: "p1", runs: [{ text: "图文混排" }] },
+        { type: "image", id: "img1", src: assetKey, alt: "示例图" },
+      ],
+    };
+
+    diskOd.set(filePath, {
+      path: filePath,
+      manifest: {
+        format: "onedoc-document",
+        schemaVersion: 1,
+        docId: docWithImg.id,
+        title: docWithImg.title,
+        templateId: template.id,
+        templateName: template.name,
+        templateHash: computeStyleFingerprint(template),
+        updatedAt: docWithImg.updatedAt,
+      },
+      docXml: blocksToOdXml(docWithImg.blocks, { profile: template }),
+      document: docWithImg,
+      templateSnapshot: template,
+      docOverrides: {},
+      assets: { [assetKey]: assetData },
+      warnings: [],
+    });
+
+    await useAppStore.getState().openFileNode({
+      name: "with-image.od",
+      path: filePath,
+      relativePath: "with-image.od",
+      isDir: false,
+      kind: "od",
+    });
+    expect(useAppStore.getState().odAssets[assetKey]).toBe(assetData);
+
+    // 1. Delete image block -> undoStack still references assetKey
+    const docWithoutImg: DocDocument = {
+      ...useAppStore.getState().document,
+      blocks: [{ type: "paragraph", id: "p1", runs: [{ text: "图文混排" }] }],
+    };
+    useAppStore.getState().updateDocument(docWithoutImg, true);
+    expect(useAppStore.getState().odAssets[assetKey]).toBe(assetData);
+
+    // 2. Save to disk -> Rust write_od_file GCs unreferenced assetKey on disk (saved.assets = {})
+    const firstSaveOk = await useAppStore.getState().saveActiveFile({ silent: true });
+    expect(firstSaveOk).toBe(true);
+    expect(diskOd.get(filePath)?.assets).toEqual({});
+    // In-memory odAssets MUST STILL retain assetKey because undoStack still references it!
+    expect(useAppStore.getState().odAssets[assetKey]).toBe(assetData);
+
+    // 3. Ctrl+Z Undo restores image block AND assetKey is intact for preview + re-save!
+    useAppStore.getState().undo();
+    expect(
+      useAppStore.getState().document.blocks.some(
+        (b) => b.type === "image" && b.src === assetKey
+      )
+    ).toBe(true);
+    expect(useAppStore.getState().odAssets[assetKey]).toBe(assetData);
+
+    // 4. Subsequent save MUST pass fallbackAssets containing assetKey so Rust re-embeds it instead of failing missing_assets!
+    const secondSaveOk = await useAppStore.getState().saveActiveFile({ silent: true });
+    expect(secondSaveOk).toBe(true);
+    expect(writeOdCalls).toHaveLength(2);
+    expect(writeOdCalls[1].fallbackAssets?.[assetKey]).toBe(assetData);
+    expect(diskOd.get(filePath)?.assets[assetKey]).toBe(assetData);
   });
 });

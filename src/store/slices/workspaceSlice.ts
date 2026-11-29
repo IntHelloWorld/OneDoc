@@ -285,7 +285,5 @@ export function createWorkspaceSlice(
   },
 
     ...createFileSaveActions(set, get, ctx),
-
-    ...createFileSaveActions(set, get, ctx),
   };
 }

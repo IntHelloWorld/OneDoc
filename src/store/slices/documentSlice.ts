@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import {
   EMPTY_OD_ASSETS,
+  collectLiveDocumentBlockLists,
   pruneUnreferencedOdAssets,
 } from "../services/assetManager";
 import {
@@ -311,14 +312,18 @@ export function createDocumentSlice(
       });
     const nextAssets =
       state.activeFileKind === "od"
-        ? pruneUnreferencedOdAssets(state.odAssets, [
-            finalDoc.blocks,
-            ...(state.pendingDiff
-              ? [state.pendingDiff.baseBlocks, state.pendingDiff.proposedBlocks]
-              : []),
-            ...historyPatch.undoStack.map((d) => d.blocks),
-            ...historyPatch.redoStack.map((d) => d.blocks),
-          ])
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists(
+              {
+                document: finalDoc,
+                pendingDiff: state.pendingDiff,
+                undoStack: historyPatch.undoStack,
+                redoStack: historyPatch.redoStack,
+              },
+              finalDoc.blocks
+            )
+          )
         : state.odAssets;
 
     set({
@@ -490,11 +495,24 @@ export function createDocumentSlice(
       activeStyle,
       overrideOdDocXml: canonicalXml,
     });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: nextDoc,
+              pendingDiff: null,
+              undoStack: historyPatch.undoStack,
+              redoStack: historyPatch.redoStack,
+            })
+          )
+        : state.odAssets;
 
     set({
       document: nextDoc,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       odCorruptError: null,
       undoStack: historyPatch.undoStack,
       redoStack: historyPatch.redoStack,
@@ -567,10 +585,23 @@ export function createDocumentSlice(
       activeStyle,
       prevRawText: state.rawText,
     });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: finalPrev,
+              pendingDiff: null,
+              undoStack: res.undoStack,
+              redoStack: res.redoStack,
+            })
+          )
+        : state.odAssets;
     set({
       document: finalPrev,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       odCorruptError: null,
       undoStack: res.undoStack,
       redoStack: res.redoStack,
@@ -603,10 +634,23 @@ export function createDocumentSlice(
       activeStyle,
       prevRawText: state.rawText,
     });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: finalNext,
+              pendingDiff: null,
+              undoStack: res.undoStack,
+              redoStack: res.redoStack,
+            })
+          )
+        : state.odAssets;
     set({
       document: finalNext,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       odCorruptError: null,
       undoStack: res.undoStack,
       redoStack: res.redoStack,

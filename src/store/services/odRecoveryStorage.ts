@@ -14,6 +14,23 @@ let odRecoveryTimerMeta: {
   editRevision: number;
 } | null = null;
 
+/**
+ * Module-local FIFO promise chain serializing all native recovery disk IPCs
+ * (`save` / `load` / `clear`) so concurrent fire-and-forget calls never race
+ * out of order across Tokio's multi-threaded `spawn_blocking` pool.
+ */
+let recoveryOpTail: Promise<void> = Promise.resolve();
+
+function enqueueRecoveryOp<T>(op: () => Promise<T>): Promise<T> {
+  const run = recoveryOpTail.then(op, op);
+  // Keep queue tail settled so a failed IPC never poisons subsequent operations.
+  recoveryOpTail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 export function cancelOdRecoveryTimer(): void {
   if (odRecoveryTimer !== null) {
     clearTimeout(odRecoveryTimer);
@@ -27,17 +44,17 @@ export function cancelOdRecoveryTimer(): void {
  * via the Rust `save_recovery_draft` command (OD-4 B).
  * Strictly desktop-native persistence — zero browser web-storage fallback.
  */
-export async function saveOdRecoveryDraftNow(
+export function saveOdRecoveryDraftNow(
   filePath: string | null,
   docId: string,
   xml: string,
   baseUpdatedAt?: string,
   editRevision?: number
 ): Promise<OdRecoveryDraft | null> {
-  if (!isTauriRuntime()) return null;
+  if (!isTauriRuntime()) return Promise.resolve(null);
   const trimmedDocId = docId.trim();
   const trimmedPath = filePath?.trim() || undefined;
-  if (!trimmedDocId || !xml.trim()) return null;
+  if (!trimmedDocId || !xml.trim()) return Promise.resolve(null);
 
   const draft: OdRecoveryDraft = {
     ...(trimmedPath ? { path: trimmedPath } : {}),
@@ -48,58 +65,68 @@ export async function saveOdRecoveryDraftNow(
     ...(editRevision !== undefined ? { editRevision } : {}),
   };
 
-  try {
-    return await saveRecoveryDraft(draft);
-  } catch (err) {
-    console.error("[odRecovery] Failed to save native recovery draft:", err);
-    return null;
-  }
+  return enqueueRecoveryOp(async () => {
+    try {
+      return await saveRecoveryDraft(draft);
+    } catch (err) {
+      console.error("[odRecovery] Failed to save native recovery draft:", err);
+      return null;
+    }
+  });
 }
 
 /**
  * Load an `.od` crash-recovery draft from `<app_data_dir>/recovery/`
  * via the Rust `load_recovery_draft` command (OD-4 B).
  */
-export async function readOdRecoveryDraft(
+export function readOdRecoveryDraft(
   filePath: string | null,
   docId: string
 ): Promise<OdRecoveryDraft | null> {
-  if (!isTauriRuntime()) return null;
+  if (!isTauriRuntime()) return Promise.resolve(null);
   const trimmedPath = filePath?.trim() || null;
   const trimmedDocId = docId.trim() || null;
-  if (!trimmedPath && !trimmedDocId) return null;
+  if (!trimmedPath && !trimmedDocId) return Promise.resolve(null);
 
-  try {
-    const draft = await loadRecoveryDraft(trimmedPath, trimmedDocId);
-    if (!draft || typeof draft.xml !== "string" || typeof draft.savedAt !== "string") {
+  return enqueueRecoveryOp(async () => {
+    try {
+      const draft = await loadRecoveryDraft(trimmedPath, trimmedDocId);
+      if (
+        !draft ||
+        typeof draft.xml !== "string" ||
+        typeof draft.savedAt !== "string"
+      ) {
+        return null;
+      }
+      return draft;
+    } catch (err) {
+      console.error("[odRecovery] Failed to load native recovery draft:", err);
       return null;
     }
-    return draft;
-  } catch (err) {
-    console.error("[odRecovery] Failed to load native recovery draft:", err);
-    return null;
-  }
+  });
 }
 
 /**
  * Clear an `.od` crash-recovery draft from `<app_data_dir>/recovery/`
  * via the Rust `clear_recovery_draft` command (OD-4 B).
  */
-export async function clearOdRecoveryDraft(
+export function clearOdRecoveryDraft(
   filePath: string | null,
   docId: string
 ): Promise<boolean> {
-  if (!isTauriRuntime()) return false;
+  if (!isTauriRuntime()) return Promise.resolve(false);
   const trimmedPath = filePath?.trim() || null;
   const trimmedDocId = docId.trim() || null;
-  if (!trimmedPath && !trimmedDocId) return false;
+  if (!trimmedPath && !trimmedDocId) return Promise.resolve(false);
 
-  try {
-    return await clearRecoveryDraft(trimmedPath, trimmedDocId);
-  } catch (err) {
-    console.error("[odRecovery] Failed to clear native recovery draft:", err);
-    return false;
-  }
+  return enqueueRecoveryOp(async () => {
+    try {
+      return await clearRecoveryDraft(trimmedPath, trimmedDocId);
+    } catch (err) {
+      console.error("[odRecovery] Failed to clear native recovery draft:", err);
+      return false;
+    }
+  });
 }
 
 export function updateOdRecoveryTimerPath(docId: string, filePath: string): void {

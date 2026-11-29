@@ -37,6 +37,39 @@ export function revokeUnusedBlobUrls(
   }
 }
 
+export interface LiveAssetContext {
+  document: { blocks: readonly DocBlock[] };
+  pendingDiff?: {
+    baseBlocks: readonly DocBlock[];
+    proposedBlocks: readonly DocBlock[];
+  } | null;
+  undoStack?: readonly { blocks: readonly DocBlock[] }[];
+  redoStack?: readonly { blocks: readonly DocBlock[] }[];
+}
+
+export function collectLiveDocumentBlockLists(
+  ctx: LiveAssetContext,
+  docBlocksOverride?: readonly DocBlock[]
+): (readonly DocBlock[])[] {
+  const lists: (readonly DocBlock[])[] = [
+    docBlocksOverride ?? ctx.document.blocks,
+  ];
+  if (ctx.pendingDiff) {
+    lists.push(ctx.pendingDiff.baseBlocks, ctx.pendingDiff.proposedBlocks);
+  }
+  if (ctx.undoStack) {
+    for (const entry of ctx.undoStack) {
+      lists.push(entry.blocks);
+    }
+  }
+  if (ctx.redoStack) {
+    for (const entry of ctx.redoStack) {
+      lists.push(entry.blocks);
+    }
+  }
+  return lists;
+}
+
 export function collectReferencedAssetPaths(
   blockLists: Iterable<readonly DocBlock[]>
 ): Set<string> {
@@ -80,17 +113,35 @@ export function transitionOdAssets(
 
 /**
  * Reconciles `odAssets` returned from disk save with in-memory assets:
+ * - Keys in `savedAssets` always take `savedAssets[k]`.
+ * - When `mergeWithLatest === false`, keys absent from `savedAssets` (GC'd on disk)
+ *   are still retained in memory if referenced by any live stack (`liveBlockLists`,
+ *   i.e. active document, `pendingDiff`, `undoStack`, or `redoStack`), so Undo + Save
+ *   can restore and re-persist the image via `fallbackAssets`.
  * - Preserves object reference if unchanged (prevents preview memo churn).
- * - Revokes any `blob:` URLs removed by the save.
+ * - Revokes any `blob:` URLs dropped during reconciliation.
  */
 export function reconcileSavedOdAssets(
   prevAssets: Record<string, string>,
   savedAssets: Record<string, string>,
-  mergeWithLatest: boolean
+  mergeWithLatest: boolean,
+  liveBlockLists?: Iterable<readonly DocBlock[]>
 ): Record<string, string> {
-  const candidate = mergeWithLatest
-    ? { ...prevAssets, ...savedAssets }
-    : savedAssets;
+  if (mergeWithLatest) {
+    return transitionOdAssets(prevAssets, { ...prevAssets, ...savedAssets });
+  }
+  const candidate: Record<string, string> = { ...savedAssets };
+  if (liveBlockLists) {
+    const referenced = collectReferencedAssetPaths(liveBlockLists);
+    for (const [key, value] of Object.entries(prevAssets)) {
+      if (
+        !Object.prototype.hasOwnProperty.call(candidate, key) &&
+        referenced.has(key)
+      ) {
+        candidate[key] = value;
+      }
+    }
+  }
   return transitionOdAssets(prevAssets, candidate);
 }
 

@@ -15,6 +15,10 @@ import type {
   StoreSet,
   WorkspaceRuntimeContext,
 } from "../types";
+import {
+  collectLiveDocumentBlockLists,
+  pruneUnreferencedOdAssets,
+} from "../services/assetManager";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
 import {
   deriveDocumentRepresentations,
@@ -103,12 +107,25 @@ export function createDiffSlice(
       activeStyle,
       prevRawText: state.rawText,
     });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: nextDoc,
+              pendingDiff: remaining,
+              undoStack: historyPatch.undoStack,
+              redoStack: historyPatch.redoStack,
+            })
+          )
+        : state.odAssets;
     set({
       undoStack: historyPatch.undoStack,
       redoStack: historyPatch.redoStack,
       document: nextDoc,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       odCorruptError: null,
       pendingDiff: remaining,
       docContentVersion: state.docContentVersion + 1,
@@ -146,10 +163,23 @@ export function createDiffSlice(
       state.activeFileKind === "od" || state.activeFileKind === "welcome"
         ? repr.odDocXml !== state.odDocXml
         : repr.rawText !== state.rawText;
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: nextDoc,
+              pendingDiff: remaining,
+              undoStack: state.undoStack,
+              redoStack: state.redoStack,
+            })
+          )
+        : state.odAssets;
     set({
       document: nextDoc,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       pendingDiff: remaining,
       ...(changed
         ? {
@@ -184,12 +214,25 @@ export function createDiffSlice(
       activeStyle,
       prevRawText: state.rawText,
     });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: nextDoc,
+              pendingDiff: null,
+              undoStack: historyPatch.undoStack,
+              redoStack: historyPatch.redoStack,
+            })
+          )
+        : state.odAssets;
     set({
       undoStack: historyPatch.undoStack,
       redoStack: historyPatch.redoStack,
       document: nextDoc,
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
       odCorruptError: null,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
@@ -228,10 +271,23 @@ export function createDiffSlice(
         state.activeFileKind === "od" || state.activeFileKind === "welcome"
           ? repr.odDocXml !== state.odDocXml
           : repr.rawText !== state.rawText;
+      const nextAssets =
+        state.activeFileKind === "od"
+          ? pruneUnreferencedOdAssets(
+              state.odAssets,
+              collectLiveDocumentBlockLists({
+                document: nextDoc,
+                pendingDiff: null,
+                undoStack: state.undoStack,
+                redoStack: state.redoStack,
+              })
+            )
+          : state.odAssets;
       set({
         document: nextDoc,
         rawText: repr.rawText,
         odDocXml: repr.odDocXml,
+        odAssets: nextAssets,
         pendingDiff: null,
         ...(changed
           ? {
