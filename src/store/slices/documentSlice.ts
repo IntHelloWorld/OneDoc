@@ -513,7 +513,7 @@ export function createDocumentSlice(
     cancelOdRecoveryTimer();
     const state = get();
     if (state.odCorruptError && state.odDocXml) {
-      saveOdRecoveryDraftNow(
+      void saveOdRecoveryDraftNow(
         state.activeFilePath,
         state.document.id,
         state.odDocXml,
@@ -540,9 +540,9 @@ export function createDocumentSlice(
     cancelOdRecoveryTimer();
     const state = get();
     const draft = state.pendingOdRecoveryDraft;
-    clearOdRecoveryDraft(state.activeFilePath, state.document.id);
+    void clearOdRecoveryDraft(state.activeFilePath, state.document.id);
     if (draft) {
-      clearOdRecoveryDraft(draft.path, draft.docId);
+      void clearOdRecoveryDraft(draft.path ?? null, draft.docId);
     }
     set({ pendingOdRecoveryDraft: null });
     get().showToast("info", "已丢弃本地 doc.xml 恢复草稿");

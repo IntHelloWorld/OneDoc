@@ -12,6 +12,7 @@ import type {
   OdManifest,
   OdPackagePayload,
   OdSaveResult,
+  RecoveryDraft,
 } from "../../types/document";
 import type { DocStyleOverrides, StyleProfile } from "../../types/style";
 import type { FileTreeNode } from "../../types/workspace";
@@ -38,6 +39,15 @@ interface StoreBridgeMock {
   }>;
   savedInstalledStyles: StyleProfile[];
   switchedDocSessions: string[];
+  recoveryDrafts: Map<string, RecoveryDraft>;
+}
+
+function recoveryKeyForPath(p: string): string {
+  return `path:${p.trim().replace(/\\/g, "/").toLowerCase()}`;
+}
+
+function recoveryKeyForDoc(docId: string): string {
+  return `doc:${docId.trim()}`;
 }
 
 const bridge: StoreBridgeMock = {
@@ -48,6 +58,7 @@ const bridge: StoreBridgeMock = {
   exportDocxRedlineCalls: [],
   savedInstalledStyles: [],
   switchedDocSessions: [],
+  recoveryDrafts: new Map(),
 };
 
 function resetStoreBridge(): void {
@@ -58,6 +69,7 @@ function resetStoreBridge(): void {
   bridge.exportDocxRedlineCalls = [];
   bridge.savedInstalledStyles = [];
   bridge.switchedDocSessions = [];
+  bridge.recoveryDrafts.clear();
 }
 
 function getPreset(id: string): StyleProfile {
@@ -170,6 +182,45 @@ vi.mock("../../lib/tauriBridge", async (importOriginal) => {
     ),
     listInstalledStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
     migrateLegacyStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
+    saveRecoveryDraft: vi.fn(async (draft: RecoveryDraft): Promise<RecoveryDraft> => {
+      const stored: RecoveryDraft = { ...draft };
+      const key = stored.path?.trim()
+        ? recoveryKeyForPath(stored.path)
+        : recoveryKeyForDoc(stored.docId);
+      bridge.recoveryDrafts.set(key, stored);
+      return stored;
+    }),
+    loadRecoveryDraft: vi.fn(
+      async (
+        filePath?: string | null,
+        docId?: string | null
+      ): Promise<RecoveryDraft | null> => {
+        if (filePath?.trim()) {
+          const byPath = bridge.recoveryDrafts.get(recoveryKeyForPath(filePath));
+          if (byPath) return { ...byPath };
+        }
+        if (docId?.trim()) {
+          const byDoc = bridge.recoveryDrafts.get(recoveryKeyForDoc(docId));
+          if (byDoc) return { ...byDoc };
+        }
+        return null;
+      }
+    ),
+    clearRecoveryDraft: vi.fn(
+      async (
+        filePath?: string | null,
+        docId?: string | null
+      ): Promise<boolean> => {
+        let removed = false;
+        if (filePath?.trim()) {
+          removed = bridge.recoveryDrafts.delete(recoveryKeyForPath(filePath)) || removed;
+        }
+        if (docId?.trim()) {
+          removed = bridge.recoveryDrafts.delete(recoveryKeyForDoc(docId)) || removed;
+        }
+        return removed;
+      }
+    ),
     piStartSidecar: vi.fn(async () => ({
       running: false,
       instanceId: 1,
@@ -516,20 +567,24 @@ describe("useAppStore P0 characterization suite", () => {
     expect(useAppStore.getState().odCorruptError).toBeTruthy();
     expect(useAppStore.getState().isDirty).toBe(true);
 
-    // Advance 500ms -> recovery draft written to localStorage; auto-save MUST NOT fire
+    // Advance 500ms -> recovery draft written via native recoveryApi (OD-4 B); zero localStorage fallback & auto-save MUST NOT fire
     await vi.advanceTimersByTimeAsync(2000);
     expect(bridge.writeOdCalls).toHaveLength(0);
-    const storageKey = `onedoc.odRecovery.v1:path:${filePath}`;
-    const rawDraft = localStorage.getItem(storageKey);
-    expect(rawDraft).not.toBeNull();
-    expect(JSON.parse(rawDraft!).xml).toBe(brokenXml);
+    const nativeDraft = bridge.recoveryDrafts.get(recoveryKeyForPath(filePath));
+    expect(nativeDraft).toBeDefined();
+    expect(nativeDraft?.xml).toBe(brokenXml);
+    expect(nativeDraft?.path).toBe(filePath);
+    // Strict OD-4 B invariant: zero localStorage recovery writes
+    for (let i = 0; i < localStorage.length; i += 1) {
+      expect(localStorage.key(i)).not.toContain("odRecovery");
+    }
 
     // Explicit manual save while corrupt must refuse writeOdFile and return false
     const saveResult = await useAppStore.getState().saveActiveFile();
     expect(saveResult).toBe(false);
     expect(bridge.writeOdCalls).toHaveLength(0);
 
-    // Reopen same file (disk updatedAt is 10:00 < draft savedAt 12:00) -> pendingOdRecoveryDraft detected!
+    // Reopen same file (disk updatedAt is 10:00 < draft savedAt 12:00) -> pendingOdRecoveryDraft detected via loadRecoveryDraft!
     await useAppStore.getState().openFileNode(node);
     expect(useAppStore.getState().pendingOdRecoveryDraft).not.toBeNull();
     expect(useAppStore.getState().pendingOdRecoveryDraft?.xml).toBe(brokenXml);
@@ -540,10 +595,21 @@ describe("useAppStore P0 characterization suite", () => {
     expect(useAppStore.getState().odDocXml).toBe(brokenXml);
     expect(useAppStore.getState().odCorruptError).toBeTruthy();
 
-    // Discard draft clears localStorage key
+    // Discard draft clears native recovery draft via clearRecoveryDraft
     useAppStore.getState().discardOdRecoveryDraft();
-    expect(localStorage.getItem(storageKey)).toBeNull();
+    await Promise.resolve();
+    expect(bridge.recoveryDrafts.get(recoveryKeyForPath(filePath))).toBeUndefined();
     expect(useAppStore.getState().pendingOdRecoveryDraft).toBeNull();
+
+    // Verify odRecoveryStorage.ts has zero localStorage fallback references
+    const recoverySrc = readRepoTextFile(
+      "src",
+      "store",
+      "services",
+      "odRecoveryStorage.ts"
+    );
+    expect(recoverySrc).not.toContain("localStorage");
+    expect(recoverySrc).not.toContain("odRecovery.v1");
   });
 
   it("Scenario 5: Agent proposal -> partial accept/reject -> acceptAll/rejectAll diff review", async () => {

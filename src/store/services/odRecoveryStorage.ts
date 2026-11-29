@@ -1,7 +1,11 @@
 import { pathsEqual } from "../../lib/pathUtils";
+import {
+  clearRecoveryDraft,
+  isTauriRuntime,
+  loadRecoveryDraft,
+  saveRecoveryDraft,
+} from "../../lib/tauriBridge";
 import type { AppState, OdRecoveryDraft } from "../types";
-
-export const STORAGE_OD_RECOVERY_PREFIX = "onedoc.odRecovery.v1:";
 
 let odRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
 let odRecoveryTimerMeta: {
@@ -18,76 +22,83 @@ export function cancelOdRecoveryTimer(): void {
   odRecoveryTimerMeta = null;
 }
 
-export function getOdRecoveryKeys(filePath: string | null, docId: string): string[] {
-  const keys: string[] = [];
-  if (filePath && filePath.trim()) {
-    keys.push(`${STORAGE_OD_RECOVERY_PREFIX}path:${filePath.trim()}`);
-  }
-  if (docId && docId.trim()) {
-    keys.push(`${STORAGE_OD_RECOVERY_PREFIX}doc:${docId.trim()}`);
-  }
-  return keys;
-}
-
-export function saveOdRecoveryDraftNow(
+/**
+ * Persist an `.od` crash-recovery draft atomically to `<app_data_dir>/recovery/`
+ * via the Rust `save_recovery_draft` command (OD-4 B).
+ * Strictly desktop-native persistence — zero browser web-storage fallback.
+ */
+export async function saveOdRecoveryDraftNow(
   filePath: string | null,
   docId: string,
   xml: string,
   baseUpdatedAt?: string,
   editRevision?: number
-): OdRecoveryDraft | null {
-  const keys = getOdRecoveryKeys(filePath, docId);
-  if (keys.length === 0) return null;
+): Promise<OdRecoveryDraft | null> {
+  if (!isTauriRuntime()) return null;
+  const trimmedDocId = docId.trim();
+  const trimmedPath = filePath?.trim() || undefined;
+  if (!trimmedDocId || !xml.trim()) return null;
+
   const draft: OdRecoveryDraft = {
-    path: filePath,
-    docId,
+    ...(trimmedPath ? { path: trimmedPath } : {}),
+    docId: trimmedDocId,
     xml,
     savedAt: new Date().toISOString(),
     ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
     ...(editRevision !== undefined ? { editRevision } : {}),
   };
+
   try {
-    // Store under primary key (filePath if present, else docId)
-    localStorage.setItem(keys[0], JSON.stringify(draft));
-    return draft;
-  } catch {
+    return await saveRecoveryDraft(draft);
+  } catch (err) {
+    console.error("[odRecovery] Failed to save native recovery draft:", err);
     return null;
   }
 }
 
-export function readOdRecoveryDraft(
+/**
+ * Load an `.od` crash-recovery draft from `<app_data_dir>/recovery/`
+ * via the Rust `load_recovery_draft` command (OD-4 B).
+ */
+export async function readOdRecoveryDraft(
   filePath: string | null,
   docId: string
-): OdRecoveryDraft | null {
-  for (const key of getOdRecoveryKeys(filePath, docId)) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as Partial<OdRecoveryDraft>;
-      if (typeof parsed.xml === "string" && typeof parsed.savedAt === "string") {
-        return {
-          path: parsed.path ?? filePath,
-          docId: parsed.docId ?? docId,
-          xml: parsed.xml,
-          savedAt: parsed.savedAt,
-          baseUpdatedAt: parsed.baseUpdatedAt,
-          editRevision: parsed.editRevision,
-        };
-      }
-    } catch {
-      // ignore corrupted storage item
+): Promise<OdRecoveryDraft | null> {
+  if (!isTauriRuntime()) return null;
+  const trimmedPath = filePath?.trim() || null;
+  const trimmedDocId = docId.trim() || null;
+  if (!trimmedPath && !trimmedDocId) return null;
+
+  try {
+    const draft = await loadRecoveryDraft(trimmedPath, trimmedDocId);
+    if (!draft || typeof draft.xml !== "string" || typeof draft.savedAt !== "string") {
+      return null;
     }
+    return draft;
+  } catch (err) {
+    console.error("[odRecovery] Failed to load native recovery draft:", err);
+    return null;
   }
-  return null;
 }
 
-export function clearOdRecoveryDraft(filePath: string | null, docId: string): void {
-  for (const key of getOdRecoveryKeys(filePath, docId)) {
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // ignore
-    }
+/**
+ * Clear an `.od` crash-recovery draft from `<app_data_dir>/recovery/`
+ * via the Rust `clear_recovery_draft` command (OD-4 B).
+ */
+export async function clearOdRecoveryDraft(
+  filePath: string | null,
+  docId: string
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  const trimmedPath = filePath?.trim() || null;
+  const trimmedDocId = docId.trim() || null;
+  if (!trimmedPath && !trimmedDocId) return false;
+
+  try {
+    return await clearRecoveryDraft(trimmedPath, trimmedDocId);
+  } catch (err) {
+    console.error("[odRecovery] Failed to clear native recovery draft:", err);
+    return false;
   }
 }
 
@@ -130,7 +141,7 @@ export function scheduleOdRecoveryDraft(get: () => AppState): void {
       latest.odCorruptError &&
       latest.odDocXml
     ) {
-      saveOdRecoveryDraftNow(
+      void saveOdRecoveryDraftNow(
         latest.activeFilePath,
         latest.document.id,
         latest.odDocXml,

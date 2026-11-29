@@ -176,8 +176,8 @@ export function createFileSaveActions(
 
               if (commit.canClearRecoveryDraft) {
                 cancelOdRecoveryTimer();
-                clearOdRecoveryDraft(null, writeDoc.id);
-                clearOdRecoveryDraft(saved.path, saved.document.id);
+                void clearOdRecoveryDraft(null, writeDoc.id);
+                void clearOdRecoveryDraft(saved.path, saved.document.id);
               }
 
               if (commit.canBindSaveAsPath) {
@@ -387,7 +387,7 @@ export function createFileSaveActions(
 
             if (commit.canClearRecoveryDraft && !autoBlockedDuringWrite) {
               cancelOdRecoveryTimer();
-              clearOdRecoveryDraft(targetPath, writeDoc.id);
+              void clearOdRecoveryDraft(targetPath, writeDoc.id);
             }
 
             if (commit.canClearDirtyAndDeleted && !autoBlockedDuringWrite) {

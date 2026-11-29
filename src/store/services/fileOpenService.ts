@@ -149,10 +149,13 @@ export function createFileOpenActions(
         }
 
         // Check whether a newer unsaved source-mode recovery draft exists for this .od file
-        const existingDraft = readOdRecoveryDraft(
+        const existingDraft = await readOdRecoveryDraft(
           payload.path,
           payload.manifest.docId
         );
+        if (!verifyReadyToCommit()) {
+          return;
+        }
         let pendingDraft: OdRecoveryDraft | null = null;
         if (existingDraft) {
           const diskTs = Date.parse(payload.manifest.updatedAt || "");
@@ -163,7 +166,7 @@ export function createFileOpenActions(
           if (isNewer) {
             pendingDraft = existingDraft;
           } else {
-            clearOdRecoveryDraft(payload.path, payload.manifest.docId);
+            void clearOdRecoveryDraft(payload.path, payload.manifest.docId);
           }
         }
 

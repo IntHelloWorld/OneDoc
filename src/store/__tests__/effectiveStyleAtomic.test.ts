@@ -49,6 +49,9 @@ vi.mock("../../lib/tauriBridge", () => ({
   exportDocx: vi.fn(async () => ""),
   exportDocxRedline: vi.fn(async () => ""),
   exportPdf: vi.fn(async () => ({ ok: true })),
+  saveRecoveryDraft: vi.fn(async (d) => d),
+  loadRecoveryDraft: vi.fn(async () => null),
+  clearRecoveryDraft: vi.fn(async () => false),
 }));
 
 describe("PR-4d-2: atomic effectiveStyle derivation & selectors", () => {

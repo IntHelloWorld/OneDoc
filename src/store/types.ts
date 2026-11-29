@@ -15,6 +15,7 @@ import type {
   OdSaveResult,
   PdfExportResult,
   PendingDiff,
+  RecoveryDraft,
 } from "../types/document";
 import type {
   DocStyleOverrides,
@@ -33,14 +34,7 @@ import type {
 } from "../lib/workspaceSync";
 import type { HistoryManager } from "./services/historyManager";
 
-export interface OdRecoveryDraft {
-  path: string | null;
-  docId: string;
-  xml: string;
-  savedAt: string;
-  baseUpdatedAt?: string;
-  editRevision?: number;
-}
+export type OdRecoveryDraft = RecoveryDraft;
 
 export interface ToastNotice {
   id: number;

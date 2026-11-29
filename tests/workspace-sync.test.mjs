@@ -89,6 +89,50 @@ const bridgeState = {
   migrateLegacyStyles: async () => [],
   refreshAgentSessions: async () => {},
   switchDocumentSessionCalls: [],
+  recoveryDrafts: new Map(),
+};
+
+function recoveryPathKey(p) {
+  return `path:${normalizeFsPath(p)}`;
+}
+
+function recoveryDocKey(docId) {
+  return `doc:${String(docId).trim()}`;
+}
+
+bridgeState.saveRecoveryDraft = async (draft) => {
+  const stored = { ...draft };
+  const key =
+    stored.path && stored.path.trim()
+      ? recoveryPathKey(stored.path)
+      : recoveryDocKey(stored.docId);
+  bridgeState.recoveryDrafts.set(key, stored);
+  return stored;
+};
+
+bridgeState.loadRecoveryDraft = async (filePath, docId) => {
+  if (filePath && String(filePath).trim()) {
+    const found = bridgeState.recoveryDrafts.get(recoveryPathKey(filePath));
+    if (found) return { ...found };
+  }
+  if (docId && String(docId).trim()) {
+    const found = bridgeState.recoveryDrafts.get(recoveryDocKey(docId));
+    if (found) return { ...found };
+  }
+  return null;
+};
+
+bridgeState.clearRecoveryDraft = async (filePath, docId) => {
+  let removed = false;
+  if (filePath && String(filePath).trim()) {
+    removed =
+      bridgeState.recoveryDrafts.delete(recoveryPathKey(filePath)) || removed;
+  }
+  if (docId && String(docId).trim()) {
+    removed =
+      bridgeState.recoveryDrafts.delete(recoveryDocKey(docId)) || removed;
+  }
+  return removed;
 };
 
 globalThis.__ONEDOC_TEST_BRIDGE__ = bridgeState;
@@ -151,6 +195,9 @@ registerHooks({
           export const pickSavePdfPath = async () => null;
           export const pickWorkspaceFolder = async () => null;
           export const saveInstalledStyle = async (p) => p;
+          export const saveRecoveryDraft = (...args) => b().saveRecoveryDraft(...args);
+          export const loadRecoveryDraft = (...args) => b().loadRecoveryDraft(...args);
+          export const clearRecoveryDraft = (...args) => b().clearRecoveryDraft(...args);
         `,
       };
     }
@@ -295,6 +342,7 @@ function resetStoreHarness() {
   bridgeState.migrateLegacyStyles = async () => [];
   bridgeState.refreshAgentSessions = async () => {};
   bridgeState.switchDocumentSessionCalls = [];
+  bridgeState.recoveryDrafts.clear();
 
   useAppStore.setState({
     workspacePath: null,
@@ -1674,20 +1722,22 @@ test("M02 (REAL useAppStore): stale save callback does NOT cancel recovery timer
   assert.ok(useAppStore.getState().odCorruptError);
   assert.equal(useAppStore.getState().isDirty, true);
 
-  // Wait > 500ms for the recovery timer to fire and assert draft was persisted to localStorage
+  // Wait > 500ms for the recovery timer to fire and assert draft was persisted via native recoveryApi (OD-4 B)
   await new Promise((r) => setTimeout(r, 620));
-  const storedRaw = memoryStorage.getItem(
-    `onedoc.odRecovery.v1:path:${filePath}`
-  );
+  const storedDraft = bridgeState.recoveryDrafts.get(recoveryPathKey(filePath));
   assert.ok(
-    storedRaw,
+    storedDraft,
     "recovery timer must NOT have been cancelled by stale V2 save callback"
   );
-  const storedDraft = JSON.parse(storedRaw);
   assert.equal(storedDraft.xml, brokenXml);
   assert.equal(storedDraft.docId, "doc-m02-recovery");
+  assert.equal(
+    memoryStorage.length,
+    0,
+    "OD-4 B native recovery MUST NOT write anything to localStorage"
+  );
 
-  // Subcase B: already-persisted newer recovery draft in localStorage MUST NOT be deleted
+  // Subcase B: already-persisted newer recovery draft MUST NOT be deleted
   // when an older valid save returns late!
   const writeGate2 = deferred();
   bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
@@ -1706,21 +1756,22 @@ test("M02 (REAL useAppStore): stale save callback does NOT cancel recovery timer
   const brokenXml2 = '<od-doc version="1"><p>newer flushed broken draft';
   assert.equal(useAppStore.getState().updateOdDocXml(brokenXml2), false);
   useAppStore.getState().flushOdRecoveryDraft();
+  await Promise.resolve();
   assert.ok(
-    memoryStorage.getItem(`onedoc.odRecovery.v1:path:${filePath}`),
+    bridgeState.recoveryDrafts.get(recoveryPathKey(filePath)),
     "flushed draft should exist before stale save finishes"
   );
 
   writeGate2.resolve();
   await saveV3Promise;
-  const preservedRaw = memoryStorage.getItem(
-    `onedoc.odRecovery.v1:path:${filePath}`
+  const preservedDraft = bridgeState.recoveryDrafts.get(
+    recoveryPathKey(filePath)
   );
   assert.ok(
-    preservedRaw,
+    preservedDraft,
     "stale save V3 callback MUST NOT delete already-persisted newer recovery draft"
   );
-  assert.equal(JSON.parse(preservedRaw).xml, brokenXml2);
+  assert.equal(preservedDraft.xml, brokenXml2);
 });
 
 test("M02 (REAL useAppStore): cross-document Save As callback never binds path, assets, manifest, or cancels recovery timer of a new unsaved .od doc", async () => {
@@ -1779,13 +1830,11 @@ test("M02 (REAL useAppStore): cross-document Save As callback never binds path, 
     "cross-document Save As callback must NOT switch agent document session"
   );
 
-  // Doc 2's recovery timer MUST still fire and persist Doc 2's draft
+  // Doc 2's recovery timer MUST still fire and persist Doc 2's draft via native recoveryApi
   await new Promise((r) => setTimeout(r, 620));
-  const doc2DraftRaw = memoryStorage.getItem(
-    `onedoc.odRecovery.v1:doc:${doc2Id}`
-  );
-  assert.ok(doc2DraftRaw, "Doc 2 recovery timer must survive Doc 1 Save As callback");
-  assert.equal(JSON.parse(doc2DraftRaw).xml, doc2BrokenXml);
+  const doc2Draft = bridgeState.recoveryDrafts.get(recoveryDocKey(doc2Id));
+  assert.ok(doc2Draft, "Doc 2 recovery timer must survive Doc 1 Save As callback");
+  assert.equal(doc2Draft.xml, doc2BrokenXml);
 });
 
 test("M04 (REAL useAppStore): switching to workspace B after A scan/watch error preserves auto-save block on A's active file until re-verified or explicitly saved", async () => {
@@ -2672,8 +2721,8 @@ test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevisi
   useAppStore.setState((s) => ({ editRevision: s.editRevision + 1 }));
   await new Promise((r) => setTimeout(r, 620));
   assert.equal(
-    memoryStorage.getItem(`onedoc.odRecovery.v1:path:${pathA}`),
-    null,
+    bridgeState.recoveryDrafts.get(recoveryPathKey(pathA)),
+    undefined,
     "recovery timer MUST NOT persist when editRevision no longer matches scheduled metadata"
   );
 
@@ -2685,8 +2734,8 @@ test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevisi
   useAppStore.setState({ activeFilePath: "/ws/A/other-path.od" });
   await new Promise((r) => setTimeout(r, 620));
   assert.equal(
-    memoryStorage.getItem("onedoc.odRecovery.v1:path:/ws/A/other-path.od"),
-    null,
+    bridgeState.recoveryDrafts.get(recoveryPathKey("/ws/A/other-path.od")),
+    undefined,
     "recovery timer MUST NOT persist when activeFilePath no longer matches scheduled metadata"
   );
 
@@ -2709,14 +2758,14 @@ test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevisi
   saveAsGate.resolve();
   await savePromise;
   await new Promise((r) => setTimeout(r, 620));
-  const retargetedRaw = memoryStorage.getItem(
-    `onedoc.odRecovery.v1:path:${boundPath}`
+  const retargetedDraft = bridgeState.recoveryDrafts.get(
+    recoveryPathKey(boundPath)
   );
   assert.ok(
-    retargetedRaw,
+    retargetedDraft,
     "recovery timer retargeted by Save As must persist draft under newly bound path"
   );
-  assert.equal(JSON.parse(retargetedRaw).xml, brokenDuringSaveAs);
+  assert.equal(retargetedDraft.xml, brokenDuringSaveAs);
 
   // 4. loadWorkspace does NOT silently swallow migration or refreshAgentSessions failures
   resetStoreHarness();
