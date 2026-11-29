@@ -14,11 +14,15 @@ import {
   Sparkles,
   Undo2,
 } from "lucide-react";
+import { isWorkspaceTrackedPath } from "../lib/pathUtils";
 import { useAppStore } from "../store/useAppStore";
 import type { ViewMode } from "../types/workspace";
 
 export function TitleBar() {
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const workspaceScanError = useAppStore((s) => s.workspaceScanError);
+  const workspaceWatchDegraded = useAppStore((s) => s.workspaceWatchDegraded);
+  const activeFilePath = useAppStore((s) => s.activeFilePath);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const activeFileDeletedOnDisk = useAppStore((s) => s.activeFileDeletedOnDisk);
@@ -371,37 +375,69 @@ export function TitleBar() {
 
         <div className="h-4 w-px bg-zinc-200/80 shrink-0 hidden sm:block" />
 
-        {!isReadOnlyExternal && (
-          <button
-            type="button"
-            onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
-            aria-pressed={autoSaveEnabled}
-            title={
-              autoSaveEnabled
-                ? `自动保存已开启${
-                    lastSavedAt
-                      ? `（最近保存 ${new Date(lastSavedAt).toLocaleTimeString(
-                          "zh-CN",
-                          { hour12: false }
-                        )}）`
-                      : ""
-                  }，点击暂停`
-                : "自动保存已关闭，点击开启"
-            }
-            className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-              autoSaveEnabled
-                ? "bg-emerald-50/75 text-emerald-700 border-emerald-200/75 hover:bg-emerald-100/70"
-                : "bg-zinc-100/80 text-zinc-500 border-zinc-200/80 hover:bg-zinc-200/60 hover:text-zinc-700"
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                autoSaveEnabled ? "bg-emerald-500" : "bg-zinc-400"
+        {!isReadOnlyExternal && (() => {
+          const scanBlocksActive =
+            Boolean(workspaceScanError) &&
+            activeFilePath !== null &&
+            isWorkspaceTrackedPath(
+              activeFilePath,
+              workspaceScanError!.workspacePath
+            );
+          const watchBlocksActive =
+            Boolean(workspaceWatchDegraded) &&
+            activeFilePath !== null &&
+            isWorkspaceTrackedPath(
+              activeFilePath,
+              workspaceWatchDegraded!.workspacePath
+            );
+          const autoSavePausedReason = activeFileDeletedOnDisk
+            ? "当前文件已在磁盘上被外部删除，自动保存已暂停（手动保存可恢复）"
+            : scanBlocksActive
+            ? "工作区扫描异常，自动保存已暂停以保护当前内容"
+            : watchBlocksActive
+            ? "文件监听已降级，自动保存已暂停以防误覆写"
+            : null;
+          const isPaused = autoSaveEnabled && Boolean(autoSavePausedReason);
+          return (
+            <button
+              type="button"
+              onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
+              aria-pressed={autoSaveEnabled}
+              title={
+                isPaused
+                  ? `${autoSavePausedReason}（点击关闭自动保存）`
+                  : autoSaveEnabled
+                  ? `自动保存已开启${
+                      lastSavedAt
+                        ? `（最近保存 ${new Date(lastSavedAt).toLocaleTimeString(
+                            "zh-CN",
+                            { hour12: false }
+                          )}）`
+                        : ""
+                    }，点击暂停`
+                  : "自动保存已关闭，点击开启"
+              }
+              className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                isPaused
+                  ? "bg-amber-50/80 text-amber-700 border-amber-200/80 hover:bg-amber-100/75"
+                  : autoSaveEnabled
+                  ? "bg-emerald-50/75 text-emerald-700 border-emerald-200/75 hover:bg-emerald-100/70"
+                  : "bg-zinc-100/80 text-zinc-500 border-zinc-200/80 hover:bg-zinc-200/60 hover:text-zinc-700"
               }`}
-            />
-            <span>自动保存</span>
-          </button>
-        )}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isPaused
+                    ? "bg-amber-500"
+                    : autoSaveEnabled
+                    ? "bg-emerald-500"
+                    : "bg-zinc-400"
+                }`}
+              />
+              <span>{isPaused ? "自动保存已暂停" : "自动保存"}</span>
+            </button>
+          );
+        })()}
 
         <button
           type="button"

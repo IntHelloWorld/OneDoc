@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -21,186 +22,14 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { pathsEqual } from "../lib/pathUtils";
+import {
+  buildDisplayFileTree,
+  type DisplayFileTreeNode,
+} from "../lib/workspaceSync";
 import { useAppStore } from "../store/useAppStore";
-import type { FileKind, FileTreeNode } from "../types/workspace";
 import { LintPanel } from "./LintPanel";
 import { OutlinePanel } from "./OutlinePanel";
-
-type DisplayFileTreeNode = Omit<FileTreeNode, "children"> & {
-  deletedOnDisk?: boolean;
-  children?: DisplayFileTreeNode[];
-};
-
-function normalizePathForTree(p: string): string {
-  let norm = p.replace(/\\/g, "/");
-  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
-    norm = norm.replace(/\/+$/, "");
-  }
-  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
-    norm = norm.toLowerCase();
-  }
-  return norm;
-}
-
-function treeContainsNormalizedPath(
-  nodes: DisplayFileTreeNode[],
-  targetNorm: string
-): boolean {
-  for (const node of nodes) {
-    if (!node.isDir && normalizePathForTree(node.path) === targetNorm) {
-      return true;
-    }
-    if (node.children && treeContainsNormalizedPath(node.children, targetNorm)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function insertSortedNodes(
-  nodes: DisplayFileTreeNode[],
-  inserted: DisplayFileTreeNode
-): DisplayFileTreeNode[] {
-  const next = [...nodes, inserted];
-  next.sort((a, b) => {
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    const an = a.name.toLowerCase();
-    const bn = b.name.toLowerCase();
-    return an < bn ? -1 : an > bn ? 1 : 0;
-  });
-  return next;
-}
-
-function insertGhostDeletedNode(
-  nodes: DisplayFileTreeNode[],
-  relSegs: string[],
-  parentPath: string,
-  relPrefix: string,
-  sep: string,
-  ghostFile: DisplayFileTreeNode
-): DisplayFileTreeNode[] {
-  if (relSegs.length === 0) return nodes;
-  if (relSegs.length === 1) {
-    const targetNorm = normalizePathForTree(ghostFile.path);
-    if (
-      nodes.some(
-        (n) => !n.isDir && normalizePathForTree(n.path) === targetNorm
-      )
-    ) {
-      return nodes;
-    }
-    return insertSortedNodes(nodes, ghostFile);
-  }
-
-  const [dirName, ...rest] = relSegs;
-  const isPosixRoot = parentPath === "/";
-  const cleanParent = isPosixRoot ? "" : parentPath.replace(/[\\/]+$/, "");
-  const dirPath = isPosixRoot
-    ? `/${dirName}`
-    : cleanParent
-    ? `${cleanParent}${sep}${dirName}`
-    : dirName;
-  const nextRel = relPrefix ? `${relPrefix}/${dirName}` : dirName;
-  const dirNorm = normalizePathForTree(dirPath);
-
-  const existingIdx = nodes.findIndex(
-    (n) =>
-      n.isDir &&
-      (normalizePathForTree(n.path) === dirNorm ||
-        n.name.toLowerCase() === dirName.toLowerCase())
-  );
-
-  if (existingIdx !== -1) {
-    const existingDir = nodes[existingIdx];
-    const updatedChild = insertGhostDeletedNode(
-      existingDir.children ?? [],
-      rest,
-      existingDir.path,
-      existingDir.relativePath || nextRel,
-      sep,
-      ghostFile
-    );
-    return nodes.map((n, idx) =>
-      idx === existingIdx ? { ...n, children: updatedChild } : n
-    );
-  }
-
-  const ghostDir: DisplayFileTreeNode = {
-    name: dirName,
-    path: dirPath,
-    relativePath: nextRel,
-    isDir: true,
-    kind: "dir",
-    deletedOnDisk: true,
-    children: insertGhostDeletedNode(
-      [],
-      rest,
-      dirPath,
-      nextRel,
-      sep,
-      ghostFile
-    ),
-  };
-  return insertSortedNodes(nodes, ghostDir);
-}
-
-function buildDisplayFileTree(
-  fileTree: FileTreeNode[],
-  workspacePath: string | null,
-  activeFilePath: string | null,
-  activeFileName: string,
-  activeFileKind: FileKind | "welcome",
-  activeFileDeletedOnDisk: boolean
-): DisplayFileTreeNode[] {
-  if (
-    !activeFileDeletedOnDisk ||
-    !workspacePath ||
-    !activeFilePath ||
-    activeFileKind === "welcome"
-  ) {
-    return fileTree;
-  }
-
-  const normWs = normalizePathForTree(workspacePath);
-  const normFile = normalizePathForTree(activeFilePath);
-  const wsPrefix = normWs.endsWith("/") ? normWs : `${normWs}/`;
-  if (!normFile.startsWith(wsPrefix)) {
-    return fileTree;
-  }
-
-  if (treeContainsNormalizedPath(fileTree, normFile)) {
-    return fileTree;
-  }
-
-  const wsSegs = workspacePath.split(/[\\/]/).filter(Boolean);
-  const fileSegs = activeFilePath.split(/[\\/]/).filter(Boolean);
-  if (fileSegs.length <= wsSegs.length) {
-    return fileTree;
-  }
-
-  const relSegs = fileSegs.slice(wsSegs.length);
-  const sep =
-    workspacePath.includes("/") && !workspacePath.includes("\\") ? "/" : "\\";
-  const relPath = relSegs.join("/");
-  const displayName = relSegs[relSegs.length - 1] || activeFileName;
-  const ghostFile: DisplayFileTreeNode = {
-    name: displayName,
-    path: activeFilePath,
-    relativePath: relPath,
-    isDir: false,
-    kind: activeFileKind,
-    deletedOnDisk: true,
-  };
-
-  return insertGhostDeletedNode(
-    fileTree,
-    relSegs,
-    workspacePath,
-    "",
-    sep,
-    ghostFile
-  );
-}
 
 function KindBadge({
   kind,
@@ -353,9 +182,8 @@ function TreeRow({
   }
 
   const isActive =
-    activeFilePath !== null &&
-    normalizePathForTree(activeFilePath) === normalizePathForTree(node.path);
-  const isAttached = attachedFiles.some((f) => f.path === node.path);
+    activeFilePath !== null && pathsEqual(activeFilePath, node.path);
+  const isAttached = attachedFiles.some((f) => pathsEqual(f.path, node.path));
 
   return (
     <div
@@ -467,6 +295,8 @@ export function FileTreeSidebar() {
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
+  const workspaceScanError = useAppStore((s) => s.workspaceScanError);
+  const workspaceWatchDegraded = useAppStore((s) => s.workspaceWatchDegraded);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
@@ -498,6 +328,7 @@ export function FileTreeSidebar() {
   const setSidebarTab = useAppStore((s) => s.setSidebarTab);
   const openWorkspaceDialog = useAppStore((s) => s.openWorkspaceDialog);
   const refreshFileTree = useAppStore((s) => s.refreshFileTree);
+  const retryWorkspaceWatch = useAppStore((s) => s.retryWorkspaceWatch);
   const createDemoWorkspace = useAppStore((s) => s.createDemoWorkspace);
   const createNewDocumentFile = useAppStore((s) => s.createNewDocumentFile);
   const startAnalyzeDocxForStyle = useAppStore(
@@ -790,6 +621,65 @@ export function FileTreeSidebar() {
               )}
             </div>
           </div>
+
+          {/* Workspace scan error / degraded watch status banner */}
+          {workspacePath && workspaceScanError ? (
+            <div
+              role="alert"
+              className="mx-2.5 mb-2 p-2 rounded-xl bg-rose-50/90 border border-rose-200/85 text-rose-700 text-[11px] space-y-1.5 shrink-0"
+              title={workspaceScanError.message}
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 leading-snug">
+                  <div className="font-medium">
+                    {workspaceScanError.kind === "not_found"
+                      ? "工作区目录不存在或已移除"
+                      : workspaceScanError.kind === "permission"
+                      ? "工作区目录无访问权限"
+                      : "工作区目录扫描异常"}
+                  </div>
+                  <div className="text-[10.5px] text-rose-600/90 mt-0.5">
+                    已暂停自动保存，编辑缓冲已保留
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void refreshFileTree()}
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white/90 hover:bg-white text-rose-700 border border-rose-200 transition-colors cursor-pointer"
+                >
+                  重新扫描
+                </button>
+              </div>
+            </div>
+          ) : workspacePath && workspaceWatchDegraded ? (
+            <div
+              role="status"
+              className="mx-2.5 mb-2 p-2 rounded-xl bg-amber-50/90 border border-amber-200/85 text-amber-800 text-[11px] space-y-1.5 shrink-0"
+              title={workspaceWatchDegraded.message}
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 leading-snug">
+                  <div className="font-medium">文件监听已降级为定时轮询</div>
+                  <div className="text-[10.5px] text-amber-700/90 mt-0.5 line-clamp-2">
+                    {workspaceWatchDegraded.message}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => retryWorkspaceWatch()}
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white/90 hover:bg-white text-amber-800 border border-amber-200 transition-colors cursor-pointer"
+                >
+                  重试监听
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* Tree / Empty states */}
           <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">

@@ -37,6 +37,17 @@ import {
   diffStyleToOverrides,
   validateStyleProfile,
 } from "../lib/styleOverrides";
+import { pathsEqual } from "../lib/pathUtils";
+import {
+  WorkspaceScanCoordinator,
+  canScheduleAutoSave,
+  classifyWorkspaceScanError,
+  computeWorkspaceScanFailure,
+  computeWorkspaceScanSuccess,
+  evaluateSaveCommit,
+  type WorkspaceScanError,
+  type WorkspaceWatchDegraded,
+} from "../lib/workspaceSync";
 import {
   analyzeDocxStyles,
   applyRoleMappingToProfile,
@@ -102,94 +113,6 @@ const STORAGE_WORKSPACE_KEY = "onedoc.lastWorkspace.v1";
 const STORAGE_AUTOSAVE_KEY = "onedoc.autoSaveEnabled.v1";
 
 const MAX_UNDO_STEPS = 50;
-
-const TRACKED_IGNORE_NAMES = new Set([
-  "node_modules",
-  "target",
-  "dist",
-  "build",
-  "__pycache__",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-]);
-const TRACKED_EXT_RE = /\.(od|docx|pdf|md|markdown|txt|json)$/i;
-const MAX_TREE_COMPONENTS = 7;
-
-let workspaceLoadSeq = 0;
-let fileTreeScanSeq = 0;
-
-function normalizeFsPath(p: string): string {
-  let norm = p.replace(/\\/g, "/");
-  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
-    norm = norm.replace(/\/+$/, "");
-  }
-  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
-    norm = norm.toLowerCase();
-  }
-  return norm;
-}
-
-function isWorkspaceTrackedPath(
-  filePath: string,
-  workspacePath: string
-): boolean {
-  const normFile = normalizeFsPath(filePath);
-  const normWs = normalizeFsPath(workspacePath);
-  if (!normFile || !normWs) return false;
-  const prefix = normWs.endsWith("/") ? normWs : `${normWs}/`;
-  if (!normFile.startsWith(prefix)) return false;
-  const rel = normFile.slice(prefix.length);
-  if (!rel) return false;
-  const segments = rel.split("/").filter(Boolean);
-  if (segments.length === 0 || segments.length > MAX_TREE_COMPONENTS) {
-    return false;
-  }
-  for (const seg of segments) {
-    if (seg.startsWith(".") || TRACKED_IGNORE_NAMES.has(seg.toLowerCase())) {
-      return false;
-    }
-  }
-  return TRACKED_EXT_RE.test(segments[segments.length - 1]);
-}
-
-function collectFilePathsFromTree(
-  nodes: FileTreeNode[],
-  out: Set<string> = new Set()
-): Set<string> {
-  for (const node of nodes) {
-    if (node.isDir) {
-      if (node.children) {
-        collectFilePathsFromTree(node.children, out);
-      }
-    } else {
-      out.add(normalizeFsPath(node.path));
-    }
-  }
-  return out;
-}
-
-function areFileTreesEqual(a: FileTreeNode[], b: FileTreeNode[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const na = a[i];
-    const nb = b[i];
-    if (
-      na.name !== nb.name ||
-      na.path !== nb.path ||
-      na.relativePath !== nb.relativePath ||
-      na.isDir !== nb.isDir ||
-      na.kind !== nb.kind
-    ) {
-      return false;
-    }
-    if (!areFileTreesEqual(na.children ?? [], nb.children ?? [])) {
-      return false;
-    }
-  }
-  return true;
-}
 
 const IDENTITY_OVERRIDE_POINTERS = new Set([
   "/id",
@@ -784,93 +707,26 @@ function serializeDocumentToRawText(
 function scheduleAutoSaveIfNeeded(get: () => AppState): void {
   cancelAutoSaveTimer();
   const state = get();
-  if (
-    !state.autoSaveEnabled ||
-    !state.isDirty ||
-    !state.activeFilePath ||
-    state.activeFileDeletedOnDisk ||
-    !isTauriRuntime() ||
-    (state.activeFileKind !== "od" &&
-      state.activeFileKind !== "md" &&
-      state.activeFileKind !== "txt")
-  ) {
-    return;
-  }
-  if (state.activeFileKind === "od" && state.odCorruptError) {
+  if (!canScheduleAutoSave({ ...state, isTauri: isTauriRuntime() })) {
     return;
   }
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null;
     const latest = get();
-    if (
-      latest.autoSaveEnabled &&
-      latest.isDirty &&
-      latest.activeFilePath &&
-      !latest.activeFileDeletedOnDisk &&
-      !(latest.activeFileKind === "od" && latest.odCorruptError)
-    ) {
+    if (canScheduleAutoSave({ ...latest, isTauri: isTauriRuntime() })) {
       void latest.saveActiveFile({ silent: true });
     }
   }, 1500);
 }
 
-function applyScannedWorkspaceTree(
-  get: () => AppState,
-  set: (partial: Partial<AppState>) => void,
-  ws: string,
-  tree: FileTreeNode[],
-  opts: { forceSetTree?: boolean } = {}
-): void {
-  const state = get();
-  const existingPaths = collectFilePathsFromTree(tree);
-  const nextAttached = state.attachedFiles.filter(
-    (f) =>
-      !isWorkspaceTrackedPath(f.path, ws) ||
-      existingPaths.has(normalizeFsPath(f.path))
-  );
-  const attachedChanged = nextAttached.length !== state.attachedFiles.length;
-
-  let nextDeletedOnDisk = false;
-  let markDirty = false;
-  if (state.activeFilePath && isWorkspaceTrackedPath(state.activeFilePath, ws)) {
-    const exists = existingPaths.has(normalizeFsPath(state.activeFilePath));
-    if (!exists) {
-      nextDeletedOnDisk = true;
-      if (!state.activeFileDeletedOnDisk) {
-        cancelAutoSaveTimer();
-        if (
-          state.activeFileKind === "od" ||
-          state.activeFileKind === "md" ||
-          state.activeFileKind === "txt"
-        ) {
-          markDirty = true;
-        }
-      }
-    } else {
-      nextDeletedOnDisk = false;
-    }
-  }
-
-  const treeChanged = !areFileTreesEqual(state.fileTree, tree);
-  const deletedStateChanged =
-    nextDeletedOnDisk !== state.activeFileDeletedOnDisk;
-
-  if (
-    opts.forceSetTree ||
-    treeChanged ||
-    attachedChanged ||
-    deletedStateChanged ||
-    markDirty
-  ) {
-    set({
-      ...(opts.forceSetTree ? { workspacePath: ws } : {}),
-      ...(opts.forceSetTree || treeChanged ? { fileTree: tree } : {}),
-      ...(attachedChanged ? { attachedFiles: nextAttached } : {}),
-      ...(deletedStateChanged
-        ? { activeFileDeletedOnDisk: nextDeletedOnDisk }
-        : {}),
-      ...(markDirty ? { isDirty: true } : {}),
-    });
+function formatWorkspaceScanErrorToast(error: WorkspaceScanError): string {
+  switch (error.kind) {
+    case "not_found":
+      return "工作区目录不存在或已被外部移除，已暂停自动保存并保留当前编辑内容";
+    case "permission":
+      return "无权限访问当前工作区目录，已暂停自动保存并保留当前编辑内容";
+    default:
+      return `扫描工作区目录失败（已暂停自动保存）：${error.message}`;
   }
 }
 
@@ -895,10 +751,14 @@ export interface PendingStyleAnalysis {
 export interface AppState {
   workspacePath: string | null;
   fileTree: FileTreeNode[];
+  workspaceScanError: WorkspaceScanError | null;
+  workspaceWatchDegraded: WorkspaceWatchDegraded | null;
+  workspaceWatchNonce: number;
   activeFilePath: string | null;
   activeFileName: string;
   activeFileKind: FileKind | "welcome";
   activeFileDeletedOnDisk: boolean;
+  editRevision: number;
   document: DocDocument;
   rawText: string;
   isDirty: boolean;
@@ -1045,6 +905,8 @@ export interface AppState {
   openWorkspaceDialog: () => Promise<void>;
   loadWorkspace: (path: string) => Promise<void>;
   refreshFileTree: () => Promise<void>;
+  setWorkspaceWatchDegraded: (degraded: WorkspaceWatchDegraded | null) => void;
+  retryWorkspaceWatch: () => void;
   createDemoWorkspace: () => Promise<void>;
   openFileNode: (node: FileTreeNode) => Promise<void>;
   requestOpenFileNode: (node: FileTreeNode) => Promise<void>;
@@ -1054,7 +916,7 @@ export interface AppState {
     kind?: "od" | "md" | "txt"
   ) => Promise<void>;
   importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
-  saveActiveFile: (opts?: { silent?: boolean }) => Promise<void>;
+  saveActiveFile: (opts?: { silent?: boolean }) => Promise<boolean>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
   exportActivePdf: (explicitPath?: string) => Promise<PdfExportResult | null>;
   exportActiveRedlineDocx: (explicitPath?: string) => Promise<string | null>;
@@ -1095,7 +957,76 @@ const initialOdXml = serializeBlocksWithLineMap(initialDoc.blocks, {
   profile: initialTemplateSnapshot,
 }).xml;
 
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>((set, get) => {
+  const workspaceScanCoordinator = new WorkspaceScanCoordinator({
+    scan: (rootPath) => scanWorkspace(rootPath),
+    getCurrentWorkspace: () => get().workspacePath,
+    onSuccess: (ws, tree, { forceSetTree, isLoad }) => {
+      const prevState = get();
+      if (isLoad) {
+        try {
+          localStorage.setItem(STORAGE_WORKSPACE_KEY, ws);
+        } catch {
+          // ignore
+        }
+      }
+      const outcome = computeWorkspaceScanSuccess(prevState, ws, tree, {
+        forceSetTree,
+      });
+      if (outcome.shouldCancelAutoSave) {
+        cancelAutoSaveTimer();
+      }
+      const switchedWorkspace =
+        isLoad &&
+        prevState.workspacePath !== null &&
+        !pathsEqual(prevState.workspacePath, ws);
+      const shouldRetrySameWorkspaceWatch =
+        isLoad &&
+        prevState.workspaceWatchDegraded !== null &&
+        pathsEqual(prevState.workspaceWatchDegraded.workspacePath, ws);
+
+      const extraPatch: Partial<AppState> = {
+        ...(switchedWorkspace && prevState.workspaceWatchDegraded !== null
+          ? { workspaceWatchDegraded: null }
+          : {}),
+        ...(shouldRetrySameWorkspaceWatch
+          ? { workspaceWatchNonce: prevState.workspaceWatchNonce + 1 }
+          : {}),
+      };
+
+      if (outcome.patch || Object.keys(extraPatch).length > 0) {
+        set({
+          ...(outcome.patch ?? {}),
+          ...extraPatch,
+        });
+      }
+    },
+    onError: (ws, err, { isLoad }) => {
+      if (isLoad) {
+        const classified = classifyWorkspaceScanError(err);
+        if (pathsEqual(get().workspacePath, ws)) {
+          const failure = computeWorkspaceScanFailure(get(), ws, err);
+          if (failure.shouldCancelAutoSave) {
+            cancelAutoSaveTimer();
+          }
+          set(failure.patch);
+        }
+        get().showToast("error", `打开工作区失败: ${classified.message}`);
+        return;
+      }
+
+      const failure = computeWorkspaceScanFailure(get(), ws, err);
+      if (failure.shouldCancelAutoSave) {
+        cancelAutoSaveTimer();
+      }
+      set(failure.patch);
+      if (failure.shouldNotifyToast) {
+        get().showToast("error", formatWorkspaceScanErrorToast(failure.error));
+      }
+    },
+  });
+
+  return {
   workspacePath: (() => {
     try {
       return localStorage.getItem(STORAGE_WORKSPACE_KEY);
@@ -1104,10 +1035,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   })(),
   fileTree: [],
+  workspaceScanError: null,
+  workspaceWatchDegraded: null,
+  workspaceWatchNonce: 0,
   activeFilePath: null,
   activeFileName: "示例文档 · 智能平台方案.od",
   activeFileKind: "welcome",
   activeFileDeletedOnDisk: false,
+  editRevision: 0,
   document: initialDoc,
   rawText: initialRaw,
   isDirty: false,
@@ -1609,6 +1544,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(blocksChanged
         ? { docContentVersion: get().docContentVersion + 1 }
         : {}),
+      ...(!skipDocMutation ? { editRevision: get().editRevision + 1 } : {}),
       isDirty: !skipDocMutation && kind === "od" ? true : get().isDirty,
     });
     if (!skipDocMutation) {
@@ -1673,6 +1609,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
       isDirty:
         !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
@@ -1737,6 +1674,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
       isDirty:
         !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
@@ -1835,6 +1773,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
       isDirty:
         !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
@@ -1930,6 +1869,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...(blocksChanged
               ? { docContentVersion: state.docContentVersion + 1 }
               : {}),
+            editRevision: state.editRevision + 1,
             isDirty: state.activeFilePath !== null ? true : state.isDirty,
           });
           scheduleAutoSaveIfNeeded(get);
@@ -2475,6 +2415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       undoStack,
       redoStack: pushUndo ? [] : state.redoStack,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2488,6 +2429,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isPlainTextJsonFile(kind, state.activeFileName)) {
       set({
         rawText: text,
+        editRevision: state.editRevision + 1,
         isDirty: state.activeFilePath !== null,
       });
       scheduleAutoSaveIfNeeded(get);
@@ -2519,6 +2461,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         undoStack,
         redoStack: [],
         docContentVersion: state.docContentVersion + 1,
+        editRevision: state.editRevision + 1,
         isDirty: state.activeFilePath !== null,
       });
       scheduleAutoSaveIfNeeded(get);
@@ -2543,6 +2486,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       undoStack,
       redoStack: [],
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2569,6 +2513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         odDocXml: nextXml,
         odCorruptError: errMsg,
+        editRevision: state.editRevision + 1,
         isDirty:
           state.activeFilePath !== null || state.activeFileKind === "od"
             ? true
@@ -2609,6 +2554,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       redoStack: [],
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null || state.activeFileKind === "od",
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2684,6 +2630,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       redoStack: [...state.redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2720,6 +2667,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       redoStack: rStack.slice(0, -1),
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2753,6 +2701,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       pendingDiff: diff,
       document: newTitle ? { ...cur, title: nextTitle } : cur,
+      ...(newTitle ? { editRevision: state.editRevision + 1 } : {}),
       viewMode: state.viewMode === "source" ? "preview" : state.viewMode,
     });
   },
@@ -2784,6 +2733,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       odCorruptError: null,
       pendingDiff: remaining,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2813,7 +2763,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
       odDocXml: nextOdXml,
       pendingDiff: remaining,
-      ...(changed ? { docContentVersion: state.docContentVersion + 1 } : {}),
+      ...(changed
+        ? {
+            docContentVersion: state.docContentVersion + 1,
+            editRevision: state.editRevision + 1,
+          }
+        : {}),
     });
   },
 
@@ -2844,6 +2799,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       odCorruptError: null,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
       isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2874,7 +2830,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
         odDocXml: nextOdXml,
         pendingDiff: null,
-        ...(changed ? { docContentVersion: state.docContentVersion + 1 } : {}),
+        ...(changed
+          ? {
+              docContentVersion: state.docContentVersion + 1,
+              editRevision: state.editRevision + 1,
+            }
+          : {}),
       });
     } else {
       set({ pendingDiff: null });
@@ -2895,64 +2856,50 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadWorkspace: async (path) => {
     if (!isTauriRuntime()) return;
-    const loadSeq = ++workspaceLoadSeq;
-    const scanSeq = ++fileTreeScanSeq;
-    try {
-      const tree = await scanWorkspace(path);
-      if (loadSeq !== workspaceLoadSeq) return;
-      fileTreeScanSeq = Math.max(fileTreeScanSeq, scanSeq);
+    const ok = await workspaceScanCoordinator.load(path);
+    if (!ok || !pathsEqual(get().workspacePath, path)) return;
 
+    // Silently migrate any legacy `.onedoc/styles/*.json` in this workspace to local `.ods` store once
+    const migratedSet = loadMigratedWorkspaces();
+    if (!migratedSet.has(path)) {
       try {
-        localStorage.setItem(STORAGE_WORKSPACE_KEY, path);
-      } catch {
-        // ignore
-      }
-
-      applyScannedWorkspaceTree(get, set, path, tree, { forceSetTree: true });
-
-      // Silently migrate any legacy `.onedoc/styles/*.json` in this workspace to local `.ods` store once
-      const migratedSet = loadMigratedWorkspaces();
-      if (!migratedSet.has(path)) {
-        try {
-          const migrated = await migrateLegacyStyles([], path);
-          markWorkspaceStylesMigrated(path);
-          if (migrated.length > 0) {
-            const installed = await listInstalledStyles();
-            set({ customStyles: installed, stylesLoaded: true });
-            get().showToast(
-              "info",
-              `已将工作区中 ${migrated.length} 个旧版样式迁移至本机模板库 (.ods)`
-            );
-          }
-        } catch {
-          // Non-fatal migration check
+        const migrated = await migrateLegacyStyles([], path);
+        markWorkspaceStylesMigrated(path);
+        if (migrated.length > 0 && pathsEqual(get().workspacePath, path)) {
+          const installed = await listInstalledStyles();
+          set({ customStyles: installed, stylesLoaded: true });
+          get().showToast(
+            "info",
+            `已将工作区中 ${migrated.length} 个旧版样式迁移至本机模板库 (.ods)`
+          );
         }
+      } catch {
+        // Non-fatal migration check
       }
+    }
 
+    if (pathsEqual(get().workspacePath, path)) {
       void refreshAgentSessions().catch(() => {});
-    } catch (e) {
-      get().showToast("error", `打开工作区失败: ${String(e)}`);
     }
   },
 
   refreshFileTree: async () => {
     const ws = get().workspacePath;
     if (!ws || !isTauriRuntime()) return;
-    const loadSeqAtStart = workspaceLoadSeq;
-    const seq = ++fileTreeScanSeq;
-    try {
-      const tree = await scanWorkspace(ws);
-      if (
-        loadSeqAtStart !== workspaceLoadSeq ||
-        seq !== fileTreeScanSeq ||
-        get().workspacePath !== ws
-      ) {
-        return;
-      }
-      applyScannedWorkspaceTree(get, set, ws, tree, { forceSetTree: false });
-    } catch {
-      // ignore
+    await workspaceScanCoordinator.refresh(ws);
+  },
+
+  setWorkspaceWatchDegraded: (degraded) => {
+    if (degraded) {
+      cancelAutoSaveTimer();
     }
+    set({ workspaceWatchDegraded: degraded });
+  },
+
+  retryWorkspaceWatch: () => {
+    set((state) => ({
+      workspaceWatchNonce: state.workspaceWatchNonce + 1,
+    }));
   },
 
   createDemoWorkspace: async () => {
@@ -2981,7 +2928,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   requestOpenFileNode: async (node) => {
     if (node.isDir || !isTauriRuntime()) return;
-    if (node.path === get().activeFilePath) return;
+    if (pathsEqual(node.path, get().activeFilePath)) return;
     if (get().isDirty || Boolean(get().odCorruptError)) {
       cancelAutoSaveTimer();
       set({ pendingSwitchNode: node });
@@ -2997,7 +2944,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (action === "save") {
-      await get().saveActiveFile({ silent: true });
+      const before = get();
+      const needsInteractive =
+        !before.activeFilePath ||
+        (before.activeFileKind === "od" && Boolean(before.odCorruptError));
+      const saved = await get().saveActiveFile({
+        silent: !needsInteractive,
+      });
+      if (!saved || get().isDirty || Boolean(get().odCorruptError)) {
+        set({ pendingSwitchNode: null });
+        return;
+      }
     } else {
       cancelOdRecoveryTimer();
     }
@@ -3118,6 +3075,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
         void switchDocumentSession(payload.path);
@@ -3172,6 +3130,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           redoStack: [],
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
         void switchDocumentSession(res.path);
@@ -3201,6 +3160,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           redoStack: [],
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
         void switchDocumentSession(res.path);
@@ -3260,6 +3220,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           redoStack: [],
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
         void switchDocumentSession(res.path);
@@ -3300,6 +3261,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         redoStack: [],
         lintReport: null,
         docContentVersion: state.docContentVersion + 1,
+        editRevision: state.editRevision + 1,
         isDirty: false,
       }));
       void switchDocumentSession(res.path);
@@ -3422,6 +3384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             lintReport: null,
             docContentVersion: state.docContentVersion + 1,
             styleVersion: state.styleVersion + 1,
+            editRevision: state.editRevision + 1,
             isDirty: false,
           }));
           void switchDocumentSession(saved.path);
@@ -3454,6 +3417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
       }
@@ -3501,6 +3465,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
+          editRevision: state.editRevision + 1,
           isDirty: false,
         }));
         void switchDocumentSession(fullPath);
@@ -3534,6 +3499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         lintReport: null,
         docContentVersion: state.docContentVersion + 1,
         styleVersion: state.styleVersion + 1,
+        editRevision: state.editRevision + 1,
         isDirty: false,
       }));
     }
@@ -3546,7 +3512,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveActiveFile: async (opts) => {
     cancelAutoSaveTimer();
     const silent = Boolean(opts?.silent);
-    const wasDeletedOnDisk = get().activeFileDeletedOnDisk;
+    const stateAtStart = get();
+    const wasDeletedOnDisk = stateAtStart.activeFileDeletedOnDisk;
+    const saveRevision = stateAtStart.editRevision;
     const {
       activeFilePath,
       activeFileKind,
@@ -3556,7 +3524,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       docOverrides,
       workspacePath,
       odCorruptError,
-    } = get();
+      odAssets,
+    } = stateAtStart;
 
     if (activeFileKind === "od" && odCorruptError) {
       get().flushOdRecoveryDraft();
@@ -3566,18 +3535,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           "doc.xml 尚有语法错误，暂无法写入 .od；已将当前源码保存为本地恢复草稿，修复语法后即可正式保存"
         );
       }
-      return;
+      return false;
     }
 
     if (!isTauriRuntime()) {
       if (!silent) {
         await get().exportActiveDocx();
       }
-      return;
+      return false;
     }
 
     if (!activeFilePath) {
-      if (silent) return;
+      if (silent) return false;
       if (activeFileKind === "od") {
         const candidate = resolveExportOutputPath(
           undefined,
@@ -3585,7 +3554,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           `${document.title || "未命名文档"}.od`
         );
         const savePath = await pickSaveOdPath(candidate.path);
-        if (!savePath) return;
+        if (!savePath) return false;
         try {
           const saved = await writeOdFile(
             savePath,
@@ -3593,7 +3562,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             templateSnapshot,
             docOverrides,
             workspacePath,
-            null
+            null,
+            odAssets
           );
           cancelOdRecoveryTimer();
           clearOdRecoveryDraft(null, document.id);
@@ -3601,48 +3571,74 @@ export const useAppStore = create<AppState>((set, get) => ({
           const fileName = getFileBaseName(saved.path);
           await get().refreshFileTree();
 
-          const activeStyle = get().getActiveStyle();
-          const norm = normalizeBlocksAgainstProfile(
-            saved.document.blocks,
-            activeStyle,
-            { migrateLegacyNum: true }
-          );
-          const reconciled = reconcileBlockIds(document.blocks, norm.blocks);
-          const nextDoc: DocDocument = { ...saved.document, blocks: reconciled };
-          const nextXml = serializeBlocksWithLineMap(reconciled, {
-            profile: activeStyle,
-          }).xml;
+          const latest = get();
+          if (
+            latest.activeFilePath === null &&
+            latest.activeFileKind === "od"
+          ) {
+            if (latest.editRevision === saveRevision) {
+              const activeStyle = latest.getActiveStyle();
+              const norm = normalizeBlocksAgainstProfile(
+                saved.document.blocks,
+                activeStyle,
+                { migrateLegacyNum: true }
+              );
+              const reconciled = reconcileBlockIds(
+                document.blocks,
+                norm.blocks
+              );
+              const nextDoc: DocDocument = {
+                ...saved.document,
+                blocks: reconciled,
+              };
+              const nextXml = serializeBlocksWithLineMap(reconciled, {
+                profile: activeStyle,
+              }).xml;
 
-          set((state) => ({
-            activeFilePath: saved.path,
-            activeFileName: fileName,
-            activeFileDeletedOnDisk: false,
-            document: nextDoc,
-            odManifest: saved.manifest,
-            odDocXml: nextXml,
-            odAssets: saved.assets,
-            odCorruptError: null,
-            pendingOdRecoveryDraft: null,
-            docContentVersion: state.docContentVersion + 1,
-            isDirty: false,
-            lastSavedAt: new Date().toISOString(),
-          }));
-          void switchDocumentSession(saved.path);
+              set((state) => ({
+                activeFilePath: saved.path,
+                activeFileName: fileName,
+                activeFileDeletedOnDisk: false,
+                document: nextDoc,
+                odManifest: saved.manifest,
+                odDocXml: nextXml,
+                odAssets: saved.assets,
+                odCorruptError: null,
+                pendingOdRecoveryDraft: null,
+                docContentVersion: state.docContentVersion + 1,
+                isDirty: false,
+                lastSavedAt: new Date().toISOString(),
+              }));
+            } else {
+              // User continued editing while Save As was in flight: bind path but keep dirty & newer edits
+              set({
+                activeFilePath: saved.path,
+                activeFileName: fileName,
+                odManifest: saved.manifest,
+                odAssets: { ...latest.odAssets, ...saved.assets },
+                pendingOdRecoveryDraft: null,
+                lastSavedAt: new Date().toISOString(),
+              });
+              scheduleAutoSaveIfNeeded(get);
+            }
+            void switchDocumentSession(saved.path);
+          }
           get().showToast("success", `已保存 ${fileName}`);
+          return true;
         } catch (e) {
           get().showToast("error", `保存 .od 失败: ${String(e)}`);
+          return false;
         }
-        return;
       }
-      await get().exportActiveDocx();
-      return;
+      const exported = await get().exportActiveDocx();
+      return Boolean(exported);
     }
 
     if (activeFileKind === "docx" || activeFileKind === "pdf") {
       if (!silent) {
         get().showToast("info", "只读文件不支持覆盖保存，请使用导出或转换为 .od 功能");
       }
-      return;
+      return false;
     }
 
     if (activeFileKind === "od") {
@@ -3653,76 +3649,84 @@ export const useAppStore = create<AppState>((set, get) => ({
           templateSnapshot,
           docOverrides,
           workspacePath,
-          activeFilePath
+          activeFilePath,
+          odAssets
         );
         cancelOdRecoveryTimer();
         clearOdRecoveryDraft(activeFilePath, document.id);
         const latest = get();
-        if (latest.activeFilePath === activeFilePath) {
-          if (latest.document === document) {
-            const assetsUnchanged =
-              (saved.assetsWritten === 0 && saved.assetsRemoved === 0) ||
-              buildAssetsCacheKey(saved.assets) ===
-                buildAssetsCacheKey(latest.odAssets);
-            if (saved.docXml === latest.odDocXml && assetsUnchanged) {
-              set({
-                odManifest: saved.manifest,
-                odCorruptError: null,
-                pendingOdRecoveryDraft: null,
-                activeFileDeletedOnDisk: false,
-                isDirty: false,
-                lastSavedAt: new Date().toISOString(),
-              });
-            } else {
-              const latestStyle = latest.getActiveStyle();
-              const norm = normalizeBlocksAgainstProfile(
-                saved.document.blocks,
-                latestStyle,
-                { migrateLegacyNum: true }
-              );
-              const reconciled = reconcileBlockIds(
-                latest.document.blocks,
-                norm.blocks
-              );
-              const nextXml =
-                saved.docXml === latest.odDocXml
-                  ? latest.odDocXml
-                  : serializeBlocksWithLineMap(reconciled, {
-                      profile: latestStyle,
-                    }).xml;
-              const nextDoc =
-                saved.docXml === latest.odDocXml
-                  ? latest.document
-                  : { ...saved.document, blocks: reconciled };
-              const contentChanged =
-                nextXml !== latest.odDocXml || !assetsUnchanged;
-              set({
-                document: nextDoc,
-                odManifest: saved.manifest,
-                odDocXml: nextXml,
-                odAssets: saved.assets,
-                odCorruptError: null,
-                pendingOdRecoveryDraft: null,
-                activeFileDeletedOnDisk: false,
-                isDirty: false,
-                lastSavedAt: new Date().toISOString(),
-                ...(contentChanged
-                  ? { docContentVersion: latest.docContentVersion + 1 }
-                  : {}),
-              });
-            }
-          } else {
-            // User continued editing while save was in flight; preserve newer edits
+        const commit = evaluateSaveCommit(
+          { targetPath: activeFilePath, editRevision: saveRevision },
+          {
+            activeFilePath: latest.activeFilePath,
+            editRevision: latest.editRevision,
+          }
+        );
+
+        if (commit.canClearDirtyAndDeleted) {
+          const assetsUnchanged =
+            (saved.assetsWritten === 0 && saved.assetsRemoved === 0) ||
+            buildAssetsCacheKey(saved.assets) ===
+              buildAssetsCacheKey(latest.odAssets);
+          if (saved.docXml === latest.odDocXml && assetsUnchanged) {
             set({
               odManifest: saved.manifest,
-              odAssets: { ...latest.odAssets, ...saved.assets },
+              odCorruptError: null,
               pendingOdRecoveryDraft: null,
               activeFileDeletedOnDisk: false,
+              isDirty: false,
               lastSavedAt: new Date().toISOString(),
             });
+          } else {
+            const latestStyle = latest.getActiveStyle();
+            const norm = normalizeBlocksAgainstProfile(
+              saved.document.blocks,
+              latestStyle,
+              { migrateLegacyNum: true }
+            );
+            const reconciled = reconcileBlockIds(
+              latest.document.blocks,
+              norm.blocks
+            );
+            const nextXml =
+              saved.docXml === latest.odDocXml
+                ? latest.odDocXml
+                : serializeBlocksWithLineMap(reconciled, {
+                    profile: latestStyle,
+                  }).xml;
+            const nextDoc =
+              saved.docXml === latest.odDocXml
+                ? latest.document
+                : { ...saved.document, blocks: reconciled };
+            const contentChanged =
+              nextXml !== latest.odDocXml || !assetsUnchanged;
+            set({
+              document: nextDoc,
+              odManifest: saved.manifest,
+              odDocXml: nextXml,
+              odAssets: saved.assets,
+              odCorruptError: null,
+              pendingOdRecoveryDraft: null,
+              activeFileDeletedOnDisk: false,
+              isDirty: false,
+              lastSavedAt: new Date().toISOString(),
+              ...(contentChanged
+                ? { docContentVersion: latest.docContentVersion + 1 }
+                : {}),
+            });
           }
+        } else if (commit.sameActiveFile) {
+          // User continued editing while save was in flight: preserve isDirty, activeFileDeletedOnDisk & newer edits
+          set({
+            odManifest: saved.manifest,
+            odAssets: { ...latest.odAssets, ...saved.assets },
+            pendingOdRecoveryDraft: null,
+            lastSavedAt: new Date().toISOString(),
+          });
+          scheduleAutoSaveIfNeeded(get);
         }
-        if (wasDeletedOnDisk) {
+
+        if (wasDeletedOnDisk && (commit.canClearDirtyAndDeleted || !commit.sameActiveFile)) {
           await get().refreshFileTree();
         }
         if (!silent) {
@@ -3735,31 +3739,45 @@ export const useAppStore = create<AppState>((set, get) => ({
             get().showToast("success", `已保存 ${get().activeFileName}`);
           }
         }
+        return true;
       } catch (e) {
-        if (!silent) {
-          get().showToast("error", `保存 .od 失败: ${String(e)}`);
-        }
+        get().showToast("error", `保存 .od 失败: ${String(e)}`);
+        return false;
       }
-      return;
     }
 
     try {
       await writeTextFile(activeFilePath, rawText);
-      set({
-        isDirty: false,
-        activeFileDeletedOnDisk: false,
-        lastSavedAt: new Date().toISOString(),
-      });
-      if (wasDeletedOnDisk) {
+      const latest = get();
+      const commit = evaluateSaveCommit(
+        { targetPath: activeFilePath, editRevision: saveRevision },
+        {
+          activeFilePath: latest.activeFilePath,
+          editRevision: latest.editRevision,
+        }
+      );
+      if (commit.canClearDirtyAndDeleted) {
+        set({
+          isDirty: false,
+          activeFileDeletedOnDisk: false,
+          lastSavedAt: new Date().toISOString(),
+        });
+      } else if (commit.sameActiveFile) {
+        set({
+          lastSavedAt: new Date().toISOString(),
+        });
+        scheduleAutoSaveIfNeeded(get);
+      }
+      if (wasDeletedOnDisk && (commit.canClearDirtyAndDeleted || !commit.sameActiveFile)) {
         await get().refreshFileTree();
       }
       if (!silent) {
         get().showToast("success", `已保存 ${get().activeFileName}`);
       }
+      return true;
     } catch (e) {
-      if (!silent) {
-        get().showToast("error", `保存失败: ${String(e)}`);
-      }
+      get().showToast("error", `保存失败: ${String(e)}`);
+      return false;
     }
   },
 
@@ -3931,4 +3949,5 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       authFlow: typeof updater === "function" ? updater(state.authFlow) : updater,
     })),
-}));
+  };
+});

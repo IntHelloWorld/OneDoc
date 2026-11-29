@@ -181,18 +181,38 @@ export async function scanWorkspace(rootPath: string): Promise<FileTreeNode[]> {
   return invoke<FileTreeNode[]>("scan_workspace", { rootPath });
 }
 
-export async function watchWorkspace(rootPath: string): Promise<void> {
-  return invoke<void>("watch_workspace", { rootPath });
+export async function watchWorkspace(rootPath: string): Promise<number> {
+  return invoke<number>("watch_workspace", { rootPath });
 }
 
-export async function unwatchWorkspace(): Promise<void> {
-  return invoke<void>("unwatch_workspace");
+export async function unwatchWorkspace(watchId: number): Promise<boolean> {
+  return invoke<boolean>("unwatch_workspace", { watchId });
+}
+
+export interface WorkspaceChangedPayload {
+  rootPath: string;
+  watchId: number;
+}
+
+export interface WorkspaceWatchErrorPayload {
+  rootPath: string;
+  watchId: number;
+  kind: string;
+  message: string;
 }
 
 export async function subscribeWorkspaceChanged(
-  handler: (payload: { rootPath: string }) => void
+  handler: (payload: WorkspaceChangedPayload) => void
 ): Promise<UnlistenFn> {
-  return listen<{ rootPath: string }>("workspace-changed", (ev) => {
+  return listen<WorkspaceChangedPayload>("workspace-changed", (ev) => {
+    handler(ev.payload);
+  });
+}
+
+export async function subscribeWorkspaceWatchError(
+  handler: (payload: WorkspaceWatchErrorPayload) => void
+): Promise<UnlistenFn> {
+  return listen<WorkspaceWatchErrorPayload>("workspace-watch-error", (ev) => {
     handler(ev.payload);
   });
 }
@@ -290,7 +310,8 @@ export async function writeOdFile(
   templateSnapshot: StyleProfile,
   docOverrides?: DocStyleOverrides | null,
   workspaceRoot?: string | null,
-  sourceOdPath?: string | null
+  sourceOdPath?: string | null,
+  fallbackAssets?: Record<string, string> | null
 ): Promise<OdSaveResult> {
   return invoke<OdSaveResult>("write_od_file", {
     path,
@@ -299,6 +320,7 @@ export async function writeOdFile(
     docOverrides: docOverrides ?? null,
     workspaceRoot: workspaceRoot ?? null,
     sourceOdPath: sourceOdPath ?? null,
+    fallbackAssets: fallbackAssets ?? null,
   });
 }
 

@@ -12,20 +12,12 @@ import { initPiSidecar } from "./lib/agentEngine";
 import {
   isTauriRuntime,
   subscribeWorkspaceChanged,
+  subscribeWorkspaceWatchError,
+  unwatchWorkspace,
   watchWorkspace,
 } from "./lib/tauriBridge";
+import { startWorkspaceWatchSession } from "./lib/workspaceSync";
 import { useAppStore } from "./store/useAppStore";
-
-function normalizeWorkspaceComparePath(p: string): string {
-  let norm = p.replace(/\\/g, "/");
-  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
-    norm = norm.replace(/\/+$/, "");
-  }
-  if (/^[a-zA-Z]:(?:\/|$)/.test(norm) || norm.startsWith("//")) {
-    norm = norm.toLowerCase();
-  }
-  return norm;
-}
 
 export default function App() {
   const [promptSignal, setPromptSignal] = useState<{
@@ -36,6 +28,7 @@ export default function App() {
   const toast = useAppStore((s) => s.toast);
   const clearToast = useAppStore((s) => s.clearToast);
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const workspaceWatchNonce = useAppStore((s) => s.workspaceWatchNonce);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const isDirty = useAppStore((s) => s.isDirty);
   const odCorruptError = useAppStore((s) => s.odCorruptError);
@@ -64,30 +57,7 @@ export default function App() {
     if (!isTauriRuntime()) return;
 
     let disposed = false;
-    let unlisten: (() => void) | null = null;
     let focusRefreshTimer: number | null = null;
-
-    void subscribeWorkspaceChanged((payload) => {
-      if (disposed) return;
-      const currentWs = useAppStore.getState().workspacePath;
-      if (!currentWs) return;
-      if (
-        normalizeWorkspaceComparePath(payload.rootPath) ===
-        normalizeWorkspaceComparePath(currentWs)
-      ) {
-        void useAppStore.getState().refreshFileTree();
-      }
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch((err) => {
-        console.error("[OneDoc] subscribeWorkspaceChanged failed:", err);
-      });
 
     const scheduleFocusRefresh = () => {
       if (disposed) return;
@@ -119,36 +89,46 @@ export default function App() {
       }
       window.removeEventListener("focus", scheduleFocusRefresh);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      unlisten?.();
     };
   }, []);
 
   useEffect(() => {
-    if (!isTauriRuntime() || !workspacePath) return;
+    if (!isTauriRuntime()) return;
 
-    let disposed = false;
-    let pollTimer: number | null = null;
+    if (!workspacePath) {
+      if (useAppStore.getState().workspaceWatchDegraded !== null) {
+        useAppStore.getState().setWorkspaceWatchDegraded(null);
+      }
+      return;
+    }
 
-    void watchWorkspace(workspacePath).catch((err) => {
-      console.error(
-        "[OneDoc] watchWorkspace failed, enabling poll fallback:",
-        err
-      );
-      if (disposed) return;
-      pollTimer = window.setInterval(() => {
-        if (!disposed && document.visibilityState === "visible") {
-          void useAppStore.getState().refreshFileTree();
+    const session = startWorkspaceWatchSession({
+      rootPath: workspacePath,
+      subscribeChanged: subscribeWorkspaceChanged,
+      subscribeError: subscribeWorkspaceWatchError,
+      watchWorkspace,
+      unwatchWorkspace,
+      isDocumentVisible: () => document.visibilityState === "visible",
+      getCurrentWorkspace: () => useAppStore.getState().workspacePath,
+      onRefreshNeeded: () => useAppStore.getState().refreshFileTree(),
+      onDegraded: (degraded) => {
+        console.error("[OneDoc] workspace watcher degraded:", degraded);
+        useAppStore.getState().setWorkspaceWatchDegraded(degraded);
+      },
+      onHealthy: () => {
+        if (useAppStore.getState().workspaceWatchDegraded !== null) {
+          useAppStore.getState().setWorkspaceWatchDegraded(null);
         }
-      }, 2500);
+      },
+      onUnwatchError: (err) => {
+        console.error("[OneDoc] unwatchWorkspace failed:", err);
+      },
     });
 
     return () => {
-      disposed = true;
-      if (pollTimer !== null) {
-        window.clearInterval(pollTimer);
-      }
+      session.dispose();
     };
-  }, [workspacePath]);
+  }, [workspacePath, workspaceWatchNonce]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
