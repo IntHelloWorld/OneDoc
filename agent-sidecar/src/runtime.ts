@@ -28,14 +28,16 @@ import {
   saveSessionMeta,
 } from "./sessionStore.js";
 import {
-  createPiStreamFn,
   credentialStore,
-  listProvidersCatalog,
   piModels,
+  type ChannelRegistries,
+} from "./channelRegistries.js";
+import { listProvidersCatalog } from "./providerCatalog.js";
+import {
+  createPiStreamFn,
   resolveActiveModel,
   testPiConnection,
   validateAndResolveActiveModel,
-  type ChannelRegistries,
 } from "./streamRouter.js";
 import { createOneDocTools, HostToolBridge } from "./tools.js";
 import { emitEvent, type RpcEventEmitter } from "./transport.js";

@@ -14,12 +14,14 @@ import {
   appendSessionMessages,
   saveSessionMeta,
 } from "../dist/sessionStore.js";
+import { createChannelRegistries } from "../dist/channelRegistries.js";
 import {
   classifyNonStoredApiAuth,
-  createChannelRegistries,
+  listProvidersCatalog,
+} from "../dist/providerCatalog.js";
+import {
   createPiStreamFn,
   getBoundExecutionChannel,
-  listProvidersCatalog,
   resolveActiveModel,
   testPiConnection,
   validateAndResolveActiveModel,

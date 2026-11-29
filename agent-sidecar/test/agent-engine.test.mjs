@@ -13,10 +13,8 @@ import {
   loadSession,
   saveSessionMeta,
 } from "../dist/sessionStore.js";
-import {
-  createChannelRegistries,
-  validateAndResolveActiveModel,
-} from "../dist/streamRouter.js";
+import { createChannelRegistries } from "../dist/channelRegistries.js";
+import { validateAndResolveActiveModel } from "../dist/streamRouter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..");
