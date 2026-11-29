@@ -1,7 +1,7 @@
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import type {
   DocBlock,
   InlineDiffSpan,

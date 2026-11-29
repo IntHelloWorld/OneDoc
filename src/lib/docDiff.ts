@@ -11,7 +11,7 @@ import {
   pairSimilarityScore,
   reconcileBlockIds,
   serializeBlockBody,
-} from "./odXmlCodec";
+} from "./odxml";
 
 function isPureHeadingNumberingChange(
   oldBlock: DocBlock | undefined,

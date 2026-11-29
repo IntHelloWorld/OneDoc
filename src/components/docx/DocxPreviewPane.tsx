@@ -13,8 +13,8 @@ import {
 import {
   paginateDocxContainer,
   waitForDocxResources,
-} from "../../lib/docxPaginator";
-import { isTauriRuntime, readFileBase64 } from "../../lib/tauriBridge";
+} from "../../lib/paginator";
+import { isTauriRuntime, readFileBase64 } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import { DocxConvertModal } from "./DocxConvertModal";
 import { DocxPatchModal } from "./DocxPatchModal";

@@ -2,18 +2,18 @@ import {
   BUILTIN_STYLE_PRESETS,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
-import { astToMarkdown } from "../../lib/markdownCodec";
+import { astToMarkdown } from "../../lib/markdown";
 import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
   serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import { getBaseName, getParentDir, joinFsPath, pathsEqual } from "../../lib/pathUtils";
 import {
   isTauriRuntime,
   writeOdFile,
   writeTextFile,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { DocBlock, DocDocument, OdSaveResult } from "../../types/document";
 import type {
   AppState,

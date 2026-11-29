@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
-import { blocksToOdXml } from "../../lib/odXmlCodec";
-import { computeStyleFingerprint } from "../../lib/styleOverrides";
+import { blocksToOdXml } from "../../lib/odxml";
+import { computeStyleFingerprint } from "../../lib/style";
 import type { DocDocument, OdPackagePayload } from "../../types/document";
 import {
   EMPTY_OD_ASSETS,
@@ -20,7 +20,7 @@ const writeOdCalls: Array<{
   fallbackAssets?: Record<string, string> | null;
 }> = [];
 
-vi.mock("../../lib/tauriBridge", () => ({
+vi.mock("../../lib/tauri", () => ({
   isTauriRuntime: () => true,
   listInstalledStyles: vi.fn(async () => []),
   saveInstalledStyle: vi.fn(async (p) => p),

@@ -2,7 +2,7 @@ import {
   inspectDocxParagraphs,
   isTauriRuntime,
   patchDocx,
-} from "../../tauriBridge";
+} from "../../tauri";
 import type { DocxPatchOperation } from "../../../types/document";
 import {
   resolveWorkspacePath,

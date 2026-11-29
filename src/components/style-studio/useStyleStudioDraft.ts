@@ -16,7 +16,7 @@ import {
   diffStyleToOverrides,
   getStylePointerLabel,
   validateStyleProfile,
-} from "../../lib/styleOverrides";
+} from "../../lib/style";
 import { useAppStore } from "../../store/useAppStore";
 import type {
   HeadingNumbering,

@@ -1,11 +1,11 @@
-import { astToMarkdown } from "../../lib/markdownCodec";
+import { astToMarkdown } from "../../lib/markdown";
 import { isAbsoluteFsPath, joinFsPath } from "../../lib/pathUtils";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { createWelcomeDocument } from "../../presets/welcomeDocument";
 import {
   normalizeBlocksAgainstProfile,
   serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import type {
   DocBlock,
   DocDocument,

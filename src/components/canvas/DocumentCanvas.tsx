@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { FileText, ZoomIn, ZoomOut } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
-import { isTauriRuntime } from "../../lib/tauriBridge";
+import { isTauriRuntime } from "../../lib/tauri";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";

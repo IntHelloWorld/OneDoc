@@ -14,7 +14,7 @@ import {
   sendAgentPrompt,
   steerAgentPrompt,
   stopAgentExecution,
-} from "../../lib/agentEngine";
+} from "../../lib/agent";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 
 export interface AgentComposerProps {

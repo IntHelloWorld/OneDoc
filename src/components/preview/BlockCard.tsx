@@ -6,7 +6,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import type { HeadingDisplayMap } from "../../lib/styleCssMapper";
+import type { HeadingDisplayMap } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { BlockContent } from "./BlockContent";

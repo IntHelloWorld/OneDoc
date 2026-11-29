@@ -1,6 +1,6 @@
 import { useAppStore } from "../../store/useAppStore";
 import { validateProviderExecution } from "../providerUtils";
-import { isTauriRuntime } from "../tauriBridge";
+import { isTauriRuntime } from "../tauri";
 import type { ProviderConfig } from "../../types/agent";
 import {
   validateConfigureAck,

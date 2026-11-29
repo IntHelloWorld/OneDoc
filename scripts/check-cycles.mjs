@@ -21,8 +21,6 @@ export const KNOWN_CYCLES = Object.freeze([]);
 export const KNOWN_DAG_VIOLATIONS = Object.freeze([]);
 
 const NON_PURE_LIB_EXACT = new Set([
-  "src/lib/agentEngine.ts",
-  "src/lib/tauriBridge.ts",
   "src/lib/odPreviewController.ts",
   "src/lib/providerUtils.ts",
 ]);
@@ -607,7 +605,7 @@ function isStoreFile(f) {
 }
 
 function isAgentFile(f) {
-  return f === "src/lib/agentEngine.ts" || f.startsWith("src/lib/agent/");
+  return f.startsWith("src/lib/agent/");
 }
 
 function isComponentFile(f) {
@@ -627,7 +625,7 @@ function isBusinessComponentFile(f) {
 }
 
 function isTauriBridgeFile(f) {
-  return f === "src/lib/tauriBridge.ts" || f.startsWith("src/lib/tauri/");
+  return f.startsWith("src/lib/tauri/");
 }
 
 function isTypesFile(f) {

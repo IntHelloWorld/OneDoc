@@ -1,5 +1,5 @@
 import { useAppStore } from "../../store/useAppStore";
-import { piSendCommand } from "../tauriBridge";
+import { piSendCommand } from "../tauri";
 import type { ProviderConfig, RpcCommand } from "../../types/agent";
 import {
   RpcCommandError,

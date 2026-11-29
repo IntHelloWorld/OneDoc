@@ -13,7 +13,7 @@ import {
   isTauriRuntime,
   patchDocx,
   pickSaveDocxPath,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import type {
   DocxParagraphInfo,

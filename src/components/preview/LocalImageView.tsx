@@ -6,7 +6,7 @@ import {
   isRemoteHttpUrl,
   isSafeRasterDataUri,
 } from "../../lib/imagePolicy";
-import { specToCss } from "../../lib/styleCssMapper";
+import { specToCss } from "../../lib/style";
 import type { StyleProfile } from "../../types/style";
 import { renderHighlightedText } from "./InlineRenderers";
 import type { HighlightConfig, ImageBlock } from "./previewHelpers";

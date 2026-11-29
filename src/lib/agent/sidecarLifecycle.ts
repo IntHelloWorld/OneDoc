@@ -6,7 +6,7 @@ import {
   subscribePiAgentEvent,
   subscribePiSidecarExit,
   subscribePiToolRequest,
-} from "../tauriBridge";
+} from "../tauri";
 import {
   validateConfigureAck,
   validateGetStateAck,

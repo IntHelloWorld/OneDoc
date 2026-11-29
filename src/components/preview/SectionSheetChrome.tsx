@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Sparkles } from "lucide-react";
-import { buildFontFamily, getPageSheetStyle } from "../../lib/styleCssMapper";
+import { buildFontFamily, getPageSheetStyle } from "../../lib/style";
 import type { StyleProfile } from "../../types/style";
 import {
   formatSectionPageNumber,

@@ -26,7 +26,7 @@ import {
   type ProviderMode,
   type ProviderSummary,
   type SidecarProviderConfig,
-} from "./protocol.js";
+} from "./protocol/index.js";
 
 const CUSTOM_PROVIDER_ID = "custom-endpoint";
 const EXPLICIT_HTTP_AUTHORITY_RE = /^https?:\/\/[^/\\\s]/i;

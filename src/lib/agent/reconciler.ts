@@ -1,6 +1,6 @@
 import { useAppStore } from "../../store/useAppStore";
 import { isModelApiProtocol } from "../providerUtils";
-import { isTauriRuntime, piStartSidecar } from "../tauriBridge";
+import { isTauriRuntime, piStartSidecar } from "../tauri";
 import type {
   ModelApiProtocol,
   PiSidecarExitEvent,

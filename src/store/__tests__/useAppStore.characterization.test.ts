@@ -5,8 +5,8 @@ import {
   readRepoTextFile,
 } from "../../../tests/setup/fixtureIo.mjs";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
-import { blocksToOdXml } from "../../lib/odXmlCodec";
-import { computeStyleFingerprint } from "../../lib/styleOverrides";
+import { blocksToOdXml } from "../../lib/odxml";
+import { computeStyleFingerprint } from "../../lib/style";
 import type {
   DocDocument,
   OdManifest,
@@ -78,8 +78,8 @@ function getPreset(id: string): StyleProfile {
   return cloneStyleProfile(found);
 }
 
-vi.mock("../../lib/tauriBridge", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/tauriBridge")>();
+vi.mock("../../lib/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/tauri")>();
   return {
     ...actual,
     isTauriRuntime: () => bridge.isTauri,

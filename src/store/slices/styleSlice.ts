@@ -5,17 +5,17 @@ import {
 import {
   computeHeadingNumbers,
   findReferencesToChangedNumbers,
-} from "../../lib/headingNumbering";
-import { normalizeBlocksAgainstProfile } from "../../lib/odXmlCodec";
+} from "../../lib/numbering";
+import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
-} from "../../lib/styleOverrides";
+} from "../../lib/style";
 import {
   isTauriRuntime,
   listInstalledStyles,
   migrateLegacyStyles,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
 import type { DocStyleOverrides, StyleProfile } from "../../types/style";
 import type {

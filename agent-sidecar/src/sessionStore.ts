@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Api, Context, Message, Model } from "@earendil-works/pi-ai";
 import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
-import type { RestoredUiMessage, SessionSummary } from "./protocol.js";
+import type { RestoredUiMessage, SessionSummary } from "./protocol/index.js";
 
 function safeSessionId(sessionId: string): string {
   return sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");

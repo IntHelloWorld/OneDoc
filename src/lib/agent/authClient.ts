@@ -1,6 +1,6 @@
 import { useAppStore } from "../../store/useAppStore";
 import { validateProviderExecution } from "../providerUtils";
-import { isTauriRuntime, piSendCommand } from "../tauriBridge";
+import { isTauriRuntime, piSendCommand } from "../tauri";
 import type { ProviderConfig } from "../../types/agent";
 import {
   validateClearApiKeyAck,

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { parseInlineRuns, runsToMarkdown } from "../../lib/markdownCodec";
+import { parseInlineRuns, runsToMarkdown } from "../../lib/markdown";
 import {
   isHeadingLevelManaged,
   isUnnumberedHeadingTitle,
@@ -11,7 +11,7 @@ import {
   getHeadingDisplayText,
   specToCss,
   type HeadingDisplayMap,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
 

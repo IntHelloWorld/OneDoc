@@ -6,7 +6,7 @@ import {
   refreshAgentSessions,
   resetAgentSession,
   sendAgentPrompt,
-} from "../../lib/agentEngine";
+} from "../../lib/agent";
 import { describeActiveProvider } from "../../lib/providerUtils";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
 import { useAppStore } from "../../store/useAppStore";

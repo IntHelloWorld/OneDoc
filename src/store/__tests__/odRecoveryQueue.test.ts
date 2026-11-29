@@ -35,7 +35,7 @@ function keyOf(filePath?: string | null, docId?: string | null): string {
     : `doc:${(docId ?? "").trim()}`;
 }
 
-vi.mock("../../lib/tauriBridge", () => ({
+vi.mock("../../lib/tauri", () => ({
   isTauriRuntime: () => true,
   saveRecoveryDraft: vi.fn(async (draft: RecoveryDraft) => {
     if (state.saveImpl) return state.saveImpl(draft);

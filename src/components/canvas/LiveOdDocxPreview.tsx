@@ -4,14 +4,14 @@ import { Loader2 } from "lucide-react";
 import {
   paginateDocxContainer,
   waitForDocxResources,
-} from "../../lib/docxPaginator";
+} from "../../lib/paginator";
 import {
   buildAssetsCacheKey,
   buildOdPreviewCacheKey,
   odPreviewController,
 } from "../../lib/odPreviewController";
-import { computeOdXmlRevision } from "../../lib/odXmlCodec";
-import { computeStyleFingerprint } from "../../lib/styleOverrides";
+import { computeOdXmlRevision } from "../../lib/odxml";
+import { computeStyleFingerprint } from "../../lib/style";
 import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import {

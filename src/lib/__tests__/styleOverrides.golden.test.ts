@@ -18,7 +18,7 @@ import {
   sha256HexUtf8,
   unescapePointerToken,
   validateStyleProfile,
-} from "../styleOverrides";
+} from "../style";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import type { DocStyleOverrides, StyleProfile } from "../../types/style";
 

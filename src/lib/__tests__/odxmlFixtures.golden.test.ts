@@ -6,7 +6,7 @@ import {
   odXmlToBlocks,
   readOdXmlSlice,
   reconcileBlockIds,
-} from "../odXmlCodec";
+} from "../odxml";
 import type { DocBlock } from "../../types/document";
 import {
   listRepoDir,

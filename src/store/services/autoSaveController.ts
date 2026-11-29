@@ -1,4 +1,4 @@
-import { isTauriRuntime } from "../../lib/tauriBridge";
+import { isTauriRuntime } from "../../lib/tauri";
 import { canScheduleAutoSave } from "../../lib/workspaceSync";
 import type { AppState } from "../types";
 

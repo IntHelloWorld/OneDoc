@@ -10,7 +10,7 @@ import {
   listInstalledStyles,
   migrateLegacyStyles,
   pickWorkspaceFolder,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type {
   AppState,
   StoreGet,

@@ -1,16 +1,16 @@
-import { markdownToAst } from "../../lib/markdownCodec";
+import { markdownToAst } from "../../lib/markdown";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
   reconcileBlockIds,
   serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
   isTauriRuntime,
   readOdFile,
   readWorkspaceFile,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type {
   AppState,

@@ -58,8 +58,8 @@ function resetBridgeController(): void {
   bridge.autoAckCommands = true;
 }
 
-vi.mock("../tauriBridge", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../tauriBridge")>();
+vi.mock("../tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tauri")>();
   return {
     ...actual,
     isTauriRuntime: () => bridge.isTauri,
@@ -380,7 +380,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
 
   it("wires Sidecar listeners and executes pi-tool-request -> od_tree / od_read / od_search / od_edit -> tool_call_result", async () => {
     const { useAppStore } = await import("../../store/useAppStore");
-    const { ensurePiSidecarWired } = await import("../agentEngine");
+    const { ensurePiSidecarWired } = await import("../agent");
 
     // Prepare an editable .od document with an embedded asset to verify asset URI hiding
     const store = useAppStore.getState();
@@ -528,7 +528,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
 
   it("blocks od_* edits on read-only .docx / .pdf files and drops stale instanceId tool requests", async () => {
     const { useAppStore } = await import("../../store/useAppStore");
-    const { ensurePiSidecarWired } = await import("../agentEngine");
+    const { ensurePiSidecarWired } = await import("../agent");
 
     bridge.instanceId = 2;
     await ensurePiSidecarWired();
@@ -570,7 +570,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
 
   it("handles full Pi Sidecar agent_event streaming lifecycle (thinking -> tool -> text -> agent_end)", async () => {
     const { useAppStore } = await import("../../store/useAppStore");
-    const { sendAgentPrompt } = await import("../agentEngine");
+    const { sendAgentPrompt } = await import("../agent");
 
     const store = useAppStore.getState();
     store.setProviderConfig({
@@ -643,7 +643,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
 
   it("propagates real boolean isError in Sidecar tool_call_result (true on tool failure, false when content contains '\"error\"') (B2)", async () => {
     const { useAppStore } = await import("../../store/useAppStore");
-    const { ensurePiSidecarWired } = await import("../agentEngine");
+    const { ensurePiSidecarWired } = await import("../agent");
 
     await ensurePiSidecarWired();
 
@@ -708,7 +708,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
   it("accumulates first-chunk SSE tool_calls.function.name once and does not misclassify successful od_search(query='error') as error (B2)", async () => {
     bridge.isTauri = false;
     const { useAppStore } = await import("../../store/useAppStore");
-    const { sendAgentPrompt } = await import("../agentEngine");
+    const { sendAgentPrompt } = await import("../agent");
 
     const store = useAppStore.getState();
     store.setProviderConfig({
@@ -793,7 +793,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
   it("aborts in-flight browser fetch via AbortController when stopAgentExecution() is called in non-Tauri mode (B3)", async () => {
     bridge.isTauri = false;
     const { useAppStore } = await import("../../store/useAppStore");
-    const { sendAgentPrompt, stopAgentExecution } = await import("../agentEngine");
+    const { sendAgentPrompt, stopAgentExecution } = await import("../agent");
 
     const store = useAppStore.getState();
     store.setProviderConfig({

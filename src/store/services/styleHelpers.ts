@@ -3,7 +3,7 @@ import {
   applyStyleOverrides,
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
-} from "../../lib/styleOverrides";
+} from "../../lib/style";
 import type { DocStyleOverrides, StyleProfile } from "../../types/style";
 import type { TemplateUpgradeBanner } from "../types";
 

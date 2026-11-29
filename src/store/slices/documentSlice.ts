@@ -1,14 +1,14 @@
 import {
   findReferencesToChangedNumbers,
   renumberDocumentHeadings,
-} from "../../lib/headingNumbering";
-import { markdownToAst } from "../../lib/markdownCodec";
+} from "../../lib/numbering";
+import { markdownToAst } from "../../lib/markdown";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
   reconcileBlockIds,
   serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type {
   AppState,

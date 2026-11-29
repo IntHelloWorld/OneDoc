@@ -24,7 +24,7 @@ import type {
   StyleProfile,
 } from "../types/style";
 import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
-import type { ChangedNumberReferenceHit } from "../lib/headingNumbering";
+import type { ChangedNumberReferenceHit } from "../lib/numbering";
 import type {
   FileSaveCoordinator,
   SaveWriteIntent,

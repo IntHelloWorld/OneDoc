@@ -32,9 +32,9 @@ import {
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, "..");
-const TAURI_BRIDGE_URL = pathToFileURL(
-  path.join(REPO_ROOT, "src", "lib", "tauriBridge.ts")
-).href;
+const TAURI_DIR_URL = `${pathToFileURL(
+  path.join(REPO_ROOT, "src", "lib", "tauri")
+).href}/`;
 
 // ============================================================================
 // In-Memory Browser Storage & Controllable Tauri Bridge Harness for Real Store
@@ -155,12 +155,21 @@ registerHooks({
             };
           }
         }
+        for (const idx of ["index.ts", "index.tsx", "index.js", "index.mjs"]) {
+          const dirIdx = path.join(candidate, idx);
+          if (fs.existsSync(dirIdx)) {
+            return {
+              url: pathToFileURL(dirIdx).href,
+              shortCircuit: true,
+            };
+          }
+        }
       }
     }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url === TAURI_BRIDGE_URL) {
+    if (url.startsWith(TAURI_DIR_URL)) {
       return {
         format: "module",
         shortCircuit: true,
@@ -217,7 +226,7 @@ const { BUILTIN_STYLE_PRESETS, cloneStyleProfile } = await import(
   "../src/presets/stylePresets.ts"
 );
 const { serializeBlocksWithLineMap } = await import(
-  "../src/lib/odXmlCodec.ts"
+  "../src/lib/odxml/index.ts"
 );
 
 function deferred() {

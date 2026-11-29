@@ -1,5 +1,5 @@
 import { autoFixLintIssues, lintDocument } from "../../lib/docLinter";
-import { findReferencesToChangedNumbers } from "../../lib/headingNumbering";
+import { findReferencesToChangedNumbers } from "../../lib/numbering";
 import {
   checkInstalledFonts,
   exportDocx,
@@ -8,7 +8,7 @@ import {
   isTauriRuntime,
   pickSaveDocxPath,
   pickSavePdfPath,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type {
   DocDocument,
   FontCheckResult,

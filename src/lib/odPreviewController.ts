@@ -1,6 +1,6 @@
 import type { DocDocument } from "../types/document";
 import type { StyleProfile } from "../types/style";
-import { compileOdPreviewBase64 } from "./tauriBridge";
+import { compileOdPreviewBase64 } from "./tauri";
 
 export const DEFAULT_PREVIEW_MAX_ENTRIES = 5;
 export const DEFAULT_PREVIEW_MAX_BYTES = 20 * 1024 * 1024; // 20MB

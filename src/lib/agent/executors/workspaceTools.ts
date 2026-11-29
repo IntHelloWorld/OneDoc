@@ -5,7 +5,7 @@ import {
   isTauriRuntime,
   readTextFile,
   searchWorkspace,
-} from "../../tauriBridge";
+} from "../../tauri";
 import {
   flattenTree,
   resolveWorkspacePath,

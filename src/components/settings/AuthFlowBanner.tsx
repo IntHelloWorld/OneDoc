@@ -6,7 +6,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { cancelPiLogin, respondPiLoginPrompt } from "../../lib/agentEngine";
+import { cancelPiLogin, respondPiLoginPrompt } from "../../lib/agent";
 import { openExternalUrl } from "../../lib/tauri/workspaceApi";
 import type { AuthUiState } from "../../types/agent";
 import { INPUT_CLASS } from "./InferenceControls";

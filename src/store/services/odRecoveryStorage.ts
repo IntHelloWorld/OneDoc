@@ -4,7 +4,7 @@ import {
   isTauriRuntime,
   loadRecoveryDraft,
   saveRecoveryDraft,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { AppState, OdRecoveryDraft } from "../types";
 
 let odRecoveryTimer: ReturnType<typeof setTimeout> | null = null;

@@ -111,15 +111,15 @@ describe("scripts/check-cycles.mjs", () => {
         {
           rel: "src/store/useAppStore.ts",
           source: `
-            import { run } from "../lib/agentEngine";
+            import { run } from "../lib/agent";
             import { Modal } from "../components/Modal";
             export const store = { run, Modal };
           `,
         },
         {
-          rel: "src/lib/agentEngine.ts",
+          rel: "src/lib/agent/index.ts",
           source: `
-            import { store } from "../store/useAppStore";
+            import { store } from "../../store/useAppStore";
             export const run = () => store;
           `,
         },
@@ -131,12 +131,12 @@ describe("scripts/check-cycles.mjs", () => {
           rel: "src/lib/pureAlgo.ts",
           source: `
             import { store } from "../store/useAppStore";
-            import { invoke } from "./tauriBridge";
+            import { invoke } from "./tauri";
             export const x = () => [store, invoke, localStorage.getItem("k")];
           `,
         },
         {
-          rel: "src/lib/tauriBridge.ts",
+          rel: "src/lib/tauri/index.ts",
           source: `export const invoke = () => null;`,
         },
         {
@@ -160,15 +160,15 @@ describe("scripts/check-cycles.mjs", () => {
 
     expect(res.ok).toBe(false);
     expect(res.unexpectedCycles).toEqual([
-      "src/lib/agentEngine.ts -> src/store/useAppStore.ts -> src/lib/agentEngine.ts",
+      "src/lib/agent/index.ts -> src/store/useAppStore.ts -> src/lib/agent/index.ts",
     ]);
     expect(res.unexpectedDagViolations).toEqual([
       "common-no-feature-components: src/components/common/Button.tsx -> src/components/Modal.tsx",
       "common-no-store: src/components/common/Button.tsx -> src/store/useAppStore.ts",
       "pure-lib-no-localstorage: src/lib/pureAlgo.ts",
       "pure-lib-no-store: src/lib/pureAlgo.ts -> src/store/useAppStore.ts",
-      "pure-lib-no-tauri: src/lib/pureAlgo.ts -> src/lib/tauriBridge.ts",
-      "store-no-agent: src/store/useAppStore.ts -> src/lib/agentEngine.ts",
+      "pure-lib-no-tauri: src/lib/pureAlgo.ts -> src/lib/tauri/index.ts",
+      "store-no-agent: src/store/useAppStore.ts -> src/lib/agent/index.ts",
       "store-no-components: src/store/useAppStore.ts -> src/components/Modal.tsx",
       "types-no-upward: src/types/bad.ts -> src/lib/pureAlgo.ts",
     ]);

@@ -7,7 +7,7 @@ import {
 import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import type { DocDocument } from "../../types/document";
 import type {
   AppState,

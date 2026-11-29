@@ -7,11 +7,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useJumpToBlock } from "../../hooks/useJumpToBlock";
-import { computeHeadingDisplay } from "../../lib/headingNumbering";
+import { computeHeadingDisplay } from "../../lib/numbering";
 import {
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import { ReadOnlyExternalNotice } from "../common/ReadOnlyExternalNotice";
 

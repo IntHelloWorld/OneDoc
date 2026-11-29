@@ -84,13 +84,11 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
   };
 
   const tauriDir = path.join(repoRoot, "src/lib/tauri");
-  const tauriApiSources = fs.existsSync(tauriDir)
-    ? fs
-        .readdirSync(tauriDir)
-        .filter((f) => f.endsWith(".ts"))
-        .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf-8"))
-        .join("\n")
-    : fs.readFileSync(path.join(repoRoot, "src/lib/tauriBridge.ts"), "utf-8");
+  const tauriApiSources = fs
+    .readdirSync(tauriDir)
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf-8"))
+    .join("\n");
   const overriddenNames = new Set([
     "isTauriRuntime",
     "piStartSidecar",
@@ -187,7 +185,7 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
   `;
 
   const entrySource = `
-    export * from ${JSON.stringify(path.join(repoRoot, "src/lib/agentEngine.ts"))};
+    export * from ${JSON.stringify(path.join(repoRoot, "src/lib/agent/index.ts"))};
     export { useAppStore } from ${JSON.stringify(path.join(repoRoot, "src/store/useAppStore.ts"))};
   `;
 
@@ -209,10 +207,21 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
           build.onResolve({ filter: /^@onedoc\/agent-protocol$/ }, () => ({
             path: path.join(repoRoot, "agent-sidecar/src/protocol/index.ts"),
           }));
-          build.onResolve({ filter: /tauriBridge$/ }, () => ({
-            path: "virtual:tauriBridge",
-            namespace: "stub",
-          }));
+          build.onResolve({ filter: /^\./ }, (args) => {
+            if (!args.resolveDir) return null;
+            const resolved = path.resolve(args.resolveDir, args.path);
+            const relToTauri = path.relative(tauriDir, resolved);
+            if (
+              relToTauri === "" ||
+              (!relToTauri.startsWith("..") && !path.isAbsolute(relToTauri))
+            ) {
+              return {
+                path: "virtual:tauri",
+                namespace: "stub",
+              };
+            }
+            return null;
+          });
           build.onResolve({ filter: /^@tauri-apps\// }, (args) => ({
             path: args.path,
             namespace: "stub-tauri-pkg",
@@ -2989,12 +2998,12 @@ test("CB-P0-02: busy prompt rejects with [AGENT_BUSY] (0 steers to old model B),
     await runtimeB.agent.waitForIdle();
     assert.deepEqual(rtBCalls, ["model-a"]);
 
-    // (c) Real tauriBridge.ts piSendCommand MUST throw immediately on invalid non-null expectedInstanceId!
+    // (c) Real src/lib/tauri/sidecarApi.ts piSendCommand MUST throw immediately on invalid non-null expectedInstanceId!
     const invokeCalls = [];
     globalThis.__ONEDOC_BRIDGE_INVOKE_LOG__ = invokeCalls;
-    const bridgeOut = path.join(bridgeTmpDir, "tauriBridge.mjs");
+    const bridgeOut = path.join(bridgeTmpDir, "tauriSidecarApi.mjs");
     await esbuild.build({
-      entryPoints: [path.join(repoRoot, "src/lib/tauriBridge.ts")],
+      entryPoints: [path.join(repoRoot, "src/lib/tauri/index.ts")],
       outfile: bridgeOut,
       bundle: true,
       format: "esm",

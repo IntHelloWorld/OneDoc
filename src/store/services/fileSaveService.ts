@@ -3,14 +3,14 @@ import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
   serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+} from "../../lib/odxml";
 import { getBaseName, pathsEqual } from "../../lib/pathUtils";
 import {
   isTauriRuntime,
   pickSaveOdPath,
   writeOdFile,
   writeTextFile,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import {
   canExecuteQueuedAutoSave,
   evaluateSaveCommit,

@@ -3,14 +3,14 @@ import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
-import { normalizeBlocksAgainstProfile } from "../../lib/odXmlCodec";
+import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
   MAX_STYLE_ID_LEN,
   sanitizeStyleId,
   validateStyleProfile,
-} from "../../lib/styleOverrides";
+} from "../../lib/style";
 import {
   deleteInstalledStyle,
   exportStyleOds,
@@ -20,7 +20,7 @@ import {
   pickExportOdsPath,
   pickImportOdsFile,
   saveInstalledStyle,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { AppState, StoreGet, StoreSet } from "../types";

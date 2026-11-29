@@ -10,7 +10,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { useJumpToBlock } from "../../hooks/useJumpToBlock";
-import { sendAgentPrompt } from "../../lib/agentEngine";
+import { sendAgentPrompt } from "../../lib/agent";
 import { useAppStore } from "../../store/useAppStore";
 import type { LintIssue } from "../../types/document";
 import { ReadOnlyExternalNotice } from "../common/ReadOnlyExternalNotice";

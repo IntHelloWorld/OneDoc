@@ -11,7 +11,7 @@ import {
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import type { BlockDiffEntry } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { BlockContent } from "./BlockContent";

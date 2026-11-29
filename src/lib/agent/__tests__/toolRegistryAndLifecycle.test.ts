@@ -4,7 +4,7 @@ import { resetMemoryStorage } from "../../../../tests/setup/memoryStorage";
 
 const sendCommandMock = vi.fn(async () => 1);
 
-vi.mock("../../tauriBridge", () => ({
+vi.mock("../../tauri", () => ({
   isTauriRuntime: () => false,
   piStartSidecar: vi.fn(async () => ({ running: false, instanceId: 0 })),
   piSendCommand: sendCommandMock,

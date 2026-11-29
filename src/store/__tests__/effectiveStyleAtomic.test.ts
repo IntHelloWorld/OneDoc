@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 
-vi.mock("../../lib/tauriBridge", () => ({
+vi.mock("../../lib/tauri", () => ({
   isTauriRuntime: () => false,
   listInstalledStyles: vi.fn(async () => []),
   saveInstalledStyle: vi.fn(async (p) => p),

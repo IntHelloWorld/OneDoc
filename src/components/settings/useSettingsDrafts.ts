@@ -7,7 +7,7 @@ import {
   setPiProviderApiKey,
   syncPiProviderConfig,
   testPiProviderConnection,
-} from "../../lib/agentEngine";
+} from "../../lib/agent";
 import {
   type CustomEndpointDraft,
   describeActiveProvider,

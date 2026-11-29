@@ -1,14 +1,14 @@
 import { memo, type CSSProperties } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
-import { parseInlineRuns } from "../../lib/markdownCodec";
+import { parseInlineRuns } from "../../lib/markdown";
 import {
   buildFontFamily,
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
   specToCss,
   type HeadingDisplayMap,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";

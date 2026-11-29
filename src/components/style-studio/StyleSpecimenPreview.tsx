@@ -1,5 +1,5 @@
 import { Sparkles } from "lucide-react";
-import { buildFontFamily, specToCss } from "../../lib/styleCssMapper";
+import { buildFontFamily, specToCss } from "../../lib/style";
 import type { StyleProfile } from "../../types/style";
 
 export interface StyleSpecimenPreviewProps {

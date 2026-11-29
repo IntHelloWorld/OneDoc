@@ -9,7 +9,8 @@ import type {
   ClearApiKeyResult,
   ConditionalDeleteResult,
 } from "./credentialStore.js";
-import { emitEvent, type RpcEvent, type SerializedAuthPrompt } from "./protocol.js";
+import type { RpcEvent, SerializedAuthPrompt } from "./protocol/index.js";
+import { emitEvent } from "./transport.js";
 import { listProvidersCatalog } from "./streamRouter.js";
 
 interface PendingPrompt {

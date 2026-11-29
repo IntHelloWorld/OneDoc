@@ -7,8 +7,8 @@ import {
   computeHeadingNumbers,
   findReferencesToChangedNumbers,
   type ChangedNumberReferenceHit,
-} from "../../lib/headingNumbering";
-import { normalizeBlocksAgainstProfile } from "../../lib/odXmlCodec";
+} from "../../lib/numbering";
+import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   getBaseName,
   getParentDir,
@@ -19,7 +19,7 @@ import {
 import {
   sanitizeStyleId,
   validateStyleProfile,
-} from "../../lib/styleOverrides";
+} from "../../lib/style";
 import {
   analyzeDocxStyles,
   applyRoleMappingToProfile,
@@ -29,7 +29,7 @@ import {
   pickDocxFile,
   saveInstalledStyle,
   writeOdFile,
-} from "../../lib/tauriBridge";
+} from "../../lib/tauri";
 import type { DocDocument, OdSaveResult } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type {

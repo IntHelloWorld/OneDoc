@@ -11,8 +11,8 @@ import {
   splitHeadingNumPrefix,
   stripAutoNumberingPrefix,
   toChineseNumeral,
-} from "../headingNumbering";
-import { blocksToOdXml, normalizeBlocksAgainstProfile } from "../odXmlCodec";
+} from "../numbering";
+import { blocksToOdXml, normalizeBlocksAgainstProfile } from "../odxml";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import type { DocBlock } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";

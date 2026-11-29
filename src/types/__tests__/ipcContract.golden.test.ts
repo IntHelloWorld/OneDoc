@@ -10,9 +10,8 @@ import type {
   RecoveryDraft,
 } from "../document";
 import type { DocxStyleAnalysis, StyleProfile } from "../style";
-import type { WorkspaceSearchHit } from "../workspace";
+import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../workspace";
 import type { PiSidecarStatus } from "../agent";
-import type { WorkspaceWatchStatus } from "../../lib/tauriBridge";
 import {
   listRepoDir,
   readRepoJsonFile,

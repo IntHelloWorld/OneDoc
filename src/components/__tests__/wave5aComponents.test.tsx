@@ -37,7 +37,7 @@ const mockRuntime = vi.hoisted(() => ({
   isTauriRuntime: vi.fn(() => false),
 }));
 
-vi.mock("../../lib/agentEngine", () => mockAgentEngine);
+vi.mock("../../lib/agent", () => mockAgentEngine);
 vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/tauri/runtime")>();
   return {

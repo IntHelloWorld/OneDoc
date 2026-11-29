@@ -1,9 +1,9 @@
 import { cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import { autoFixLintIssues, lintDocument } from "../../docLinter";
-import { findReferencesToChangedNumbers } from "../../headingNumbering";
+import { findReferencesToChangedNumbers } from "../../numbering";
 import { buildChangedReferenceSummary } from "../../odxml/index";
-import { checkInstalledFonts, isTauriRuntime } from "../../tauriBridge";
+import { checkInstalledFonts, isTauriRuntime } from "../../tauri";
 import type { DocBlock, FontCheckResult } from "../../../types/document";
 import {
   checkEditableDocumentOwnership,

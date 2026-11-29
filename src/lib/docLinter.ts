@@ -11,7 +11,7 @@ import {
   checkHeadingNumberingCompliance,
   renumberDocumentHeadings,
   stripAutoNumberingPrefix,
-} from "./headingNumbering";
+} from "./numbering";
 
 const TABLE_CAPTION_NUM_RE = /^(?:表|Table)\s*(\d+)\s*(.*)$/i;
 const IMAGE_CAPTION_NUM_RE = /^(?:图|Figure|Fig\.?)\s*(\d+)\s*(.*)$/i;

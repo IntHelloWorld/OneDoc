@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, LogIn, LogOut, Sparkles } from "lucide-react";
-import { startPiLogin } from "../../lib/agentEngine";
+import { startPiLogin } from "../../lib/agent";
 import type {
   AuthUiState,
   ModelApiProtocol,

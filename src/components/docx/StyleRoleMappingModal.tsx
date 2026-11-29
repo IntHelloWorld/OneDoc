@@ -13,8 +13,8 @@ import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
-import { validateStyleProfile } from "../../lib/styleOverrides";
-import { applyRoleMappingToProfile } from "../../lib/tauriBridge";
+import { validateStyleProfile } from "../../lib/style";
+import { applyRoleMappingToProfile } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import type { InferredRole, StyleProfile } from "../../types/style";
 import { ModalDialog } from "../common/ModalDialog";

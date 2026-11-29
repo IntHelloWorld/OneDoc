@@ -5,7 +5,7 @@ import {
   scrubLegacyCustomDraftApiKey,
 } from "../../lib/providerUtils";
 import { pathsEqual } from "../../lib/pathUtils";
-import { scanWorkspace } from "../../lib/tauriBridge";
+import { scanWorkspace } from "../../lib/tauri";
 import {
   FileSaveCoordinator,
   WorkspaceScanCoordinator,

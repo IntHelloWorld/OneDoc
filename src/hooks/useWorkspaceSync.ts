@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { bindAgentStoreLifecycle, initPiSidecar } from "../lib/agentEngine";
+import { bindAgentStoreLifecycle, initPiSidecar } from "../lib/agent";
 import { isTauriRuntime } from "../lib/tauri/runtime";
 import {
   getWorkspaceWatchStatus,

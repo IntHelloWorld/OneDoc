@@ -4,7 +4,7 @@ import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
-} from "../../lib/styleCssMapper";
+} from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import {
