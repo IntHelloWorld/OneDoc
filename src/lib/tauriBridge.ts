@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { PiSidecarStatus } from "../types/agent";
+import type { PiSidecarExitEvent, PiSidecarStatus } from "../types/agent";
 import type {
   DocBlock,
   DocDocument,
@@ -595,4 +595,12 @@ export async function subscribePiToolRequest(
       handler(ev.payload);
     }
   );
+}
+
+export async function subscribePiSidecarExit(
+  handler: (ev: PiSidecarExitEvent) => void
+): Promise<UnlistenFn> {
+  return listen<PiSidecarExitEvent>("pi-sidecar-exit", (ev) => {
+    handler(ev.payload);
+  });
 }

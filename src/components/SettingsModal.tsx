@@ -256,7 +256,9 @@ function AuthFlowBanner({
             {authFlow.status === "running"
               ? "正在进行 OAuth 授权登录..."
               : authFlow.status === "success"
-              ? "订阅登录成功（已自动激活）"
+              ? authFlow.autoActivated === false
+                ? "订阅登录成功（已保留当前手动配置）"
+                : "订阅登录成功（已自动激活）"
               : "登录未完成"}
           </span>
         </div>
@@ -871,11 +873,17 @@ export function SettingsModal() {
     setApplying(true);
     try {
       if (p.hasStoredApiKey) {
-        const logoutRes = await logoutPiProvider(p.id, "api_key");
-        if (logoutRes.reason === "type_mismatch") {
-          throw new Error(
-            `${p.name} 的本地凭证类型已变更，已中止清除操作，请刷新后重试`
-          );
+        if (p.hasStoredConfig) {
+          // Preserve stored env/identity config (e.g. Vertex project/location)
+          // while clearing only the overriding manual API key.
+          await setPiProviderApiKey(p.id, "");
+        } else {
+          const logoutRes = await logoutPiProvider(p.id, "api_key");
+          if (logoutRes.reason === "type_mismatch") {
+            throw new Error(
+              `${p.name} 的本地凭证类型已变更，已中止清除操作，请刷新后重试`
+            );
+          }
         }
       }
       await activateConfig(
@@ -1748,16 +1756,23 @@ export function SettingsModal() {
                                   本地密钥
                                 </span>
                               )}
+                              {!p.hasStoredApiKey && p.hasStoredConfig && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-sky-50/90 text-sky-700 border border-sky-200/60">
+                                  本地身份配置
+                                </span>
+                              )}
                               {p.envApiKeySource && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-teal-50/90 text-teal-700 border border-teal-200/60">
                                   环境变量 · {p.envApiKeySource}
                                 </span>
                               )}
-                              {!p.envApiKeySource && p.ambientAuthSource && (
-                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50/90 text-sky-700 border border-sky-200/60">
-                                  系统身份 · {p.ambientAuthSource}
-                                </span>
-                              )}
+                              {!p.envApiKeySource &&
+                                !p.hasStoredConfig &&
+                                p.ambientAuthSource && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50/90 text-sky-700 border border-sky-200/60">
+                                    系统身份 · {p.ambientAuthSource}
+                                  </span>
+                                )}
                               {p.apiKeyProbeError && (
                                 <span
                                   title={p.apiKeyProbeError}
@@ -1811,6 +1826,13 @@ export function SettingsModal() {
                           ? "本地 API Key 已就绪"
                           : selectedApiProvider.envApiKeySource
                           ? `环境变量 ${selectedApiProvider.envApiKeySource} 已就绪`
+                          : selectedApiProvider.hasStoredConfig
+                          ? selectedApiProvider.apiKeyAuthenticated
+                            ? `本地身份配置 (${
+                                selectedApiProvider.ambientAuthSource ||
+                                "auth.json"
+                              }) 已就绪`
+                            : "已存本地身份配置（缺少系统 ADC / 密钥）"
                           : selectedApiProvider.ambientAuthSource
                           ? `系统环境身份 (${selectedApiProvider.ambientAuthSource}) 已就绪`
                           : selectedApiProvider.apiKeyProbeError
@@ -1840,12 +1862,28 @@ export function SettingsModal() {
                           </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              void handleLogoutProvider(
-                                selectedApiProvider.id,
-                                "api_key"
-                              )
-                            }
+                            onClick={() => {
+                              if (selectedApiProvider.hasStoredConfig) {
+                                void setPiProviderApiKey(
+                                  selectedApiProvider.id,
+                                  ""
+                                ).catch((err) => {
+                                  showToast(
+                                    "error",
+                                    `清除本地密钥失败: ${
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err)
+                                    }`
+                                  );
+                                });
+                              } else {
+                                void handleLogoutProvider(
+                                  selectedApiProvider.id,
+                                  "api_key"
+                                );
+                              }
+                            }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -1865,6 +1903,23 @@ export function SettingsModal() {
                               {selectedApiProvider.envApiKeySource}
                             </code>
                             ，无需再输入 API Key，可直接启用。
+                          </span>
+                        </div>
+                      ) : selectedApiProvider.hasStoredConfig ? (
+                        <div className="text-[11.5px] text-sky-800 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                          <span>
+                            已检测到本地存储的身份/环境配置（
+                            <code className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200/70 font-mono text-[10.5px]">
+                              auth.json env
+                            </code>
+                            {selectedApiProvider.ambientAuthSource
+                              ? ` · ${selectedApiProvider.ambientAuthSource}`
+                              : ""}
+                            ），不含明文 API Key；
+                            {selectedApiProvider.apiKeyAuthenticated
+                              ? "可直接启用或保存手动 API Key。"
+                              : "当前尚未检测到对应系统 ADC 凭证，请登录 ADC 或保存手动 API Key。"}
                           </span>
                         </div>
                       ) : selectedApiProvider.ambientAuthSource ? (

@@ -45,19 +45,17 @@ export interface ProviderCatalogItem {
   name: string;
   hasOAuth: boolean;
   oauthName?: string;
-  oauthLabel?: string;
-  isSubscription?: boolean;
   hasApiKey: boolean;
   oauthAuthenticated: boolean;
+  /** True ONLY when auth.json stores an actual non-empty API key string. */
   hasStoredApiKey: boolean;
+  /** True when auth.json stores a provider env/identity config (e.g. Vertex project/location). */
+  hasStoredConfig: boolean;
   /** Genuine environment-variable API key / token name (e.g. ANTHROPIC_API_KEY). */
   envApiKeySource?: string;
-  /** Ambient SDK identity / role / profile (e.g. gcloud ADC, ECS task role, AWS_PROFILE). */
+  /** Ambient SDK identity / role / profile or stored identity config (e.g. gcloud ADC, ECS task role, AWS_PROFILE). */
   ambientAuthSource?: string;
   apiKeyAuthenticated: boolean;
-  authenticated: boolean;
-  authType?: "oauth" | "api_key";
-  authSource?: string;
   /** Per-channel isolated probe errors (distinct from unauthenticated). */
   oauthProbeError?: string;
   apiKeyProbeError?: string;
@@ -93,6 +91,7 @@ export interface AuthUiState {
   progressMessages: string[];
   prompt?: AuthPromptUi;
   status: "idle" | "running" | "success" | "error";
+  autoActivated?: boolean;
   error?: string;
 }
 
@@ -124,7 +123,14 @@ export interface AttachedContextFile {
 
 export interface PiSidecarStatus {
   running: boolean;
+  instanceId?: number;
   entryPath?: string | null;
+  lastError?: string | null;
+}
+
+export interface PiSidecarExitEvent {
+  instanceId: number;
+  reason: string;
   lastError?: string | null;
 }
 

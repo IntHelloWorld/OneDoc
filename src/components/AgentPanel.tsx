@@ -703,11 +703,13 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void deleteAgentSession(s.sessionId).then(() => {
-                          if (historyOpen) {
-                            void refreshAgentSessions(docOnlySessions);
+                        void deleteAgentSession(s.sessionId, docOnlySessions).then(
+                          (deleted) => {
+                            if (deleted && historyOpen) {
+                              void refreshAgentSessions(docOnlySessions);
+                            }
                           }
-                        });
+                        );
                       }}
                       title="删除会话记录"
                       aria-label="删除会话"

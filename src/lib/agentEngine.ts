@@ -34,6 +34,7 @@ import {
   searchWorkspace,
   subscribeLlmStream,
   subscribePiAgentEvent,
+  subscribePiSidecarExit,
   subscribePiToolRequest,
 } from "./tauriBridge";
 import {
@@ -48,6 +49,7 @@ import {
 import type {
   AgentMessage,
   AuthPromptUi,
+  PiSidecarExitEvent,
   ProviderCatalogItem,
   ProviderConfig,
   ProviderMode,
@@ -2326,12 +2328,12 @@ async function runSingleLlmTurn(
     catalog: [],
     migrationPending: isStoredLegacyMigrationPending(),
   });
-  if (!browserCheck.ok || !browserCheck.normalizedBaseUrl) {
+  if (!browserCheck.ok || !browserCheck.chatCompletionsUrl) {
     throw new Error(
       browserCheck.reason || "浏览器预览模式不支持当前模型配置"
     );
   }
-  const endpoint = `${browserCheck.normalizedBaseUrl}/chat/completions`;
+  const endpoint = browserCheck.chatCompletionsUrl;
   const resp = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -2384,7 +2386,46 @@ async function runSingleLlmTurn(
 // Pi Agent Sidecar RPC Client (Tauri desktop mode)
 // =========================================================================
 
-let wiringPromise: Promise<void> | null = null;
+export type RpcCommandOutcome =
+  | "rejected"
+  | "transport_error"
+  | "unknown_disconnected"
+  | "unknown_timeout";
+
+export class RpcCommandError extends Error {
+  readonly outcome: RpcCommandOutcome;
+  readonly command: string;
+  readonly requestId: string;
+  readonly instanceId: number | null;
+
+  constructor(
+    outcome: RpcCommandOutcome,
+    command: string,
+    requestId: string,
+    instanceId: number | null,
+    message: string
+  ) {
+    super(message);
+    this.name = "RpcCommandError";
+    this.outcome = outcome;
+    this.command = command;
+    this.requestId = requestId;
+    this.instanceId = instanceId;
+  }
+}
+
+interface ActiveLoginIntent {
+  loginId: string;
+  generation: number;
+  activationVersion: number;
+  initialConfigSig: string;
+  providerId: string;
+  authType: "oauth" | "api_key";
+}
+
+let listenersWiredPromise: Promise<void> | null = null;
+let startSidecarPromise: Promise<void> | null = null;
+let currentSidecarInstanceId: number | null = null;
 let activeAssistantMsgId: string | null = null;
 let needTurnParagraphBreak = false;
 let pendingNewAssistantBubble = false;
@@ -2393,21 +2434,43 @@ let lastSessionDocOnly = false;
 let rpcRequestCounter = 0;
 let legacyMigrationInFlight = false;
 let lastReportedAuthStoreError: string | null = null;
+let reconcileInFlight = false;
+let activeLoginGeneration = 0;
+let configActivationVersion = 0;
+let activeLoginIntent: ActiveLoginIntent | null = null;
 
 const pendingConnTests = new Map<
   string,
-  { resolve: (res: { ok: boolean; message: string }) => void; timer: number }
+  {
+    instanceId: number | null;
+    resolve: (res: { ok: boolean; message: string }) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
 >();
 
 const pendingRpcCommands = new Map<
   string,
   {
     command: string;
+    instanceId: number | null;
     resolve: (data: unknown) => void;
     reject: (err: Error) => void;
-    timer: number;
+    timer: ReturnType<typeof setTimeout>;
   }
 >();
+
+function getProviderConfigSignature(cfg: ProviderConfig): string {
+  return JSON.stringify([
+    cfg.mode,
+    cfg.id,
+    cfg.api,
+    cfg.baseUrl.trim(),
+    cfg.apiKey,
+    cfg.model.trim(),
+    cfg.temperature,
+    cfg.thinkingLevel,
+  ]);
+}
 
 function readRawSavedProviderConfig(): string | null {
   try {
@@ -2424,30 +2487,162 @@ function isStoredLegacyMigrationPending(): boolean {
   );
 }
 
+function scheduleStateReconcileAfterUnknownOutcome(
+  affectedCommands: Iterable<string>
+): void {
+  if (!isTauriRuntime() || reconcileInFlight) return;
+  const cmds = new Set(affectedCommands);
+  const needsProviders =
+    cmds.has("set_api_key") ||
+    cmds.has("logout") ||
+    cmds.has("list_providers");
+  const needsState =
+    cmds.has("configure") || cmds.has("reset") || cmds.has("load_session");
+  const needsSessions =
+    cmds.has("delete_session") || cmds.has("load_session") || cmds.has("reset");
+  if (!needsProviders && !needsState && !needsSessions) return;
+
+  reconcileInFlight = true;
+  void (async () => {
+    try {
+      await ensurePiListenersWired();
+      const status = await piStartSidecar();
+      if (typeof status.instanceId === "number") {
+        currentSidecarInstanceId = status.instanceId;
+      }
+      useAppStore.getState().setPiSidecarStatus(status);
+      if (needsProviders) {
+        await piSendCommand({ type: "list_providers" });
+      }
+      if (needsState) {
+        await piSendCommand({ type: "get_state" });
+      }
+      if (needsSessions) {
+        const st = useAppStore.getState();
+        if (st.workspacePath) {
+          await piSendCommand({
+            type: "list_sessions",
+            workspacePath: st.workspacePath,
+            docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn(
+        "[agentEngine] Failed to reconcile real state after sidecar disconnect/timeout:",
+        err
+      );
+    } finally {
+      reconcileInFlight = false;
+    }
+  })();
+}
+
+function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
+  const exitedInstanceId =
+    typeof ev.instanceId === "number" ? ev.instanceId : currentSidecarInstanceId ?? 0;
+  const reason = ev.reason || "Sidecar 连接已断开";
+  const store = useAppStore.getState();
+
+  if (
+    currentSidecarInstanceId === null ||
+    exitedInstanceId >= currentSidecarInstanceId
+  ) {
+    store.setPiSidecarStatus({
+      ...store.piSidecarStatus,
+      running: false,
+      instanceId: exitedInstanceId || store.piSidecarStatus.instanceId,
+      lastError: ev.lastError || reason,
+    });
+  }
+
+  if (activeAssistantMsgId) {
+    store.updateMessage(activeAssistantMsgId, {
+      error: `Pi Sidecar 连接已断开 (${reason})`,
+      isStreaming: false,
+    });
+    activeAssistantMsgId = null;
+    needTurnParagraphBreak = false;
+    pendingNewAssistantBubble = false;
+    store.setQueuedSteerCount(0);
+    store.setAgentRunning(false, null);
+  }
+
+  const affectedCommands = new Set<string>();
+  for (const [reqId, waiter] of Array.from(pendingRpcCommands.entries())) {
+    if (waiter.instanceId === null || waiter.instanceId <= exitedInstanceId) {
+      globalThis.clearTimeout(waiter.timer);
+      pendingRpcCommands.delete(reqId);
+      affectedCommands.add(waiter.command);
+      waiter.reject(
+        new RpcCommandError(
+          "unknown_disconnected",
+          waiter.command,
+          reqId,
+          exitedInstanceId,
+          `Pi Sidecar 实例 #${exitedInstanceId} 已断开 (${reason})，指令 ${waiter.command} 的真实提交状态未知，已触发状态核对`
+        )
+      );
+    }
+  }
+
+  for (const [reqId, waiter] of Array.from(pendingConnTests.entries())) {
+    if (waiter.instanceId === null || waiter.instanceId <= exitedInstanceId) {
+      globalThis.clearTimeout(waiter.timer);
+      pendingConnTests.delete(reqId);
+      waiter.resolve({
+        ok: false,
+        message: `Pi Sidecar 连接已断开 (${reason})`,
+      });
+    }
+  }
+
+  if (affectedCommands.size > 0) {
+    scheduleStateReconcileAfterUnknownOutcome(affectedCommands);
+  }
+}
+
 function sendPiCommandWithAck<T = unknown>(
   cmd: Record<string, unknown> & { type: string },
   timeoutMs = 15000
 ): Promise<T> {
   const requestId = `rpc-${cmd.type}-${Date.now()}-${++rpcRequestCounter}`;
+  const instanceId = currentSidecarInstanceId;
   return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       pendingRpcCommands.delete(requestId);
+      scheduleStateReconcileAfterUnknownOutcome([cmd.type]);
       reject(
-        new Error(`Pi Sidecar 指令 ${cmd.type} 等待确认超时 (${timeoutMs}ms)`)
+        new RpcCommandError(
+          "unknown_timeout",
+          cmd.type,
+          requestId,
+          instanceId,
+          `Pi Sidecar 指令 ${cmd.type} 等待确认超时 (${timeoutMs}ms)，操作可能已在后台提交，正在重新核对真实状态`
+        )
       );
     }, timeoutMs);
 
     pendingRpcCommands.set(requestId, {
       command: cmd.type,
+      instanceId,
       resolve: (data) => resolve(data as T),
       reject,
       timer,
     });
 
     void piSendCommand({ ...cmd, requestId }).catch((err) => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       pendingRpcCommands.delete(requestId);
-      reject(err instanceof Error ? err : new Error(String(err)));
+      reject(
+        new RpcCommandError(
+          "transport_error",
+          cmd.type,
+          requestId,
+          instanceId,
+          err instanceof Error ? err.message : String(err)
+        )
+      );
     });
   });
 }
@@ -2478,11 +2673,21 @@ function buildConfigureCommand(cfg: ProviderConfig) {
 function handlePiRpcEvent(ev: Record<string, unknown>): void {
   const store = useAppStore.getState();
   const evType = String(ev.type ?? "");
+  if (
+    typeof ev.sidecarInstanceId === "number" &&
+    (currentSidecarInstanceId === null ||
+      ev.sidecarInstanceId > currentSidecarInstanceId)
+  ) {
+    currentSidecarInstanceId = ev.sidecarInstanceId;
+  }
 
   if (evType === "ready" || evType === "state") {
     store.setPiSidecarStatus({
       ...store.piSidecarStatus,
       running: true,
+      ...(currentSidecarInstanceId !== null
+        ? { instanceId: currentSidecarInstanceId }
+        : {}),
       lastError: null,
     });
     if (evType === "state" && typeof ev.sessionId === "string" && ev.sessionId) {
@@ -2527,16 +2732,44 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
   }
 
   if (evType === "command_result") {
-    const reqId = String(ev.requestId ?? "");
-    const waiter = pendingRpcCommands.get(reqId);
+    const reqId = typeof ev.requestId === "string" ? ev.requestId : "";
+    const waiter = reqId ? pendingRpcCommands.get(reqId) : undefined;
     if (waiter) {
-      window.clearTimeout(waiter.timer);
+      globalThis.clearTimeout(waiter.timer);
       pendingRpcCommands.delete(reqId);
+      if (typeof ev.ok !== "boolean") {
+        waiter.reject(
+          new RpcCommandError(
+            "rejected",
+            waiter.command,
+            reqId,
+            waiter.instanceId,
+            `Pi Sidecar 返回了无效的 command_result ACK（缺少布尔 ok 字段）`
+          )
+        );
+        return;
+      }
+      if (typeof ev.command === "string" && ev.command !== waiter.command) {
+        waiter.reject(
+          new RpcCommandError(
+            "rejected",
+            waiter.command,
+            reqId,
+            waiter.instanceId,
+            `Pi Sidecar 返回的 command_result 指令名不匹配（期望 ${waiter.command}，收到 ${ev.command}）`
+          )
+        );
+        return;
+      }
       if (ev.ok) {
         waiter.resolve(ev.data);
       } else {
         waiter.reject(
-          new Error(
+          new RpcCommandError(
+            "rejected",
+            waiter.command,
+            reqId,
+            waiter.instanceId,
             String(ev.error || `Pi Sidecar 指令 ${waiter.command} 执行失败`)
           )
         );
@@ -2573,13 +2806,22 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         isLegacyProviderMigrationPending(rawSaved, DEFAULT_PROVIDER_CONFIG)
       ) {
         legacyMigrationInFlight = true;
+        const expectedActVer = configActivationVersion;
+        const expectedSig = getProviderConfigSignature(store.providerConfig);
         const migratedCfg = completeLegacyBuiltinMigration(
           store.providerConfig,
           providers
         );
         void sendPiCommandWithAck(buildConfigureCommand(migratedCfg))
           .then(() => {
-            useAppStore.getState().setProviderConfig(migratedCfg);
+            const latest = useAppStore.getState();
+            if (
+              configActivationVersion !== expectedActVer ||
+              getProviderConfigSignature(latest.providerConfig) !== expectedSig
+            ) {
+              return;
+            }
+            latest.setProviderConfig(migratedCfg);
           })
           .catch((err) => {
             useAppStore
@@ -2599,7 +2841,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     }
 
     // First launch (no explicit config saved): auto-adopt ONLY already-logged-in
-    // OAuth subscription, stored local API key, or genuine env API key (never ambient ADC/role)
+    // OAuth subscription, stored real API key, or genuine env API key (never ambient ADC/role or env-only stored config)
     if (!isProviderConfigReady(store.providerConfig, providers, true)) {
       const firstOAuth = providers.find(
         (p) => p.oauthAuthenticated && p.oauthModels.length > 0
@@ -2616,6 +2858,8 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         const channelModels = getCatalogModelsForMode(chosen, nextMode);
         const m = channelModels[0];
         if (m) {
+          const expectedActVer = configActivationVersion;
+          const expectedSig = getProviderConfigSignature(store.providerConfig);
           const nextCfg: ProviderConfig = {
             ...store.providerConfig,
             mode: nextMode,
@@ -2631,7 +2875,14 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
           };
           void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
             .then(() => {
-              useAppStore.getState().setProviderConfig(nextCfg);
+              const latest = useAppStore.getState();
+              if (
+                configActivationVersion !== expectedActVer ||
+                getProviderConfigSignature(latest.providerConfig) !== expectedSig
+              ) {
+                return;
+              }
+              latest.setProviderConfig(nextCfg);
             })
             .catch((err) => {
               console.warn(
@@ -2723,10 +2974,52 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const providerId = String(ev.providerId ?? "");
     const credType = String(ev.credentialType ?? "oauth");
     const flow = store.authFlow;
+    const intent = activeLoginIntent;
+
+    // Checkpoint 1 (M07): stale, cancelled, or superseded login completion MUST NOT
+    // mutate active authFlow, send configure, or overwrite providerConfig.
+    if (!loginId || !intent || intent.loginId !== loginId || !flow || flow.loginId !== loginId) {
+      return;
+    }
+
     const providerLabel =
-      flow?.providerName ||
+      flow.providerName ||
       store.providerCatalog.find((p) => p.id === providerId)?.name ||
       providerId;
+
+    const currentConfigSig = getProviderConfigSignature(store.providerConfig);
+    const manualActivationOccurred =
+      configActivationVersion !== intent.activationVersion ||
+      currentConfigSig !== intent.initialConfigSig;
+
+    if (manualActivationOccurred) {
+      store.setAuthFlow((prev) => {
+        if (!prev || prev.loginId !== loginId) return prev;
+        return {
+          ...prev,
+          prompt: undefined,
+          status: "success",
+          autoActivated: false,
+        };
+      });
+      if (
+        activeLoginIntent?.loginId === loginId &&
+        activeLoginIntent?.generation === intent.generation
+      ) {
+        activeLoginIntent = null;
+      }
+      store.showToast(
+        "info",
+        credType === "oauth"
+          ? `已登录 ${providerLabel}（订阅账号 OAuth），保留您期间手动启用的模型配置`
+          : `已配置 ${providerLabel}（API Key），保留您期间手动启用的模型配置`
+      );
+      return;
+    }
+
+    const expectedGeneration = intent.generation;
+    const expectedActivationVersion = intent.activationVersion;
+    const expectedConfigSig = intent.initialConfigSig;
 
     store.setAuthFlow((prev) => {
       if (!prev || prev.loginId !== loginId) return prev;
@@ -2734,6 +3027,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         ...prev,
         prompt: undefined,
         status: "success",
+        autoActivated: true,
       };
     });
 
@@ -2761,7 +3055,27 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       };
       void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
         .then(() => {
+          // Checkpoint 2 (M07): re-verify login generation and manual activation intent
+          // AFTER configure ACK arrives and BEFORE committing providerConfig!
           const latestStore = useAppStore.getState();
+          const stillCurrentIntent =
+            activeLoginIntent?.loginId === loginId &&
+            activeLoginIntent?.generation === expectedGeneration &&
+            configActivationVersion === expectedActivationVersion &&
+            latestStore.authFlow?.loginId === loginId &&
+            getProviderConfigSignature(latestStore.providerConfig) ===
+              expectedConfigSig;
+          if (!stillCurrentIntent) {
+            // If login was cancelled or superseded without a newer manual configure,
+            // restore sidecar to the still-active UI providerConfig.
+            if (configActivationVersion === expectedActivationVersion) {
+              void sendPiCommandWithAck(
+                buildConfigureCommand(latestStore.providerConfig)
+              ).catch(() => {});
+            }
+            return;
+          }
+          activeLoginIntent = null;
           latestStore.setProviderConfig(nextCfg);
           latestStore.showToast(
             "success",
@@ -2771,16 +3085,29 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
           );
         })
         .catch((err) => {
-          useAppStore
-            .getState()
-            .showToast(
+          const latestStore = useAppStore.getState();
+          if (
+            activeLoginIntent?.loginId === loginId &&
+            activeLoginIntent?.generation === expectedGeneration
+          ) {
+            activeLoginIntent = null;
+          }
+          if (latestStore.authFlow?.loginId === loginId) {
+            latestStore.showToast(
               "error",
               `登录成功，但自动激活 ${providerLabel} 失败: ${
                 err instanceof Error ? err.message : String(err)
               }`
             );
+          }
         });
     } else {
+      if (
+        activeLoginIntent?.loginId === loginId &&
+        activeLoginIntent?.generation === expectedGeneration
+      ) {
+        activeLoginIntent = null;
+      }
       store.showToast(
         "success",
         credType === "oauth"
@@ -2794,6 +3121,9 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
   if (evType === "auth_error") {
     const loginId = String(ev.loginId ?? "");
     const errMsg = String(ev.error ?? "登录失败");
+    if (activeLoginIntent?.loginId === loginId) {
+      activeLoginIntent = null;
+    }
     store.setAuthFlow((prev) => {
       if (!prev || prev.loginId !== loginId) return prev;
       return {
@@ -2810,7 +3140,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const reqId = String(ev.requestId ?? "");
     const waiter = pendingConnTests.get(reqId);
     if (waiter) {
-      window.clearTimeout(waiter.timer);
+      globalThis.clearTimeout(waiter.timer);
       pendingConnTests.delete(reqId);
       waiter.resolve({
         ok: Boolean(ev.ok),
@@ -2953,11 +3283,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
   }
 }
 
-export async function ensurePiSidecarWired(): Promise<void> {
+async function ensurePiListenersWired(): Promise<void> {
   if (!isTauriRuntime()) return;
-  if (wiringPromise) return wiringPromise;
+  if (listenersWiredPromise) return listenersWiredPromise;
 
-  wiringPromise = (async () => {
+  listenersWiredPromise = (async () => {
     await subscribePiToolRequest(async (req) => {
       try {
         const result = await executeTool(
@@ -2984,7 +3314,36 @@ export async function ensurePiSidecarWired(): Promise<void> {
       handlePiRpcEvent(ev);
     });
 
+    await subscribePiSidecarExit((ev) => {
+      handlePiSidecarExit(ev);
+    });
+  })().catch((err) => {
+    listenersWiredPromise = null;
+    throw err;
+  });
+
+  return listenersWiredPromise;
+}
+
+export async function ensurePiSidecarWired(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  if (
+    listenersWiredPromise &&
+    useAppStore.getState().piSidecarStatus.running &&
+    currentSidecarInstanceId !== null
+  ) {
+    await listenersWiredPromise;
+    return;
+  }
+  if (startSidecarPromise) return startSidecarPromise;
+
+  startSidecarPromise = (async () => {
+    await ensurePiListenersWired();
+
     const status = await piStartSidecar();
+    if (typeof status.instanceId === "number") {
+      currentSidecarInstanceId = status.instanceId;
+    }
     useAppStore.getState().setPiSidecarStatus(status);
     // Do NOT send ambiguous legacy configs before catalog migration finishes
     if (!isStoredLegacyMigrationPending()) {
@@ -3011,16 +3370,22 @@ export async function ensurePiSidecarWired(): Promise<void> {
         docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
       });
     }
-  })().catch((err) => {
-    wiringPromise = null;
-    useAppStore.getState().setPiSidecarStatus({
-      running: false,
-      lastError: String(err),
+  })()
+    .catch((err) => {
+      useAppStore.getState().setPiSidecarStatus({
+        running: false,
+        ...(currentSidecarInstanceId !== null
+          ? { instanceId: currentSidecarInstanceId }
+          : {}),
+        lastError: String(err),
+      });
+      throw err;
+    })
+    .finally(() => {
+      startSidecarPromise = null;
     });
-    throw err;
-  });
 
-  return wiringPromise;
+  return startSidecarPromise;
 }
 
 export async function initPiSidecar(): Promise<void> {
@@ -3035,6 +3400,9 @@ export async function initPiSidecar(): Promise<void> {
 }
 
 export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
+  // Record explicit user activation intent immediately so any in-flight OAuth
+  // login completion cannot overwrite the user's chosen config.
+  configActivationVersion += 1;
   if (!isTauriRuntime()) {
     const check = validateProviderExecution(cfg, {
       isDesktop: false,
@@ -3072,7 +3440,7 @@ export async function loadAgentSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime() || !sessionId) return;
   const st = useAppStore.getState();
   await ensurePiSidecarWired();
-  await piSendCommand({
+  await sendPiCommandWithAck({
     type: "load_session",
     workspacePath: st.workspacePath,
     sessionId,
@@ -3082,23 +3450,38 @@ export async function loadAgentSession(sessionId: string): Promise<void> {
 export async function deleteAgentSession(
   sessionId: string,
   docOnly?: boolean
-): Promise<void> {
+): Promise<boolean> {
   if (docOnly !== undefined) {
     lastSessionDocOnly = docOnly;
   }
-  if (!isTauriRuntime() || !sessionId) return;
+  if (!isTauriRuntime() || !sessionId) return false;
   const st = useAppStore.getState();
   await ensurePiSidecarWired();
-  if (st.activeSessionId === sessionId) {
-    st.setActiveSessionId(null);
-    st.setMessages([]);
+  try {
+    await sendPiCommandWithAck({
+      type: "delete_session",
+      workspacePath: st.workspacePath,
+      sessionId,
+      docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+    });
+  } catch (err) {
+    useAppStore
+      .getState()
+      .showToast(
+        "error",
+        `删除会话失败（当前对话未清空）: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    return false;
   }
-  await piSendCommand({
-    type: "delete_session",
-    workspacePath: st.workspacePath,
-    sessionId,
-    docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
-  });
+  // Only clear active session UI AFTER backend ACK confirms deletion succeeded.
+  const latest = useAppStore.getState();
+  if (latest.activeSessionId === sessionId) {
+    latest.setActiveSessionId(null);
+    latest.setMessages([]);
+  }
+  return true;
 }
 
 export async function switchDocumentSession(docKey: string | null): Promise<void> {
@@ -3117,7 +3500,7 @@ export async function switchDocumentSession(docKey: string | null): Promise<void
   if (!isTauriRuntime()) return;
   try {
     await ensurePiSidecarWired();
-    await piSendCommand({ type: "reset", docKey });
+    await sendPiCommandWithAck({ type: "reset", docKey });
     if (store.workspacePath) {
       await refreshAgentSessions();
     }
@@ -3137,13 +3520,13 @@ export async function testPiProviderConnection(
   });
 
   if (!desktop) {
-    if (!check.ok || !check.normalizedBaseUrl) {
+    if (!check.ok || !check.chatCompletionsUrl) {
       return {
         ok: false,
         message: check.reason || "浏览器预览模式不支持当前模型配置",
       };
     }
-    const endpoint = `${check.normalizedBaseUrl}/chat/completions`;
+    const endpoint = check.chatCompletionsUrl;
     const resp = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -3171,24 +3554,25 @@ export async function testPiProviderConnection(
 
   await ensurePiSidecarWired();
   const requestId = `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const instanceId = currentSidecarInstanceId;
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       pendingConnTests.delete(requestId);
       resolve({ ok: false, message: "连接测试超时 (25s)" });
     }, 25000);
 
-    pendingConnTests.set(requestId, { resolve, timer });
+    pendingConnTests.set(requestId, { instanceId, resolve, timer });
     void piSendCommand({
       type: "test_connection",
       requestId,
       mode: cfg.mode,
       provider: cfg.id || "anthropic",
       api: cfg.api || "openai-completions",
-      baseUrl: cfg.baseUrl,
-      apiKey: cfg.apiKey,
+      baseUrl: cfg.mode === "custom" ? check.normalizedBaseUrl || cfg.baseUrl : "",
+      apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
       model: cfg.model,
     }).catch((err) => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       pendingConnTests.delete(requestId);
       resolve({ ok: false, message: String(err) });
     });
@@ -3214,6 +3598,18 @@ export async function startPiLogin(
   }
   await ensurePiSidecarWired();
   const loginId = `login-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const generation = ++activeLoginGeneration;
+  const initialConfigSig = getProviderConfigSignature(
+    useAppStore.getState().providerConfig
+  );
+  activeLoginIntent = {
+    loginId,
+    generation,
+    activationVersion: configActivationVersion,
+    initialConfigSig,
+    providerId,
+    authType,
+  };
   useAppStore.getState().setAuthFlow({
     loginId,
     providerId,
@@ -3221,12 +3617,31 @@ export async function startPiLogin(
     progressMessages: ["正在初始化认证流程..."],
     status: "running",
   });
-  await piSendCommand({
-    type: "login_start",
-    loginId,
-    providerId,
-    authType,
-  });
+  try {
+    await piSendCommand({
+      type: "login_start",
+      loginId,
+      providerId,
+      authType,
+    });
+  } catch (err) {
+    if (
+      activeLoginIntent?.loginId === loginId &&
+      activeLoginIntent?.generation === generation
+    ) {
+      activeLoginIntent = null;
+    }
+    useAppStore.getState().setAuthFlow((prev) =>
+      prev?.loginId === loginId
+        ? {
+            ...prev,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+          }
+        : prev
+    );
+    throw err;
+  }
 }
 
 export async function respondPiLoginPrompt(
@@ -3248,6 +3663,10 @@ export async function respondPiLoginPrompt(
 
 export async function cancelPiLogin(): Promise<void> {
   const flow = useAppStore.getState().authFlow;
+  // Advance login generation immediately so any in-flight completion for the
+  // cancelled loginId is ignored even before sidecar processes login_cancel.
+  activeLoginGeneration += 1;
+  activeLoginIntent = null;
   useAppStore.getState().setAuthFlow(null);
   if (flow && isTauriRuntime()) {
     await piSendCommand({ type: "login_cancel", loginId: flow.loginId });
@@ -3257,6 +3676,17 @@ export async function cancelPiLogin(): Promise<void> {
 export interface LogoutResult {
   removed: boolean;
   reason: "deleted" | "not_found" | "type_mismatch";
+  committed?: boolean;
+  catalogRefreshed?: boolean;
+  catalogError?: string;
+}
+
+export interface SetApiKeyResult {
+  providerId: string;
+  cleared: boolean;
+  committed?: boolean;
+  catalogRefreshed?: boolean;
+  catalogError?: string;
 }
 
 export async function logoutPiProvider(
@@ -3272,6 +3702,18 @@ export async function logoutPiProvider(
     providerId,
     ...(authType ? { authType } : {}),
   });
+  if (result.committed && result.catalogRefreshed === false) {
+    useAppStore
+      .getState()
+      .showToast(
+        "info",
+        `凭证变更已落盘，但目录刷新失败（${
+          result.catalogError || "未知错误"
+        }），正在重试刷新`
+      );
+    void refreshPiProviders().catch(() => {});
+    return result;
+  }
   const msg =
     result.reason === "type_mismatch"
       ? `${providerId} 当前凭证类型已变更，未执行误删`
@@ -3289,15 +3731,37 @@ export async function logoutPiProvider(
 export async function setPiProviderApiKey(
   providerId: string,
   apiKey: string
-): Promise<void> {
+): Promise<SetApiKeyResult> {
   if (!isTauriRuntime()) {
     throw new Error("内置 API 服务商密钥保存仅在 Tauri 桌面端可用");
   }
   await ensurePiSidecarWired();
-  await sendPiCommandWithAck({ type: "set_api_key", providerId, apiKey });
+  const result = await sendPiCommandWithAck<SetApiKeyResult>({
+    type: "set_api_key",
+    providerId,
+    apiKey,
+  });
+  if (result?.committed && result.catalogRefreshed === false) {
+    useAppStore
+      .getState()
+      .showToast(
+        "info",
+        `已提交 ${providerId} 凭证至 auth.json，但目录刷新失败（${
+          result.catalogError || "未知错误"
+        }），正在重试刷新`
+      );
+    void refreshPiProviders().catch(() => {});
+    return result;
+  }
   useAppStore
     .getState()
-    .showToast("success", `已保存 ${providerId} API Key 至 auth.json`);
+    .showToast(
+      "success",
+      result?.cleared
+        ? `已清除 ${providerId} 手动 API Key`
+        : `已保存 ${providerId} API Key 至 auth.json`
+    );
+  return result ?? { providerId, cleared: !apiKey.trim(), committed: true, catalogRefreshed: true };
 }
 
 export async function stopAgentExecution(): Promise<void> {

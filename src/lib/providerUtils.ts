@@ -473,14 +473,27 @@ export function getCatalogModelsForMode(
   return [];
 }
 
-export function validateHttpBaseUrl(rawUrl: string): {
+const EXPLICIT_HTTP_AUTHORITY_RE = /^https?:\/\/[^/\\\s]/i;
+
+export interface HttpBaseUrlValidation {
   ok: boolean;
   normalized?: string;
+  chatCompletionsUrl?: string;
+  origin?: string;
   reason?: string;
-} {
+}
+
+export function validateHttpBaseUrl(rawUrl: string): HttpBaseUrlValidation {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return { ok: false, reason: "请先填写私有端点 Base URL" };
+  }
+  if (!EXPLICIT_HTTP_AUTHORITY_RE.test(trimmed)) {
+    return {
+      ok: false,
+      reason:
+        "私有端点 Base URL 必须以 http:// 或 https:// 开头并包含有效主机名",
+    };
   }
   let parsed: URL;
   try {
@@ -498,26 +511,44 @@ export function validateHttpBaseUrl(rawUrl: string): {
       reason: "私有端点 Base URL 仅支持 http:// 或 https:// 协议",
     };
   }
-  if (!parsed.hostname) {
+  if (!parsed.hostname || parsed.origin === "null") {
     return { ok: false, reason: "私有端点 Base URL 缺少有效主机名" };
   }
-  return { ok: true, normalized: trimmed.replace(/\/+$/, "") };
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: "私有端点 Base URL 不允许内嵌用户名或密码" };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, reason: "私有端点 Base URL 不允许包含查询参数或锚点" };
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const normalized = `${parsed.origin}${cleanPath}`;
+  const chatCompletionsUrl = new URL(
+    `${cleanPath}/chat/completions`,
+    parsed.origin
+  ).href;
+  return {
+    ok: true,
+    normalized,
+    chatCompletionsUrl,
+    origin: parsed.origin,
+  };
 }
 
 export function isLocalCustomUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   let hostname = "";
-  try {
-    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
-      ? trimmed
-      : `http://${trimmed}`;
-    hostname = new URL(withScheme).hostname.toLowerCase();
-  } catch {
-    const m = trimmed
-      .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "")
-      .match(/^(\[[^\]]+\]|[^/:?#]+)/);
-    hostname = (m?.[1] ?? "").toLowerCase();
+  const urlCheck = validateHttpBaseUrl(trimmed);
+  if (urlCheck.ok && urlCheck.normalized) {
+    hostname = new URL(urlCheck.normalized).hostname.toLowerCase();
+  } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    try {
+      hostname = new URL(`http://${trimmed}`).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+  } else {
+    return false;
   }
   hostname = hostname.replace(/^\[|\]$/g, "");
   if (!hostname) return false;
@@ -547,6 +578,8 @@ export interface ProviderExecutionCheck {
   ok: boolean;
   reason?: string;
   normalizedBaseUrl?: string;
+  chatCompletionsUrl?: string;
+  origin?: string;
 }
 
 /**
@@ -593,7 +626,7 @@ export function validateProviderExecution(
       };
     }
     const urlCheck = validateHttpBaseUrl(cfg.baseUrl);
-    if (!urlCheck.ok || !urlCheck.normalized) {
+    if (!urlCheck.ok || !urlCheck.normalized || !urlCheck.chatCompletionsUrl) {
       return { ok: false, reason: urlCheck.reason };
     }
     if (!cfg.apiKey.trim() && !isLocalCustomUrl(urlCheck.normalized)) {
@@ -602,7 +635,12 @@ export function validateProviderExecution(
         reason: "请先配置有效的 API Key（本地 Ollama / 局域网地址除外）",
       };
     }
-    return { ok: true, normalizedBaseUrl: urlCheck.normalized };
+    return {
+      ok: true,
+      normalizedBaseUrl: urlCheck.normalized,
+      chatCompletionsUrl: urlCheck.chatCompletionsUrl,
+      origin: urlCheck.origin,
+    };
   }
 
   // Desktop (Tauri + Pi Sidecar) validation
@@ -668,7 +706,7 @@ export function validateProviderExecution(
     };
   }
   const urlCheck = validateHttpBaseUrl(cfg.baseUrl);
-  if (!urlCheck.ok || !urlCheck.normalized) {
+  if (!urlCheck.ok || !urlCheck.normalized || !urlCheck.chatCompletionsUrl) {
     return { ok: false, reason: urlCheck.reason };
   }
   if (!cfg.apiKey.trim() && !isLocalCustomUrl(urlCheck.normalized)) {
@@ -677,7 +715,12 @@ export function validateProviderExecution(
       reason: "请先配置有效的 API Key（本地 Ollama / 局域网地址除外）",
     };
   }
-  return { ok: true, normalizedBaseUrl: urlCheck.normalized };
+  return {
+    ok: true,
+    normalizedBaseUrl: urlCheck.normalized,
+    chatCompletionsUrl: urlCheck.chatCompletionsUrl,
+    origin: urlCheck.origin,
+  };
 }
 
 export function getProviderChannelLabel(mode: ProviderMode): string {
@@ -776,6 +819,10 @@ export function describeActiveProvider(
       authSourceLabel = "本地 API Key";
     } else if (cat?.envApiKeySource) {
       authSourceLabel = `环境变量 ${cat.envApiKeySource}`;
+    } else if (cat?.hasStoredConfig && cat?.ambientAuthSource) {
+      authSourceLabel = `本地身份配置 (${cat.ambientAuthSource})`;
+    } else if (cat?.hasStoredConfig) {
+      authSourceLabel = "本地存储身份配置 (auth.json)";
     } else if (cat?.ambientAuthSource) {
       authSourceLabel = `系统环境身份 (${cat.ambientAuthSource})`;
     }

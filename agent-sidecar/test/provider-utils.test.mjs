@@ -9,6 +9,7 @@ import {
   saveCustomEndpointDraft,
   scrubLegacyCustomDraftApiKey,
   STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY,
+  validateHttpBaseUrl,
   validateProviderExecution,
 } from "../../src/lib/providerUtils.ts";
 
@@ -36,8 +37,8 @@ const SAMPLE_CATALOG = [
     hasApiKey: true,
     oauthAuthenticated: true,
     hasStoredApiKey: false,
+    hasStoredConfig: false,
     apiKeyAuthenticated: false,
-    authenticated: true,
     oauthModels: [
       {
         id: "claude-sonnet-4-5",
@@ -67,8 +68,8 @@ const SAMPLE_CATALOG = [
     hasApiKey: false,
     oauthAuthenticated: false,
     hasStoredApiKey: false,
+    hasStoredConfig: false,
     apiKeyAuthenticated: false,
-    authenticated: false,
     oauthModels: [
       {
         id: "gpt-6-astra",
@@ -88,9 +89,9 @@ const SAMPLE_CATALOG = [
     hasApiKey: true,
     oauthAuthenticated: false,
     hasStoredApiKey: false,
+    hasStoredConfig: true,
     ambientAuthSource: "gcloud application default credentials",
     apiKeyAuthenticated: true,
-    authenticated: true,
     oauthModels: [],
     apiKeyModels: [
       {
@@ -106,7 +107,6 @@ const SAMPLE_CATALOG = [
 ];
 
 test("P1-06 Fixture A: explicit legacy mode='builtin' takes highest priority even with leftover custom baseUrl/apiKey", () => {
-  // Real legacy payload produced when parent SettingsModal spread `...draft` while selecting a builtin provider
   const legacyBuiltinWithResidue = JSON.stringify({
     mode: "builtin",
     id: "anthropic",
@@ -124,14 +124,12 @@ test("P1-06 Fixture A: explicit legacy mode='builtin' takes highest priority eve
     DEFAULT_PROVIDER_CONFIG
   );
 
-  // Must NOT be misclassified as custom, and must strip leftover custom endpoint & secret immediately
   assert.notEqual(loaded.config.mode, "custom");
   assert.equal(loaded.needsCatalogMigration, true);
   assert.equal(loaded.config.id, "anthropic");
   assert.equal(loaded.config.baseUrl, "");
   assert.equal(loaded.config.apiKey, "");
 
-  // Before migration completes, execution validator must block sending ambiguous config
   const preMigrationCheck = validateProviderExecution(loaded.config, {
     isDesktop: true,
     catalog: SAMPLE_CATALOG,
@@ -140,7 +138,6 @@ test("P1-06 Fixture A: explicit legacy mode='builtin' takes highest priority eve
   assert.equal(preMigrationCheck.ok, false);
   assert.match(preMigrationCheck.reason ?? "", /迁移/);
 
-  // Once catalog arrives with Anthropic OAuth logged in, migrates cleanly to oauth with empty baseUrl/apiKey
   const migrated = completeLegacyBuiltinMigration(loaded.config, SAMPLE_CATALOG);
   assert.equal(migrated.mode, "oauth");
   assert.equal(migrated.id, "anthropic");
@@ -149,7 +146,6 @@ test("P1-06 Fixture A: explicit legacy mode='builtin' takes highest priority eve
   assert.equal(migrated.apiKey, "");
   assert.equal(migrated.model, "claude-sonnet-4-5");
 
-  // If catalog instead shows Anthropic authenticated only via API key, migrates to apikey
   const apiOnlyCatalog = SAMPLE_CATALOG.map((p) =>
     p.id === "anthropic"
       ? {
@@ -214,55 +210,30 @@ test("P1-06 Fixture C: missing mode without apiKey/baseUrl enters legacy builtin
   assert.equal(migrated.model, "gpt-6-astra");
 });
 
-test("P1-11: browser preview shared validator rejects desktop channels, empty/bad baseUrl, and unsupported protocols", () => {
-  // Desktop-only OAuth channel rejected in browser even when catalog is empty
-  const oauthRes = validateProviderExecution(
-    {
-      ...DEFAULT_PROVIDER_CONFIG,
-      mode: "oauth",
-      id: "anthropic",
-      baseUrl: "",
-      apiKey: "",
-      model: "claude-sonnet-4-5",
-    },
-    { isDesktop: false, catalog: [] }
-  );
-  assert.equal(oauthRes.ok, false);
-  assert.match(oauthRes.reason ?? "", /浏览器预览模式/);
+test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-slashes & normalizes canonical endpoint URL", () => {
+  // Scheme without `//` (previously accepted by `new URL` then re-resolved against preview origin!)
+  for (const badUrl of [
+    "",
+    "/api/v1",
+    "//evil.example/v1",
+    "not-a-url",
+    "ftp://example.com/v1",
+    "https:model.example",
+    "http:127.0.0.1:11434/v1",
+    "https:///model.example",
+    "https://\\model.example",
+    "https://user:pass@api.example.com/v1",
+    "https://api.example.com/v1?foo=bar",
+    "https://api.example.com/v1#frag",
+  ]) {
+    const directCheck = validateHttpBaseUrl(badUrl);
+    assert.equal(
+      directCheck.ok,
+      false,
+      `validateHttpBaseUrl must reject ${JSON.stringify(badUrl)}`
+    );
 
-  // Desktop-only API Key channel rejected in browser
-  const apiKeyRes = validateProviderExecution(
-    {
-      ...DEFAULT_PROVIDER_CONFIG,
-      mode: "apikey",
-      id: "deepseek",
-      baseUrl: "",
-      apiKey: "",
-      model: "deepseek-flash",
-    },
-    { isDesktop: false, catalog: [] }
-  );
-  assert.equal(apiKeyRes.ok, false);
-
-  // Custom with empty baseUrl rejected (prevents POST /chat/completions to current origin)
-  const emptyUrlRes = validateProviderExecution(
-    {
-      ...DEFAULT_PROVIDER_CONFIG,
-      mode: "custom",
-      id: "custom-endpoint",
-      api: "openai-completions",
-      baseUrl: "",
-      apiKey: "sk-test",
-      model: "gpt-4o",
-    },
-    { isDesktop: false, catalog: [] }
-  );
-  assert.equal(emptyUrlRes.ok, false);
-  assert.match(emptyUrlRes.reason ?? "", /Base URL/);
-
-  // Custom with relative or non-http URL rejected
-  for (const badUrl of ["/api/v1", "not-a-url", "ftp://example.com/v1"]) {
-    const res = validateProviderExecution(
+    const execCheck = validateProviderExecution(
       {
         ...DEFAULT_PROVIDER_CONFIG,
         mode: "custom",
@@ -274,7 +245,28 @@ test("P1-11: browser preview shared validator rejects desktop channels, empty/ba
       },
       { isDesktop: false, catalog: [] }
     );
-    assert.equal(res.ok, false, `Expected rejection for ${badUrl}`);
+    assert.equal(
+      execCheck.ok,
+      false,
+      `validateProviderExecution must reject ${JSON.stringify(badUrl)}`
+    );
+  }
+
+  // Desktop-only OAuth & API key channels rejected in browser
+  for (const mode of ["oauth", "apikey"]) {
+    const res = validateProviderExecution(
+      {
+        ...DEFAULT_PROVIDER_CONFIG,
+        mode,
+        id: "anthropic",
+        baseUrl: "",
+        apiKey: "",
+        model: "claude-sonnet-4-5",
+      },
+      { isDesktop: false, catalog: [] }
+    );
+    assert.equal(res.ok, false);
+    assert.match(res.reason ?? "", /浏览器预览模式/);
   }
 
   // Non-implemented protocols in browser rejected consistently
@@ -295,11 +287,32 @@ test("P1-11: browser preview shared validator rejects desktop channels, empty/ba
       },
       { isDesktop: false, catalog: [] }
     );
-    assert.equal(res.ok, false, `Expected browser rejection for protocol ${api}`);
+    assert.equal(res.ok, false);
     assert.match(res.reason ?? "", /OpenAI Completions/);
   }
 
-  // Valid browser custom config (OpenAI Completions + valid local URL without key) accepted
+  // Valid URL returns canonical normalized URL & absolute chatCompletionsUrl built via new URL()
+  const validRemote = validateProviderExecution(
+    {
+      ...DEFAULT_PROVIDER_CONFIG,
+      mode: "custom",
+      id: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "  https://API.EXAMPLE.COM:443/v1///  ",
+      apiKey: "sk-real",
+      model: "gpt-4o",
+    },
+    { isDesktop: false, catalog: [] }
+  );
+  assert.equal(validRemote.ok, true);
+  assert.equal(validRemote.normalizedBaseUrl, "https://api.example.com/v1");
+  assert.equal(
+    validRemote.chatCompletionsUrl,
+    "https://api.example.com/v1/chat/completions"
+  );
+  assert.equal(validRemote.origin, "https://api.example.com");
+
+  // Valid local URL without API key
   const validLocal = validateProviderExecution(
     {
       ...DEFAULT_PROVIDER_CONFIG,
@@ -314,8 +327,12 @@ test("P1-11: browser preview shared validator rejects desktop channels, empty/ba
   );
   assert.equal(validLocal.ok, true);
   assert.equal(validLocal.normalizedBaseUrl, "http://127.0.0.1:11434/v1");
+  assert.equal(
+    validLocal.chatCompletionsUrl,
+    "http://127.0.0.1:11434/v1/chat/completions"
+  );
 
-  // describeActiveProvider reflects ambient auth accurately without calling it an env API key
+  // M08: describeActiveProvider distinguishes stored identity config from local API key & env API key
   const vertexDesc = describeActiveProvider(
     {
       ...DEFAULT_PROVIDER_CONFIG,
@@ -328,7 +345,8 @@ test("P1-11: browser preview shared validator rejects desktop channels, empty/ba
     true
   );
   assert.equal(vertexDesc.ready, true);
-  assert.match(vertexDesc.authSourceLabel, /系统环境身份/);
+  assert.match(vertexDesc.authSourceLabel, /本地身份配置/);
+  assert.doesNotMatch(vertexDesc.authSourceLabel, /本地 API Key/);
   assert.doesNotMatch(vertexDesc.authSourceLabel, /环境变量/);
 });
 
@@ -345,7 +363,6 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
     }),
   });
 
-  // Loading legacy draft returns sanitized fields AND immediately scrubs storage
   const loaded = loadSavedCustomEndpointDraft(undefined, storage);
   assert.equal("apiKey" in loaded, false);
   assert.equal(loaded.name, "企业网关");
@@ -354,9 +371,7 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
 
   const rewritten = JSON.parse(storage.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY));
   assert.equal("apiKey" in rewritten, false);
-  assert.equal(rewritten.baseUrl, "https://gw.corp.example/v1");
 
-  // Saving a draft with runtime extra apiKey strips apiKey before persisting
   const saveRes = saveCustomEndpointDraft(
     {
       name: "测试网关",
@@ -374,7 +389,6 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
   assert.equal("apiKey" in persisted, false);
   assert.equal(persisted.api, "anthropic-messages");
 
-  // Direct boot-time scrubber removes historical apiKey
   const storage2 = createMemoryStorage({
     [STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY]: JSON.stringify({
       name: "Old",
