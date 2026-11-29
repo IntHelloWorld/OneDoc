@@ -168,8 +168,12 @@ try {
   const anth = catalog.providers.find((p) => p.id === "anthropic");
   assert.equal(anth.oauthAuthenticated, false);
   assert.equal(anth.hasStoredApiKey, false);
-  assert.equal(anth.envAuthSource, "ANTHROPIC_AUTH_TOKEN");
+  assert.equal(anth.envApiKeySource, "ANTHROPIC_AUTH_TOKEN");
+  assert.equal(anth.ambientAuthSource, undefined);
   assert.equal(anth.apiKeyAuthenticated, true);
+  assert.equal("apiKeySource" in anth, false);
+  assert.ok(Array.isArray(anth.oauthModels) && anth.oauthModels.length > 0);
+  assert.ok(Array.isArray(anth.apiKeyModels) && anth.apiKeyModels.length > 0);
 
   events.length = 0;
   send({
@@ -191,13 +195,26 @@ try {
   assert.equal(oauthIsoRes.ok, false);
   assert.match(oauthIsoRes.message, /OAuth|订阅账号/);
 
-  // Test set_api_key -> persists to auth.json and flips apiKeyAuthenticated=true
+  // Test set_api_key with requestId ACK -> persists to auth.json and flips apiKeyAuthenticated=true
   events.length = 0;
-  send({ type: "set_api_key", providerId: "deepseek", apiKey: "sk-smoke-123" });
-  const afterKey = await waitForEvent(
-    (e) => e.type === "providers_catalog",
-    "catalog after set_api_key"
-  );
+  send({
+    type: "set_api_key",
+    requestId: "req-set-key-ds",
+    providerId: "deepseek",
+    apiKey: "sk-smoke-123",
+  });
+  const [setKeyAck, afterKey] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-set-key-ds",
+      "ack set_api_key"
+    ),
+    waitForEvent(
+      (e) => e.type === "providers_catalog",
+      "catalog after set_api_key"
+    ),
+  ]);
+  assert.equal(setKeyAck.ok, true);
+  assert.equal(setKeyAck.command, "set_api_key");
   const ds = afterKey.providers.find((p) => p.id === "deepseek");
   assert.equal(ds.authenticated, true);
   assert.equal(ds.authType, "api_key");
@@ -206,40 +223,90 @@ try {
   assert.equal(ds.oauthAuthenticated, false);
   assert.ok(fs.existsSync(path.join(tmpPiDir, "auth.json")));
 
-  // Scoped logout with mismatched authType must leave stored API key untouched
+  // set_api_key on OAuth-only provider must return error ACK (ok: false)
   events.length = 0;
-  send({ type: "logout", providerId: "deepseek", authType: "oauth" });
-  const afterWrongScopeLogout = await waitForEvent(
-    (e) => e.type === "providers_catalog",
-    "catalog after mismatched authType logout"
+  send({
+    type: "set_api_key",
+    requestId: "req-set-key-codex-err",
+    providerId: "openai-codex",
+    apiKey: "sk-invalid",
+  });
+  const badKeyAck = await waitForEvent(
+    (e) =>
+      e.type === "command_result" && e.requestId === "req-set-key-codex-err",
+    "ack invalid set_api_key"
   );
+  assert.equal(badKeyAck.ok, false);
+  assert.match(badKeyAck.error, /API Key/);
+
+  // Scoped logout with mismatched authType must leave stored API key untouched and report type_mismatch in ACK
+  events.length = 0;
+  send({
+    type: "logout",
+    requestId: "req-logout-mismatch",
+    providerId: "deepseek",
+    authType: "oauth",
+  });
+  const [mismatchAck, afterWrongScopeLogout] = await Promise.all([
+    waitForEvent(
+      (e) =>
+        e.type === "command_result" && e.requestId === "req-logout-mismatch",
+      "ack mismatched logout"
+    ),
+    waitForEvent(
+      (e) => e.type === "providers_catalog",
+      "catalog after mismatched authType logout"
+    ),
+  ]);
+  assert.equal(mismatchAck.ok, true);
+  assert.deepEqual(mismatchAck.data, {
+    removed: false,
+    reason: "type_mismatch",
+  });
   const dsStillHasKey = afterWrongScopeLogout.providers.find(
     (p) => p.id === "deepseek"
   );
   assert.equal(dsStillHasKey.hasStoredApiKey, true);
   assert.equal(dsStillHasKey.apiKeyAuthenticated, true);
 
-  // Scoped logout with matching authType clears credential
+  // Scoped logout with matching authType clears credential and returns deleted ACK
   events.length = 0;
-  send({ type: "logout", providerId: "deepseek", authType: "api_key" });
-  const afterLogout = await waitForEvent(
-    (e) => e.type === "providers_catalog",
-    "catalog after logout"
-  );
+  send({
+    type: "logout",
+    requestId: "req-logout-match",
+    providerId: "deepseek",
+    authType: "api_key",
+  });
+  const [matchAck, afterLogout] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-logout-match",
+      "ack matching logout"
+    ),
+    waitForEvent(
+      (e) => e.type === "providers_catalog",
+      "catalog after logout"
+    ),
+  ]);
+  assert.equal(matchAck.ok, true);
+  assert.deepEqual(matchAck.data, { removed: true, reason: "deleted" });
   const dsAfter = afterLogout.providers.find((p) => p.id === "deepseek");
   assert.equal(dsAfter.authenticated, false);
   assert.equal(dsAfter.hasStoredApiKey, false);
   assert.equal(dsAfter.apiKeyAuthenticated, false);
 
-  // Test configure oauth, apikey, custom, and legacy builtin modes
-  for (const cfg of [
+  // Test configure oauth, apikey, custom, and legacy builtin modes with requestId ACK
+  const codexProvider = catalog.providers.find((p) => p.id === "openai-codex");
+  assert.ok(codexProvider && codexProvider.oauthModels.length > 0);
+  const codexFirstModel = codexProvider.oauthModels[0];
+
+  for (const [idx, cfg] of [
     {
       mode: "oauth",
       provider: "openai-codex",
-      api: "openai-codex-responses",
+      api: codexFirstModel.api,
       baseUrl: "",
       apiKey: "",
-      model: "gpt-5.3-codex",
+      model: codexFirstModel.id,
     },
     {
       mode: "apikey",
@@ -253,13 +320,13 @@ try {
       mode: "builtin",
       provider: "anthropic",
       api: "anthropic-messages",
-      baseUrl: "https://api.anthropic.com",
+      baseUrl: "",
       apiKey: "",
       model: "claude-sonnet-4-5",
     },
     {
       mode: "custom",
-      provider: "custom",
+      provider: "custom-endpoint",
       api: "openai-completions",
       baseUrl: "https://api.deepseek.com/v1",
       apiKey: "test-key",
@@ -267,25 +334,101 @@ try {
     },
     {
       mode: "custom",
-      provider: "custom",
+      provider: "custom-endpoint",
       api: "google-generative-ai",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta",
       apiKey: "test-key",
       model: "gemini-2.5-pro",
     },
-  ]) {
+  ].entries()) {
     events.length = 0;
+    const reqId = `req-cfg-${idx}`;
     send({
       type: "configure",
+      requestId: reqId,
       ...cfg,
       temperature: 0.3,
       thinkingLevel: "medium",
     });
-    const st = await waitForEvent((e) => e.type === "state", `state:${cfg.provider}`);
+    const [cfgAck, st] = await Promise.all([
+      waitForEvent(
+        (e) => e.type === "command_result" && e.requestId === reqId,
+        `ack:${cfg.provider}`
+      ),
+      waitForEvent((e) => e.type === "state", `state:${cfg.provider}`),
+    ]);
+    assert.equal(cfgAck.ok, true);
     assert.equal(st.config.mode, cfg.mode);
     assert.equal(st.tools.length, 15);
     assert.deepEqual(st.tools, EXPECTED_TOOLS);
   }
+
+  // Invalid configure combinations MUST be rejected at configure time with ok: false
+  for (const [idx, badCfg] of [
+    {
+      mode: "oauth",
+      provider: "deepseek",
+      api: "openai-completions",
+      baseUrl: "",
+      apiKey: "",
+      model: "deepseek-flash",
+    },
+    {
+      mode: "apikey",
+      provider: "openai-codex",
+      api: "openai-codex-responses",
+      baseUrl: "",
+      apiKey: "",
+      model: codexFirstModel.id,
+    },
+    {
+      mode: "oauth",
+      provider: "anthropic",
+      api: "anthropic-messages",
+      baseUrl: "",
+      apiKey: "",
+      model: "nonexistent-model-404",
+    },
+    {
+      mode: "bogus-mode",
+      provider: "anthropic",
+      api: "anthropic-messages",
+      baseUrl: "",
+      apiKey: "",
+      model: "claude-sonnet-4-5",
+    },
+    {
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "",
+      apiKey: "sk-1",
+      model: "deepseek-chat",
+    },
+  ].entries()) {
+    events.length = 0;
+    const reqId = `req-bad-cfg-${idx}`;
+    send({
+      type: "configure",
+      requestId: reqId,
+      ...badCfg,
+      temperature: 0.3,
+      thinkingLevel: "off",
+    });
+    const badAck = await waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === reqId,
+      `bad-cfg:${idx}`
+    );
+    assert.equal(badAck.ok, false);
+    assert.ok(badAck.error && badAck.error.length > 0);
+  }
+
+  // Verify previous valid state remained intact after rejected configure calls
+  events.length = 0;
+  send({ type: "get_state" });
+  const intactState = await waitForEvent((e) => e.type === "state", "intact state");
+  assert.equal(intactState.config.mode, "custom");
+  assert.equal(intactState.config.model, "gemini-2.5-pro");
 
   // Test configure with workspacePath & docKey
   events.length = 0;
