@@ -23,6 +23,7 @@ import type {
   StoreSet,
   WorkspaceRuntimeContext,
 } from "../types";
+import { reconcileSavedOdAssets } from "./assetManager";
 import {
   cancelAutoSaveTimer,
   scheduleAutoSaveIfNeeded,
@@ -207,7 +208,11 @@ export function createFileSaveActions(
                     document: nextDoc,
                     odManifest: saved.manifest,
                     odDocXml: nextXml,
-                    odAssets: saved.assets,
+                    odAssets: reconcileSavedOdAssets(
+                      state.odAssets,
+                      saved.assets,
+                      false
+                    ),
                     odCorruptError: null,
                     pendingOdRecoveryDraft: null,
                     docContentVersion: state.docContentVersion + 1,
@@ -230,7 +235,11 @@ export function createFileSaveActions(
                     activeFileDeletedOnDisk: false,
                     activeFileSyncUncertain: false,
                     odManifest: saved.manifest,
-                    odAssets: { ...latest.odAssets, ...saved.assets },
+                    odAssets: reconcileSavedOdAssets(
+                      latest.odAssets,
+                      saved.assets,
+                      true
+                    ),
                     isDirty: true,
                     lastSavedAt: new Date().toISOString(),
                   });
@@ -423,7 +432,11 @@ export function createFileSaveActions(
                   document: nextDoc,
                   odManifest: saved.manifest,
                   odDocXml: nextXml,
-                  odAssets: saved.assets,
+                  odAssets: reconcileSavedOdAssets(
+                    latest.odAssets,
+                    saved.assets,
+                    false
+                  ),
                   odCorruptError: null,
                   pendingOdRecoveryDraft: null,
                   activeFileDeletedOnDisk: false,
@@ -447,7 +460,11 @@ export function createFileSaveActions(
               // pendingOdRecoveryDraft & active recovery timer/drafts!
               set({
                 odManifest: saved.manifest,
-                odAssets: { ...latest.odAssets, ...saved.assets },
+                odAssets: reconcileSavedOdAssets(
+                  latest.odAssets,
+                  saved.assets,
+                  true
+                ),
                 isDirty: true,
                 lastSavedAt: new Date().toISOString(),
               });

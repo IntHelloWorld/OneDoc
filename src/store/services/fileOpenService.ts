@@ -1,4 +1,4 @@
-import { astToMarkdown, markdownToAst } from "../../lib/markdownCodec";
+import { markdownToAst } from "../../lib/markdownCodec";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
@@ -19,6 +19,7 @@ import type {
   StoreSet,
   WorkspaceRuntimeContext,
 } from "../types";
+import { transitionOdAssets } from "./assetManager";
 import { cancelAutoSaveTimer } from "./autoSaveController";
 import {
   createEmptyExternalDoc,
@@ -172,6 +173,7 @@ export function createFileOpenActions(
           get().getAllStyles()
         );
 
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: payload.path,
           activeFileName: node.name,
@@ -179,14 +181,14 @@ export function createFileOpenActions(
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
           document: loadedDoc,
-          rawText: astToMarkdown(loadedDoc),
+          rawText: "",
           activeStyleId: templateSnapshot.id,
           templateSnapshot,
           docOverrides,
           effectiveStyle,
           odManifest: payload.manifest,
           odDocXml: loadedXml,
-          odAssets: payload.assets ?? {},
+          odAssets: transitionOdAssets(state.odAssets, payload.assets),
           odCorruptError: corruptError,
           pendingOdRecoveryDraft: pendingDraft,
           templateUpgradeBanner: banner,
@@ -195,8 +197,8 @@ export function createFileOpenActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
@@ -236,6 +238,7 @@ export function createFileOpenActions(
         if (!verifyReadyToCommit()) {
           return;
         }
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
@@ -248,7 +251,7 @@ export function createFileOpenActions(
           effectiveStyle: state.templateSnapshot,
           odManifest: null,
           odDocXml: "",
-          odAssets: {},
+          odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
@@ -256,8 +259,8 @@ export function createFileOpenActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           editRevision: state.editRevision + 1,
@@ -271,6 +274,7 @@ export function createFileOpenActions(
         if (!verifyReadyToCommit()) {
           return;
         }
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
@@ -283,7 +287,7 @@ export function createFileOpenActions(
           effectiveStyle: state.templateSnapshot,
           odManifest: null,
           odDocXml: "",
-          odAssets: {},
+          odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
@@ -291,8 +295,8 @@ export function createFileOpenActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           editRevision: state.editRevision + 1,
@@ -329,13 +333,11 @@ export function createFileOpenActions(
             updatedAt: new Date().toISOString(),
             blocks: norm.blocks,
           };
-          nextOdXml = serializeBlocksWithLineMap(doc.blocks, {
-            profile: activeStyle,
-          }).xml;
         }
         if (!verifyReadyToCommit()) {
           return;
         }
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
@@ -347,7 +349,7 @@ export function createFileOpenActions(
           viewMode: "source",
           odManifest: null,
           odDocXml: nextOdXml,
-          odAssets: {},
+          odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
@@ -355,8 +357,8 @@ export function createFileOpenActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           editRevision: state.editRevision + 1,
@@ -380,6 +382,7 @@ export function createFileOpenActions(
       if (!verifyReadyToCommit()) {
         return;
       }
+      const historyPatch = ctx.historyManager.clear();
       set((state) => ({
         activeFilePath: res.path,
         activeFileName: res.name,
@@ -389,10 +392,8 @@ export function createFileOpenActions(
         document: doc,
         rawText: res.content,
         odManifest: null,
-        odDocXml: serializeBlocksWithLineMap(doc.blocks, {
-          profile: activeStyle,
-        }).xml,
-        odAssets: {},
+        odDocXml: "",
+        odAssets: transitionOdAssets(state.odAssets, null),
         odCorruptError: null,
         pendingOdRecoveryDraft: null,
         templateUpgradeBanner: null,
@@ -400,8 +401,8 @@ export function createFileOpenActions(
         pendingDiff: null,
         pendingSwitchNode: null,
         selectedBlockIds: [],
-        undoStack: [],
-        redoStack: [],
+        undoStack: historyPatch.undoStack,
+        redoStack: historyPatch.redoStack,
         lintReport: null,
         docContentVersion: state.docContentVersion + 1,
         editRevision: state.editRevision + 1,

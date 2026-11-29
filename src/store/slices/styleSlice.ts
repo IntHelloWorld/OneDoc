@@ -6,10 +6,7 @@ import {
   computeHeadingNumbers,
   findReferencesToChangedNumbers,
 } from "../../lib/headingNumbering";
-import {
-  normalizeBlocksAgainstProfile,
-  serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+import { normalizeBlocksAgainstProfile } from "../../lib/odXmlCodec";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
@@ -29,10 +26,9 @@ import type {
 } from "../types";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
 import {
-  MAX_UNDO_STEPS,
+  deriveDocumentRepresentations,
   isEditableDocumentKind,
   isNonSemanticDocument,
-  serializeDocumentToRawText,
 } from "../services/documentHelpers";
 import { createDocxImportActions } from "../services/docxImportService";
 import {
@@ -233,9 +229,18 @@ export function createStyleSlice(
         ? findReferencesToChangedNumbers(norm.blocks, prevNumbers, nextNumbers)
         : [];
 
-    const nextOdXml = skipDocMutation
-      ? get().odDocXml
-      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: effective }).xml;
+    const repr = skipDocMutation
+      ? { rawText: get().rawText, odDocXml: get().odDocXml }
+      : deriveDocumentRepresentations({
+          doc: nextDoc,
+          kind,
+          fileName: get().activeFileName,
+          activeStyle: effective,
+          prevRawText: get().rawText,
+        });
+    const historyPatch = blocksChanged
+      ? ctx.historyManager.record(curDoc, { kind: "discrete" })
+      : ctx.historyManager.snapshot();
 
     set({
       activeStyleId: nextSnap.id,
@@ -244,14 +249,10 @@ export function createStyleSlice(
       effectiveStyle: effective,
       templateUpgradeBanner: null,
       document: nextDoc,
-      odDocXml: nextOdXml,
-      rawText: skipDocMutation
-        ? get().rawText
-        : serializeDocumentToRawText(nextDoc, kind),
-      undoStack: blocksChanged
-        ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc]
-        : get().undoStack,
-      redoStack: blocksChanged ? [] : get().redoStack,
+      odDocXml: repr.odDocXml,
+      rawText: repr.rawText,
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       lastRenumberRefHits: refHits,
       styleVersion: get().styleVersion + 1,
       ...(blocksChanged
@@ -308,22 +309,24 @@ export function createStyleSlice(
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = skipDocMutation
-      ? state.odDocXml
-      : serializeBlocksWithLineMap(nextDoc.blocks, {
-          profile: applied.effective,
-        }).xml;
+    const repr = skipDocMutation
+      ? { rawText: state.rawText, odDocXml: state.odDocXml }
+      : deriveDocumentRepresentations({
+          doc: nextDoc,
+          kind,
+          fileName: state.activeFileName,
+          activeStyle: applied.effective,
+          prevRawText: state.rawText,
+          overrideRawText: blocksChanged ? undefined : state.rawText,
+        });
 
     set({
       docOverrides: nextOverrides,
       effectiveStyle:
         Object.keys(nextOverrides).length === 0 ? snap : applied.effective,
       document: nextDoc,
-      odDocXml: nextOdXml,
-      rawText:
-        blocksChanged && !skipDocMutation
-          ? serializeDocumentToRawText(nextDoc, kind)
-          : state.rawText,
+      odDocXml: repr.odDocXml,
+      rawText: repr.rawText,
       styleVersion: state.styleVersion + 1,
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }
@@ -379,20 +382,23 @@ export function createStyleSlice(
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = skipDocMutation
-      ? state.odDocXml
-      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextEffective })
-          .xml;
+    const repr = skipDocMutation
+      ? { rawText: state.rawText, odDocXml: state.odDocXml }
+      : deriveDocumentRepresentations({
+          doc: nextDoc,
+          kind,
+          fileName: state.activeFileName,
+          activeStyle: nextEffective,
+          prevRawText: state.rawText,
+          overrideRawText: blocksChanged ? undefined : state.rawText,
+        });
 
     set({
       docOverrides: nextOverrides,
       effectiveStyle: nextEffective,
       document: nextDoc,
-      odDocXml: nextOdXml,
-      rawText:
-        blocksChanged && !skipDocMutation
-          ? serializeDocumentToRawText(nextDoc, kind)
-          : state.rawText,
+      odDocXml: repr.odDocXml,
+      rawText: repr.rawText,
       styleVersion: state.styleVersion + 1,
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }
@@ -475,11 +481,16 @@ export function createStyleSlice(
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = skipDocMutation
-      ? state.odDocXml
-      : serializeBlocksWithLineMap(nextDoc.blocks, {
-          profile: finalCheck.effective,
-        }).xml;
+    const repr = skipDocMutation
+      ? { rawText: state.rawText, odDocXml: state.odDocXml }
+      : deriveDocumentRepresentations({
+          doc: nextDoc,
+          kind,
+          fileName: state.activeFileName,
+          activeStyle: finalCheck.effective,
+          prevRawText: state.rawText,
+          overrideRawText: blocksChanged ? undefined : state.rawText,
+        });
 
     set({
       templateSnapshot: nextSnap,
@@ -491,11 +502,8 @@ export function createStyleSlice(
       activeStyleId: nextSnap.id,
       templateUpgradeBanner: null,
       document: nextDoc,
-      odDocXml: nextOdXml,
-      rawText:
-        blocksChanged && !skipDocMutation
-          ? serializeDocumentToRawText(nextDoc, kind)
-          : state.rawText,
+      odDocXml: repr.odDocXml,
+      rawText: repr.rawText,
       styleVersion: state.styleVersion + 1,
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }

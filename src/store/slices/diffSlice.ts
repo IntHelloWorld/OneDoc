@@ -7,15 +7,18 @@ import {
 import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
-  serializeBlocksWithLineMap,
 } from "../../lib/odXmlCodec";
 import type { DocDocument } from "../../types/document";
-import type { AppState, StoreGet, StoreSet } from "../types";
+import type {
+  AppState,
+  StoreGet,
+  StoreSet,
+  WorkspaceRuntimeContext,
+} from "../types";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
 import {
-  MAX_UNDO_STEPS,
+  deriveDocumentRepresentations,
   isEditableDocumentKind,
-  serializeDocumentToRawText,
 } from "../services/documentHelpers";
 
 export type DiffSlice = Pick<
@@ -28,7 +31,11 @@ export type DiffSlice = Pick<
   | "rejectAllDiffs"
 >;
 
-export function createDiffSlice(set: StoreSet, get: StoreGet): DiffSlice {
+export function createDiffSlice(
+  set: StoreSet,
+  get: StoreGet,
+  ctx: WorkspaceRuntimeContext
+): DiffSlice {
   return {
     pendingDiff: null,
 
@@ -88,14 +95,20 @@ export function createDiffSlice(set: StoreSet, get: StoreGet): DiffSlice {
       blocks: reconciled,
       updatedAt: new Date().toISOString(),
     };
+    const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
     set({
-      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
-      redoStack: [],
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-      odDocXml: serializeBlocksWithLineMap(nextDoc.blocks, {
-        profile: activeStyle,
-      }).xml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       odCorruptError: null,
       pendingDiff: remaining,
       docContentVersion: state.docContentVersion + 1,
@@ -122,14 +135,21 @@ export function createDiffSlice(set: StoreSet, get: StoreGet): DiffSlice {
       blocks: norm.blocks,
       updatedAt: new Date().toISOString(),
     };
-    const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
-      profile: activeStyle,
-    }).xml;
-    const changed = nextOdXml !== state.odDocXml;
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
+    const changed =
+      state.activeFileKind === "od" || state.activeFileKind === "welcome"
+        ? repr.odDocXml !== state.odDocXml
+        : repr.rawText !== state.rawText;
     set({
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-      odDocXml: nextOdXml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       pendingDiff: remaining,
       ...(changed
         ? {
@@ -156,14 +176,20 @@ export function createDiffSlice(set: StoreSet, get: StoreGet): DiffSlice {
       blocks: reconciled,
       updatedAt: new Date().toISOString(),
     };
+    const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
     set({
-      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
-      redoStack: [],
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-      odDocXml: serializeBlocksWithLineMap(nextDoc.blocks, {
-        profile: activeStyle,
-      }).xml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       odCorruptError: null,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
@@ -191,14 +217,21 @@ export function createDiffSlice(set: StoreSet, get: StoreGet): DiffSlice {
         blocks: norm.blocks,
         updatedAt: new Date().toISOString(),
       };
-      const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
-        profile: activeStyle,
-      }).xml;
-      const changed = nextOdXml !== state.odDocXml;
+      const repr = deriveDocumentRepresentations({
+        doc: nextDoc,
+        kind: state.activeFileKind,
+        fileName: state.activeFileName,
+        activeStyle,
+        prevRawText: state.rawText,
+      });
+      const changed =
+        state.activeFileKind === "od" || state.activeFileKind === "welcome"
+          ? repr.odDocXml !== state.odDocXml
+          : repr.rawText !== state.rawText;
       set({
         document: nextDoc,
-        rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-        odDocXml: nextOdXml,
+        rawText: repr.rawText,
+        odDocXml: repr.odDocXml,
         pendingDiff: null,
         ...(changed
           ? {

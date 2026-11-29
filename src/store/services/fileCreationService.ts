@@ -21,6 +21,7 @@ import type {
   StoreSet,
   WorkspaceRuntimeContext,
 } from "../types";
+import { transitionOdAssets } from "./assetManager";
 import { cancelAutoSaveTimer } from "./autoSaveController";
 import {
   createEmptyExternalDoc,
@@ -186,6 +187,7 @@ export function createFileCreationActions(
           const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
             profile: templateSnap,
           }).xml;
+          const historyPatch = ctx.historyManager.clear();
           set((state) => ({
             activeFilePath: saved.path,
             activeFileName: fileName,
@@ -193,14 +195,14 @@ export function createFileCreationActions(
             activeFileDeletedOnDisk: false,
             activeFileSyncUncertain: false,
             document: finalSavedDoc,
-            rawText: astToMarkdown(finalSavedDoc),
+            rawText: "",
             activeStyleId: templateSnap.id,
             templateSnapshot: templateSnap,
             docOverrides: {},
             effectiveStyle: templateSnap,
             odManifest: saved.manifest,
             odDocXml: finalSavedXml,
-            odAssets: saved.assets,
+            odAssets: transitionOdAssets(state.odAssets, saved.assets),
             odCorruptError: null,
             pendingOdRecoveryDraft: null,
             templateUpgradeBanner: null,
@@ -208,8 +210,8 @@ export function createFileCreationActions(
             pendingDiff: null,
             pendingSwitchNode: null,
             selectedBlockIds: [],
-            undoStack: [],
-            redoStack: [],
+            undoStack: historyPatch.undoStack,
+            redoStack: historyPatch.redoStack,
             lintReport: null,
             docContentVersion: state.docContentVersion + 1,
             styleVersion: state.styleVersion + 1,
@@ -225,6 +227,7 @@ export function createFileCreationActions(
         if (!verifyReadyToActivateCreatedFile(fileName, false)) {
           return;
         }
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: null,
           activeFileName: fileName,
@@ -232,14 +235,14 @@ export function createFileCreationActions(
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
           document: newDoc,
-          rawText: astToMarkdown(newDoc),
+          rawText: "",
           activeStyleId: templateSnap.id,
           templateSnapshot: templateSnap,
           docOverrides: {},
           effectiveStyle: templateSnap,
           odManifest: null,
           odDocXml: canonicalNewXml,
-          odAssets: {},
+          odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
@@ -247,8 +250,8 @@ export function createFileCreationActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
@@ -267,7 +270,7 @@ export function createFileCreationActions(
     const fileDoc = isExplicitJson
       ? createEmptyExternalDoc("json", fileName, templateSnap.id)
       : newDoc;
-    const fileOdXml = isExplicitJson ? "" : canonicalNewXml;
+    const fileOdXml = "";
 
     if (ws && isTauriRuntime()) {
       const fullPath = joinFsPath(ws, fileName);
@@ -285,6 +288,7 @@ export function createFileCreationActions(
         if (!verifyReadyToActivateCreatedFile(fileName, true)) {
           return;
         }
+        const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: fullPath,
           activeFileName: fileName,
@@ -300,7 +304,7 @@ export function createFileCreationActions(
           effectiveStyle: templateSnap,
           odManifest: null,
           odDocXml: fileOdXml,
-          odAssets: {},
+          odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
           templateUpgradeBanner: null,
@@ -308,8 +312,8 @@ export function createFileCreationActions(
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
+          undoStack: historyPatch.undoStack,
+          redoStack: historyPatch.redoStack,
           lintReport: null,
           docContentVersion: state.docContentVersion + 1,
           styleVersion: state.styleVersion + 1,
@@ -325,6 +329,7 @@ export function createFileCreationActions(
       if (!verifyReadyToActivateCreatedFile(fileName, false)) {
         return;
       }
+      const historyPatch = ctx.historyManager.clear();
       set((state) => ({
         activeFilePath: null,
         activeFileName: fileName,
@@ -340,7 +345,7 @@ export function createFileCreationActions(
         effectiveStyle: templateSnap,
         odManifest: null,
         odDocXml: fileOdXml,
-        odAssets: {},
+        odAssets: transitionOdAssets(state.odAssets, null),
         odCorruptError: null,
         pendingOdRecoveryDraft: null,
         templateUpgradeBanner: null,
@@ -348,8 +353,8 @@ export function createFileCreationActions(
         pendingDiff: null,
         pendingSwitchNode: null,
         selectedBlockIds: [],
-        undoStack: [],
-        redoStack: [],
+        undoStack: historyPatch.undoStack,
+        redoStack: historyPatch.redoStack,
         lintReport: null,
         docContentVersion: state.docContentVersion + 1,
         styleVersion: state.styleVersion + 1,

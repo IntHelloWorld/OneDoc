@@ -10,18 +10,26 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odXmlCodec";
 import type { DocBlock, DocDocument } from "../../types/document";
-import type { AppState, StoreGet, StoreSet } from "../types";
+import type {
+  AppState,
+  StoreGet,
+  StoreSet,
+  WorkspaceRuntimeContext,
+} from "../types";
+import {
+  EMPTY_OD_ASSETS,
+  pruneUnreferencedOdAssets,
+} from "../services/assetManager";
 import {
   cancelAutoSaveTimer,
   scheduleAutoSaveIfNeeded,
 } from "../services/autoSaveController";
 import {
-  MAX_UNDO_STEPS,
   collectBaselineBlockIds,
+  deriveDocumentRepresentations,
   isEditableDocumentKind,
   isPlainTextJsonFile,
   replaceTextCount,
-  serializeDocumentToRawText,
   type InitialDocumentBundle,
 } from "../services/documentHelpers";
 import {
@@ -65,6 +73,7 @@ export type DocumentSlice = Pick<
 export function createDocumentSlice(
   set: StoreSet,
   get: StoreGet,
+  ctx: WorkspaceRuntimeContext,
   initial: InitialDocumentBundle
 ): DocumentSlice {
   return {
@@ -75,7 +84,7 @@ export function createDocumentSlice(
     docContentVersion: 1,
     odManifest: null,
     odDocXml: initial.initialOdXml,
-    odAssets: {},
+    odAssets: EMPTY_OD_ASSETS,
     odCorruptError: null,
     pendingOdRecoveryDraft: null,
     lastRenumberRefHits: [],
@@ -289,27 +298,37 @@ export function createDocumentSlice(
       updatedAt: new Date().toISOString(),
     };
 
-    const undoStack = pushUndo
-      ? [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
-      : state.undoStack;
-    const isJson = isPlainTextJsonFile(
-      state.activeFileKind,
-      state.activeFileName
-    );
-    const nextRaw = isJson
-      ? state.rawText
-      : serializeDocumentToRawText(finalDoc, state.activeFileKind);
-    const nextOdXml = isJson
-      ? state.odDocXml
-      : serializeBlocksWithLineMap(finalDoc.blocks, { profile: activeStyle }).xml;
+    const historyPatch = pushUndo
+      ? ctx.historyManager.record(prev, { kind: "discrete" })
+      : ctx.historyManager.snapshot();
+    const { rawText: nextRaw, odDocXml: nextOdXml } =
+      deriveDocumentRepresentations({
+        doc: finalDoc,
+        kind: state.activeFileKind,
+        fileName: state.activeFileName,
+        activeStyle,
+        prevRawText: state.rawText,
+      });
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(state.odAssets, [
+            finalDoc.blocks,
+            ...(state.pendingDiff
+              ? [state.pendingDiff.baseBlocks, state.pendingDiff.proposedBlocks]
+              : []),
+            ...historyPatch.undoStack.map((d) => d.blocks),
+            ...historyPatch.redoStack.map((d) => d.blocks),
+          ])
+        : state.odAssets;
 
     set({
       document: finalDoc,
       rawText: nextRaw,
       odDocXml: nextOdXml,
+      odAssets: nextAssets,
       odCorruptError: null,
-      undoStack,
-      redoStack: pushUndo ? [] : state.redoStack,
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,
       isDirty: isEditableDocumentKind(state.activeFileKind)
@@ -335,7 +354,9 @@ export function createDocumentSlice(
     }
 
     const activeStyle = state.getActiveStyle();
-    const undoStack = [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc];
+    const historyPatch = ctx.historyManager.record(curDoc, {
+      kind: "typing-raw",
+    });
 
     if (kind === "txt") {
       const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -351,13 +372,24 @@ export function createDocumentSlice(
         migrateLegacyNum: true,
       });
       const blocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
+      const nextDoc: DocDocument = {
+        ...curDoc,
+        blocks,
+        updatedAt: new Date().toISOString(),
+      };
+      const repr = deriveDocumentRepresentations({
+        doc: nextDoc,
+        kind,
+        fileName: state.activeFileName,
+        activeStyle,
+        overrideRawText: text,
+      });
       set({
-        rawText: text,
-        document: { ...curDoc, blocks, updatedAt: new Date().toISOString() },
-        odDocXml: serializeBlocksWithLineMap(blocks, { profile: activeStyle })
-          .xml,
-        undoStack,
-        redoStack: [],
+        rawText: repr.rawText,
+        document: nextDoc,
+        odDocXml: repr.odDocXml,
+        undoStack: historyPatch.undoStack,
+        redoStack: historyPatch.redoStack,
         docContentVersion: state.docContentVersion + 1,
         editRevision: state.editRevision + 1,
         isDirty: isEditableDocumentKind(kind) ? true : state.isDirty,
@@ -377,12 +409,19 @@ export function createDocumentSlice(
     });
     const blocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
     const finalDoc: DocDocument = { ...parsed, blocks };
+    const repr = deriveDocumentRepresentations({
+      doc: finalDoc,
+      kind,
+      fileName: state.activeFileName,
+      activeStyle,
+      overrideRawText: text,
+    });
     set({
-      rawText: text,
+      rawText: repr.rawText,
       document: finalDoc,
-      odDocXml: serializeBlocksWithLineMap(blocks, { profile: activeStyle }).xml,
-      undoStack,
-      redoStack: [],
+      odDocXml: repr.odDocXml,
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,
       isDirty: isEditableDocumentKind(kind) ? true : state.isDirty,
@@ -426,9 +465,9 @@ export function createDocumentSlice(
       migrateLegacyNum: true,
     });
     const reconciledBlocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
-    const canonicalXml = serializeBlocksWithLineMap(reconciledBlocks, {
-      profile: activeStyle,
-    }).xml;
+    const canonicalXml = opts?.normalize
+      ? serializeBlocksWithLineMap(reconciledBlocks, { profile: activeStyle }).xml
+      : nextXml;
 
     const titleBlock = reconciledBlocks.find((b) => b.type === "title");
     const nextTitle =
@@ -441,14 +480,24 @@ export function createDocumentSlice(
       blocks: reconciledBlocks,
       updatedAt: new Date().toISOString(),
     };
+    const historyPatch = ctx.historyManager.record(curDoc, {
+      kind: opts?.normalize ? "discrete" : "typing-xml",
+    });
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      overrideOdDocXml: canonicalXml,
+    });
 
     set({
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-      odDocXml: opts?.normalize ? canonicalXml : nextXml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       odCorruptError: null,
-      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc],
-      redoStack: [],
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,
@@ -501,33 +550,30 @@ export function createDocumentSlice(
 
   undo: () => {
     const state = get();
-    const stack = state.undoStack;
-    if (stack.length === 0) return;
     const cur = state.document;
-    const prev = stack[stack.length - 1];
+    const res = ctx.historyManager.undo(cur);
+    if (!res.target) return;
+    const prev = res.target;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(prev.blocks, activeStyle, {
       migrateLegacyNum: true,
     });
     const finalPrev: DocDocument =
       norm.blocks === prev.blocks ? prev : { ...prev, blocks: norm.blocks };
-    const isJson = isPlainTextJsonFile(
-      state.activeFileKind,
-      state.activeFileName
-    );
-    const nextRaw = isJson
-      ? state.rawText
-      : serializeDocumentToRawText(finalPrev, state.activeFileKind);
+    const repr = deriveDocumentRepresentations({
+      doc: finalPrev,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
     set({
       document: finalPrev,
-      rawText: nextRaw,
-      odDocXml: isJson
-        ? state.odDocXml
-        : serializeBlocksWithLineMap(finalPrev.blocks, { profile: activeStyle })
-            .xml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       odCorruptError: null,
-      undoStack: stack.slice(0, -1),
-      redoStack: [...state.redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      undoStack: res.undoStack,
+      redoStack: res.redoStack,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,
@@ -540,33 +586,30 @@ export function createDocumentSlice(
 
   redo: () => {
     const state = get();
-    const rStack = state.redoStack;
-    if (rStack.length === 0) return;
     const cur = state.document;
-    const next = rStack[rStack.length - 1];
+    const res = ctx.historyManager.redo(cur);
+    if (!res.target) return;
+    const next = res.target;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(next.blocks, activeStyle, {
       migrateLegacyNum: true,
     });
     const finalNext: DocDocument =
       norm.blocks === next.blocks ? next : { ...next, blocks: norm.blocks };
-    const isJson = isPlainTextJsonFile(
-      state.activeFileKind,
-      state.activeFileName
-    );
-    const nextRaw = isJson
-      ? state.rawText
-      : serializeDocumentToRawText(finalNext, state.activeFileKind);
+    const repr = deriveDocumentRepresentations({
+      doc: finalNext,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
     set({
       document: finalNext,
-      rawText: nextRaw,
-      odDocXml: isJson
-        ? state.odDocXml
-        : serializeBlocksWithLineMap(finalNext.blocks, { profile: activeStyle })
-            .xml,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
       odCorruptError: null,
-      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
-      redoStack: rStack.slice(0, -1),
+      undoStack: res.undoStack,
+      redoStack: res.redoStack,
       pendingDiff: null,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,

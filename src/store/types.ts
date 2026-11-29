@@ -31,6 +31,7 @@ import type {
   WorkspaceScanError,
   WorkspaceWatchDegraded,
 } from "../lib/workspaceSync";
+import type { HistoryManager } from "./services/historyManager";
 
 export interface OdRecoveryDraft {
   path: string | null;
@@ -296,6 +297,7 @@ export interface CommittedSaveMarker {
 export interface WorkspaceRuntimeContext {
   fileSaveCoordinator: FileSaveCoordinator;
   workspaceScanCoordinator: WorkspaceScanCoordinator;
+  historyManager: HistoryManager;
   openSwitchSeq: number;
   lastCommittedSave: CommittedSaveMarker | null;
 }

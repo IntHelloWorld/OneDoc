@@ -37,12 +37,12 @@ export const useAppStore = create<AppState>((set, get) => {
   const workspaceCtx = createWorkspaceRuntimeContext(set, get);
   return {
     ...createWorkspaceSlice(set, get, workspaceCtx),
-    ...createDocumentSlice(set, get, initialBundle),
+    ...createDocumentSlice(set, get, workspaceCtx, initialBundle),
     ...createStyleSlice(set, get, workspaceCtx, {
       initialStyleId: initialBundle.initialDoc.styleProfileId,
       initialTemplateSnapshot: initialBundle.initialTemplateSnapshot,
     }),
-    ...createDiffSlice(set, get),
+    ...createDiffSlice(set, get, workspaceCtx),
     ...createLintAndExportSlice(set, get),
     ...createAgentSlice(set, get),
     ...createUiSlice(set, get),

@@ -3,10 +3,7 @@ import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
 } from "../../presets/stylePresets";
-import {
-  normalizeBlocksAgainstProfile,
-  serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
+import { normalizeBlocksAgainstProfile } from "../../lib/odXmlCodec";
 import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
@@ -29,8 +26,8 @@ import type { StyleProfile } from "../../types/style";
 import type { AppState, StoreGet, StoreSet } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
 import {
+  deriveDocumentRepresentations,
   isNonSemanticDocument,
-  serializeDocumentToRawText,
 } from "./documentHelpers";
 import {
   STORAGE_CUSTOM_STYLES_KEY,
@@ -116,9 +113,14 @@ export function createStyleLibraryActions(
                 updatedAt: new Date().toISOString(),
               }
             : state.document;
-          const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
-            profile: nextSnap,
-          }).xml;
+          const repr = deriveDocumentRepresentations({
+            doc: nextDoc,
+            kind: state.activeFileKind,
+            fileName: state.activeFileName,
+            activeStyle: nextSnap,
+            prevRawText: state.rawText,
+            overrideRawText: blocksChanged ? undefined : state.rawText,
+          });
 
           set({
             customStyles: next,
@@ -126,10 +128,8 @@ export function createStyleLibraryActions(
             effectiveStyle: nextSnap,
             templateUpgradeBanner: null,
             document: nextDoc,
-            odDocXml: nextOdXml,
-            rawText: blocksChanged
-              ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
-              : state.rawText,
+            odDocXml: repr.odDocXml,
+            rawText: repr.rawText,
             styleVersion: state.styleVersion + 1,
             ...(blocksChanged
               ? { docContentVersion: state.docContentVersion + 1 }
@@ -186,9 +186,14 @@ export function createStyleLibraryActions(
       blocks: norm.blocks,
       updatedAt: blocksChanged ? new Date().toISOString() : state.document.updatedAt,
     };
-    const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
-      profile: nextSnap,
-    }).xml;
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle: nextSnap,
+      prevRawText: state.rawText,
+      overrideRawText: blocksChanged ? undefined : state.rawText,
+    });
 
     set({
       customStyles: next,
@@ -197,10 +202,8 @@ export function createStyleLibraryActions(
       docOverrides: {},
       effectiveStyle: nextSnap,
       document: nextDoc,
-      odDocXml: nextOdXml,
-      rawText: blocksChanged
-        ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
-        : state.rawText,
+      odDocXml: repr.odDocXml,
+      rawText: repr.rawText,
       styleVersion: state.styleVersion + 1,
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }

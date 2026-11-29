@@ -15,7 +15,7 @@ import type {
 import type { StyleProfile } from "../../types/style";
 import type { FileKind } from "../../types/workspace";
 
-export const MAX_UNDO_STEPS = 50;
+export { MAX_UNDO_STEPS } from "./historyManager";
 
 let nextDocIdSeq = 0;
 
@@ -184,6 +184,56 @@ export interface InitialDocumentBundle {
   initialDoc: DocDocument;
   initialRaw: string;
   initialOdXml: string;
+}
+
+/**
+ * Lazy serialization by active file type (OD-4 B):
+ * - `.od`: canonical source is `odDocXml`; skips eager `astToMarkdown` (`rawText` stays `""`).
+ * - `.md` / `.txt`: canonical source is `rawText`; skips eager `odDocXml` (Agent tools serialize on demand).
+ * - `welcome`: supports both Markdown source editor and live DOCX preview; keeps both in sync.
+ */
+export function deriveDocumentRepresentations(opts: {
+  doc: DocDocument;
+  kind: FileKind | "welcome";
+  fileName: string;
+  activeStyle: StyleProfile;
+  prevRawText?: string;
+  overrideRawText?: string;
+  overrideOdDocXml?: string;
+}): { rawText: string; odDocXml: string } {
+  const { doc, kind, fileName, activeStyle } = opts;
+  if (isPlainTextJsonFile(kind, fileName)) {
+    return {
+      rawText: opts.overrideRawText ?? opts.prevRawText ?? "",
+      odDocXml: "",
+    };
+  }
+  if (kind === "od") {
+    return {
+      rawText: "",
+      odDocXml:
+        opts.overrideOdDocXml ??
+        serializeBlocksWithLineMap(doc.blocks, { profile: activeStyle }).xml,
+    };
+  }
+  if (kind === "md" || kind === "txt") {
+    return {
+      rawText: opts.overrideRawText ?? serializeDocumentToRawText(doc, kind),
+      odDocXml: "",
+    };
+  }
+  if (kind === "welcome") {
+    return {
+      rawText: opts.overrideRawText ?? serializeDocumentToRawText(doc, kind),
+      odDocXml:
+        opts.overrideOdDocXml ??
+        serializeBlocksWithLineMap(doc.blocks, { profile: activeStyle }).xml,
+    };
+  }
+  return {
+    rawText: opts.overrideRawText ?? opts.prevRawText ?? "",
+    odDocXml: "",
+  };
 }
 
 export function createInitialDocumentBundle(): InitialDocumentBundle {

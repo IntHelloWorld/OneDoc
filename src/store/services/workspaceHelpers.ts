@@ -23,6 +23,7 @@ import type {
   WorkspaceRuntimeContext,
 } from "../types";
 import { cancelAutoSaveTimer } from "./autoSaveController";
+import { HistoryManager } from "./historyManager";
 
 export const STORAGE_WORKSPACE_KEY = "onedoc.lastWorkspace.v1";
 
@@ -136,6 +137,7 @@ export function createWorkspaceRuntimeContext(
   return {
     fileSaveCoordinator,
     workspaceScanCoordinator,
+    historyManager: new HistoryManager(),
     openSwitchSeq: 0,
     lastCommittedSave: null as CommittedSaveMarker | null,
   };
