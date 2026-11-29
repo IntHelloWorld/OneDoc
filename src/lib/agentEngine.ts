@@ -42,6 +42,7 @@ import {
   DEFAULT_PROVIDER_CONFIG,
   getCatalogModelsForMode,
   isLegacyProviderMigrationPending,
+  isModelApiProtocol,
   isProviderConfigReady,
   STORAGE_PROVIDER_KEY,
   validateProviderExecution,
@@ -49,12 +50,14 @@ import {
 import type {
   AgentMessage,
   AuthPromptUi,
+  ModelApiProtocol,
   PiSidecarExitEvent,
   ProviderCatalogItem,
   ProviderConfig,
   ProviderMode,
   RestoredUiMessage,
   SessionSummary,
+  ThinkingLevel,
   ToolExecutionLog,
 } from "../types/agent";
 import type {
@@ -2333,7 +2336,10 @@ async function runSingleLlmTurn(
       browserCheck.reason || "浏览器预览模式不支持当前模型配置"
     );
   }
-  const endpoint = browserCheck.chatCompletionsUrl;
+  const endpoint = assertSameOriginRequestUrl(
+    browserCheck.chatCompletionsUrl,
+    browserCheck.origin
+  );
   const resp = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -2386,11 +2392,28 @@ async function runSingleLlmTurn(
 // Pi Agent Sidecar RPC Client (Tauri desktop mode)
 // =========================================================================
 
+function assertSameOriginRequestUrl(
+  endpoint: string,
+  expectedOrigin: string | undefined
+): string {
+  if (!expectedOrigin || expectedOrigin === "null") {
+    throw new Error("私有端点请求缺少已验证的 origin，已中止发送");
+  }
+  const finalUrl = new URL(endpoint);
+  if (finalUrl.origin !== expectedOrigin) {
+    throw new Error(
+      `私有端点最终请求 origin (${finalUrl.origin}) 偏离已验证 origin (${expectedOrigin})，已中止发送`
+    );
+  }
+  return finalUrl.href;
+}
+
 export type RpcCommandOutcome =
   | "rejected"
   | "transport_error"
   | "unknown_disconnected"
-  | "unknown_timeout";
+  | "unknown_timeout"
+  | "unknown_invalid_ack";
 
 export class RpcCommandError extends Error {
   readonly outcome: RpcCommandOutcome;
@@ -2423,10 +2446,344 @@ interface ActiveLoginIntent {
   authType: "oauth" | "api_key";
 }
 
+type ReconcileCategory = "providers" | "state" | "sessions";
+
+interface ReconcileMetadata {
+  deletedSessionId?: string;
+}
+
+interface ConfigureAckData {
+  mode: string;
+  provider: string;
+  model: string;
+  api: string;
+  configRevision?: number;
+}
+
+interface ListProvidersAckData {
+  authFilePath: string;
+  providerCount: number;
+  catalogRefreshed?: boolean;
+  authStoreError?: string;
+}
+
+interface DeleteSessionAckData {
+  sessionId?: string;
+  deleted: true;
+  deletedSessionId: string;
+  nextActiveSessionId: string | null;
+  sessions: SessionSummary[];
+}
+
+interface ResetAckData {
+  sessionId: string;
+  docKey: string | null;
+}
+
+interface LoadSessionAckData {
+  sessionId: string;
+  docKey: string | null;
+}
+
+interface CompactAckData {
+  removedCount: number;
+  messageCount: number;
+}
+
+interface StateConfigSnapshot {
+  mode: string;
+  provider: string;
+  api: string;
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  thinkingLevel: string;
+  workspacePath?: string | null;
+  sessionId?: string;
+  docKey?: string | null;
+  hasApiKey?: boolean;
+}
+
+interface GetStateAckData {
+  sessionId: string;
+  isStreaming: boolean;
+  messageCount: number;
+  tools: string[];
+  config: StateConfigSnapshot;
+  configRevision?: number;
+}
+
+interface ListSessionsAckData {
+  sessions: SessionSummary[];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validateConfigureAck(data: unknown): ConfigureAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.mode !== "string" ||
+    !data.mode.trim() ||
+    typeof data.provider !== "string" ||
+    typeof data.model !== "string" ||
+    !data.model.trim() ||
+    typeof data.api !== "string" ||
+    !data.api.trim()
+  ) {
+    throw new Error("configure ACK 缺少合法的模型配置确认数据");
+  }
+  return {
+    mode: data.mode,
+    provider: data.provider,
+    model: data.model,
+    api: data.api,
+    ...(typeof data.configRevision === "number"
+      ? { configRevision: data.configRevision }
+      : {}),
+  };
+}
+
+function validateListProvidersAck(data: unknown): ListProvidersAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.authFilePath !== "string" ||
+    typeof data.providerCount !== "number" ||
+    !Number.isFinite(data.providerCount)
+  ) {
+    throw new Error("list_providers ACK 缺少合法的服务商目录元数据");
+  }
+  return {
+    authFilePath: data.authFilePath,
+    providerCount: data.providerCount,
+    ...(typeof data.catalogRefreshed === "boolean"
+      ? { catalogRefreshed: data.catalogRefreshed }
+      : {}),
+    ...(typeof data.authStoreError === "string"
+      ? { authStoreError: data.authStoreError }
+      : {}),
+  };
+}
+
+function validateLogoutAck(data: unknown): LogoutResult {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.removed !== "boolean" ||
+    (data.reason !== "deleted" &&
+      data.reason !== "not_found" &&
+      data.reason !== "type_mismatch") ||
+    data.committed !== true ||
+    typeof data.catalogRefreshed !== "boolean" ||
+    (data.catalogError !== undefined && typeof data.catalogError !== "string")
+  ) {
+    throw new Error("logout ACK 缺少合法的提交与目录刷新确认字段");
+  }
+  return {
+    removed: data.removed,
+    reason: data.reason,
+    committed: true,
+    catalogRefreshed: data.catalogRefreshed,
+    ...(data.catalogError !== undefined
+      ? { catalogError: data.catalogError }
+      : {}),
+  };
+}
+
+function validateSetApiKeyAck(
+  data: unknown,
+  expectedProviderId: string
+): SetApiKeyResult {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.providerId !== "string" ||
+    data.providerId !== expectedProviderId ||
+    typeof data.cleared !== "boolean" ||
+    data.committed !== true ||
+    typeof data.catalogRefreshed !== "boolean" ||
+    (data.catalogError !== undefined && typeof data.catalogError !== "string")
+  ) {
+    throw new Error("set_api_key ACK 缺少合法的提交与目录刷新确认字段");
+  }
+  return {
+    providerId: data.providerId,
+    cleared: data.cleared,
+    committed: true,
+    catalogRefreshed: data.catalogRefreshed,
+    ...(data.catalogError !== undefined
+      ? { catalogError: data.catalogError }
+      : {}),
+  };
+}
+
+function validateClearApiKeyAck(
+  data: unknown,
+  expectedProviderId: string
+): ClearApiKeyResult {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.providerId !== "string" ||
+    data.providerId !== expectedProviderId ||
+    typeof data.removed !== "boolean" ||
+    typeof data.preservedEnv !== "boolean" ||
+    (data.reason !== "key_cleared_env_preserved" &&
+      data.reason !== "deleted" &&
+      data.reason !== "not_found" &&
+      data.reason !== "type_mismatch") ||
+    typeof data.cleared !== "boolean" ||
+    data.committed !== true ||
+    typeof data.catalogRefreshed !== "boolean" ||
+    (data.catalogError !== undefined && typeof data.catalogError !== "string")
+  ) {
+    throw new Error("clear_api_key ACK 缺少合法的原子清除确认字段");
+  }
+  return {
+    providerId: data.providerId,
+    removed: data.removed,
+    preservedEnv: data.preservedEnv,
+    reason: data.reason,
+    cleared: data.cleared,
+    committed: true,
+    catalogRefreshed: data.catalogRefreshed,
+    ...(data.catalogError !== undefined
+      ? { catalogError: data.catalogError }
+      : {}),
+  };
+}
+
+function validateDeleteSessionAck(
+  data: unknown,
+  expectedSessionId: string
+): DeleteSessionAckData {
+  if (
+    !isPlainRecord(data) ||
+    data.deleted !== true ||
+    typeof data.deletedSessionId !== "string" ||
+    data.deletedSessionId !== expectedSessionId ||
+    (data.nextActiveSessionId !== null &&
+      (typeof data.nextActiveSessionId !== "string" ||
+        !data.nextActiveSessionId.trim())) ||
+    !Array.isArray(data.sessions)
+  ) {
+    throw new Error("delete_session ACK 缺少合法的 deletedSessionId / nextActiveSessionId / sessions 字段");
+  }
+  return {
+    deleted: true,
+    deletedSessionId: data.deletedSessionId,
+    nextActiveSessionId: data.nextActiveSessionId,
+    sessions: data.sessions as SessionSummary[],
+  };
+}
+
+function validateResetAck(data: unknown): ResetAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.sessionId !== "string" ||
+    !data.sessionId.trim() ||
+    (data.docKey !== null &&
+      data.docKey !== undefined &&
+      typeof data.docKey !== "string")
+  ) {
+    throw new Error("reset ACK 缺少合法的 sessionId / docKey 字段");
+  }
+  return {
+    sessionId: data.sessionId,
+    docKey: data.docKey ?? null,
+  };
+}
+
+function validateLoadSessionAck(
+  data: unknown,
+  expectedSessionId: string
+): LoadSessionAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.sessionId !== "string" ||
+    data.sessionId !== expectedSessionId ||
+    (data.docKey !== null &&
+      data.docKey !== undefined &&
+      typeof data.docKey !== "string")
+  ) {
+    throw new Error("load_session ACK 缺少合法的 sessionId / docKey 字段");
+  }
+  return {
+    sessionId: data.sessionId,
+    docKey: data.docKey ?? null,
+  };
+}
+
+function validateCompactAck(data: unknown): CompactAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.removedCount !== "number" ||
+    !Number.isFinite(data.removedCount) ||
+    typeof data.messageCount !== "number" ||
+    !Number.isFinite(data.messageCount)
+  ) {
+    throw new Error("compact ACK 缺少合法的压缩结果字段");
+  }
+  return {
+    removedCount: data.removedCount,
+    messageCount: data.messageCount,
+  };
+}
+
+function validateGetStateAck(data: unknown): GetStateAckData {
+  if (
+    !isPlainRecord(data) ||
+    typeof data.sessionId !== "string" ||
+    typeof data.isStreaming !== "boolean" ||
+    typeof data.messageCount !== "number" ||
+    !Array.isArray(data.tools) ||
+    !isPlainRecord(data.config) ||
+    typeof data.config.mode !== "string" ||
+    typeof data.config.provider !== "string" ||
+    typeof data.config.api !== "string" ||
+    typeof data.config.model !== "string" ||
+    typeof data.config.baseUrl !== "string" ||
+    typeof data.config.temperature !== "number" ||
+    typeof data.config.thinkingLevel !== "string"
+  ) {
+    throw new Error("get_state ACK 缺少合法的状态快照字段");
+  }
+  return {
+    sessionId: data.sessionId,
+    isStreaming: data.isStreaming,
+    messageCount: data.messageCount,
+    tools: data.tools as string[],
+    config: data.config as unknown as StateConfigSnapshot,
+    ...(typeof data.configRevision === "number"
+      ? { configRevision: data.configRevision }
+      : {}),
+  };
+}
+
+function validateListSessionsAck(data: unknown): ListSessionsAckData {
+  if (!isPlainRecord(data) || !Array.isArray(data.sessions)) {
+    throw new Error("list_sessions ACK 缺少合法的 sessions 数组");
+  }
+  return { sessions: data.sessions as SessionSummary[] };
+}
+
+function extractEventInstanceId(ev: Record<string, unknown>): number | null {
+  if (typeof ev.instanceId === "number" && Number.isFinite(ev.instanceId)) {
+    return ev.instanceId;
+  }
+  if (
+    typeof ev.sidecarInstanceId === "number" &&
+    Number.isFinite(ev.sidecarInstanceId)
+  ) {
+    return ev.sidecarInstanceId;
+  }
+  return null;
+}
+
 let listenersWiredPromise: Promise<void> | null = null;
 let startSidecarPromise: Promise<void> | null = null;
 let currentSidecarInstanceId: number | null = null;
+const exitedSidecarInstances = new Set<number>();
 let activeAssistantMsgId: string | null = null;
+let activeAssistantInstanceId: number | null = null;
 let needTurnParagraphBreak = false;
 let pendingNewAssistantBubble = false;
 let lastTrackedDocKey: string | null = null;
@@ -2434,15 +2791,23 @@ let lastSessionDocOnly = false;
 let rpcRequestCounter = 0;
 let legacyMigrationInFlight = false;
 let lastReportedAuthStoreError: string | null = null;
-let reconcileInFlight = false;
 let activeLoginGeneration = 0;
 let configActivationVersion = 0;
+let configRevisionCounter = 0;
+let sessionTransitionGeneration = 0;
 let activeLoginIntent: ActiveLoginIntent | null = null;
+
+// Accumulating reconciliation queue (never drops later categories while in-flight)
+const pendingReconcileCategories = new Set<ReconcileCategory>();
+const pendingUnknownDeleteSessions = new Set<string>();
+let pendingUnknownConfigReconcile = false;
+let reconcileDrainRunning = false;
 
 const pendingConnTests = new Map<
   string,
   {
     instanceId: number | null;
+    deliveryState: "pending" | "delivered";
     resolve: (res: { ok: boolean; message: string }) => void;
     timer: ReturnType<typeof setTimeout>;
   }
@@ -2453,9 +2818,22 @@ const pendingRpcCommands = new Map<
   {
     command: string;
     instanceId: number | null;
+    deliveryState: "pending" | "delivered";
+    meta?: ReconcileMetadata;
+    validateData?: (data: unknown) => unknown;
     resolve: (data: unknown) => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
+  }
+>();
+
+const timedOutRpcCommands = new Map<
+  string,
+  {
+    command: string;
+    instanceId: number | null;
+    meta?: ReconcileMetadata;
+    recordedAt: number;
   }
 >();
 
@@ -2487,107 +2865,333 @@ function isStoredLegacyMigrationPending(): boolean {
   );
 }
 
-function scheduleStateReconcileAfterUnknownOutcome(
-  affectedCommands: Iterable<string>
-): void {
-  if (!isTauriRuntime() || reconcileInFlight) return;
-  const cmds = new Set(affectedCommands);
-  const needsProviders =
-    cmds.has("set_api_key") ||
-    cmds.has("logout") ||
-    cmds.has("list_providers");
-  const needsState =
-    cmds.has("configure") || cmds.has("reset") || cmds.has("load_session");
-  const needsSessions =
-    cmds.has("delete_session") || cmds.has("load_session") || cmds.has("reset");
-  if (!needsProviders && !needsState && !needsSessions) return;
-
-  reconcileInFlight = true;
-  void (async () => {
-    try {
-      await ensurePiListenersWired();
-      const status = await piStartSidecar();
-      if (typeof status.instanceId === "number") {
-        currentSidecarInstanceId = status.instanceId;
-      }
-      useAppStore.getState().setPiSidecarStatus(status);
-      if (needsProviders) {
-        await piSendCommand({ type: "list_providers" });
-      }
-      if (needsState) {
-        await piSendCommand({ type: "get_state" });
-      }
-      if (needsSessions) {
-        const st = useAppStore.getState();
-        if (st.workspacePath) {
-          await piSendCommand({
-            type: "list_sessions",
-            workspacePath: st.workspacePath,
-            docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
-          });
-        }
-      }
-    } catch (err) {
-      console.warn(
-        "[agentEngine] Failed to reconcile real state after sidecar disconnect/timeout:",
-        err
-      );
-    } finally {
-      reconcileInFlight = false;
-    }
-  })();
+function applySessionsListToStore(sessions: SessionSummary[]): void {
+  const store = useAppStore.getState();
+  const curKey = getCurrentDocKey();
+  const filtered = lastSessionDocOnly
+    ? sessions.filter((s) => s.docKey === curKey)
+    : sessions;
+  store.setSessions(filtered);
 }
 
-function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
-  const exitedInstanceId =
-    typeof ev.instanceId === "number" ? ev.instanceId : currentSidecarInstanceId ?? 0;
-  const reason = ev.reason || "Sidecar 连接已断开";
+function applyReconciledStateSnapshot(snap: GetStateAckData): void {
   const store = useAppStore.getState();
-
-  if (
-    currentSidecarInstanceId === null ||
-    exitedInstanceId >= currentSidecarInstanceId
-  ) {
-    store.setPiSidecarStatus({
-      ...store.piSidecarStatus,
-      running: false,
-      instanceId: exitedInstanceId || store.piSidecarStatus.instanceId,
-      lastError: ev.lastError || reason,
-    });
+  if (snap.sessionId && snap.sessionId.trim()) {
+    store.setActiveSessionId(snap.sessionId);
   }
-
-  if (activeAssistantMsgId) {
-    store.updateMessage(activeAssistantMsgId, {
-      error: `Pi Sidecar 连接已断开 (${reason})`,
-      isStreaming: false,
-    });
+  if (
+    !snap.isStreaming &&
+    activeAssistantMsgId !== null &&
+    (activeAssistantInstanceId === null ||
+      currentSidecarInstanceId === null ||
+      activeAssistantInstanceId === currentSidecarInstanceId)
+  ) {
+    store.updateMessage(activeAssistantMsgId, { isStreaming: false });
     activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
     needTurnParagraphBreak = false;
     pendingNewAssistantBubble = false;
     store.setQueuedSteerCount(0);
     store.setAgentRunning(false, null);
   }
 
+  if (pendingUnknownConfigReconcile && snap.config) {
+    const rawCfg = snap.config;
+    const mode: ProviderMode | null =
+      rawCfg.mode === "oauth" ||
+      rawCfg.mode === "apikey" ||
+      rawCfg.mode === "custom"
+        ? rawCfg.mode
+        : null;
+    if (mode) {
+      const prev = store.providerConfig;
+      const cat = store.providerCatalog.find((p) => p.id === rawCfg.provider);
+      const nextApi: ModelApiProtocol = isModelApiProtocol(rawCfg.api)
+        ? rawCfg.api
+        : prev.api;
+      const nextThinking: ThinkingLevel =
+        rawCfg.thinkingLevel === "off" ||
+        rawCfg.thinkingLevel === "low" ||
+        rawCfg.thinkingLevel === "medium" ||
+        rawCfg.thinkingLevel === "high"
+          ? rawCfg.thinkingLevel
+          : prev.thinkingLevel;
+      const preserveCustomKey =
+        mode === "custom" &&
+        prev.mode === "custom" &&
+        prev.baseUrl.trim() === rawCfg.baseUrl.trim()
+          ? prev.apiKey
+          : "";
+      const nextName =
+        mode === "oauth"
+          ? cat?.oauthName || cat?.name || prev.name
+          : mode === "apikey"
+          ? cat?.name || prev.name
+          : prev.mode === "custom"
+          ? prev.name
+          : rawCfg.provider || "私有端点";
+
+      store.setProviderConfig({
+        ...prev,
+        mode,
+        id: rawCfg.provider || prev.id,
+        name: nextName,
+        api: nextApi,
+        baseUrl: mode === "custom" ? rawCfg.baseUrl : "",
+        apiKey: preserveCustomKey,
+        model: rawCfg.model || prev.model,
+        temperature: Number.isFinite(rawCfg.temperature)
+          ? rawCfg.temperature
+          : prev.temperature,
+        thinkingLevel: nextThinking,
+      });
+    }
+    pendingUnknownConfigReconcile = false;
+  }
+}
+
+function scheduleStateReconcileAfterUnknownOutcome(
+  affectedCommands: Iterable<string>,
+  meta?: ReconcileMetadata
+): void {
+  if (!isTauriRuntime()) return;
+  const cmds = new Set(affectedCommands);
+  if (
+    cmds.has("set_api_key") ||
+    cmds.has("clear_api_key") ||
+    cmds.has("logout") ||
+    cmds.has("list_providers")
+  ) {
+    pendingReconcileCategories.add("providers");
+  }
+  if (
+    cmds.has("configure") ||
+    cmds.has("reset") ||
+    cmds.has("load_session") ||
+    cmds.has("delete_session")
+  ) {
+    pendingReconcileCategories.add("state");
+    if (cmds.has("configure")) {
+      pendingUnknownConfigReconcile = true;
+    }
+  }
+  if (
+    cmds.has("delete_session") ||
+    cmds.has("load_session") ||
+    cmds.has("reset")
+  ) {
+    pendingReconcileCategories.add("sessions");
+    if (meta?.deletedSessionId) {
+      pendingUnknownDeleteSessions.add(meta.deletedSessionId);
+    }
+  }
+
+  if (pendingReconcileCategories.size === 0 || reconcileDrainRunning) {
+    return;
+  }
+
+  reconcileDrainRunning = true;
+  let hadFatalError = false;
+  void (async () => {
+    try {
+      while (pendingReconcileCategories.size > 0) {
+        const batch = new Set(pendingReconcileCategories);
+        pendingReconcileCategories.clear();
+
+        await ensurePiListenersWired();
+        const status = await piStartSidecar();
+        if (
+          typeof status.instanceId === "number" &&
+          (currentSidecarInstanceId === null ||
+            status.instanceId > currentSidecarInstanceId)
+        ) {
+          currentSidecarInstanceId = status.instanceId;
+        }
+        useAppStore.getState().setPiSidecarStatus(status);
+
+        if (batch.has("providers")) {
+          try {
+            await sendPiCommandWithAck(
+              { type: "list_providers" },
+              15000,
+              validateListProvidersAck,
+              undefined,
+              { skipReconcileOnError: true }
+            );
+          } catch (err) {
+            console.warn(
+              "[agentEngine] Reconcile list_providers failed:",
+              err
+            );
+          }
+        }
+
+        if (batch.has("state")) {
+          try {
+            const stateSnap = await sendPiCommandWithAck(
+              { type: "get_state" },
+              15000,
+              validateGetStateAck,
+              undefined,
+              { skipReconcileOnError: true }
+            );
+            applyReconciledStateSnapshot(stateSnap);
+          } catch (err) {
+            console.warn("[agentEngine] Reconcile get_state failed:", err);
+          }
+        }
+
+        if (batch.has("sessions")) {
+          const st = useAppStore.getState();
+          if (st.workspacePath) {
+            try {
+              const listSnap = await sendPiCommandWithAck(
+                {
+                  type: "list_sessions",
+                  workspacePath: st.workspacePath,
+                  docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+                },
+                15000,
+                validateListSessionsAck,
+                undefined,
+                { skipReconcileOnError: true }
+              );
+              applySessionsListToStore(listSnap.sessions);
+              const latest = useAppStore.getState();
+              for (const deletedId of Array.from(pendingUnknownDeleteSessions)) {
+                pendingUnknownDeleteSessions.delete(deletedId);
+                const stillExists = listSnap.sessions.some(
+                  (s) => s.sessionId === deletedId
+                );
+                if (!stillExists && latest.activeSessionId === deletedId) {
+                  latest.setActiveSessionId(null);
+                  latest.setMessages([]);
+                }
+              }
+            } catch (err) {
+              console.warn(
+                "[agentEngine] Reconcile list_sessions failed:",
+                err
+              );
+            }
+          } else {
+            pendingUnknownDeleteSessions.clear();
+          }
+        }
+      }
+    } catch (err) {
+      hadFatalError = true;
+      console.warn(
+        "[agentEngine] Failed to reconcile real state after sidecar disconnect/timeout:",
+        err
+      );
+    } finally {
+      reconcileDrainRunning = false;
+      // If another category arrived right before exit, re-enter drain immediately
+      if (!hadFatalError && pendingReconcileCategories.size > 0) {
+        scheduleStateReconcileAfterUnknownOutcome([]);
+      }
+    }
+  })();
+}
+
+function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
+  const exitedInstanceId =
+    typeof ev.instanceId === "number" && Number.isFinite(ev.instanceId)
+      ? ev.instanceId
+      : null;
+  if (exitedInstanceId !== null) {
+    exitedSidecarInstances.add(exitedInstanceId);
+  }
+  const reason = ev.reason || "Sidecar 连接已断开";
+  const store = useAppStore.getState();
+
+  const isCurrentOrNewer =
+    exitedInstanceId === null ||
+    currentSidecarInstanceId === null ||
+    exitedInstanceId >= currentSidecarInstanceId;
+
+  if (isCurrentOrNewer) {
+    store.setPiSidecarStatus({
+      ...store.piSidecarStatus,
+      running: false,
+      instanceId: exitedInstanceId ?? store.piSidecarStatus.instanceId,
+      lastError: ev.lastError || reason,
+    });
+  }
+
+  // Only abort the active assistant stream if it belonged to the exited (or
+  // older) instance; a late exit from instance #1 MUST NEVER abort instance #2!
+  const activeStreamBelongsToExitedInstance =
+    activeAssistantMsgId !== null &&
+    (exitedInstanceId === null ||
+      activeAssistantInstanceId === null ||
+      activeAssistantInstanceId <= exitedInstanceId);
+
+  if (activeStreamBelongsToExitedInstance && activeAssistantMsgId) {
+    store.updateMessage(activeAssistantMsgId, {
+      error: `Pi Sidecar 连接已断开 (${reason})`,
+      isStreaming: false,
+    });
+    activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
+    needTurnParagraphBreak = false;
+    pendingNewAssistantBubble = false;
+    store.setQueuedSteerCount(0);
+    store.setAgentRunning(false, null);
+  }
+
+  // Prune stale timed-out trackers belonging to the exited instance
+  for (const [reqId, entry] of Array.from(timedOutRpcCommands.entries())) {
+    if (
+      exitedInstanceId === null ||
+      entry.instanceId === null ||
+      entry.instanceId <= exitedInstanceId
+    ) {
+      timedOutRpcCommands.delete(reqId);
+    }
+  }
+
   const affectedCommands = new Set<string>();
+  const affectedDeleteIds: string[] = [];
   for (const [reqId, waiter] of Array.from(pendingRpcCommands.entries())) {
-    if (waiter.instanceId === null || waiter.instanceId <= exitedInstanceId) {
+    if (waiter.deliveryState !== "delivered") {
+      // Command hasn't resolved its delivered instanceId from Rust yet;
+      // its post-delivery check against `exitedSidecarInstances` will handle it.
+      continue;
+    }
+    if (
+      exitedInstanceId === null ||
+      waiter.instanceId === null ||
+      waiter.instanceId <= exitedInstanceId
+    ) {
       globalThis.clearTimeout(waiter.timer);
       pendingRpcCommands.delete(reqId);
       affectedCommands.add(waiter.command);
+      if (waiter.meta?.deletedSessionId) {
+        affectedDeleteIds.push(waiter.meta.deletedSessionId);
+      }
       waiter.reject(
         new RpcCommandError(
           "unknown_disconnected",
           waiter.command,
           reqId,
-          exitedInstanceId,
-          `Pi Sidecar 实例 #${exitedInstanceId} 已断开 (${reason})，指令 ${waiter.command} 的真实提交状态未知，已触发状态核对`
+          exitedInstanceId ?? waiter.instanceId,
+          `Pi Sidecar 实例 #${exitedInstanceId ?? waiter.instanceId ?? 0} 已断开 (${reason})，指令 ${waiter.command} 的真实提交状态未知，已触发状态核对`
         )
       );
     }
   }
 
   for (const [reqId, waiter] of Array.from(pendingConnTests.entries())) {
-    if (waiter.instanceId === null || waiter.instanceId <= exitedInstanceId) {
+    if (waiter.deliveryState !== "delivered") {
+      continue;
+    }
+    if (
+      exitedInstanceId === null ||
+      waiter.instanceId === null ||
+      waiter.instanceId <= exitedInstanceId
+    ) {
       globalThis.clearTimeout(waiter.timer);
       pendingConnTests.delete(reqId);
       waiter.resolve({
@@ -2597,6 +3201,9 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
     }
   }
 
+  for (const deletedId of affectedDeleteIds) {
+    pendingUnknownDeleteSessions.add(deletedId);
+  }
   if (affectedCommands.size > 0) {
     scheduleStateReconcileAfterUnknownOutcome(affectedCommands);
   }
@@ -2604,46 +3211,109 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
 
 function sendPiCommandWithAck<T = unknown>(
   cmd: Record<string, unknown> & { type: string },
-  timeoutMs = 15000
+  timeoutMs = 15000,
+  validateData?: (data: unknown) => T,
+  meta?: ReconcileMetadata,
+  opts?: { skipReconcileOnError?: boolean }
 ): Promise<T> {
   const requestId = `rpc-${cmd.type}-${Date.now()}-${++rpcRequestCounter}`;
-  const instanceId = currentSidecarInstanceId;
+  const initialInstanceId = currentSidecarInstanceId;
   return new Promise<T>((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      pendingRpcCommands.delete(requestId);
-      scheduleStateReconcileAfterUnknownOutcome([cmd.type]);
-      reject(
-        new RpcCommandError(
-          "unknown_timeout",
-          cmd.type,
-          requestId,
-          instanceId,
-          `Pi Sidecar 指令 ${cmd.type} 等待确认超时 (${timeoutMs}ms)，操作可能已在后台提交，正在重新核对真实状态`
-        )
-      );
-    }, timeoutMs);
-
-    pendingRpcCommands.set(requestId, {
+    const waiter = {
       command: cmd.type,
-      instanceId,
-      resolve: (data) => resolve(data as T),
+      instanceId: initialInstanceId as number | null,
+      deliveryState: "pending" as "pending" | "delivered",
+      meta,
+      validateData: validateData as ((data: unknown) => unknown) | undefined,
+      resolve: (data: unknown) => resolve(data as T),
       reject,
-      timer,
-    });
+      timer: globalThis.setTimeout(() => {
+        pendingRpcCommands.delete(requestId);
+        // Track timed-out command so a late ACK on the same instance can
+        // trigger post-commit reconciliation instead of being silently dropped.
+        const now = Date.now();
+        for (const [k, v] of Array.from(timedOutRpcCommands.entries())) {
+          if (now - v.recordedAt > 60_000) timedOutRpcCommands.delete(k);
+        }
+        timedOutRpcCommands.set(requestId, {
+          command: cmd.type,
+          instanceId: waiter.instanceId,
+          meta,
+          recordedAt: now,
+        });
+        if (!opts?.skipReconcileOnError) {
+          scheduleStateReconcileAfterUnknownOutcome([cmd.type], meta);
+        }
+        reject(
+          new RpcCommandError(
+            "unknown_timeout",
+            cmd.type,
+            requestId,
+            waiter.instanceId,
+            `Pi Sidecar 指令 ${cmd.type} 等待确认超时 (${timeoutMs}ms)，操作可能已在后台提交，正在重新核对真实状态`
+          )
+        );
+      }, timeoutMs),
+    };
 
-    void piSendCommand({ ...cmd, requestId }).catch((err) => {
-      globalThis.clearTimeout(timer);
-      pendingRpcCommands.delete(requestId);
-      reject(
-        new RpcCommandError(
-          "transport_error",
-          cmd.type,
-          requestId,
-          instanceId,
-          err instanceof Error ? err.message : String(err)
-        )
-      );
-    });
+    pendingRpcCommands.set(requestId, waiter);
+
+    void piSendCommand({ ...cmd, requestId }).then(
+      (deliveredId) => {
+        const resolvedId =
+          typeof deliveredId === "number" && Number.isFinite(deliveredId)
+            ? deliveredId
+            : currentSidecarInstanceId;
+        if (
+          resolvedId !== null &&
+          (currentSidecarInstanceId === null ||
+            resolvedId > currentSidecarInstanceId)
+        ) {
+          currentSidecarInstanceId = resolvedId;
+        }
+        // Waiter may already have been settled by a fast command_result ACK!
+        if (!pendingRpcCommands.has(requestId)) {
+          return;
+        }
+        waiter.instanceId = resolvedId;
+        waiter.deliveryState = "delivered";
+
+        // If the exact instance this command was written to ALREADY exited
+        // before invoke resolved, reject immediately with unknown_disconnected!
+        if (resolvedId !== null && exitedSidecarInstances.has(resolvedId)) {
+          globalThis.clearTimeout(waiter.timer);
+          pendingRpcCommands.delete(requestId);
+          if (!opts?.skipReconcileOnError) {
+            scheduleStateReconcileAfterUnknownOutcome([cmd.type], meta);
+          }
+          reject(
+            new RpcCommandError(
+              "unknown_disconnected",
+              cmd.type,
+              requestId,
+              resolvedId,
+              `Pi Sidecar 实例 #${resolvedId} 已断开，指令 ${cmd.type} 的真实提交状态未知，已触发状态核对`
+            )
+          );
+        }
+      },
+      (err) => {
+        if (!pendingRpcCommands.has(requestId)) {
+          return;
+        }
+        globalThis.clearTimeout(waiter.timer);
+        pendingRpcCommands.delete(requestId);
+        reject(
+          new RpcCommandError(
+            "transport_error",
+            cmd.type,
+            requestId,
+            waiter.instanceId,
+            err instanceof Error ? err.message : String(err)
+          )
+        );
+      }
+    );
   });
 }
 
@@ -2652,10 +3322,14 @@ function getCurrentDocKey(): string {
   return st.activeFilePath ?? st.document.id;
 }
 
-function buildConfigureCommand(cfg: ProviderConfig) {
+function buildConfigureCommand(
+  cfg: ProviderConfig,
+  configRevision = ++configRevisionCounter
+) {
   const st = useAppStore.getState();
   return {
     type: "configure",
+    configRevision,
     mode: cfg.mode,
     provider: cfg.id || "anthropic",
     api: cfg.api || "openai-completions",
@@ -2671,15 +3345,25 @@ function buildConfigureCommand(cfg: ProviderConfig) {
 }
 
 function handlePiRpcEvent(ev: Record<string, unknown>): void {
+  const evInstanceId = extractEventInstanceId(ev);
+  if (evInstanceId !== null) {
+    // Strictly drop EVERY event emitted by a superseded/older sidecar instance!
+    if (
+      currentSidecarInstanceId !== null &&
+      evInstanceId < currentSidecarInstanceId
+    ) {
+      return;
+    }
+    if (
+      currentSidecarInstanceId === null ||
+      evInstanceId > currentSidecarInstanceId
+    ) {
+      currentSidecarInstanceId = evInstanceId;
+    }
+  }
+
   const store = useAppStore.getState();
   const evType = String(ev.type ?? "");
-  if (
-    typeof ev.sidecarInstanceId === "number" &&
-    (currentSidecarInstanceId === null ||
-      ev.sidecarInstanceId > currentSidecarInstanceId)
-  ) {
-    currentSidecarInstanceId = ev.sidecarInstanceId;
-  }
 
   if (evType === "ready" || evType === "state") {
     store.setPiSidecarStatus({
@@ -2690,8 +3374,17 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         : {}),
       lastError: null,
     });
-    if (evType === "state" && typeof ev.sessionId === "string" && ev.sessionId) {
-      store.setActiveSessionId(ev.sessionId);
+    if (evType === "state") {
+      if (typeof ev.sessionId === "string" && ev.sessionId) {
+        store.setActiveSessionId(ev.sessionId);
+      }
+      if (pendingUnknownConfigReconcile && isPlainRecord(ev.config)) {
+        try {
+          applyReconciledStateSnapshot(validateGetStateAck(ev));
+        } catch {
+          // Wait for explicit get_state ACK if partial state event lacked fields
+        }
+      }
     }
     return;
   }
@@ -2700,11 +3393,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const sessions = Array.isArray(ev.sessions)
       ? (ev.sessions as SessionSummary[])
       : [];
-    const curKey = getCurrentDocKey();
-    const filtered = lastSessionDocOnly
-      ? sessions.filter((s) => s.docKey === curKey)
-      : sessions;
-    store.setSessions(filtered);
+    applySessionsListToStore(sessions);
     return;
   }
 
@@ -2721,7 +3410,9 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       timestamp: m.timestamp,
       isStreaming: false,
     }));
+    sessionTransitionGeneration += 1;
     activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
     needTurnParagraphBreak = false;
     pendingNewAssistantBubble = false;
     store.setAgentRunning(false, null);
@@ -2740,29 +3431,56 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       if (typeof ev.ok !== "boolean") {
         waiter.reject(
           new RpcCommandError(
-            "rejected",
+            "unknown_invalid_ack",
             waiter.command,
             reqId,
             waiter.instanceId,
             `Pi Sidecar 返回了无效的 command_result ACK（缺少布尔 ok 字段）`
           )
         );
+        scheduleStateReconcileAfterUnknownOutcome([waiter.command], waiter.meta);
         return;
       }
       if (typeof ev.command === "string" && ev.command !== waiter.command) {
         waiter.reject(
           new RpcCommandError(
-            "rejected",
+            "unknown_invalid_ack",
             waiter.command,
             reqId,
             waiter.instanceId,
             `Pi Sidecar 返回的 command_result 指令名不匹配（期望 ${waiter.command}，收到 ${ev.command}）`
           )
         );
+        scheduleStateReconcileAfterUnknownOutcome([waiter.command], waiter.meta);
         return;
       }
       if (ev.ok) {
-        waiter.resolve(ev.data);
+        if (waiter.validateData) {
+          try {
+            const validated = waiter.validateData(ev.data);
+            waiter.resolve(validated);
+          } catch (validationErr) {
+            scheduleStateReconcileAfterUnknownOutcome(
+              [waiter.command],
+              waiter.meta
+            );
+            waiter.reject(
+              new RpcCommandError(
+                "unknown_invalid_ack",
+                waiter.command,
+                reqId,
+                waiter.instanceId,
+                `Pi Sidecar 返回了不符合契约的 ${waiter.command} ACK 数据（已触发状态重查）：${
+                  validationErr instanceof Error
+                    ? validationErr.message
+                    : String(validationErr)
+                }`
+              )
+            );
+          }
+        } else {
+          waiter.resolve(ev.data);
+        }
       } else {
         waiter.reject(
           new RpcCommandError(
@@ -2774,6 +3492,18 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
           )
         );
       }
+      return;
+    }
+
+    // Late ACK arriving after a timeout on the same instance -> re-reconcile
+    // post-commit state so UI converges even if the first reconcile ran early!
+    const lateEntry = reqId ? timedOutRpcCommands.get(reqId) : undefined;
+    if (lateEntry) {
+      timedOutRpcCommands.delete(reqId);
+      scheduleStateReconcileAfterUnknownOutcome(
+        [lateEntry.command],
+        lateEntry.meta
+      );
     }
     return;
   }
@@ -2812,7 +3542,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
           store.providerConfig,
           providers
         );
-        void sendPiCommandWithAck(buildConfigureCommand(migratedCfg))
+        void sendPiCommandWithAck(
+          buildConfigureCommand(migratedCfg),
+          15000,
+          validateConfigureAck
+        )
           .then(() => {
             const latest = useAppStore.getState();
             if (
@@ -2873,7 +3607,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             apiKey: "",
             model: m.id,
           };
-          void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
+          void sendPiCommandWithAck(
+            buildConfigureCommand(nextCfg),
+            15000,
+            validateConfigureAck
+          )
             .then(() => {
               const latest = useAppStore.getState();
               if (
@@ -2905,19 +3643,25 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       if (kind === "auth_url") {
         const url = String(inner.url ?? "");
         if (url && prev.authUrl !== url && isTauriRuntime()) {
-          void openExternalUrl(url).catch(() => {});
+          void openExternalUrl(url).catch((err) => {
+            console.warn("[agentEngine] openExternalUrl failed:", err);
+          });
         }
         return {
           ...prev,
           authUrl: url,
-          instructions: inner.instructions ? String(inner.instructions) : prev.instructions,
+          instructions: inner.instructions
+            ? String(inner.instructions)
+            : prev.instructions,
         };
       }
       if (kind === "device_code") {
         const userCode = String(inner.userCode ?? "");
         const verificationUri = String(inner.verificationUri ?? "");
         if (verificationUri && isTauriRuntime()) {
-          void openExternalUrl(verificationUri).catch(() => {});
+          void openExternalUrl(verificationUri).catch((err) => {
+            console.warn("[agentEngine] openExternalUrl failed:", err);
+          });
         }
         return {
           ...prev,
@@ -2978,7 +3722,13 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
 
     // Checkpoint 1 (M07): stale, cancelled, or superseded login completion MUST NOT
     // mutate active authFlow, send configure, or overwrite providerConfig.
-    if (!loginId || !intent || intent.loginId !== loginId || !flow || flow.loginId !== loginId) {
+    if (
+      !loginId ||
+      !intent ||
+      intent.loginId !== loginId ||
+      !flow ||
+      flow.loginId !== loginId
+    ) {
       return;
     }
 
@@ -3021,13 +3771,14 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const expectedActivationVersion = intent.activationVersion;
     const expectedConfigSig = intent.initialConfigSig;
 
+    // Never report autoActivated: true BEFORE configure ACK succeeds!
     store.setAuthFlow((prev) => {
       if (!prev || prev.loginId !== loginId) return prev;
       return {
         ...prev,
         prompt: undefined,
         status: "success",
-        autoActivated: true,
+        autoActivated: false,
       };
     });
 
@@ -3053,10 +3804,15 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         apiKey: "",
         model: m.id,
       };
-      void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
+      const autoConfigureRevision = ++configRevisionCounter;
+      void sendPiCommandWithAck(
+        buildConfigureCommand(nextCfg, autoConfigureRevision),
+        15000,
+        validateConfigureAck
+      )
         .then(() => {
-          // Checkpoint 2 (M07): re-verify login generation and manual activation intent
-          // AFTER configure ACK arrives and BEFORE committing providerConfig!
+          // Checkpoint 2 (M07 / P1-10): re-verify login generation and manual activation
+          // intent AFTER configure ACK arrives and BEFORE committing providerConfig!
           const latestStore = useAppStore.getState();
           const stillCurrentIntent =
             activeLoginIntent?.loginId === loginId &&
@@ -3067,15 +3823,42 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
               expectedConfigSig;
           if (!stillCurrentIntent) {
             // If login was cancelled or superseded without a newer manual configure,
-            // restore sidecar to the still-active UI providerConfig.
+            // restore sidecar to the still-active UI providerConfig and surface any failure.
             if (configActivationVersion === expectedActivationVersion) {
+              const compRevision = ++configRevisionCounter;
               void sendPiCommandWithAck(
-                buildConfigureCommand(latestStore.providerConfig)
-              ).catch(() => {});
+                buildConfigureCommand(
+                  latestStore.providerConfig,
+                  compRevision
+                ),
+                15000,
+                validateConfigureAck
+              ).catch((compErr) => {
+                console.warn(
+                  "[agentEngine] Failed to restore providerConfig after cancelled/superseded login:",
+                  compErr
+                );
+                useAppStore
+                  .getState()
+                  .showToast(
+                    "error",
+                    `恢复原模型配置同步失败，正在重新核对后端状态: ${
+                      compErr instanceof Error
+                        ? compErr.message
+                        : String(compErr)
+                    }`
+                  );
+                scheduleStateReconcileAfterUnknownOutcome(["configure"]);
+              });
             }
             return;
           }
           activeLoginIntent = null;
+          latestStore.setAuthFlow((prev) =>
+            prev && prev.loginId === loginId
+              ? { ...prev, autoActivated: true }
+              : prev
+          );
           latestStore.setProviderConfig(nextCfg);
           latestStore.showToast(
             "success",
@@ -3093,12 +3876,26 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             activeLoginIntent = null;
           }
           if (latestStore.authFlow?.loginId === loginId) {
-            latestStore.showToast(
-              "error",
-              `登录成功，但自动激活 ${providerLabel} 失败: ${
-                err instanceof Error ? err.message : String(err)
-              }`
+            latestStore.setAuthFlow((prev) =>
+              prev && prev.loginId === loginId
+                ? { ...prev, autoActivated: false }
+                : prev
             );
+            if (configActivationVersion !== expectedActivationVersion) {
+              latestStore.showToast(
+                "info",
+                credType === "oauth"
+                  ? `已登录 ${providerLabel}（订阅账号 OAuth），保留您期间手动启用的模型配置`
+                  : `已配置 ${providerLabel}（API Key），保留您期间手动启用的模型配置`
+              );
+            } else {
+              latestStore.showToast(
+                "error",
+                `登录成功，但自动激活 ${providerLabel} 失败: ${
+                  err instanceof Error ? err.message : String(err)
+                }`
+              );
+            }
           }
         });
     } else {
@@ -3168,6 +3965,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         isStreaming: false,
       });
       activeAssistantMsgId = null;
+      activeAssistantInstanceId = null;
       store.setAgentRunning(false, null);
     } else {
       store.showToast("error", errText);
@@ -3227,9 +4025,13 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       const toolName = String(inner.toolName ?? "");
       const argsPreview = JSON.stringify(inner.args ?? {}).slice(0, 160);
       const prevTools = currentMsg.tools ?? [];
-      const nextTools: ToolExecutionLog[] = prevTools.some((t) => t.id === callId)
+      const nextTools: ToolExecutionLog[] = prevTools.some(
+        (t) => t.id === callId
+      )
         ? prevTools.map((t) =>
-            t.id === callId ? { ...t, name: toolName, argsPreview, status: "running" } : t
+            t.id === callId
+              ? { ...t, name: toolName, argsPreview, status: "running" }
+              : t
           )
         : [
             ...prevTools,
@@ -3247,7 +4049,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       const prevTools = currentMsg.tools ?? [];
       const nextTools: ToolExecutionLog[] = prevTools.map((t) =>
         t.id === callId
-          ? { ...t, status: isError ? "error" : "done", resultPreview: preview }
+          ? {
+              ...t,
+              status: isError ? "error" : "done",
+              resultPreview: preview,
+            }
           : t
       );
       store.updateMessage(msgId, { tools: nextTools });
@@ -3263,8 +4069,12 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     }
 
     case "agent_end": {
-      const latest = useAppStore.getState().messages.find((m) => m.id === msgId);
-      const errMsg = inner.errorMessage ? String(inner.errorMessage) : undefined;
+      const latest = useAppStore
+        .getState()
+        .messages.find((m) => m.id === msgId);
+      const errMsg = inner.errorMessage
+        ? String(inner.errorMessage)
+        : undefined;
       store.updateMessage(msgId, {
         content:
           latest?.content ||
@@ -3273,11 +4083,14 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         isStreaming: false,
       });
       activeAssistantMsgId = null;
+      activeAssistantInstanceId = null;
       needTurnParagraphBreak = false;
       pendingNewAssistantBubble = false;
       store.setQueuedSteerCount(0);
       store.setAgentRunning(false, null);
-      void refreshAgentSessions().catch(() => {});
+      void refreshAgentSessions().catch((err) => {
+        console.warn("[agentEngine] refreshAgentSessions after agent_end failed:", err);
+      });
       break;
     }
   }
@@ -3288,35 +4101,91 @@ async function ensurePiListenersWired(): Promise<void> {
   if (listenersWiredPromise) return listenersWiredPromise;
 
   listenersWiredPromise = (async () => {
-    await subscribePiToolRequest(async (req) => {
-      try {
-        const result = await executeTool(
-          req.name,
-          JSON.stringify(req.args ?? {})
-        );
-        await piSendCommand({
-          type: "tool_call_result",
-          callId: req.callId,
-          result,
-          isError: false,
-        });
-      } catch (err) {
-        await piSendCommand({
-          type: "tool_call_result",
-          callId: req.callId,
-          result: JSON.stringify({ error: String(err) }),
-          isError: true,
-        });
+    const unlisteners: Array<() => void> = [];
+    try {
+      unlisteners.push(
+        await subscribePiToolRequest(async (req) => {
+          const reqInstanceId = extractEventInstanceId(
+            req as unknown as Record<string, unknown>
+          );
+          if (
+            reqInstanceId !== null &&
+            currentSidecarInstanceId !== null &&
+            reqInstanceId < currentSidecarInstanceId
+          ) {
+            return;
+          }
+          if (
+            reqInstanceId !== null &&
+            (currentSidecarInstanceId === null ||
+              reqInstanceId > currentSidecarInstanceId)
+          ) {
+            currentSidecarInstanceId = reqInstanceId;
+          }
+
+          try {
+            const result = await executeTool(
+              req.name,
+              JSON.stringify(req.args ?? {})
+            );
+            // Re-check instance before replying so a slow tool call from an old
+            // instance never injects a bogus result into a restarted instance.
+            if (
+              reqInstanceId !== null &&
+              currentSidecarInstanceId !== null &&
+              reqInstanceId < currentSidecarInstanceId
+            ) {
+              return;
+            }
+            await piSendCommand({
+              type: "tool_call_result",
+              callId: req.callId,
+              result,
+              isError: false,
+            });
+          } catch (err) {
+            if (
+              reqInstanceId !== null &&
+              currentSidecarInstanceId !== null &&
+              reqInstanceId < currentSidecarInstanceId
+            ) {
+              return;
+            }
+            await piSendCommand({
+              type: "tool_call_result",
+              callId: req.callId,
+              result: JSON.stringify({ error: String(err) }),
+              isError: true,
+            });
+          }
+        })
+      );
+
+      unlisteners.push(
+        await subscribePiAgentEvent((ev) => {
+          handlePiRpcEvent(ev);
+        })
+      );
+
+      unlisteners.push(
+        await subscribePiSidecarExit((ev) => {
+          handlePiSidecarExit(ev);
+        })
+      );
+    } catch (err) {
+      // Roll back every already-registered listener if partial wiring fails
+      for (const unlisten of unlisteners) {
+        try {
+          unlisten();
+        } catch (cleanupErr) {
+          console.warn(
+            "[agentEngine] Failed to rollback Pi sidecar listener:",
+            cleanupErr
+          );
+        }
       }
-    });
-
-    await subscribePiAgentEvent((ev) => {
-      handlePiRpcEvent(ev);
-    });
-
-    await subscribePiSidecarExit((ev) => {
-      handlePiSidecarExit(ev);
-    });
+      throw err;
+    }
   })().catch((err) => {
     listenersWiredPromise = null;
     throw err;
@@ -3341,7 +4210,11 @@ export async function ensurePiSidecarWired(): Promise<void> {
     await ensurePiListenersWired();
 
     const status = await piStartSidecar();
-    if (typeof status.instanceId === "number") {
+    if (
+      typeof status.instanceId === "number" &&
+      (currentSidecarInstanceId === null ||
+        status.instanceId > currentSidecarInstanceId)
+    ) {
       currentSidecarInstanceId = status.instanceId;
     }
     useAppStore.getState().setPiSidecarStatus(status);
@@ -3349,7 +4222,9 @@ export async function ensurePiSidecarWired(): Promise<void> {
     if (!isStoredLegacyMigrationPending()) {
       try {
         await sendPiCommandWithAck(
-          buildConfigureCommand(useAppStore.getState().providerConfig)
+          buildConfigureCommand(useAppStore.getState().providerConfig),
+          15000,
+          validateConfigureAck
         );
       } catch (err) {
         useAppStore
@@ -3400,9 +4275,10 @@ export async function initPiSidecar(): Promise<void> {
 }
 
 export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
-  // Record explicit user activation intent immediately so any in-flight OAuth
-  // login completion cannot overwrite the user's chosen config.
+  // Record explicit user activation intent & monotonic configRevision immediately
+  // so any in-flight OAuth login completion cannot overwrite the user's choice.
   configActivationVersion += 1;
+  const rev = ++configRevisionCounter;
   if (!isTauriRuntime()) {
     const check = validateProviderExecution(cfg, {
       isDesktop: false,
@@ -3415,7 +4291,11 @@ export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
     return;
   }
   await ensurePiSidecarWired();
-  await sendPiCommandWithAck(buildConfigureCommand(cfg));
+  await sendPiCommandWithAck(
+    buildConfigureCommand(cfg, rev),
+    15000,
+    validateConfigureAck
+  );
 }
 
 export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
@@ -3439,12 +4319,17 @@ export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
 export async function loadAgentSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime() || !sessionId) return;
   const st = useAppStore.getState();
+  sessionTransitionGeneration += 1;
   await ensurePiSidecarWired();
-  await sendPiCommandWithAck({
-    type: "load_session",
-    workspacePath: st.workspacePath,
-    sessionId,
-  });
+  await sendPiCommandWithAck(
+    {
+      type: "load_session",
+      workspacePath: st.workspacePath,
+      sessionId,
+    },
+    15000,
+    (data) => validateLoadSessionAck(data, sessionId)
+  );
 }
 
 export async function deleteAgentSession(
@@ -3456,14 +4341,22 @@ export async function deleteAgentSession(
   }
   if (!isTauriRuntime() || !sessionId) return false;
   const st = useAppStore.getState();
+  const deleteGen = sessionTransitionGeneration;
+  const wasActiveAtStart = st.activeSessionId === sessionId;
   await ensurePiSidecarWired();
+  let ack: DeleteSessionAckData;
   try {
-    await sendPiCommandWithAck({
-      type: "delete_session",
-      workspacePath: st.workspacePath,
-      sessionId,
-      docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
-    });
+    ack = await sendPiCommandWithAck(
+      {
+        type: "delete_session",
+        workspacePath: st.workspacePath,
+        sessionId,
+        docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+      },
+      15000,
+      (data) => validateDeleteSessionAck(data, sessionId),
+      { deletedSessionId: sessionId }
+    );
   } catch (err) {
     useAppStore
       .getState()
@@ -3475,37 +4368,114 @@ export async function deleteAgentSession(
       );
     return false;
   }
-  // Only clear active session UI AFTER backend ACK confirms deletion succeeded.
+
+  applySessionsListToStore(ack.sessions);
+
+  // Atomically clear old messages & bind nextActiveSessionId using BOTH
+  // operation generation AND ACK's { deletedSessionId, nextActiveSessionId }.
+  // This handles the real server event order (state(newId) -> sessions_list ->
+  // command_result ACK) while refusing to clear a third session if the user
+  // manually switched during the delete!
   const latest = useAppStore.getState();
-  if (latest.activeSessionId === sessionId) {
-    latest.setActiveSessionId(null);
+  const wasDeletedActive =
+    ack.nextActiveSessionId !== null ||
+    wasActiveAtStart ||
+    latest.activeSessionId === ack.deletedSessionId;
+  const activeStillMatches =
+    latest.activeSessionId === null ||
+    latest.activeSessionId === ack.deletedSessionId ||
+    (ack.nextActiveSessionId !== null &&
+      latest.activeSessionId === ack.nextActiveSessionId);
+
+  if (
+    sessionTransitionGeneration === deleteGen &&
+    wasDeletedActive &&
+    activeStillMatches
+  ) {
+    activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
+    needTurnParagraphBreak = false;
+    pendingNewAssistantBubble = false;
+    latest.setQueuedSteerCount(0);
+    latest.setAgentRunning(false, null);
+    latest.setActiveSessionId(ack.nextActiveSessionId);
     latest.setMessages([]);
   }
   return true;
 }
 
-export async function switchDocumentSession(docKey: string | null): Promise<void> {
+export async function switchDocumentSession(
+  docKey: string | null
+): Promise<void> {
   if (docKey === lastTrackedDocKey) return;
+  const prevDocKey = lastTrackedDocKey;
   lastTrackedDocKey = docKey;
+  const switchGen = ++sessionTransitionGeneration;
 
-  const store = useAppStore.getState();
-  activeAssistantMsgId = null;
-  needTurnParagraphBreak = false;
-  pendingNewAssistantBubble = false;
-  store.setQueuedSteerCount(0);
-  store.setAgentRunning(false, null);
-  store.setActiveSessionId(null);
-  store.setMessages([]);
+  if (!isTauriRuntime()) {
+    const store = useAppStore.getState();
+    activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
+    needTurnParagraphBreak = false;
+    pendingNewAssistantBubble = false;
+    store.setQueuedSteerCount(0);
+    store.setAgentRunning(false, null);
+    store.setActiveSessionId(null);
+    store.setMessages([]);
+    return;
+  }
 
-  if (!isTauriRuntime()) return;
   try {
     await ensurePiSidecarWired();
-    await sendPiCommandWithAck({ type: "reset", docKey });
-    if (store.workspacePath) {
-      await refreshAgentSessions();
+    const ack = await sendPiCommandWithAck(
+      { type: "reset", docKey },
+      15000,
+      validateResetAck
+    );
+    if (sessionTransitionGeneration === switchGen) {
+      const store = useAppStore.getState();
+      activeAssistantMsgId = null;
+      activeAssistantInstanceId = null;
+      needTurnParagraphBreak = false;
+      pendingNewAssistantBubble = false;
+      store.setQueuedSteerCount(0);
+      store.setAgentRunning(false, null);
+      store.setActiveSessionId(ack.sessionId);
+      store.setMessages([]);
+      if (store.workspacePath) {
+        try {
+          await refreshAgentSessions();
+        } catch (refreshErr) {
+          console.warn(
+            "[agentEngine] Failed to refresh sessions after switching document:",
+            refreshErr
+          );
+          useAppStore
+            .getState()
+            .showToast(
+              "error",
+              `切换文档后刷新会话列表失败: ${
+                refreshErr instanceof Error
+                  ? refreshErr.message
+                  : String(refreshErr)
+              }`
+            );
+        }
+      }
     }
-  } catch {
-    // Do not block document switching if sidecar is not ready
+  } catch (err) {
+    if (sessionTransitionGeneration === switchGen) {
+      lastTrackedDocKey = prevDocKey;
+    }
+    useAppStore
+      .getState()
+      .showToast(
+        "error",
+        `切换文档时重置 AI 会话失败（会话可能未同步）: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    scheduleStateReconcileAfterUnknownOutcome(["reset"]);
   }
 }
 
@@ -3526,7 +4496,10 @@ export async function testPiProviderConnection(
         message: check.reason || "浏览器预览模式不支持当前模型配置",
       };
     }
-    const endpoint = check.chatCompletionsUrl;
+    const endpoint = assertSameOriginRequestUrl(
+      check.chatCompletionsUrl,
+      check.origin
+    );
     const resp = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -3554,35 +4527,76 @@ export async function testPiProviderConnection(
 
   await ensurePiSidecarWired();
   const requestId = `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const instanceId = currentSidecarInstanceId;
+  const initialInstanceId = currentSidecarInstanceId;
   return new Promise((resolve) => {
-    const timer = globalThis.setTimeout(() => {
-      pendingConnTests.delete(requestId);
-      resolve({ ok: false, message: "连接测试超时 (25s)" });
-    }, 25000);
+    const waiter = {
+      instanceId: initialInstanceId as number | null,
+      deliveryState: "pending" as "pending" | "delivered",
+      resolve,
+      timer: globalThis.setTimeout(() => {
+        pendingConnTests.delete(requestId);
+        resolve({ ok: false, message: "连接测试超时 (25s)" });
+      }, 25000),
+    };
 
-    pendingConnTests.set(requestId, { instanceId, resolve, timer });
+    pendingConnTests.set(requestId, waiter);
     void piSendCommand({
       type: "test_connection",
       requestId,
       mode: cfg.mode,
       provider: cfg.id || "anthropic",
       api: cfg.api || "openai-completions",
-      baseUrl: cfg.mode === "custom" ? check.normalizedBaseUrl || cfg.baseUrl : "",
+      baseUrl:
+        cfg.mode === "custom" ? check.normalizedBaseUrl || cfg.baseUrl : "",
       apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
       model: cfg.model,
-    }).catch((err) => {
-      globalThis.clearTimeout(timer);
-      pendingConnTests.delete(requestId);
-      resolve({ ok: false, message: String(err) });
-    });
+    }).then(
+      (deliveredId) => {
+        const resolvedId =
+          typeof deliveredId === "number" && Number.isFinite(deliveredId)
+            ? deliveredId
+            : currentSidecarInstanceId;
+        if (
+          resolvedId !== null &&
+          (currentSidecarInstanceId === null ||
+            resolvedId > currentSidecarInstanceId)
+        ) {
+          currentSidecarInstanceId = resolvedId;
+        }
+        if (!pendingConnTests.has(requestId)) {
+          return;
+        }
+        waiter.instanceId = resolvedId;
+        waiter.deliveryState = "delivered";
+        if (resolvedId !== null && exitedSidecarInstances.has(resolvedId)) {
+          globalThis.clearTimeout(waiter.timer);
+          pendingConnTests.delete(requestId);
+          resolve({
+            ok: false,
+            message: `Pi Sidecar 实例 #${resolvedId} 连接已断开`,
+          });
+        }
+      },
+      (err) => {
+        if (!pendingConnTests.has(requestId)) {
+          return;
+        }
+        globalThis.clearTimeout(waiter.timer);
+        pendingConnTests.delete(requestId);
+        resolve({ ok: false, message: String(err) });
+      }
+    );
   });
 }
 
 export async function refreshPiProviders(): Promise<void> {
   if (!isTauriRuntime()) return;
   await ensurePiSidecarWired();
-  await sendPiCommandWithAck({ type: "list_providers" });
+  await sendPiCommandWithAck(
+    { type: "list_providers" },
+    15000,
+    validateListProvidersAck
+  );
 }
 
 export async function startPiLogin(
@@ -3676,16 +4690,31 @@ export async function cancelPiLogin(): Promise<void> {
 export interface LogoutResult {
   removed: boolean;
   reason: "deleted" | "not_found" | "type_mismatch";
-  committed?: boolean;
-  catalogRefreshed?: boolean;
+  committed: true;
+  catalogRefreshed: boolean;
   catalogError?: string;
 }
 
 export interface SetApiKeyResult {
   providerId: string;
   cleared: boolean;
-  committed?: boolean;
-  catalogRefreshed?: boolean;
+  committed: true;
+  catalogRefreshed: boolean;
+  catalogError?: string;
+}
+
+export interface ClearApiKeyResult {
+  providerId: string;
+  removed: boolean;
+  preservedEnv: boolean;
+  reason:
+    | "key_cleared_env_preserved"
+    | "deleted"
+    | "not_found"
+    | "type_mismatch";
+  cleared: boolean;
+  committed: true;
+  catalogRefreshed: boolean;
   catalogError?: string;
 }
 
@@ -3697,12 +4726,16 @@ export async function logoutPiProvider(
     throw new Error("本地凭证注销仅在 Tauri 桌面端可用");
   }
   await ensurePiSidecarWired();
-  const result = await sendPiCommandWithAck<LogoutResult>({
-    type: "logout",
-    providerId,
-    ...(authType ? { authType } : {}),
-  });
-  if (result.committed && result.catalogRefreshed === false) {
+  const result = await sendPiCommandWithAck(
+    {
+      type: "logout",
+      providerId,
+      ...(authType ? { authType } : {}),
+    },
+    15000,
+    validateLogoutAck
+  );
+  if (result.committed && !result.catalogRefreshed) {
     useAppStore
       .getState()
       .showToast(
@@ -3711,7 +4744,12 @@ export async function logoutPiProvider(
           result.catalogError || "未知错误"
         }），正在重试刷新`
       );
-    void refreshPiProviders().catch(() => {});
+    void refreshPiProviders().catch((err) => {
+      console.warn(
+        "[agentEngine] Retry refreshPiProviders failed after logout:",
+        err
+      );
+    });
     return result;
   }
   const msg =
@@ -3736,12 +4774,16 @@ export async function setPiProviderApiKey(
     throw new Error("内置 API 服务商密钥保存仅在 Tauri 桌面端可用");
   }
   await ensurePiSidecarWired();
-  const result = await sendPiCommandWithAck<SetApiKeyResult>({
-    type: "set_api_key",
-    providerId,
-    apiKey,
-  });
-  if (result?.committed && result.catalogRefreshed === false) {
+  const result = await sendPiCommandWithAck(
+    {
+      type: "set_api_key",
+      providerId,
+      apiKey,
+    },
+    15000,
+    (data) => validateSetApiKeyAck(data, providerId)
+  );
+  if (result.committed && !result.catalogRefreshed) {
     useAppStore
       .getState()
       .showToast(
@@ -3750,18 +4792,69 @@ export async function setPiProviderApiKey(
           result.catalogError || "未知错误"
         }），正在重试刷新`
       );
-    void refreshPiProviders().catch(() => {});
+    void refreshPiProviders().catch((err) => {
+      console.warn(
+        "[agentEngine] Retry refreshPiProviders failed after set_api_key:",
+        err
+      );
+    });
     return result;
   }
   useAppStore
     .getState()
     .showToast(
       "success",
-      result?.cleared
+      result.cleared
         ? `已清除 ${providerId} 手动 API Key`
         : `已保存 ${providerId} API Key 至 auth.json`
     );
-  return result ?? { providerId, cleared: !apiKey.trim(), committed: true, catalogRefreshed: true };
+  return result;
+}
+
+export async function clearPiProviderApiKey(
+  providerId: string
+): Promise<ClearApiKeyResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("内置 API 服务商密钥清除仅在 Tauri 桌面端可用");
+  }
+  await ensurePiSidecarWired();
+  const result = await sendPiCommandWithAck(
+    {
+      type: "clear_api_key",
+      providerId,
+    },
+    15000,
+    (data) => validateClearApiKeyAck(data, providerId)
+  );
+  if (result.committed && !result.catalogRefreshed) {
+    useAppStore
+      .getState()
+      .showToast(
+        "info",
+        `已提交清除 ${providerId} API Key，但目录刷新失败（${
+          result.catalogError || "未知错误"
+        }），正在重试刷新`
+      );
+    void refreshPiProviders().catch((err) => {
+      console.warn(
+        "[agentEngine] Retry refreshPiProviders failed after clear_api_key:",
+        err
+      );
+    });
+    return result;
+  }
+  const msg =
+    result.reason === "type_mismatch"
+      ? `${providerId} 当前凭证类型已变更，未执行误删`
+      : result.reason === "key_cleared_env_preserved"
+      ? result.removed
+        ? `已清除 ${providerId} 手动 API Key（已保留本地身份/环境配置）`
+        : `${providerId} 无手动 API Key 可清除（已保留本地身份/环境配置）`
+      : result.removed
+      ? `已清除 ${providerId} 本地 API Key`
+      : `${providerId} 无可清除的本地 API Key`;
+  useAppStore.getState().showToast("info", msg);
+  return result;
 }
 
 export async function stopAgentExecution(): Promise<void> {
@@ -3823,20 +4916,58 @@ export async function compactAgentSession(): Promise<void> {
     return;
   }
   await ensurePiSidecarWired();
-  await piSendCommand({ type: "compact" });
+  await sendPiCommandWithAck(
+    { type: "compact" },
+    30000,
+    validateCompactAck
+  );
 }
 
-export async function resetAgentSession(): Promise<void> {
+export async function resetAgentSession(): Promise<boolean> {
   const store = useAppStore.getState();
-  store.clearMessages();
-  store.setActiveSessionId(null);
-  store.setQueuedSteerCount(0);
-  store.setAgentRunning(false, null);
-  activeAssistantMsgId = null;
-  pendingNewAssistantBubble = false;
-  if (isTauriRuntime()) {
+  if (!isTauriRuntime()) {
+    sessionTransitionGeneration += 1;
+    store.clearMessages();
+    store.setActiveSessionId(null);
+    store.setQueuedSteerCount(0);
+    store.setAgentRunning(false, null);
+    activeAssistantMsgId = null;
+    activeAssistantInstanceId = null;
+    pendingNewAssistantBubble = false;
+    return true;
+  }
+
+  const resetGen = ++sessionTransitionGeneration;
+  try {
     await ensurePiSidecarWired();
-    await piSendCommand({ type: "reset", docKey: getCurrentDocKey() });
+    const ack = await sendPiCommandWithAck(
+      { type: "reset", docKey: getCurrentDocKey() },
+      15000,
+      validateResetAck
+    );
+    // Clear UI messages ONLY AFTER backend reset ACK confirms completion!
+    if (sessionTransitionGeneration === resetGen) {
+      const latest = useAppStore.getState();
+      activeAssistantMsgId = null;
+      activeAssistantInstanceId = null;
+      needTurnParagraphBreak = false;
+      pendingNewAssistantBubble = false;
+      latest.setQueuedSteerCount(0);
+      latest.setAgentRunning(false, null);
+      latest.clearMessages();
+      latest.setActiveSessionId(ack.sessionId);
+    }
+    return true;
+  } catch (err) {
+    useAppStore
+      .getState()
+      .showToast(
+        "error",
+        `重置会话失败（当前对话未清空，后端可能未同步）: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    return false;
   }
 }
 
@@ -3883,26 +5014,45 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
 
   // Primary path: Pi Agent Sidecar via Tauri JSONL RPC
   if (desktop) {
+    sessionTransitionGeneration += 1;
     activeAssistantMsgId = assistantMsgId;
+    activeAssistantInstanceId = currentSidecarInstanceId;
     needTurnParagraphBreak = false;
     pendingNewAssistantBubble = false;
     store.setAgentRunning(true, `pi-${Date.now()}`);
     try {
       await ensurePiSidecarWired();
+      if (activeAssistantMsgId === assistantMsgId) {
+        activeAssistantInstanceId = currentSidecarInstanceId;
+      }
       await sendPiCommandWithAck(
-        buildConfigureCommand(useAppStore.getState().providerConfig)
+        buildConfigureCommand(useAppStore.getState().providerConfig),
+        15000,
+        validateConfigureAck
       );
-      await piSendCommand({
+      const deliveredId = await piSendCommand({
         type: "prompt",
         message: userPrompt,
         systemPrompt: buildSystemPrompt(),
       });
+      if (typeof deliveredId === "number" && Number.isFinite(deliveredId)) {
+        if (
+          currentSidecarInstanceId === null ||
+          deliveredId > currentSidecarInstanceId
+        ) {
+          currentSidecarInstanceId = deliveredId;
+        }
+        if (activeAssistantMsgId === assistantMsgId) {
+          activeAssistantInstanceId = deliveredId;
+        }
+      }
     } catch (e) {
       store.updateMessage(assistantMsgId, {
         error: e instanceof Error ? e.message : String(e),
         isStreaming: false,
       });
       activeAssistantMsgId = null;
+      activeAssistantInstanceId = null;
       store.setAgentRunning(false, null);
     }
     return;

@@ -332,6 +332,41 @@ test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-sl
     "http://127.0.0.1:11434/v1/chat/completions"
   );
 
+  // P0-03: Legal URL whose pathname begins with `//` MUST NEVER escape validated origin
+  const doubleSlashPath = validateHttpBaseUrl(
+    "https://api.example.com//evil.com/v1"
+  );
+  assert.equal(doubleSlashPath.ok, true);
+  assert.equal(doubleSlashPath.origin, "https://api.example.com");
+  assert.equal(
+    doubleSlashPath.normalized,
+    "https://api.example.com//evil.com/v1"
+  );
+  assert.equal(
+    doubleSlashPath.chatCompletionsUrl,
+    "https://api.example.com//evil.com/v1/chat/completions"
+  );
+  assert.equal(
+    new URL(doubleSlashPath.chatCompletionsUrl).origin,
+    "https://api.example.com"
+  );
+  assert.notEqual(
+    new URL(doubleSlashPath.chatCompletionsUrl).origin,
+    "https://evil.com"
+  );
+
+  const doubleSlashOnly = validateHttpBaseUrl("https://api.example.com//");
+  assert.equal(doubleSlashOnly.ok, true);
+  assert.equal(doubleSlashOnly.origin, "https://api.example.com");
+  assert.equal(
+    doubleSlashOnly.chatCompletionsUrl,
+    "https://api.example.com/chat/completions"
+  );
+  assert.equal(
+    new URL(doubleSlashOnly.chatCompletionsUrl).origin,
+    "https://api.example.com"
+  );
+
   // M08: describeActiveProvider distinguishes stored identity config from local API key & env API key
   const vertexDesc = describeActiveProvider(
     {

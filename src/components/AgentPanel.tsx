@@ -599,8 +599,11 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
               <button
                 type="button"
                 onClick={() => {
-                  void resetAgentSession();
-                  setHistoryOpen(false);
+                  void resetAgentSession().then((ok) => {
+                    if (ok) {
+                      setHistoryOpen(false);
+                    }
+                  });
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
               >

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   cancelPiLogin,
+  clearPiProviderApiKey,
   logoutPiProvider,
   refreshPiProviders,
   respondPiLoginPrompt,
@@ -873,17 +874,14 @@ export function SettingsModal() {
     setApplying(true);
     try {
       if (p.hasStoredApiKey) {
-        if (p.hasStoredConfig) {
-          // Preserve stored env/identity config (e.g. Vertex project/location)
-          // while clearing only the overriding manual API key.
-          await setPiProviderApiKey(p.id, "");
-        } else {
-          const logoutRes = await logoutPiProvider(p.id, "api_key");
-          if (logoutRes.reason === "type_mismatch") {
-            throw new Error(
-              `${p.name} 的本地凭证类型已变更，已中止清除操作，请刷新后重试`
-            );
-          }
+        // Single-lock atomic clear: strips only `key` and preserves any latest
+        // stored `env` identity config (e.g. Vertex project/location) without
+        // branching on a potentially stale catalog snapshot.
+        const clearRes = await clearPiProviderApiKey(p.id);
+        if (clearRes.reason === "type_mismatch") {
+          throw new Error(
+            `${p.name} 的本地凭证类型已变更，已中止清除操作，请刷新后重试`
+          );
         }
       }
       await activateConfig(
@@ -1863,26 +1861,20 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (selectedApiProvider.hasStoredConfig) {
-                                void setPiProviderApiKey(
-                                  selectedApiProvider.id,
-                                  ""
-                                ).catch((err) => {
-                                  showToast(
-                                    "error",
-                                    `清除本地密钥失败: ${
-                                      err instanceof Error
-                                        ? err.message
-                                        : String(err)
-                                    }`
-                                  );
-                                });
-                              } else {
-                                void handleLogoutProvider(
-                                  selectedApiProvider.id,
-                                  "api_key"
+                              // Always use single-lock atomic clear_api_key so
+                              // concurrently written env-only config is never deleted.
+                              void clearPiProviderApiKey(
+                                selectedApiProvider.id
+                              ).catch((err) => {
+                                showToast(
+                                  "error",
+                                  `清除本地密钥失败: ${
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err)
+                                  }`
                                 );
-                              }
+                              });
                             }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                           >

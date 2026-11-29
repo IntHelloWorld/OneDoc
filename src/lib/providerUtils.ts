@@ -521,15 +521,37 @@ export function validateHttpBaseUrl(rawUrl: string): HttpBaseUrlValidation {
     return { ok: false, reason: "私有端点 Base URL 不允许包含查询参数或锚点" };
   }
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
-  const normalized = `${parsed.origin}${cleanPath}`;
-  const chatCompletionsUrl = new URL(
-    `${cleanPath}/chat/completions`,
-    parsed.origin
-  ).href;
+  const normalizedUrl = new URL(parsed.href);
+  if (cleanPath) {
+    normalizedUrl.pathname = cleanPath;
+  }
+  if (normalizedUrl.origin !== parsed.origin) {
+    return {
+      ok: false,
+      reason: "私有端点 Base URL 规范化后发生跨源偏移，已拒绝使用",
+    };
+  }
+  const normalized = cleanPath
+    ? `${normalizedUrl.origin}${normalizedUrl.pathname}`
+    : parsed.origin;
+
+  // Clone parsed URL and append via pathname setter so a legal pathname
+  // starting with `//` (e.g. https://api.example.com//evil.com/v1) is never
+  // re-parsed as a network-path reference targeting a different host.
+  const endpoint = new URL(parsed.href);
+  endpoint.pathname = cleanPath
+    ? `${cleanPath}/chat/completions`
+    : "/chat/completions";
+  if (endpoint.origin !== parsed.origin) {
+    return {
+      ok: false,
+      reason: "私有端点构造最终请求地址时发生跨源偏移，已拒绝使用",
+    };
+  }
   return {
     ok: true,
     normalized,
-    chatCompletionsUrl,
+    chatCompletionsUrl: endpoint.href,
     origin: parsed.origin,
   };
 }

@@ -600,8 +600,10 @@ export async function piStartSidecar(): Promise<PiSidecarStatus> {
   return invoke<PiSidecarStatus>("pi_start_sidecar");
 }
 
-export async function piSendCommand(command: Record<string, unknown>): Promise<void> {
-  return invoke<void>("pi_send_command", {
+export async function piSendCommand(
+  command: Record<string, unknown>
+): Promise<number> {
+  return invoke<number>("pi_send_command", {
     commandJson: JSON.stringify(command),
   });
 }
@@ -619,14 +621,23 @@ export async function subscribePiAgentEvent(
 }
 
 export async function subscribePiToolRequest(
-  handler: (req: { callId: string; name: string; args: unknown }) => void
+  handler: (req: {
+    callId: string;
+    name: string;
+    args: unknown;
+    instanceId?: number;
+    sidecarInstanceId?: number;
+  }) => void
 ): Promise<UnlistenFn> {
-  return listen<{ callId: string; name: string; args: unknown }>(
-    "pi-tool-request",
-    (ev) => {
-      handler(ev.payload);
-    }
-  );
+  return listen<{
+    callId: string;
+    name: string;
+    args: unknown;
+    instanceId?: number;
+    sidecarInstanceId?: number;
+  }>("pi-tool-request", (ev) => {
+    handler(ev.payload);
+  });
 }
 
 export async function subscribePiSidecarExit(
