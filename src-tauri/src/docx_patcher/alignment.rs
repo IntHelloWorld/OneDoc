@@ -1,0 +1,375 @@
+use crate::common::text::runs_plain_text;
+use crate::models::{DocBlock, HeadingNumbering};
+use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
+use std::collections::{BTreeMap, HashMap, HashSet};
+#[derive(Debug, Clone)]
+pub(super) struct BlockSummary {
+    pub(super) id: String,
+    pub(super) kind: String,
+    pub(super) level: u8,
+    pub(super) text: String,
+    pub(super) display_text: String,
+    pub(super) list_items: Vec<String>,
+    pub(super) has_caption: bool,
+}
+
+pub(super) fn summarize_block(
+    block: &DocBlock,
+    numbering: &HeadingNumbering,
+    heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
+) -> BlockSummary {
+    match block {
+        DocBlock::Title { id, text } => BlockSummary {
+            id: id.clone(),
+            kind: "title".to_string(),
+            level: 1,
+            text: text.clone(),
+            display_text: text.clone(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::Subtitle { id, text } => BlockSummary {
+            id: id.clone(),
+            kind: "subtitle".to_string(),
+            level: 1,
+            text: text.clone(),
+            display_text: text.clone(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::Heading {
+            id,
+            level,
+            text,
+            num_prefix,
+            ..
+        } => {
+            let lvl = (*level).clamp(1, 4);
+            let display_text = resolve_heading_display_text_for_export(
+                id,
+                lvl,
+                text,
+                num_prefix.as_deref(),
+                numbering,
+                heading_display,
+            );
+            let clean_text = heading_display
+                .and_then(|map| map.get(id))
+                .map(|entry| entry.text.clone())
+                .unwrap_or_else(|| text.clone());
+            BlockSummary {
+                id: id.clone(),
+                kind: "heading".to_string(),
+                level: *level,
+                text: clean_text,
+                display_text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::Paragraph { id, runs, .. } => {
+            let text = runs_plain_text(runs);
+            BlockSummary {
+                id: id.clone(),
+                kind: "paragraph".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::Quote {
+            id, title, text, ..
+        } => {
+            let trimmed_title = title.as_deref().map(str::trim).unwrap_or("");
+            let combined = if trimmed_title.is_empty() {
+                text.clone()
+            } else {
+                format!("{trimmed_title}\n{text}")
+            };
+            BlockSummary {
+                id: id.clone(),
+                kind: "quote".to_string(),
+                level: 1,
+                display_text: combined.clone(),
+                text: combined,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::CodeBlock { id, code, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "code_block".to_string(),
+            level: 1,
+            text: code.clone(),
+            display_text: code.clone(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::List { id, items, .. } => {
+            let list_items: Vec<String> = items.iter().map(|it| runs_plain_text(it)).collect();
+            let text = list_items.join("\n");
+            BlockSummary {
+                id: id.clone(),
+                kind: "list".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items,
+                has_caption: false,
+            }
+        }
+        DocBlock::Table {
+            id,
+            caption,
+            headers,
+            rows,
+            ..
+        } => {
+            let has_caption = caption.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let mut all_rows: Vec<&[String]> = Vec::new();
+            if !headers.is_empty() {
+                all_rows.push(headers.as_slice());
+            }
+            for r in rows {
+                all_rows.push(r.as_slice());
+            }
+            let flat = all_rows
+                .iter()
+                .map(|r| r.join(" | "))
+                .collect::<Vec<_>>()
+                .join("\n");
+            BlockSummary {
+                id: id.clone(),
+                kind: "table".to_string(),
+                level: 1,
+                display_text: flat.clone(),
+                text: flat,
+                list_items: Vec::new(),
+                has_caption,
+            }
+        }
+        DocBlock::Image {
+            id, alt, caption, ..
+        } => {
+            let cap = caption.as_deref().filter(|s| !s.trim().is_empty());
+            let text = cap
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| alt.clone().unwrap_or_default());
+            BlockSummary {
+                id: id.clone(),
+                kind: "image".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: cap.is_some(),
+            }
+        }
+        DocBlock::Divider { id, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "divider".to_string(),
+            level: 1,
+            text: String::new(),
+            display_text: String::new(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::PageBreak { id } => BlockSummary {
+            id: id.clone(),
+            kind: "page_break".to_string(),
+            level: 1,
+            text: String::new(),
+            display_text: String::new(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::SectionBreak { id, label, .. } => {
+            let text = label.clone().unwrap_or_default();
+            BlockSummary {
+                id: id.clone(),
+                kind: "section_break".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::Toc { id, title, .. } => {
+            let text = title.clone().unwrap_or_default();
+            BlockSummary {
+                id: id.clone(),
+                kind: "toc".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+    }
+}
+
+fn cjk_bigram_dice(a: &str, b: &str) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let grams = |s: &str| -> HashSet<String> {
+        let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+        let mut set = HashSet::new();
+        if chars.len() == 1 {
+            set.insert(chars[0].to_string());
+        } else {
+            for w in chars.windows(2) {
+                set.insert(w.iter().collect());
+            }
+        }
+        set
+    };
+    let ga = grams(a);
+    let gb = grams(b);
+    if ga.is_empty() && gb.is_empty() {
+        return 1.0;
+    }
+    if ga.is_empty() || gb.is_empty() {
+        return 0.0;
+    }
+    let inter = ga.intersection(&gb).count();
+    (2.0 * inter as f64) / (ga.len() + gb.len()) as f64
+}
+
+fn block_similarity(a: &BlockSummary, b: &BlockSummary) -> f64 {
+    if a.kind != b.kind {
+        return 0.0;
+    }
+    if a.kind == "heading" && a.level != b.level {
+        return 0.0;
+    }
+    let sim = cjk_bigram_dice(&a.text, &b.text);
+    let threshold = if a.kind == "heading" { 0.30 } else { 0.35 };
+    if sim >= threshold {
+        sim
+    } else {
+        0.0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum AlignedBlock {
+    Unchanged(usize),
+    Modified(usize, usize),
+    Deleted(usize),
+    Added(usize),
+}
+
+pub(super) fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<AlignedBlock> {
+    // 1. Find exact ID anchors in increasing order
+    let mut prop_by_id: HashMap<&str, usize> = HashMap::new();
+    for (j, b) in prop.iter().enumerate() {
+        if !b.id.is_empty() {
+            prop_by_id.entry(b.id.as_str()).or_insert(j);
+        }
+    }
+    let mut anchors: Vec<(usize, usize)> = Vec::new();
+    let mut last_j = 0usize;
+    for (i, b) in base.iter().enumerate() {
+        if let Some(&j) = prop_by_id.get(b.id.as_str()) {
+            if j >= last_j {
+                anchors.push((i, j));
+                last_j = j + 1;
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut bi = 0usize;
+    let mut pj = 0usize;
+
+    let align_gap = |b_slice: &[BlockSummary],
+                     p_slice: &[BlockSummary],
+                     b_off: usize,
+                     p_off: usize,
+                     out: &mut Vec<AlignedBlock>| {
+        let n = b_slice.len();
+        let m = p_slice.len();
+        if n == 0 {
+            for j in 0..m {
+                out.push(AlignedBlock::Added(p_off + j));
+            }
+            return;
+        }
+        if m == 0 {
+            for i in 0..n {
+                out.push(AlignedBlock::Deleted(b_off + i));
+            }
+            return;
+        }
+        let cols = m + 1;
+        let mut dp = vec![0.0f64; (n + 1) * cols];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                let mut best = dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)]);
+                let sim = block_similarity(&b_slice[i], &p_slice[j]);
+                if sim > 0.0 {
+                    best = best.max(sim + dp[(i + 1) * cols + (j + 1)]);
+                }
+                dp[i * cols + j] = best;
+            }
+        }
+        let mut i = 0;
+        let mut j = 0;
+        while i < n && j < m {
+            let sim = block_similarity(&b_slice[i], &p_slice[j]);
+            let diag = if sim > 0.0 {
+                sim + dp[(i + 1) * cols + (j + 1)]
+            } else {
+                -1.0
+            };
+            let cur = dp[i * cols + j];
+            if sim > 0.0 && (diag - cur).abs() < 1e-6 {
+                if b_slice[i].display_text == p_slice[j].display_text
+                    && b_slice[i].kind == p_slice[j].kind
+                    && b_slice[i].level == p_slice[j].level
+                {
+                    out.push(AlignedBlock::Unchanged(b_off + i));
+                } else {
+                    out.push(AlignedBlock::Modified(b_off + i, p_off + j));
+                }
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+                out.push(AlignedBlock::Deleted(b_off + i));
+                i += 1;
+            } else {
+                out.push(AlignedBlock::Added(p_off + j));
+                j += 1;
+            }
+        }
+        while i < n {
+            out.push(AlignedBlock::Deleted(b_off + i));
+            i += 1;
+        }
+        while j < m {
+            out.push(AlignedBlock::Added(p_off + j));
+            j += 1;
+        }
+    };
+
+    for (ai, aj) in anchors {
+        align_gap(&base[bi..ai], &prop[pj..aj], bi, pj, &mut out);
+        if base[ai].display_text == prop[aj].display_text
+            && base[ai].kind == prop[aj].kind
+            && base[ai].level == prop[aj].level
+        {
+            out.push(AlignedBlock::Unchanged(ai));
+        } else {
+            out.push(AlignedBlock::Modified(ai, aj));
+        }
+        bi = ai + 1;
+        pj = aj + 1;
+    }
+    align_gap(&base[bi..], &prop[pj..], bi, pj, &mut out);
+    out
+}
