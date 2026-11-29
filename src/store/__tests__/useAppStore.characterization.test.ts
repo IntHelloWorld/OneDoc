@@ -1,0 +1,646 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
+import {
+  readRepoJsonFile,
+  readRepoTextFile,
+} from "../../../tests/setup/fixtureIo.mjs";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
+import { blocksToOdXml } from "../../lib/odXmlCodec";
+import { computeStyleFingerprint } from "../../lib/styleOverrides";
+import type {
+  DocDocument,
+  OdManifest,
+  OdPackagePayload,
+  OdSaveResult,
+} from "../../types/document";
+import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type { FileTreeNode } from "../../types/workspace";
+
+interface StoreBridgeMock {
+  isTauri: boolean;
+  odDiskStore: Map<string, OdPackagePayload>;
+  writeOdCalls: Array<{
+    path: string;
+    doc: DocDocument;
+    templateSnapshot: StyleProfile;
+    docOverrides?: DocStyleOverrides | null;
+  }>;
+  savedInstalledStyles: StyleProfile[];
+  switchedDocSessions: string[];
+}
+
+const bridge: StoreBridgeMock = {
+  isTauri: true,
+  odDiskStore: new Map(),
+  writeOdCalls: [],
+  savedInstalledStyles: [],
+  switchedDocSessions: [],
+};
+
+function resetStoreBridge(): void {
+  bridge.isTauri = true;
+  bridge.odDiskStore.clear();
+  bridge.writeOdCalls = [];
+  bridge.savedInstalledStyles = [];
+  bridge.switchedDocSessions = [];
+}
+
+function getPreset(id: string): StyleProfile {
+  const found = BUILTIN_STYLE_PRESETS.find((p) => p.id === id);
+  if (!found) throw new Error(`Missing preset ${id}`);
+  return cloneStyleProfile(found);
+}
+
+vi.mock("../../lib/tauriBridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/tauriBridge")>();
+  return {
+    ...actual,
+    isTauriRuntime: () => bridge.isTauri,
+    scanWorkspace: vi.fn(async (): Promise<FileTreeNode[]> => []),
+    readOdFile: vi.fn(async (path: string): Promise<OdPackagePayload> => {
+      const payload = bridge.odDiskStore.get(path);
+      if (!payload) {
+        throw new Error(`Mock .od file not found: ${path}`);
+      }
+      return JSON.parse(JSON.stringify(payload)) as OdPackagePayload;
+    }),
+    writeOdFile: vi.fn(
+      async (
+        path: string,
+        doc: DocDocument,
+        templateSnapshot: StyleProfile,
+        docOverrides?: DocStyleOverrides | null,
+        _workspaceRoot?: string | null,
+        _sourceOdPath?: string | null,
+        fallbackAssets?: Record<string, string> | null
+      ): Promise<OdSaveResult> => {
+        const savedDoc = JSON.parse(JSON.stringify(doc)) as DocDocument;
+        const savedTemplate = cloneStyleProfile(templateSnapshot);
+        const savedOverrides = docOverrides
+          ? (JSON.parse(JSON.stringify(docOverrides)) as DocStyleOverrides)
+          : {};
+        const docXml = blocksToOdXml(savedDoc.blocks, { profile: savedTemplate });
+        const now = new Date().toISOString();
+        const manifest: OdManifest = {
+          format: "onedoc-document",
+          schemaVersion: 1,
+          docId: savedDoc.id,
+          title: savedDoc.title,
+          templateId: savedTemplate.id,
+          templateName: savedTemplate.name,
+          templateHash: computeStyleFingerprint(savedTemplate),
+          updatedAt: now,
+        };
+        const assets = fallbackAssets ? { ...fallbackAssets } : {};
+
+        bridge.writeOdCalls.push({
+          path,
+          doc: savedDoc,
+          templateSnapshot: savedTemplate,
+          docOverrides: savedOverrides,
+        });
+        bridge.odDiskStore.set(path, {
+          path,
+          manifest,
+          docXml,
+          document: savedDoc,
+          templateSnapshot: savedTemplate,
+          docOverrides: savedOverrides,
+          assets,
+          warnings: [],
+        });
+
+        return {
+          path,
+          manifest,
+          docXml,
+          document: savedDoc,
+          assets,
+          assetsWritten: 0,
+          assetsRemoved: 0,
+          warnings: [],
+        };
+      }
+    ),
+    saveInstalledStyle: vi.fn(async (profile: StyleProfile): Promise<StyleProfile> => {
+      const cloned = cloneStyleProfile(profile);
+      bridge.savedInstalledStyles.push(cloned);
+      return cloned;
+    }),
+    listInstalledStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
+    migrateLegacyStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
+    piStartSidecar: vi.fn(async () => ({
+      running: false,
+      instanceId: 1,
+      lastError: null,
+    })),
+    piSendCommand: vi.fn(async () => 1),
+    subscribePiToolRequest: vi.fn(async () => () => {}),
+    subscribePiAgentEvent: vi.fn(async () => () => {}),
+    subscribePiSidecarExit: vi.fn(async () => () => {}),
+  };
+});
+
+vi.mock("../../lib/agentEngine", () => ({
+  refreshAgentSessions: vi.fn(async () => {}),
+  switchDocumentSession: vi.fn(async (docKey: string | null) => {
+    if (docKey) bridge.switchedDocSessions.push(docKey);
+  }),
+}));
+
+function makeOdPayload(opts: {
+  path: string;
+  docId: string;
+  title: string;
+  template: StyleProfile;
+  docOverrides?: DocStyleOverrides;
+  docBlocks: DocDocument["blocks"];
+  docXml?: string;
+  updatedAt?: string;
+}): OdPackagePayload {
+  const updatedAt = opts.updatedAt ?? "2026-01-01T00:00:00.000Z";
+  const doc: DocDocument = {
+    id: opts.docId,
+    title: opts.title,
+    styleProfileId: opts.template.id,
+    blocks: opts.docBlocks,
+    updatedAt,
+  };
+  return {
+    path: opts.path,
+    manifest: {
+      format: "onedoc-document",
+      schemaVersion: 1,
+      docId: opts.docId,
+      title: opts.title,
+      templateId: opts.template.id,
+      templateName: opts.template.name,
+      templateHash: computeStyleFingerprint(opts.template),
+      updatedAt,
+    },
+    docXml: opts.docXml ?? blocksToOdXml(doc.blocks, { profile: opts.template }),
+    document: doc,
+    templateSnapshot: cloneStyleProfile(opts.template),
+    docOverrides: opts.docOverrides ?? {},
+    assets: {},
+    warnings: [],
+  };
+}
+
+describe("useAppStore P0 characterization suite", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    resetMemoryStorage();
+    resetStoreBridge();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("Scenario 1: opens .od file, reconciles block IDs against payload blocks, and switches agent session", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const academic = getPreset("academic-thesis");
+    const filePath = "C:\\ws\\report.od";
+
+    // Payload `document.blocks` carries stable IDs (`s1`, `p1`, `p2`); `docXml` carries no `id` attrs
+    // and edits p2 slightly + adds a new paragraph -> reconcileBlockIds must preserve s1, p1, p2 and allocate fresh p3.
+    const payload = makeOdPayload({
+      path: filePath,
+      docId: "doc-open-1",
+      title: "季度技术报告",
+      template: academic,
+      docOverrides: { "/headerFooter/headerText": "专项页眉" },
+      docBlocks: [
+        { type: "heading", id: "s1", level: 1, text: "总体进展" },
+        { type: "paragraph", id: "p1", runs: [{ text: "第一段稳定基准文本。" }] },
+        { type: "paragraph", id: "p2", runs: [{ text: "第二段待轻微修订的基准文本。" }] },
+      ],
+      docXml: [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<od-doc version="1">',
+        "  <h1>总体进展</h1>",
+        "  <p>第一段稳定基准文本。</p>",
+        "  <p>第二段待轻微修订的新版本文本。</p>",
+        "  <p>全新追加的末尾总结段落。</p>",
+        "</od-doc>",
+      ].join("\n"),
+    });
+    bridge.odDiskStore.set(filePath, payload);
+
+    await useAppStore.getState().openFileNode({
+      name: "report.od",
+      path: filePath,
+      relativePath: "report.od",
+      isDir: false,
+      kind: "od",
+    });
+
+    const st = useAppStore.getState();
+    expect(st.activeFilePath).toBe(filePath);
+    expect(st.activeFileKind).toBe("od");
+    expect(st.isDirty).toBe(false);
+    expect(st.getActiveStyle().headerFooter.headerText).toBe("专项页眉");
+    expect(st.document.blocks.map((b) => b.id)).toEqual(["s1", "p1", "p2", "p3"]);
+    expect(bridge.switchedDocSessions).toContain(filePath);
+  });
+
+  it("Scenario 1b: opens Rust G1 golden od_package_payload.json directly into useAppStore", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const g1Payload = readRepoJsonFile<OdPackagePayload>(
+      "src-tauri",
+      "tests",
+      "fixtures",
+      "ipc",
+      "od_package_payload.json"
+    );
+    bridge.odDiskStore.set(g1Payload.path, g1Payload);
+
+    await useAppStore.getState().openFileNode({
+      name: "report.od",
+      path: g1Payload.path,
+      relativePath: "report.od",
+      isDir: false,
+      kind: "od",
+    });
+
+    const st = useAppStore.getState();
+    expect(st.activeFilePath).toBe(g1Payload.path);
+    expect(st.activeFileKind).toBe("od");
+    expect(st.isDirty).toBe(false);
+    expect(st.odManifest?.docId).toBe(g1Payload.manifest.docId);
+    expect(st.activeStyleId).toBe(g1Payload.templateSnapshot.id);
+    expect(st.docOverrides).toEqual(g1Payload.docOverrides);
+    expect(st.getActiveStyle().headerFooter.headerText).toBe("自定义页眉");
+    expect(Object.keys(st.odAssets)).toEqual(["assets/0123456789abcdef.png"]);
+    // G1 docXml contains `<od-title>OneDoc IPC 黄金契约样张</od-title>`, which reconciles to `ttl1`
+    expect(st.document.blocks).toHaveLength(1);
+    expect(st.document.blocks[0]).toMatchObject({
+      type: "title",
+      id: "ttl1",
+      text: "OneDoc IPC 黄金契约样张",
+    });
+    expect(bridge.switchedDocSessions).toContain(g1Payload.path);
+  });
+
+  it("Scenario 2: edit -> undo/redo -> 1500ms auto-save -> manual save -> reopen round-trip", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const academic = getPreset("academic-thesis");
+    const filePath = "C:\\ws\\roundtrip.od";
+
+    bridge.odDiskStore.set(
+      filePath,
+      makeOdPayload({
+        path: filePath,
+        docId: "doc-rt-1",
+        title: "往返测试文档",
+        template: academic,
+        docBlocks: [
+          { type: "heading", id: "s1", level: 1, text: "引言" },
+          { type: "paragraph", id: "p1", runs: [{ text: "初始正文" }] },
+        ],
+      })
+    );
+
+    const node: FileTreeNode = {
+      name: "roundtrip.od",
+      path: filePath,
+      relativePath: "roundtrip.od",
+      isDir: false,
+      kind: "od",
+    };
+    await useAppStore.getState().openFileNode(node);
+
+    // Edit document
+    const editedDoc: DocDocument = {
+      ...useAppStore.getState().document,
+      blocks: [
+        { type: "heading", id: "s1", level: 1, text: "引言" },
+        { type: "paragraph", id: "p1", runs: [{ text: "修改后的正文内容" }] },
+      ],
+    };
+    useAppStore.getState().updateDocument(editedDoc, true);
+    expect(useAppStore.getState().isDirty).toBe(true);
+    expect(useAppStore.getState().undoStack).toHaveLength(1);
+
+    // Undo and redo verify state fidelity
+    useAppStore.getState().undo();
+    expect(
+      (
+        useAppStore.getState().document.blocks[1] as Extract<
+          DocDocument["blocks"][number],
+          { type: "paragraph" }
+        >
+      ).runs[0].text
+    ).toBe("初始正文");
+    useAppStore.getState().redo();
+    expect(
+      (
+        useAppStore.getState().document.blocks[1] as Extract<
+          DocDocument["blocks"][number],
+          { type: "paragraph" }
+        >
+      ).runs[0].text
+    ).toBe("修改后的正文内容");
+
+    // Auto-save fires after 1500ms debounce
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(bridge.writeOdCalls).toHaveLength(1);
+    expect(useAppStore.getState().isDirty).toBe(false);
+    expect(useAppStore.getState().lastSavedAt).not.toBeNull();
+
+    // Another edit + explicit manual save + reopen
+    useAppStore.getState().updateDocument(
+      {
+        ...useAppStore.getState().document,
+        blocks: [
+          { type: "heading", id: "s1", level: 1, text: "引言" },
+          { type: "paragraph", id: "p1", runs: [{ text: "手动保存最终稿" }] },
+        ],
+      },
+      true
+    );
+    const savedOk = await useAppStore.getState().saveActiveFile();
+    expect(savedOk).toBe(true);
+    expect(bridge.writeOdCalls).toHaveLength(2);
+    expect(useAppStore.getState().isDirty).toBe(false);
+
+    // Reopen from mock disk store and confirm clean round-trip
+    await useAppStore.getState().openFileNode(node);
+    const reopened = useAppStore.getState();
+    expect(reopened.isDirty).toBe(false);
+    expect(
+      (
+        reopened.document.blocks[1] as Extract<
+          DocDocument["blocks"][number],
+          { type: "paragraph" }
+        >
+      ).runs[0].text
+    ).toBe("手动保存最终稿");
+  });
+
+  it("Scenario 3: template switching, RFC 6901 overrides, override reset, and cross-ref tracking", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const academic = getPreset("academic-thesis");
+    const filePath = "C:\\ws\\style-switch.od";
+
+    bridge.odDiskStore.set(
+      filePath,
+      makeOdPayload({
+        path: filePath,
+        docId: "doc-style-1",
+        title: "样式切换测试",
+        template: academic,
+        docBlocks: [
+          { type: "heading", id: "s1", level: 1, text: "绪论" },
+          { type: "heading", id: "s2", level: 2, text: "研究现状" },
+          { type: "paragraph", id: "p1", runs: [{ text: "详见第 1.1 节分析。" }] },
+        ],
+      })
+    );
+
+    await useAppStore.getState().openFileNode({
+      name: "style-switch.od",
+      path: filePath,
+      relativePath: "style-switch.od",
+      isDir: false,
+      kind: "od",
+    });
+
+    // Apply local document override
+    const editedStyle = cloneStyleProfile(useAppStore.getState().getActiveStyle());
+    editedStyle.headerFooter.headerText = "局部自定义页眉";
+    editedStyle.typography.body.sizePt = 13;
+    const applied = useAppStore.getState().applyStyleToCurrentDoc(editedStyle);
+    expect(applied).toBe(true);
+    expect(useAppStore.getState().docOverrides).toEqual({
+      "/headerFooter/headerText": "局部自定义页眉",
+      "/typography/body/sizePt": 13,
+    });
+    expect(useAppStore.getState().getActiveStyle().typography.body.sizePt).toBe(13);
+
+    // Reset a single override pointer
+    useAppStore.getState().resetStyleOverride("/typography/body/sizePt");
+    expect(useAppStore.getState().docOverrides).toEqual({
+      "/headerFooter/headerText": "局部自定义页眉",
+    });
+    expect(useAppStore.getState().getActiveStyle().typography.body.sizePt).toBe(12);
+
+    // Switch template keeping compatible overrides
+    const prevBlocksRef = useAppStore.getState().document.blocks;
+    const prevStyleVer = useAppStore.getState().styleVersion;
+    useAppStore
+      .getState()
+      .switchDocumentTemplate("gov-gbt9704", { keepOverrides: true });
+
+    const afterSwitch = useAppStore.getState();
+    expect(afterSwitch.activeStyleId).toBe("gov-gbt9704");
+    expect(afterSwitch.styleVersion).toBe(prevStyleVer + 1);
+    expect(afterSwitch.getActiveStyle().headerFooter.headerText).toBe("局部自定义页眉");
+    expect(afterSwitch.getActiveStyle().numbering.schemeId).toBe("gov");
+    // Characterizes why B4 happens: pure template switch keeps `document.blocks` unchanged when no block mutated
+    expect(afterSwitch.document.blocks).toBe(prevBlocksRef);
+  });
+
+  it("Scenario 4: corrupt XML recovery draft 500ms debounce, save block, reopen detection, restore & discard", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const academic = getPreset("academic-thesis");
+    const filePath = "C:\\ws\\recovery.od";
+
+    bridge.odDiskStore.set(
+      filePath,
+      makeOdPayload({
+        path: filePath,
+        docId: "doc-rec-1",
+        title: "恢复草稿测试",
+        template: academic,
+        updatedAt: "2026-06-01T10:00:00.000Z",
+        docBlocks: [
+          { type: "paragraph", id: "p1", runs: [{ text: "磁盘上的合法正文" }] },
+        ],
+      })
+    );
+
+    const node: FileTreeNode = {
+      name: "recovery.od",
+      path: filePath,
+      relativePath: "recovery.od",
+      isDir: false,
+      kind: "od",
+    };
+    await useAppStore.getState().openFileNode(node);
+
+    // Introduce invalid XML in source mode -> marks odCorruptError & schedules 500ms recovery draft
+    const brokenXml = '<od-doc version="1">\n  <p>未闭合的草稿段落\n</od-doc>';
+    const ok = useAppStore.getState().updateOdDocXml(brokenXml);
+    expect(ok).toBe(false);
+    expect(useAppStore.getState().odCorruptError).toBeTruthy();
+    expect(useAppStore.getState().isDirty).toBe(true);
+
+    // Advance 500ms -> recovery draft written to localStorage; auto-save MUST NOT fire
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(bridge.writeOdCalls).toHaveLength(0);
+    const storageKey = `onedoc.odRecovery.v1:path:${filePath}`;
+    const rawDraft = localStorage.getItem(storageKey);
+    expect(rawDraft).not.toBeNull();
+    expect(JSON.parse(rawDraft!).xml).toBe(brokenXml);
+
+    // Explicit manual save while corrupt must refuse writeOdFile and return false
+    const saveResult = await useAppStore.getState().saveActiveFile();
+    expect(saveResult).toBe(false);
+    expect(bridge.writeOdCalls).toHaveLength(0);
+
+    // Reopen same file (disk updatedAt is 10:00 < draft savedAt 12:00) -> pendingOdRecoveryDraft detected!
+    await useAppStore.getState().openFileNode(node);
+    expect(useAppStore.getState().pendingOdRecoveryDraft).not.toBeNull();
+    expect(useAppStore.getState().pendingOdRecoveryDraft?.xml).toBe(brokenXml);
+
+    // Restore draft -> loads brokenXml into odDocXml and switches viewMode to "source"
+    useAppStore.getState().restoreOdRecoveryDraft();
+    expect(useAppStore.getState().viewMode).toBe("source");
+    expect(useAppStore.getState().odDocXml).toBe(brokenXml);
+    expect(useAppStore.getState().odCorruptError).toBeTruthy();
+
+    // Discard draft clears localStorage key
+    useAppStore.getState().discardOdRecoveryDraft();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+    expect(useAppStore.getState().pendingOdRecoveryDraft).toBeNull();
+  });
+
+  it("Scenario 5: Agent proposal -> partial accept/reject -> acceptAll/rejectAll diff review", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const academic = getPreset("academic-thesis");
+    const filePath = "C:\\ws\\diff-review.od";
+
+    bridge.odDiskStore.set(
+      filePath,
+      makeOdPayload({
+        path: filePath,
+        docId: "doc-diff-1",
+        title: "审阅测试",
+        template: academic,
+        docBlocks: [
+          { type: "heading", id: "s1", level: 1, text: "章节一" },
+          { type: "paragraph", id: "p1", runs: [{ text: "第一段原文内容" }] },
+          { type: "paragraph", id: "p2", runs: [{ text: "第二段原文内容" }] },
+        ],
+      })
+    );
+    await useAppStore.getState().openFileNode({
+      name: "diff-review.od",
+      path: filePath,
+      relativePath: "diff-review.od",
+      isDir: false,
+      kind: "od",
+    });
+
+    useAppStore.getState().setViewMode("source");
+    useAppStore.getState().applyAgentProposal("修订两段表述", [
+      { type: "heading", id: "s1", level: 1, text: "章节一" },
+      { type: "paragraph", id: "p1", runs: [{ text: "第一段 AI 修订后内容" }] },
+      { type: "paragraph", id: "p2", runs: [{ text: "第二段 AI 修订后内容" }] },
+    ]);
+
+    const diff = useAppStore.getState().pendingDiff;
+    expect(diff).not.toBeNull();
+    expect(useAppStore.getState().viewMode).toBe("preview");
+
+    const modEntries = diff!.entries.filter((e) => e.kind === "modified");
+    expect(modEntries).toHaveLength(2);
+
+    // Accept first modified entry, reject second
+    useAppStore.getState().acceptDiffEntry(modEntries[0].key);
+    expect(useAppStore.getState().pendingDiff).not.toBeNull();
+    expect(useAppStore.getState().isDirty).toBe(true);
+
+    const remainingKey = useAppStore
+      .getState()
+      .pendingDiff!.entries.find((e) => e.kind === "modified")!.key;
+    useAppStore.getState().rejectDiffEntry(remainingKey);
+
+    expect(useAppStore.getState().pendingDiff).toBeNull();
+    const texts = useAppStore
+      .getState()
+      .document.blocks.filter((b) => b.type === "paragraph")
+      .map((b) => (b.type === "paragraph" ? b.runs[0].text : ""));
+    expect(texts).toEqual(["第一段 AI 修订后内容", "第二段原文内容"]);
+
+    // Second proposal + acceptAllDiffs
+    useAppStore.getState().applyAgentProposal("全部采纳测试", [
+      { type: "heading", id: "s1", level: 1, text: "章节一" },
+      { type: "paragraph", id: "p1", runs: [{ text: "第一段终稿" }] },
+      { type: "paragraph", id: "p2", runs: [{ text: "第二段终稿" }] },
+    ]);
+    useAppStore.getState().acceptAllDiffs();
+    expect(useAppStore.getState().pendingDiff).toBeNull();
+    const finalTexts = useAppStore
+      .getState()
+      .document.blocks.filter((b) => b.type === "paragraph")
+      .map((b) => (b.type === "paragraph" ? b.runs[0].text : ""));
+    expect(finalTexts).toEqual(["第一段终稿", "第二段终稿"]);
+  });
+
+  // Known Phase 1 bug B4: OutlinePanel.tsx:157 memoizes `entries` with `[doc.blocks]` only,
+  // omitting `headingDisplayMap` and `activeStyle.numbering`.
+  it("characterizes B4 current OutlinePanel entries useMemo missing numbering dependencies", () => {
+    const outlineSource = readRepoTextFile(
+      "src",
+      "components",
+      "OutlinePanel.tsx"
+    );
+    const entriesMemoMatch = outlineSource.match(
+      /const entries = useMemo<OutlineEntry\[\]>\([\s\S]*?\n\s*\}, \[([^\]]+)\]\);/
+    );
+    expect(entriesMemoMatch).not.toBeNull();
+    expect(entriesMemoMatch![1].trim()).toBe("doc.blocks");
+  });
+
+  it.fails(
+    "[B4 Phase 1] OutlinePanel entries useMemo depends on headingDisplayMap and activeStyle.numbering",
+    () => {
+      const outlineSource = readRepoTextFile(
+        "src",
+        "components",
+        "OutlinePanel.tsx"
+      );
+      const entriesMemoMatch = outlineSource.match(
+        /const entries = useMemo<OutlineEntry\[\]>\([\s\S]*?\n\s*\}, \[([^\]]+)\]\);/
+      );
+      expect(entriesMemoMatch).not.toBeNull();
+      const deps = entriesMemoMatch![1];
+      expect(deps).toContain("headingDisplayMap");
+      expect(deps).toContain("activeStyle.numbering");
+    }
+  );
+
+  // Known Phase 1 bug B10: sanitizeStyleId in useAppStore.ts allows Windows reserved device names
+  // like "CON" and truncates to 96 chars instead of Rust style_store.rs's 128-char / reserved-name guard.
+  it("characterizes B10 current saveStyleProfile passing Windows reserved ID 'CON' unsanitized", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const custom = getPreset("gov-gbt9704");
+    custom.id = "CON";
+    custom.name = "保留名测试";
+    custom.category = "custom";
+
+    await useAppStore.getState().saveStyleProfile(custom);
+    expect(bridge.savedInstalledStyles).toHaveLength(1);
+    expect(bridge.savedInstalledStyles[0].id).toBe("CON");
+  });
+
+  it.fails(
+    "[B10 Phase 1] saveStyleProfile sanitizes Windows reserved style IDs like 'CON' matching Rust style_store.rs",
+    async () => {
+      const { useAppStore } = await import("../useAppStore");
+      const custom = getPreset("gov-gbt9704");
+      custom.id = "CON";
+      custom.name = "保留名测试";
+      custom.category = "custom";
+
+      await useAppStore.getState().saveStyleProfile(custom);
+      expect(bridge.savedInstalledStyles).toHaveLength(1);
+      expect(bridge.savedInstalledStyles[0].id.toUpperCase()).not.toBe("CON");
+    }
+  );
+});
