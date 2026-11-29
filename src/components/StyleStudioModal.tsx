@@ -799,42 +799,6 @@ export function StyleStudioModal() {
 
   const validationError = useMemo(() => validateStyleProfile(draft), [draft]);
 
-  if (!open) return null;
-
-  const isBuiltinBase = BUILTIN_STYLE_PRESETS.some(
-    (b) => b.id === baseTemplate.id
-  );
-  const isInstalledCustomBase = customStyles.some(
-    (s) => s.id === baseTemplate.id
-  );
-  const isInstalledCustomDraft =
-    !isNewDraft && customStyles.some((s) => s.id === draft.id);
-  const isBuiltinDraft =
-    !isNewDraft && BUILTIN_STYLE_PRESETS.some((b) => b.id === draft.id);
-  const hasEmbeddedSnapshotOnly =
-    !BUILTIN_STYLE_PRESETS.some((b) => b.id === templateSnapshot.id) &&
-    !customStyles.some((s) => s.id === templateSnapshot.id);
-
-  const isPreviewingDifferentTemplate =
-    switchedTemplateId !== null && switchedTemplateId !== templateSnapshot.id;
-
-  const hasMetadataEdits =
-    draft.name !== baseTemplate.name ||
-    draft.description !== baseTemplate.description;
-
-  const canResetToBase = overrideCount > 0 || (!isNewDraft && hasMetadataEdits);
-
-  const activeRoleSpec = draft.typography[role];
-  const activeRoleMeta = ROLE_LABELS.find((x) => x.key === role);
-  const activeSchemeId = resolveNumberingSchemeId(draft.numbering);
-  const activeSuffix = resolveNumberingSuffix(draft.numbering);
-  const activeUnnumberedTitles =
-    draft.numbering.unnumberedTitles ?? DEFAULT_UNNUMBERED_TITLES;
-  const isDefaultUnnumberedList = areStringArraysEqual(
-    activeUnnumberedTitles,
-    DEFAULT_UNNUMBERED_TITLES
-  );
-
   const migrationPromptMeta = useMemo(() => {
     if (transitionDirection === "disable" && solidifyPlan.count > 0) {
       const sampleHint = solidifyPlan.samples[0]
@@ -870,6 +834,42 @@ export function StyleStudioModal() {
   }, [transitionDirection, solidifyPlan, stripPlan]);
 
   const hasMigrationWork = migrationPromptMeta !== null;
+
+  if (!open) return null;
+
+  const isBuiltinBase = BUILTIN_STYLE_PRESETS.some(
+    (b) => b.id === baseTemplate.id
+  );
+  const isInstalledCustomBase = customStyles.some(
+    (s) => s.id === baseTemplate.id
+  );
+  const isInstalledCustomDraft =
+    !isNewDraft && customStyles.some((s) => s.id === draft.id);
+  const isBuiltinDraft =
+    !isNewDraft && BUILTIN_STYLE_PRESETS.some((b) => b.id === draft.id);
+  const hasEmbeddedSnapshotOnly =
+    !BUILTIN_STYLE_PRESETS.some((b) => b.id === templateSnapshot.id) &&
+    !customStyles.some((s) => s.id === templateSnapshot.id);
+
+  const isPreviewingDifferentTemplate =
+    switchedTemplateId !== null && switchedTemplateId !== templateSnapshot.id;
+
+  const hasMetadataEdits =
+    draft.name !== baseTemplate.name ||
+    draft.description !== baseTemplate.description;
+
+  const canResetToBase = overrideCount > 0 || (!isNewDraft && hasMetadataEdits);
+
+  const activeRoleSpec = draft.typography[role];
+  const activeRoleMeta = ROLE_LABELS.find((x) => x.key === role);
+  const activeSchemeId = resolveNumberingSchemeId(draft.numbering);
+  const activeSuffix = resolveNumberingSuffix(draft.numbering);
+  const activeUnnumberedTitles =
+    draft.numbering.unnumberedTitles ?? DEFAULT_UNNUMBERED_TITLES;
+  const isDefaultUnnumberedList = areStringArraysEqual(
+    activeUnnumberedTitles,
+    DEFAULT_UNNUMBERED_TITLES
+  );
 
   const updateSpec = (patch: Partial<TextStyleSpec>) => {
     setDraft((prev) => ({
