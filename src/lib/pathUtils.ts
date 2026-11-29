@@ -44,6 +44,83 @@ export function getPathSeparatorForPath(
   return "/";
 }
 
+export function isAbsoluteFsPath(p: string, platform?: string): boolean {
+  if (!p) return false;
+  if (p.startsWith("/")) return true;
+  if (isWindowsStylePath(p, platform)) {
+    return /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\") || p.startsWith("//");
+  }
+  return false;
+}
+
+/**
+ * Join a directory path and child segment using platform-consistent path semantics.
+ * On POSIX paths, trailing literal backslashes in `baseDir` (e.g. `/tmp/ws\`) and
+ * leading literal backslashes in `child` are NEVER treated as separators or stripped.
+ */
+export function joinFsPath(
+  baseDir: string,
+  child: string,
+  platform?: string
+): string {
+  if (!baseDir) return child;
+  if (!child) return baseDir;
+
+  if (isWindowsStylePath(baseDir, platform)) {
+    const sep = getPathSeparatorForPath(baseDir, platform);
+    const cleanChild = child.replace(/^[\\/]+/, "");
+    if (!cleanChild) return baseDir;
+    const cleanBase = baseDir.replace(/[\\/]+$/, "");
+    return cleanBase ? `${cleanBase}${sep}${cleanChild}` : `${sep}${cleanChild}`;
+  }
+
+  const cleanChild = child.replace(/^\/+/, "");
+  if (!cleanChild) return baseDir;
+  if (/^\/+$/.test(baseDir)) {
+    return `/${cleanChild}`;
+  }
+  const cleanBase = baseDir.replace(/\/+$/, "");
+  return `${cleanBase}/${cleanChild}`;
+}
+
+export function getParentDir(filePath: string, platform?: string): string {
+  if (!filePath) return "";
+  if (isWindowsStylePath(filePath, platform)) {
+    if (/^[a-zA-Z]:[\\/]+$/.test(filePath)) {
+      return `${filePath.slice(0, 2)}${getPathSeparatorForPath(filePath, platform)}`;
+    }
+    const trimmed = filePath.replace(/[\\/]+$/, "");
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    if (idx < 0) return "";
+    if (idx === 2 && /^[a-zA-Z]:/.test(trimmed)) {
+      return trimmed.slice(0, 3);
+    }
+    return trimmed.slice(0, idx);
+  }
+
+  if (/^\/+$/.test(filePath)) return "/";
+  const trimmed = filePath.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  if (idx < 0) return "";
+  if (idx === 0) return "/";
+  return trimmed.slice(0, idx);
+}
+
+export function getBaseName(filePath: string, platform?: string): string {
+  if (!filePath) return "";
+  if (isWindowsStylePath(filePath, platform)) {
+    const trimmed = filePath.replace(/[\\/]+$/, "");
+    if (!trimmed) return "";
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+  }
+
+  if (/^\/+$/.test(filePath)) return "/";
+  const trimmed = filePath.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
 /**
  * Clean a filesystem path while preserving original character casing.
  * Only converts `\` to `/` and strips `\\?\` / `\\?\UNC\` for Windows-style paths.

@@ -1,13 +1,15 @@
 import type { FileKind, FileTreeNode } from "../types/workspace.ts";
 import {
   dirNamesEqualForPath,
-  getPathSeparatorForPath,
   getRelativeSegmentsWithinRoot,
-  isWindowsStylePath,
   isWorkspaceTrackedPath,
+  joinFsPath,
   normalizeFsPath,
   pathsEqual,
 } from "./pathUtils.ts";
+import type { WorkspaceWatchStatus } from "./tauriBridge.ts";
+
+export type { WorkspaceWatchStatus };
 
 export type WorkspaceScanErrorKind =
   | "not_found"
@@ -38,14 +40,6 @@ export interface WorkspaceWatchErrorEventPayload {
   watchId: number;
   kind: string;
   message: string;
-}
-
-export interface WorkspaceWatchStatus {
-  watchId: number;
-  active: boolean;
-  state: string;
-  rootPath: string | null;
-  reason: string | null;
 }
 
 export interface DisplayFileTreeNode extends Omit<FileTreeNode, "children"> {
@@ -420,6 +414,34 @@ export function canScheduleAutoSave(state: AutoSaveGuardState): boolean {
   return true;
 }
 
+export interface AutoSaveExecutionGuardState extends AutoSaveGuardState {
+  docId: string;
+}
+
+/**
+ * Last-moment guard invoked right before an already-queued `"auto"` save job executes
+ * its underlying disk writer (P1-04). Any mismatch in active path, document identity,
+ * kind, dirty state, or deletion/uncertainty/watch/scan protection MUST cancel the job.
+ */
+export function canExecuteQueuedAutoSave(
+  state: AutoSaveExecutionGuardState,
+  expected: {
+    targetPath: string;
+    docId: string;
+    kind: FileKind | "welcome";
+  }
+): boolean {
+  if (
+    !state.activeFilePath ||
+    !pathsEqual(state.activeFilePath, expected.targetPath) ||
+    state.activeFileKind !== expected.kind ||
+    state.docId !== expected.docId
+  ) {
+    return false;
+  }
+  return canScheduleAutoSave(state);
+}
+
 export interface SaveCommitSnapshot {
   targetPath: string | null;
   docId: string;
@@ -489,14 +511,24 @@ export function evaluateSaveCommit(
 }
 
 // ============================================================================
-// Per-Target-File Serialized Save Coordinator (B01)
+// Per-Target-File Serialized Save Coordinator (B01 / P1-03 / P1-04)
 // ============================================================================
+
+export type SaveWriteIntent = "auto" | "manual";
 
 export interface FileSaveJob<TResult> {
   targetPath: string;
   docId: string;
   revision: number;
+  intent: SaveWriteIntent;
   forceWrite?: boolean;
+  coalescable?: boolean;
+  /**
+   * Optional pre-flight check invoked right before `execute()` runs (after waiting in the per-path queue).
+   * Return `{ allow: true }` to proceed with writing, or `{ allow: false, result }` to cancel cleanly
+   * without invoking `execute()` (resolving all waiters with `result`).
+   */
+  beforeExecute?: () => { allow: true } | { allow: false; result: TResult };
   execute: () => Promise<TResult>;
 }
 
@@ -508,7 +540,9 @@ interface SaveWaiter<TResult> {
 interface ActiveSaveEntry<TResult> {
   docId: string;
   revision: number;
+  intent: SaveWriteIntent;
   forceWrite: boolean;
+  coalescable: boolean;
   job: FileSaveJob<TResult>;
   waiters: SaveWaiter<TResult>[];
 }
@@ -522,9 +556,11 @@ interface FileSaveSlot {
  * Serializes all disk writes targeting the same normalized file path.
  * - At most 1 disk write is in-flight per target path at any instant, so an older
  *   slow write can NEVER complete after and overwrite a newer write on disk.
- * - While a write is in-flight, newer save requests for the same document & path
+ * - While a write is in-flight, newer coalescable save requests for the same document & path
  *   coalesce into a single pending latest write, and all waiting callers resolve
  *   only when that superseding write finishes.
+ * - Explicit manual writes never piggyback on or get downgraded to `"auto"` writes, and
+ *   non-coalescable writes (create/convert) strictly serialize without merging.
  */
 export class FileSaveCoordinator {
   private readonly slots = new Map<string, FileSaveSlot>();
@@ -537,6 +573,8 @@ export class FileSaveCoordinator {
       this.slots.set(key, slot);
     }
 
+    const coalescable = job.coalescable ?? true;
+
     return new Promise<TResult>((resolve, reject) => {
       const waiter: SaveWaiter<TResult> = { resolve, reject };
 
@@ -544,7 +582,9 @@ export class FileSaveCoordinator {
         const entry: ActiveSaveEntry<TResult> = {
           docId: job.docId,
           revision: job.revision,
+          intent: job.intent,
           forceWrite: Boolean(job.forceWrite),
+          coalescable,
           job,
           waiters: [waiter],
         };
@@ -553,23 +593,38 @@ export class FileSaveCoordinator {
         return;
       }
 
-      // Join identical in-flight write if no newer write is queued and forceWrite is not requested
+      // Join identical in-flight write only when both are coalescable, no newer write is queued,
+      // forceWrite is not requested, and an explicit manual write never piggybacks on an auto write
       if (
         slot!.queue.length === 0 &&
+        slot!.running.coalescable &&
+        coalescable &&
         slot!.running.docId === job.docId &&
         slot!.running.revision === job.revision &&
+        (slot!.running.intent === "manual" || job.intent === "auto") &&
         !job.forceWrite
       ) {
         slot!.running.waiters.push(waiter as SaveWaiter<unknown>);
         return;
       }
 
-      // Coalesce pending writes for the same document targeting this path into the latest revision
+      // Coalesce pending coalescable writes for the same document targeting this path into the latest revision,
+      // upgrading auto -> manual if needed, and never downgrading a pending manual write to auto.
       const tail = slot!.queue[slot!.queue.length - 1];
-      if (tail && tail.docId === job.docId) {
-        if (job.revision >= tail.revision || job.forceWrite) {
+      if (
+        tail &&
+        tail.coalescable &&
+        coalescable &&
+        tail.docId === job.docId &&
+        !(tail.intent === "manual" && job.intent === "auto")
+      ) {
+        const upgradesToManual = tail.intent === "auto" && job.intent === "manual";
+        if (upgradesToManual || job.revision >= tail.revision || job.forceWrite) {
           tail.job = job as FileSaveJob<unknown>;
           tail.revision = Math.max(tail.revision, job.revision);
+        }
+        if (upgradesToManual) {
+          tail.intent = "manual";
         }
         tail.forceWrite = tail.forceWrite || Boolean(job.forceWrite);
         tail.waiters.push(waiter as SaveWaiter<unknown>);
@@ -579,7 +634,9 @@ export class FileSaveCoordinator {
       const queued: ActiveSaveEntry<TResult> = {
         docId: job.docId,
         revision: job.revision,
+        intent: job.intent,
         forceWrite: Boolean(job.forceWrite),
+        coalescable,
         job,
         waiters: [waiter],
       };
@@ -598,7 +655,11 @@ export class FileSaveCoordinator {
       while (slot.running) {
         const current = slot.running;
         try {
-          const result = await current.job.execute();
+          const preflight = current.job.beforeExecute?.();
+          const result =
+            preflight && !preflight.allow
+              ? preflight.result
+              : await current.job.execute();
           for (const w of current.waiters) {
             w.resolve(result);
           }
@@ -773,9 +834,10 @@ export class WorkspaceScanCoordinator {
             }
             this.hooks.onError(slot.rootPath, err, { isLoad: runIsLoad });
             lastOk = false;
-            if (runIsLoad && !slot.pendingRescan) {
-              const displayedWs = this.hooks.getCurrentWorkspace();
-              this.targetRootKey = displayedWs ? normalizeFsPath(displayedWs) : null;
+            // If an initial load(B) failed and only a plain refresh(B) (not another load(B))
+            // was coalesced behind it, stop immediately instead of running a doomed refresh
+            // against an unloaded root; `finally` reconciles `targetRootKey` to the displayed root.
+            if (runIsLoad && !slot.pendingIsLoad) {
               return false;
             }
           }
@@ -792,6 +854,13 @@ export class WorkspaceScanCoordinator {
       } finally {
         if (this.inFlight === slot) {
           this.inFlight = null;
+        }
+        // Always reconcile `targetRootKey` back to the actually displayed workspace when
+        // the slot owning the latest generation exits (covers failed loads, coalesced
+        // load+refresh failures, and early exits on stale displayed root).
+        if (slot.gen === this.generation) {
+          const displayedWs = this.hooks.getCurrentWorkspace();
+          this.targetRootKey = displayedWs ? normalizeFsPath(displayedWs) : null;
         }
       }
     })();
@@ -1184,7 +1253,6 @@ function insertGhostDeletedNode(
   relSegs: string[],
   parentPath: string,
   relPrefix: string,
-  sep: string,
   ghostFile: DisplayFileTreeNode
 ): DisplayFileTreeNode[] {
   if (relSegs.length === 0) return nodes;
@@ -1199,17 +1267,7 @@ function insertGhostDeletedNode(
   }
 
   const [dirName, ...rest] = relSegs;
-  const isPosixRoot = parentPath === "/";
-  const cleanParent = isPosixRoot
-    ? ""
-    : isWindowsStylePath(parentPath)
-    ? parentPath.replace(/[\\/]+$/, "")
-    : parentPath.replace(/\/+$/, "");
-  const dirPath = isPosixRoot
-    ? `/${dirName}`
-    : cleanParent
-    ? `${cleanParent}${sep}${dirName}`
-    : dirName;
+  const dirPath = joinFsPath(parentPath, dirName);
   const nextRel = relPrefix ? `${relPrefix}/${dirName}` : dirName;
 
   // Platform-aware directory matching: case-insensitive on Windows, case-sensitive on POSIX
@@ -1227,7 +1285,6 @@ function insertGhostDeletedNode(
       rest,
       existingDir.path,
       existingDir.relativePath || nextRel,
-      sep,
       ghostFile
     );
     return nodes.map((n, idx) =>
@@ -1247,7 +1304,6 @@ function insertGhostDeletedNode(
       rest,
       dirPath,
       nextRel,
-      sep,
       ghostFile
     ),
   };
@@ -1281,7 +1337,6 @@ export function buildDisplayFileTree(
     return fileTree;
   }
 
-  const sep = getPathSeparatorForPath(workspacePath);
   const relPath = relSegs.join("/");
   const displayName = relSegs[relSegs.length - 1] || activeFileName;
   const ghostFile: DisplayFileTreeNode = {
@@ -1298,7 +1353,6 @@ export function buildDisplayFileTree(
     relSegs,
     workspacePath,
     "",
-    sep,
     ghostFile
   );
 }

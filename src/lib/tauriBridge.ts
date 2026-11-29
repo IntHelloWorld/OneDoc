@@ -239,8 +239,16 @@ export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
 }
 
-export async function writeTextFile(path: string, content: string): Promise<void> {
-  return invoke<void>("write_text_file", { path, content });
+export async function writeTextFile(
+  path: string,
+  content: string,
+  opts?: { createNew?: boolean }
+): Promise<void> {
+  return invoke<void>("write_text_file", {
+    path,
+    content,
+    createNew: opts?.createNew ?? false,
+  });
 }
 
 export async function readFileBase64(path: string): Promise<string> {
@@ -325,8 +333,18 @@ export async function writeOdFile(
   docOverrides?: DocStyleOverrides | null,
   workspaceRoot?: string | null,
   sourceOdPath?: string | null,
-  fallbackAssets?: Record<string, string> | null
+  fallbackAssets?: Record<string, string> | null,
+  opts?: { createNew?: boolean }
 ): Promise<OdSaveResult> {
+  if (opts?.createNew) {
+    return invoke<OdSaveResult>("create_od_file", {
+      path,
+      doc,
+      templateSnapshot,
+      docOverrides: docOverrides ?? null,
+      workspaceRoot: workspaceRoot ?? null,
+    });
+  }
   return invoke<OdSaveResult>("write_od_file", {
     path,
     doc,

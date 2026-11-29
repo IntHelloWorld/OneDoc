@@ -13,7 +13,8 @@ import {
   normalizeBlocksAgainstProfile,
   serializeBlocksWithLineMap,
 } from "../lib/odXmlCodec";
-import { isTauriRuntime, writeOdFile } from "../lib/tauriBridge";
+import { getBaseName, getParentDir, joinFsPath } from "../lib/pathUtils";
+import { isTauriRuntime } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type { DocBlock, DocDocument } from "../types/document";
 
@@ -238,32 +239,20 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
       const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
       const targetName = `${baseName}_导入.od`;
 
-      const parentIdx = Math.max(
-        filePath.lastIndexOf("\\"),
-        filePath.lastIndexOf("/")
-      );
-      const parentDir = parentIdx >= 0 ? filePath.slice(0, parentIdx) : "";
+      const parentDir = getParentDir(filePath);
       const baseDir = workspacePath || parentDir;
 
       if (baseDir && isTauriRuntime()) {
-        const sep =
-          baseDir.includes("/") && !baseDir.includes("\\") ? "/" : "\\";
-        const targetPath = `${baseDir.replace(/[\\/]+$/, "")}${sep}${targetName}`;
-        const saved = await writeOdFile(
+        const targetPath = joinFsPath(baseDir, targetName);
+        const saved = await store.writeManagedOdFile({
           targetPath,
-          nextDoc,
-          store.templateSnapshot,
-          store.docOverrides,
-          workspacePath,
-          null
-        );
+          doc: nextDoc,
+          templateSnapshot: store.templateSnapshot,
+          docOverrides: store.docOverrides,
+          workspaceRoot: workspacePath,
+        });
         await refreshFileTree();
-        const outIdx = Math.max(
-          saved.path.lastIndexOf("\\"),
-          saved.path.lastIndexOf("/")
-        );
-        const outName =
-          outIdx >= 0 ? saved.path.slice(outIdx + 1) : targetName;
+        const outName = getBaseName(saved.path) || targetName;
         await openFileNode({
           name: outName,
           path: saved.path,

@@ -6,9 +6,13 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   dirNamesEqualForPath,
+  getBaseName,
+  getParentDir,
   getRelativeSegmentsWithinRoot,
+  isAbsoluteFsPath,
   isWindowsStylePath,
   isWorkspaceTrackedPath,
+  joinFsPath,
   normalizeFsPath,
   pathsEqual,
 } from "../src/lib/pathUtils.ts";
@@ -16,6 +20,7 @@ import {
   WorkspaceScanCoordinator,
   areFileTreesEqual,
   buildDisplayFileTree,
+  canExecuteQueuedAutoSave,
   canScheduleAutoSave,
   classifyWorkspaceScanError,
   classifyWorkspaceWatchError,
@@ -80,6 +85,12 @@ const bridgeState = {
   },
   writeTextFile: async () => {},
   pickSaveOdPath: async () => null,
+  importDocxToAstWithMapping: async () => {
+    throw new Error("importDocxToAstWithMapping not configured");
+  },
+  exportDocx: async (_doc, _style, outputPath) => outputPath,
+  migrateLegacyStyles: async () => [],
+  refreshAgentSessions: async () => {},
   switchDocumentSessionCalls: [],
 };
 
@@ -127,15 +138,15 @@ registerHooks({
           export const compileOdPreviewBase64 = async () => "";
           export const createSampleWorkspace = async () => "";
           export const deleteInstalledStyle = async () => false;
-          export const exportDocx = async () => "";
+          export const exportDocx = (...args) => b().exportDocx(...args);
           export const exportDocxRedline = async () => "";
           export const exportPdf = async () => ({ ok: false, message: "unused" });
           export const exportStyleOds = async () => "";
           export const extractDocxStyleProfile = async () => { throw new Error("unused"); };
-          export const importDocxToAstWithMapping = async () => { throw new Error("unused"); };
+          export const importDocxToAstWithMapping = (...args) => b().importDocxToAstWithMapping(...args);
           export const importStyleOds = async () => { throw new Error("unused"); };
           export const listInstalledStyles = async () => [];
-          export const migrateLegacyStyles = async () => [];
+          export const migrateLegacyStyles = (...args) => b().migrateLegacyStyles(...args);
           export const pickDocxFile = async () => null;
           export const pickExportOdsPath = async () => null;
           export const pickImportOdsFile = async () => null;
@@ -151,7 +162,8 @@ registerHooks({
         format: "module",
         shortCircuit: true,
         source: `
-          export const refreshAgentSessions = async () => {};
+          export const refreshAgentSessions = (...args) =>
+            globalThis.__ONEDOC_TEST_BRIDGE__.refreshAgentSessions(...args);
           export const switchDocumentSession = async (p) => {
             globalThis.__ONEDOC_TEST_BRIDGE__.switchDocumentSessionCalls.push(p);
           };
@@ -285,6 +297,12 @@ function resetStoreHarness() {
   };
   bridgeState.writeTextFile = async () => {};
   bridgeState.pickSaveOdPath = async () => null;
+  bridgeState.importDocxToAstWithMapping = async () => {
+    throw new Error("importDocxToAstWithMapping not configured");
+  };
+  bridgeState.exportDocx = async (_doc, _style, outputPath) => outputPath;
+  bridgeState.migrateLegacyStyles = async () => [];
+  bridgeState.refreshAgentSessions = async () => {};
   bridgeState.switchDocumentSessionCalls = [];
 
   useAppStore.setState({
@@ -1867,4 +1885,874 @@ test("M04 (REAL useAppStore): switching to workspace B after A scan/watch error 
   // Switch back to A with healthy watcher -> scan verifies report.od exists -> clears uncertainty!
   await useAppStore.getState().loadWorkspace("/ws/A");
   assert.equal(useAppStore.getState().activeFileSyncUncertain, false);
+});
+
+// ============================================================================
+// Round-3 Hardening Tests: P0-01, P0-02, P1-03, P1-04, P1-05, P1-12, Nits
+// ============================================================================
+
+test("P0-01 (REAL useAppStore): Save & Switch aborts buffer replacement if source A is edited while target B is slowly reading (.md and .od)", async () => {
+  resetStoreHarness();
+  const pathA = "/ws/A/source.od";
+  const pathBMd = "/ws/A/target.md";
+  const pathBOd = "/ws/A/target.od";
+  const pathC = "/ws/A/fast.md";
+  const diskWrites = [];
+
+  // --- Subcase 1: Save A -> suspend readWorkspaceFile(target.md) -> edit A -> release B ---
+  const readMdGate = deferred();
+  bridgeState.readOdFile = async (p) => {
+    if (p === pathA) return makeOdPayload(p, "doc-p0-01-a", "Initial A");
+    throw new Error(`unexpected readOdFile(${p})`);
+  };
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    diskWrites.push({ path: p, text: getParagraphText(doc) });
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+  bridgeState.readWorkspaceFile = async (p) => {
+    if (p === pathBMd) {
+      await readMdGate.promise;
+      return { path: p, name: "target.md", kind: "md", content: "# Target B" };
+    }
+    return { path: p, name: "fast.md", kind: "md", content: "# Fast C" };
+  };
+
+  useAppStore.setState({ workspacePath: "/ws/A", autoSaveEnabled: false });
+  await useAppStore.getState().openFileNode(
+    makeFileNode("source.od", pathA, "source.od", "od")
+  );
+  bridgeState.switchDocumentSessionCalls = [];
+
+  // Edit A and trigger Save & Switch to target.md
+  const editA1 = structuredClone(useAppStore.getState().document);
+  editA1.blocks[0].runs = [{ text: "Saved A1" }];
+  useAppStore.getState().updateDocument(editA1);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  const nodeBMd = makeFileNode("target.md", pathBMd, "target.md", "md");
+  await useAppStore.getState().requestOpenFileNode(nodeBMd);
+  assert.equal(useAppStore.getState().pendingSwitchNode?.path, pathBMd);
+
+  const switchPromise1 = useAppStore.getState().confirmSwitchFile("save");
+  // Let save of A finish and readWorkspaceFile(pathBMd) start & suspend
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(diskWrites, [{ path: pathA, text: "Saved A1" }]);
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  // User continues editing A while B is still being read!
+  const editA2 = structuredClone(useAppStore.getState().document);
+  editA2.blocks[0].runs = [{ text: "New edit A2 during slow B md read" }];
+  useAppStore.getState().updateDocument(editA2);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  // Now release slow read of B
+  readMdGate.resolve();
+  await switchPromise1;
+
+  // MUST abort switch: active file stays A, buffer retains A2, isDirty === true, no session switch to B!
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(
+    getParagraphText(useAppStore.getState().document),
+    "New edit A2 during slow B md read"
+  );
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, []);
+  assert.equal(useAppStore.getState().toast?.type, "info");
+
+  // --- Subcase 2: Save A -> suspend readOdFile(target.od) -> edit A -> release B ---
+  const readOdGate = deferred();
+  bridgeState.readOdFile = async (p) => {
+    assert.equal(p, pathBOd);
+    await readOdGate.promise;
+    return makeOdPayload(p, "doc-p0-01-b", "Target B OD");
+  };
+
+  const nodeBOd = makeFileNode("target.od", pathBOd, "target.od", "od");
+  await useAppStore.getState().requestOpenFileNode(nodeBOd);
+  const switchPromise2 = useAppStore.getState().confirmSwitchFile("save");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(
+    diskWrites[diskWrites.length - 1].text,
+    "New edit A2 during slow B md read"
+  );
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  // User edits A again while target.od is reading
+  const editA3 = structuredClone(useAppStore.getState().document);
+  editA3.blocks[0].runs = [{ text: "New edit A3 during slow B od read" }];
+  useAppStore.getState().updateDocument(editA3);
+
+  readOdGate.resolve();
+  await switchPromise2;
+
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(
+    getParagraphText(useAppStore.getState().document),
+    "New edit A3 during slow B od read"
+  );
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, []);
+
+  // --- Subcase 3: Cancel during save in confirmSwitchFile("save") aborts switch ---
+  const saveCancelGate = deferred();
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    await saveCancelGate.promise;
+    diskWrites.push({ path: p, text: getParagraphText(doc) });
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+  await useAppStore.getState().requestOpenFileNode(
+    makeFileNode("fast.md", pathC, "fast.md", "md")
+  );
+  const saveSwitchCancelled = useAppStore.getState().confirmSwitchFile("save");
+  await Promise.resolve();
+  await useAppStore.getState().confirmSwitchFile("cancel");
+  saveCancelGate.resolve();
+  await saveSwitchCancelled;
+
+  assert.equal(useAppStore.getState().activeFilePath, pathA);
+  assert.equal(useAppStore.getState().isDirty, false);
+  assert.deepEqual(bridgeState.switchDocumentSessionCalls, []);
+
+  // --- Subcase 4: Slow read of B superseded by faster switch to C ---
+  const slowReadB = deferred();
+  bridgeState.readWorkspaceFile = async (p) => {
+    if (p === pathBMd) {
+      await slowReadB.promise;
+      return { path: p, name: "target.md", kind: "md", content: "# Stale B" };
+    }
+    return { path: p, name: "fast.md", kind: "md", content: "# Winner C" };
+  };
+  const openSlowB = useAppStore.getState().requestOpenFileNode(nodeBMd);
+  await Promise.resolve();
+  await useAppStore
+    .getState()
+    .requestOpenFileNode(makeFileNode("fast.md", pathC, "fast.md", "md"));
+  assert.equal(useAppStore.getState().activeFilePath, pathC);
+
+  slowReadB.resolve();
+  await openSlowB;
+  assert.equal(
+    useAppStore.getState().activeFilePath,
+    pathC,
+    "superseded slow read B must NOT overwrite newer active file C"
+  );
+});
+
+test("P0-02 (REAL useAppStore): unsaved .od tracks dirty before path binding; Save As with concurrent edit binds path AND preserves isDirty=true even with autoSave disabled", async () => {
+  resetStoreHarness();
+  const savedPath = "/ws/A/bound-after-edit.od";
+  const otherPath = "/ws/A/other.md";
+  const saveAsGate = deferred();
+  let diskContent = null;
+  const readCalls = [];
+
+  bridgeState.pickSaveOdPath = async () => savedPath;
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    const textAtWriteStart = getParagraphText(doc);
+    await saveAsGate.promise;
+    diskContent = { path: p, text: textAtWriteStart };
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+  bridgeState.readWorkspaceFile = async (p) => {
+    readCalls.push(p);
+    return { path: p, name: "other.md", kind: "md", content: "# Other" };
+  };
+
+  // Welcome doc initially clean
+  assert.equal(useAppStore.getState().activeFileKind, "welcome");
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  // Disable auto-save
+  useAppStore.setState({ autoSaveEnabled: false });
+
+  // 1. Create unsaved pathless .od (no workspace -> activeFilePath === null)
+  await useAppStore.getState().createNewDocumentFile("UnsavedNote", "od");
+  assert.equal(useAppStore.getState().activeFilePath, null);
+  assert.equal(useAppStore.getState().activeFileKind, "od");
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  // 2. Edit to "first" -> MUST become dirty even though activeFilePath === null!
+  const docFirst = structuredClone(useAppStore.getState().document);
+  const pIdx = docFirst.blocks.findIndex((b) => b.type === "paragraph");
+  docFirst.blocks[pIdx].runs = [{ text: "first" }];
+  useAppStore.getState().updateDocument(docFirst);
+  assert.equal(
+    useAppStore.getState().isDirty,
+    true,
+    "editable pathless .od MUST mark isDirty=true on updateDocument"
+  );
+
+  // 3. Start Save As and suspend disk write
+  const saveAsPromise = useAppStore.getState().saveActiveFile();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // 4. While Save As is still writing "first", edit buffer to "second"
+  const docSecond = structuredClone(useAppStore.getState().document);
+  docSecond.blocks[pIdx].runs = [{ text: "second" }];
+  useAppStore.getState().updateDocument(docSecond);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  // 5. Release Save As write
+  saveAsGate.resolve();
+  assert.equal(await saveAsPromise, true);
+
+  // Assert: disk has "first", buffer has "second", path is bound, AND isDirty === true!
+  assert.deepEqual(diskContent, { path: savedPath, text: "first" });
+  assert.equal(getParagraphText(useAppStore.getState().document), "second");
+  assert.equal(useAppStore.getState().activeFilePath, savedPath);
+  assert.equal(
+    useAppStore.getState().isDirty,
+    true,
+    "Save As with lagging disk revision MUST keep isDirty=true even when autoSave is off"
+  );
+
+  // 6. Calling normal switch (requestOpenFileNode) MUST trigger unsaved guard, NOT silently overwrite/switch!
+  await useAppStore
+    .getState()
+    .requestOpenFileNode(makeFileNode("other.md", otherPath, "other.md", "md"));
+  assert.equal(useAppStore.getState().pendingSwitchNode?.path, otherPath);
+  assert.equal(useAppStore.getState().activeFilePath, savedPath);
+  assert.equal(getParagraphText(useAppStore.getState().document), "second");
+  assert.deepEqual(readCalls, []);
+
+  // Also verify unsaved pathless .md tracks dirty via updateRawText
+  useAppStore.setState({ workspacePath: null, pendingSwitchNode: null });
+  await useAppStore.getState().createNewDocumentFile("Scratch", "md");
+  assert.equal(useAppStore.getState().activeFilePath, null);
+  assert.equal(useAppStore.getState().activeFileKind, "md");
+  assert.equal(useAppStore.getState().isDirty, false);
+  useAppStore.getState().updateRawText("# Unsaved markdown edit");
+  assert.equal(useAppStore.getState().isDirty, true);
+});
+
+test("P1-03 (REAL useAppStore): createNewDocumentFile, convertDocxToOd, and writeManagedOdFile serialize through per-path queue and createNew rejects existing file", async () => {
+  resetStoreHarness();
+  const docPath = "/ws/A/doc.od";
+  const docxPath = "/ws/A/source.docx";
+  const simulatedDisk = new Map();
+  const writeEvents = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
+
+  // --- Subcase 1: Slow save on doc.od + concurrent createNewDocumentFile("doc", "od") ---
+  const slowSaveGate1 = deferred();
+  bridgeState.readOdFile = async (p) =>
+    makeOdPayload(p, "doc-p1-03-orig", simulatedDisk.get(p) ?? "Initial Disk");
+  bridgeState.scanWorkspace = async () => [
+    makeFileNode("doc.od", docPath, "doc.od", "od"),
+  ];
+  bridgeState.writeOdFile = async (
+    p,
+    doc,
+    tpl,
+    _ov,
+    _ws,
+    _src,
+    assets,
+    opts
+  ) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    const text = getParagraphText(doc);
+    const createNew = Boolean(opts?.createNew);
+    writeEvents.push({ phase: "start", path: p, text, createNew });
+    try {
+      if (!createNew && text === "Slow Save V1") {
+        await slowSaveGate1.promise;
+      }
+      if (createNew && simulatedDisk.has(p)) {
+        throw new Error(`[ALREADY_EXISTS] 文件已存在，拒绝覆盖: ${p}`);
+      }
+      simulatedDisk.set(p, text);
+      writeEvents.push({ phase: "end", path: p, text, createNew });
+      return makeOdSaveResult(p, doc, tpl, assets ?? {});
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  useAppStore.setState({ workspacePath: "/ws/A", autoSaveEnabled: false });
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("doc.od", docPath, "doc.od", "od"));
+  const origDocId = useAppStore.getState().document.id;
+
+  const edited = structuredClone(useAppStore.getState().document);
+  edited.blocks[0].runs = [{ text: "Slow Save V1" }];
+  useAppStore.getState().updateDocument(edited);
+
+  const slowSavePromise1 = useAppStore.getState().saveActiveFile();
+  await Promise.resolve();
+  assert.equal(writeEvents.length, 1);
+
+  // Concurrently try to create a new file with the EXACT same name `doc.od`
+  const createSameNamePromise = useAppStore
+    .getState()
+    .createNewDocumentFile("doc", "od");
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // MUST NOT race in parallel with slow save!
+  assert.equal(
+    writeEvents.length,
+    1,
+    "createNewDocumentFile must wait in per-path save queue while slow save is running"
+  );
+  assert.equal(maxConcurrent, 1);
+
+  // Finish slow save -> create runs next with createNew=true and is rejected by [ALREADY_EXISTS]
+  slowSaveGate1.resolve();
+  assert.equal(await slowSavePromise1, true);
+  await createSameNamePromise;
+
+  assert.equal(maxConcurrent, 1);
+  assert.equal(
+    simulatedDisk.get(docPath),
+    "Slow Save V1",
+    "exclusive createNew must NEVER overwrite existing doc.od"
+  );
+  assert.equal(
+    useAppStore.getState().document.id,
+    origDocId,
+    "failed createNewDocumentFile must preserve current document"
+  );
+  assert.equal(useAppStore.getState().toast?.type, "error");
+  assert.match(useAppStore.getState().toast?.text ?? "", /ALREADY_EXISTS/);
+  assert.equal(
+    writeEvents.some((e) => e.phase === "start" && e.createNew === true),
+    true,
+    "createNewDocumentFile must pass { createNew: true } to writeOdFile"
+  );
+
+  // --- Subcase 2: Slow save on doc.od + concurrent convertDocxToOd targeting doc.od ---
+  const slowSaveGate2 = deferred();
+  const convertWriteGate = deferred();
+  const orderedEndWrites = [];
+  inFlight = 0;
+  maxConcurrent = 0;
+
+  bridgeState.importDocxToAstWithMapping = async () => ({
+    id: "doc-converted-from-docx",
+    title: "doc",
+    styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
+    updatedAt: "2026-11-29T12:00:00Z",
+    blocks: [
+      {
+        type: "paragraph",
+        id: "conv-p1",
+        runs: [{ text: "Converted Docx Content" }],
+      },
+    ],
+  });
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    const text = getParagraphText(doc);
+    try {
+      if (text === "Slow Save V2") {
+        await slowSaveGate2.promise;
+      } else if (text === "Converted Docx Content") {
+        await convertWriteGate.promise;
+      }
+      simulatedDisk.set(p, text);
+      orderedEndWrites.push(text);
+      return makeOdSaveResult(p, doc, tpl, assets ?? {});
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  const edit2 = structuredClone(useAppStore.getState().document);
+  edit2.blocks[0].runs = [{ text: "Slow Save V2" }];
+  useAppStore.getState().updateDocument(edit2);
+
+  const slowSavePromise2 = useAppStore.getState().saveActiveFile();
+  await Promise.resolve();
+
+  const convertPromise = useAppStore
+    .getState()
+    .convertDocxToOd(docxPath, BUILTIN_STYLE_PRESETS[0], undefined, "doc.od");
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Strictly serialized: convert write cannot overlap slowSaveGate2
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(orderedEndWrites, []);
+
+  slowSaveGate2.resolve();
+  assert.equal(await slowSavePromise2, true);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  convertWriteGate.resolve();
+  const convertedPath = await convertPromise;
+  assert.equal(convertedPath, docPath);
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(orderedEndWrites, [
+    "Slow Save V2",
+    "Converted Docx Content",
+  ]);
+  assert.equal(
+    simulatedDisk.get(docPath),
+    "Converted Docx Content",
+    "final disk content must reflect later serialized convert, never clobbered out-of-order"
+  );
+
+  // --- Subcase 3: writeManagedOdFile (PdfPreviewPane path) also serializes through queue ---
+  const slowSaveGate3 = deferred();
+  const managedWrites = [];
+  inFlight = 0;
+  maxConcurrent = 0;
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    const text = getParagraphText(doc);
+    try {
+      if (text === "Slow Save V3") {
+        await slowSaveGate3.promise;
+      }
+      managedWrites.push(text);
+      return makeOdSaveResult(p, doc, tpl, assets ?? {});
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  const edit3 = structuredClone(useAppStore.getState().document);
+  edit3.blocks[0].runs = [{ text: "Slow Save V3" }];
+  useAppStore.getState().updateDocument(edit3);
+  const slowSavePromise3 = useAppStore.getState().saveActiveFile();
+  await Promise.resolve();
+
+  const pdfDoc = makeOdPayload(docPath, "doc-pdf-import", "PDF Imported").document;
+  const managedPromise = useAppStore.getState().writeManagedOdFile({
+    targetPath: docPath,
+    doc: pdfDoc,
+    templateSnapshot: BUILTIN_STYLE_PRESETS[0],
+    docOverrides: {},
+    workspaceRoot: "/ws/A",
+  });
+  await Promise.resolve();
+  assert.equal(managedWrites.length, 0);
+  assert.equal(maxConcurrent, 1);
+
+  slowSaveGate3.resolve();
+  await slowSavePromise3;
+  await managedPromise;
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(managedWrites, ["Slow Save V3", "PDF Imported"]);
+});
+
+test("P1-04 (REAL useAppStore): queued auto-save V2 is cancelled before writer when watch degrades on A & workspace switches to B, preserving activeFileSyncUncertain & isDirty", async () => {
+  resetStoreHarness();
+  const fileA = "/ws/A/report.od";
+  const v1Gate = deferred();
+  const writerCalls = [];
+
+  bridgeState.scanWorkspace = async (root) => {
+    if (root === "/ws/A") {
+      return [makeFileNode("report.od", fileA, "report.od", "od")];
+    }
+    return [makeFileNode("other.md", "/ws/B/other.md", "other.md", "md")];
+  };
+  bridgeState.readOdFile = async () =>
+    makeOdPayload(fileA, "doc-p1-04", "Initial V0");
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    const text = getParagraphText(doc);
+    writerCalls.push({ path: p, text });
+    if (text === "V1") {
+      await v1Gate.promise;
+    }
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+
+  // 1. Load workspace A & open report.od with autoSaveEnabled = true
+  useAppStore.setState({ autoSaveEnabled: true });
+  await useAppStore.getState().loadWorkspace("/ws/A");
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("report.od", fileA, "report.od", "od"));
+
+  // 2. Edit to V1 -> start V1 write occupying the per-path slot
+  const docV1 = structuredClone(useAppStore.getState().document);
+  docV1.blocks[0].runs = [{ text: "V1" }];
+  useAppStore.getState().updateDocument(docV1);
+  const v1Promise = useAppStore
+    .getState()
+    .saveActiveFile({ silent: true, intent: "auto" });
+  await Promise.resolve();
+  assert.equal(writerCalls.length, 1);
+  assert.equal(writerCalls[0].text, "V1");
+
+  // 3. Edit to V2 -> enqueue V2 auto-save behind V1 while A is still healthy
+  const docV2 = structuredClone(useAppStore.getState().document);
+  docV2.blocks[0].runs = [{ text: "V2" }];
+  useAppStore.getState().updateDocument(docV2);
+  const v2AutoPromise = useAppStore
+    .getState()
+    .saveActiveFile({ silent: true, intent: "auto" });
+  await Promise.resolve();
+  assert.equal(writerCalls.length, 1, "V2 must be queued behind V1");
+
+  // 4. Watcher fails on A -> activeFileSyncUncertain=true; then switch workspace to B!
+  useAppStore.getState().setWorkspaceWatchDegraded({
+    kind: "watcher",
+    message: "notify error on A",
+    workspacePath: "/ws/A",
+  });
+  assert.equal(useAppStore.getState().activeFileSyncUncertain, true);
+
+  await useAppStore.getState().loadWorkspace("/ws/B");
+  assert.equal(useAppStore.getState().workspacePath, "/ws/B");
+  assert.equal(useAppStore.getState().workspaceWatchDegraded, null);
+  assert.equal(useAppStore.getState().activeFileSyncUncertain, true);
+
+  // 5. Release V1!
+  v1Gate.resolve();
+  await v1Promise;
+  const v2Ok = await v2AutoPromise;
+
+  // CRITICAL ASSERTIONS:
+  // - V2 auto-save MUST NOT call writer!
+  // - activeFileSyncUncertain === true AND isDirty === true MUST BOTH BE PRESERVED!
+  assert.equal(v2Ok, false, "queued auto-save V2 must cancel when sync is uncertain");
+  assert.deepEqual(
+    writerCalls,
+    [{ path: fileA, text: "V1" }],
+    "queued auto-save V2 must NEVER invoke writeOdFile under sync uncertainty"
+  );
+  assert.equal(useAppStore.getState().activeFileSyncUncertain, true);
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.equal(getParagraphText(useAppStore.getState().document), "V2");
+
+  // 6. Explicit MANUAL save CAN override protection to recover and clear flags
+  const manualOk = await useAppStore.getState().saveActiveFile();
+  assert.equal(manualOk, true);
+  assert.equal(writerCalls.length, 2);
+  assert.equal(writerCalls[1].text, "V2");
+  assert.equal(useAppStore.getState().activeFileSyncUncertain, false);
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  // --- Also verify queued auto-save for text/markdown cancels on activeFileDeletedOnDisk ---
+  const mdPath = "/ws/A/note.md";
+  const mdV1Gate = deferred();
+  const textWrites = [];
+  bridgeState.readWorkspaceFile = async (p) => ({
+    path: p,
+    name: "note.md",
+    kind: "md",
+    content: "# Initial",
+  });
+  bridgeState.writeTextFile = async (p, content) => {
+    textWrites.push({ path: p, content });
+    if (content === "# MD V1") {
+      await mdV1Gate.promise;
+    }
+  };
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("note.md", mdPath, "note.md", "md"));
+  useAppStore.getState().updateRawText("# MD V1");
+  const mdV1Promise = useAppStore
+    .getState()
+    .saveActiveFile({ silent: true, intent: "auto" });
+  await Promise.resolve();
+
+  useAppStore.getState().updateRawText("# MD V2");
+  const mdV2Promise = useAppStore
+    .getState()
+    .saveActiveFile({ silent: true, intent: "auto" });
+  await Promise.resolve();
+
+  // External deletion happens while V1 is in-flight
+  useAppStore.setState({ activeFileDeletedOnDisk: true });
+  mdV1Gate.resolve();
+  await mdV1Promise;
+  const mdV2Ok = await mdV2Promise;
+
+  assert.equal(mdV2Ok, false);
+  assert.deepEqual(textWrites, [{ path: mdPath, content: "# MD V1" }]);
+  assert.equal(useAppStore.getState().activeFileDeletedOnDisk, true);
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  // Unit guard sanity check
+  assert.equal(
+    canExecuteQueuedAutoSave(
+      { ...useAppStore.getState(), docId: useAppStore.getState().document.id, isTauri: true },
+      { targetPath: mdPath, docId: useAppStore.getState().document.id, kind: "md" }
+    ),
+    false
+  );
+});
+
+test("P1-05: WorkspaceScanCoordinator restores targetRootKey to displayed root A after coalesced load(B)+refresh(B) fails on first scan", async () => {
+  let displayedRoot = "/ws/A";
+  const scanBGates = [];
+  const scanCalls = [];
+  const committed = [];
+  const errors = [];
+
+  const coordinator = new WorkspaceScanCoordinator({
+    scan: async (root) => {
+      scanCalls.push(root);
+      if (root === "/ws/B") {
+        const g = deferred();
+        scanBGates.push(g);
+        return await g.promise;
+      }
+      return [
+        makeFileNode("a-updated.od", "/ws/A/a-updated.od", "a-updated.od", "od"),
+      ];
+    },
+    getCurrentWorkspace: () => displayedRoot,
+    onSuccess: (root, tree) => {
+      displayedRoot = root;
+      committed.push({ root, names: tree.map((n) => n.name) });
+    },
+    onError: (root, err, opts) => {
+      errors.push({ root, err: String(err), isLoad: opts.isLoad });
+    },
+  });
+
+  // 1. Displayed root is A -> start load(B) and coalesce refresh(B) onto the same slot
+  const loadB = coordinator.load("/ws/B");
+  const refreshB = coordinator.refresh("/ws/B");
+  assert.deepEqual(scanCalls, ["/ws/B"]);
+
+  // 2. First scan of B fails
+  scanBGates[0].reject(new Error("[WORKSPACE_NOT_FOUND] B missing"));
+  assert.deepEqual(await Promise.all([loadB, refreshB]), [false, false]);
+  assert.equal(displayedRoot, "/ws/A");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].isLoad, true);
+  assert.deepEqual(
+    scanCalls,
+    ["/ws/B"],
+    "must not run doomed trailing plain refresh against unloaded B"
+  );
+
+  // 3. Subsequent refresh(A) MUST succeed and update displayed root A!
+  const refreshAResult = await coordinator.refresh("/ws/A");
+  assert.equal(
+    refreshAResult,
+    true,
+    "displayed root A must retain refresh capability after coalesced load(B)+refresh(B) failure"
+  );
+  assert.deepEqual(committed, [{ root: "/ws/A", names: ["a-updated.od"] }]);
+
+  // 4. Also verify coalesced load(B)+load(B): first fails, second retries load(B) and fails -> refresh(A) still works!
+  scanBGates.length = 0;
+  const loadB1 = coordinator.load("/ws/B");
+  const loadB2 = coordinator.load("/ws/B");
+  scanBGates[0].reject(new Error("[IO_ERROR] transient 1"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(scanBGates.length, 2, "coalesced second load(B) retries loading B");
+  scanBGates[1].reject(new Error("[IO_ERROR] transient 2"));
+  assert.deepEqual(await Promise.all([loadB1, loadB2]), [false, false]);
+  assert.equal(await coordinator.refresh("/ws/A"), true);
+});
+
+test("P1-12 (pathUtils + REAL useAppStore): POSIX root with literal trailing backslash preserves backslash in actual writer target paths", async () => {
+  // Unit assertions for unified pathUtils semantics
+  assert.equal(joinFsPath("/tmp/ws\\", "note.od"), "/tmp/ws\\/note.od");
+  assert.equal(joinFsPath("/tmp/ws\\/", "note.od"), "/tmp/ws\\/note.od");
+  assert.equal(joinFsPath("/", "note.od"), "/note.od");
+  assert.equal(joinFsPath("/tmp/ws", "\\weird.od"), "/tmp/ws/\\weird.od");
+  assert.equal(joinFsPath("C:\\ws\\", "note.od"), "C:\\ws\\note.od");
+  assert.equal(joinFsPath("C:/ws/", "note.od"), "C:/ws/note.od");
+  assert.equal(joinFsPath("C:\\", "note.od"), "C:\\note.od");
+
+  assert.equal(getParentDir("/tmp/ws\\/note.od"), "/tmp/ws\\");
+  assert.equal(getParentDir("/tmp/ws/a\\b.md"), "/tmp/ws");
+  assert.equal(getParentDir("/note.od"), "/");
+  assert.equal(getParentDir("C:\\ws\\note.od"), "C:\\ws");
+  assert.equal(getParentDir("C:\\note.od"), "C:\\");
+
+  assert.equal(getBaseName("/tmp/ws\\/note.od"), "note.od");
+  assert.equal(getBaseName("/tmp/ws/a\\b.md"), "a\\b.md");
+  assert.equal(getBaseName("C:\\ws\\note.od"), "note.od");
+
+  assert.equal(isAbsoluteFsPath("/tmp/ws\\"), true);
+  assert.equal(isAbsoluteFsPath("C:\\ws"), true);
+  assert.equal(isAbsoluteFsPath("relative/doc.od"), false);
+
+  // Ghost display tree under POSIX `/tmp/ws\` preserves literal backslash
+  const ghostTree = buildDisplayFileTree(
+    [],
+    "/tmp/ws\\",
+    "/tmp/ws\\/sub/ghost.md",
+    "ghost.md",
+    "md",
+    true
+  );
+  assert.equal(ghostTree.length, 1);
+  assert.equal(ghostTree[0].path, "/tmp/ws\\/sub");
+  assert.equal(ghostTree[0].children?.[0].path, "/tmp/ws\\/sub/ghost.md");
+
+  // REAL useAppStore writer path assertions under POSIX root `/tmp/ws\`
+  resetStoreHarness();
+  const posixRoot = "/tmp/ws\\";
+  const writtenOdPaths = [];
+  const writtenTextPaths = [];
+  const exportedDocxPaths = [];
+
+  bridgeState.scanWorkspace = async () => [];
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    writtenOdPaths.push(p);
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+  bridgeState.writeTextFile = async (p) => {
+    writtenTextPaths.push(p);
+  };
+  bridgeState.readOdFile = async (p) =>
+    makeOdPayload(p, "doc-posix-converted", "Converted");
+  bridgeState.importDocxToAstWithMapping = async () => ({
+    id: "doc-posix-converted",
+    title: "source",
+    styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
+    updatedAt: "2026-11-29T12:00:00Z",
+    blocks: [
+      { type: "paragraph", id: "p1", runs: [{ text: "Converted" }] },
+    ],
+  });
+  bridgeState.exportDocx = async (_doc, _style, outputPath) => {
+    exportedDocxPaths.push(outputPath);
+    return outputPath;
+  };
+
+  useAppStore.setState({ workspacePath: posixRoot });
+
+  // 1. createNewDocumentFile (.od) -> MUST pass `/tmp/ws\/note.od` to writeOdFile
+  await useAppStore.getState().createNewDocumentFile("note", "od");
+  assert.equal(
+    writtenOdPaths[0],
+    "/tmp/ws\\/note.od",
+    "POSIX root trailing backslash MUST NOT be stripped when creating .od"
+  );
+
+  // 2. createNewDocumentFile (.md) -> MUST pass `/tmp/ws\/readme.md` to writeTextFile
+  await useAppStore.getState().createNewDocumentFile("readme", "md");
+  assert.equal(
+    writtenTextPaths[0],
+    "/tmp/ws\\/readme.md",
+    "POSIX root trailing backslash MUST NOT be stripped when creating .md"
+  );
+
+  // 3. convertDocxToOd -> MUST pass `/tmp/ws\/source.od` to writeOdFile
+  await useAppStore
+    .getState()
+    .convertDocxToOd("/tmp/ws\\/source.docx", BUILTIN_STYLE_PRESETS[0]);
+  assert.equal(
+    writtenOdPaths[1],
+    "/tmp/ws\\/source.od",
+    "POSIX root trailing backslash MUST NOT be stripped when converting .docx to .od"
+  );
+
+  // 4. exportActiveDocx with relative explicitPath -> MUST pass `/tmp/ws\/out.docx`
+  await useAppStore.getState().exportActiveDocx("out.docx");
+  assert.equal(
+    exportedDocxPaths[0],
+    "/tmp/ws\\/out.docx",
+    "POSIX root trailing backslash MUST NOT be stripped when exporting .docx"
+  );
+});
+
+test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevision, retargets on Save As, and loadWorkspace surfaces migration/session errors", async () => {
+  resetStoreHarness();
+  const pathA = "/ws/A/timer-check.od";
+  bridgeState.readOdFile = async () =>
+    makeOdPayload(pathA, "doc-timer-nit", "Clean");
+
+  useAppStore.setState({ workspacePath: "/ws/A" });
+  await useAppStore
+    .getState()
+    .openFileNode(makeFileNode("timer-check.od", pathA, "timer-check.od", "od"));
+
+  // 1. Corrupt XML schedules recovery timer with (docId, pathA, editRevision=R)
+  assert.equal(
+    useAppStore.getState().updateOdDocXml('<od-doc version="1"><p>broken 1'),
+    false
+  );
+  // Mutate editRevision externally (same docId & path, different revision!) before 500ms fires
+  useAppStore.setState((s) => ({ editRevision: s.editRevision + 1 }));
+  await new Promise((r) => setTimeout(r, 620));
+  assert.equal(
+    memoryStorage.getItem(`onedoc.odRecovery.v1:path:${pathA}`),
+    null,
+    "recovery timer MUST NOT persist when editRevision no longer matches scheduled metadata"
+  );
+
+  // 2. Corrupt XML followed by activeFilePath change (same docId & editRevision, different path!)
+  assert.equal(
+    useAppStore.getState().updateOdDocXml('<od-doc version="1"><p>broken 2'),
+    false
+  );
+  useAppStore.setState({ activeFilePath: "/ws/A/other-path.od" });
+  await new Promise((r) => setTimeout(r, 620));
+  assert.equal(
+    memoryStorage.getItem("onedoc.odRecovery.v1:path:/ws/A/other-path.od"),
+    null,
+    "recovery timer MUST NOT persist when activeFilePath no longer matches scheduled metadata"
+  );
+
+  // 3. Save As binding path while corrupt recovery timer is pending retargets timer to new path
+  resetStoreHarness();
+  const saveAsGate = deferred();
+  const boundPath = "/ws/A/retargeted.od";
+  bridgeState.pickSaveOdPath = async () => boundPath;
+  bridgeState.writeOdFile = async (p, doc, tpl, _ov, _ws, _src, assets) => {
+    await saveAsGate.promise;
+    return makeOdSaveResult(p, doc, tpl, assets ?? {});
+  };
+  useAppStore.setState({ autoSaveEnabled: false });
+  await useAppStore.getState().createNewDocumentFile("Retarget", "od");
+  const savePromise = useAppStore.getState().saveActiveFile();
+  await Promise.resolve();
+  await Promise.resolve();
+  const brokenDuringSaveAs = '<od-doc version="1"><p>broken during save as';
+  assert.equal(useAppStore.getState().updateOdDocXml(brokenDuringSaveAs), false);
+  saveAsGate.resolve();
+  await savePromise;
+  await new Promise((r) => setTimeout(r, 620));
+  const retargetedRaw = memoryStorage.getItem(
+    `onedoc.odRecovery.v1:path:${boundPath}`
+  );
+  assert.ok(
+    retargetedRaw,
+    "recovery timer retargeted by Save As must persist draft under newly bound path"
+  );
+  assert.equal(JSON.parse(retargetedRaw).xml, brokenDuringSaveAs);
+
+  // 4. loadWorkspace does NOT silently swallow migration or refreshAgentSessions failures
+  resetStoreHarness();
+  bridgeState.scanWorkspace = async () => [
+    makeFileNode("a.md", "/ws/err/a.md", "a.md", "md"),
+  ];
+  bridgeState.migrateLegacyStyles = async () => {
+    throw new Error("disk full during migration");
+  };
+  await useAppStore.getState().loadWorkspace("/ws/err");
+  assert.equal(useAppStore.getState().toast?.type, "error");
+  assert.match(useAppStore.getState().toast?.text ?? "", /迁移失败/);
+  assert.equal(
+    memoryStorage.getItem("onedoc.migratedStyleWorkspaces.v1"),
+    null,
+    "failed migration must NOT mark workspace as migrated"
+  );
+
+  resetStoreHarness();
+  bridgeState.scanWorkspace = async () => [
+    makeFileNode("a.md", "/ws/err2/a.md", "a.md", "md"),
+  ];
+  bridgeState.refreshAgentSessions = async () => {
+    throw new Error("sidecar offline");
+  };
+  await useAppStore.getState().loadWorkspace("/ws/err2");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(useAppStore.getState().toast?.type, "info");
+  assert.match(useAppStore.getState().toast?.text ?? "", /同步 AI 会话列表失败/);
 });
