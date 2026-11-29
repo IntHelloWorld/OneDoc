@@ -1,7 +1,6 @@
 pub mod docx_compiler;
 pub mod docx_inspector;
 pub mod docx_patcher;
-pub mod llm_proxy;
 pub mod models;
 pub mod od_format;
 pub mod pdf_exporter;
@@ -13,7 +12,6 @@ pub mod workspace_search;
 pub mod workspace_watcher;
 
 use docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
-use llm_proxy::StreamRegistry;
 use models::{
     DocDocument, ExtractedStyleResult, FileTreeNode, OdPackagePayload, OdSaveResult, StyleProfile,
     WorkspaceFileContent,
@@ -56,16 +54,6 @@ fn read_file_base64(path: String) -> Result<String, String> {
 #[tauri::command]
 fn delete_workspace_file(workspace_root: String, file_path: String) -> Result<(), String> {
     workspace::delete_workspace_file(&workspace_root, &file_path)
-}
-
-#[tauri::command]
-fn load_workspace_styles(root_path: String) -> Result<Vec<StyleProfile>, String> {
-    workspace::load_workspace_styles(&root_path)
-}
-
-#[tauri::command]
-fn save_workspace_style(root_path: String, profile: StyleProfile) -> Result<(), String> {
-    workspace::save_workspace_style(&root_path, &profile)
 }
 
 #[tauri::command]
@@ -310,9 +298,17 @@ async fn export_docx_redline(
     style: StyleProfile,
     output_path: String,
     author: Option<String>,
+    od_path: Option<String>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        docx_patcher::export_docx_redline(&base_doc, &proposed_doc, &style, &output_path, author)
+        docx_patcher::export_docx_redline(
+            &base_doc,
+            &proposed_doc,
+            &style,
+            &output_path,
+            author,
+            od_path,
+        )
     })
     .await
     .map_err(|e| format!("红线修订导出任务失败: {e}"))?
@@ -325,9 +321,17 @@ async fn export_pdf(
     output_path: String,
     workspace_root: Option<String>,
     html_content: Option<String>,
+    od_path: Option<String>,
 ) -> Result<PdfExportResult, String> {
     tokio::task::spawn_blocking(move || {
-        pdf_exporter::export_pdf(&doc, &style, output_path, workspace_root, html_content)
+        pdf_exporter::export_pdf(
+            &doc,
+            &style,
+            output_path,
+            workspace_root,
+            html_content,
+            od_path,
+        )
     })
     .await
     .map_err(|e| format!("PDF 导出任务失败: {e}"))?
@@ -364,11 +368,6 @@ fn apply_role_mapping_to_profile(
     mapping: std::collections::HashMap<String, String>,
 ) -> StyleProfile {
     docx_inspector::apply_role_mapping_to_profile(&analysis, &mapping)
-}
-
-#[tauri::command]
-fn import_docx_to_ast(path: String, style_profile_id: String) -> Result<DocDocument, String> {
-    docx_inspector::import_docx_to_ast(&path, &style_profile_id)
 }
 
 #[tauri::command]
@@ -446,7 +445,6 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .manage(StreamRegistry::default())
         .manage(PiSidecarManager::default())
         .manage(WorkspaceWatcherManager::default())
         .plugin(tauri_plugin_dialog::init())
@@ -460,8 +458,6 @@ pub fn run() {
             write_text_file,
             read_file_base64,
             delete_workspace_file,
-            load_workspace_styles,
-            save_workspace_style,
             create_sample_workspace,
             export_docx,
             list_installed_styles,
@@ -486,13 +482,9 @@ pub fn run() {
             extract_docx_style_profile,
             analyze_docx_styles,
             apply_role_mapping_to_profile,
-            import_docx_to_ast,
             import_docx_to_ast_with_mapping,
             extract_docx_text,
             open_external_url,
-            llm_proxy::llm_chat_stream,
-            llm_proxy::llm_cancel_stream,
-            llm_proxy::llm_test_connection,
             pi_sidecar::pi_sidecar_status,
             pi_sidecar::pi_start_sidecar,
             pi_sidecar::pi_send_command,

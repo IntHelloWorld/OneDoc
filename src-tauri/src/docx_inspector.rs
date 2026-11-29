@@ -27,6 +27,7 @@ pub struct InferredRoleCluster {
     pub paragraph_count: usize,
     pub sample_texts: Vec<String>,
     pub spec: TextStyleSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_numbering_pattern: Option<String>,
 }
 
@@ -6518,12 +6519,8 @@ pub fn import_docx_to_ast_with_mapping(
     })
 }
 
-pub fn import_docx_to_ast(path: &str, style_profile_id: &str) -> Result<DocDocument, String> {
-    import_docx_to_ast_with_mapping(path, style_profile_id, None)
-}
-
 pub fn extract_docx_text(path: &str) -> Result<String, String> {
-    let doc = import_docx_to_ast(path, "default")?;
+    let doc = import_docx_to_ast_with_mapping(path, "default", None)?;
     let mut out = Vec::new();
     for block in doc.blocks {
         match block {
@@ -6680,7 +6677,8 @@ mod tests {
         assert_eq!(extracted.profile.header_footer.page_number_format, "dash");
         assert_eq!(extracted.profile.header_footer.page_number_align, "center");
 
-        let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
+        let imported =
+            import_docx_to_ast_with_mapping(&path_str, "gov-gbt9704", None).expect("import failed");
         assert_eq!(imported.title, "年度工作总结报告");
         assert!(imported
             .blocks
@@ -6737,7 +6735,8 @@ mod tests {
         let path_str = file_path.to_string_lossy().to_string();
         compile_docx_to_file(&doc, &style, &path_str).expect("compile failed");
 
-        let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
+        let imported =
+            import_docx_to_ast_with_mapping(&path_str, "gov-gbt9704", None).expect("import failed");
         let img_block = imported.blocks.iter().find_map(|b| match b {
             DocBlock::Image {
                 src,
@@ -6956,8 +6955,9 @@ mod tests {
         let disabled_profile = apply_role_mapping_to_profile(&analysis, &unnumbered_map);
         assert!(!disabled_profile.numbering.enabled);
 
-        // Verify import_docx_to_ast imports direct-formatted headings as DocBlock::Heading!
-        let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
+        // Verify import_docx_to_ast_with_mapping imports direct-formatted headings as DocBlock::Heading!
+        let imported =
+            import_docx_to_ast_with_mapping(&path_str, "gov-gbt9704", None).expect("import failed");
         assert_eq!(imported.title, "关于深化数字化办公改革的实施方案");
         let h1s: Vec<(Option<&str>, Option<bool>, &str)> = imported
             .blocks
@@ -7453,10 +7453,12 @@ mod tests {
         assert_eq!(analysis.profile.table.border_color, "#94A3B8");
         assert!(analysis.warnings.iter().any(|w| w.contains("theme1.xml")));
 
-        let imported = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
-            .expect("edge import failed");
-        let imported2 = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
-            .expect("second import failed");
+        let imported =
+            import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None)
+                .expect("edge import failed");
+        let imported2 =
+            import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None)
+                .expect("second import failed");
         // Verify deterministic short IDs across repeated imports
         let ids1: Vec<&str> = imported
             .blocks
@@ -7642,7 +7644,7 @@ mod tests {
         assert!(analysis.warnings.iter().any(|w| w.contains("合并单元格")));
 
         // 2. AST import succeeds despite >50MB of images in zip; XML was parsed first!
-        let imported = import_docx_to_ast(path_str, "modern-report")
+        let imported = import_docx_to_ast_with_mapping(path_str, "modern-report", None)
             .expect("import should not fail on huge images");
         let imgs: Vec<(&str, &str, Option<&str>)> = imported
             .blocks
@@ -7988,7 +7990,8 @@ mod tests {
         }
 
         let imported =
-            import_docx_to_ast(path.to_str().unwrap(), "modern-report").expect("import failed");
+            import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None)
+                .expect("import failed");
 
         // 1. Headings preserve raw num_prefix + numbered=Some(true) (TS handles template-side cleanup);
         // unnumbered titles without source numbering get numbered=Some(false); IDs use "s" prefix.

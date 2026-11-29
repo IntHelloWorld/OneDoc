@@ -6,7 +6,6 @@
   },
   {
     "font": "NonExistentFontXYZ",
-    "installed": false,
-    "matchedFile": null
+    "installed": false
   }
 ]

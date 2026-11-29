@@ -468,6 +468,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
         &style,
         &out_path.to_string_lossy(),
         Some("审核专家".to_string()),
+        None,
     )
     .expect("export_docx_redline failed");
 

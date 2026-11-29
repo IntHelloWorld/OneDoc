@@ -1272,6 +1272,9 @@ fn sniff_image_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(("webp", "image/webp"));
     }
+    if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
+        return Some(("bmp", "image/bmp"));
+    }
     None
 }
 
@@ -1386,6 +1389,24 @@ fn parse_image_dimensions(bytes: &[u8]) -> (u32, u32) {
         }
     }
 
+    // BMP (BITMAPCOREHEADER 12-byte or BITMAPINFOHEADER+ >= 40-byte DIB header)
+    if bytes.len() >= 22 && &bytes[0..2] == b"BM" {
+        let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+        if dib_size == 12 {
+            let w = u16::from_le_bytes([bytes[18], bytes[19]]) as u32;
+            let h = u16::from_le_bytes([bytes[20], bytes[21]]) as u32;
+            if w > 0 && h > 0 {
+                return (w, h);
+            }
+        } else if dib_size >= 40 && bytes.len() >= 26 {
+            let w_raw = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+            let h_raw = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+            if w_raw > 0 && h_raw != 0 {
+                return (w_raw as u32, h_raw.unsigned_abs());
+            }
+        }
+    }
+
     (640, 400)
 }
 
@@ -1399,7 +1420,7 @@ fn resolve_image_source(
     match classify_safe_img_src(src)? {
         ImageSrcKind::Empty => Err("图片源路径为空".to_string()),
         ImageSrcKind::HttpUrl(_) => Err("暂不支持直接嵌入远程 HTTP 图片".to_string()),
-        ImageSrcKind::Asset(norm_key) => {
+        ImageSrcKind::Asset(norm_key) | ImageSrcKind::LegacyAsset(norm_key) => {
             let assets = extra_assets
                 .ok_or_else(|| format!("未提供 .od 内嵌资源映射，无法加载: {norm_key}"))?;
             let bytes = assets
@@ -1435,6 +1456,7 @@ fn resolve_image_source(
                 "jpeg" | "jpg" => ("jpg", "image/jpeg"),
                 "gif" => ("gif", "image/gif"),
                 "webp" => ("webp", "image/webp"),
+                "bmp" => ("bmp", "image/bmp"),
                 _ => sniff_image_format(&bytes)
                     .ok_or_else(|| format!("不支持的 data URI 图片格式: {subtype}"))?,
             };
@@ -3822,5 +3844,77 @@ mod tests {
         assert!(!xml2.contains("一、摘要"));
         assert!(!xml2.contains("一、无前缀标题"));
         assert!(!xml2.contains("二、无前缀标题"));
+    }
+
+    #[test]
+    fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
+        // 1. Standard BITMAPINFOHEADER (40 bytes): 320 x 240
+        let mut bmp_info = vec![0u8; 54];
+        bmp_info[0..2].copy_from_slice(b"BM");
+        bmp_info[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp_info[18..22].copy_from_slice(&320i32.to_le_bytes());
+        bmp_info[22..26].copy_from_slice(&240i32.to_le_bytes());
+        assert_eq!(sniff_image_format(&bmp_info), Some(("bmp", "image/bmp")));
+        assert_eq!(parse_image_dimensions(&bmp_info), (320, 240));
+
+        // 2. Top-down BITMAPINFOHEADER with negative height (-180)
+        let mut bmp_topdown = bmp_info.clone();
+        bmp_topdown[22..26].copy_from_slice(&(-180i32).to_le_bytes());
+        assert_eq!(parse_image_dimensions(&bmp_topdown), (320, 180));
+
+        // 3. OS/2 BITMAPCOREHEADER (12 bytes): 64 x 32
+        let mut bmp_core = vec![0u8; 26];
+        bmp_core[0..2].copy_from_slice(b"BM");
+        bmp_core[14..18].copy_from_slice(&12u32.to_le_bytes());
+        bmp_core[18..20].copy_from_slice(&64u16.to_le_bytes());
+        bmp_core[20..22].copy_from_slice(&32u16.to_le_bytes());
+        assert_eq!(sniff_image_format(&bmp_core), Some(("bmp", "image/bmp")));
+        assert_eq!(parse_image_dimensions(&bmp_core), (64, 32));
+
+        // 4. End-to-end DOCX compile with both BMP data URI and BMP .od asset
+        let style = sample_gbt9704_style();
+        let mut assets = HashMap::new();
+        assets.insert("assets/sample_diagram.bmp".to_string(), bmp_info.clone());
+
+        let doc = DocDocument {
+            id: "doc-bmp".to_string(),
+            title: "BMP 图片编译测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Image {
+                    id: "bmp1".to_string(),
+                    src: format!("data:image/bmp;base64,{}", STANDARD.encode(&bmp_topdown)),
+                    alt: Some("数据URI位图".to_string()),
+                    caption: None,
+                    width_mm: Some(100.0),
+                    align: Some("center".to_string()),
+                },
+                DocBlock::Image {
+                    id: "bmp2".to_string(),
+                    src: "assets/sample_diagram.bmp".to_string(),
+                    alt: Some("资产位图".to_string()),
+                    caption: None,
+                    width_mm: Some(80.0),
+                    align: Some("left".to_string()),
+                },
+            ],
+        };
+
+        let bytes = compile_docx_bytes_with_assets(&doc, &style, None, Some(&assets))
+            .expect("compile BMP docx failed");
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        assert!(archive.by_name("word/media/image1.bmp").is_ok());
+        assert!(archive.by_name("word/media/image2.bmp").is_ok());
+
+        let ct = read_zip_string(&mut archive, "[Content_Types].xml");
+        assert!(ct.contains("Extension=\"bmp\" ContentType=\"image/bmp\""));
+
+        let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+        assert_eq!(doc_xml.matches("<w:drawing>").count(), 2);
+        // 100mm x (180/320) = 56.25mm -> cx=3600000, cy=2025000
+        assert!(doc_xml.contains("cx=\"3600000\" cy=\"2025000\""));
+        // 80mm x (240/320) = 60mm -> cx=2880000, cy=2160000
+        assert!(doc_xml.contains("cx=\"2880000\" cy=\"2160000\""));
     }
 }

@@ -1,4 +1,4 @@
-use crate::docx_compiler::compile_docx_bytes;
+use crate::docx_compiler::compile_docx_bytes_with_assets;
 use crate::models::{DocDocument, StyleProfile};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -11,11 +11,92 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+const MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES: u64 = 20 * 1024 * 1024; // 20 MiB per entry
+const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB total
+const MAX_DOCX_ZIP_ENTRIES: usize = 1024;
+
+struct SafeDocxEntry {
+    name: String,
+    is_dir: bool,
+    compression: CompressionMethod,
+    bytes: Vec<u8>,
+}
+
+fn read_docx_entries_safely<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<Vec<SafeDocxEntry>, String> {
+    let count = archive.len();
+    if count > MAX_DOCX_ZIP_ENTRIES {
+        return Err(format!(
+            "安全拦截：.docx 压缩包条目数 ({count}) 超过上限 ({MAX_DOCX_ZIP_ENTRIES})"
+        ));
+    }
+
+    let mut entries = Vec::with_capacity(count);
+    let mut total_uncompressed: u64 = 0;
+
+    for i in 0..count {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取 .docx 压缩包条目失败: {e}"))?;
+        let name = entry.name().to_string();
+        crate::od_format::validate_zip_entry_path(&name)?;
+        if entry.enclosed_name().is_none() {
+            return Err(format!("安全拦截：压缩包路径逃逸检测拦截 ({name})"));
+        }
+        let compression = match entry.compression() {
+            CompressionMethod::Stored => CompressionMethod::Stored,
+            _ => CompressionMethod::Deflated,
+        };
+        if entry.is_dir() {
+            entries.push(SafeDocxEntry {
+                name,
+                is_dir: true,
+                compression,
+                bytes: Vec::new(),
+            });
+            continue;
+        }
+
+        if entry.size() > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "安全拦截：.docx 条目 {name} 声明解压大小超过 20MB 上限"
+            ));
+        }
+
+        let mut limited = entry.take(MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES + 1);
+        let mut buf = Vec::new();
+        limited
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("解压 .docx 条目 {name} 失败: {e}"))?;
+
+        if (buf.len() as u64) > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "安全拦截：.docx 条目 {name} 实际解压大小超过 20MB 上限"
+            ));
+        }
+        total_uncompressed = total_uncompressed.saturating_add(buf.len() as u64);
+        if total_uncompressed > MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES {
+            return Err("安全拦截：.docx 压缩包总解压大小超过 64MB 上限".to_string());
+        }
+
+        entries.push(SafeDocxEntry {
+            name,
+            is_dir: false,
+            compression,
+            bytes: buf,
+        });
+    }
+
+    Ok(entries)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxParagraphInfo {
     pub index: usize,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_id: Option<String>,
     pub in_table: bool,
     pub has_drawing: bool,
@@ -29,39 +110,69 @@ pub enum DocxPatchOperation {
         paragraph_index: usize,
         #[serde(rename = "newText", alias = "new_text")]
         new_text: String,
-        #[serde(default, rename = "asTrackChange", alias = "as_track_change")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "asTrackChange",
+            alias = "as_track_change"
+        )]
         as_track_change: Option<bool>,
     },
     FindReplace {
         find: String,
         replace: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         occurrence: Option<usize>,
-        #[serde(default, rename = "asTrackChange", alias = "as_track_change")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "asTrackChange",
+            alias = "as_track_change"
+        )]
         as_track_change: Option<bool>,
     },
     InsertAfter {
         #[serde(rename = "paragraphIndex", alias = "paragraph_index")]
         paragraph_index: usize,
         text: String,
-        #[serde(default, rename = "styleId", alias = "style_id")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "styleId",
+            alias = "style_id"
+        )]
         style_id: Option<String>,
-        #[serde(default, rename = "asTrackChange", alias = "as_track_change")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "asTrackChange",
+            alias = "as_track_change"
+        )]
         as_track_change: Option<bool>,
     },
     DeleteParagraph {
         #[serde(rename = "paragraphIndex", alias = "paragraph_index")]
         paragraph_index: usize,
-        #[serde(default, rename = "asTrackChange", alias = "as_track_change")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "asTrackChange",
+            alias = "as_track_change"
+        )]
         as_track_change: Option<bool>,
     },
     AddComment {
         #[serde(rename = "paragraphIndex", alias = "paragraph_index")]
         paragraph_index: usize,
-        #[serde(default, rename = "targetText", alias = "target_text")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "targetText",
+            alias = "target_text"
+        )]
         target_text: Option<String>,
         comment: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         author: Option<String>,
     },
 }
@@ -594,15 +705,15 @@ fn scan_paragraphs(
 pub fn inspect_docx_paragraphs(path: &str) -> Result<Vec<DocxParagraphInfo>, String> {
     let file = File::open(path).map_err(|e| format!("无法打开文件 {path}: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
-    let mut entry = archive
-        .by_name("word/document.xml")
-        .map_err(|_| "该 .docx 文件缺少 word/document.xml".to_string())?;
-    let mut doc_xml = String::new();
-    entry
-        .read_to_string(&mut doc_xml)
+    let entries = read_docx_entries_safely(&mut archive)?;
+    let doc_entry = entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "word/document.xml")
+        .ok_or_else(|| "该 .docx 文件缺少 word/document.xml".to_string())?;
+    let doc_xml = std::str::from_utf8(&doc_entry.bytes)
         .map_err(|e| format!("读取 word/document.xml 失败: {e}"))?;
 
-    let (paragraphs, _, _) = scan_paragraphs(&doc_xml)?;
+    let (paragraphs, _, _) = scan_paragraphs(doc_xml)?;
     Ok(paragraphs
         .into_iter()
         .map(|p| DocxParagraphInfo {
@@ -1248,27 +1359,26 @@ pub fn patch_docx(
     operations: Vec<DocxPatchOperation>,
     author: Option<String>,
 ) -> Result<DocxPatchResult, String> {
-    let src_bytes = fs::read(source_path).map_err(|e| format!("读取源 .docx 失败: {e}"))?;
-    let mut archive = ZipArchive::new(Cursor::new(&src_bytes))
-        .map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
-
-    let mut doc_xml = String::new();
-    {
-        let mut entry = archive
-            .by_name("word/document.xml")
-            .map_err(|_| "源 .docx 缺少 word/document.xml".to_string())?;
-        entry
-            .read_to_string(&mut doc_xml)
-            .map_err(|e| format!("读取 word/document.xml 失败: {e}"))?;
-    }
-
-    let existing_comments_xml = match archive.by_name("word/comments.xml") {
-        Ok(mut f) => {
-            let mut s = String::new();
-            f.read_to_string(&mut s).ok().map(|_| s)
-        }
-        Err(_) => None,
+    let entries = {
+        let file = File::open(source_path).map_err(|e| format!("读取源 .docx 失败: {e}"))?;
+        let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
+        read_docx_entries_safely(&mut archive)?
     };
+
+    let doc_xml = entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "word/document.xml")
+        .ok_or_else(|| "源 .docx 缺少 word/document.xml".to_string())
+        .and_then(|e| {
+            std::str::from_utf8(&e.bytes)
+                .map(|s| s.to_string())
+                .map_err(|err| format!("读取 word/document.xml 失败: {err}"))
+        })?;
+
+    let existing_comments_xml = entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "word/comments.xml")
+        .and_then(|e| std::str::from_utf8(&e.bytes).ok().map(|s| s.to_string()));
 
     let (paragraphs, tc_p_counts, mut max_rev_id) = scan_paragraphs(&doc_xml)?;
     if let Some(ref cxml) = existing_comments_xml {
@@ -1616,41 +1726,34 @@ pub fn patch_docx(
     let mut zip_out = ZipWriter::new(out_buf);
     let mut wrote_comments = false;
 
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().to_string();
-        let compression = match entry.compression() {
-            CompressionMethod::Stored => CompressionMethod::Stored,
-            _ => CompressionMethod::Deflated,
-        };
-        let opts = SimpleFileOptions::default().compression_method(compression);
+    for entry in entries {
+        let opts = SimpleFileOptions::default().compression_method(entry.compression);
 
-        if entry.is_dir() {
+        if entry.is_dir {
             zip_out
-                .add_directory(&name, opts)
+                .add_directory(&entry.name, opts)
                 .map_err(|e| e.to_string())?;
             continue;
         }
 
-        let mut raw = Vec::new();
-        entry.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-
-        let final_bytes: Vec<u8> = if name == "word/document.xml" {
+        let final_bytes: Vec<u8> = if entry.name == "word/document.xml" {
             new_doc_xml.as_bytes().to_vec()
-        } else if name == "word/comments.xml" {
+        } else if entry.name == "word/comments.xml" {
             wrote_comments = true;
-            updated_comments_bytes.clone().unwrap_or(raw)
-        } else if name == "word/_rels/document.xml.rels" && comments_added > 0 {
-            let s = String::from_utf8_lossy(&raw);
+            updated_comments_bytes.clone().unwrap_or(entry.bytes)
+        } else if entry.name == "word/_rels/document.xml.rels" && comments_added > 0 {
+            let s = String::from_utf8_lossy(&entry.bytes);
             ensure_comments_rel(&s)
-        } else if name == "[Content_Types].xml" && comments_added > 0 {
-            let s = String::from_utf8_lossy(&raw);
+        } else if entry.name == "[Content_Types].xml" && comments_added > 0 {
+            let s = String::from_utf8_lossy(&entry.bytes);
             ensure_comments_content_type(&s)
         } else {
-            raw
+            entry.bytes
         };
 
-        zip_out.start_file(&name, opts).map_err(|e| e.to_string())?;
+        zip_out
+            .start_file(&entry.name, opts)
+            .map_err(|e| e.to_string())?;
         zip_out.write_all(&final_bytes).map_err(|e| e.to_string())?;
     }
 
@@ -2523,28 +2626,45 @@ pub fn export_docx_redline(
     style: &StyleProfile,
     output_path: &str,
     author: Option<String>,
+    od_path: Option<String>,
 ) -> Result<String, String> {
-    let base_bytes = compile_docx_bytes(base_doc, style)?;
-    let prop_bytes = compile_docx_bytes(proposed_doc, style)?;
+    let assets_map = match od_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) if Path::new(p).is_file() => {
+            Some(crate::od_format::load_od_assets_map(Path::new(p))?)
+        }
+        _ => None,
+    };
+    let base_bytes = compile_docx_bytes_with_assets(base_doc, style, None, assets_map.as_ref())?;
+    let prop_bytes =
+        compile_docx_bytes_with_assets(proposed_doc, style, None, assets_map.as_ref())?;
 
     let mut base_zip = ZipArchive::new(Cursor::new(&base_bytes))
         .map_err(|e| format!("解析基准 .docx 失败: {e}"))?;
     let mut prop_zip = ZipArchive::new(Cursor::new(&prop_bytes))
         .map_err(|e| format!("解析修订版 .docx 失败: {e}"))?;
 
-    let mut base_xml = String::new();
-    base_zip
-        .by_name("word/document.xml")
-        .map_err(|e| e.to_string())?
-        .read_to_string(&mut base_xml)
-        .map_err(|e| e.to_string())?;
+    let base_entries = read_docx_entries_safely(&mut base_zip)?;
+    let prop_entries = read_docx_entries_safely(&mut prop_zip)?;
 
-    let mut prop_xml = String::new();
-    prop_zip
-        .by_name("word/document.xml")
-        .map_err(|e| e.to_string())?
-        .read_to_string(&mut prop_xml)
-        .map_err(|e| e.to_string())?;
+    let base_xml = base_entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "word/document.xml")
+        .ok_or_else(|| "基准 .docx 缺少 word/document.xml".to_string())
+        .and_then(|e| {
+            std::str::from_utf8(&e.bytes)
+                .map(|s| s.to_string())
+                .map_err(|err| format!("读取基准 word/document.xml 失败: {err}"))
+        })?;
+
+    let prop_xml = prop_entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "word/document.xml")
+        .ok_or_else(|| "修订版 .docx 缺少 word/document.xml".to_string())
+        .and_then(|e| {
+            std::str::from_utf8(&e.bytes)
+                .map(|s| s.to_string())
+                .map_err(|err| format!("读取修订版 word/document.xml 失败: {err}"))
+        })?;
 
     let (body_prefix, base_elements, body_suffix) = extract_body_elements(&base_xml)?;
     let (_, prop_elements, _) = extract_body_elements(&prop_xml)?;
@@ -2778,25 +2898,23 @@ pub fn export_docx_redline(
 
     let out_buf = Cursor::new(Vec::new());
     let mut zip_out = ZipWriter::new(out_buf);
-    for i in 0..base_zip.len() {
-        let mut entry = base_zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().to_string();
+    for entry in base_entries {
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        if entry.is_dir() {
+        if entry.is_dir {
             zip_out
-                .add_directory(&name, opts)
+                .add_directory(&entry.name, opts)
                 .map_err(|e| e.to_string())?;
             continue;
         }
-        let mut raw = Vec::new();
-        entry.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        zip_out.start_file(&name, opts).map_err(|e| e.to_string())?;
-        if name == "word/document.xml" {
+        zip_out
+            .start_file(&entry.name, opts)
+            .map_err(|e| e.to_string())?;
+        if entry.name == "word/document.xml" {
             zip_out
                 .write_all(body_out.as_bytes())
                 .map_err(|e| e.to_string())?;
         } else {
-            zip_out.write_all(&raw).map_err(|e| e.to_string())?;
+            zip_out.write_all(&entry.bytes).map_err(|e| e.to_string())?;
         }
     }
     let final_bytes = zip_out.finish().map_err(|e| e.to_string())?.into_inner();
@@ -2813,7 +2931,7 @@ pub fn export_docx_redline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::sample_gbt9704_style;
+    use crate::docx_compiler::{compile_docx_bytes, sample_gbt9704_style};
     use crate::models::{DocBlock, TextRun};
     use crate::test_support::TempTestDir;
 
@@ -3102,6 +3220,7 @@ mod tests {
             &style,
             &out_path.to_string_lossy(),
             Some("审校专家".to_string()),
+            None,
         )
         .unwrap();
 
@@ -3254,6 +3373,7 @@ mod tests {
             &style,
             &out_path.to_string_lossy(),
             Some("审校".to_string()),
+            None,
         )
         .unwrap();
 
@@ -3268,5 +3388,204 @@ mod tests {
         assert!(doc_xml.contains("<w:ins "));
         assert!(doc_xml.contains("一"));
         assert!(doc_xml.contains("二"));
+    }
+
+    #[test]
+    fn test_b5_docx_patcher_rejects_zip_slip_and_zip_bomb() {
+        let tmp_dir = TempTestDir::new("onedoc_docx_patcher_sec");
+        let dir = tmp_dir.path();
+        let out_path = dir.join("should_not_exist.docx");
+        let out_str = out_path.to_string_lossy().to_string();
+
+        // 1. Zip-Slip traversal entry (../evil.xml)
+        let slip_path = dir.join("slip.docx");
+        {
+            let f = File::create(&slip_path).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("../evil.xml", opts).unwrap();
+            zw.write_all(b"pwned").unwrap();
+            zw.start_file("word/document.xml", opts).unwrap();
+            zw.write_all(b"<w:document><w:body/></w:document>").unwrap();
+            zw.finish().unwrap();
+        }
+        let slip_str = slip_path.to_string_lossy().to_string();
+        let err_inspect = inspect_docx_paragraphs(&slip_str).unwrap_err();
+        assert!(err_inspect.contains("安全拦截"), "got: {err_inspect}");
+        let err_patch = patch_docx(&slip_str, &out_str, vec![], None).unwrap_err();
+        assert!(err_patch.contains("安全拦截"), "got: {err_patch}");
+        assert!(!out_path.exists());
+
+        // 2. Single-entry Zip-Bomb (> 20 MiB uncompressed)
+        let single_bomb = dir.join("single_bomb.docx");
+        {
+            let f = File::create(&single_bomb).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zw.start_file("word/document.xml", opts).unwrap();
+            let chunk = vec![b'A'; 1024 * 1024];
+            for _ in 0..21 {
+                zw.write_all(&chunk).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let single_str = single_bomb.to_string_lossy().to_string();
+        let err_single_inspect = inspect_docx_paragraphs(&single_str).unwrap_err();
+        assert!(
+            err_single_inspect.contains("20MB"),
+            "got: {err_single_inspect}"
+        );
+        let err_single_patch = patch_docx(&single_str, &out_str, vec![], None).unwrap_err();
+        assert!(err_single_patch.contains("20MB"), "got: {err_single_patch}");
+        assert!(!out_path.exists());
+
+        // 3. Total uncompressed Zip-Bomb (4 x 17 MiB = 68 MiB > 64 MiB)
+        let total_bomb = dir.join("total_bomb.docx");
+        {
+            let f = File::create(&total_bomb).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zw.start_file("word/document.xml", opts).unwrap();
+            zw.write_all(b"<w:document><w:body/></w:document>").unwrap();
+            let chunk = vec![b'B'; 1024 * 1024];
+            for idx in 0..4 {
+                zw.start_file(format!("word/media/blob{idx}.bin"), opts)
+                    .unwrap();
+                for _ in 0..17 {
+                    zw.write_all(&chunk).unwrap();
+                }
+            }
+            zw.finish().unwrap();
+        }
+        let total_str = total_bomb.to_string_lossy().to_string();
+        let err_total_inspect = inspect_docx_paragraphs(&total_str).unwrap_err();
+        assert!(
+            err_total_inspect.contains("64MB"),
+            "got: {err_total_inspect}"
+        );
+        let err_total_patch = patch_docx(&total_str, &out_str, vec![], None).unwrap_err();
+        assert!(err_total_patch.contains("64MB"), "got: {err_total_patch}");
+        assert!(!out_path.exists());
+
+        // 4. Entry count limit (> 1024 entries)
+        let many_entries = dir.join("many_entries.docx");
+        {
+            let f = File::create(&many_entries).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zw.start_file("word/document.xml", opts).unwrap();
+            zw.write_all(b"<w:document><w:body/></w:document>").unwrap();
+            for idx in 0..1025 {
+                zw.start_file(format!("word/extra/e{idx:04}.xml"), opts)
+                    .unwrap();
+                zw.write_all(b"<a/>").unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let many_str = many_entries.to_string_lossy().to_string();
+        let err_many_inspect = inspect_docx_paragraphs(&many_str).unwrap_err();
+        assert!(err_many_inspect.contains("1024"), "got: {err_many_inspect}");
+        let err_many_patch = patch_docx(&many_str, &out_str, vec![], None).unwrap_err();
+        assert!(err_many_patch.contains("1024"), "got: {err_many_patch}");
+        assert!(!out_path.exists());
+    }
+
+    #[test]
+    fn test_od3b_export_docx_redline_embeds_od_assets_images() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine;
+        use std::collections::BTreeMap;
+
+        const TINY_PNG_B64: &str =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let expected_png_bytes = STANDARD.decode(TINY_PNG_B64).unwrap();
+
+        let tmp_dir = TempTestDir::new("onedoc_redline_od_assets");
+        let dir = tmp_dir.path();
+        let od_path = dir.join("illustrated.od");
+        let redline_with_od = dir.join("redline_with_od.docx");
+        let redline_without_od = dir.join("redline_without_od.docx");
+
+        let style = sample_gbt9704_style();
+        let initial_doc = DocDocument {
+            id: "doc-od-redline".to_string(),
+            title: "带图红线测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Paragraph {
+                    id: "p1".to_string(),
+                    runs: vec![TextRun::plain("初版方案描述。")],
+                    indent: None,
+                    align: None,
+                },
+                DocBlock::Image {
+                    id: "img1".to_string(),
+                    src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                    alt: Some("核心架构".to_string()),
+                    caption: Some("图1 架构图".to_string()),
+                    width_mm: Some(80.0),
+                    align: Some("center".to_string()),
+                },
+            ],
+        };
+
+        crate::od_format::write_od_file(
+            &od_path,
+            &initial_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+        )
+        .expect("write .od failed");
+        let loaded = crate::od_format::read_od_file(&od_path).expect("read .od failed");
+        let mut proposed = loaded.document.clone();
+        if let DocBlock::Paragraph { runs, .. } = &mut proposed.blocks[0] {
+            *runs = vec![TextRun::plain("终版方案描述。")];
+        }
+
+        // With od_path: image is embedded as real word/media/image1.png + <w:drawing>, not placeholder
+        export_docx_redline(
+            &loaded.document,
+            &proposed,
+            &loaded.template_snapshot,
+            &redline_with_od.to_string_lossy(),
+            Some("审校人".to_string()),
+            Some(od_path.to_string_lossy().to_string()),
+        )
+        .expect("export_docx_redline with od_path failed");
+
+        let mut zip_with = ZipArchive::new(File::open(&redline_with_od).unwrap()).unwrap();
+        let mut media_bytes = Vec::new();
+        zip_with
+            .by_name("word/media/image1.png")
+            .expect("redline .docx must embed word/media/image1.png from .od")
+            .read_to_end(&mut media_bytes)
+            .unwrap();
+        assert_eq!(media_bytes, expected_png_bytes);
+        let mut xml_with = String::new();
+        zip_with
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml_with)
+            .unwrap();
+        assert_valid_xml(&xml_with, "redline with od_path document.xml");
+        assert!(xml_with.contains("<w:drawing>"));
+        assert!(!xml_with.contains("[图片占位"));
+        assert!(xml_with.contains("<w:del "));
+        assert!(xml_with.contains("<w:ins "));
+
+        // Without od_path: assets/... cannot be resolved and falls back to placeholder
+        export_docx_redline(
+            &loaded.document,
+            &proposed,
+            &loaded.template_snapshot,
+            &redline_without_od.to_string_lossy(),
+            Some("审校人".to_string()),
+            None,
+        )
+        .expect("export_docx_redline without od_path failed");
+        let mut zip_without = ZipArchive::new(File::open(&redline_without_od).unwrap()).unwrap();
+        assert!(zip_without.by_name("word/media/image1.png").is_err());
     }
 }

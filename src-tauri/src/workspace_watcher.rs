@@ -41,7 +41,9 @@ pub struct WorkspaceWatchStatus {
     pub watch_id: u64,
     pub active: bool,
     pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub root_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 

@@ -497,6 +497,23 @@ fn golden_workspace_watch_status() -> WorkspaceWatchStatus {
     }
 }
 
+fn assert_no_null_values(val: &Value, context: &str) {
+    match val {
+        Value::Null => panic!("unexpected explicit JSON null in {context}"),
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                assert_no_null_values(item, &format!("{context}[{idx}]"));
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                assert_no_null_values(v, &format!("{context}.{k}"));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn assert_golden_serialize_and_roundtrip<T>(fixture_name: &str, value: &T) -> Value
 where
     T: Serialize + DeserializeOwned,
@@ -526,7 +543,9 @@ where
         "IPC golden round-trip mismatch for {fixture_name}"
     );
 
-    serde_json::from_str(&expected).expect("parse golden as JSON Value")
+    let parsed: Value = serde_json::from_str(&expected).expect("parse golden as JSON Value");
+    assert_no_null_values(&parsed, fixture_name);
+    parsed
 }
 
 fn assert_golden_serialize_only<T: Serialize>(fixture_name: &str, value: &T) -> Value {
@@ -543,7 +562,9 @@ fn assert_golden_serialize_only<T: Serialize>(fixture_name: &str, value: &T) -> 
         actual, expected,
         "IPC golden mismatch for {fixture_name}!\n--- ACTUAL ---\n{actual}\n--- EXPECTED ---\n{expected}"
     );
-    serde_json::from_str(&expected).expect("parse golden as JSON Value")
+    let parsed: Value = serde_json::from_str(&expected).expect("parse golden as JSON Value");
+    assert_no_null_values(&parsed, fixture_name);
+    parsed
 }
 
 #[test]
@@ -576,7 +597,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
         "OdPackagePayload.error must be omitted when None"
     );
 
-    // 4. DocxStyleAnalysis + InferredRoleCluster (detectedNumberingPattern emits explicit null)
+    // 4. DocxStyleAnalysis + InferredRoleCluster (OD-3 B: None omitted, no explicit null)
     let analysis_val = assert_golden_serialize_and_roundtrip(
         "docx_style_analysis.json",
         &golden_docx_style_analysis(),
@@ -585,13 +606,14 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
         analysis_val["clusters"][0]["detectedNumberingPattern"],
         Value::String("{zh1}、".to_string())
     );
-    assert_eq!(
-        analysis_val["clusters"][1]["detectedNumberingPattern"],
-        Value::Null,
-        "InferredRoleCluster.detectedNumberingPattern currently emits explicit null"
+    assert!(
+        analysis_val["clusters"][1]
+            .get("detectedNumberingPattern")
+            .is_none(),
+        "InferredRoleCluster.detectedNumberingPattern must be omitted when None"
     );
 
-    // 5. DocxParagraphInfo (styleId emits explicit null when None)
+    // 5. DocxParagraphInfo (OD-3 B: styleId omitted when None)
     let para_val = assert_golden_serialize_and_roundtrip(
         "docx_paragraph_info.json",
         &golden_docx_paragraph_infos(),
@@ -600,21 +622,20 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
         para_val[0]["styleId"],
         Value::String("OneDocTitle".to_string())
     );
-    assert_eq!(
-        para_val[1]["styleId"],
-        Value::Null,
-        "DocxParagraphInfo.styleId currently emits explicit null"
+    assert!(
+        para_val[1].get("styleId").is_none(),
+        "DocxParagraphInfo.styleId must be omitted when None"
     );
 
-    // 6. DocxPatchOperation (all 5 variants; None optional fields currently emit explicit null)
+    // 6. DocxPatchOperation (all 5 variants; OD-3 B: None optional fields omitted)
     let ops_val = assert_golden_serialize_and_roundtrip(
         "docx_patch_operation.json",
         &golden_docx_patch_operations(),
     );
     assert_eq!(ops_val.as_array().unwrap().len(), 5);
-    assert_eq!(ops_val[1]["asTrackChange"], Value::Null);
-    assert_eq!(ops_val[2]["styleId"], Value::Null);
-    assert_eq!(ops_val[4]["author"], Value::Null);
+    assert!(ops_val[1].get("asTrackChange").is_none());
+    assert!(ops_val[2].get("styleId").is_none());
+    assert!(ops_val[4].get("author").is_none());
 
     // 7. DocxPatchResult
     let patch_res_val = assert_golden_serialize_and_roundtrip(
@@ -623,21 +644,21 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     );
     assert_eq!(patch_res_val["appliedCount"], 5);
 
-    // 8. PdfExportResult (outputPath & engine emit explicit null when None)
+    // 8. PdfExportResult (OD-3 B: outputPath & engine omitted when None)
     let pdf_val = assert_golden_serialize_and_roundtrip(
         "pdf_export_result.json",
         &golden_pdf_export_result(),
     );
-    assert_eq!(pdf_val["outputPath"], Value::Null);
-    assert_eq!(pdf_val["engine"], Value::Null);
+    assert!(pdf_val.get("outputPath").is_none());
+    assert!(pdf_val.get("engine").is_none());
     assert_eq!(pdf_val["fallbackPrint"], Value::Bool(true));
 
-    // 9. FontCheckResult (matchedFile emits explicit null when None)
+    // 9. FontCheckResult (OD-3 B: matchedFile omitted when None)
     let font_val = assert_golden_serialize_and_roundtrip(
         "font_check_result.json",
         &golden_font_check_results(),
     );
-    assert_eq!(font_val[1]["matchedFile"], Value::Null);
+    assert!(font_val[1].get("matchedFile").is_none());
 
     // 10. WorkspaceSearchHit
     let search_val = assert_golden_serialize_and_roundtrip(
@@ -646,19 +667,19 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     );
     assert_eq!(search_val.as_array().unwrap().len(), 2);
 
-    // 11. PiSidecarStatus (Serialize-only; lastError emits explicit null)
+    // 11. PiSidecarStatus (Serialize-only; OD-3 B: lastError omitted when None)
     let sidecar_val =
         assert_golden_serialize_only("pi_sidecar_status.json", &golden_pi_sidecar_status());
     assert_eq!(sidecar_val["instanceId"], 2);
-    assert_eq!(sidecar_val["lastError"], Value::Null);
+    assert!(sidecar_val.get("lastError").is_none());
 
-    // 12. WorkspaceWatchStatus (Serialize-only; reason emits explicit null)
+    // 12. WorkspaceWatchStatus (Serialize-only; OD-3 B: reason omitted when None)
     let watch_val = assert_golden_serialize_only(
         "workspace_watch_status.json",
         &golden_workspace_watch_status(),
     );
     assert_eq!(watch_val["watchId"], 1);
-    assert_eq!(watch_val["reason"], Value::Null);
+    assert!(watch_val.get("reason").is_none());
 }
 
 #[test]
@@ -767,7 +788,10 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
     };
     let exit_val = serde_json::to_value(&exit_ev).unwrap();
     assert_eq!(exit_val["instanceId"], 3);
-    assert_eq!(exit_val["lastError"], Value::Null);
+    assert!(
+        exit_val.get("lastError").is_none(),
+        "PiSidecarExitEvent.lastError must be omitted when None"
+    );
 
     let changed_ev = WorkspaceChangedPayload {
         root_path: "/ws".to_string(),

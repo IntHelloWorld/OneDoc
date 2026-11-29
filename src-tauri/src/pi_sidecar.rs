@@ -14,7 +14,9 @@ use tokio::sync::Mutex;
 pub struct PiSidecarStatus {
     pub running: bool,
     pub instance_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub entry_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }
 
@@ -23,6 +25,7 @@ pub struct PiSidecarStatus {
 pub struct PiSidecarExitEvent {
     pub instance_id: u64,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }
 

@@ -275,8 +275,7 @@
         "spaceBeforePt": 0.0,
         "spaceAfterPt": 0.0,
         "firstLineIndentChars": 2.0
-      },
-      "detectedNumberingPattern": null
+      }
     }
   ],
   "warnings": []

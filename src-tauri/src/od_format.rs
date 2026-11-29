@@ -332,18 +332,49 @@ fn sniff_image_ext_and_mime(
     None
 }
 
-/// Unified image `src` security policy shared by doc.xml parser, `.od` writer, and DOCX compiler.
-/// Only allows:
+/// Validates that an `<od-doc>` image asset path is a strict single-segment path
+/// matching `^assets/[A-Za-z0-9._-]+$` (excluding `assets/.` and `assets/..`).
+pub fn is_strict_single_segment_asset_path(path: &str) -> bool {
+    let Some(file_name) = path.strip_prefix("assets/") else {
+        return false;
+    };
+    if file_name.is_empty() || file_name == "." || file_name == ".." {
+        return false;
+    }
+    file_name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Validates `<span color="...">` values aligned with TS `isSafeColorValue`:
+/// `#RGB`, `#RRGGBB`, or 3-20 ASCII letter color names.
+pub fn is_safe_color_value(raw: &str) -> bool {
+    let c = raw.trim();
+    if let Some(hex) = c.strip_prefix('#') {
+        (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    } else {
+        (3..=20).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphabetic())
+    }
+}
+
+/// Unified image `src` security policy shared by doc.xml parser, `.od` writer, DOCX compiler,
+/// and PDF HTML exporter.
+///
+/// Permits:
 /// - `""` (empty placeholder)
-/// - `assets/<safe-path>` (no `..`, `\`, `:`, or leading `/`)
+/// - `assets/<filename>` single-segment (`^assets/[A-Za-z0-9._-]+$`, strict write-safe)
+/// - Legacy multi-segment `assets/<sub/path>` passing `validate_zip_entry_path` (read-compatible
+///   with warning; migrated or cleared on strict write)
 /// - Raster `data:image/(png|jpeg|jpg|gif|webp|bmp);base64,...`
 /// - `http://` or `https://` (kept as reference, never fetched)
-/// Everything else (absolute paths, Windows UNC `\\host\share`, `file://`, relative disk paths,
-/// `javascript:`, `vbscript:`, `data:image/svg+xml`, etc.) is rejected.
+///
+/// Rejects local paths, Windows UNC `\\host\share`, `file://`, relative disk paths,
+/// `javascript:`, `vbscript:`, `data:image/svg+xml`, `data:image/tiff`, etc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageSrcKind {
     Empty,
     Asset(String),
+    LegacyAsset(String),
     RasterDataUri(String),
     HttpUrl(String),
 }
@@ -356,6 +387,12 @@ pub fn classify_safe_img_src(raw: &str) -> Result<ImageSrcKind, String> {
     let lower = trimmed.to_ascii_lowercase();
 
     if lower.starts_with("http://") || lower.starts_with("https://") {
+        if trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
+        {
+            return Err(format!("安全拦截：图片 URL 包含非法字符 ({trimmed})"));
+        }
         return Ok(ImageSrcKind::HttpUrl(trimmed.to_string()));
     }
 
@@ -369,15 +406,32 @@ pub fn classify_safe_img_src(raw: &str) -> Result<ImageSrcKind, String> {
             .next()
             .unwrap_or("")
             .trim();
+        let payload = &trimmed[idx + marker.len()..];
+        let valid_b64 = !payload.trim().is_empty()
+            && payload.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'+' | b'/' | b'=' | b' ' | b'\t' | b'\r' | b'\n')
+            });
+        if !valid_b64 {
+            return Err("安全拦截：data URI 图片包含非法 Base64 载荷".to_string());
+        }
         if matches!(subtype, "png" | "jpeg" | "jpg" | "gif" | "webp" | "bmp") {
             return Ok(ImageSrcKind::RasterDataUri(trimmed.to_string()));
+        }
+        if matches!(subtype, "tiff" | "tif") {
+            return Err(format!(
+                "检测到不再支持的存量图片格式 data:image/{subtype}，仅支持 PNG/JPEG/GIF/WebP/BMP"
+            ));
         }
         return Err(format!("安全拦截：禁止非栅格 data URI 图片 ({subtype})"));
     }
 
     if trimmed.starts_with("assets/") {
         validate_zip_entry_path(trimmed)?;
-        return Ok(ImageSrcKind::Asset(trimmed.to_string()));
+        if is_strict_single_segment_asset_path(trimmed) {
+            return Ok(ImageSrcKind::Asset(trimmed.to_string()));
+        }
+        return Ok(ImageSrcKind::LegacyAsset(trimmed.to_string()));
     }
 
     Err(format!(
@@ -391,6 +445,12 @@ fn sanitize_img_src(raw: &str, warnings: &mut Vec<String>) -> String {
         Ok(ImageSrcKind::Asset(s))
         | Ok(ImageSrcKind::RasterDataUri(s))
         | Ok(ImageSrcKind::HttpUrl(s)) => s,
+        Ok(ImageSrcKind::LegacyAsset(s)) => {
+            warnings.push(format!(
+                "检测到存量多段资产路径 ({s})，仅读侧兼容；规范写侧要求单段 assets/<filename>"
+            ));
+            s
+        }
         Err(reason) => {
             warnings.push(reason);
             String::new()
@@ -437,7 +497,7 @@ pub fn read_local_image_data_uri(
     Ok(format!("data:{};base64,{}", mime, STANDARD.encode(&bytes)))
 }
 
-fn asset_bytes_to_data_uri(name: &str, bytes: &[u8]) -> String {
+pub(crate) fn asset_bytes_to_data_uri(name: &str, bytes: &[u8]) -> String {
     let (_, mime) = sniff_image_ext_and_mime(bytes, Some(name)).unwrap_or(("png", "image/png"));
     format!("data:{};base64,{}", mime, STANDARD.encode(bytes))
 }
@@ -533,7 +593,7 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
             .color
             .as_deref()
             .map(str::trim)
-            .filter(|c| !c.is_empty())
+            .filter(|c| is_safe_color_value(c))
         {
             s = format!("<span color=\"{}\">{}</span>", escape_xml_attr(color), s);
         }
@@ -581,10 +641,10 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 ..
             } => {
                 let lvl = (*level).clamp(1, 4);
-                let num_attr = if *numbered == Some(false) {
-                    " numbered=\"false\""
-                } else {
-                    ""
+                let num_attr = match *numbered {
+                    Some(true) => " numbered=\"true\"",
+                    Some(false) => " numbered=\"false\"",
+                    None => "",
                 };
                 out.push_str(&format!("  <h{}{}>", lvl, num_attr));
                 if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -756,8 +816,16 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 if let Some(w) = width_mm.filter(|w| w.is_finite() && *w > 0.0) {
                     out.push_str(&format!(" data-width-mm=\"{}\"", format_clean_f64(w)));
                 }
+                let safe_src = match classify_safe_img_src(src) {
+                    Ok(ImageSrcKind::Asset(s))
+                    | Ok(ImageSrcKind::RasterDataUri(s))
+                    | Ok(ImageSrcKind::HttpUrl(s)) => s,
+                    Ok(ImageSrcKind::Empty) | Ok(ImageSrcKind::LegacyAsset(_)) | Err(_) => {
+                        String::new()
+                    }
+                };
                 out.push_str("><img src=\"");
-                out.push_str(&escape_xml_attr(src));
+                out.push_str(&escape_xml_attr(&safe_src));
                 out.push('"');
                 if let Some(alt_s) = alt.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" alt=\"{}\"", escape_xml_attr(alt_s)));
@@ -816,10 +884,10 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                         if *v { "true" } else { "false" }
                     ));
                 }
-                if let Some(v) = header_text.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(v) = header_text.as_deref() {
                     out.push_str(&format!(" header-text=\"{}\"", escape_xml_attr(v)));
                 }
-                if let Some(v) = footer_text.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(v) = footer_text.as_deref() {
                     out.push_str(&format!(" footer-text=\"{}\"", escape_xml_attr(v)));
                 }
                 if let Some(v) = label.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -915,10 +983,20 @@ impl InlineRunBuilder {
             "u" => self.underline += 1,
             "code" => self.code += 1,
             "span" => {
-                let col = attrs
-                    .get("color")
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
+                let col = match attrs.get("color") {
+                    Some(raw) => {
+                        let trimmed = raw.trim();
+                        if is_safe_color_value(trimmed) {
+                            Some(trimmed.to_string())
+                        } else {
+                            warnings.push(format!(
+                                "已剥离不合法颜色值 color=\"{trimmed}\" (元素 <span>)"
+                            ));
+                            None
+                        }
+                    }
+                    None => None,
+                };
                 self.colors.push(col);
             }
             "br" => self.push_text("\n"),
@@ -976,10 +1054,14 @@ fn read_attrs(
             .unescape_value()
             .map(|c| c.into_owned())
             .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
-        if matches!(
-            key.as_str(),
-            "style" | "class" | "font" | "face" | "size" | "bgcolor" | "width" | "height"
-        ) {
+        let is_forbidden = match key.as_str() {
+            "style" | "class" | "font" | "face" | "size" | "bgcolor" | "background" | "border"
+            | "cellpadding" | "cellspacing" | "valign" | "width" | "height" => true,
+            "color" => tag != "span",
+            "align" => tag != "p",
+            _ => false,
+        };
+        if is_forbidden {
             warnings.push(format!("已剥离禁用样式属性 {key} (元素 <{tag}>)"));
             continue;
         }
@@ -1173,7 +1255,7 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
             id,
             level,
             text,
-            num_prefix: num_prefix.filter(|s| !s.is_empty()),
+            num_prefix: num_prefix.filter(|s| !s.trim().is_empty()),
             numbered,
         }),
         ActiveBlock::Paragraph {
@@ -1481,11 +1563,14 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             );
                             active = Some(ActiveBlock::Quote {
                                 id,
-                                title: attrs.get("data-title").cloned().filter(|s| !s.is_empty()),
+                                title: attrs
+                                    .get("data-title")
+                                    .cloned()
+                                    .filter(|s| !s.trim().is_empty()),
                                 variant: attrs
                                     .get("data-variant")
                                     .cloned()
-                                    .filter(|s| !s.is_empty()),
+                                    .filter(|s| !s.trim().is_empty()),
                                 text: String::new(),
                                 seen_para: false,
                             });
@@ -1501,7 +1586,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                             );
                             active = Some(ActiveBlock::CodeBlock {
                                 id,
-                                language: attrs.get("data-lang").cloned().filter(|s| !s.is_empty()),
+                                language: attrs
+                                    .get("data-lang")
+                                    .cloned()
+                                    .filter(|s| !s.trim().is_empty()),
                                 in_code: false,
                                 code: String::new(),
                             });
@@ -2033,14 +2121,8 @@ fn parse_section_break(id: String, attrs: &HashMap<String, String>) -> DocBlock 
                 "false" => Some(false),
                 _ => None,
             }),
-        header_text: attrs
-            .get("header-text")
-            .cloned()
-            .filter(|s| !s.trim().is_empty()),
-        footer_text: attrs
-            .get("footer-text")
-            .cloned()
-            .filter(|s| !s.trim().is_empty()),
+        header_text: attrs.get("header-text").cloned(),
+        footer_text: attrs.get("footer-text").cloned(),
         label: attrs.get("label").cloned().filter(|s| !s.trim().is_empty()),
     }
 }
@@ -2423,6 +2505,50 @@ pub fn write_od_file_with_options(
                         }
                     } else {
                         missing_assets.push(asset_ref);
+                    }
+                }
+                Ok(ImageSrcKind::LegacyAsset(asset_ref)) => {
+                    let loaded_bytes = if let Some(bytes) = existing_assets.get(&asset_ref) {
+                        Ok(bytes.clone())
+                    } else if let Some(cached_raw) =
+                        fallback_assets.and_then(|map| map.get(&asset_ref))
+                    {
+                        decode_fallback_asset_bytes(&asset_ref, cached_raw)
+                    } else {
+                        Err(String::new())
+                    };
+                    match loaded_bytes {
+                        Ok(bytes) => {
+                            if let Some((ext, _)) =
+                                sniff_image_ext_and_mime(&bytes, Some(&asset_ref))
+                            {
+                                let hash16 = &sha256_hex(&bytes)[..16];
+                                let canonical_key = format!("assets/{hash16}.{ext}");
+                                if !final_assets.contains_key(&canonical_key) {
+                                    total_asset_bytes =
+                                        total_asset_bytes.saturating_add(bytes.len() as u64);
+                                    if total_asset_bytes > MAX_TOTAL_UNCOMPRESSED_BYTES {
+                                        return Err("安全拦截：内嵌图片资源总大小超过 64MB 上限"
+                                            .to_string());
+                                    }
+                                    final_assets.insert(canonical_key.clone(), bytes);
+                                }
+                                warnings.push(format!(
+                                    "已将存量多段资产路径 {asset_ref} 迁移为规范单段路径 {canonical_key}"
+                                ));
+                                *src = canonical_key;
+                            } else {
+                                missing_assets.push(format!(
+                                    "{asset_ref}（不是有效的 PNG / JPEG / GIF / WebP / BMP 图片数据）"
+                                ));
+                            }
+                        }
+                        Err(err) if err.is_empty() => {
+                            missing_assets.push(asset_ref);
+                        }
+                        Err(err) => {
+                            missing_assets.push(format!("{asset_ref}（{err}）"));
+                        }
                     }
                 }
                 Ok(ImageSrcKind::RasterDataUri(uri)) => match decode_data_uri_image(&uri) {
@@ -4193,5 +4319,120 @@ mod tests {
             assert_eq!(fs::read(&target).unwrap(), b"fallback-success-bytes");
             assert_eq!(count_tmp_files(dir), 0);
         }
+    }
+
+    #[test]
+    fn test_b1_b6_b9_read_wide_write_strict_and_legacy_asset_migration() {
+        let tmp_dir = TempTestDir::new("onedoc_b6_legacy_asset");
+        let dir = tmp_dir.path();
+        let legacy_od = dir.join("legacy_multiseg.od");
+        let png_bytes = STANDARD.decode(TINY_PNG_B64).unwrap();
+        let style = sample_gbt9704_style();
+
+        // Build a legacy .od package containing a safe multi-segment asset path `assets/sub/photo.png`
+        {
+            let f = File::create(&legacy_od).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let manifest = OdManifest {
+                format: OD_FORMAT.to_string(),
+                schema_version: 1,
+                doc_id: "legacy-img-doc".to_string(),
+                title: "存量多段资产测试".to_string(),
+                template_id: style.id.clone(),
+                template_name: style.name.clone(),
+                template_hash: compute_style_hash(&style),
+                updated_at: "2026-11-29T00:00:00Z".to_string(),
+            };
+            zw.start_file("assets/sub/photo.png", opts).unwrap();
+            zw.write_all(&png_bytes).unwrap();
+            zw.start_file("doc.xml", opts).unwrap();
+            zw.write_all(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <h1 numbered="true">摘要</h1>
+  <figure><img src="assets/sub/photo.png" alt="存量图" /></figure>
+  <od-section-break break-type="nextPage" header-text="" footer-text="" />
+</od-doc>
+"#
+                .as_bytes(),
+            )
+            .unwrap();
+            zw.start_file("manifest.json", opts).unwrap();
+            zw.write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())
+                .unwrap();
+            zw.start_file("style.json", opts).unwrap();
+            zw.write_all(serde_json::to_string_pretty(&style).unwrap().as_bytes())
+                .unwrap();
+            zw.finish().unwrap();
+        }
+
+        // Read side: preserves legacy multi-segment asset src & emits explicit warning (no silent loss!)
+        let loaded = read_od_file(&legacy_od).expect("legacy multi-segment .od must open cleanly");
+        assert!(loaded.error.is_none());
+        assert!(loaded.assets.contains_key("assets/sub/photo.png"));
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("assets/sub/photo.png")),
+            "expected legacy multi-segment warning, got: {:?}",
+            loaded.warnings
+        );
+        assert!(matches!(
+            &loaded.document.blocks[0],
+            DocBlock::Heading {
+                numbered: Some(true),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &loaded.document.blocks[1],
+            DocBlock::Image { src, .. } if src == "assets/sub/photo.png"
+        ));
+        assert!(matches!(
+            &loaded.document.blocks[2],
+            DocBlock::SectionBreak { header_text: Some(h), footer_text: Some(f), .. }
+                if h.is_empty() && f.is_empty()
+        ));
+
+        // Write side: migrating save rewrites legacy multi-segment asset to strict single-segment key
+        let saved = write_od_file(
+            &legacy_od,
+            &loaded.document,
+            &loaded.template_snapshot,
+            &loaded.doc_overrides,
+            Some(dir),
+        )
+        .expect("saving legacy .od should migrate multi-segment asset cleanly");
+        assert_eq!(saved.assets_written, 1);
+        assert!(
+            saved
+                .warnings
+                .iter()
+                .any(|w| w.contains("迁移为规范单段路径")),
+            "expected migration warning, got: {:?}",
+            saved.warnings
+        );
+        let migrated_src = match &saved.document.blocks[1] {
+            DocBlock::Image { src, .. } => src.clone(),
+            other => panic!("expected Image, got {other:?}"),
+        };
+        assert!(
+            is_strict_single_segment_asset_path(&migrated_src),
+            "migrated src must be strict single-segment, got: {migrated_src}"
+        );
+        assert!(saved.doc_xml.contains("<h1 numbered=\"true\">摘要</h1>"));
+        assert!(saved.doc_xml.contains("header-text=\"\" footer-text=\"\""));
+
+        // Reopen after migration -> 0 warnings and intact image
+        let reopened = read_od_file(&legacy_od).expect("reopen migrated .od failed");
+        assert!(
+            reopened.warnings.is_empty(),
+            "warnings: {:?}",
+            reopened.warnings
+        );
+        assert_eq!(reopened.assets.len(), 1);
+        assert!(reopened.assets.contains_key(&migrated_src));
     }
 }

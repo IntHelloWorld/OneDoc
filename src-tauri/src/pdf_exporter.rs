@@ -1,4 +1,4 @@
-use crate::docx_compiler::compile_docx_to_file_with_base;
+use crate::docx_compiler::compile_docx_to_file_with_assets;
 use crate::models::{DocDocument, StyleProfile, TextStyleSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -18,8 +18,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[serde(rename_all = "camelCase")]
 pub struct PdfExportResult {
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_print: Option<bool>,
     pub message: String,
 }
@@ -29,6 +32,7 @@ pub struct PdfExportResult {
 pub struct FontCheckResult {
     pub font: String,
     pub installed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_file: Option<String>,
 }
 
@@ -257,8 +261,9 @@ fn render_runs_html(runs_val: Option<&serde_json::Value>) -> String {
             s = format!("<u>{s}</u>");
         }
         if let Some(color) = r.get("color").and_then(|v| v.as_str()) {
-            if !color.trim().is_empty() {
-                s = format!("<span style=\"color:{}\">{s}</span>", escape_html(color));
+            let trimmed = color.trim();
+            if crate::od_format::is_safe_color_value(trimmed) {
+                s = format!("<span style=\"color:{}\">{s}</span>", escape_html(trimmed));
             }
         }
         out.push_str(&s);
@@ -269,7 +274,16 @@ fn render_runs_html(runs_val: Option<&serde_json::Value>) -> String {
 pub fn render_document_html(
     doc: &DocDocument,
     style: &StyleProfile,
+    workspace_root: Option<&str>,
+) -> String {
+    render_document_html_with_assets(doc, style, workspace_root, None)
+}
+
+pub fn render_document_html_with_assets(
+    doc: &DocDocument,
+    style: &StyleProfile,
     _workspace_root: Option<&str>,
+    od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> String {
     let mut body = String::new();
 
@@ -506,6 +520,11 @@ pub fn render_document_html(
                 let resolved_src = match crate::od_format::classify_safe_img_src(src) {
                     Ok(crate::od_format::ImageSrcKind::RasterDataUri(u))
                     | Ok(crate::od_format::ImageSrcKind::HttpUrl(u)) => u,
+                    Ok(crate::od_format::ImageSrcKind::Asset(key))
+                    | Ok(crate::od_format::ImageSrcKind::LegacyAsset(key)) => od_assets
+                        .and_then(|map| map.get(&key))
+                        .map(|bytes| crate::od_format::asset_bytes_to_data_uri(&key, bytes))
+                        .unwrap_or_default(),
                     _ => String::new(),
                 };
                 let width_css = val
@@ -577,11 +596,23 @@ body {{
     )
 }
 
+fn load_optional_od_assets(
+    od_path: Option<&str>,
+) -> Result<Option<HashMap<String, Vec<u8>>>, String> {
+    match od_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) if Path::new(p).is_file() => {
+            Ok(Some(crate::od_format::load_od_assets_map(Path::new(p))?))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn try_libreoffice_pdf(
     doc: &DocDocument,
     style: &StyleProfile,
     abs_pdf_path: &Path,
     workspace_root: Option<&str>,
+    od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
     let soffice = find_libreoffice()?;
     let tmp_dir = std::env::temp_dir().join(format!("onedoc_lo_{}", Uuid::new_v4()));
@@ -594,7 +625,15 @@ fn try_libreoffice_pdf(
     let base_dir = workspace_root
         .filter(|s| !s.trim().is_empty())
         .map(Path::new);
-    if compile_docx_to_file_with_base(doc, style, &tmp_docx.to_string_lossy(), base_dir).is_err() {
+    if compile_docx_to_file_with_assets(
+        doc,
+        style,
+        &tmp_docx.to_string_lossy(),
+        base_dir,
+        od_assets,
+    )
+    .is_err()
+    {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -655,6 +694,7 @@ fn try_word_com_pdf(
     style: &StyleProfile,
     abs_pdf_path: &Path,
     workspace_root: Option<&str>,
+    od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
     // Fast check if Word COM ProgID is registered before spawning PowerShell
     let has_word = hidden_program("reg")
@@ -674,7 +714,15 @@ fn try_word_com_pdf(
     let base_dir = workspace_root
         .filter(|s| !s.trim().is_empty())
         .map(Path::new);
-    if compile_docx_to_file_with_base(doc, style, &tmp_docx.to_string_lossy(), base_dir).is_err() {
+    if compile_docx_to_file_with_assets(
+        doc,
+        style,
+        &tmp_docx.to_string_lossy(),
+        base_dir,
+        od_assets,
+    )
+    .is_err()
+    {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -737,6 +785,7 @@ fn try_word_com_pdf(
     _style: &StyleProfile,
     _abs_pdf_path: &Path,
     _workspace_root: Option<&str>,
+    _od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
     None
 }
@@ -747,6 +796,7 @@ fn try_headless_browser_pdf(
     abs_pdf_path: &Path,
     workspace_root: Option<&str>,
     html_content: Option<&str>,
+    od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
     let (engine_name, browser_path) = find_headless_browser()?;
     let tmp_dir = std::env::temp_dir().join(format!("onedoc_browser_pdf_{}", Uuid::new_v4()));
@@ -757,7 +807,7 @@ fn try_headless_browser_pdf(
 
     let html = match html_content {
         Some(h) if !h.trim().is_empty() => h.to_string(),
-        _ => render_document_html(doc, style, workspace_root),
+        _ => render_document_html_with_assets(doc, style, workspace_root, od_assets),
     };
     let tmp_html = tmp_dir.join("render.html");
     if fs::write(&tmp_html, html).is_err() {
@@ -817,6 +867,7 @@ pub fn export_pdf(
     output_path: String,
     workspace_root: Option<String>,
     html_content: Option<String>,
+    od_path: Option<String>,
 ) -> Result<PdfExportResult, String> {
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
         Ok(p) => p,
@@ -831,11 +882,25 @@ pub fn export_pdf(
         }
     };
 
-    if let Some(res) = try_libreoffice_pdf(doc, style, &abs_pdf, workspace_root.as_deref()) {
+    let od_assets = load_optional_od_assets(od_path.as_deref())?;
+
+    if let Some(res) = try_libreoffice_pdf(
+        doc,
+        style,
+        &abs_pdf,
+        workspace_root.as_deref(),
+        od_assets.as_ref(),
+    ) {
         return Ok(res);
     }
 
-    if let Some(res) = try_word_com_pdf(doc, style, &abs_pdf, workspace_root.as_deref()) {
+    if let Some(res) = try_word_com_pdf(
+        doc,
+        style,
+        &abs_pdf,
+        workspace_root.as_deref(),
+        od_assets.as_ref(),
+    ) {
         return Ok(res);
     }
 
@@ -845,6 +910,7 @@ pub fn export_pdf(
         &abs_pdf,
         workspace_root.as_deref(),
         html_content.as_deref(),
+        od_assets.as_ref(),
     ) {
         return Ok(res);
     }
@@ -1199,7 +1265,107 @@ mod tests {
         };
         let json = serde_json::to_string(&res).unwrap();
         assert!(json.contains("\"fallbackPrint\":true"));
-        assert!(json.contains("\"outputPath\":null"));
+        assert!(!json.contains("outputPath"));
+        assert!(!json.contains("engine"));
+    }
+
+    #[test]
+    fn test_od3b_pdf_export_resolves_od_assets_in_html_and_docx_engines() {
+        use std::collections::BTreeMap;
+        use std::io::Read;
+
+        const TINY_PNG_B64: &str =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        const TINY_BMP_B64: &str =
+            "Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAATCwAAEwsAAAAAAAAAAAAA////AA==";
+
+        let tmp_dir = crate::test_support::TempTestDir::new("onedoc_pdf_od_assets");
+        let dir = tmp_dir.path();
+        let od_path = dir.join("report_with_imgs.od");
+        let style = sample_gbt9704_style();
+
+        let doc = DocDocument {
+            id: "doc-pdf-od".to_string(),
+            title: "PDF带图测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Image {
+                    id: "img1".to_string(),
+                    src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                    alt: Some("PNG图".to_string()),
+                    caption: Some("图1 PNG".to_string()),
+                    width_mm: Some(60.0),
+                    align: Some("center".to_string()),
+                },
+                DocBlock::Image {
+                    id: "img2".to_string(),
+                    src: format!("data:image/bmp;base64,{TINY_BMP_B64}"),
+                    alt: Some("BMP图".to_string()),
+                    caption: Some("图2 BMP".to_string()),
+                    width_mm: Some(50.0),
+                    align: Some("left".to_string()),
+                },
+            ],
+        };
+
+        crate::od_format::write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(dir))
+            .expect("write .od failed");
+        let loaded = crate::od_format::read_od_file(&od_path).expect("read .od failed");
+        let od_path_str = od_path.to_string_lossy().to_string();
+
+        // 1. HTML engine path (headless browser / print fallback): assets/* resolved to data URIs
+        let loaded_assets = load_optional_od_assets(Some(&od_path_str))
+            .expect("load_optional_od_assets failed")
+            .expect("must load assets from existing .od");
+        assert_eq!(loaded_assets.len(), 2);
+
+        let html_with = render_document_html_with_assets(
+            &loaded.document,
+            &loaded.template_snapshot,
+            None,
+            Some(&loaded_assets),
+        );
+        assert!(html_with.contains(&format!("src=\"data:image/png;base64,{TINY_PNG_B64}\"")));
+        assert!(html_with.contains(&format!("src=\"data:image/bmp;base64,{TINY_BMP_B64}\"")));
+
+        let html_without = render_document_html(&loaded.document, &loaded.template_snapshot, None);
+        assert!(html_without.contains("src=\"\" alt=\"PNG图\""));
+
+        // 2. DOCX engine path (LibreOffice / Word COM): compiled source DOCX embeds both images
+        let tmp_docx = dir.join("pdf_source.docx");
+        compile_docx_to_file_with_assets(
+            &loaded.document,
+            &loaded.template_snapshot,
+            &tmp_docx.to_string_lossy(),
+            None,
+            Some(&loaded_assets),
+        )
+        .expect("compile pdf source docx failed");
+        let mut zip = zip::ZipArchive::new(fs::File::open(&tmp_docx).unwrap()).unwrap();
+        assert!(zip.by_name("word/media/image1.png").is_ok());
+        assert!(zip.by_name("word/media/image2.bmp").is_ok());
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert!(doc_xml.contains("<w:drawing>"));
+        assert!(!doc_xml.contains("[图片占位"));
+
+        // 3. Corrupt .od file passed to export_pdf fails cleanly during asset loading
+        let corrupt_od = dir.join("corrupt.od");
+        fs::write(&corrupt_od, b"not-a-zip").unwrap();
+        let err = export_pdf(
+            &loaded.document,
+            &loaded.template_snapshot,
+            dir.join("out.pdf").to_string_lossy().to_string(),
+            None,
+            None,
+            Some(corrupt_od.to_string_lossy().to_string()),
+        )
+        .expect_err("corrupt od_path must return error");
+        assert!(err.contains("无效的 .od 压缩包"), "got: {err}");
     }
 
     #[test]

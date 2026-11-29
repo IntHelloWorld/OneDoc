@@ -7,7 +7,7 @@ use crate::models::{
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) fn detect_kind(path: &Path) -> Option<&'static str> {
     match path
@@ -228,37 +228,6 @@ pub fn delete_workspace_file(workspace_root: &str, file_path: &str) -> Result<()
     } else {
         fs::remove_file(&target).map_err(|e| format!("删除文件失败: {e}"))
     }
-}
-
-fn styles_dir(root_path: &str) -> PathBuf {
-    Path::new(root_path).join(".onedoc").join("styles")
-}
-
-pub fn load_workspace_styles(root_path: &str) -> Result<Vec<StyleProfile>, String> {
-    let dir = styles_dir(root_path);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut styles = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("json") {
-            if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(profile) = serde_json::from_str::<StyleProfile>(&raw) {
-                    styles.push(profile);
-                }
-            }
-        }
-    }
-    Ok(styles)
-}
-
-pub fn save_workspace_style(root_path: &str, profile: &StyleProfile) -> Result<(), String> {
-    let dir = styles_dir(root_path);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建样式目录失败: {e}"))?;
-    let file_path = dir.join(format!("{}.json", profile.id));
-    let json = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())?;
-    fs::write(file_path, json).map_err(|e| format!("保存样式失败: {e}"))
 }
 
 fn demo_gov_style() -> StyleProfile {
