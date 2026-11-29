@@ -45,6 +45,7 @@ const child = spawn(process.execPath, [serverEntry], {
   env: {
     ...process.env,
     PI_CODING_AGENT_DIR: tmpPiDir,
+    ANTHROPIC_AUTH_TOKEN: "sk-smoke-env-token",
     ANTHROPIC_API_KEY: "",
     OPENAI_API_KEY: "",
     DEEPSEEK_API_KEY: "",
@@ -163,7 +164,34 @@ try {
     assert.ok(oauthIds.includes(expected), `Missing OAuth provider: ${expected}`);
   }
 
-  // Test set_api_key -> persists to auth.json and flips authenticated=true
+  // Env var detection must stay strictly isolated from OAuth login state
+  const anth = catalog.providers.find((p) => p.id === "anthropic");
+  assert.equal(anth.oauthAuthenticated, false);
+  assert.equal(anth.hasStoredApiKey, false);
+  assert.equal(anth.envAuthSource, "ANTHROPIC_AUTH_TOKEN");
+  assert.equal(anth.apiKeyAuthenticated, true);
+
+  events.length = 0;
+  send({
+    type: "test_connection",
+    requestId: "smoke-oauth-iso",
+    mode: "oauth",
+    provider: "anthropic",
+    api: "anthropic-messages",
+    baseUrl: "",
+    apiKey: "",
+    model: "claude-sonnet-4-5",
+  });
+  const oauthIsoRes = await waitForEvent(
+    (e) =>
+      e.type === "test_connection_result" &&
+      e.requestId === "smoke-oauth-iso",
+    "oauth isolation test"
+  );
+  assert.equal(oauthIsoRes.ok, false);
+  assert.match(oauthIsoRes.message, /OAuth|订阅账号/);
+
+  // Test set_api_key -> persists to auth.json and flips apiKeyAuthenticated=true
   events.length = 0;
   send({ type: "set_api_key", providerId: "deepseek", apiKey: "sk-smoke-123" });
   const afterKey = await waitForEvent(
@@ -173,20 +201,54 @@ try {
   const ds = afterKey.providers.find((p) => p.id === "deepseek");
   assert.equal(ds.authenticated, true);
   assert.equal(ds.authType, "api_key");
+  assert.equal(ds.hasStoredApiKey, true);
+  assert.equal(ds.apiKeyAuthenticated, true);
+  assert.equal(ds.oauthAuthenticated, false);
   assert.ok(fs.existsSync(path.join(tmpPiDir, "auth.json")));
 
-  // Test logout -> clears credential
+  // Scoped logout with mismatched authType must leave stored API key untouched
   events.length = 0;
-  send({ type: "logout", providerId: "deepseek" });
+  send({ type: "logout", providerId: "deepseek", authType: "oauth" });
+  const afterWrongScopeLogout = await waitForEvent(
+    (e) => e.type === "providers_catalog",
+    "catalog after mismatched authType logout"
+  );
+  const dsStillHasKey = afterWrongScopeLogout.providers.find(
+    (p) => p.id === "deepseek"
+  );
+  assert.equal(dsStillHasKey.hasStoredApiKey, true);
+  assert.equal(dsStillHasKey.apiKeyAuthenticated, true);
+
+  // Scoped logout with matching authType clears credential
+  events.length = 0;
+  send({ type: "logout", providerId: "deepseek", authType: "api_key" });
   const afterLogout = await waitForEvent(
     (e) => e.type === "providers_catalog",
     "catalog after logout"
   );
   const dsAfter = afterLogout.providers.find((p) => p.id === "deepseek");
   assert.equal(dsAfter.authenticated, false);
+  assert.equal(dsAfter.hasStoredApiKey, false);
+  assert.equal(dsAfter.apiKeyAuthenticated, false);
 
-  // Test configure builtin subscription providers & custom 4 protocols
+  // Test configure oauth, apikey, custom, and legacy builtin modes
   for (const cfg of [
+    {
+      mode: "oauth",
+      provider: "openai-codex",
+      api: "openai-codex-responses",
+      baseUrl: "",
+      apiKey: "",
+      model: "gpt-5.3-codex",
+    },
+    {
+      mode: "apikey",
+      provider: "anthropic",
+      api: "anthropic-messages",
+      baseUrl: "",
+      apiKey: "",
+      model: "claude-sonnet-4-5",
+    },
     {
       mode: "builtin",
       provider: "anthropic",
@@ -194,14 +256,6 @@ try {
       baseUrl: "https://api.anthropic.com",
       apiKey: "",
       model: "claude-sonnet-4-5",
-    },
-    {
-      mode: "builtin",
-      provider: "openai-codex",
-      api: "openai-codex-responses",
-      baseUrl: "",
-      apiKey: "",
-      model: "gpt-5.3-codex",
     },
     {
       mode: "custom",

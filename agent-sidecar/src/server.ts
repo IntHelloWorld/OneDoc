@@ -271,7 +271,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
     }
 
     case "logout": {
-      await authManager.logout(cmd.providerId);
+      await authManager.logout(cmd.providerId, cmd.authType);
       break;
     }
 

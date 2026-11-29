@@ -6,6 +6,10 @@ import {
 } from "../presets/stylePresets";
 import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
 import {
+  STORAGE_PROVIDER_KEY,
+  saveCustomEndpointDraft,
+} from "../lib/providerUtils";
+import {
   acceptAllDiffs as resolveAcceptAllDiffs,
   createPendingDiff,
   rejectAllDiffs as resolveRejectAllDiffs,
@@ -90,7 +94,6 @@ import type {
 } from "../types/style";
 import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
 
-const STORAGE_PROVIDER_KEY = "onedoc.providerConfig.v1";
 const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
 const STORAGE_LEGACY_MIGRATED_KEY = "onedoc.legacyStylesMigrated.v1";
 const STORAGE_MIGRATED_WORKSPACES_KEY = "onedoc.migratedStyleWorkspaces.v1";
@@ -348,11 +351,11 @@ function loadAutoSaveEnabled(): boolean {
 }
 
 export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = {
-  mode: "builtin",
+  mode: "oauth",
   id: "anthropic",
-  name: "Anthropic",
+  name: "Anthropic (Claude Pro/Max)",
   api: "anthropic-messages",
-  baseUrl: "https://api.anthropic.com",
+  baseUrl: "",
   apiKey: "",
   model: "claude-sonnet-4-5",
   temperature: 0.4,
@@ -363,13 +366,27 @@ function loadProviderConfig(): ProviderConfig {
   try {
     const raw = localStorage.getItem(STORAGE_PROVIDER_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ProviderConfig>;
-      const inferredMode =
-        parsed.mode ?? (parsed.apiKey || parsed.baseUrl ? "custom" : "builtin");
+      const parsed = JSON.parse(raw) as Partial<ProviderConfig> & {
+        mode?: string;
+      };
+      let resolvedMode: ProviderConfig["mode"];
+      if (
+        parsed.mode === "oauth" ||
+        parsed.mode === "apikey" ||
+        parsed.mode === "custom"
+      ) {
+        resolvedMode = parsed.mode;
+      } else if (parsed.apiKey || (parsed.baseUrl && !parsed.id)) {
+        resolvedMode = "custom";
+      } else if (parsed.id === "openai-codex") {
+        resolvedMode = "oauth";
+      } else {
+        resolvedMode = "apikey";
+      }
       return {
         ...DEFAULT_PROVIDER_CONFIG,
         ...parsed,
-        mode: inferredMode,
+        mode: resolvedMode,
       };
     }
   } catch {
@@ -1430,6 +1447,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       localStorage.setItem(STORAGE_PROVIDER_KEY, JSON.stringify(cfg));
     } catch {
       // ignore
+    }
+    if (cfg.mode === "custom") {
+      saveCustomEndpointDraft({
+        name: cfg.name,
+        api: cfg.api,
+        baseUrl: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        model: cfg.model,
+        temperature: cfg.temperature,
+        thinkingLevel: cfg.thinkingLevel,
+      });
     }
     set({ providerConfig: cfg });
   },

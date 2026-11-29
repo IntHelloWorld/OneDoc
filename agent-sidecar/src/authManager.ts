@@ -171,7 +171,14 @@ export class PiAuthManager {
     }
   }
 
-  async logout(providerId: string): Promise<void> {
+  async logout(providerId: string, authType?: "oauth" | "api_key"): Promise<void> {
+    if (authType) {
+      const current = await this.credentials.read(providerId);
+      if (!current || current.type !== authType) {
+        await this.emitCatalog();
+        return;
+      }
+    }
     await this.models.logout(providerId);
     await this.emitCatalog();
   }

@@ -36,12 +36,18 @@ import {
   subscribePiAgentEvent,
   subscribePiToolRequest,
 } from "./tauriBridge";
+import {
+  isLocalCustomUrl,
+  isProviderConfigReady,
+  STORAGE_PROVIDER_KEY,
+} from "./providerUtils";
 import type {
   AgentMessage,
   AuthPromptUi,
   LlmApiProtocol,
   ProviderCatalogItem,
   ProviderConfig,
+  ProviderMode,
   RestoredUiMessage,
   SessionSummary,
   ToolExecutionLog,
@@ -2386,7 +2392,7 @@ function buildConfigureCommand(cfg: ProviderConfig) {
   const st = useAppStore.getState();
   return {
     type: "configure",
-    mode: cfg.mode || "builtin",
+    mode: cfg.mode,
     provider: cfg.id || "anthropic",
     api: cfg.api || "openai-completions",
     baseUrl: cfg.baseUrl,
@@ -2456,33 +2462,76 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const authFilePath = String(ev.authFilePath ?? "");
     store.setProviderCatalog(providers, authFilePath);
 
-    // If user is on default unauthenticated builtin provider and already has an active Pi CLI subscription/key, auto-adopt it
-    const hasSavedExplicit = (() => {
+    let rawSaved: string | null = null;
+    try {
+      rawSaved = localStorage.getItem(STORAGE_PROVIDER_KEY);
+    } catch {
+      rawSaved = null;
+    }
+
+    // Migrate legacy "builtin" configs once provider catalog arrives
+    if (rawSaved) {
       try {
-        return Boolean(localStorage.getItem("onedoc.providerConfig.v1"));
-      } catch {
-        return false;
-      }
-    })();
-    if (!hasSavedExplicit && store.providerConfig.mode === "builtin") {
-      const cur = providers.find((p) => p.id === store.providerConfig.id);
-      if (!cur?.authenticated) {
-        const firstAuthed = providers.find(
-          (p) => p.authenticated && p.models.length > 0
-        );
-        if (firstAuthed) {
-          const m = firstAuthed.models[0];
-          const nextCfg: ProviderConfig = {
+        const parsedRaw = JSON.parse(rawSaved) as { mode?: string };
+        if (
+          (parsedRaw.mode === "builtin" || !parsedRaw.mode) &&
+          store.providerConfig.mode !== "custom"
+        ) {
+          const cur = providers.find((p) => p.id === store.providerConfig.id);
+          const resolvedMode: ProviderMode = cur?.oauthAuthenticated
+            ? "oauth"
+            : cur?.apiKeyAuthenticated
+            ? "apikey"
+            : cur?.hasOAuth && !cur?.hasApiKey
+            ? "oauth"
+            : "apikey";
+          const migratedCfg: ProviderConfig = {
             ...store.providerConfig,
-            mode: "builtin",
-            id: firstAuthed.id,
-            name: firstAuthed.name,
-            api: (m.api as LlmApiProtocol) || store.providerConfig.api,
-            model: m.id,
+            mode: resolvedMode,
+            name:
+              resolvedMode === "oauth"
+                ? cur?.oauthName || cur?.name || store.providerConfig.name
+                : cur?.name || store.providerConfig.name,
+            baseUrl: "",
+            apiKey: "",
           };
-          store.setProviderConfig(nextCfg);
-          void piSendCommand(buildConfigureCommand(nextCfg));
+          store.setProviderConfig(migratedCfg);
+          void piSendCommand(buildConfigureCommand(migratedCfg));
+          return;
         }
+      } catch {
+        // ignore invalid legacy JSON
+      }
+      return;
+    }
+
+    // First launch (no explicit config saved): auto-adopt an already-logged-in OAuth subscription or detected env API key
+    if (!isProviderConfigReady(store.providerConfig, providers)) {
+      const firstOAuth = providers.find(
+        (p) => p.oauthAuthenticated && p.models.length > 0
+      );
+      const firstApiKey = providers.find(
+        (p) => p.apiKeyAuthenticated && p.models.length > 0
+      );
+      const chosen = firstOAuth ?? firstApiKey;
+      if (chosen) {
+        const nextMode: ProviderMode = firstOAuth ? "oauth" : "apikey";
+        const m = chosen.models[0];
+        const nextCfg: ProviderConfig = {
+          ...store.providerConfig,
+          mode: nextMode,
+          id: chosen.id,
+          name:
+            nextMode === "oauth"
+              ? chosen.oauthName || chosen.name
+              : chosen.name,
+          api: (m.api as LlmApiProtocol) || store.providerConfig.api,
+          baseUrl: "",
+          apiKey: "",
+          model: m.id,
+        };
+        store.setProviderConfig(nextCfg);
+        void piSendCommand(buildConfigureCommand(nextCfg));
       }
     }
     return;
@@ -2582,13 +2631,23 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
 
     const catItem = store.providerCatalog.find((p) => p.id === providerId);
     if (catItem && catItem.models.length > 0) {
-      const m = catItem.models[0];
+      const keepCurrentModel =
+        store.providerConfig.id === catItem.id
+          ? catItem.models.find((m) => m.id === store.providerConfig.model)
+          : undefined;
+      const m = keepCurrentModel ?? catItem.models[0];
+      const nextMode: ProviderMode = credType === "oauth" ? "oauth" : "apikey";
       const nextCfg: ProviderConfig = {
         ...store.providerConfig,
-        mode: "builtin",
+        mode: nextMode,
         id: catItem.id,
-        name: catItem.name,
+        name:
+          nextMode === "oauth"
+            ? catItem.oauthName || catItem.name
+            : catItem.name,
         api: (m.api as LlmApiProtocol) || store.providerConfig.api,
+        baseUrl: "",
+        apiKey: "",
         model: m.id,
       };
       store.setProviderConfig(nextCfg);
@@ -2597,7 +2656,9 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
 
     store.showToast(
       "success",
-      `已登录 ${providerLabel} (${credType === "oauth" ? "订阅 OAuth" : "API Key"})，凭证已写入 ~/.pi/agent/auth.json`
+      credType === "oauth"
+        ? `已登录 ${providerLabel}（订阅账号 OAuth），已自动启用该配置`
+        : `已配置 ${providerLabel}（API Key），已自动启用该配置`
     );
     return;
   }
@@ -2921,6 +2982,19 @@ export async function testPiProviderConnection(
   cfg: ProviderConfig
 ): Promise<{ ok: boolean; message: string }> {
   if (!isTauriRuntime()) {
+    if (cfg.mode !== "custom") {
+      return {
+        ok: false,
+        message:
+          "浏览器预览模式仅支持私有端点直连测试，请在桌面端测试订阅账号或内置 API 服务商",
+      };
+    }
+    if (!cfg.baseUrl.trim()) {
+      return { ok: false, message: "请先填写私有端点 Base URL" };
+    }
+    if (!cfg.model.trim()) {
+      return { ok: false, message: "请先填写模型 ID" };
+    }
     const endpoint = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const resp = await fetch(endpoint, {
       method: "POST",
@@ -2950,7 +3024,7 @@ export async function testPiProviderConnection(
     void piSendCommand({
       type: "test_connection",
       requestId,
-      mode: cfg.mode || "builtin",
+      mode: cfg.mode,
       provider: cfg.id || "anthropic",
       api: cfg.api || "openai-completions",
       baseUrl: cfg.baseUrl,
@@ -3023,11 +3097,24 @@ export async function cancelPiLogin(): Promise<void> {
   }
 }
 
-export async function logoutPiProvider(providerId: string): Promise<void> {
+export async function logoutPiProvider(
+  providerId: string,
+  authType?: "oauth" | "api_key"
+): Promise<void> {
   if (!isTauriRuntime()) return;
   await ensurePiSidecarWired();
-  await piSendCommand({ type: "logout", providerId });
-  useAppStore.getState().showToast("info", `已注销 ${providerId} 本地凭证`);
+  await piSendCommand({
+    type: "logout",
+    providerId,
+    ...(authType ? { authType } : {}),
+  });
+  const msg =
+    authType === "oauth"
+      ? `已退出 ${providerId} 订阅账号登录`
+      : authType === "api_key"
+      ? `已清除 ${providerId} 本地 API Key`
+      : `已注销 ${providerId} 本地凭证`;
+  useAppStore.getState().showToast("info", msg);
 }
 
 export async function savePiProviderApiKey(
@@ -3129,28 +3216,43 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     store.setSettingsOpen(true);
     return;
   }
-  if (store.providerConfig.mode === "builtin") {
+  if (store.providerConfig.mode === "oauth") {
     const catItem = store.providerCatalog.find(
       (p) => p.id === store.providerConfig.id
     );
-    if (catItem && !catItem.authenticated) {
+    if (store.providerCatalog.length > 0 && !catItem?.oauthAuthenticated) {
       store.showToast(
         "info",
-        `请先登录「${catItem.name}」订阅账号或配置其 API Key`
+        `请先在「订阅账号登录」中登录「${
+          catItem?.oauthName || catItem?.name || store.providerConfig.id
+        }」`
+      );
+      store.setSettingsOpen(true);
+      return;
+    }
+  } else if (store.providerConfig.mode === "apikey") {
+    const catItem = store.providerCatalog.find(
+      (p) => p.id === store.providerConfig.id
+    );
+    if (store.providerCatalog.length > 0 && !catItem?.apiKeyAuthenticated) {
+      store.showToast(
+        "info",
+        `请先在「API 配置」中配置「${
+          catItem?.name || store.providerConfig.id
+        }」的 API Key 或设置对应环境变量`
       );
       store.setSettingsOpen(true);
       return;
     }
   } else {
-    if (!store.providerConfig.baseUrl) {
-      store.showToast("error", "请先配置自定义 API Base URL");
+    if (!store.providerConfig.baseUrl.trim()) {
+      store.showToast("error", "请先配置私有端点 API Base URL");
       store.setSettingsOpen(true);
       return;
     }
     if (
-      !store.providerConfig.apiKey &&
-      !store.providerConfig.baseUrl.includes("localhost") &&
-      !store.providerConfig.baseUrl.includes("127.0.0.1")
+      !store.providerConfig.apiKey.trim() &&
+      !isLocalCustomUrl(store.providerConfig.baseUrl)
     ) {
       store.showToast("info", "请先配置有效的 API Key（本地 Ollama 除外）");
       store.setSettingsOpen(true);

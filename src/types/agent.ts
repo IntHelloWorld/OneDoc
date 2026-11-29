@@ -4,7 +4,7 @@ export type LlmApiProtocol =
   | "anthropic-messages"
   | "google-generative-ai";
 
-export type ProviderMode = "builtin" | "custom";
+export type ProviderMode = "oauth" | "apikey" | "custom";
 
 export type ThinkingLevel = "off" | "low" | "medium" | "high";
 
@@ -37,6 +37,11 @@ export interface ProviderCatalogItem {
   oauthLabel?: string;
   isSubscription?: boolean;
   hasApiKey: boolean;
+  oauthAuthenticated: boolean;
+  hasStoredApiKey: boolean;
+  envAuthSource?: string;
+  apiKeyAuthenticated: boolean;
+  apiKeySource?: string;
   authenticated: boolean;
   authType?: "oauth" | "api_key";
   authSource?: string;

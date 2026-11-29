@@ -6,7 +6,7 @@ export type SupportedApi =
   | "anthropic-messages"
   | "google-generative-ai";
 
-export type ProviderMode = "builtin" | "custom";
+export type ProviderMode = "oauth" | "apikey" | "custom" | "builtin";
 
 export type ThinkingLevelOption = "off" | "low" | "medium" | "high";
 
@@ -58,6 +58,11 @@ export interface ProviderSummary {
   oauthLabel?: string;
   isSubscription?: boolean;
   hasApiKey: boolean;
+  oauthAuthenticated: boolean;
+  hasStoredApiKey: boolean;
+  envAuthSource?: string;
+  apiKeyAuthenticated: boolean;
+  apiKeySource?: string;
   authenticated: boolean;
   authType?: "oauth" | "api_key";
   authSource?: string;
@@ -90,6 +95,7 @@ export type RpcCommand =
   | {
       type: "logout";
       providerId: string;
+      authType?: "oauth" | "api_key";
     }
   | {
       type: "set_api_key";

@@ -52,6 +52,7 @@ import {
   stopAgentExecution,
 } from "../lib/agentEngine";
 import { isTauriRuntime } from "../lib/tauriBridge";
+import { describeActiveProvider } from "../lib/providerUtils";
 import { useAppStore } from "../store/useAppStore";
 import type { ToolExecutionLog } from "../types/agent";
 
@@ -345,18 +346,8 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   void customStyles;
   const activeStyle = getActiveStyle();
   const desktopMode = isTauriRuntime();
-  const activeCat =
-    providerConfig.mode === "builtin"
-      ? providerCatalog.find((p) => p.id === providerConfig.id)
-      : undefined;
-  const isAccountReady =
-    providerConfig.mode === "custom"
-      ? Boolean(
-          providerConfig.apiKey ||
-            providerConfig.baseUrl.includes("localhost") ||
-            providerConfig.baseUrl.includes("127.0.0.1")
-        )
-      : Boolean(activeCat?.authenticated);
+  const activeSummary = describeActiveProvider(providerConfig, providerCatalog);
+  const isAccountReady = activeSummary.ready;
 
   const currentDocKey = activeFilePath ?? docId;
 
@@ -469,11 +460,11 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   };
 
   const providerLabel =
-    providerConfig.mode === "builtin"
-      ? `${activeCat?.name || providerConfig.id}${
-          activeCat?.authType === "oauth" ? " · OAuth" : ""
-        }`
-      : "自定义网关";
+    providerConfig.mode === "oauth"
+      ? `${activeSummary.providerTitle} · OAuth`
+      : providerConfig.mode === "apikey"
+      ? `${activeSummary.providerTitle} · API`
+      : activeSummary.providerTitle || "私有端点";
 
   return (
     <aside className="relative w-[360px] lg:w-[380px] xl:w-[400px] shrink-0 bg-white border-l border-zinc-200/75 flex flex-col h-full">

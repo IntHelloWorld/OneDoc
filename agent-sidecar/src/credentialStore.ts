@@ -71,6 +71,11 @@ export class FileCredentialStore implements CredentialStore {
     options?: AuthOperationOptions
   ): Promise<Credential | undefined> {
     options?.signal?.throwIfAborted();
+    const pending = this.queues.get(providerId);
+    if (pending) {
+      await pending;
+      options?.signal?.throwIfAborted();
+    }
     const map = readAuthMapSync(getAuthFilePath());
     return map[providerId];
   }

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -8,11 +9,13 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  PlugZap,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -26,35 +29,54 @@ import {
   syncPiProviderConfig,
   testPiProviderConnection,
 } from "../lib/agentEngine";
+import {
+  areProviderConfigsEqual,
+  type CustomEndpointDraft,
+  DEFAULT_CUSTOM_ENDPOINT_DRAFT,
+  describeActiveProvider,
+  getThinkingLevelLabel,
+  isLocalCustomUrl,
+  loadSavedCustomEndpointDraft,
+  saveCustomEndpointDraft,
+} from "../lib/providerUtils";
 import { isTauriRuntime, openExternalUrl } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type {
+  AuthUiState,
+  CatalogModelInfo,
   LlmApiProtocol,
   ProviderCatalogItem,
   ProviderConfig,
+  ProviderMode,
   ThinkingLevel,
 } from "../types/agent";
 
-type SettingsTab = "oauth" | "apikey" | "custom";
+interface BuiltinDraft {
+  providerId: string;
+  model: string;
+  api: LlmApiProtocol;
+  thinkingLevel: ThinkingLevel;
+  temperature: number;
+}
 
 const TAB_DESCRIPTIONS: Record<
-  SettingsTab,
+  ProviderMode,
   { title: string; subtitle: string }
 > = {
   oauth: {
-    title: "订阅账号直登 (OAuth)",
+    title: "订阅账号登录 (OAuth)",
     subtitle:
-      "支持 Claude Pro/Max、ChatGPT Plus/Pro、GitHub Copilot、Kimi Code 订阅直登，并与 Pi CLI 共享本地凭证",
+      "使用 Claude Pro/Max、ChatGPT Plus/Pro、GitHub Copilot 等订阅授权登录，与环境变量及 API Key 完全独立",
   },
   apikey: {
-    title: "内置 API 服务商目录",
+    title: "API 配置 (内置服务商)",
     subtitle:
-      "覆盖主流云端大模型官方接口，密钥直接持久化至 Pi 本地凭证库",
+      "自动识别系统环境变量 API Key 一键采用，或将手动输入的密钥保存至 Pi 本地凭证库",
   },
   custom: {
-    title: "自定义兼容网关与本地 Ollama",
+    title: "私有端点 / Ollama",
     subtitle:
-      "接入企业内部网关、OpenAI / Anthropic / Gemini 兼容代理或本地 Ollama 服务",
+      "接入企业内部网关、OpenAI / Anthropic / Gemini 兼容代理或本地免密 Ollama 服务",
   },
 };
 
@@ -63,6 +85,317 @@ const INPUT_CLASS =
 
 const SELECT_CLASS =
   "w-full px-2.5 py-2 text-xs text-zinc-900 bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 transition-all cursor-pointer";
+
+function buildBuiltinDraft(
+  provider: ProviderCatalogItem | undefined,
+  fallback: {
+    providerId: string;
+    model?: string;
+    api?: LlmApiProtocol;
+    thinkingLevel: ThinkingLevel;
+    temperature: number;
+  }
+): BuiltinDraft {
+  const matchedModel = provider?.models.find((m) => m.id === fallback.model);
+  const chosen = matchedModel ?? provider?.models[0];
+  return {
+    providerId: provider?.id ?? fallback.providerId,
+    model: chosen?.id ?? fallback.model ?? "",
+    api:
+      (chosen?.api as LlmApiProtocol) ||
+      fallback.api ||
+      "openai-completions",
+    thinkingLevel: fallback.thinkingLevel,
+    temperature: fallback.temperature,
+  };
+}
+
+function InferenceControls({
+  models,
+  model,
+  thinkingLevel,
+  temperature,
+  modelPlaceholder,
+  onModelChange,
+  onThinkingChange,
+  onTemperatureChange,
+}: {
+  models?: CatalogModelInfo[];
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  temperature: number;
+  modelPlaceholder?: string;
+  onModelChange: (modelId: string, api?: LlmApiProtocol) => void;
+  onThinkingChange: (level: ThinkingLevel) => void;
+  onTemperatureChange: (temp: number) => void;
+}) {
+  const hasCatalogModels = Boolean(models && models.length > 0);
+  const isModelInCatalog = Boolean(
+    models && models.some((m) => m.id === model)
+  );
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      <div>
+        <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          模型 (Model ID)
+        </label>
+        {hasCatalogModels && models ? (
+          <select
+            value={isModelInCatalog ? model : ""}
+            onChange={(e) => {
+              const found = models.find((item) => item.id === e.target.value);
+              if (found) {
+                onModelChange(found.id, found.api as LlmApiProtocol);
+              }
+            }}
+            className={SELECT_CLASS}
+          >
+            {!isModelInCatalog && (
+              <option value="">自定义: {model || "未选择"}</option>
+            )}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={model}
+            onChange={(e) => onModelChange(e.target.value)}
+            placeholder={modelPlaceholder || "claude-sonnet-4-5"}
+            className={`${INPUT_CLASS} font-mono`}
+          />
+        )}
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          深度思考 (Thinking)
+        </label>
+        <select
+          value={thinkingLevel}
+          onChange={(e) => onThinkingChange(e.target.value as ThinkingLevel)}
+          className={SELECT_CLASS}
+        >
+          <option value="off">关闭 (Off)</option>
+          <option value="low">轻量 (Low)</option>
+          <option value="medium">均衡 (Medium)</option>
+          <option value="high">深度 (High)</option>
+        </select>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-[11px] font-medium text-zinc-600">
+            随机度 (Temperature)
+          </label>
+          <span className="text-[11px] font-mono font-medium text-zinc-700 bg-white border border-zinc-200/80 px-1.5 py-0.5 rounded tabular-nums">
+            {temperature.toFixed(1)}
+          </span>
+        </div>
+        <div className="pt-1.5">
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.1}
+            value={temperature}
+            onChange={(e) => onTemperatureChange(Number(e.target.value))}
+            className="w-full accent-indigo-600 cursor-pointer"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AuthFlowBanner({
+  authFlow,
+  promptInput,
+  onPromptInputChange,
+  onSubmitPrompt,
+  onCopyDeviceCode,
+  onDismiss,
+}: {
+  authFlow: AuthUiState;
+  promptInput: string;
+  onPromptInputChange: (val: string) => void;
+  onSubmitPrompt: () => void;
+  onCopyDeviceCode: (code: string, url: string) => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className={`p-4 rounded-xl border space-y-3 ${
+        authFlow.status === "error"
+          ? "bg-rose-50/75 border-rose-200/80"
+          : authFlow.status === "success"
+          ? "bg-emerald-50/75 border-emerald-200/80"
+          : "bg-indigo-50/60 border-indigo-200/75"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+          {authFlow.status === "running" && (
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+          )}
+          {authFlow.status === "success" && (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          )}
+          {authFlow.status === "error" && (
+            <XCircle className="w-4 h-4 text-rose-600" />
+          )}
+          <span>
+            {authFlow.providerName}{" "}
+            {authFlow.status === "running"
+              ? "正在进行 OAuth 授权登录..."
+              : authFlow.status === "success"
+              ? "订阅登录成功（已自动激活）"
+              : "登录未完成"}
+          </span>
+        </div>
+        {authFlow.status === "running" ? (
+          <button
+            type="button"
+            onClick={() => void cancelPiLogin()}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-zinc-200/90 text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
+          >
+            取消登录
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="p-1 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-white/60 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {authFlow.deviceCode && (
+        <div className="p-3.5 rounded-xl bg-white border border-zinc-200/80 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] text-zinc-500">
+              请在浏览器页面输入以下一次性设备授权码：
+            </div>
+            <div className="text-xl font-mono font-semibold tracking-[0.2em] text-zinc-900 tabular-nums mt-1 select-text">
+              {authFlow.deviceCode.userCode}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onCopyDeviceCode(
+                authFlow.deviceCode!.userCode,
+                authFlow.deviceCode!.verificationUri
+              )
+            }
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer shrink-0"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>复制并打开网页</span>
+          </button>
+        </div>
+      )}
+
+      {authFlow.authUrl && (
+        <div className="p-3 rounded-xl bg-white border border-zinc-200/80 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            {authFlow.instructions && (
+              <div className="text-[11.5px] text-zinc-600 mb-0.5">
+                {authFlow.instructions}
+              </div>
+            )}
+            <div className="text-[11px] text-indigo-600 font-mono truncate select-text">
+              {authFlow.authUrl}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void openExternalUrl(authFlow.authUrl!)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/60 transition-colors shrink-0 cursor-pointer"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>打开浏览器</span>
+          </button>
+        </div>
+      )}
+
+      {authFlow.prompt && (
+        <div className="p-3.5 rounded-xl bg-white border border-zinc-200/80 space-y-2.5">
+          <div className="text-xs font-medium text-zinc-800">
+            {authFlow.prompt.message}
+          </div>
+          {authFlow.prompt.type === "select" && authFlow.prompt.options ? (
+            <div className="flex flex-wrap gap-2">
+              {authFlow.prompt.options.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    void respondPiLoginPrompt(
+                      authFlow.prompt!.promptId,
+                      opt.id
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#FAFAFB] hover:bg-indigo-50/70 text-zinc-800 hover:text-indigo-700 border border-zinc-200/80 hover:border-indigo-200/80 transition-colors cursor-pointer"
+                >
+                  {opt.label}
+                  {opt.description ? ` · ${opt.description}` : ""}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <input
+                type={
+                  authFlow.prompt.type === "secret" ? "password" : "text"
+                }
+                value={promptInput}
+                onChange={(e) => onPromptInputChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") onSubmitPrompt();
+                }}
+                placeholder={
+                  authFlow.prompt.placeholder ||
+                  "粘贴授权回调 URL 或授权码..."
+                }
+                autoFocus
+                className={INPUT_CLASS}
+              />
+              <button
+                type="button"
+                onClick={onSubmitPrompt}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors shrink-0 cursor-pointer"
+              >
+                提交
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {authFlow.progressMessages.length > 0 &&
+        authFlow.status === "running" && (
+          <div className="text-[11px] text-zinc-500 space-y-0.5 pl-0.5">
+            {authFlow.progressMessages.map((m, i) => (
+              <div key={i}>· {m}</div>
+            ))}
+          </div>
+        )}
+
+      {authFlow.error && (
+        <div className="text-xs text-rose-700 break-all select-text">
+          {authFlow.error}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SettingsModal() {
   const open = useAppStore((s) => s.settingsOpen);
@@ -75,33 +408,207 @@ export function SettingsModal() {
   const setAuthFlow = useAppStore((s) => s.setAuthFlow);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [draft, setDraft] = useState<ProviderConfig>(providerConfig);
-  const [tab, setTab] = useState<SettingsTab>("oauth");
+  const [activeTab, setActiveTab] = useState<ProviderMode>(providerConfig.mode);
+  const [oauthDraft, setOauthDraft] = useState<BuiltinDraft>({
+    providerId: "anthropic",
+    model: "claude-sonnet-4-5",
+    api: "anthropic-messages",
+    thinkingLevel: providerConfig.thinkingLevel,
+    temperature: providerConfig.temperature,
+  });
+  const [apiKeyDraft, setApiKeyDraft] = useState<BuiltinDraft>({
+    providerId: "anthropic",
+    model: "claude-sonnet-4-5",
+    api: "anthropic-messages",
+    thinkingLevel: providerConfig.thinkingLevel,
+    temperature: providerConfig.temperature,
+  });
+  const [customDraft, setCustomDraft] = useState<CustomEndpointDraft>(
+    DEFAULT_CUSTOM_ENDPOINT_DRAFT
+  );
+
   const [searchQuery, setSearchQuery] = useState("");
   const [promptInput, setPromptInput] = useState("");
-  const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({});
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
 
+  const oauthProviders = useMemo(
+    () => providerCatalog.filter((p) => p.hasOAuth),
+    [providerCatalog]
+  );
+  const apiKeyProviders = useMemo(
+    () => providerCatalog.filter((p) => p.hasApiKey),
+    [providerCatalog]
+  );
+
+  // Initialize independent tab drafts when modal opens
   useEffect(() => {
-    if (open) {
-      setDraft(providerConfig);
-      setTestResult(null);
-      setPromptInput("");
-      if (providerConfig.mode === "custom") {
-        setTab("custom");
-      } else {
-        const cur = providerCatalog.find((p) => p.id === providerConfig.id);
-        setTab(cur && !cur.hasOAuth ? "apikey" : "oauth");
-      }
-      if (isTauriRuntime()) {
-        void refreshPiProviders();
-      }
+    if (!open) return;
+
+    setActiveTab(providerConfig.mode);
+    setTestResult(null);
+    setPromptInput("");
+    setApiKeyInput("");
+    setSearchQuery("");
+
+    const defaultOAuth =
+      (providerConfig.mode === "oauth"
+        ? oauthProviders.find((p) => p.id === providerConfig.id)
+        : undefined) ??
+      oauthProviders.find((p) => p.oauthAuthenticated) ??
+      oauthProviders[0];
+
+    setOauthDraft(
+      buildBuiltinDraft(defaultOAuth, {
+        providerId:
+          providerConfig.mode === "oauth"
+            ? providerConfig.id
+            : defaultOAuth?.id ?? "anthropic",
+        model:
+          providerConfig.mode === "oauth"
+            ? providerConfig.model
+            : defaultOAuth?.models[0]?.id ?? "claude-sonnet-4-5",
+        api:
+          providerConfig.mode === "oauth"
+            ? providerConfig.api
+            : (defaultOAuth?.models[0]?.api as LlmApiProtocol) ||
+              "anthropic-messages",
+        thinkingLevel: providerConfig.thinkingLevel,
+        temperature: providerConfig.temperature,
+      })
+    );
+
+    const defaultApi =
+      (providerConfig.mode === "apikey"
+        ? apiKeyProviders.find((p) => p.id === providerConfig.id)
+        : undefined) ??
+      apiKeyProviders.find((p) => p.apiKeyAuthenticated) ??
+      apiKeyProviders.find((p) => p.id === "deepseek") ??
+      apiKeyProviders[0];
+
+    setApiKeyDraft(
+      buildBuiltinDraft(defaultApi, {
+        providerId:
+          providerConfig.mode === "apikey"
+            ? providerConfig.id
+            : defaultApi?.id ?? "deepseek",
+        model:
+          providerConfig.mode === "apikey"
+            ? providerConfig.model
+            : defaultApi?.models[0]?.id ?? "",
+        api:
+          providerConfig.mode === "apikey"
+            ? providerConfig.api
+            : (defaultApi?.models[0]?.api as LlmApiProtocol) ||
+              "openai-completions",
+        thinkingLevel: providerConfig.thinkingLevel,
+        temperature: providerConfig.temperature,
+      })
+    );
+
+    if (providerConfig.mode === "custom") {
+      setCustomDraft({
+        name: providerConfig.name || "私有端点",
+        api: providerConfig.api,
+        baseUrl: providerConfig.baseUrl,
+        apiKey: providerConfig.apiKey,
+        model: providerConfig.model,
+        temperature: providerConfig.temperature,
+        thinkingLevel: providerConfig.thinkingLevel,
+      });
+    } else {
+      setCustomDraft(
+        loadSavedCustomEndpointDraft({
+          temperature: providerConfig.temperature,
+          thinkingLevel: providerConfig.thinkingLevel,
+        })
+      );
+    }
+
+    if (isTauriRuntime()) {
+      void refreshPiProviders();
     }
   }, [open]);
+
+  // Backfill builtin drafts if catalog arrives after modal opened
+  useEffect(() => {
+    if (!open || providerCatalog.length === 0) return;
+
+    if (oauthProviders.length > 0) {
+      setOauthDraft((prev) => {
+        const matched = oauthProviders.find((p) => p.id === prev.providerId);
+        if (matched && prev.model) return prev;
+        const target =
+          matched ??
+          oauthProviders.find((p) => p.oauthAuthenticated) ??
+          oauthProviders[0];
+        return buildBuiltinDraft(target, {
+          providerId: target.id,
+          model: prev.model,
+          api: prev.api,
+          thinkingLevel: prev.thinkingLevel,
+          temperature: prev.temperature,
+        });
+      });
+    }
+
+    if (apiKeyProviders.length > 0) {
+      setApiKeyDraft((prev) => {
+        const matched = apiKeyProviders.find((p) => p.id === prev.providerId);
+        if (matched && prev.model) return prev;
+        const target =
+          matched ??
+          apiKeyProviders.find((p) => p.apiKeyAuthenticated) ??
+          apiKeyProviders.find((p) => p.id === "deepseek") ??
+          apiKeyProviders[0];
+        return buildBuiltinDraft(target, {
+          providerId: target.id,
+          model: prev.model,
+          api: prev.api,
+          thinkingLevel: prev.thinkingLevel,
+          temperature: prev.temperature,
+        });
+      });
+    }
+  }, [open, providerCatalog.length, oauthProviders, apiKeyProviders]);
+
+  // Keep OAuth draft aligned after OAuth login succeeds & auto-activates
+  useEffect(() => {
+    if (
+      open &&
+      authFlow?.status === "success" &&
+      providerConfig.mode === "oauth"
+    ) {
+      setOauthDraft({
+        providerId: providerConfig.id,
+        model: providerConfig.model,
+        api: providerConfig.api,
+        thinkingLevel: providerConfig.thinkingLevel,
+        temperature: providerConfig.temperature,
+      });
+    }
+  }, [
+    open,
+    authFlow?.status,
+    providerConfig.mode,
+    providerConfig.id,
+    providerConfig.model,
+    providerConfig.api,
+    providerConfig.thinkingLevel,
+    providerConfig.temperature,
+  ]);
+
+  // Clear stale connection test results whenever applied providerConfig changes
+  const activeConfigSignature = `${providerConfig.mode}|${providerConfig.id}|${providerConfig.api}|${providerConfig.baseUrl}|${providerConfig.apiKey}|${providerConfig.model}`;
+  useEffect(() => {
+    setTestResult(null);
+  }, [activeConfigSignature]);
 
   useEffect(() => {
     setPromptInput("");
@@ -118,53 +625,232 @@ export function SettingsModal() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, authFlow?.status, setOpen]);
 
+  const sortedOAuthProviders = useMemo(() => {
+    return [...oauthProviders].sort((a, b) => {
+      const aActive =
+        providerConfig.mode === "oauth" && providerConfig.id === a.id ? 0 : 1;
+      const bActive =
+        providerConfig.mode === "oauth" && providerConfig.id === b.id ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      const aAuth = a.oauthAuthenticated ? 0 : 1;
+      const bAuth = b.oauthAuthenticated ? 0 : 1;
+      return aAuth - bAuth;
+    });
+  }, [oauthProviders, providerConfig.mode, providerConfig.id]);
+
+  const envDetectedProviders = useMemo(
+    () => apiKeyProviders.filter((p) => Boolean(p.envAuthSource)),
+    [apiKeyProviders]
+  );
+
+  const filteredApiKeyProviders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = apiKeyProviders.filter((p) => {
+      if (!q) return true;
+      return (
+        p.id.toLowerCase().includes(q) ||
+        p.name.toLowerCase().includes(q) ||
+        (p.envAuthSource?.toLowerCase().includes(q) ?? false)
+      );
+    });
+    return [...list].sort((a, b) => {
+      const aActive =
+        providerConfig.mode === "apikey" && providerConfig.id === a.id ? 0 : 1;
+      const bActive =
+        providerConfig.mode === "apikey" && providerConfig.id === b.id ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      const aAuth = a.apiKeyAuthenticated ? 0 : 1;
+      const bAuth = b.apiKeyAuthenticated ? 0 : 1;
+      return aAuth - bAuth;
+    });
+  }, [apiKeyProviders, searchQuery, providerConfig.mode, providerConfig.id]);
+
   if (!open) return null;
 
-  const oauthProviders = providerCatalog.filter((p) => p.hasOAuth);
-  const apiKeyProviders = providerCatalog.filter((p) => p.hasApiKey);
-  const filteredKeyProviders = apiKeyProviders.filter((p) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return p.id.toLowerCase().includes(q) || p.name.toLowerCase().includes(q);
-  });
+  const activeSummary = describeActiveProvider(providerConfig, providerCatalog);
+  const selectedOAuthProvider = oauthProviders.find(
+    (p) => p.id === oauthDraft.providerId
+  );
+  const selectedApiProvider = apiKeyProviders.find(
+    (p) => p.id === apiKeyDraft.providerId
+  );
 
-  const activeCatalogProvider: ProviderCatalogItem | undefined =
-    draft.mode === "builtin"
-      ? providerCatalog.find((p) => p.id === draft.id)
-      : undefined;
+  const oauthLoggedInCount = oauthProviders.filter(
+    (p) => p.oauthAuthenticated
+  ).length;
 
-  const selectBuiltinProvider = (p: ProviderCatalogItem) => {
-    const existingModel = p.models.find((m) => m.id === draft.model);
-    const chosen = existingModel ?? p.models[0];
-    const nextCfg: ProviderConfig = {
-      ...draft,
-      mode: "builtin",
-      id: p.id,
-      name: p.name,
-      api: (chosen?.api as LlmApiProtocol) || draft.api,
-      model: chosen?.id || draft.model,
-    };
-    setDraft(nextCfg);
-    setTestResult(null);
+  const selectOAuthProvider = (p: ProviderCatalogItem) => {
+    setOauthDraft((prev) =>
+      buildBuiltinDraft(p, {
+        providerId: p.id,
+        model: prev.providerId === p.id ? prev.model : undefined,
+        api: prev.providerId === p.id ? prev.api : undefined,
+        thinkingLevel: prev.thinkingLevel,
+        temperature: prev.temperature,
+      })
+    );
   };
 
-  const handleTest = async () => {
+  const selectApiKeyProvider = (p: ProviderCatalogItem) => {
+    setApiKeyInput("");
+    setApiKeyDraft((prev) =>
+      buildBuiltinDraft(p, {
+        providerId: p.id,
+        model: prev.providerId === p.id ? prev.model : undefined,
+        api: prev.providerId === p.id ? prev.api : undefined,
+        thinkingLevel: prev.thinkingLevel,
+        temperature: prev.temperature,
+      })
+    );
+  };
+
+  const buildCandidateConfig = (mode: ProviderMode): ProviderConfig => {
+    if (mode === "oauth") {
+      const cat = oauthProviders.find((p) => p.id === oauthDraft.providerId);
+      return {
+        mode: "oauth",
+        id: oauthDraft.providerId,
+        name: cat?.oauthName || cat?.name || oauthDraft.providerId,
+        api: oauthDraft.api,
+        baseUrl: "",
+        apiKey: "",
+        model: oauthDraft.model.trim(),
+        temperature: oauthDraft.temperature,
+        thinkingLevel: oauthDraft.thinkingLevel,
+      };
+    }
+    if (mode === "apikey") {
+      const cat = apiKeyProviders.find((p) => p.id === apiKeyDraft.providerId);
+      return {
+        mode: "apikey",
+        id: apiKeyDraft.providerId,
+        name: cat?.name || apiKeyDraft.providerId,
+        api: apiKeyDraft.api,
+        baseUrl: "",
+        apiKey: "",
+        model: apiKeyDraft.model.trim(),
+        temperature: apiKeyDraft.temperature,
+        thinkingLevel: apiKeyDraft.thinkingLevel,
+      };
+    }
+    return {
+      mode: "custom",
+      id: "custom-endpoint",
+      name: customDraft.name.trim() || "私有端点",
+      api: customDraft.api,
+      baseUrl: customDraft.baseUrl.trim(),
+      apiKey: customDraft.apiKey.trim(),
+      model: customDraft.model.trim(),
+      temperature: customDraft.temperature,
+      thinkingLevel: customDraft.thinkingLevel,
+    };
+  };
+
+  const activateConfig = async (
+    nextCfg: ProviderConfig,
+    toastText?: string
+  ) => {
+    if (nextCfg.mode === "custom") {
+      saveCustomEndpointDraft({
+        name: nextCfg.name,
+        api: nextCfg.api,
+        baseUrl: nextCfg.baseUrl,
+        apiKey: nextCfg.apiKey,
+        model: nextCfg.model,
+        temperature: nextCfg.temperature,
+        thinkingLevel: nextCfg.thinkingLevel,
+      });
+    }
+    const switchedChannel = nextCfg.mode !== providerConfig.mode;
+    setProviderConfig(nextCfg);
+    await syncPiProviderConfig(nextCfg);
+    const desc = describeActiveProvider(nextCfg, providerCatalog);
+    showToast(
+      "success",
+      toastText ||
+        (switchedChannel
+          ? `已切换至「${desc.channelLabel}」：${desc.providerTitle} (${nextCfg.model})`
+          : `已更新生效模型：${desc.providerTitle} (${nextCfg.model})`)
+    );
+  };
+
+  const handleSaveApiKeyOnly = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed || !selectedApiProvider) return;
+    setSavingKey(true);
+    try {
+      await savePiProviderApiKey(selectedApiProvider.id, trimmed);
+      setApiKeyInput("");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleAdoptEnvProvider = async (p: ProviderCatalogItem) => {
+    const nextDraft = buildBuiltinDraft(p, {
+      providerId: p.id,
+      model: apiKeyDraft.providerId === p.id ? apiKeyDraft.model : undefined,
+      api: apiKeyDraft.providerId === p.id ? apiKeyDraft.api : undefined,
+      thinkingLevel: apiKeyDraft.thinkingLevel,
+      temperature: apiKeyDraft.temperature,
+    });
+    setApiKeyDraft(nextDraft);
+    setApiKeyInput("");
+
+    if (p.hasStoredApiKey) {
+      await logoutPiProvider(p.id, "api_key");
+    }
+
+    const nextCfg: ProviderConfig = {
+      mode: "apikey",
+      id: nextDraft.providerId,
+      name: p.name,
+      api: nextDraft.api,
+      baseUrl: "",
+      apiKey: "",
+      model: nextDraft.model.trim(),
+      temperature: nextDraft.temperature,
+      thinkingLevel: nextDraft.thinkingLevel,
+    };
+    await activateConfig(
+      nextCfg,
+      `已直接采用环境变量 ${p.envAuthSource} 并启用 ${p.name} (${nextCfg.model})`
+    );
+  };
+
+  const handleApplyActiveTab = async () => {
+    setApplying(true);
+    try {
+      if (
+        activeTab === "apikey" &&
+        apiKeyInput.trim() &&
+        selectedApiProvider &&
+        isTauriRuntime()
+      ) {
+        await savePiProviderApiKey(
+          selectedApiProvider.id,
+          apiKeyInput.trim()
+        );
+        setApiKeyInput("");
+      }
+      const nextCfg = buildCandidateConfig(activeTab);
+      await activateConfig(nextCfg);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleTestAppliedConfig = async () => {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await testPiProviderConnection(draft);
+      const res = await testPiProviderConnection(providerConfig);
       setTestResult(res);
     } catch (e) {
       setTestResult({ ok: false, message: String(e) });
     } finally {
       setTesting(false);
     }
-  };
-
-  const handleSave = () => {
-    setProviderConfig(draft);
-    void syncPiProviderConfig(draft);
-    setOpen(false);
   };
 
   const handleCopyDeviceCode = async (code: string, url: string) => {
@@ -184,14 +870,98 @@ export function SettingsModal() {
     void respondPiLoginPrompt(authFlow.prompt.promptId, promptInput);
   };
 
-  const isDraftReady =
-    draft.mode === "custom"
-      ? Boolean(
-          draft.apiKey ||
-            draft.baseUrl.includes("localhost") ||
-            draft.baseUrl.includes("127.0.0.1")
-        )
-      : Boolean(activeCatalogProvider?.authenticated);
+  // Validate active tab readiness for the primary apply button
+  let draftBlockedReason: string | null = null;
+  if (activeTab === "oauth") {
+    if (!isTauriRuntime()) {
+      draftBlockedReason = "订阅账号登录与切换请在 Tauri 桌面端中使用";
+    } else if (!selectedOAuthProvider) {
+      draftBlockedReason = "请选择一个订阅账号服务商";
+    } else if (!selectedOAuthProvider.oauthAuthenticated) {
+      draftBlockedReason = `请先完成「${
+        selectedOAuthProvider.oauthName || selectedOAuthProvider.name
+      }」的 OAuth 登录`;
+    } else if (!oauthDraft.model.trim()) {
+      draftBlockedReason = "请选择或填写模型 ID";
+    }
+  } else if (activeTab === "apikey") {
+    if (!isTauriRuntime()) {
+      draftBlockedReason = "内置 API 服务商凭证请在 Tauri 桌面端中配置";
+    } else if (!selectedApiProvider) {
+      draftBlockedReason = "请选择一个 API 服务商";
+    } else if (
+      !selectedApiProvider.apiKeyAuthenticated &&
+      !apiKeyInput.trim()
+    ) {
+      draftBlockedReason = `请先输入「${selectedApiProvider.name}」的 API Key 或使用系统环境变量`;
+    } else if (!apiKeyDraft.model.trim()) {
+      draftBlockedReason = "请选择或填写模型 ID";
+    }
+  } else {
+    if (!customDraft.baseUrl.trim()) {
+      draftBlockedReason = "请填写私有端点 Base URL";
+    } else if (!customDraft.model.trim()) {
+      draftBlockedReason = "请填写模型 ID";
+    } else if (
+      !customDraft.apiKey.trim() &&
+      !isLocalCustomUrl(customDraft.baseUrl)
+    ) {
+      draftBlockedReason = "请填写 API Key（本地 Ollama / 局域网地址可留空）";
+    }
+  }
+
+  const candidateConfig = buildCandidateConfig(activeTab);
+  const isCurrentTabUnchanged =
+    activeTab === providerConfig.mode &&
+    areProviderConfigsEqual(candidateConfig, providerConfig) &&
+    !(activeTab === "apikey" && apiKeyInput.trim());
+
+  const applyButtonDisabled =
+    applying || Boolean(draftBlockedReason) || isCurrentTabUnchanged;
+
+  const applyButtonLabel = isCurrentTabUnchanged
+    ? "当前已激活"
+    : activeTab === providerConfig.mode
+    ? "更新生效配置"
+    : activeTab === "oauth"
+    ? "启用此订阅配置"
+    : activeTab === "apikey"
+    ? "启用此 API 配置"
+    : "启用此私有端点";
+
+  const navItems: {
+    mode: ProviderMode;
+    label: string;
+    icon: typeof ShieldCheck;
+    badgeText?: string;
+    badgeTone?: "emerald" | "zinc";
+  }[] = [
+    {
+      mode: "oauth",
+      label: "订阅账号登录",
+      icon: ShieldCheck,
+      badgeText:
+        oauthLoggedInCount > 0
+          ? `${oauthLoggedInCount} 已登`
+          : `${oauthProviders.length}`,
+      badgeTone: oauthLoggedInCount > 0 ? "emerald" : "zinc",
+    },
+    {
+      mode: "apikey",
+      label: "API 配置",
+      icon: KeyRound,
+      badgeText:
+        envDetectedProviders.length > 0
+          ? `${envDetectedProviders.length} 环境变量`
+          : `${apiKeyProviders.length}`,
+      badgeTone: envDetectedProviders.length > 0 ? "emerald" : "zinc",
+    },
+    {
+      mode: "custom",
+      label: "私有端点 / Ollama",
+      icon: Server,
+    },
+  ];
 
   return (
     <div
@@ -202,10 +972,10 @@ export function SettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl h-[84vh] max-h-[760px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex overflow-hidden"
+        className="w-full max-w-[940px] h-[84vh] max-h-[760px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex overflow-hidden"
       >
-        {/* Left Navigation Rail */}
-        <nav className="w-56 shrink-0 bg-[#FAFAFB] border-r border-zinc-200/75 flex flex-col justify-between p-3.5">
+        {/* Left Navigation Rail + Active Config & Standalone Connection Test */}
+        <nav className="w-[272px] shrink-0 bg-[#FAFAFB] border-r border-zinc-200/75 flex flex-col justify-between p-3.5 gap-3">
           <div className="space-y-5">
             {/* Brand Header */}
             <div className="flex items-center gap-2.5 px-1.5 pt-0.5">
@@ -214,118 +984,175 @@ export function SettingsModal() {
               </div>
               <div className="min-w-0">
                 <div className="text-[13px] font-semibold tracking-tight text-zinc-900 truncate">
-                  模型与账号
+                  模型与 API 配置
                 </div>
                 <div className="text-[10.5px] text-zinc-500 truncate">
-                  Pi Agent 引擎中心
+                  全局单模型激活 · Pi 引擎
                 </div>
               </div>
             </div>
 
-            {/* Section Tabs */}
+            {/* 3 Mutually Exclusive Connection Channels */}
             <div className="space-y-1">
               <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">
-                连接方式
+                接入方式（三选一生效）
               </div>
-              <button
-                type="button"
-                onClick={() => setTab("oauth")}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
-                  tab === "oauth"
-                    ? "bg-white text-zinc-900 border-zinc-200/80 shadow-2xs"
-                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <ShieldCheck
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      tab === "oauth" ? "text-indigo-600" : "text-zinc-400"
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isViewing = activeTab === item.mode;
+                const isActiveChannel = providerConfig.mode === item.mode;
+                return (
+                  <button
+                    key={item.mode}
+                    type="button"
+                    onClick={() => setActiveTab(item.mode)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
+                      isViewing
+                        ? "bg-white text-zinc-900 border-zinc-200/80 shadow-2xs"
+                        : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
                     }`}
-                  />
-                  <span className="truncate">订阅账号登录</span>
-                </span>
-                <span className="text-[10.5px] text-zinc-400 tabular-nums shrink-0">
-                  {oauthProviders.length}
-                </span>
-              </button>
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isViewing ? "text-indigo-600" : "text-zinc-400"
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
 
-              <button
-                type="button"
-                onClick={() => setTab("apikey")}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
-                  tab === "apikey"
-                    ? "bg-white text-zinc-900 border-zinc-200/80 shadow-2xs"
-                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <KeyRound
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      tab === "apikey" ? "text-indigo-600" : "text-zinc-400"
-                    }`}
-                  />
-                  <span className="truncate">内置 API 服务商</span>
-                </span>
-                <span className="text-[10.5px] text-zinc-400 tabular-nums shrink-0">
-                  {apiKeyProviders.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("custom");
-                  setDraft((d) => ({ ...d, mode: "custom" }));
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
-                  tab === "custom"
-                    ? "bg-white text-zinc-900 border-zinc-200/80 shadow-2xs"
-                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Server
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      tab === "custom" ? "text-indigo-600" : "text-zinc-400"
-                    }`}
-                  />
-                  <span className="truncate">自定义 / Ollama</span>
-                </span>
-              </button>
+                    {isActiveChannel ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        已激活
+                      </span>
+                    ) : item.badgeText ? (
+                      <span
+                        className={`text-[10px] tabular-nums shrink-0 px-1.5 py-0.5 rounded-full ${
+                          item.badgeTone === "emerald"
+                            ? "bg-emerald-50/80 text-emerald-700"
+                            : "text-zinc-400"
+                        }`}
+                      >
+                        {item.badgeText}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Bottom Summary & Local Auth Store */}
-          <div className="space-y-2.5 pt-3 border-t border-zinc-200/70">
-            <div className="p-2.5 rounded-xl bg-white border border-zinc-200/75 space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[10.5px] font-medium text-zinc-400">
-                  待应用配置
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                    isDraftReady
-                      ? "bg-emerald-50/90 text-emerald-700"
-                      : "bg-amber-50/90 text-amber-700"
-                  }`}
-                >
+          {/* Standalone Active Config + Connection Test Module */}
+          <div className="space-y-2 pt-3 border-t border-zinc-200/70">
+            <div className="rounded-xl bg-white border border-zinc-200/80 shadow-2xs overflow-hidden">
+              {/* Applied Config Summary */}
+              <div className="p-3 space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10.5px] font-medium text-zinc-400">
+                    当前已应用配置
+                  </span>
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isDraftReady ? "bg-emerald-500" : "bg-amber-500"
+                    className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${
+                      activeSummary.ready
+                        ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/60"
+                        : "bg-amber-50/90 text-amber-700 border-amber-200/60"
                     }`}
-                  />
-                  {isDraftReady ? "就绪" : "待认证"}
-                </span>
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        activeSummary.ready ? "bg-emerald-500" : "bg-amber-500"
+                      }`}
+                    />
+                    {activeSummary.statusLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/60 shrink-0">
+                    {activeSummary.channelLabel}
+                  </span>
+                  <span
+                    title={activeSummary.providerTitle}
+                    className="text-xs font-semibold text-zinc-900 truncate"
+                  >
+                    {activeSummary.providerTitle}
+                  </span>
+                </div>
+
+                <div
+                  title={providerConfig.model || "未填写模型 ID"}
+                  className="text-[11px] font-mono text-zinc-700 bg-zinc-50 border border-zinc-200/60 rounded-md px-2 py-1 truncate select-text"
+                >
+                  {providerConfig.model || "未填写模型 ID"}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[10.5px] text-zinc-500">
+                  <span
+                    title={activeSummary.authSourceLabel}
+                    className="truncate"
+                  >
+                    {activeSummary.authSourceLabel}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-zinc-400">
+                    思考:{getThinkingLevelLabel(providerConfig.thinkingLevel)} ·
+                    T {providerConfig.temperature.toFixed(1)}
+                  </span>
+                </div>
+
+                {providerConfig.mode === "custom" &&
+                  providerConfig.baseUrl.trim() && (
+                    <div
+                      title={providerConfig.baseUrl}
+                      className="text-[10px] font-mono text-zinc-400 truncate"
+                    >
+                      {providerConfig.baseUrl}
+                    </div>
+                  )}
               </div>
-              <div className="text-xs font-semibold text-zinc-900 truncate">
-                {draft.mode === "builtin"
-                  ? activeCatalogProvider?.oauthName ||
-                    activeCatalogProvider?.name ||
-                    draft.id
-                  : draft.name || "自定义网关"}
-              </div>
-              <div className="text-[10.5px] font-mono text-zinc-500 truncate">
-                {draft.model || "未填写模型 ID"}
+
+              {/* Independent Connection Test Area */}
+              <div className="px-3 py-2.5 bg-[#FAFAFB]/85 border-t border-zinc-100 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTestAppliedConfig()}
+                  disabled={testing}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white hover:bg-zinc-100/80 text-zinc-800 border border-zinc-200/90 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {testing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                  ) : (
+                    <PlugZap className="w-3.5 h-3.5 text-indigo-600" />
+                  )}
+                  <span>{testing ? "正在测试连接..." : "测试当前连接"}</span>
+                </button>
+
+                {testResult && (
+                  <div
+                    className={`p-2 rounded-lg text-[11px] flex items-start gap-1.5 border ${
+                      testResult.ok
+                        ? "bg-emerald-50/90 text-emerald-800 border-emerald-200/80"
+                        : "bg-rose-50/90 text-rose-700 border-rose-200/80"
+                    }`}
+                  >
+                    {testResult.ok ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-600" />
+                    )}
+                    <span className="flex-1 min-w-0 max-h-20 overflow-y-auto break-all select-text leading-relaxed">
+                      {testResult.message}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTestResult(null)}
+                      aria-label="关闭测试结果"
+                      className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -347,7 +1174,7 @@ export function SettingsModal() {
                   <button
                     type="button"
                     onClick={() => void refreshPiProviders()}
-                    title="刷新本地 Pi 凭证状态"
+                    title="刷新本地凭证与环境变量状态"
                     className="p-1 rounded-md text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors shrink-0 cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
@@ -363,11 +1190,23 @@ export function SettingsModal() {
           {/* Header */}
           <div className="px-6 py-4 border-b border-zinc-200/75 flex items-start justify-between gap-4 shrink-0">
             <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-                {TAB_DESCRIPTIONS[tab].title}
-              </h2>
-              <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-                {TAB_DESCRIPTIONS[tab].subtitle}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
+                  {TAB_DESCRIPTIONS[activeTab].title}
+                </h2>
+                {providerConfig.mode === activeTab ? (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    当前激活方式
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500">
+                    预览配置（启用后切换至此方式）
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+                {TAB_DESCRIPTIONS[activeTab].subtitle}
               </p>
             </div>
             <button
@@ -382,182 +1221,22 @@ export function SettingsModal() {
 
           {/* Scrollable Body */}
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-            {/* Interactive OAuth Flow Card */}
-            {authFlow && (
-              <div
-                className={`p-4 rounded-xl border space-y-3 ${
-                  authFlow.status === "error"
-                    ? "bg-rose-50/75 border-rose-200/80"
-                    : authFlow.status === "success"
-                    ? "bg-emerald-50/75 border-emerald-200/80"
-                    : "bg-indigo-50/60 border-indigo-200/75"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-                    {authFlow.status === "running" && (
-                      <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                    )}
-                    {authFlow.status === "success" && (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    )}
-                    {authFlow.status === "error" && (
-                      <XCircle className="w-4 h-4 text-rose-600" />
-                    )}
-                    <span>
-                      {authFlow.providerName}{" "}
-                      {authFlow.status === "running"
-                        ? "正在进行 OAuth 授权登录..."
-                        : authFlow.status === "success"
-                        ? "登录成功"
-                        : "登录未完成"}
-                    </span>
-                  </div>
-                  {authFlow.status === "running" ? (
-                    <button
-                      type="button"
-                      onClick={() => void cancelPiLogin()}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-zinc-200/90 text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
-                    >
-                      取消登录
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setAuthFlow(null)}
-                      className="p-1 rounded-md text-zinc-400 hover:text-zinc-800 hover:bg-white/60 transition-colors cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {authFlow.deviceCode && (
-                  <div className="p-3.5 rounded-xl bg-white border border-zinc-200/80 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] text-zinc-500">
-                        请在浏览器页面输入以下一次性设备授权码：
-                      </div>
-                      <div className="text-xl font-mono font-semibold tracking-[0.2em] text-zinc-900 tabular-nums mt-1 select-text">
-                        {authFlow.deviceCode.userCode}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyDeviceCode(
-                          authFlow.deviceCode!.userCode,
-                          authFlow.deviceCode!.verificationUri
-                        )
-                      }
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer shrink-0"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>复制并打开网页</span>
-                    </button>
-                  </div>
-                )}
-
-                {authFlow.authUrl && (
-                  <div className="p-3 rounded-xl bg-white border border-zinc-200/80 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      {authFlow.instructions && (
-                        <div className="text-[11.5px] text-zinc-600 mb-0.5">
-                          {authFlow.instructions}
-                        </div>
-                      )}
-                      <div className="text-[11px] text-indigo-600 font-mono truncate select-text">
-                        {authFlow.authUrl}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(authFlow.authUrl!)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200/60 transition-colors shrink-0 cursor-pointer"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>打开浏览器</span>
-                    </button>
-                  </div>
-                )}
-
-                {authFlow.prompt && (
-                  <div className="p-3.5 rounded-xl bg-white border border-zinc-200/80 space-y-2.5">
-                    <div className="text-xs font-medium text-zinc-800">
-                      {authFlow.prompt.message}
-                    </div>
-                    {authFlow.prompt.type === "select" &&
-                    authFlow.prompt.options ? (
-                      <div className="flex flex-wrap gap-2">
-                        {authFlow.prompt.options.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() =>
-                              void respondPiLoginPrompt(
-                                authFlow.prompt!.promptId,
-                                opt.id
-                              )
-                            }
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#FAFAFB] hover:bg-indigo-50/70 text-zinc-800 hover:text-indigo-700 border border-zinc-200/80 hover:border-indigo-200/80 transition-colors cursor-pointer"
-                          >
-                            {opt.label}
-                            {opt.description ? ` · ${opt.description}` : ""}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type={
-                            authFlow.prompt.type === "secret"
-                              ? "password"
-                              : "text"
-                          }
-                          value={promptInput}
-                          onChange={(e) => setPromptInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") handleSubmitPrompt();
-                          }}
-                          placeholder={
-                            authFlow.prompt.placeholder ||
-                            "粘贴授权回调 URL 或授权码..."
-                          }
-                          autoFocus
-                          className={INPUT_CLASS}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleSubmitPrompt}
-                          className="px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors shrink-0 cursor-pointer"
-                        >
-                          提交
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {authFlow.progressMessages.length > 0 &&
-                  authFlow.status === "running" && (
-                    <div className="text-[11px] text-zinc-500 space-y-0.5 pl-0.5">
-                      {authFlow.progressMessages.map((m, i) => (
-                        <div key={i}>· {m}</div>
-                      ))}
-                    </div>
-                  )}
-
-                {authFlow.error && (
-                  <div className="text-xs text-rose-700 break-all select-text">
-                    {authFlow.error}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* TAB 1: OAuth Subscription Providers */}
-            {tab === "oauth" && (
-              <div className="space-y-3">
+            {activeTab === "oauth" && (
+              <div className="space-y-4">
+                {authFlow && (
+                  <AuthFlowBanner
+                    authFlow={authFlow}
+                    promptInput={promptInput}
+                    onPromptInputChange={setPromptInput}
+                    onSubmitPrompt={handleSubmitPrompt}
+                    onCopyDeviceCode={(code, url) =>
+                      void handleCopyDeviceCode(code, url)
+                    }
+                    onDismiss={() => setAuthFlow(null)}
+                  />
+                )}
+
                 {!isTauriRuntime() ? (
                   <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/75 text-xs text-amber-800 leading-relaxed">
                     当前为浏览器预览模式；订阅账号 OAuth 登录与{" "}
@@ -571,99 +1250,106 @@ export function SettingsModal() {
                     ）中使用。
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {oauthProviders.map((p) => {
-                      const isSelected =
-                        draft.mode === "builtin" && draft.id === p.id;
-                      return (
-                        <div
-                          key={p.id}
-                          onClick={() => selectBuiltinProvider(p)}
-                          className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
-                            isSelected
-                              ? "border-indigo-400/80 bg-indigo-50/25 ring-2 ring-indigo-500/10"
-                              : "border-zinc-200/80 hover:border-zinc-300 bg-white"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-semibold text-zinc-900 truncate">
-                                {p.oauthName || p.name}
-                              </div>
-                              <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums flex items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] text-zinc-400">
-                                  {p.id}
-                                </span>
-                                <span className="text-zinc-300">·</span>
-                                <span>{p.models.length} 个模型</span>
-                              </div>
-                            </div>
-
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
-                                p.authenticated
-                                  ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
-                                  : "bg-zinc-100/80 text-zinc-500 border-zinc-200/60"
-                              }`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  p.authenticated
-                                    ? "bg-emerald-500"
-                                    : "bg-zinc-400"
-                                }`}
-                              />
-                              {p.authenticated
-                                ? p.authType === "oauth"
-                                  ? "已登录订阅"
-                                  : "已配置密钥"
-                                : "未登录"}
-                            </span>
-                          </div>
-
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {sortedOAuthProviders.map((p) => {
+                        const isSelected = oauthDraft.providerId === p.id;
+                        const isCurrentlyActive =
+                          providerConfig.mode === "oauth" &&
+                          providerConfig.id === p.id &&
+                          p.oauthAuthenticated;
+                        return (
                           <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-100"
+                            key={p.id}
+                            onClick={() => selectOAuthProvider(p)}
+                            className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                              isSelected
+                                ? "border-indigo-400/80 bg-indigo-50/25 ring-2 ring-indigo-500/10"
+                                : "border-zinc-200/80 hover:border-zinc-300 bg-white"
+                            }`}
                           >
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  selectBuiltinProvider(p);
-                                  void startPiLogin(
-                                    p.id,
-                                    p.oauthName || p.name,
-                                    "oauth"
-                                  );
-                                }}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                                  p.authenticated
-                                    ? "bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90"
-                                    : "bg-zinc-900 hover:bg-zinc-800 text-white"
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-semibold text-zinc-900 truncate">
+                                  {p.oauthName || p.name}
+                                </div>
+                                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums flex items-center gap-1.5">
+                                  <span className="font-mono text-[10.5px] text-zinc-400">
+                                    {p.id}
+                                  </span>
+                                  <span className="text-zinc-300">·</span>
+                                  <span>{p.models.length} 个模型</span>
+                                </div>
+                              </div>
+
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
+                                  p.oauthAuthenticated
+                                    ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                                    : "bg-zinc-100/80 text-zinc-500 border-zinc-200/60"
                                 }`}
                               >
-                                <LogIn className="w-3 h-3" />
-                                <span>
-                                  {p.authenticated ? "重新登录" : "OAuth 登录"}
-                                </span>
-                              </button>
-                              {p.authenticated && (
-                                <button
-                                  type="button"
-                                  onClick={() => void logoutPiProvider(p.id)}
-                                  title="清除该服务商本地凭证"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
-                                >
-                                  <LogOut className="w-3 h-3" />
-                                  <span>退出</span>
-                                </button>
-                              )}
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    p.oauthAuthenticated
+                                      ? "bg-emerald-500"
+                                      : "bg-zinc-400"
+                                  }`}
+                                />
+                                {isCurrentlyActive
+                                  ? "当前生效"
+                                  : p.oauthAuthenticated
+                                  ? "已登录订阅"
+                                  : "未登录"}
+                              </span>
                             </div>
 
-                            {p.authenticated && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-100"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    selectOAuthProvider(p);
+                                    void startPiLogin(
+                                      p.id,
+                                      p.oauthName || p.name,
+                                      "oauth"
+                                    );
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                    p.oauthAuthenticated
+                                      ? "bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90"
+                                      : "bg-zinc-900 hover:bg-zinc-800 text-white"
+                                  }`}
+                                >
+                                  <LogIn className="w-3 h-3" />
+                                  <span>
+                                    {p.oauthAuthenticated
+                                      ? "重新登录"
+                                      : "OAuth 登录"}
+                                  </span>
+                                </button>
+                                {p.oauthAuthenticated && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void logoutPiProvider(p.id, "oauth")
+                                    }
+                                    title="退出该服务商订阅登录"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
+                                  >
+                                    <LogOut className="w-3 h-3" />
+                                    <span>退出</span>
+                                  </button>
+                                )}
+                              </div>
+
                               <button
                                 type="button"
-                                onClick={() => selectBuiltinProvider(p)}
+                                onClick={() => selectOAuthProvider(p)}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
                                   isSelected
                                     ? "bg-indigo-50 text-indigo-700 border border-indigo-200/70"
@@ -671,154 +1357,397 @@ export function SettingsModal() {
                                 }`}
                               >
                                 {isSelected && <Check className="w-3 h-3" />}
-                                <span>{isSelected ? "当前选中" : "选用"}</span>
+                                <span>{isSelected ? "已选中" : "选择"}</span>
                               </button>
-                            )}
+                            </div>
                           </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* OAuth Provider Model & Inference Controls */}
+                    {selectedOAuthProvider && (
+                      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span>
+                              模型与推理参数 ·{" "}
+                              {selectedOAuthProvider.oauthName ||
+                                selectedOAuthProvider.name}
+                            </span>
+                          </span>
+                          {selectedOAuthProvider.oauthAuthenticated ? (
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-50/90 text-emerald-700 border border-emerald-200/70">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              OAuth 订阅凭证已就绪
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void startPiLogin(
+                                  selectedOAuthProvider.id,
+                                  selectedOAuthProvider.oauthName ||
+                                    selectedOAuthProvider.name,
+                                  "oauth"
+                                )
+                              }
+                              className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 transition-colors cursor-pointer"
+                            >
+                              <LogIn className="w-3 h-3" />
+                              <span>尚未登录，点击 OAuth 登录</span>
+                            </button>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        <InferenceControls
+                          models={selectedOAuthProvider.models}
+                          model={oauthDraft.model}
+                          thinkingLevel={oauthDraft.thinkingLevel}
+                          temperature={oauthDraft.temperature}
+                          onModelChange={(modelId, api) =>
+                            setOauthDraft((prev) => ({
+                              ...prev,
+                              model: modelId,
+                              api: api || prev.api,
+                            }))
+                          }
+                          onThinkingChange={(thinkingLevel) =>
+                            setOauthDraft((prev) => ({
+                              ...prev,
+                              thinkingLevel,
+                            }))
+                          }
+                          onTemperatureChange={(temperature) =>
+                            setOauthDraft((prev) => ({ ...prev, temperature }))
+                          }
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
 
-            {/* TAB 2: Built-in API Key Providers */}
-            {tab === "apikey" && (
-              <div className="space-y-3">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索服务商名称或 ID（如 deepseek / google / qwen / zai / minimax / moonshot）"
-                    className="w-full pl-9 pr-16 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 bg-[#FAFAFB] focus:bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 transition-all"
-                  />
-                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery("")}
-                        className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                    <span className="text-[10.5px] text-zinc-400 tabular-nums">
-                      {filteredKeyProviders.length}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                  {filteredKeyProviders.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-zinc-400 rounded-xl border border-dashed border-zinc-200">
-                      未找到匹配 “{searchQuery}” 的内置服务商
+            {/* TAB 2: Built-in API Key Providers & Env Detection */}
+            {activeTab === "apikey" && (
+              <div className="space-y-4">
+                {/* Detected Environment Variables Quick-Adopt Card */}
+                {envDetectedProviders.length > 0 && (
+                  <div className="p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/45 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-emerald-950 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>已识别系统环境变量 API Key</span>
+                        </div>
+                        <p className="text-[11px] text-emerald-800/85 mt-0.5">
+                          检测到本机已设置以下环境变量，无需手动输入密钥即可直接采用
+                        </p>
+                      </div>
+                      <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200/80 tabular-nums shrink-0">
+                        {envDetectedProviders.length} 项可用
+                      </span>
                     </div>
-                  ) : (
-                    filteredKeyProviders.map((p) => {
-                      const isSelected =
-                        draft.mode === "builtin" && draft.id === p.id;
-                      const val = apiKeyInputs[p.id] ?? "";
-                      return (
-                        <div
-                          key={p.id}
-                          onClick={() => selectBuiltinProvider(p)}
-                          className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 cursor-pointer transition-all ${
-                            isSelected
-                              ? "border-indigo-400/80 bg-indigo-50/25 ring-2 ring-indigo-500/10"
-                              : "border-zinc-200/80 hover:border-zinc-300 bg-white"
-                          }`}
+
+                    <div className="space-y-1.5">
+                      {envDetectedProviders.map((p) => {
+                        const isAdoptedActive =
+                          providerConfig.mode === "apikey" &&
+                          providerConfig.id === p.id &&
+                          !p.hasStoredApiKey;
+                        return (
+                          <div
+                            key={p.id}
+                            className="px-3 py-2 rounded-lg bg-white border border-emerald-200/70 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-semibold text-zinc-900">
+                                {p.name}
+                              </span>
+                              <code className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 text-emerald-800 font-mono text-[10.5px]">
+                                {p.envAuthSource}
+                              </code>
+                              {p.hasStoredApiKey && (
+                                <span className="text-[10.5px] text-amber-700">
+                                  当前被本地 auth.json 密钥覆盖
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {isAdoptedActive ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                                  <Check className="w-3 h-3" />
+                                  <span>当前已采用</span>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAdoptEnvProvider(p)}
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+                                >
+                                  {p.hasStoredApiKey
+                                    ? "清除覆盖并采用"
+                                    : "直接采用"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Search + Compact Provider List */}
+                <div className="space-y-2.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="搜索服务商名称、ID 或环境变量（如 deepseek / anthropic / google / qwen / moonshot）"
+                      className="w-full pl-9 pr-16 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 bg-[#FAFAFB] focus:bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 transition-all"
+                    />
+                    <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
                         >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                      <span className="text-[10.5px] text-zinc-400 tabular-nums">
+                        {filteredApiKeyProviders.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[200px] overflow-y-auto pr-1">
+                    {!isTauriRuntime() ? (
+                      <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/75 text-xs text-amber-800 leading-relaxed">
+                        当前为浏览器预览模式；内置 API 服务商目录与环境变量识别请在 Tauri 桌面端中使用，或切换至「私有端点 / Ollama」测试兼容接口。
+                      </div>
+                    ) : filteredApiKeyProviders.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-zinc-400 rounded-xl border border-dashed border-zinc-200">
+                        未找到匹配 “{searchQuery}” 的内置 API 服务商
+                      </div>
+                    ) : (
+                      filteredApiKeyProviders.map((p) => {
+                        const isSelected = apiKeyDraft.providerId === p.id;
+                        const isCurrentlyActive =
+                          providerConfig.mode === "apikey" &&
+                          providerConfig.id === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => selectApiKeyProvider(p)}
+                            className={`w-full text-left px-3.5 py-2 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-all ${
+                              isSelected
+                                ? "border-indigo-400/80 bg-indigo-50/25 ring-2 ring-indigo-500/10"
+                                : "border-zinc-200/80 hover:border-zinc-300 bg-white"
+                            }`}
+                          >
+                            <div className="min-w-0 flex items-center gap-2 flex-wrap">
                               <span className="text-xs font-semibold text-zinc-900">
                                 {p.name}
                               </span>
                               <span className="text-[10.5px] font-mono text-zinc-400">
                                 {p.id}
                               </span>
-                              {p.authenticated && (
+                              <span className="text-[10.5px] text-zinc-400 tabular-nums">
+                                · {p.models.length} 模型
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isCurrentlyActive && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                                  当前生效
+                                </span>
+                              )}
+                              {p.hasStoredApiKey && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50/90 text-emerald-700 border border-emerald-200/60">
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                  {p.authSource || "已配置"}
+                                  本地密钥
+                                </span>
+                              )}
+                              {p.envAuthSource && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-teal-50/90 text-teal-700 border border-teal-200/60">
+                                  环境变量 · {p.envAuthSource}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
-                              {p.models.length} 个可用模型
-                            </div>
-                          </div>
-
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center gap-1.5 shrink-0"
-                          >
-                            <input
-                              type="password"
-                              value={val}
-                              onChange={(e) =>
-                                setApiKeyInputs((m) => ({
-                                  ...m,
-                                  [p.id]: e.target.value,
-                                }))
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" && val.trim()) {
-                                  selectBuiltinProvider(p);
-                                  void savePiProviderApiKey(p.id, val);
-                                  setApiKeyInputs((m) => ({
-                                    ...m,
-                                    [p.id]: "",
-                                  }));
-                                }
-                              }}
-                              placeholder={
-                                p.authenticated
-                                  ? "更新 API Key..."
-                                  : "输入 API Key"
-                              }
-                              className="w-44 px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 select-text"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (val.trim()) {
-                                  selectBuiltinProvider(p);
-                                  void savePiProviderApiKey(p.id, val);
-                                  setApiKeyInputs((m) => ({
-                                    ...m,
-                                    [p.id]: "",
-                                  }));
-                                }
-                              }}
-                              disabled={!val.trim()}
-                              className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-35 transition-colors cursor-pointer"
-                            >
-                              保存
-                            </button>
-                            {p.authenticated && (
-                              <button
-                                type="button"
-                                onClick={() => void logoutPiProvider(p.id)}
-                                title="清除密钥"
-                                className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
-                              >
-                                <LogOut className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
+
+                {/* Selected API Provider Credential & Model Detail Card */}
+                {selectedApiProvider && (
+                  <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <KeyRound className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        <span className="text-xs font-semibold text-zinc-900 truncate">
+                          配置详情 · {selectedApiProvider.name}
+                        </span>
+                        <span className="text-[10.5px] font-mono text-zinc-400">
+                          {selectedApiProvider.id}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full border ${
+                          selectedApiProvider.apiKeyAuthenticated
+                            ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                            : "bg-amber-50/90 text-amber-700 border-amber-200/70"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            selectedApiProvider.apiKeyAuthenticated
+                              ? "bg-emerald-500"
+                              : "bg-amber-500"
+                          }`}
+                        />
+                        {selectedApiProvider.hasStoredApiKey
+                          ? "本地 API Key 已就绪"
+                          : selectedApiProvider.envAuthSource
+                          ? `环境变量 ${selectedApiProvider.envAuthSource} 已就绪`
+                          : "待配置 API Key"}
+                      </span>
+                    </div>
+
+                    {/* Credential Status & Input */}
+                    <div className="p-3 rounded-xl bg-white border border-zinc-200/80 space-y-2.5">
+                      {selectedApiProvider.hasStoredApiKey ? (
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-[11.5px] text-emerald-800 flex items-center gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>
+                              已保存本地 API Key（~/.pi/agent/auth.json）
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void logoutPiProvider(
+                                selectedApiProvider.id,
+                                "api_key"
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>
+                              {selectedApiProvider.envAuthSource
+                                ? "清除覆盖并恢复环境变量"
+                                : "清除本地密钥"}
+                            </span>
+                          </button>
+                        </div>
+                      ) : selectedApiProvider.envAuthSource ? (
+                        <div className="text-[11.5px] text-emerald-800 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            已识别系统环境变量{" "}
+                            <code className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 font-mono text-[10.5px]">
+                              {selectedApiProvider.envAuthSource}
+                            </code>
+                            ，无需再输入 API Key，可直接启用。
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[11.5px] text-zinc-500">
+                          输入 {selectedApiProvider.name} 的 API Key 并保存至 Pi
+                          本地凭证库，或配置对应环境变量后刷新。
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          value={apiKeyInput}
+                          onChange={(e) => setApiKeyInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && apiKeyInput.trim()) {
+                              void handleSaveApiKeyOnly();
+                            }
+                          }}
+                          placeholder={
+                            selectedApiProvider.hasStoredApiKey
+                              ? "输入新的 API Key 以更新..."
+                              : selectedApiProvider.envAuthSource
+                              ? "可选：输入手动 API Key 覆盖环境变量..."
+                              : `输入 ${selectedApiProvider.name} API Key...`
+                          }
+                          className={INPUT_CLASS}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveApiKeyOnly()}
+                          disabled={!apiKeyInput.trim() || savingKey}
+                          className="px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
+                        >
+                          {savingKey
+                            ? "保存中..."
+                            : selectedApiProvider.hasStoredApiKey
+                            ? "更新密钥"
+                            : selectedApiProvider.envAuthSource
+                            ? "保存覆盖"
+                            : "保存密钥"}
+                        </button>
+                      </div>
+
+                      {selectedApiProvider.oauthAuthenticated &&
+                        apiKeyInput.trim() && (
+                          <div className="flex items-start gap-1.5 text-[11px] text-amber-700 bg-amber-50/75 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                            <span>
+                              提示：保存手动 API Key 会替换「
+                              {selectedApiProvider.name}」在 auth.json 中的
+                              OAuth 订阅凭证；若需保留 OAuth
+                              登录，建议直接使用系统环境变量。
+                            </span>
+                          </div>
+                        )}
+                    </div>
+
+                    <InferenceControls
+                      models={selectedApiProvider.models}
+                      model={apiKeyDraft.model}
+                      thinkingLevel={apiKeyDraft.thinkingLevel}
+                      temperature={apiKeyDraft.temperature}
+                      onModelChange={(modelId, api) =>
+                        setApiKeyDraft((prev) => ({
+                          ...prev,
+                          model: modelId,
+                          api: api || prev.api,
+                        }))
+                      }
+                      onThinkingChange={(thinkingLevel) =>
+                        setApiKeyDraft((prev) => ({ ...prev, thinkingLevel }))
+                      }
+                      onTemperatureChange={(temperature) =>
+                        setApiKeyDraft((prev) => ({ ...prev, temperature }))
+                      }
+                    />
+                  </div>
+                )}
               </div>
             )}
 
-            {/* TAB 3: Custom Endpoint / Ollama */}
-            {tab === "custom" && (
+            {/* TAB 3: Custom Private Endpoint / Ollama */}
+            {activeTab === "custom" && (
               <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -826,22 +1755,21 @@ export function SettingsModal() {
                       私有端点与协议参数
                     </div>
                     <div className="text-[11px] text-zinc-500 mt-0.5">
-                      本地 Ollama 无需 API Key，填写 Base URL 与模型名即可直连
+                      本地 Ollama 与局域网兼容服务无需 API Key，填写 Base URL
+                      与模型名即可直连
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() =>
-                      setDraft({
-                        ...draft,
-                        mode: "custom",
-                        id: "ollama",
+                      setCustomDraft((prev) => ({
+                        ...prev,
                         name: "本地 Ollama",
                         api: "openai-completions",
                         baseUrl: "http://127.0.0.1:11434/v1",
                         apiKey: "",
                         model: "qwen2.5:14b",
-                      })
+                      }))
                     }
                     className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 transition-colors shrink-0 cursor-pointer"
                   >
@@ -852,16 +1780,33 @@ export function SettingsModal() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                      端点显示名称
+                    </label>
+                    <input
+                      type="text"
+                      value={customDraft.name}
+                      onChange={(e) =>
+                        setCustomDraft((prev) => ({
+                          ...prev,
+                          name: e.target.value,
+                        }))
+                      }
+                      placeholder="企业内部网关 / 本地 Ollama"
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
                       接口协议 (Pi AI Wire API)
                     </label>
                     <select
-                      value={draft.api}
+                      value={customDraft.api}
                       onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          mode: "custom",
+                        setCustomDraft((prev) => ({
+                          ...prev,
                           api: e.target.value as LlmApiProtocol,
-                        })
+                        }))
                       }
                       className={SELECT_CLASS}
                     >
@@ -879,237 +1824,107 @@ export function SettingsModal() {
                       </option>
                     </select>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                      API Base URL
+                    </label>
+                    <input
+                      type="text"
+                      value={customDraft.baseUrl}
+                      onChange={(e) =>
+                        setCustomDraft((prev) => ({
+                          ...prev,
+                          baseUrl: e.target.value,
+                        }))
+                      }
+                      placeholder="https://api.example.com/v1"
+                      className={`${INPUT_CLASS} font-mono`}
+                    />
+                  </div>
+
                   <div>
                     <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
                       API Key
                     </label>
                     <input
                       type="password"
-                      value={draft.apiKey}
+                      value={customDraft.apiKey}
                       onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          mode: "custom",
+                        setCustomDraft((prev) => ({
+                          ...prev,
                           apiKey: e.target.value,
-                        })
+                        }))
                       }
-                      placeholder="sk-...（本地 Ollama 可留空）"
+                      placeholder={
+                        isLocalCustomUrl(customDraft.baseUrl)
+                          ? "本地 / 局域网地址已允许免密直连（可留空）"
+                          : "sk-..."
+                      }
                       className={INPUT_CLASS}
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                    API Base URL
-                  </label>
-                  <input
-                    type="text"
-                    value={draft.baseUrl}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        mode: "custom",
-                        baseUrl: e.target.value,
-                      })
+                <div className="pt-3 border-t border-zinc-200/70">
+                  <InferenceControls
+                    model={customDraft.model}
+                    thinkingLevel={customDraft.thinkingLevel}
+                    temperature={customDraft.temperature}
+                    modelPlaceholder="qwen2.5:14b / deepseek-chat"
+                    onModelChange={(modelId) =>
+                      setCustomDraft((prev) => ({ ...prev, model: modelId }))
                     }
-                    placeholder="https://api.deepseek.com/v1"
-                    className={`${INPUT_CLASS} font-mono`}
+                    onThinkingChange={(thinkingLevel) =>
+                      setCustomDraft((prev) => ({ ...prev, thinkingLevel }))
+                    }
+                    onTemperatureChange={(temperature) =>
+                      setCustomDraft((prev) => ({ ...prev, temperature }))
+                    }
                   />
                 </div>
               </div>
             )}
-
-            {/* Shared Active Model & Inference Controls */}
-            <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>
-                    推理参数 ·{" "}
-                    {draft.mode === "builtin"
-                      ? `${
-                          activeCatalogProvider?.oauthName ||
-                          activeCatalogProvider?.name ||
-                          draft.id
-                        }`
-                      : "自定义兼容网关"}
-                  </span>
-                </span>
-                {draft.mode === "builtin" && activeCatalogProvider && (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full border ${
-                      activeCatalogProvider.authenticated
-                        ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
-                        : "bg-amber-50/90 text-amber-700 border-amber-200/70"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        activeCatalogProvider.authenticated
-                          ? "bg-emerald-500"
-                          : "bg-amber-500"
-                      }`}
-                    />
-                    {activeCatalogProvider.authenticated
-                      ? `凭证就绪 (${
-                          activeCatalogProvider.authType === "oauth"
-                            ? "OAuth"
-                            : "API Key"
-                        })`
-                      : "尚未登录 / 配置凭证"}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                    模型 (Model ID)
-                  </label>
-                  {draft.mode === "builtin" &&
-                  activeCatalogProvider &&
-                  activeCatalogProvider.models.length > 0 ? (
-                    <select
-                      value={
-                        activeCatalogProvider.models.some(
-                          (m) => m.id === draft.model
-                        )
-                          ? draft.model
-                          : ""
-                      }
-                      onChange={(e) => {
-                        const m = activeCatalogProvider.models.find(
-                          (item) => item.id === e.target.value
-                        );
-                        if (m) {
-                          setDraft({
-                            ...draft,
-                            model: m.id,
-                            api: (m.api as LlmApiProtocol) || draft.api,
-                          });
-                        }
-                      }}
-                      className={SELECT_CLASS}
-                    >
-                      {!activeCatalogProvider.models.some(
-                        (m) => m.id === draft.model
-                      ) && <option value="">自定义: {draft.model}</option>}
-                      {activeCatalogProvider.models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.id})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={draft.model}
-                      onChange={(e) =>
-                        setDraft({ ...draft, model: e.target.value })
-                      }
-                      placeholder="claude-sonnet-4-5"
-                      className={`${INPUT_CLASS} font-mono`}
-                    />
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                    深度思考 (Thinking)
-                  </label>
-                  <select
-                    value={draft.thinkingLevel}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        thinkingLevel: e.target.value as ThinkingLevel,
-                      })
-                    }
-                    className={SELECT_CLASS}
-                  >
-                    <option value="off">关闭 (Off)</option>
-                    <option value="low">轻量 (Low)</option>
-                    <option value="medium">均衡 (Medium)</option>
-                    <option value="high">深度 (High)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-medium text-zinc-600">
-                      随机度 (Temperature)
-                    </label>
-                    <span className="text-[11px] font-mono font-medium text-zinc-700 bg-white border border-zinc-200/80 px-1.5 py-0.5 rounded tabular-nums">
-                      {draft.temperature.toFixed(1)}
-                    </span>
-                  </div>
-                  <div className="pt-1.5">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.1}
-                      value={draft.temperature}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          temperature: Number(e.target.value),
-                        })
-                      }
-                      className="w-full accent-indigo-600 cursor-pointer"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {testResult && (
-              <div
-                className={`p-3 rounded-xl text-xs flex items-start gap-2 border ${
-                  testResult.ok
-                    ? "bg-emerald-50/80 text-emerald-800 border-emerald-200/80"
-                    : "bg-rose-50/80 text-rose-700 border-rose-200/80"
-                }`}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
-                ) : (
-                  <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                )}
-                <span className="break-all select-text leading-relaxed">
-                  {testResult.message}
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Footer */}
+          {/* Clean Footer: Activation Control Only (Connection Test lives with Active Config on the Left) */}
           <div className="px-6 py-3.5 bg-[#FAFAFB]/80 border-t border-zinc-200/75 flex items-center justify-between gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleTest()}
-              disabled={testing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Pi 协议测试连接</span>
-            </button>
+            <div className="min-w-0 text-[11.5px] truncate">
+              {draftBlockedReason ? (
+                <span className="text-amber-700">{draftBlockedReason}</span>
+              ) : isCurrentTabUnchanged ? (
+                <span className="text-emerald-700 font-medium">
+                  当前页面配置已作为唯一模型生效
+                </span>
+              ) : providerConfig.mode !== activeTab ? (
+                <span className="text-zinc-500">
+                  启用后将自动切换并停用当前「{activeSummary.channelLabel} ·{" "}
+                  {activeSummary.providerTitle}」
+                </span>
+              ) : (
+                <span className="text-zinc-500">
+                  已修改参数，点击右侧按钮立即应用生效
+                </span>
+              )}
+            </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
               >
-                取消
+                关闭
               </button>
               <button
                 type="button"
-                onClick={handleSave}
-                className="px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+                onClick={() => void handleApplyActiveTab()}
+                disabled={applyButtonDisabled}
+                className="px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-40 transition-colors cursor-pointer"
               >
-                应用此模型配置
+                {applying ? "应用中..." : applyButtonLabel}
               </button>
             </div>
           </div>
