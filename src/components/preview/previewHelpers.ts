@@ -1,0 +1,205 @@
+import type { CSSProperties } from "react";
+import {
+  isHeadingLevelManaged,
+  isUnnumberedHeadingTitle,
+  stripAutoNumberingPrefix,
+} from "../../lib/numbering";
+import { specToCss } from "../../lib/styleCssMapper";
+import type { DocBlock } from "../../types/document";
+import type { HeadingNumbering, StyleProfile } from "../../types/style";
+
+export interface HighlightConfig {
+  query: string;
+  caseSensitive: boolean;
+  isActiveBlock: boolean;
+}
+
+export type SectionBreakBlock = Extract<DocBlock, { type: "section_break" }>;
+export type ImageBlock = Extract<DocBlock, { type: "image" }>;
+export type HeadingBlock = Extract<DocBlock, { type: "heading" }>;
+
+export interface ImageEditDraft {
+  alt: string;
+  caption: string;
+  widthMm: string;
+  align: "left" | "center" | "right";
+}
+
+export interface SectionGroup<T> {
+  key: string;
+  breakBlock?: SectionBreakBlock;
+  breakItem?: T;
+  items: T[];
+}
+
+export function uid(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function isEditableBlock(b: DocBlock): boolean {
+  return (
+    b.type === "title" ||
+    b.type === "subtitle" ||
+    b.type === "heading" ||
+    b.type === "paragraph" ||
+    b.type === "quote" ||
+    b.type === "image"
+  );
+}
+
+export function toRoman(num: number): string {
+  if (num <= 0) return String(num);
+  const table: [number, string][] = [
+    [1000, "M"],
+    [900, "CM"],
+    [500, "D"],
+    [400, "CD"],
+    [100, "C"],
+    [90, "XC"],
+    [50, "L"],
+    [40, "XL"],
+    [10, "X"],
+    [9, "IX"],
+    [5, "V"],
+    [4, "IV"],
+    [1, "I"],
+  ];
+  let rem = Math.floor(num);
+  let out = "";
+  for (const [val, sym] of table) {
+    while (rem >= val) {
+      out += sym;
+      rem -= val;
+    }
+  }
+  return out;
+}
+
+export function formatSectionPageNumber(
+  num: number,
+  pageNumberStyle: SectionBreakBlock["pageNumberStyle"],
+  format: string,
+  totalPages: number
+): string | null {
+  if (pageNumberStyle === "none") return null;
+  const base =
+    pageNumberStyle === "lowerRoman"
+      ? toRoman(num).toLowerCase()
+      : pageNumberStyle === "upperRoman"
+      ? toRoman(num)
+      : String(num);
+  if (format === "dash") return `— ${base} —`;
+  if (format === "of_total") return `${base} / ${totalPages}`;
+  return base;
+}
+
+export function pageNumberStyleLabel(
+  style?: SectionBreakBlock["pageNumberStyle"]
+): string {
+  switch (style) {
+    case "lowerRoman":
+      return "小写罗马页码 (i, ii)";
+    case "upperRoman":
+      return "大写罗马页码 (I, II)";
+    case "none":
+      return "无页码";
+    default:
+      return "阿拉伯页码 (1, 2)";
+  }
+}
+
+export function splitIntoSections<T>(
+  items: T[],
+  getBlock: (item: T) => DocBlock | undefined
+): SectionGroup<T>[] {
+  const sections: SectionGroup<T>[] = [{ key: "sec-0", items: [] }];
+
+  for (const item of items) {
+    const b = getBlock(item);
+    if (b?.type === "section_break") {
+      const first = sections[0];
+      if (
+        sections.length === 1 &&
+        first.items.length === 0 &&
+        !first.breakBlock
+      ) {
+        first.breakBlock = b;
+        first.breakItem = item;
+        first.key = `sec-${b.id}`;
+      } else {
+        sections.push({
+          key: `sec-${b.id}-${sections.length}`,
+          breakBlock: b,
+          breakItem: item,
+          items: [],
+        });
+      }
+    } else {
+      sections[sections.length - 1].items.push(item);
+    }
+  }
+
+  return sections;
+}
+
+export function getInlineDiffStyle(
+  block: DocBlock | undefined,
+  style: StyleProfile
+): CSSProperties {
+  if (!block) return specToCss(style.typography.body);
+  switch (block.type) {
+    case "title":
+      return specToCss(style.typography.title);
+    case "subtitle":
+      return specToCss(style.typography.subtitle);
+    case "heading": {
+      const spec =
+        block.level === 1
+          ? style.typography.h1
+          : block.level === 2
+          ? style.typography.h2
+          : block.level === 3
+          ? style.typography.h3
+          : style.typography.h4;
+      return specToCss(spec);
+    }
+    case "quote":
+      return specToCss(style.typography.quote, false);
+    case "paragraph":
+      return specToCss(style.typography.body, block.indent, block.align);
+    default:
+      return specToCss(style.typography.body);
+  }
+}
+
+export function isHeadingExcludedByDefaultTitle(
+  h: HeadingBlock,
+  numbering: HeadingNumbering
+): boolean {
+  if (h.level !== 1) return false;
+  const clean = stripAutoNumberingPrefix(h.text, h.level, numbering, {
+    allowGenericSafe: true,
+  }).text.trim();
+  if (!clean) return false;
+  return isUnnumberedHeadingTitle(clean, 1, numbering);
+}
+
+export function isHeadingExcludedFromNumbering(
+  h: HeadingBlock,
+  numbering: HeadingNumbering
+): boolean {
+  if (h.numbered === false) return true;
+  if (
+    numbering.enabled &&
+    isHeadingLevelManaged(h.level, numbering) &&
+    h.numbered !== true &&
+    isHeadingExcludedByDefaultTitle(h, numbering)
+  ) {
+    return true;
+  }
+  return false;
+}
