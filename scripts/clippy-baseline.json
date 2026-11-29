@@ -228,7 +228,7 @@
     },
     {
       "file": "src/lib.rs",
-      "line": 411,
+      "line": 415,
       "column": 1,
       "code": "clippy::items_after_test_module",
       "message": "items after a test module"
