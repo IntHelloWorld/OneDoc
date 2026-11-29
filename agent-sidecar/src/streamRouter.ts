@@ -29,6 +29,7 @@ import {
 } from "./protocol.js";
 
 const CUSTOM_PROVIDER_ID = "custom-endpoint";
+const EXPLICIT_HTTP_AUTHORITY_RE = /^https?:\/\/[^/\\\s]/i;
 
 const OAUTH_PRIORITY = [
   "anthropic",
@@ -90,6 +91,34 @@ export function classifyNonStoredApiAuth(source: string | undefined): {
   return { ambientAuthSource: trimmed };
 }
 
+/**
+ * True ONLY when a stored credential contains an actual non-empty API key
+ * string (`type: "api_key"` with non-empty `key`). Env-only identity records
+ * such as Vertex ADC `{ type: "api_key", env: { GOOGLE_CLOUD_PROJECT, ... } }`
+ * return `false`.
+ */
+export function hasRealStoredApiKey(cred: Credential | undefined): boolean {
+  return Boolean(
+    cred?.type === "api_key" &&
+      typeof cred.key === "string" &&
+      cred.key.trim().length > 0
+  );
+}
+
+/**
+ * True when a stored `api_key` entry carries provider environment/identity
+ * configuration (e.g., Vertex project/location/ADC path in `cred.env`).
+ */
+export function hasStoredApiEnvConfig(cred: Credential | undefined): boolean {
+  return Boolean(
+    cred?.type === "api_key" &&
+      cred.env &&
+      typeof cred.env === "object" &&
+      !Array.isArray(cred.env) &&
+      Object.keys(cred.env).length > 0
+  );
+}
+
 function createScopedCredentialStore(
   base: CredentialStore,
   allowedType: "oauth" | "api_key"
@@ -132,7 +161,6 @@ export interface ChannelRegistries {
   oauthModels: MutableModels;
   apiKeyModels: MutableModels;
   envOnlyModels: MutableModels;
-  customModels: MutableModels;
 }
 
 export function createChannelRegistries(
@@ -146,9 +174,6 @@ export function createChannelRegistries(
   const oauthReg: MutableModels = createModels({ credentials: oauthStore });
   const apiKeyReg: MutableModels = createModels({ credentials: apiKeyStore });
   const envReg: MutableModels = createModels({
-    credentials: emptyCredentialStore,
-  });
-  const customReg: MutableModels = createModels({
     credentials: emptyCredentialStore,
   });
 
@@ -169,7 +194,6 @@ export function createChannelRegistries(
     oauthModels: oauthReg,
     apiKeyModels: apiKeyReg,
     envOnlyModels: envReg,
-    customModels: customReg,
   };
 }
 
@@ -179,8 +203,8 @@ const defaultRegistries = createChannelRegistries(credentialStore, () =>
 );
 export const piModels: MutableModels = defaultRegistries.piModels;
 
-function getModelsForMode(
-  mode: ProviderMode,
+function getBuiltinModelsForMode(
+  mode: Exclude<ProviderMode, "custom">,
   registries: ChannelRegistries = defaultRegistries
 ): MutableModels {
   switch (mode) {
@@ -188,19 +212,21 @@ function getModelsForMode(
       return registries.oauthModels;
     case "apikey":
       return registries.apiKeyModels;
-    case "custom":
-      return registries.customModels;
     case "builtin":
       // Explicit legacy compatibility entry only; never reached via unknown mode fallback
       return registries.piModels;
   }
-  throw new Error(`不支持的接入通道 mode: ${String(mode)}`);
 }
 
-function validateCustomBaseUrl(rawUrl: string): string {
+export function validateCustomBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     throw new Error("请先填写私有端点 Base URL");
+  }
+  if (!EXPLICIT_HTTP_AUTHORITY_RE.test(trimmed)) {
+    throw new Error(
+      `私有端点 Base URL 必须以 http:// 或 https:// 开头并包含有效主机名: ${trimmed}`
+    );
   }
   let parsed: URL;
   try {
@@ -213,13 +239,23 @@ function validateCustomBaseUrl(rawUrl: string): string {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`私有端点 Base URL 仅支持 http/https 协议: ${trimmed}`);
   }
-  if (!parsed.hostname) {
+  if (!parsed.hostname || parsed.origin === "null") {
     throw new Error(`私有端点 Base URL 缺少有效主机名: ${trimmed}`);
   }
-  return trimmed.replace(/\/+$/, "");
+  if (parsed.username || parsed.password) {
+    throw new Error(`私有端点 Base URL 不允许内嵌用户名或密码: ${trimmed}`);
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error(`私有端点 Base URL 不允许包含查询参数或锚点: ${trimmed}`);
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${cleanPath}`;
 }
 
-function normalizeCustomBaseUrl(api: CustomApiProtocol, baseUrl: string): string {
+function normalizeCustomBaseUrl(
+  api: CustomApiProtocol,
+  baseUrl: string
+): string {
   const clean = validateCustomBaseUrl(baseUrl);
   if (api === "anthropic-messages") {
     return clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
@@ -254,16 +290,30 @@ function getApiStreams(api: CustomApiProtocol): ProviderStreams {
   }
 }
 
-function syncCustomProvider(
-  cfg: {
-    api: ModelApiProtocol;
-    baseUrl: string;
-    apiKey: string;
-    model: string;
-    thinkingLevel?: string;
-  },
-  registries: ChannelRegistries = defaultRegistries
-): Model<Api> {
+/**
+ * Immutable per-request execution context for a custom private endpoint.
+ * Each custom resolution or connection test gets its own isolated `Models`
+ * instance, provider registration, wire protocol implementation, normalized
+ * baseUrl, and API key binding — zero shared mutable `custom-endpoint` state.
+ */
+export interface CustomRequestContext {
+  readonly providerId: string;
+  readonly api: CustomApiProtocol;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly model: Readonly<Model<CustomApiProtocol>>;
+  readonly models: MutableModels;
+}
+
+const customContextsByModel = new WeakMap<Model<Api>, CustomRequestContext>();
+
+export function createCustomRequestContext(cfg: {
+  api: ModelApiProtocol;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  thinkingLevel?: string;
+}): CustomRequestContext {
   if (!isCustomApiProtocol(cfg.api)) {
     throw new Error(
       `私有端点不支持协议 "${String(cfg.api)}"，可选值：openai-completions / openai-responses / anthropic-messages / google-generative-ai`
@@ -275,7 +325,9 @@ function syncCustomProvider(
   }
   const baseUrl = normalizeCustomBaseUrl(cfg.api, cfg.baseUrl ?? "");
   const resolvedKey = cfg.apiKey?.trim() || "ollama";
-  const model: Model<CustomApiProtocol> = {
+  const model: Readonly<Model<CustomApiProtocol>> = Object.freeze<
+    Model<CustomApiProtocol>
+  >({
     id: modelId,
     name: modelId,
     api: cfg.api,
@@ -286,9 +338,12 @@ function syncCustomProvider(
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000,
     maxTokens: 8192,
-  };
+  });
 
-  registries.customModels.setProvider(
+  const isolatedModels: MutableModels = createModels({
+    credentials: emptyCredentialStore,
+  });
+  isolatedModels.setProvider(
     createProvider({
       id: CUSTOM_PROVIDER_ID,
       name: "自定义兼容接口",
@@ -307,7 +362,16 @@ function syncCustomProvider(
     })
   );
 
-  return model as Model<Api>;
+  const ctx: CustomRequestContext = Object.freeze({
+    providerId: CUSTOM_PROVIDER_ID,
+    api: cfg.api,
+    baseUrl,
+    apiKey: resolvedKey,
+    model,
+    models: isolatedModels,
+  });
+  customContextsByModel.set(model as Model<Api>, ctx);
+  return ctx;
 }
 
 export interface ResolveModelInput {
@@ -322,7 +386,8 @@ export interface ResolveModelInput {
 
 /**
  * Strictly resolves (mode, provider, model) against the exact target channel
- * registry. Never silently falls back across channels or to custom-endpoint.
+ * registry. Custom endpoints construct a fresh immutable CustomRequestContext
+ * without mutating any shared registry.
  */
 export function resolveActiveModel(
   cfg: ResolveModelInput,
@@ -333,7 +398,7 @@ export function resolveActiveModel(
   }
 
   if (cfg.mode === "custom") {
-    return syncCustomProvider(cfg, registries);
+    return createCustomRequestContext(cfg).model as Model<Api>;
   }
 
   const providerId = cfg.provider?.trim();
@@ -346,7 +411,7 @@ export function resolveActiveModel(
     throw new Error("未指定模型 ID");
   }
 
-  const registry = getModelsForMode(cfg.mode, registries);
+  const registry = getBuiltinModelsForMode(cfg.mode, registries);
   const provider = registry.getProvider(providerId);
   if (!provider) {
     const channelName =
@@ -380,7 +445,7 @@ export async function validateAndResolveActiveModel(
 ): Promise<Model<Api>> {
   const model = resolveActiveModel(cfg, registries);
   if (cfg.mode === "oauth" || cfg.mode === "apikey") {
-    const registry = getModelsForMode(cfg.mode, registries);
+    const registry = getBuiltinModelsForMode(cfg.mode, registries);
     const provider = registry.getProvider(model.provider);
     if (provider?.filterModels) {
       const stored = await registries.credentials.read(model.provider);
@@ -472,7 +537,12 @@ export async function listProvidersCatalog(
         }
       }
 
-      const hasStoredApiKey = Boolean(p.auth.apiKey && cred?.type === "api_key");
+      // Strictly distinguish an actual stored API key string vs an env-only stored
+      // identity configuration (e.g. Vertex `{ type: "api_key", env: { GOOGLE_CLOUD_PROJECT, ... } }`).
+      const hasStoredApiKey = Boolean(p.auth.apiKey && hasRealStoredApiKey(cred));
+      const hasStoredConfig = Boolean(
+        p.auth.apiKey && hasStoredApiEnvConfig(cred)
+      );
 
       let apiKeyProbeError: string | undefined;
       let envApiKeySource: string | undefined;
@@ -499,6 +569,26 @@ export async function listProvidersCatalog(
           Boolean(apiKeyRes.value)
       );
 
+      // When authenticated via stored env-only identity config (e.g. Vertex ADC
+      // configured in auth.json without a real API key or process.env vars),
+      // classify it under ambientAuthSource rather than hasStoredApiKey.
+      if (
+        apiKeyAuthenticated &&
+        !hasStoredApiKey &&
+        !envApiKeySource &&
+        !ambientAuthSource &&
+        apiKeyRes.status === "fulfilled"
+      ) {
+        const fromResolved = classifyNonStoredApiAuth(apiKeyRes.value?.source);
+        if (fromResolved.envApiKeySource) {
+          envApiKeySource = fromResolved.envApiKeySource;
+        } else if (fromResolved.ambientAuthSource) {
+          ambientAuthSource = fromResolved.ambientAuthSource;
+        } else if (hasStoredConfig) {
+          ambientAuthSource = "stored identity config";
+        }
+      }
+
       // Channel-independent model lists: never let one channel's credential
       // (e.g. GitHub Copilot OAuth availableModelIds) truncate the other channel!
       const rawModels = p.getModels();
@@ -516,34 +606,18 @@ export async function listProvidersCatalog(
           : rawModels
         : [];
 
-      const authenticated = oauthAuthenticated || apiKeyAuthenticated;
-      const authType: "oauth" | "api_key" | undefined = oauthAuthenticated
-        ? "oauth"
-        : apiKeyAuthenticated
-        ? "api_key"
-        : undefined;
-      const authSource = oauthAuthenticated
-        ? "OAuth"
-        : hasStoredApiKey
-        ? "stored credential"
-        : envApiKeySource ?? ambientAuthSource;
-
       return {
         id: p.id,
         name: p.name,
         hasOAuth: Boolean(p.auth.oauth),
         oauthName: p.auth.oauth?.name,
-        oauthLabel: p.auth.oauth?.loginLabel,
-        isSubscription: p.auth.oauth?.isSubscription,
         hasApiKey: Boolean(p.auth.apiKey),
         oauthAuthenticated,
         hasStoredApiKey,
+        hasStoredConfig,
         ...(envApiKeySource ? { envApiKeySource } : {}),
         ...(ambientAuthSource ? { ambientAuthSource } : {}),
         apiKeyAuthenticated,
-        authenticated,
-        ...(authType ? { authType } : {}),
-        ...(authSource ? { authSource } : {}),
         ...(oauthProbeError ? { oauthProbeError } : {}),
         ...(apiKeyProbeError ? { apiKeyProbeError } : {}),
         oauthModels: toCatalogModels(oauthFiltered),
@@ -564,13 +638,11 @@ export async function listProvidersCatalog(
       name: p.name,
       hasOAuth: Boolean(p.auth.oauth),
       oauthName: p.auth.oauth?.name,
-      oauthLabel: p.auth.oauth?.loginLabel,
-      isSubscription: p.auth.oauth?.isSubscription,
       hasApiKey: Boolean(p.auth.apiKey),
       oauthAuthenticated: false,
       hasStoredApiKey: false,
+      hasStoredConfig: false,
       apiKeyAuthenticated: false,
-      authenticated: false,
       ...(p.auth.oauth ? { oauthProbeError: errMsg } : {}),
       ...(p.auth.apiKey ? { apiKeyProbeError: errMsg } : {}),
       oauthModels: p.auth.oauth ? toCatalogModels(rawModels) : [],
@@ -579,8 +651,8 @@ export async function listProvidersCatalog(
   });
 
   summaries.sort((a, b) => {
-    const aAuth = a.authenticated ? 0 : 1;
-    const bAuth = b.authenticated ? 0 : 1;
+    const aAuth = a.oauthAuthenticated || a.apiKeyAuthenticated ? 0 : 1;
+    const bAuth = b.oauthAuthenticated || b.apiKeyAuthenticated ? 0 : 1;
     if (aAuth !== bAuth) return aAuth - bAuth;
 
     const aO = OAUTH_PRIORITY.indexOf(a.id);
@@ -612,6 +684,9 @@ export async function listProvidersCatalog(
 /**
  * Important: Never inject an empty or stale apiKey here, because Models.applyAuth()
  * prioritizes `options.apiKey` over stored OAuth tokens in FileCredentialStore.
+ * For custom models, executes strictly through the model's bound immutable
+ * CustomRequestContext so concurrent tests or reconfigurations never mix keys
+ * or protocols across endpoints.
  */
 export function createPiStreamFn(
   getConfig: () => SidecarProviderConfig,
@@ -623,7 +698,29 @@ export function createPiStreamFn(
       ...options,
       temperature: options?.temperature ?? cfg.temperature,
     };
-    return getModelsForMode(cfg.mode, registries).streamSimple(
+
+    const boundCustomCtx = customContextsByModel.get(model);
+    if (boundCustomCtx) {
+      return boundCustomCtx.models.streamSimple(
+        boundCustomCtx.model as Model<Api>,
+        context as unknown as Context,
+        mergedOptions
+      );
+    }
+
+    if (cfg.mode === "custom") {
+      const freshCtx = createCustomRequestContext({
+        ...cfg,
+        model: model.id || cfg.model,
+      });
+      return freshCtx.models.streamSimple(
+        freshCtx.model as Model<Api>,
+        context as unknown as Context,
+        mergedOptions
+      );
+    }
+
+    return getBuiltinModelsForMode(cfg.mode, registries).streamSimple(
       model,
       context as unknown as Context,
       mergedOptions
@@ -643,6 +740,48 @@ export async function testPiConnection(
   registries: ChannelRegistries = defaultRegistries
 ): Promise<{ ok: boolean; message: string }> {
   try {
+    if (!isProviderMode(cfg.mode)) {
+      throw new Error(`不支持的接入通道 mode: ${String(cfg.mode)}`);
+    }
+
+    if (cfg.mode === "custom") {
+      // Strictly isolated immutable context — never touches any shared registry
+      const customCtx = createCustomRequestContext({
+        ...cfg,
+        thinkingLevel: "off",
+      });
+      const startedAt = Date.now();
+      const stream = customCtx.models.streamSimple(
+        customCtx.model as Model<Api>,
+        {
+          systemPrompt: "You are a connectivity check assistant.",
+          messages: [
+            {
+              role: "user",
+              content: "Reply with OK",
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        {
+          maxTokens: 16,
+          temperature: 0,
+        }
+      );
+      const finalMsg = await stream.result();
+      const elapsedMs = Date.now() - startedAt;
+      if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
+        return {
+          ok: false,
+          message: finalMsg.errorMessage || `停止原因: ${finalMsg.stopReason}`,
+        };
+      }
+      return {
+        ok: true,
+        message: `连接成功 · 私有端点 (${customCtx.model.id} · ${elapsedMs}ms)`,
+      };
+    }
+
     const model = await validateAndResolveActiveModel(
       { ...cfg, thinkingLevel: "off" },
       registries
@@ -668,7 +807,7 @@ export async function testPiConnection(
         };
       }
       const cred = await registries.credentials.read(model.provider);
-      if (cred?.type === "api_key") {
+      if (hasRealStoredApiKey(cred)) {
         apiAuthSourceLabel = "本地 API Key";
       } else {
         const classified = classifyNonStoredApiAuth(apiAuth.source);
@@ -676,12 +815,14 @@ export async function testPiConnection(
           apiAuthSourceLabel = `环境变量 ${classified.envApiKeySource}`;
         } else if (classified.ambientAuthSource) {
           apiAuthSourceLabel = `系统环境身份 (${classified.ambientAuthSource})`;
+        } else if (hasStoredApiEnvConfig(cred)) {
+          apiAuthSourceLabel = "本地存储身份配置 (auth.json)";
         }
       }
     }
 
     const startedAt = Date.now();
-    const stream = getModelsForMode(cfg.mode, registries).streamSimple(
+    const stream = getBuiltinModelsForMode(cfg.mode, registries).streamSimple(
       model,
       {
         systemPrompt: "You are a connectivity check assistant.",
@@ -717,12 +858,6 @@ export async function testPiConnection(
       return {
         ok: true,
         message: `连接成功 · ${apiAuthSourceLabel} (${model.provider} / ${model.id} · ${elapsedMs}ms)`,
-      };
-    }
-    if (cfg.mode === "custom") {
-      return {
-        ok: true,
-        message: `连接成功 · 私有端点 (${model.id} · ${elapsedMs}ms)`,
       };
     }
     return {

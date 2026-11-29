@@ -33,6 +33,17 @@ export function isProviderMode(value: unknown): value is ProviderMode {
 
 export type ThinkingLevelOption = "off" | "low" | "medium" | "high";
 
+export function isThinkingLevelOption(
+  value: unknown
+): value is ThinkingLevelOption {
+  return (
+    value === "off" ||
+    value === "low" ||
+    value === "medium" ||
+    value === "high"
+  );
+}
+
 export interface SidecarProviderConfig {
   mode: ProviderMode;
   provider: string;
@@ -78,25 +89,53 @@ export interface ProviderSummary {
   name: string;
   hasOAuth: boolean;
   oauthName?: string;
-  oauthLabel?: string;
-  isSubscription?: boolean;
   hasApiKey: boolean;
   oauthAuthenticated: boolean;
+  /** True ONLY when auth.json stores an actual non-empty API key string (`type: "api_key"` with non-empty `key`). */
   hasStoredApiKey: boolean;
+  /** True when auth.json stores a provider env/identity config object (`type: "api_key"` with non-empty `env`, e.g. Vertex project/location). */
+  hasStoredConfig: boolean;
   /** Genuine environment-variable API key/token name (e.g. ANTHROPIC_API_KEY, OPENAI_API_KEY). */
   envApiKeySource?: string;
-  /** Ambient SDK identity/profile/role (e.g. gcloud ADC, ECS task role, AWS_PROFILE, workload identity federation). */
+  /** Ambient SDK identity/profile/role or stored identity config (e.g. gcloud ADC, ECS task role, AWS_PROFILE). */
   ambientAuthSource?: string;
   apiKeyAuthenticated: boolean;
-  authenticated: boolean;
-  authType?: "oauth" | "api_key";
-  authSource?: string;
   /** Isolated probe errors so probing failures are never conflated with "unauthenticated". */
   oauthProbeError?: string;
   apiKeyProbeError?: string;
   /** Per-channel model lists (filtered strictly with that channel's credential). */
   oauthModels: CatalogModelSummary[];
   apiKeyModels: CatalogModelSummary[];
+}
+
+export const KNOWN_RPC_COMMAND_TYPES = [
+  "configure",
+  "list_providers",
+  "login_start",
+  "login_prompt_response",
+  "login_cancel",
+  "logout",
+  "set_api_key",
+  "prompt",
+  "steer",
+  "follow_up",
+  "abort",
+  "compact",
+  "reset",
+  "list_sessions",
+  "load_session",
+  "delete_session",
+  "get_state",
+  "test_connection",
+  "tool_call_result",
+] as const;
+
+export type RpcCommandType = (typeof KNOWN_RPC_COMMAND_TYPES)[number];
+
+const KNOWN_RPC_COMMAND_SET = new Set<string>(KNOWN_RPC_COMMAND_TYPES);
+
+export function isKnownRpcCommandType(value: unknown): value is RpcCommandType {
+  return typeof value === "string" && KNOWN_RPC_COMMAND_SET.has(value);
 }
 
 export type RpcCommand =
@@ -200,6 +239,215 @@ export type RpcCommand =
       isError?: boolean;
     };
 
+export type ValidatedRpcCommandResult =
+  | { ok: true; command: RpcCommand; requestId?: string }
+  | { ok: false; error: string; requestId?: string; commandName?: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isOptionalNullableString(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isAuthType(value: unknown): value is "oauth" | "api_key" {
+  return value === "oauth" || value === "api_key";
+}
+
+/**
+ * Strictly validates an inbound JSON-decoded RPC payload BEFORE dispatch.
+ * Guarantees non-object JSON, unknown command names, malformed requestIds, and
+ * invalid field shapes are rejected cleanly and NEVER fall through to `ok: true`.
+ */
+export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResult {
+  if (!isPlainObject(raw)) {
+    return {
+      ok: false,
+      error: "无效 RPC 指令：载荷必须是 JSON 对象",
+    };
+  }
+
+  const rawType = raw.type;
+  const commandName =
+    typeof rawType === "string" && rawType.trim().length > 0
+      ? rawType
+      : "unknown";
+
+  let requestId: string | undefined;
+  if (Object.prototype.hasOwnProperty.call(raw, "requestId") && raw.requestId !== undefined) {
+    if (!isNonEmptyString(raw.requestId)) {
+      return {
+        ok: false,
+        commandName,
+        error: `无效 RPC 指令 (${commandName})：requestId 必须是非空字符串`,
+      };
+    }
+    requestId = raw.requestId;
+  }
+
+  if (!isKnownRpcCommandType(rawType)) {
+    return {
+      ok: false,
+      requestId,
+      commandName,
+      error: `未知或无效的 RPC 指令类型: ${String(rawType)}`,
+    };
+  }
+
+  const ackRequestId = rawType === "test_connection" ? undefined : requestId;
+  const fail = (reason: string): ValidatedRpcCommandResult => ({
+    ok: false,
+    requestId: ackRequestId,
+    commandName: rawType,
+    error: `无效 ${rawType} 指令：${reason}`,
+  });
+
+  switch (rawType) {
+    case "configure": {
+      if (!isProviderMode(raw.mode)) {
+        return fail(`不支持的接入通道 mode: ${String(raw.mode)}`);
+      }
+      if (typeof raw.provider !== "string") return fail("provider 必须是字符串");
+      if (typeof raw.api !== "string") return fail("api 必须是字符串");
+      if (typeof raw.baseUrl !== "string") return fail("baseUrl 必须是字符串");
+      if (typeof raw.apiKey !== "string") return fail("apiKey 必须是字符串");
+      if (typeof raw.model !== "string") return fail("model 必须是字符串");
+      if (typeof raw.temperature !== "number" || !Number.isFinite(raw.temperature)) {
+        return fail("temperature 必须是有限数字");
+      }
+      if (!isThinkingLevelOption(raw.thinkingLevel)) {
+        return fail(`无效 thinkingLevel: ${String(raw.thinkingLevel)}`);
+      }
+      if (!isOptionalNullableString(raw.workspacePath)) {
+        return fail("workspacePath 必须是字符串或 null");
+      }
+      if (raw.sessionId !== undefined && typeof raw.sessionId !== "string") {
+        return fail("sessionId 必须是字符串");
+      }
+      if (!isOptionalNullableString(raw.docKey)) {
+        return fail("docKey 必须是字符串或 null");
+      }
+      return {
+        ok: true,
+        requestId: ackRequestId,
+        command: raw as unknown as RpcCommand,
+      };
+    }
+
+    case "list_providers":
+    case "abort":
+    case "compact":
+    case "get_state":
+      return {
+        ok: true,
+        requestId: ackRequestId,
+        command: raw as unknown as RpcCommand,
+      };
+
+    case "login_start":
+      if (!isNonEmptyString(raw.loginId)) return fail("loginId 必须是非空字符串");
+      if (!isNonEmptyString(raw.providerId)) return fail("providerId 必须是非空字符串");
+      if (!isAuthType(raw.authType)) return fail("authType 必须是 oauth 或 api_key");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "login_prompt_response":
+      if (!isNonEmptyString(raw.promptId)) return fail("promptId 必须是非空字符串");
+      if (raw.value !== undefined && typeof raw.value !== "string") {
+        return fail("value 必须是字符串");
+      }
+      if (raw.cancelled !== undefined && typeof raw.cancelled !== "boolean") {
+        return fail("cancelled 必须是布尔值");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "login_cancel":
+      if (!isNonEmptyString(raw.loginId)) return fail("loginId 必须是非空字符串");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "logout":
+      if (!isNonEmptyString(raw.providerId)) return fail("providerId 必须是非空字符串");
+      if (raw.authType !== undefined && !isAuthType(raw.authType)) {
+        return fail("authType 必须是 oauth 或 api_key");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "set_api_key":
+      if (!isNonEmptyString(raw.providerId)) return fail("providerId 必须是非空字符串");
+      if (typeof raw.apiKey !== "string") return fail("apiKey 必须是字符串");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "prompt":
+      if (typeof raw.message !== "string") return fail("message 必须是字符串");
+      if (typeof raw.systemPrompt !== "string") return fail("systemPrompt 必须是字符串");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "steer":
+    case "follow_up":
+      if (typeof raw.message !== "string") return fail("message 必须是字符串");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "reset":
+      if (raw.sessionId !== undefined && typeof raw.sessionId !== "string") {
+        return fail("sessionId 必须是字符串");
+      }
+      if (!isOptionalNullableString(raw.docKey)) {
+        return fail("docKey 必须是字符串或 null");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "list_sessions":
+      if (!isOptionalNullableString(raw.workspacePath)) {
+        return fail("workspacePath 必须是字符串或 null");
+      }
+      if (!isOptionalNullableString(raw.docKey)) {
+        return fail("docKey 必须是字符串或 null");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "load_session":
+      if (!isNonEmptyString(raw.sessionId)) return fail("sessionId 必须是非空字符串");
+      if (!isOptionalNullableString(raw.workspacePath)) {
+        return fail("workspacePath 必须是字符串或 null");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "delete_session":
+      if (!isNonEmptyString(raw.sessionId)) return fail("sessionId 必须是非空字符串");
+      if (!isOptionalNullableString(raw.workspacePath)) {
+        return fail("workspacePath 必须是字符串或 null");
+      }
+      if (!isOptionalNullableString(raw.docKey)) {
+        return fail("docKey 必须是字符串或 null");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "test_connection":
+      if (!isNonEmptyString(raw.requestId)) return fail("requestId 必须是非空字符串");
+      if (raw.mode !== undefined && !isProviderMode(raw.mode)) {
+        return fail(`不支持的接入通道 mode: ${String(raw.mode)}`);
+      }
+      if (typeof raw.provider !== "string") return fail("provider 必须是字符串");
+      if (typeof raw.api !== "string") return fail("api 必须是字符串");
+      if (typeof raw.baseUrl !== "string") return fail("baseUrl 必须是字符串");
+      if (typeof raw.apiKey !== "string") return fail("apiKey 必须是字符串");
+      if (typeof raw.model !== "string") return fail("model 必须是字符串");
+      return { ok: true, requestId: undefined, command: raw as unknown as RpcCommand };
+
+    case "tool_call_result":
+      if (!isNonEmptyString(raw.callId)) return fail("callId 必须是非空字符串");
+      if (typeof raw.result !== "string") return fail("result 必须是字符串");
+      if (raw.isError !== undefined && typeof raw.isError !== "boolean") {
+        return fail("isError 必须是布尔值");
+      }
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+  }
+}
+
 export type NormalizedAgentEvent =
   | { type: "agent_start" }
   | { type: "turn_start" }
@@ -231,7 +479,7 @@ export type RpcEvent =
   | {
       type: "command_result";
       requestId: string;
-      command: RpcCommand["type"];
+      command: string;
       ok: boolean;
       error?: string;
       data?: unknown;

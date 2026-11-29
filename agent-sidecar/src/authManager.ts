@@ -17,6 +17,24 @@ interface PendingPrompt {
   reject: (err: Error) => void;
 }
 
+export interface LogoutOperationResult extends ConditionalDeleteResult {
+  committed: true;
+  catalogRefreshed: boolean;
+  catalogError?: string;
+}
+
+export interface SetApiKeyOperationResult {
+  providerId: string;
+  cleared: boolean;
+  committed: true;
+  catalogRefreshed: boolean;
+  catalogError?: string;
+}
+
+function formatErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export class PiAuthManager {
   private activeLogins = new Map<string, AbortController>();
   private pendingPrompts = new Map<string, PendingPrompt>();
@@ -49,6 +67,21 @@ export class PiAuthManager {
         ? { authStoreError: catalog.authStoreError }
         : {}),
     };
+  }
+
+  private async tryEmitCatalog(): Promise<{
+    catalogRefreshed: boolean;
+    catalogError?: string;
+  }> {
+    try {
+      await this.emitCatalog();
+      return { catalogRefreshed: true };
+    } catch (err) {
+      return {
+        catalogRefreshed: false,
+        catalogError: formatErr(err),
+      };
+    }
   }
 
   startLogin(loginId: string, providerId: string, authType: AuthType): void {
@@ -142,9 +175,16 @@ export class PiAuthManager {
           providerId,
           credentialType: cred.type,
         });
-        await this.emitCatalog();
+        // Catalog refresh failure must NEVER retroactively emit auth_error after
+        // the login credential has already committed and auth_complete was sent.
+        const refresh = await this.tryEmitCatalog();
+        if (!refresh.catalogRefreshed) {
+          process.stderr.write(
+            `[pi-sidecar] post-login catalog refresh failed: ${refresh.catalogError}\n`
+          );
+        }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = formatErr(err);
         emitEvent({
           type: "auth_error",
           loginId,
@@ -189,10 +229,17 @@ export class PiAuthManager {
     }
   }
 
+  /**
+   * Separates credential commit (disk deletion) from subsequent catalog refresh:
+   * - If disk deletion fails, throws so RPC reports `ok: false`.
+   * - Once committed on disk, a catalog refresh failure returns structured
+   *   `{ committed: true, catalogRefreshed: false, catalogError }` instead of
+   *   misreporting the committed deletion as a write failure.
+   */
   async logout(
     providerId: string,
     authType?: "oauth" | "api_key"
-  ): Promise<ConditionalDeleteResult> {
+  ): Promise<LogoutOperationResult> {
     const trimmedProvider = providerId?.trim();
     if (!trimmedProvider) {
       throw new Error("未指定要注销的服务商 ID");
@@ -200,14 +247,23 @@ export class PiAuthManager {
     const result = authType
       ? await this.credentials.deleteIfType(trimmedProvider, authType)
       : await this.credentials.deleteWithResult(trimmedProvider);
-    await this.emitCatalog();
-    return result;
+    const refresh = await this.tryEmitCatalog();
+    return {
+      ...result,
+      committed: true,
+      catalogRefreshed: refresh.catalogRefreshed,
+      ...(refresh.catalogError ? { catalogError: refresh.catalogError } : {}),
+    };
   }
 
+  /**
+   * Separates credential commit (disk write/clear) from subsequent catalog refresh,
+   * and preserves any stored `env` identity config when saving or clearing a key.
+   */
   async setApiKey(
     providerId: string,
     apiKey: string
-  ): Promise<{ providerId: string; cleared: boolean }> {
+  ): Promise<SetApiKeyOperationResult> {
     const trimmedProvider = providerId?.trim();
     if (!trimmedProvider) {
       throw new Error("未指定服务商 ID");
@@ -218,14 +274,43 @@ export class PiAuthManager {
     }
     const trimmed = apiKey.trim();
     if (!trimmed) {
-      await this.credentials.deleteIfType(trimmedProvider, "api_key");
+      // If entry holds both `key` and `env` (e.g. Vertex project/location + key),
+      // remove only `key` and preserve the stored `env` identity config.
+      let preserveEnvOnly = false;
+      await this.credentials.modify(trimmedProvider, async (current) => {
+        if (
+          current?.type === "api_key" &&
+          current.env &&
+          Object.keys(current.env).length > 0
+        ) {
+          preserveEnvOnly = true;
+          return {
+            type: "api_key",
+            env: { ...current.env },
+          };
+        }
+        return undefined;
+      });
+      if (!preserveEnvOnly) {
+        await this.credentials.deleteIfType(trimmedProvider, "api_key");
+      }
     } else {
-      await this.credentials.modify(trimmedProvider, async () => ({
+      await this.credentials.modify(trimmedProvider, async (current) => ({
+        ...(current?.type === "api_key" && current.env
+          ? { env: { ...current.env } }
+          : {}),
         type: "api_key",
         key: trimmed,
       }));
     }
-    await this.emitCatalog();
-    return { providerId: trimmedProvider, cleared: !trimmed };
+
+    const refresh = await this.tryEmitCatalog();
+    return {
+      providerId: trimmedProvider,
+      cleared: !trimmed,
+      committed: true,
+      catalogRefreshed: refresh.catalogRefreshed,
+      ...(refresh.catalogError ? { catalogError: refresh.catalogError } : {}),
+    };
   }
 }

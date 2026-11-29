@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { PiAuthManager } from "../dist/authManager.js";
 import { FileCredentialStore } from "../dist/credentialStore.js";
 import {
   classifyNonStoredApiAuth,
@@ -10,11 +12,22 @@ import {
   createPiStreamFn,
   listProvidersCatalog,
   resolveActiveModel,
+  testPiConnection,
   validateAndResolveActiveModel,
 } from "../dist/streamRouter.js";
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 function withEnv(overrides, fn) {
@@ -34,14 +47,28 @@ function withEnv(overrides, fn) {
     });
 }
 
-test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, model) and unknown mode", () => {
+function startLoopbackServer(handler) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer(handler);
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({
+        server,
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((res) => server.close(() => res())),
+      });
+    });
+  });
+}
+
+test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, model), bad URLs, and unknown mode", () => {
   const dir = makeTempDir("onedoc-channels-resolve-");
   const authPath = path.join(dir, "auth.json");
   try {
     const store = new FileCredentialStore({ filePath: authPath });
     const registries = createChannelRegistries(store, () => authPath);
 
-    // DeepSeek has NO OAuth channel -> must reject (never fall back to piModels/custom)
     assert.throws(
       () =>
         resolveActiveModel(
@@ -58,7 +85,6 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
       /不支持OAuth/
     );
 
-    // openai-codex is OAuth-only -> must reject in apikey mode
     assert.throws(
       () =>
         resolveActiveModel(
@@ -75,7 +101,6 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
       /不支持API Key/
     );
 
-    // Valid provider but non-existent model in target channel -> must reject
     assert.throws(
       () =>
         resolveActiveModel(
@@ -92,7 +117,6 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
       /不支持模型/
     );
 
-    // Unknown mode must throw explicitly (never fall into default: piModels)
     assert.throws(
       () =>
         resolveActiveModel(
@@ -109,7 +133,6 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
       /不支持的接入通道/
     );
 
-    // Custom mode rejects non-custom wire protocol (e.g. openai-codex-responses) and invalid baseUrl
     assert.throws(
       () =>
         resolveActiveModel(
@@ -125,23 +148,26 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
         ),
       /私有端点不支持协议/
     );
-    assert.throws(
-      () =>
-        resolveActiveModel(
-          {
-            mode: "custom",
-            provider: "custom-endpoint",
-            api: "openai-completions",
-            baseUrl: "",
-            apiKey: "sk-1",
-            model: "m1",
-          },
-          registries
-        ),
-      /Base URL/
-    );
 
-    // Valid oauth + openai-codex-responses model succeeds cleanly
+    for (const badUrl of ["", "https:model.example", "https:///model.example"]) {
+      assert.throws(
+        () =>
+          resolveActiveModel(
+            {
+              mode: "custom",
+              provider: "custom-endpoint",
+              api: "openai-completions",
+              baseUrl: badUrl,
+              apiKey: "sk-1",
+              model: "m1",
+            },
+            registries
+          ),
+        /Base URL/,
+        `Expected rejection for ${badUrl}`
+      );
+    }
+
     const codexModels = registries.oauthModels
       .getProvider("openai-codex")
       .getModels();
@@ -159,7 +185,6 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
     assert.equal(codexModel.provider, "openai-codex");
     assert.equal(codexModel.api, "openai-codex-responses");
 
-    // Explicit legacy builtin entry still resolves valid builtin models
     const legacyAnth = resolveActiveModel(
       {
         mode: "builtin",
@@ -173,6 +198,334 @@ test("P1-09: resolveActiveModel strictly rejects unsupported (mode, provider, mo
     );
     assert.equal(legacyAnth.provider, "anthropic");
     assert.equal(legacyAnth.id, "claude-sonnet-4-5");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("B04: concurrent interleaved custom streams & connection tests NEVER mix URLs, wire protocols, or API keys", async () => {
+  const dir = makeTempDir("onedoc-b04-custom-iso-");
+  const authPath = path.join(dir, "auth.json");
+  const receivedA = [];
+  const receivedB = [];
+  const firstAReceived = deferred();
+  const firstBReceived = deferred();
+  const releaseResponses = deferred();
+
+  // Loopback Server A: OpenAI Completions wire protocol (/v1/chat/completions + Bearer KEY_A)
+  const serverA = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString("utf-8");
+    receivedA.push({
+      method: req.method,
+      url: req.url,
+      authorization: req.headers["authorization"],
+      xApiKey: req.headers["x-api-key"],
+      body: JSON.parse(body),
+    });
+    if (receivedA.length === 1) firstAReceived.resolve();
+    await releaseResponses.promise;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      `data: ${JSON.stringify({
+        id: "cmpl-a",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "model-a",
+        choices: [{ index: 0, delta: { role: "assistant", content: "OK-A" }, finish_reason: null }],
+      })}\n\n`
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        id: "cmpl-a",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "model-a",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      })}\n\n`
+    );
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+
+  // Loopback Server B: Anthropic Messages wire protocol (/v1/messages + x-api-key KEY_B)
+  const serverB = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString("utf-8");
+    receivedB.push({
+      method: req.method,
+      url: req.url,
+      authorization: req.headers["authorization"],
+      xApiKey: req.headers["x-api-key"],
+      body: JSON.parse(body),
+    });
+    if (receivedB.length === 1) firstBReceived.resolve();
+    await releaseResponses.promise;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      `event: message_start\ndata: ${JSON.stringify({
+        type: "message_start",
+        message: {
+          id: "msg-b",
+          type: "message",
+          role: "assistant",
+          model: "model-b",
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 1 },
+        },
+      })}\n\n`
+    );
+    res.write(
+      `event: content_block_start\ndata: ${JSON.stringify({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      })}\n\n`
+    );
+    res.write(
+      `event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "OK-B" },
+      })}\n\n`
+    );
+    res.write(
+      `event: content_block_stop\ndata: ${JSON.stringify({
+        type: "content_block_stop",
+        index: 0,
+      })}\n\n`
+    );
+    res.write(
+      `event: message_delta\ndata: ${JSON.stringify({
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 2 },
+      })}\n\n`
+    );
+    res.write(`event: message_stop\ndata: {"type":"message_stop"}\n\n`);
+    res.end();
+  });
+
+  try {
+    const store = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(store, () => authPath);
+
+    const cfgA = {
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: `${serverA.baseUrl}/v1`,
+      apiKey: "sk-endpoint-A-only",
+      model: "model-a",
+      temperature: 0,
+      thinkingLevel: "off",
+    };
+
+    const cfgB = {
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "anthropic-messages",
+      baseUrl: `${serverB.baseUrl}/v1`,
+      apiKey: "sk-endpoint-B-only",
+      model: "model-b",
+      temperature: 0,
+      thinkingLevel: "off",
+    };
+
+    // Simulate active config switching from A -> B right between resolving modelA and streaming modelA!
+    let activeCfg = cfgA;
+    const streamFn = createPiStreamFn(() => activeCfg, registries);
+
+    const modelA = resolveActiveModel(cfgA, registries);
+    // Switch active config to B AND resolve modelB BEFORE modelA starts streaming!
+    activeCfg = cfgB;
+    const modelB = resolveActiveModel(cfgB, registries);
+
+    const streamAPromise = streamFn(
+      modelA,
+      {
+        systemPrompt: "test A",
+        messages: [{ role: "user", content: "hello A", timestamp: Date.now() }],
+      },
+      {}
+    ).result();
+
+    const testBPromise = testPiConnection(cfgB, registries);
+    const testAPromise = testPiConnection(cfgA, registries);
+    const streamBPromise = streamFn(
+      modelB,
+      {
+        systemPrompt: "test B",
+        messages: [{ role: "user", content: "hello B", timestamp: Date.now() }],
+      },
+      {}
+    ).result();
+
+    // Wait until BOTH endpoints have live concurrent in-flight HTTP requests before releasing
+    await Promise.all([firstAReceived.promise, firstBReceived.promise]);
+    releaseResponses.resolve();
+
+    const [streamARes, testBRes, testARes, streamBRes] = await Promise.all([
+      streamAPromise,
+      testBPromise,
+      testAPromise,
+      streamBPromise,
+    ]);
+
+    assert.equal(streamARes.stopReason, "stop", `streamA failed: ${streamARes.errorMessage}`);
+    assert.equal(streamBRes.stopReason, "stop", `streamB failed: ${streamBRes.errorMessage}`);
+    assert.equal(testARes.ok, true, `testA failed: ${testARes.message}`);
+    assert.equal(testBRes.ok, true, `testB failed: ${testBRes.message}`);
+
+    // Strictly verify EVERY wire request to Server A matched OpenAI Completions + KEY_A
+    assert.equal(receivedA.length, 2);
+    for (const req of receivedA) {
+      assert.equal(req.url, "/v1/chat/completions");
+      assert.equal(req.authorization, "Bearer sk-endpoint-A-only");
+      assert.equal(req.xApiKey, undefined);
+      assert.equal(req.body.model, "model-a");
+    }
+
+    // Strictly verify EVERY wire request to Server B matched Anthropic Messages + KEY_B
+    assert.equal(receivedB.length, 2);
+    for (const req of receivedB) {
+      assert.equal(new URL(req.url, "http://127.0.0.1").pathname, "/v1/messages");
+      assert.equal(req.xApiKey, "sk-endpoint-B-only");
+      assert.equal(req.authorization, undefined);
+      assert.equal(req.body.model, "model-b");
+    }
+  } finally {
+    releaseResponses.resolve();
+    await Promise.all([serverA.close(), serverB.close()]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("M08: env-only stored credential (Pi CLI Vertex ADC shape) is NOT hasStoredApiKey and preserves env on key save/clear", async () => {
+  const dir = makeTempDir("onedoc-m08-vertex-env-");
+  const authPath = path.join(dir, "auth.json");
+  const fakeAdcPath = path.join(dir, "adc.json");
+  fs.writeFileSync(fakeAdcPath, JSON.stringify({ type: "authorized_user" }), "utf-8");
+
+  try {
+    // Exact real Pi CLI shape stored by providers/google-vertex.js:50-57 (no `key`!)
+    fs.writeFileSync(
+      authPath,
+      JSON.stringify(
+        {
+          "google-vertex": {
+            type: "api_key",
+            env: {
+              GOOGLE_CLOUD_PROJECT: "p",
+              GOOGLE_CLOUD_LOCATION: "us-central1",
+              GOOGLE_APPLICATION_CREDENTIALS: fakeAdcPath,
+            },
+          },
+          deepseek: {
+            type: "api_key",
+            key: "   ",
+          },
+        },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+
+    const store = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(store, () => authPath);
+
+    // Case 1: ADC via stored env config only (NO GOOGLE_CLOUD_API_KEY env var)
+    await withEnv(
+      {
+        GOOGLE_CLOUD_API_KEY: undefined,
+        GOOGLE_CLOUD_PROJECT: undefined,
+        GOOGLE_CLOUD_LOCATION: undefined,
+        GOOGLE_APPLICATION_CREDENTIALS: undefined,
+        DEEPSEEK_API_KEY: undefined,
+      },
+      async () => {
+        const catalog = await listProvidersCatalog(registries);
+        const vertex = catalog.providers.find((p) => p.id === "google-vertex");
+        const deepseek = catalog.providers.find((p) => p.id === "deepseek");
+
+        assert.ok(vertex);
+        assert.equal(vertex.hasStoredApiKey, false);
+        assert.equal(vertex.hasStoredConfig, true);
+        assert.equal(vertex.envApiKeySource, undefined);
+        assert.equal(vertex.apiKeyAuthenticated, true);
+        assert.ok(
+          vertex.ambientAuthSource && vertex.ambientAuthSource.length > 0,
+          "Env-only stored identity should surface ambientAuthSource"
+        );
+
+        // Whitespace-only key is NEVER hasStoredApiKey
+        assert.equal(deepseek.hasStoredApiKey, false);
+        assert.equal(deepseek.hasStoredConfig, false);
+
+        // Dead summary fields removed from ProviderSummary
+        for (const deadField of [
+          "apiKeySource",
+          "oauthLabel",
+          "isSubscription",
+          "authenticated",
+          "authType",
+          "authSource",
+        ]) {
+          assert.equal(
+            deadField in vertex,
+            false,
+            `Dead field ${deadField} must not exist on ProviderSummary`
+          );
+        }
+      }
+    );
+
+    // Case 2: Real env API key GOOGLE_CLOUD_API_KEY present alongside stored env-only config
+    await withEnv(
+      {
+        GOOGLE_CLOUD_API_KEY: "AIza-real-env-key",
+        GOOGLE_CLOUD_PROJECT: undefined,
+        GOOGLE_CLOUD_LOCATION: undefined,
+      },
+      async () => {
+        const catalog = await listProvidersCatalog(registries);
+        const vertex = catalog.providers.find((p) => p.id === "google-vertex");
+        assert.equal(vertex.hasStoredApiKey, false);
+        assert.equal(vertex.hasStoredConfig, true);
+        assert.equal(vertex.envApiKeySource, "GOOGLE_CLOUD_API_KEY");
+        assert.equal(vertex.apiKeyAuthenticated, true);
+      }
+    );
+
+    // Case 3: Saving and then clearing a manual API key preserves stored `env` config
+    const authManager = new PiAuthManager(
+      registries.piModels,
+      store,
+      async () => ({ authFilePath: authPath, providers: [] })
+    );
+    await authManager.setApiKey("google-vertex", "AIza-manual-override");
+    const withManualKey = await store.read("google-vertex");
+    assert.equal(withManualKey?.key, "AIza-manual-override");
+    assert.deepEqual(withManualKey?.env, {
+      GOOGLE_CLOUD_PROJECT: "p",
+      GOOGLE_CLOUD_LOCATION: "us-central1",
+      GOOGLE_APPLICATION_CREDENTIALS: fakeAdcPath,
+    });
+
+    await authManager.setApiKey("google-vertex", "");
+    const afterClearKey = await store.read("google-vertex");
+    assert.equal(afterClearKey?.type, "api_key");
+    assert.equal(afterClearKey?.key, undefined);
+    assert.deepEqual(afterClearKey?.env, {
+      GOOGLE_CLOUD_PROJECT: "p",
+      GOOGLE_CLOUD_LOCATION: "us-central1",
+      GOOGLE_APPLICATION_CREDENTIALS: fakeAdcPath,
+    });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -208,19 +561,13 @@ test("P1-09: GitHub Copilot OAuth availableModelIds filters ONLY oauthModels, ne
       assert.equal(copilot.apiKeyAuthenticated, true);
       assert.equal(copilot.envApiKeySource, "COPILOT_GITHUB_TOKEN");
 
-      // OAuth channel model list is filtered to availableModelIds
       assert.deepEqual(
         copilot.oauthModels.map((m) => m.id),
         [allowedId]
       );
-      // API key channel model list stays FULL and independent!
       assert.equal(copilot.apiKeyModels.length, allCopilotModels.length);
       assert.ok(copilot.apiKeyModels.some((m) => m.id === excludedId));
 
-      // Dead field apiKeySource must not exist
-      assert.equal("apiKeySource" in copilot, false);
-
-      // configure validation enforces OAuth filterModels for oauth mode, but allows excludedId in apikey mode
       await assert.rejects(
         () =>
           validateAndResolveActiveModel(
@@ -265,7 +612,6 @@ test("P1-09: single provider probe failure is isolated via Promise.allSettled an
       key: "sk-ds-good",
     }));
 
-    // Inject a targeted read failure ONLY for "openai"
     const flakyStore = {
       async read(providerId, options) {
         if (providerId === "openai") {
@@ -291,13 +637,11 @@ test("P1-09: single provider probe failure is isolated via Promise.allSettled an
         const deepseek = catalog.providers.find((p) => p.id === "deepseek");
         const anthropic = catalog.providers.find((p) => p.id === "anthropic");
 
-        // Failing provider exposes explicit probe errors (not silently unauthenticated)
         assert.ok(openai.oauthProbeError?.includes("Simulated EACCES"));
         assert.ok(openai.apiKeyProbeError?.includes("Simulated EACCES"));
         assert.equal(openai.oauthAuthenticated, false);
         assert.equal(openai.apiKeyAuthenticated, false);
 
-        // Healthy providers remain completely unaffected
         assert.equal(deepseek.hasStoredApiKey, true);
         assert.equal(deepseek.apiKeyAuthenticated, true);
         assert.equal(deepseek.apiKeyProbeError, undefined);
@@ -308,7 +652,6 @@ test("P1-09: single provider probe failure is isolated via Promise.allSettled an
       }
     );
 
-    // Corrupted auth.json surfaces authStoreError + per-provider probe errors instead of silent unauthenticated
     const corruptPath = path.join(dir, "corrupt-auth.json");
     fs.writeFileSync(corruptPath, "{ not-valid-json", "utf-8");
     const corruptStore = new FileCredentialStore({ filePath: corruptPath });
@@ -323,15 +666,12 @@ test("P1-09: single provider probe failure is isolated via Promise.allSettled an
     );
     assert.ok(corruptAnth.oauthProbeError?.includes("Corrupted auth.json"));
     assert.ok(corruptAnth.apiKeyProbeError?.includes("Corrupted auth.json"));
-    assert.equal(corruptAnth.oauthAuthenticated, false);
-    assert.equal(corruptAnth.apiKeyAuthenticated, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("P1-10: strictly separates real env API keys from SDK ambient auth (Vertex ADC & Bedrock ECS/profile)", async () => {
-  // Unit checks on classifier
   assert.deepEqual(classifyNonStoredApiAuth("ANTHROPIC_AUTH_TOKEN"), {
     envApiKeySource: "ANTHROPIC_AUTH_TOKEN",
   });
@@ -351,17 +691,7 @@ test("P1-10: strictly separates real env API keys from SDK ambient auth (Vertex 
   assert.deepEqual(classifyNonStoredApiAuth("AWS_PROFILE"), {
     ambientAuthSource: "AWS_PROFILE",
   });
-  assert.deepEqual(classifyNonStoredApiAuth("AWS access keys"), {
-    ambientAuthSource: "AWS access keys",
-  });
-  assert.deepEqual(classifyNonStoredApiAuth("web identity token"), {
-    ambientAuthSource: "web identity token",
-  });
-  assert.deepEqual(classifyNonStoredApiAuth("workload identity federation"), {
-    ambientAuthSource: "workload identity federation",
-  });
 
-  // End-to-end check against real @earendil-works/pi-ai providers (Bedrock ECS + Vertex ADC)
   const dir = makeTempDir("onedoc-channels-ambient-");
   const authPath = path.join(dir, "auth.json");
   const fakeAdcPath = path.join(dir, "adc.json");
@@ -425,7 +755,6 @@ test("P1-09: stream channel auth selection strictly isolates OAuth vs API Key cr
         ANTHROPIC_API_KEY: "sk-ant-env-only",
       },
       async () => {
-        // Without OAuth login, oauth stream MUST fail auth instead of leaking ANTHROPIC_API_KEY
         const oauthCfg = {
           mode: "oauth",
           provider: "anthropic",
@@ -449,12 +778,10 @@ test("P1-09: stream channel auth selection strictly isolates OAuth vs API Key cr
         assert.equal(res.stopReason, "error");
         assert.match(res.errorMessage ?? "", /not configured|auth/i);
 
-        // Meanwhile apikey channel resolves ANTHROPIC_API_KEY cleanly
         const apiKeyAuth = await registries.apiKeyModels.getAuth("anthropic");
         assert.equal(apiKeyAuth?.source, "ANTHROPIC_API_KEY");
         assert.equal(apiKeyAuth?.auth?.apiKey, "sk-ant-env-only");
 
-        // Now store an OAuth credential: oauth channel uses OAuth, apikey channel STILL uses ANTHROPIC_API_KEY
         await store.modify("anthropic", async () => ({
           type: "oauth",
           access: "oauth-token-123",

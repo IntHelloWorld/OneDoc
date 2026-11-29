@@ -215,12 +215,23 @@ try {
   ]);
   assert.equal(setKeyAck.ok, true);
   assert.equal(setKeyAck.command, "set_api_key");
+  assert.equal(setKeyAck.data.committed, true);
+  assert.equal(setKeyAck.data.catalogRefreshed, true);
   const ds = afterKey.providers.find((p) => p.id === "deepseek");
-  assert.equal(ds.authenticated, true);
-  assert.equal(ds.authType, "api_key");
   assert.equal(ds.hasStoredApiKey, true);
+  assert.equal(ds.hasStoredConfig, false);
   assert.equal(ds.apiKeyAuthenticated, true);
   assert.equal(ds.oauthAuthenticated, false);
+  for (const deadField of [
+    "authenticated",
+    "authType",
+    "authSource",
+    "oauthLabel",
+    "isSubscription",
+    "apiKeySource",
+  ]) {
+    assert.equal(deadField in ds, false, `Unexpected dead field ${deadField}`);
+  }
   assert.ok(fs.existsSync(path.join(tmpPiDir, "auth.json")));
 
   // set_api_key on OAuth-only provider must return error ACK (ok: false)
@@ -262,6 +273,8 @@ try {
   assert.deepEqual(mismatchAck.data, {
     removed: false,
     reason: "type_mismatch",
+    committed: true,
+    catalogRefreshed: true,
   });
   const dsStillHasKey = afterWrongScopeLogout.providers.find(
     (p) => p.id === "deepseek"
@@ -288,11 +301,48 @@ try {
     ),
   ]);
   assert.equal(matchAck.ok, true);
-  assert.deepEqual(matchAck.data, { removed: true, reason: "deleted" });
+  assert.deepEqual(matchAck.data, {
+    removed: true,
+    reason: "deleted",
+    committed: true,
+    catalogRefreshed: true,
+  });
   const dsAfter = afterLogout.providers.find((p) => p.id === "deepseek");
-  assert.equal(dsAfter.authenticated, false);
   assert.equal(dsAfter.hasStoredApiKey, false);
   assert.equal(dsAfter.apiKeyAuthenticated, false);
+  assert.equal(dsAfter.oauthAuthenticated, false);
+
+  // M06: non-object JSON payloads must emit error (never crash or ok:true)
+  for (const rawNonObj of ["null", "123", '"string-payload"', "[]"]) {
+    events.length = 0;
+    child.stdin.write(`${rawNonObj}\n`);
+    const errEv = await waitForEvent(
+      (e) => e.type === "error",
+      `non-object error: ${rawNonObj}`
+    );
+    assert.match(errEv.error, /JSON 对象/);
+  }
+
+  // M06: unknown command with requestId MUST return command_result ok: false (NEVER ok: true!)
+  events.length = 0;
+  send({ type: "nonexistent_rpc_command", requestId: "req-unknown-cmd" });
+  const unknownCmdAck = await waitForEvent(
+    (e) => e.type === "command_result" && e.requestId === "req-unknown-cmd",
+    "unknown command ack"
+  );
+  assert.equal(unknownCmdAck.ok, false);
+  assert.equal(unknownCmdAck.command, "nonexistent_rpc_command");
+  assert.match(unknownCmdAck.error, /未知或无效/);
+
+  // M06: malformed known command (invalid field types) with requestId MUST return ok: false
+  events.length = 0;
+  send({ type: "delete_session", requestId: "req-bad-del-shape", sessionId: 42 });
+  const badDelShapeAck = await waitForEvent(
+    (e) => e.type === "command_result" && e.requestId === "req-bad-del-shape",
+    "malformed delete_session ack"
+  );
+  assert.equal(badDelShapeAck.ok, false);
+  assert.equal(badDelShapeAck.command, "delete_session");
 
   // Test configure oauth, apikey, custom, and legacy builtin modes with requestId ACK
   const codexProvider = catalog.providers.find((p) => p.id === "openai-codex");
@@ -679,33 +729,65 @@ try {
   assert.equal(legacyLoaded.docKey, null);
   assert.equal(legacyLoaded.messages.length, 2);
 
-  // RPC delete_session with docKey preserves docKey filter in returned sessions_list
+  // RPC delete_session with requestId ACK + docKey preserves docKey filter in returned sessions_list
   events.length = 0;
   send({
     type: "delete_session",
+    requestId: "req-del-alpha",
     workspacePath: tmpWsDir,
     sessionId: "sess-alpha",
     docKey: "doc-alpha.od",
   });
-  const afterFilteredDeleteList = await waitForEvent(
-    (e) => e.type === "sessions_list",
-    "sessions_list after filtered delete"
-  );
+  const [delAlphaAck, afterFilteredDeleteList] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-del-alpha",
+      "ack delete sess-alpha"
+    ),
+    waitForEvent(
+      (e) => e.type === "sessions_list",
+      "sessions_list after filtered delete"
+    ),
+  ]);
+  assert.equal(delAlphaAck.ok, true);
+  assert.deepEqual(delAlphaAck.data, { sessionId: "sess-alpha", deleted: true });
   assert.equal(afterFilteredDeleteList.sessions.length, 1);
   assert.equal(afterFilteredDeleteList.sessions[0].sessionId, "sess-alpha-2");
   assert.equal(deleteSession(tmpWsDir, "sess-alpha"), false);
+
+  // Deleting a non-existent session MUST return command_result ok: false
+  events.length = 0;
+  send({
+    type: "delete_session",
+    requestId: "req-del-missing",
+    workspacePath: tmpWsDir,
+    sessionId: "sess-does-not-exist",
+  });
+  const delMissingAck = await waitForEvent(
+    (e) => e.type === "command_result" && e.requestId === "req-del-missing",
+    "ack delete missing session"
+  );
+  assert.equal(delMissingAck.ok, false);
+  assert.match(delMissingAck.error, /未找到/);
 
   // RPC delete_session without docKey returns all remaining sessions
   events.length = 0;
   send({
     type: "delete_session",
+    requestId: "req-del-alpha-2",
     workspacePath: tmpWsDir,
     sessionId: "sess-alpha-2",
   });
-  const afterDeleteList = await waitForEvent(
-    (e) => e.type === "sessions_list",
-    "sessions_list after unfiltered delete"
-  );
+  const [delAlpha2Ack, afterDeleteList] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-del-alpha-2",
+      "ack delete sess-alpha-2"
+    ),
+    waitForEvent(
+      (e) => e.type === "sessions_list",
+      "sessions_list after unfiltered delete"
+    ),
+  ]);
+  assert.equal(delAlpha2Ack.ok, true);
   assert.equal(afterDeleteList.sessions.length, 2);
   assert.ok(!afterDeleteList.sessions.some((s) => s.sessionId === "sess-alpha-2"));
 

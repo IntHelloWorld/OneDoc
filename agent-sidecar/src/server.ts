@@ -8,6 +8,7 @@ import { PiAuthManager } from "./authManager.js";
 import {
   emitEvent,
   isProviderMode,
+  validateInboundRpcCommand,
   type RpcCommand,
   type SidecarProviderConfig,
 } from "./protocol.js";
@@ -71,7 +72,7 @@ const agent = new Agent({
       const { compactedMessages, removedCount, summary } =
         await compactAgentTranscript({
           messages,
-          model: resolveActiveModel(config),
+          model: agent.state.model,
           streamFn,
           keepRecent: 8,
         });
@@ -253,6 +254,10 @@ async function handleCommand(cmd: RpcCommand): Promise<unknown> {
       currentSessionId = nextSessionId;
       config = {
         ...candidateConfig,
+        baseUrl:
+          candidateConfig.mode === "custom"
+            ? resolvedModel.baseUrl || candidateConfig.baseUrl
+            : "",
         api: resolvedModel.api as SidecarProviderConfig["api"],
         model: resolvedModel.id,
       };
@@ -346,7 +351,7 @@ async function handleCommand(cmd: RpcCommand): Promise<unknown> {
       }
       const res = await compactAgentTranscript({
         messages: agent.state.messages,
-        model: resolveActiveModel(config),
+        model: agent.state.model,
         streamFn,
         keepRecent: 6,
       });
@@ -450,10 +455,31 @@ async function handleCommand(cmd: RpcCommand): Promise<unknown> {
         cmd.workspacePath !== undefined
           ? cmd.workspacePath
           : config.workspacePath;
-      deleteSession(wsPath, cmd.sessionId);
+      if (!wsPath) {
+        throw new Error("未指定工作区路径，无法删除历史会话");
+      }
+      const deleted = deleteSession(wsPath, cmd.sessionId);
+      if (!deleted) {
+        throw new Error(`未找到可删除的历史会话: ${cmd.sessionId}`);
+      }
+      if (currentSessionId === cmd.sessionId) {
+        if (agent.state.isStreaming) {
+          agent.abort();
+          await agent.waitForIdle();
+        }
+        agent.reset();
+        currentSessionId = `session-${Date.now().toString(36)}`;
+        config = {
+          ...config,
+          sessionId: currentSessionId,
+        };
+        agent.sessionId = currentSessionId;
+        lastPersistedCount = agent.state.messages.length;
+        emitState();
+      }
       const sessions = listSessions(wsPath, cmd.docKey);
       emitEvent({ type: "sessions_list", sessions });
-      return { sessionId: cmd.sessionId };
+      return { sessionId: cmd.sessionId, deleted: true };
     }
 
     case "get_state": {
@@ -484,6 +510,11 @@ async function handleCommand(cmd: RpcCommand): Promise<unknown> {
       bridge.resolveHostResult(cmd.callId, cmd.result, cmd.isError);
       return undefined;
     }
+
+    default: {
+      const unknownType = (cmd as { type?: unknown })?.type;
+      throw new Error(`未实现的 RPC 指令: ${String(unknownType)}`);
+    }
   }
 }
 
@@ -495,9 +526,9 @@ const rl = readline.createInterface({
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
-  let parsed: RpcCommand;
+  let rawParsed: unknown;
   try {
-    parsed = JSON.parse(trimmed) as RpcCommand;
+    rawParsed = JSON.parse(trimmed);
   } catch (err) {
     emitEvent({
       type: "error",
@@ -506,21 +537,33 @@ rl.on("line", (line) => {
     return;
   }
 
-  const requestId =
-    "requestId" in parsed &&
-    typeof parsed.requestId === "string" &&
-    parsed.requestId.trim() &&
-    parsed.type !== "test_connection"
-      ? parsed.requestId
-      : undefined;
+  const validated = validateInboundRpcCommand(rawParsed);
+  if (!validated.ok) {
+    if (validated.requestId) {
+      emitEvent({
+        type: "command_result",
+        requestId: validated.requestId,
+        command: validated.commandName ?? "unknown",
+        ok: false,
+        error: validated.error,
+      });
+    } else {
+      emitEvent({
+        type: "error",
+        error: validated.error,
+      });
+    }
+    return;
+  }
 
-  void handleCommand(parsed).then(
+  const { command, requestId } = validated;
+  void handleCommand(command).then(
     (data) => {
       if (requestId) {
         emitEvent({
           type: "command_result",
           requestId,
-          command: parsed.type,
+          command: command.type,
           ok: true,
           ...(data !== undefined ? { data } : {}),
         });
@@ -532,7 +575,7 @@ rl.on("line", (line) => {
         emitEvent({
           type: "command_result",
           requestId,
-          command: parsed.type,
+          command: command.type,
           ok: false,
           error: message,
         });
