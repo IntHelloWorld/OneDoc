@@ -332,7 +332,7 @@ export function TitleBar() {
             setSidebarTab("lint");
             void runDocumentLint();
           }}
-          disabled={isReadOnlyExternal}
+          disabled={isReadOnlyExternal || isPlainTextJson}
           title="运行排版合规定检并切换至合规面板"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer disabled:opacity-35 disabled:pointer-events-none ${
             sidebarTab === "lint"

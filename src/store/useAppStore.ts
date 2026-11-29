@@ -599,6 +599,15 @@ function isPlainTextJsonFile(
   return kind === "txt" && fileName.trim().toLowerCase().endsWith(".json");
 }
 
+function isNonSemanticDocument(
+  kind: FileKind | "welcome",
+  fileName: string
+): boolean {
+  return (
+    isPlainTextJsonFile(kind, fileName) || kind === "docx" || kind === "pdf"
+  );
+}
+
 function collectBaselineBlockIds(
   doc: DocDocument,
   pendingDiff: PendingDiff | null
@@ -1366,27 +1375,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prevStyle = get().getActiveStyle();
     const effective = computeCachedEffectiveStyle(nextSnap, nextOverrides);
     const curDoc = get().document;
-    const norm = normalizeBlocksAgainstProfile(curDoc.blocks, effective, {
-      migrateLegacyNum: true,
-    });
-    const blocksChanged = norm.blocks !== curDoc.blocks;
-    const nextDoc: DocDocument = {
-      ...curDoc,
-      styleProfileId: nextSnap.id,
-      blocks: norm.blocks,
-      updatedAt: new Date().toISOString(),
-    };
+    const kind = get().activeFileKind;
+    const skipDocMutation = isNonSemanticDocument(kind, get().activeFileName);
 
-    const prevNumbers = computeHeadingNumbers(curDoc.blocks, prevStyle.numbering);
-    const nextNumbers = computeHeadingNumbers(norm.blocks, effective.numbering);
+    const norm = skipDocMutation
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc: DocDocument = skipDocMutation
+      ? curDoc
+      : {
+          ...curDoc,
+          styleProfileId: nextSnap.id,
+          blocks: norm.blocks,
+          updatedAt: blocksChanged ? new Date().toISOString() : curDoc.updatedAt,
+        };
+
+    const prevNumbers = skipDocMutation
+      ? new Map<string, string>()
+      : computeHeadingNumbers(curDoc.blocks, prevStyle.numbering);
+    const nextNumbers = skipDocMutation
+      ? new Map<string, string>()
+      : computeHeadingNumbers(norm.blocks, effective.numbering);
     const refHits =
-      prevStyle.numbering.enabled && effective.numbering.enabled
+      !skipDocMutation &&
+      prevStyle.numbering.enabled &&
+      effective.numbering.enabled
         ? findReferencesToChangedNumbers(norm.blocks, prevNumbers, nextNumbers)
         : [];
 
-    const kind = get().activeFileKind;
-    const isJson = isPlainTextJsonFile(kind, get().activeFileName);
-    const nextOdXml = isJson
+    const nextOdXml = skipDocMutation
       ? get().odDocXml
       : serializeBlocksWithLineMap(nextDoc.blocks, { profile: effective }).xml;
 
@@ -1397,7 +1417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       templateUpgradeBanner: null,
       document: nextDoc,
       odDocXml: nextOdXml,
-      rawText: isJson
+      rawText: skipDocMutation
         ? get().rawText
         : serializeDocumentToRawText(nextDoc, kind),
       undoStack: blocksChanged
@@ -1409,9 +1429,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(blocksChanged
         ? { docContentVersion: get().docContentVersion + 1 }
         : {}),
-      isDirty: kind === "od" ? true : get().isDirty,
+      isDirty: !skipDocMutation && kind === "od" ? true : get().isDirty,
     });
-    scheduleAutoSaveIfNeeded(get);
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
 
     if (refHits.length > 0) {
       get().showToast(
@@ -1442,9 +1464,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const state = get();
     const kind = state.activeFileKind;
-    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
     const curDoc = state.document;
-    const norm = isJson
+    const norm = skipDocMutation
       ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
       : normalizeBlocksAgainstProfile(curDoc.blocks, applied.effective, {
           migrateLegacyNum: true,
@@ -1453,7 +1475,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = isJson
+    const nextOdXml = skipDocMutation
       ? state.odDocXml
       : serializeBlocksWithLineMap(nextDoc.blocks, {
           profile: applied.effective,
@@ -1464,7 +1486,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText:
-        blocksChanged && !isJson
+        blocksChanged && !skipDocMutation
           ? serializeDocumentToRawText(nextDoc, kind)
           : state.rawText,
       styleVersion: state.styleVersion + 1,
@@ -1472,18 +1494,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
       isDirty:
-        state.activeFilePath !== null || kind === "od"
+        !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
           : state.isDirty,
     });
-    scheduleAutoSaveIfNeeded(get);
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
     return true;
   },
 
   resetStyleOverride: (pointer) => {
     const state = get();
     const kind = state.activeFileKind;
-    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
     const curDoc = state.document;
 
     let nextOverrides: DocStyleOverrides;
@@ -1507,7 +1531,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       nextEffective = check.effective;
     }
 
-    const norm = isJson
+    const norm = skipDocMutation
       ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
       : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
           migrateLegacyNum: true,
@@ -1516,7 +1540,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = isJson
+    const nextOdXml = skipDocMutation
       ? state.odDocXml
       : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextEffective })
           .xml;
@@ -1526,7 +1550,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText:
-        blocksChanged && !isJson
+        blocksChanged && !skipDocMutation
           ? serializeDocumentToRawText(nextDoc, kind)
           : state.rawText,
       styleVersion: state.styleVersion + 1,
@@ -1534,11 +1558,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
       isDirty:
-        state.activeFilePath !== null || kind === "od"
+        !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
           : state.isDirty,
     });
-    scheduleAutoSaveIfNeeded(get);
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
   },
 
   syncUpgradedTemplate: (resolutions) => {
@@ -1597,9 +1623,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const state = get();
     const kind = state.activeFileKind;
-    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
     const curDoc = state.document;
-    const norm = isJson
+    const norm = skipDocMutation
       ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
       : normalizeBlocksAgainstProfile(curDoc.blocks, finalCheck.effective, {
           migrateLegacyNum: true,
@@ -1608,7 +1634,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
       : curDoc;
-    const nextOdXml = isJson
+    const nextOdXml = skipDocMutation
       ? state.odDocXml
       : serializeBlocksWithLineMap(nextDoc.blocks, {
           profile: finalCheck.effective,
@@ -1622,7 +1648,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText:
-        blocksChanged && !isJson
+        blocksChanged && !skipDocMutation
           ? serializeDocumentToRawText(nextDoc, kind)
           : state.rawText,
       styleVersion: state.styleVersion + 1,
@@ -1630,11 +1656,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
       isDirty:
-        state.activeFilePath !== null || kind === "od"
+        !skipDocMutation && (state.activeFilePath !== null || kind === "od")
           ? true
           : state.isDirty,
     });
-    scheduleAutoSaveIfNeeded(get);
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
     get().showToast("success", `已同步模板「${nextSnap.name}」的最新更新`);
     return true;
   },
@@ -1756,26 +1784,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       return savedProfile;
     }
 
+    if (isNonSemanticDocument(state.activeFileKind, state.activeFileName)) {
+      set({ customStyles: next });
+      get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+      return savedProfile;
+    }
+
     const nextSnap = cloneStyleProfile(savedProfile);
-    const isJson = isPlainTextJsonFile(
-      state.activeFileKind,
-      state.activeFileName
-    );
-    const norm = isJson
-      ? { blocks: state.document.blocks, legacyNumMismatches: 0 }
-      : normalizeBlocksAgainstProfile(state.document.blocks, nextSnap, {
-          migrateLegacyNum: true,
-        });
+    const norm = normalizeBlocksAgainstProfile(state.document.blocks, nextSnap, {
+      migrateLegacyNum: true,
+    });
     const blocksChanged = norm.blocks !== state.document.blocks;
     const nextDoc: DocDocument = {
       ...state.document,
       styleProfileId: savedProfile.id,
       blocks: norm.blocks,
-      updatedAt: new Date().toISOString(),
+      updatedAt: blocksChanged ? new Date().toISOString() : state.document.updatedAt,
     };
-    const nextOdXml = isJson
-      ? state.odDocXml
-      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextSnap }).xml;
+    const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+      profile: nextSnap,
+    }).xml;
 
     set({
       customStyles: next,
@@ -1784,10 +1812,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       docOverrides: {},
       document: nextDoc,
       odDocXml: nextOdXml,
-      rawText:
-        blocksChanged && !isJson
-          ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
-          : state.rawText,
+      rawText: blocksChanged
+        ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
+        : state.rawText,
       styleVersion: state.styleVersion + 1,
       ...(blocksChanged
         ? { docContentVersion: state.docContentVersion + 1 }

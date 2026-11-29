@@ -1137,21 +1137,60 @@ export function PagedPreview({
 
   const isExcludedByDefaultTitle = useCallback(
     (h: HeadingBlock): boolean => {
+      if (h.level !== 1) return false;
       const clean = stripAutoNumberingPrefix(h.text, h.level, style.numbering, {
         allowGenericSafe: true,
       }).text.trim();
-      const compact = clean.replace(/\s+/g, "");
-      if (
-        NON_NUMBERED_HEADING_RE.test(clean) ||
-        NON_NUMBERED_HEADING_RE.test(compact)
-      ) {
-        return true;
+      if (!clean) return false;
+
+      if (style.numbering.unnumberedTitles === undefined) {
+        return NON_NUMBERED_HEADING_RE.test(clean);
       }
-      const list = style.numbering.unnumberedTitles ?? [];
-      return list.some((t) => {
-        const nt = t.trim().replace(/\s+/g, "");
-        return nt.length > 0 && (clean === t.trim() || compact === nt);
-      });
+      if (style.numbering.unnumberedTitles.length === 0) {
+        return false;
+      }
+
+      const normTitle = clean.replace(/\s+/g, " ").toLowerCase();
+      const compactTitle = clean.replace(/\s+/g, "").toLowerCase();
+
+      for (const rawEntry of style.numbering.unnumberedTitles) {
+        const entry = rawEntry.trim();
+        if (!entry) continue;
+        const normEntry = entry.replace(/\s+/g, " ").toLowerCase();
+        const compactEntry = entry.replace(/\s+/g, "").toLowerCase();
+
+        if (normTitle === normEntry || compactTitle === compactEntry) {
+          return true;
+        }
+        if (
+          compactEntry === "摘要" &&
+          /^(?:中英文|中文|英文|内容)?摘\s*要$/i.test(clean)
+        ) {
+          return true;
+        }
+        if (
+          compactEntry === "附录" &&
+          /^附\s*录(?:\s*[A-Za-z\d一二三四五六七八九十]+)?(?:\s*[:：].*)?$/i.test(
+            clean
+          )
+        ) {
+          return true;
+        }
+        if (
+          compactEntry === "附件" &&
+          /^附\s*件(?:\s*\d+)?(?:\s*[:：].*)?$/i.test(clean)
+        ) {
+          return true;
+        }
+        if (
+          compactEntry === "appendix" &&
+          /^appendix(?:\s+[A-Za-z\d]+)?(?:\s*[:：].*)?$/i.test(clean)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
     },
     [style.numbering]
   );

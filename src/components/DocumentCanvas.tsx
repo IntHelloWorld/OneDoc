@@ -25,6 +25,8 @@ import {
   buildOdPreviewCacheKey,
   odPreviewController,
 } from "../lib/odPreviewController";
+import { computeOdXmlRevision } from "../lib/odXmlCodec";
+import { computeStyleFingerprint } from "../lib/styleOverrides";
 import { isTauriRuntime } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type { DocDocument } from "../types/document";
@@ -81,6 +83,7 @@ function formatStyleValue(value: unknown): string {
 interface LiveOdDocxPreviewProps {
   visible: boolean;
   doc: DocDocument;
+  odDocXml: string;
   activeStyle: StyleProfile;
   odPath: string | null;
   workspacePath: string | null;
@@ -96,6 +99,7 @@ interface LiveOdDocxPreviewProps {
 function LiveOdDocxPreview({
   visible,
   doc,
+  odDocXml,
   activeStyle,
   odPath,
   workspacePath,
@@ -145,10 +149,18 @@ function LiveOdDocxPreview({
   }>({ width: 0, height: 0 });
 
   const assetsKey = useMemo(() => buildAssetsCacheKey(odAssets), [odAssets]);
+  const contentFingerprint = useMemo(
+    () => `${computeOdXmlRevision(odDocXml)}:${doc.title}`,
+    [docContentVersion, odDocXml, doc.title]
+  );
+  const styleFingerprint = useMemo(
+    () => computeStyleFingerprint(activeStyle).slice(0, 16),
+    [styleVersion, activeStyle]
+  );
   const targetCacheKey = buildOdPreviewCacheKey({
     odPath,
-    docContentVersion,
-    styleVersion,
+    docContentVersion: contentFingerprint,
+    styleVersion: styleFingerprint,
     assetsKey,
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
@@ -161,6 +173,8 @@ function LiveOdDocxPreview({
     workspacePath,
     docContentVersion,
     styleVersion,
+    contentFingerprint,
+    styleFingerprint,
     assetsKey,
     isAgentRunning,
     corruptError,
@@ -175,6 +189,8 @@ function LiveOdDocxPreview({
     workspacePath,
     docContentVersion,
     styleVersion,
+    contentFingerprint,
+    styleFingerprint,
     assetsKey,
     isAgentRunning,
     corruptError,
@@ -410,8 +426,8 @@ function LiveOdDocxPreview({
 
       const cached = odPreviewController.peek({
         odPath: latest.odPath,
-        docContentVersion: latest.docContentVersion,
-        styleVersion: latest.styleVersion,
+        docContentVersion: latest.contentFingerprint,
+        styleVersion: latest.styleFingerprint,
         assetsKey: latest.assetsKey,
       });
       if (cached) {
@@ -432,26 +448,17 @@ function LiveOdDocxPreview({
       }
       setError(null);
 
+      let bytes: Uint8Array;
       try {
-        const bytes = await odPreviewController.getOrCompile({
+        bytes = await odPreviewController.getOrCompile({
           odPath: latest.odPath,
-          docContentVersion: latest.docContentVersion,
-          styleVersion: latest.styleVersion,
+          docContentVersion: latest.contentFingerprint,
+          styleVersion: latest.styleFingerprint,
           assetsKey: latest.assetsKey,
           doc: latest.doc,
           style: latest.activeStyle,
           workspaceRoot: latest.workspacePath,
         });
-        if (renderGenRef.current !== gen) return;
-        const after = latestRef.current;
-        if (after.corruptError || after.targetCacheKey !== cacheKey) return;
-
-        if (after.visible) {
-          pendingBytesRef.current = null;
-          await applyBytesToDom(cacheKey, bytes, gen);
-        } else {
-          scheduleBackgroundDomRender(cacheKey, bytes, gen);
-        }
       } catch (e) {
         if (inProgressKeyRef.current === cacheKey) {
           inProgressKeyRef.current = null;
@@ -461,6 +468,29 @@ function LiveOdDocxPreview({
           setLoading(false);
           setUpdating(false);
         }
+        return;
+      }
+
+      if (inProgressKeyRef.current === cacheKey) {
+        inProgressKeyRef.current = null;
+      }
+      if (renderGenRef.current !== gen) {
+        return;
+      }
+      const after = latestRef.current;
+      if (after.corruptError || after.targetCacheKey !== cacheKey) {
+        if (inProgressKeyRef.current === null) {
+          setLoading(false);
+          setUpdating(false);
+        }
+        return;
+      }
+
+      if (after.visible) {
+        pendingBytesRef.current = null;
+        await applyBytesToDom(cacheKey, bytes, gen);
+      } else {
+        scheduleBackgroundDomRender(cacheKey, bytes, gen);
       }
     },
     [applyBytesToDom, scheduleBackgroundDomRender]
@@ -507,6 +537,7 @@ function LiveOdDocxPreview({
     if (corruptError) {
       clearDebounceTimer();
       clearIdleSchedule();
+      inProgressKeyRef.current = null;
       pendingBytesRef.current = null;
       setLoading(false);
       setUpdating(false);
@@ -1279,6 +1310,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
           <LiveOdDocxPreview
             visible={effectiveViewMode === "docx_preview"}
             doc={doc}
+            odDocXml={odDocXml}
             activeStyle={activeStyle}
             odPath={activeFilePath}
             workspacePath={workspacePath}
@@ -1322,6 +1354,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
             <LiveOdDocxPreview
               visible={true}
               doc={doc}
+              odDocXml={odDocXml}
               activeStyle={activeStyle}
               odPath={null}
               workspacePath={workspacePath}

@@ -209,16 +209,40 @@ export interface NormalizeAgainstProfileResult {
   legacyNumMismatches: number;
 }
 
+function textRunEqual(a: TextRun, b: TextRun): boolean {
+  if (a === b) return true;
+  return (
+    a.text === b.text &&
+    Boolean(a.bold) === Boolean(b.bold) &&
+    Boolean(a.italic) === Boolean(b.italic) &&
+    Boolean(a.underline) === Boolean(b.underline) &&
+    Boolean(a.code) === Boolean(b.code) &&
+    (a.color ?? undefined) === (b.color ?? undefined)
+  );
+}
+
+function runsListEqual(a: TextRun[], b: TextRun[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!textRunEqual(a[i], b[i])) return false;
+  }
+  return true;
+}
+
 function isExcludedHeadingTitle(
   text: string,
+  level: 1 | 2 | 3 | 4,
   numbering: HeadingNumbering
 ): boolean {
+  if (level !== 1) return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (NON_NUMBERED_HEADING_RE.test(trimmed)) {
-    return true;
+
+  if (numbering.unnumberedTitles === undefined) {
+    return NON_NUMBERED_HEADING_RE.test(trimmed);
   }
-  if (!numbering.unnumberedTitles || numbering.unnumberedTitles.length === 0) {
+  if (numbering.unnumberedTitles.length === 0) {
     return false;
   }
 
@@ -290,152 +314,191 @@ export function normalizeBlocksAgainstProfile(
       : null;
 
   let legacyNumMismatches = 0;
+  let anyChanged = false;
 
   const normalizedBlocks: DocBlock[] = blocks.map((block) => {
-    switch (block.type) {
-      case "heading": {
-        let nextText = block.text;
-        let nextNumPrefix = block.numPrefix;
-        let nextNumbered = block.numbered;
-        let changed = false;
+    const nextBlock = ((): DocBlock => {
+      switch (block.type) {
+        case "heading": {
+          let nextText = block.text;
+          let nextNumPrefix = block.numPrefix;
+          let nextNumbered = block.numbered;
+          let changed = false;
 
-        if (migrateLegacyNum && block.numPrefix) {
-          if (
-            !profile.numbering.enabled ||
-            !isHeadingLevelManaged(block.level, profile.numbering)
-          ) {
-            nextText = `${block.numPrefix}${block.text}`;
-            nextNumPrefix = undefined;
-            changed = true;
-          } else {
-            const expected = expectedNumbers?.get(block.id) ?? "";
-            if (block.numPrefix !== expected) {
-              legacyNumMismatches++;
+          if (migrateLegacyNum && block.numPrefix) {
+            if (
+              !profile.numbering.enabled ||
+              !isHeadingLevelManaged(block.level, profile.numbering)
+            ) {
+              nextText = `${block.numPrefix}${block.text}`;
+              nextNumPrefix = undefined;
+              changed = true;
+            } else {
+              const expected = expectedNumbers?.get(block.id) ?? "";
+              if (block.numPrefix !== expected) {
+                legacyNumMismatches++;
+              }
+              nextNumPrefix = undefined;
+              changed = true;
             }
-            nextNumPrefix = undefined;
+          }
+
+          if (
+            profile.numbering.enabled &&
+            block.numbered === true &&
+            !isExcludedHeadingTitle(nextText, block.level, profile.numbering)
+          ) {
+            nextNumbered = undefined;
             changed = true;
           }
+
+          if (!changed) {
+            return block;
+          }
+
+          const nextHeading: Extract<DocBlock, { type: "heading" }> = {
+            type: "heading",
+            id: block.id,
+            level: block.level,
+            text: nextText,
+          };
+          if (nextNumPrefix !== undefined) {
+            nextHeading.numPrefix = nextNumPrefix;
+          }
+          if (nextNumbered !== undefined) {
+            nextHeading.numbered = nextNumbered;
+          }
+          return nextHeading;
         }
 
-        if (
-          profile.numbering.enabled &&
-          block.numbered === true &&
-          !isExcludedHeadingTitle(nextText, profile.numbering)
-        ) {
-          nextNumbered = undefined;
-          changed = true;
-        }
-
-        if (!changed) {
-          return block;
-        }
-
-        const nextHeading: Extract<DocBlock, { type: "heading" }> = {
-          type: "heading",
-          id: block.id,
-          level: block.level,
-          text: nextText,
-        };
-        if (nextNumPrefix !== undefined) {
-          nextHeading.numPrefix = nextNumPrefix;
-        }
-        if (nextNumbered !== undefined) {
-          nextHeading.numbered = nextNumbered;
-        }
-        return nextHeading;
-      }
-
-      case "paragraph": {
-        const dropAlign = isDefaultParagraphAlign(block.align, profile);
-        const nextRuns = stripRedundantColorsFromRuns(
-          block.runs,
-          profile.typography.body.color,
-          true
-        );
-        const next: Extract<DocBlock, { type: "paragraph" }> = {
-          ...block,
-          runs: nextRuns,
-        };
-        if (dropAlign) {
-          delete next.align;
-        }
-        return next;
-      }
-
-      case "list": {
-        const nextItems = block.items.map((itemRuns) =>
-          stripRedundantColorsFromRuns(
-            itemRuns,
+        case "paragraph": {
+          const dropAlign = isDefaultParagraphAlign(block.align, profile);
+          const nextRuns = stripRedundantColorsFromRuns(
+            block.runs,
             profile.typography.body.color,
             true
-          )
-        );
-        return {
-          ...block,
-          items: nextItems,
-        };
-      }
-
-      case "table": {
-        let nextHeaderRuns = block.headerRuns?.map((cellRuns) =>
-          stripRedundantColorsFromRuns(
-            cellRuns,
-            profile.typography.tableHeader.color,
-            true
-          )
-        );
-        if (
-          nextHeaderRuns &&
-          !nextHeaderRuns.some(
-            (runs) => hasAnyRunFormatting(runs) || runs.length > 1
-          )
-        ) {
-          nextHeaderRuns = undefined;
+          );
+          const runsChanged = !runsListEqual(block.runs, nextRuns);
+          if (!dropAlign && !runsChanged) {
+            return block;
+          }
+          const next: Extract<DocBlock, { type: "paragraph" }> = {
+            ...block,
+            runs: runsChanged ? nextRuns : block.runs,
+          };
+          if (dropAlign) {
+            delete next.align;
+          }
+          return next;
         }
 
-        let nextRowRuns = block.rowRuns?.map((row) =>
-          row.map((cellRuns) =>
-            stripRedundantColorsFromRuns(
-              cellRuns,
-              profile.typography.tableCell.color,
+        case "list": {
+          let itemsChanged = false;
+          const nextItems = block.items.map((itemRuns) => {
+            const cleaned = stripRedundantColorsFromRuns(
+              itemRuns,
+              profile.typography.body.color,
               true
+            );
+            if (!runsListEqual(itemRuns, cleaned)) {
+              itemsChanged = true;
+              return cleaned;
+            }
+            return itemRuns;
+          });
+          if (!itemsChanged) {
+            return block;
+          }
+          return {
+            ...block,
+            items: nextItems,
+          };
+        }
+
+        case "table": {
+          let headerChanged = false;
+          let nextHeaderRuns = block.headerRuns?.map((cellRuns) => {
+            const cleaned = stripRedundantColorsFromRuns(
+              cellRuns,
+              profile.typography.tableHeader.color,
+              true
+            );
+            if (!runsListEqual(cellRuns, cleaned)) {
+              headerChanged = true;
+              return cleaned;
+            }
+            return cellRuns;
+          });
+          if (
+            nextHeaderRuns &&
+            !nextHeaderRuns.some(
+              (runs) => hasAnyRunFormatting(runs) || runs.length > 1
             )
-          )
-        );
-        if (
-          nextRowRuns &&
-          !nextRowRuns.some((row) =>
-            row.some((runs) => hasAnyRunFormatting(runs) || runs.length > 1)
-          )
-        ) {
-          nextRowRuns = undefined;
+          ) {
+            nextHeaderRuns = undefined;
+            headerChanged = true;
+          }
+
+          let rowsChanged = false;
+          let nextRowRuns = block.rowRuns?.map((row) =>
+            row.map((cellRuns) => {
+              const cleaned = stripRedundantColorsFromRuns(
+                cellRuns,
+                profile.typography.tableCell.color,
+                true
+              );
+              if (!runsListEqual(cellRuns, cleaned)) {
+                rowsChanged = true;
+                return cleaned;
+              }
+              return cellRuns;
+            })
+          );
+          if (
+            nextRowRuns &&
+            !nextRowRuns.some((row) =>
+              row.some((runs) => hasAnyRunFormatting(runs) || runs.length > 1)
+            )
+          ) {
+            nextRowRuns = undefined;
+            rowsChanged = true;
+          }
+
+          if (!headerChanged && !rowsChanged) {
+            return block;
+          }
+
+          const nextTable: Extract<DocBlock, { type: "table" }> = {
+            ...block,
+          };
+          if (nextHeaderRuns) nextTable.headerRuns = nextHeaderRuns;
+          else delete nextTable.headerRuns;
+          if (nextRowRuns) nextTable.rowRuns = nextRowRuns;
+          else delete nextTable.rowRuns;
+          return nextTable;
         }
 
-        const nextTable: Extract<DocBlock, { type: "table" }> = {
-          ...block,
-        };
-        if (nextHeaderRuns) nextTable.headerRuns = nextHeaderRuns;
-        else delete nextTable.headerRuns;
-        if (nextRowRuns) nextTable.rowRuns = nextRowRuns;
-        else delete nextTable.rowRuns;
-        return nextTable;
-      }
+        case "image": {
+          if (!isDefaultImageAlign(block.align)) {
+            return block;
+          }
+          const { align: _omit, ...rest } = block;
+          return rest;
+        }
 
-      case "image": {
-        if (!isDefaultImageAlign(block.align)) {
+        default:
           return block;
-        }
-        const { align: _omit, ...rest } = block;
-        return rest;
       }
+    })();
 
-      default:
-        return block;
+    if (nextBlock !== block) {
+      anyChanged = true;
     }
+    return nextBlock;
   });
 
   return {
-    blocks: normalizedBlocks,
+    blocks: anyChanged ? normalizedBlocks : blocks,
     legacyNumMismatches,
   };
 }
