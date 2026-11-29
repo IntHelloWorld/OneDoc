@@ -15,10 +15,10 @@ import {
   readAuthMapSync,
   resolveRealAuthFilePath,
   writeBufferFullSync,
-} from "../dist/credentialStore.js";
+} from "../dist/credentials/index.js";
 
 const credentialStoreDistUrl = new URL(
-  "../dist/credentialStore.js",
+  "../dist/credentials/index.js",
   import.meta.url
 ).href;
 

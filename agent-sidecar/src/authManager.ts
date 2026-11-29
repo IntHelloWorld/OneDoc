@@ -8,7 +8,7 @@ import type {
   AtomicCredentialStore,
   ClearApiKeyResult,
   ConditionalDeleteResult,
-} from "./credentialStore.js";
+} from "./credentials/index.js";
 import type { RpcEvent, SerializedAuthPrompt } from "./protocol/index.js";
 import { emitEvent } from "./transport.js";
 import { listProvidersCatalog } from "./streamRouter.js";

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
-import { FileCredentialStore } from "../dist/credentialStore.js";
+import { FileCredentialStore } from "../dist/credentials/index.js";
 import { createSidecarRuntime } from "../dist/server.js";
 import {
   appendSessionMessages,

@@ -16,7 +16,7 @@ import * as openAIResponsesApi from "@earendil-works/pi-ai/api/openai-responses"
 import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as googleApi from "@earendil-works/pi-ai/api/google-generative-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { FileCredentialStore, getAuthFilePath } from "./credentialStore.js";
+import { FileCredentialStore, getAuthFilePath } from "./credentials/index.js";
 import {
   isCustomApiProtocol,
   isProviderMode,

@@ -8,7 +8,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { createProvider } from "@earendil-works/pi-ai";
 import * as openAICompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
 import { PiAuthManager } from "../dist/authManager.js";
-import { FileCredentialStore } from "../dist/credentialStore.js";
+import { FileCredentialStore } from "../dist/credentials/index.js";
 import { createSidecarRuntime } from "../dist/server.js";
 import {
   appendSessionMessages,

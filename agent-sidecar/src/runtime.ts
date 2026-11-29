@@ -6,7 +6,7 @@ import {
   type Model,
 } from "@earendil-works/pi-ai";
 import { PiAuthManager } from "./authManager.js";
-import type { AtomicCredentialStore } from "./credentialStore.js";
+import type { AtomicCredentialStore } from "./credentials/index.js";
 import {
   isProviderMode,
   validateInboundRpcCommand,
