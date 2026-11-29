@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test test/credential-store.test.mjs test/auth-channels.test.mjs test/provider-utils.test.mjs test/tools-and-compaction.test.mjs test/unit/protocol.test.mjs test/agent-engine.test.mjs && node test/rpc-smoke.mjs"
+    "test": "node --test test/credential-store.test.mjs test/auth-channels.test.mjs test/provider-utils.test.mjs test/tools-and-compaction.test.mjs test/unit/protocol.test.mjs test/unit/runtime.test.mjs test/unit/transport.test.mjs test/agent-engine.test.mjs && node test/rpc-smoke.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
