@@ -33,13 +33,21 @@ import {
   Underline,
   X,
 } from "lucide-react";
-import { splitHeadingNumPrefix } from "../lib/headingNumbering";
+import {
+  computeHeadingDisplay,
+  isHeadingLevelManaged,
+  NON_NUMBERED_HEADING_RE,
+  splitHeadingNumPrefix,
+  stripAutoNumberingPrefix,
+} from "../lib/headingNumbering";
 import { parseInlineRuns, runsToMarkdown } from "../lib/markdownCodec";
 import {
   buildFontFamily,
+  getHeadingDisplayPrefix,
   getHeadingDisplayText,
   getPageSheetStyle,
   specToCss,
+  type HeadingDisplayMap,
 } from "../lib/styleCssMapper";
 import {
   isTauriRuntime,
@@ -446,6 +454,7 @@ function BlockContent({
   allHeadings,
   onJumpToHeading,
   highlight,
+  headingDisplayMap,
 }: {
   block: DocBlock;
   style: StyleProfile;
@@ -453,6 +462,7 @@ function BlockContent({
   allHeadings: HeadingBlock[];
   onJumpToHeading: (id: string) => void;
   highlight?: HighlightConfig;
+  headingDisplayMap?: HeadingDisplayMap;
 }) {
   switch (block.type) {
     case "title":
@@ -478,15 +488,28 @@ function BlockContent({
           : block.level === 3
           ? style.typography.h3
           : style.typography.h4;
-      const displayText = getHeadingDisplayText(block);
+      const headingPrefix = getHeadingDisplayPrefix(
+        block,
+        headingDisplayMap,
+        style.numbering
+      );
+      const displayText = getHeadingDisplayText(
+        block,
+        headingDisplayMap,
+        style.numbering
+      );
+      const headingBody =
+        headingPrefix && displayText.startsWith(headingPrefix)
+          ? displayText.slice(headingPrefix.length)
+          : displayText;
       return (
         <div style={specToCss(spec)}>
           {highlight ? (
             renderHighlightedText(displayText, highlight)
           ) : (
             <>
-              {block.numPrefix && <span>{block.numPrefix}</span>}
-              {block.text}
+              {headingPrefix && <span>{headingPrefix}</span>}
+              {headingBody}
             </>
           )}
         </div>
@@ -790,7 +813,11 @@ function BlockContent({
           ) : (
             <ul className="space-y-1">
               {entries.map((h) => {
-                const label = getHeadingDisplayText(h);
+                const label = getHeadingDisplayText(
+                  h,
+                  headingDisplayMap,
+                  style.numbering
+                );
                 return (
                   <li key={h.id}>
                     <button
@@ -899,10 +926,13 @@ function getInlineDiffStyle(
 function renderInlineDiffSpans(
   spans: InlineDiffSpan[],
   block: DocBlock | undefined,
-  style: StyleProfile
+  style: StyleProfile,
+  headingDisplayMap?: HeadingDisplayMap
 ) {
   const headingPrefix =
-    block?.type === "heading" && block.numPrefix ? block.numPrefix : "";
+    block?.type === "heading"
+      ? getHeadingDisplayPrefix(block, headingDisplayMap, style.numbering)
+      : "";
   return (
     <div
       style={getInlineDiffStyle(block, style)}
@@ -1066,13 +1096,146 @@ export function PagedPreview({
   const scaledWidth = Math.ceil(naturalWidth * zoom);
   const scaledHeight = Math.ceil(naturalHeight * zoom);
 
+  const baseHeadingDisplayMap = useMemo(
+    () => computeHeadingDisplay(doc.blocks, style.numbering),
+    [doc.blocks, style.numbering]
+  );
+
+  const proposedHeadingDisplayMap = useMemo(
+    () =>
+      pendingDiff
+        ? computeHeadingDisplay(pendingDiff.proposedBlocks, style.numbering)
+        : baseHeadingDisplayMap,
+    [pendingDiff, baseHeadingDisplayMap, style.numbering]
+  );
+
+  const [headingContextMenu, setHeadingContextMenu] = useState<{
+    blockId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!headingContextMenu) return;
+    const closeMenu = () => setHeadingContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHeadingContextMenu(null);
+    };
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("contextmenu", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("contextmenu", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [headingContextMenu]);
+
+  const isExcludedByDefaultTitle = useCallback(
+    (h: HeadingBlock): boolean => {
+      const clean = stripAutoNumberingPrefix(h.text, h.level, style.numbering, {
+        allowGenericSafe: true,
+      }).text.trim();
+      const compact = clean.replace(/\s+/g, "");
+      if (
+        NON_NUMBERED_HEADING_RE.test(clean) ||
+        NON_NUMBERED_HEADING_RE.test(compact)
+      ) {
+        return true;
+      }
+      const list = style.numbering.unnumberedTitles ?? [];
+      return list.some((t) => {
+        const nt = t.trim().replace(/\s+/g, "");
+        return nt.length > 0 && (clean === t.trim() || compact === nt);
+      });
+    },
+    [style.numbering]
+  );
+
+  const isHeadingExcludedFromNumbering = useCallback(
+    (h: HeadingBlock): boolean => {
+      if (h.numbered === false) return true;
+      if (
+        style.numbering.enabled &&
+        isHeadingLevelManaged(h.level, style.numbering) &&
+        h.numbered !== true &&
+        isExcludedByDefaultTitle(h)
+      ) {
+        return true;
+      }
+      return false;
+    },
+    [style.numbering, isExcludedByDefaultTitle]
+  );
+
+  const toggleHeadingNumbered = (blockId: string) => {
+    if (pendingDiff) return;
+    let nextExcluded = false;
+    const nextBlocks = doc.blocks.map((item) => {
+      if (item.id !== blockId || item.type !== "heading") return item;
+      const currentlyExcluded = isHeadingExcludedFromNumbering(item);
+      nextExcluded = !currentlyExcluded;
+      const nextHeading: HeadingBlock = { ...item };
+      if (currentlyExcluded) {
+        if (style.numbering.enabled && isExcludedByDefaultTitle(item)) {
+          nextHeading.numbered = true;
+        } else {
+          delete nextHeading.numbered;
+        }
+        if (
+          style.numbering.enabled &&
+          isHeadingLevelManaged(item.level, style.numbering)
+        ) {
+          delete nextHeading.numPrefix;
+        }
+      } else {
+        nextHeading.numbered = false;
+        delete nextHeading.numPrefix;
+      }
+      return nextHeading;
+    });
+    updateDocument({ ...doc, blocks: nextBlocks }, true);
+    setHeadingContextMenu(null);
+    showToast(
+      "info",
+      nextExcluded ? "已将该标题设为不参与编号" : "已恢复该标题参与自动编号"
+    );
+  };
+
   const beginInlineEdit = (b: DocBlock) => {
     if (b.type === "title" || b.type === "subtitle") {
       setEditingId(b.id);
       setEditDraft(b.text);
     } else if (b.type === "heading") {
       setEditingId(b.id);
-      setEditDraft(getHeadingDisplayText(b));
+      if (
+        style.numbering.enabled &&
+        isHeadingLevelManaged(b.level, style.numbering)
+      ) {
+        const autoPrefix = getHeadingDisplayPrefix(
+          b,
+          proposedHeadingDisplayMap,
+          style.numbering
+        );
+        const fullText = getHeadingDisplayText(
+          b,
+          proposedHeadingDisplayMap,
+          style.numbering
+        );
+        const cleanText =
+          autoPrefix && fullText.startsWith(autoPrefix)
+            ? fullText.slice(autoPrefix.length)
+            : fullText;
+        setEditDraft(cleanText);
+      } else {
+        setEditDraft(
+          getHeadingDisplayText(b, proposedHeadingDisplayMap, style.numbering)
+        );
+      }
     } else if (b.type === "paragraph") {
       setEditingId(b.id);
       setEditDraft(runsToMarkdown(b.runs));
@@ -1102,6 +1265,14 @@ export function PagedPreview({
         return { ...item, text: editDraft };
       }
       if (item.type === "heading") {
+        if (
+          style.numbering.enabled &&
+          isHeadingLevelManaged(item.level, style.numbering)
+        ) {
+          const nextHeading: HeadingBlock = { ...item, text: editDraft };
+          delete nextHeading.numPrefix;
+          return nextHeading;
+        }
         if (item.numbered === false) {
           const nextHeading: HeadingBlock = { ...item, text: editDraft };
           delete nextHeading.numPrefix;
@@ -1421,6 +1592,17 @@ export function PagedPreview({
           e.stopPropagation();
           if (!pendingDiff && canInlineEdit) beginInlineEdit(b);
         }}
+        onContextMenu={(e) => {
+          if (b.type === "heading" && !pendingDiff && !isEditing) {
+            e.preventDefault();
+            e.stopPropagation();
+            setHeadingContextMenu({
+              blockId: b.id,
+              x: e.clientX,
+              y: e.clientY,
+            });
+          }
+        }}
         className={`relative group rounded-lg transition-all duration-150 px-2 -mx-2 ${
           isPulsed
             ? "ring-2 ring-indigo-500/80 bg-indigo-50/45 shadow-[0_0_0_4px_rgba(99,102,241,0.12)]"
@@ -1429,21 +1611,46 @@ export function PagedPreview({
             : "hover:ring-1 hover:ring-zinc-300/75 hover:bg-zinc-900/[0.015]"
         }`}
       >
-        {/* Subtle hover AI cue when unselected */}
+        {/* Subtle hover cues when unselected */}
         {!isSelected && !isEditing && !pendingDiff && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleBlockSelection(b.id, false);
-              onFocusPromptForBlock?.(b.id);
-            }}
-            title="让 Agent 改写此区块"
-            className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/95 backdrop-blur-xs border border-zinc-200/85 shadow-2xs text-[10px] font-medium text-indigo-600 hover:bg-indigo-50/90 hover:border-indigo-200/80 cursor-pointer select-none"
-          >
-            <Sparkles className="w-2.5 h-2.5" />
-            <span>AI</span>
-          </button>
+          <div className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 select-none">
+            {b.type === "heading" && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleHeadingNumbered(b.id);
+                }}
+                title={
+                  isHeadingExcludedFromNumbering(b)
+                    ? "恢复此标题参与编号"
+                    : "将此标题设为不参与编号"
+                }
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-md border shadow-2xs text-[10px] font-medium cursor-pointer ${
+                  isHeadingExcludedFromNumbering(b)
+                    ? "bg-amber-50/95 border-amber-200/85 text-amber-700 hover:bg-amber-100/90"
+                    : "bg-white/95 backdrop-blur-xs border-zinc-200/85 text-zinc-600 hover:bg-zinc-100/90 hover:text-zinc-900"
+                }`}
+              >
+                {isHeadingExcludedFromNumbering(b)
+                  ? "恢复参与编号"
+                  : "此标题不参与编号"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleBlockSelection(b.id, false);
+                onFocusPromptForBlock?.(b.id);
+              }}
+              title="让 Agent 改写此区块"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/95 backdrop-blur-xs border border-zinc-200/85 shadow-2xs text-[10px] font-medium text-indigo-600 hover:bg-indigo-50/90 hover:border-indigo-200/80 cursor-pointer"
+            >
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>AI</span>
+            </button>
+          </div>
         )}
 
         {/* Elevated AI-native floating pill toolbar when selected */}
@@ -1462,6 +1669,32 @@ export function PagedPreview({
             </button>
 
             <div className="h-3.5 w-px bg-zinc-200/85 mx-0.5" />
+
+            {b.type === "heading" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => toggleHeadingNumbered(b.id)}
+                  title={
+                    isHeadingExcludedFromNumbering(b)
+                      ? "恢复此标题参与编号"
+                      : "将此标题设为不参与编号"
+                  }
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+                    isHeadingExcludedFromNumbering(b)
+                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100/80"
+                      : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100"
+                  }`}
+                >
+                  <span>
+                    {isHeadingExcludedFromNumbering(b)
+                      ? "恢复参与编号"
+                      : "此标题不参与编号"}
+                  </span>
+                </button>
+                <div className="h-3.5 w-px bg-zinc-200/85 mx-0.5" />
+              </>
+            )}
 
             {canInlineEdit && (
               <button
@@ -1601,6 +1834,39 @@ export function PagedPreview({
               onClick={(e) => e.stopPropagation()}
               className="no-print my-1.5 p-2.5 rounded-xl border border-indigo-300/80 bg-white shadow-[0_6px_20px_-6px_rgba(79,70,229,0.14)] ring-2 ring-indigo-500/10 space-y-2"
             >
+              {b.type === "heading" &&
+                style.numbering.enabled &&
+                isHeadingLevelManaged(b.level, style.numbering) &&
+                (() => {
+                  const autoPrefix = getHeadingDisplayPrefix(
+                    b,
+                    proposedHeadingDisplayMap,
+                    style.numbering
+                  );
+                  const excluded = isHeadingExcludedFromNumbering(b);
+                  return (
+                    <div className="flex items-center justify-between gap-2 pb-1 border-b border-zinc-100 text-[11px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-zinc-400 shrink-0 select-none">
+                          自动编号
+                        </span>
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 font-mono select-none"
+                          title="自动编号由当前样式实时计算，不可在此编辑"
+                        >
+                          {autoPrefix.trim() || "不参与编号"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleHeadingNumbered(b.id)}
+                        className="text-[11px] text-indigo-600 hover:text-indigo-700 font-medium cursor-pointer shrink-0"
+                      >
+                        {excluded ? "恢复参与编号" : "此标题不参与编号"}
+                      </button>
+                    </div>
+                  );
+                })()}
               {b.type === "paragraph" && (
                 <div className="flex items-center justify-between gap-2 pb-1 border-b border-zinc-100">
                   <div className="flex items-center gap-1">
@@ -1715,6 +1981,7 @@ export function PagedPreview({
             allHeadings={allHeadings}
             onJumpToHeading={requestScrollToBlock}
             highlight={makeHighlight(b.id)}
+            headingDisplayMap={proposedHeadingDisplayMap}
           />
         )}
       </div>
@@ -1823,7 +2090,18 @@ export function PagedPreview({
       isMod &&
       entry.oldBlock?.type === "heading" &&
       entry.newBlock?.type === "heading" &&
-      (entry.oldBlock.numPrefix ?? "") !== (entry.newBlock.numPrefix ?? "");
+      (getHeadingDisplayPrefix(
+        entry.oldBlock,
+        baseHeadingDisplayMap,
+        style.numbering
+      ) !==
+        getHeadingDisplayPrefix(
+          entry.newBlock,
+          proposedHeadingDisplayMap,
+          style.numbering
+        ) ||
+        (entry.oldBlock.numbered ?? null) !==
+          (entry.newBlock.numbered ?? null));
     const hasInlineDiff = Boolean(
       isMod &&
         entry.inlineDiff &&
@@ -1911,7 +2189,8 @@ export function PagedPreview({
           renderInlineDiffSpans(
             entry.inlineDiff,
             entry.newBlock ?? entry.oldBlock,
-            style
+            style,
+            entry.newBlock ? proposedHeadingDisplayMap : baseHeadingDisplayMap
           )
         ) : (
           <>
@@ -1923,6 +2202,7 @@ export function PagedPreview({
                   odAssets={odAssets}
                   allHeadings={allHeadings}
                   onJumpToHeading={requestScrollToBlock}
+                  headingDisplayMap={baseHeadingDisplayMap}
                 />
               </div>
             )}
@@ -1935,6 +2215,7 @@ export function PagedPreview({
                   odAssets={odAssets}
                   allHeadings={allHeadings}
                   onJumpToHeading={requestScrollToBlock}
+                  headingDisplayMap={proposedHeadingDisplayMap}
                 />
               </div>
             )}
@@ -2310,6 +2591,40 @@ export function PagedPreview({
           </div>
         </div>
       </div>
+
+      {headingContextMenu &&
+        (() => {
+          const targetHeading = doc.blocks.find(
+            (item): item is HeadingBlock =>
+              item.id === headingContextMenu.blockId && item.type === "heading"
+          );
+          if (!targetHeading) return null;
+          const excluded = isHeadingExcludedFromNumbering(targetHeading);
+          const left =
+            typeof window !== "undefined"
+              ? Math.min(headingContextMenu.x, window.innerWidth - 200)
+              : headingContextMenu.x;
+          const top =
+            typeof window !== "undefined"
+              ? Math.min(headingContextMenu.y, window.innerHeight - 56)
+              : headingContextMenu.y;
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{ left, top }}
+              className="no-print fixed z-50 min-w-[172px] p-1 rounded-xl bg-white/95 backdrop-blur-md border border-zinc-200/85 shadow-[0_10px_28px_-6px_rgba(15,23,42,0.18),0_2px_6px_rgba(15,23,42,0.08)] text-xs select-none"
+            >
+              <button
+                type="button"
+                onClick={() => toggleHeadingNumbered(targetHeading.id)}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-700 hover:bg-indigo-50/85 hover:text-indigo-700 font-medium transition-colors cursor-pointer"
+              >
+                {excluded ? "恢复参与编号" : "此标题不参与编号"}
+              </button>
+            </div>
+          );
+        })()}
     </div>
   );
 }

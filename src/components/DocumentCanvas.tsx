@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import {
   AlertTriangle,
-  ArrowRightLeft,
   ChevronDown,
   ChevronRight,
   Code2,
@@ -21,7 +20,12 @@ import {
   paginateDocxContainer,
   waitForDocxResources,
 } from "../lib/docxPaginator";
-import { compileOdPreviewBase64, isTauriRuntime } from "../lib/tauriBridge";
+import {
+  buildAssetsCacheKey,
+  buildOdPreviewCacheKey,
+  odPreviewController,
+} from "../lib/odPreviewController";
+import { isTauriRuntime } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type { DocDocument } from "../types/document";
 import type { StyleProfile } from "../types/style";
@@ -46,15 +50,6 @@ function clampDocxZoom(value: number): number {
     Math.round(Math.min(MAX_DOCX_ZOOM, Math.max(MIN_DOCX_ZOOM, value)) * 100) /
     100
   );
-}
-
-function base64ToUint8Array(base64: string): Uint8Array {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
 }
 
 function formatRecoveryTimestamp(iso: string): string {
@@ -84,31 +79,61 @@ function formatStyleValue(value: unknown): string {
 }
 
 interface LiveOdDocxPreviewProps {
+  visible: boolean;
   doc: DocDocument;
   activeStyle: StyleProfile;
   odPath: string | null;
   workspacePath: string | null;
   fileName: string;
+  docContentVersion: number;
+  styleVersion: number;
+  odAssets: Record<string, string>;
+  isAgentRunning: boolean;
   corruptError: string | null;
   onSwitchToSource: () => void;
-  onSwitchToSemantic: () => void;
 }
 
 function LiveOdDocxPreview({
+  visible,
   doc,
   activeStyle,
   odPath,
   workspacePath,
   fileName,
+  docContentVersion,
+  styleVersion,
+  odAssets,
+  isAgentRunning,
   corruptError,
   onSwitchToSource,
-  onSwitchToSemantic,
 }: LiveOdDocxPreviewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const stagingRef = useRef<HTMLDivElement | null>(null);
+
+  const renderGenRef = useRef(0);
+  const prevDocIdentityRef = useRef<string | null>(null);
+  const prevReloadNonceRef = useRef(0);
+  const prevVisibleRef = useRef(visible);
+
+  const renderedKeyRef = useRef<string | null>(null);
+  const inProgressKeyRef = useRef<string | null>(null);
+  const pendingBytesRef = useRef<{
+    cacheKey: string;
+    bytes: Uint8Array;
+  } | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const idleHandleRef = useRef<{
+    kind: "raf" | "idle" | "timeout";
+    id: number;
+  } | null>(null);
+
   const hasInitializedZoomRef = useRef(false);
+  const userAdjustedZoomRef = useRef(false);
+  const pageCountRef = useRef(0);
 
   const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(0.9);
   const [pageCount, setPageCount] = useState(0);
@@ -119,11 +144,66 @@ function LiveOdDocxPreview({
     height: number;
   }>({ width: 0, height: 0 });
 
-  const desktopRuntime = isTauriRuntime();
+  const assetsKey = useMemo(() => buildAssetsCacheKey(odAssets), [odAssets]);
+  const targetCacheKey = buildOdPreviewCacheKey({
+    odPath,
+    docContentVersion,
+    styleVersion,
+    assetsKey,
+  });
+  const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
 
-  useEffect(() => {
-    hasInitializedZoomRef.current = false;
-  }, [doc.id, odPath]);
+  const latestRef = useRef({
+    visible,
+    doc,
+    activeStyle,
+    odPath,
+    workspacePath,
+    docContentVersion,
+    styleVersion,
+    assetsKey,
+    isAgentRunning,
+    corruptError,
+    targetCacheKey,
+    docIdentityKey,
+  });
+  latestRef.current = {
+    visible,
+    doc,
+    activeStyle,
+    odPath,
+    workspacePath,
+    docContentVersion,
+    styleVersion,
+    assetsKey,
+    isAgentRunning,
+    corruptError,
+    targetCacheKey,
+    docIdentityKey,
+  };
+
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const clearIdleSchedule = useCallback(() => {
+    const handle = idleHandleRef.current;
+    if (!handle) return;
+    idleHandleRef.current = null;
+    if (handle.kind === "raf") {
+      cancelAnimationFrame(handle.id);
+    } else if (handle.kind === "idle") {
+      const win = window as Window & {
+        cancelIdleCallback?: (id: number) => void;
+      };
+      win.cancelIdleCallback?.(handle.id);
+    } else {
+      window.clearTimeout(handle.id);
+    }
+  }, []);
 
   const measureNaturalSize = useCallback(() => {
     const host = hostRef.current;
@@ -166,110 +246,385 @@ function LiveOdDocxPreview({
     [naturalSize.width]
   );
 
-  // Debounced (250ms) in-memory Rust DOCX compile + docx-preview pagination with cancellation guard
-  useEffect(() => {
-    if (corruptError) {
-      setLoading(false);
+  const applyBytesToDom = useCallback(
+    async (cacheKey: string, bytes: Uint8Array, gen: number) => {
+      const host = hostRef.current;
+      const staging = stagingRef.current;
+      if (!host || !staging) return;
+      if (renderGenRef.current !== gen) return;
+
+      const isSameDocUpdate =
+        pageCountRef.current > 0 && host.childNodes.length > 0;
+      const renderTarget = isSameDocUpdate ? staging : host;
+
+      inProgressKeyRef.current = cacheKey;
+      if (!isSameDocUpdate) {
+        setLoading(true);
+      } else {
+        setUpdating(true);
+      }
       setError(null);
-      return;
-    }
 
-    if (!desktopRuntime) {
-      setLoading(false);
-      setError(null);
-      setPageCount(0);
-      setCurrentPage(1);
-      return;
-    }
+      try {
+        renderTarget.innerHTML = "";
+        const buf = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength
+        );
 
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    const timer = window.setTimeout(() => {
-      const runCompile = async () => {
-        if (cancelled || !hostRef.current) return;
-        try {
-          const b64 = await compileOdPreviewBase64(
-            doc,
-            activeStyle,
-            odPath,
-            workspacePath
-          );
-          if (cancelled || !hostRef.current) return;
-
-          const bytes = base64ToUint8Array(b64);
-          hostRef.current.innerHTML = "";
-
-          await renderAsync(bytes.buffer, hostRef.current, undefined, {
-            inWrapper: true,
-            ignoreWidth: false,
-            ignoreHeight: false,
-            breakPages: true,
-            renderHeaders: true,
-            renderFooters: true,
-            useBase64URL: true,
-          });
-          if (cancelled || !hostRef.current) return;
-
-          await waitForDocxResources(hostRef.current);
-          if (cancelled || !hostRef.current) return;
-
-          const result = paginateDocxContainer(hostRef.current);
-          if (cancelled || !hostRef.current) return;
-
-          setPageCount(result.pageCount);
-          setCurrentPage((prev) =>
-            result.pageCount > 0
-              ? Math.min(Math.max(1, prev), result.pageCount)
-              : 0
-          );
-
-          const measured = measureNaturalSize();
-          const docWidth = measured.width || result.pageWidthPx;
-          if (
-            !hasInitializedZoomRef.current &&
-            scrollRef.current &&
-            docWidth > 0
-          ) {
-            hasInitializedZoomRef.current = true;
-            const availableWidth = Math.max(
-              240,
-              scrollRef.current.clientWidth - 64
-            );
-            const fitRatio = availableWidth / docWidth;
-            setZoom(fitRatio < 0.9 ? clampDocxZoom(fitRatio) : 0.9);
-          }
-        } catch (e) {
-          if (!cancelled) {
-            setError(`实时编译 DOCX 预览失败: ${String(e)}`);
-          }
-        } finally {
-          if (!cancelled) {
-            setLoading(false);
-          }
+        await renderAsync(buf, renderTarget, undefined, {
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          renderHeaders: true,
+          renderFooters: true,
+          useBase64URL: true,
+        });
+        if (renderGenRef.current !== gen || !hostRef.current) {
+          renderTarget.innerHTML = "";
+          return;
         }
+
+        await waitForDocxResources(renderTarget);
+        if (renderGenRef.current !== gen || !hostRef.current) {
+          renderTarget.innerHTML = "";
+          return;
+        }
+
+        const result = paginateDocxContainer(renderTarget);
+        if (renderGenRef.current !== gen || !hostRef.current) {
+          renderTarget.innerHTML = "";
+          return;
+        }
+
+        if (isSameDocUpdate) {
+          host.replaceChildren(...staging.childNodes);
+          staging.innerHTML = "";
+        }
+
+        renderedKeyRef.current = cacheKey;
+        pageCountRef.current = result.pageCount;
+        setPageCount(result.pageCount);
+        setCurrentPage((prev) =>
+          result.pageCount > 0
+            ? Math.min(Math.max(1, prev), result.pageCount)
+            : 0
+        );
+
+        const measured = measureNaturalSize();
+        const docWidth = measured.width || result.pageWidthPx;
+        if (
+          !hasInitializedZoomRef.current &&
+          scrollRef.current &&
+          docWidth > 0
+        ) {
+          hasInitializedZoomRef.current = true;
+          const availableWidth = Math.max(
+            240,
+            scrollRef.current.clientWidth - 64
+          );
+          const fitRatio = availableWidth / docWidth;
+          setZoom(fitRatio < 0.9 ? clampDocxZoom(fitRatio) : 0.9);
+        }
+      } catch (e) {
+        if (isSameDocUpdate && stagingRef.current) {
+          stagingRef.current.innerHTML = "";
+        }
+        if (renderGenRef.current === gen) {
+          setError(`实时编译 DOCX 预览失败: ${String(e)}`);
+        }
+      } finally {
+        if (inProgressKeyRef.current === cacheKey) {
+          inProgressKeyRef.current = null;
+        }
+        if (renderGenRef.current === gen) {
+          setLoading(false);
+          setUpdating(false);
+        }
+      }
+    },
+    [measureNaturalSize]
+  );
+
+  const scheduleBackgroundDomRender = useCallback(
+    (cacheKey: string, bytes: Uint8Array, gen: number) => {
+      clearIdleSchedule();
+      pendingBytesRef.current = { cacheKey, bytes };
+
+      const runIfReady = () => {
+        idleHandleRef.current = null;
+        if (renderGenRef.current !== gen) return;
+        const latest = latestRef.current;
+        if (latest.targetCacheKey !== cacheKey || latest.corruptError) return;
+        if (!latest.visible && latest.isAgentRunning) return;
+        pendingBytesRef.current = null;
+        void applyBytesToDom(cacheKey, bytes, gen);
       };
 
-      void runCompile();
-    }, 250);
+      if (latestRef.current.visible) {
+        runIfReady();
+        return;
+      }
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+      if (latestRef.current.isAgentRunning) {
+        setLoading(false);
+        setUpdating(false);
+        return;
+      }
+
+      const rafId = requestAnimationFrame(() => {
+        if (renderGenRef.current !== gen) return;
+        const win = window as Window & {
+          requestIdleCallback?: (
+            cb: () => void,
+            opts?: { timeout?: number }
+          ) => number;
+        };
+        if (typeof win.requestIdleCallback === "function") {
+          const idleId = win.requestIdleCallback(
+            () => {
+              runIfReady();
+            },
+            { timeout: 600 }
+          );
+          idleHandleRef.current = { kind: "idle", id: idleId };
+        } else {
+          const timerId = window.setTimeout(() => {
+            runIfReady();
+          }, 80);
+          idleHandleRef.current = { kind: "timeout", id: timerId };
+        }
+      });
+      idleHandleRef.current = { kind: "raf", id: rafId };
+    },
+    [applyBytesToDom, clearIdleSchedule]
+  );
+
+  const executeCompileAndRender = useCallback(
+    async (cacheKey: string, gen: number) => {
+      if (renderGenRef.current !== gen) return;
+      const latest = latestRef.current;
+      if (latest.corruptError || latest.targetCacheKey !== cacheKey) return;
+      if (renderedKeyRef.current === cacheKey) return;
+
+      const cached = odPreviewController.peek({
+        odPath: latest.odPath,
+        docContentVersion: latest.docContentVersion,
+        styleVersion: latest.styleVersion,
+        assetsKey: latest.assetsKey,
+      });
+      if (cached) {
+        if (latest.visible) {
+          pendingBytesRef.current = null;
+          await applyBytesToDom(cacheKey, cached, gen);
+        } else {
+          scheduleBackgroundDomRender(cacheKey, cached, gen);
+        }
+        return;
+      }
+
+      inProgressKeyRef.current = cacheKey;
+      if (pageCountRef.current === 0) {
+        setLoading(true);
+      } else {
+        setUpdating(true);
+      }
+      setError(null);
+
+      try {
+        const bytes = await odPreviewController.getOrCompile({
+          odPath: latest.odPath,
+          docContentVersion: latest.docContentVersion,
+          styleVersion: latest.styleVersion,
+          assetsKey: latest.assetsKey,
+          doc: latest.doc,
+          style: latest.activeStyle,
+          workspaceRoot: latest.workspacePath,
+        });
+        if (renderGenRef.current !== gen) return;
+        const after = latestRef.current;
+        if (after.corruptError || after.targetCacheKey !== cacheKey) return;
+
+        if (after.visible) {
+          pendingBytesRef.current = null;
+          await applyBytesToDom(cacheKey, bytes, gen);
+        } else {
+          scheduleBackgroundDomRender(cacheKey, bytes, gen);
+        }
+      } catch (e) {
+        if (inProgressKeyRef.current === cacheKey) {
+          inProgressKeyRef.current = null;
+        }
+        if (renderGenRef.current === gen) {
+          setError(`实时编译 DOCX 预览失败: ${String(e)}`);
+          setLoading(false);
+          setUpdating(false);
+        }
+      }
+    },
+    [applyBytesToDom, scheduleBackgroundDomRender]
+  );
+
+  // Effect 1: React to document identity switch, content/style/asset version changes, corruptError, or manual reload
+  useEffect(() => {
+    const isCrossDocSwitch = prevDocIdentityRef.current !== docIdentityKey;
+    const isManualReload = prevReloadNonceRef.current !== reloadNonce;
+    prevDocIdentityRef.current = docIdentityKey;
+    prevReloadNonceRef.current = reloadNonce;
+
+    if (isCrossDocSwitch) {
+      renderGenRef.current += 1;
+      clearDebounceTimer();
+      clearIdleSchedule();
+      renderedKeyRef.current = null;
+      inProgressKeyRef.current = null;
+      pendingBytesRef.current = null;
+      hasInitializedZoomRef.current = false;
+      userAdjustedZoomRef.current = false;
+      pageCountRef.current = 0;
+      setPageCount(0);
+      setCurrentPage(1);
+      setNaturalSize({ width: 0, height: 0 });
+      setError(null);
+      setUpdating(false);
+      if (hostRef.current) hostRef.current.innerHTML = "";
+      if (stagingRef.current) stagingRef.current.innerHTML = "";
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = 0;
+        scrollRef.current.scrollLeft = 0;
+      }
+    } else if (isManualReload) {
+      renderGenRef.current += 1;
+      clearDebounceTimer();
+      clearIdleSchedule();
+      renderedKeyRef.current = null;
+      inProgressKeyRef.current = null;
+      pendingBytesRef.current = null;
+      odPreviewController.invalidatePath(latestRef.current.odPath);
+    }
+
+    if (corruptError) {
+      clearDebounceTimer();
+      clearIdleSchedule();
+      pendingBytesRef.current = null;
+      setLoading(false);
+      setUpdating(false);
+      setError(null);
+      return;
+    }
+
+    if (renderedKeyRef.current === targetCacheKey) {
+      return;
+    }
+
+    clearDebounceTimer();
+    clearIdleSchedule();
+
+    const gen = renderGenRef.current;
+    const delayMs =
+      isCrossDocSwitch || isManualReload
+        ? 0
+        : latestRef.current.visible
+        ? 220
+        : 1000;
+
+    if (delayMs === 0) {
+      void executeCompileAndRender(targetCacheKey, gen);
+    } else {
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void executeCompileAndRender(targetCacheKey, gen);
+      }, delayMs);
+    }
   }, [
-    doc,
-    activeStyle,
-    odPath,
-    workspacePath,
+    docIdentityKey,
+    targetCacheKey,
     corruptError,
-    desktopRuntime,
     reloadNonce,
-    measureNaturalSize,
+    clearDebounceTimer,
+    clearIdleSchedule,
+    executeCompileAndRender,
   ]);
 
+  // Effect 2: Handle visibility transitions (0ms flush / 0ms instant open) and agent pause release
   useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+
+    if (corruptError) return;
+
+    if (visible) {
+      if (debounceTimerRef.current !== null) {
+        clearDebounceTimer();
+        void executeCompileAndRender(targetCacheKey, renderGenRef.current);
+        return;
+      }
+
+      if (pendingBytesRef.current?.cacheKey === targetCacheKey) {
+        clearIdleSchedule();
+        const { bytes } = pendingBytesRef.current;
+        pendingBytesRef.current = null;
+        void applyBytesToDom(targetCacheKey, bytes, renderGenRef.current);
+        return;
+      }
+
+      if (renderedKeyRef.current === targetCacheKey) {
+        if (!wasVisible && pageCountRef.current > 0) {
+          requestAnimationFrame(() => {
+            const measured = measureNaturalSize();
+            if (!userAdjustedZoomRef.current) {
+              fitToWidth(measured.width || undefined);
+            }
+          });
+        }
+        return;
+      }
+
+      if (inProgressKeyRef.current !== targetCacheKey) {
+        void executeCompileAndRender(targetCacheKey, renderGenRef.current);
+      }
+      return;
+    }
+
+    if (
+      !isAgentRunning &&
+      pendingBytesRef.current?.cacheKey === targetCacheKey &&
+      idleHandleRef.current === null &&
+      inProgressKeyRef.current !== targetCacheKey
+    ) {
+      const { bytes } = pendingBytesRef.current;
+      scheduleBackgroundDomRender(
+        targetCacheKey,
+        bytes,
+        renderGenRef.current
+      );
+    }
+  }, [
+    visible,
+    isAgentRunning,
+    targetCacheKey,
+    corruptError,
+    clearDebounceTimer,
+    clearIdleSchedule,
+    executeCompileAndRender,
+    applyBytesToDom,
+    scheduleBackgroundDomRender,
+    measureNaturalSize,
+    fitToWidth,
+  ]);
+
+  // Effect 3: Unmount cleanup
+  useEffect(() => {
+    return () => {
+      renderGenRef.current += 1;
+      clearDebounceTimer();
+      clearIdleSchedule();
+    };
+  }, [clearDebounceTimer, clearIdleSchedule]);
+
+  useEffect(() => {
+    if (!visible) return;
     const host = hostRef.current;
     if (!host || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -277,11 +632,12 @@ function LiveOdDocxPreview({
     });
     observer.observe(host);
     return () => observer.disconnect();
-  }, [measureNaturalSize]);
+  }, [visible, measureNaturalSize]);
 
+  // Mount scroll page tracking ONLY when visible && pageCount > 0
   useEffect(() => {
     const scrollEl = scrollRef.current;
-    if (!scrollEl || pageCount <= 0) return;
+    if (!visible || !scrollEl || pageCount <= 0) return;
 
     let rafId = 0;
     const updateVisiblePage = () => {
@@ -332,63 +688,22 @@ function LiveOdDocxPreview({
       scrollEl.removeEventListener("scroll", onScroll);
       if (rafId !== 0) cancelAnimationFrame(rafId);
     };
-  }, [pageCount, zoom]);
+  }, [visible, pageCount, zoom]);
 
-  if (!desktopRuntime) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
-        <div className="max-w-md w-full p-5 rounded-xl bg-white border border-zinc-200/85 shadow-xs text-center space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center mx-auto text-indigo-600">
-            <FileText className="w-5 h-5" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold text-zinc-900">
-              实时真 DOCX 预览需要桌面端引擎
-            </h3>
-            <p className="text-xs text-zinc-500 leading-relaxed">
-              当前处于浏览器预览环境，无法调用本地 Rust OOXML 引擎实时编译
-              Word 文档。请在 Tauri 桌面端中使用此视图，或切回「语义编辑」。
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onSwitchToSemantic}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
-          >
-            <span>返回语义编辑</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (corruptError) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
-        <div className="max-w-md w-full p-5 rounded-xl bg-white border border-rose-200/85 shadow-xs text-center space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200/70 flex items-center justify-center mx-auto text-rose-600">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold text-zinc-900">
-              doc.xml 语法错误，暂无法编译 DOCX 预览
-            </h3>
-            <p className="text-xs text-rose-700 leading-relaxed break-words">
-              {corruptError}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onSwitchToSource}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span>切到 XML 源码修复</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const hiddenContainerProps = !visible
+    ? ({
+        "aria-hidden": true,
+        inert: true,
+        style: {
+          position: "absolute",
+          inset: 0,
+          visibility: "hidden",
+          pointerEvents: "none",
+          zIndex: -10,
+          contain: "layout paint style",
+        },
+      } as const)
+    : {};
 
   const scaledWidth =
     naturalSize.width > 0 ? Math.ceil(naturalSize.width * zoom) : undefined;
@@ -396,130 +711,195 @@ function LiveOdDocxPreview({
     naturalSize.height > 0 ? Math.ceil(naturalSize.height * zoom) : undefined;
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#F2F3F5]">
-      {/* Live DOCX preview toolbar */}
-      <div className="no-print h-10 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/85 text-indigo-700 border border-indigo-200/70 shrink-0">
-            <FileText className="w-3 h-3" />
-            <span>实时 DOCX 预览</span>
-          </span>
-          <span
-            className="text-xs font-medium text-zinc-700 truncate"
-            title={`${fileName} · ${activeStyle.name}`}
-          >
-            {activeStyle.name}
-          </span>
-          {!loading && !error && pageCount > 0 && (
-            <span
-              className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0"
-              title={`第 ${currentPage} 页，共 ${pageCount} 页`}
-            >
-              第 {currentPage} / {pageCount} 页
-            </span>
-          )}
-          {loading && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 shrink-0">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              <span>编译中...</span>
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampDocxZoom(z - DOCX_ZOOM_STEP))}
-              disabled={zoom <= MIN_DOCX_ZOOM}
-              title="缩小预览"
-              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              title="重置为 100%"
-              className="text-[11px] font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md px-1.5 py-0.5 min-w-[42px] text-center tabular-nums transition-colors cursor-pointer"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampDocxZoom(z + DOCX_ZOOM_STEP))}
-              disabled={zoom >= MAX_DOCX_ZOOM}
-              title="放大预览"
-              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <span className="w-px h-3.5 bg-zinc-200/80 mx-0.5" />
-            <button
-              type="button"
-              onClick={() => fitToWidth()}
-              disabled={naturalSize.width <= 0}
-              title="适应页面宽度"
-              className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setReloadNonce((n) => n + 1)}
-            disabled={loading}
-            title="立即重新编译 DOCX 预览"
-            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-40 transition-colors cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-            />
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable desk canvas */}
-      <div className="flex-1 min-h-0 relative overflow-hidden">
-        {loading && pageCount === 0 && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
-            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-            <span>正在调用 Rust 引擎编译并分页渲染 Word 文档...</span>
-          </div>
-        )}
-
-        <div ref={scrollRef} className="h-full w-full overflow-auto py-8 px-6">
-          {error && (
-            <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
-              {error}
+    <div
+      {...hiddenContainerProps}
+      className={
+        visible
+          ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#F2F3F5]"
+          : "no-print flex flex-col overflow-hidden bg-[#F2F3F5]"
+      }
+    >
+      {visible && corruptError ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
+          <div className="max-w-md w-full p-5 rounded-xl bg-white border border-rose-200/85 shadow-xs text-center space-y-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200/70 flex items-center justify-center mx-auto text-rose-600">
+              <AlertTriangle className="w-5 h-5" />
             </div>
-          )}
-
-          <div
-            style={{
-              width: scaledWidth ? `${scaledWidth}px` : undefined,
-              height: scaledHeight ? `${scaledHeight}px` : undefined,
-              margin: "0 auto",
-              position: "relative",
-              display: error ? "none" : undefined,
-            }}
-          >
-            <div
-              style={{
-                width:
-                  naturalSize.width > 0 ? `${naturalSize.width}px` : undefined,
-                transform: `scale(${zoom})`,
-                transformOrigin: "top left",
-                opacity: loading && pageCount === 0 ? 0 : 1,
-              }}
-              className="transition-opacity duration-150"
-            >
-              <div ref={hostRef} className="onedoc-docx-host select-text" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-zinc-900">
+                doc.xml 语法错误，暂无法编译 DOCX 预览
+              </h3>
+              <p className="text-xs text-rose-700 leading-relaxed break-words">
+                {corruptError}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={onSwitchToSource}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>切到 XML 源码修复</span>
+            </button>
           </div>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Live DOCX preview toolbar */}
+          <div className="no-print h-10 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-50/85 text-indigo-700 border border-indigo-200/70 shrink-0">
+                <FileText className="w-3 h-3" />
+                <span>实时 DOCX 预览</span>
+              </span>
+              <span
+                className="text-xs font-medium text-zinc-700 truncate"
+                title={`${fileName} · ${activeStyle.name}`}
+              >
+                {activeStyle.name}
+              </span>
+              {!error && pageCount > 0 && (
+                <span
+                  className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0"
+                  title={`第 ${currentPage} 页，共 ${pageCount} 页`}
+                >
+                  第 {currentPage} / {pageCount} 页
+                </span>
+              )}
+              {(loading || updating) && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>{pageCount > 0 ? "更新中..." : "编译中..."}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    userAdjustedZoomRef.current = true;
+                    setZoom((z) => clampDocxZoom(z - DOCX_ZOOM_STEP));
+                  }}
+                  disabled={zoom <= MIN_DOCX_ZOOM}
+                  title="缩小预览"
+                  className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    userAdjustedZoomRef.current = true;
+                    setZoom(1);
+                  }}
+                  title="重置为 100%"
+                  className="text-[11px] font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md px-1.5 py-0.5 min-w-[42px] text-center tabular-nums transition-colors cursor-pointer"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    userAdjustedZoomRef.current = true;
+                    setZoom((z) => clampDocxZoom(z + DOCX_ZOOM_STEP));
+                  }}
+                  disabled={zoom >= MAX_DOCX_ZOOM}
+                  title="放大预览"
+                  className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-px h-3.5 bg-zinc-200/80 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    userAdjustedZoomRef.current = false;
+                    fitToWidth();
+                  }}
+                  disabled={naturalSize.width <= 0}
+                  title="适应页面宽度"
+                  className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                disabled={loading || updating}
+                title="立即重新编译 DOCX 预览"
+                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    loading || updating ? "animate-spin" : ""
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable desk canvas */}
+          <div className="flex-1 min-h-0 relative overflow-hidden">
+            {visible && loading && pageCount === 0 && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <span>正在调用 Rust 引擎编译并分页渲染 Word 文档...</span>
+              </div>
+            )}
+
+            <div ref={scrollRef} className="h-full w-full overflow-auto py-8 px-6">
+              {error && (
+                <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
+                  {error}
+                </div>
+              )}
+
+              <div
+                style={{
+                  width: scaledWidth ? `${scaledWidth}px` : undefined,
+                  height: scaledHeight ? `${scaledHeight}px` : undefined,
+                  margin: "0 auto",
+                  position: "relative",
+                  display: error ? "none" : undefined,
+                }}
+              >
+                <div
+                  style={{
+                    width:
+                      naturalSize.width > 0
+                        ? `${naturalSize.width}px`
+                        : undefined,
+                    transform: `scale(${zoom})`,
+                    transformOrigin: "top left",
+                    opacity: loading && pageCount === 0 ? 0 : 1,
+                    position: "relative",
+                  }}
+                  className="transition-opacity duration-150"
+                >
+                  <div ref={hostRef} className="onedoc-docx-host select-text" />
+                  <div
+                    ref={stagingRef}
+                    aria-hidden="true"
+                    className="onedoc-docx-host"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      visibility: "hidden",
+                      pointerEvents: "none",
+                      zIndex: -1,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -535,7 +915,11 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const setZoom = useAppStore((s) => s.setZoom);
   const rawText = useAppStore((s) => s.rawText);
   const odDocXml = useAppStore((s) => s.odDocXml);
+  const odAssets = useAppStore((s) => s.odAssets);
   const odCorruptError = useAppStore((s) => s.odCorruptError);
+  const docContentVersion = useAppStore((s) => s.docContentVersion);
+  const styleVersion = useAppStore((s) => s.styleVersion);
+  const isAgentRunning = useAppStore((s) => s.isAgentRunning);
   const pendingOdRecoveryDraft = useAppStore((s) => s.pendingOdRecoveryDraft);
   const templateUpgradeBanner = useAppStore((s) => s.templateUpgradeBanner);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
@@ -554,7 +938,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     (s) => s.dismissTemplateUpgradeBanner
   );
   const installEmbeddedTemplate = useAppStore((s) => s.installEmbeddedTemplate);
-  const migrateActiveOnedocToOd = useAppStore((s) => s.migrateActiveOnedocToOd);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const getActiveStyle = useAppStore((s) => s.getActiveStyle);
   const getAllStyles = useAppStore((s) => s.getAllStyles);
@@ -569,7 +952,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const [conflictResolutions, setConflictResolutions] = useState<
     Record<string, "override" | "template">
   >({});
-  const [migratingOnedoc, setMigratingOnedoc] = useState(false);
   const [installingEmbedded, setInstallingEmbedded] = useState(false);
   const [dismissedEmbeddedKey, setDismissedEmbeddedKey] = useState<
     string | null
@@ -604,47 +986,44 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     );
   }
 
+  const desktopRuntime = isTauriRuntime();
   const activeStyle = getActiveStyle();
   const allStyles = getAllStyles();
   const isRichSemanticDoc =
-    activeFileKind === "od" ||
-    activeFileKind === "welcome" ||
-    activeFileKind === "onedoc";
-  const effectiveViewMode: ViewMode =
-    !isRichSemanticDoc && viewMode === "docx_preview" ? "preview" : viewMode;
+    activeFileKind === "od" || activeFileKind === "welcome";
+  const isPlainTextJson =
+    activeFileKind === "txt" &&
+    activeFileName.trim().toLowerCase().endsWith(".json");
+  const effectiveViewMode: ViewMode = isPlainTextJson
+    ? "source"
+    : !isRichSemanticDoc && viewMode === "docx_preview"
+    ? "preview"
+    : viewMode;
 
   const embeddedBannerKey = `${activeFilePath ?? doc.id}::${templateSnapshot.id}`;
   const showUninstalledTemplateBanner =
     activeFileKind === "od" &&
-    (stylesLoaded || !isTauriRuntime()) &&
+    (stylesLoaded || !desktopRuntime) &&
     !allStyles.some((s) => s.id === templateSnapshot.id) &&
     dismissedEmbeddedKey !== embeddedBannerKey;
 
   const sectionBreakCount = doc.blocks.filter(
     (b) => b.type === "section_break"
   ).length;
-  const charCount = doc.blocks.reduce((acc, b) => {
-    if ("text" in b && typeof b.text === "string") return acc + b.text.length;
-    if (b.type === "paragraph")
-      return acc + b.runs.reduce((s, r) => s + r.text.length, 0);
-    return acc;
-  }, 0);
+  const charCount = isPlainTextJson
+    ? rawText.length
+    : doc.blocks.reduce((acc, b) => {
+        if ("text" in b && typeof b.text === "string") return acc + b.text.length;
+        if (b.type === "paragraph")
+          return acc + b.runs.reduce((s, r) => s + r.text.length, 0);
+        return acc;
+      }, 0);
 
   const saveIndicator = isDirty
     ? "未保存更改"
     : lastSavedAt
     ? "已自动保存"
     : "";
-
-  const handleMigrateOnedoc = async () => {
-    if (migratingOnedoc) return;
-    setMigratingOnedoc(true);
-    try {
-      await migrateActiveOnedocToOd();
-    } finally {
-      setMigratingOnedoc(false);
-    }
-  };
 
   const handleInstallEmbeddedTemplate = async () => {
     if (installingEmbedded) return;
@@ -658,6 +1037,9 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       setInstallingEmbedded(false);
     }
   };
+
+  const keepBackgroundDocxPreviewMounted =
+    activeFileKind === "od" && desktopRuntime;
 
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F2F3F5]">
@@ -851,34 +1233,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         </div>
       )}
 
-      {activeFileKind === "onedoc" && (
-        <div className="no-print shrink-0 bg-zinc-100/95 border-b border-zinc-200/80 px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs text-zinc-700">
-          <div className="flex items-center gap-2 min-w-0">
-            <ArrowRightLeft className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-            <span className="truncate">
-              当前打开的是旧版{" "}
-              <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-zinc-200/70">
-                .onedoc.json
-              </code>{" "}
-              格式，推荐迁移为自包含的{" "}
-              <code className="font-mono text-[11px] bg-indigo-50 text-indigo-700 px-1 py-0.5 rounded border border-indigo-200/60">
-                .od
-              </code>{" "}
-              文档。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleMigrateOnedoc()}
-            disabled={migratingOnedoc}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
-          >
-            {migratingOnedoc && <Loader2 className="w-3 h-3 animate-spin" />}
-            <span>一键迁移为 .od</span>
-          </button>
-        </div>
-      )}
-
       {showUninstalledTemplateBanner && (
         <div className="no-print shrink-0 bg-sky-50/90 border-b border-sky-200/75 px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs text-sky-950">
           <div className="flex items-center gap-2 min-w-0">
@@ -920,18 +1274,66 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         onActiveBlockChange={setActiveFindBlockId}
       />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {effectiveViewMode === "docx_preview" ? (
+      <div className="flex-1 min-h-0 relative isolate flex overflow-hidden">
+        {keepBackgroundDocxPreviewMounted && (
           <LiveOdDocxPreview
+            visible={effectiveViewMode === "docx_preview"}
             doc={doc}
             activeStyle={activeStyle}
-            odPath={activeFileKind === "od" ? activeFilePath : null}
+            odPath={activeFilePath}
             workspacePath={workspacePath}
             fileName={activeFileName}
+            docContentVersion={docContentVersion}
+            styleVersion={styleVersion}
+            odAssets={odAssets}
+            isAgentRunning={isAgentRunning}
             corruptError={odCorruptError}
             onSwitchToSource={() => setViewMode("source")}
-            onSwitchToSemantic={() => setViewMode("preview")}
           />
+        )}
+
+        {effectiveViewMode === "docx_preview" ? (
+          !keepBackgroundDocxPreviewMounted &&
+          (!desktopRuntime ? (
+            <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
+              <div className="max-w-md w-full p-5 rounded-xl bg-white border border-zinc-200/85 shadow-xs text-center space-y-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center mx-auto text-indigo-600">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    实时真 DOCX 预览需要桌面端引擎
+                  </h3>
+                  <p className="text-xs text-zinc-500 leading-relaxed">
+                    当前处于浏览器预览环境，无法调用本地 Rust OOXML 引擎实时编译
+                    Word 文档。请在 Tauri 桌面端中使用此视图，或切回「语义编辑」。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("preview")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+                >
+                  <span>返回语义编辑</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <LiveOdDocxPreview
+              visible={true}
+              doc={doc}
+              activeStyle={activeStyle}
+              odPath={null}
+              workspacePath={workspacePath}
+              fileName={activeFileName}
+              docContentVersion={docContentVersion}
+              styleVersion={styleVersion}
+              odAssets={odAssets}
+              isAgentRunning={isAgentRunning}
+              corruptError={odCorruptError}
+              onSwitchToSource={() => setViewMode("source")}
+            />
+          ))
         ) : (
           <>
             {(effectiveViewMode === "source" ||
@@ -957,28 +1359,33 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                     value={rawText}
                     onChange={updateRawText}
                     onSave={() => void saveActiveFile()}
-                    language={activeFileKind === "txt" ? "text" : "markdown"}
+                    language={
+                      isPlainTextJson || activeFileKind === "txt"
+                        ? "text"
+                        : "markdown"
+                    }
                   />
                 )}
               </div>
             )}
 
             {(effectiveViewMode === "preview" ||
-              effectiveViewMode === "split") && (
-              <div
-                className={
-                  effectiveViewMode === "split"
-                    ? "w-1/2 h-full min-w-0"
-                    : "w-full h-full min-w-0"
-                }
-              >
-                <PagedPreview
-                  onFocusPromptForBlock={onFocusPromptForBlock}
-                  findCaseSensitive={findCaseSensitive}
-                  activeFindBlockId={activeFindBlockId}
-                />
-              </div>
-            )}
+              effectiveViewMode === "split") &&
+              !isPlainTextJson && (
+                <div
+                  className={
+                    effectiveViewMode === "split"
+                      ? "w-1/2 h-full min-w-0"
+                      : "w-full h-full min-w-0"
+                  }
+                >
+                  <PagedPreview
+                    onFocusPromptForBlock={onFocusPromptForBlock}
+                    findCaseSensitive={findCaseSensitive}
+                    activeFindBlockId={activeFindBlockId}
+                  />
+                </div>
+              )}
           </>
         )}
       </div>

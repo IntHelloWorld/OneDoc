@@ -13,12 +13,19 @@ import {
 } from "../lib/docDiff";
 import { autoFixLintIssues, lintDocument } from "../lib/docLinter";
 import {
+  computeHeadingNumbers,
   findReferencesToChangedNumbers,
   renumberDocumentHeadings,
   type ChangedNumberReferenceHit,
 } from "../lib/headingNumbering";
 import { astToMarkdown, markdownToAst } from "../lib/markdownCodec";
-import { blocksToOdXml, odXmlToBlocks } from "../lib/odXmlCodec";
+import { buildAssetsCacheKey } from "../lib/odPreviewController";
+import {
+  normalizeBlocksAgainstProfile,
+  odXmlToBlocks,
+  reconcileBlockIds,
+  serializeBlocksWithLineMap,
+} from "../lib/odXmlCodec";
 import {
   applyStyleOverrides,
   computeStyleFingerprint,
@@ -42,7 +49,6 @@ import {
   isTauriRuntime,
   listInstalledStyles,
   migrateLegacyStyles,
-  migrateOnedocToOd,
   pickDocxFile,
   pickExportOdsPath,
   pickImportOdsFile,
@@ -449,7 +455,7 @@ function createWelcomeDocument(): DocDocument {
             bold: true,
           },
           {
-            text: "。OneDoc 采用“纯源 .od 语义 XML + 本机 .ods 样式契约”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
+            text: "。OneDoc 采用“纯源 .od 语义 XML + 本机 .ods 样式规范”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
           },
         ],
       },
@@ -477,7 +483,7 @@ function createWelcomeDocument(): DocDocument {
       {
         type: "table",
         id: "w-tbl1",
-        caption: "表1 OneDoc 样式契约覆盖场景与排版规范",
+        caption: "表1 OneDoc 样式规范覆盖场景与排版配置",
         headers: ["文档类型", "默认版心与字体规范", "表格与编号体系", "适用场景"],
         rows: [
           [
@@ -586,6 +592,46 @@ function resolveExportOutputPath(
   return { isExplicit: false, path: fallback };
 }
 
+function isPlainTextJsonFile(
+  kind: FileKind | "welcome",
+  fileName: string
+): boolean {
+  return kind === "txt" && fileName.trim().toLowerCase().endsWith(".json");
+}
+
+function collectBaselineBlockIds(
+  doc: DocDocument,
+  pendingDiff: PendingDiff | null
+): Set<string> {
+  const ids = new Set<string>();
+  for (const b of doc.blocks) {
+    if (b.id) ids.add(b.id);
+  }
+  if (pendingDiff) {
+    for (const b of pendingDiff.baseBlocks) {
+      if (b.id) ids.add(b.id);
+    }
+    for (const b of pendingDiff.proposedBlocks) {
+      if (b.id) ids.add(b.id);
+    }
+  }
+  return ids;
+}
+
+function createEmptyExternalDoc(
+  prefix: string,
+  fileName: string,
+  styleProfileId: string
+): DocDocument {
+  return {
+    id: `${prefix}-${Date.now()}`,
+    title: fileName.replace(/\.[^.]+$/i, "") || fileName,
+    styleProfileId,
+    updatedAt: new Date().toISOString(),
+    blocks: [],
+  };
+}
+
 function serializeDocumentToRawText(
   doc: DocDocument,
   kind: FileKind | "welcome"
@@ -630,7 +676,6 @@ function scheduleAutoSaveIfNeeded(get: () => AppState): void {
     !state.activeFilePath ||
     !isTauriRuntime() ||
     (state.activeFileKind !== "od" &&
-      state.activeFileKind !== "onedoc" &&
       state.activeFileKind !== "md" &&
       state.activeFileKind !== "txt")
   ) {
@@ -682,6 +727,8 @@ export interface AppState {
   isDirty: boolean;
   viewMode: ViewMode;
   zoom: number;
+  docContentVersion: number;
+  styleVersion: number;
 
   stylesLoaded: boolean;
   activeStyleId: string;
@@ -827,9 +874,8 @@ export interface AppState {
   confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
   createNewDocumentFile: (
     name: string,
-    kind?: "od" | "onedoc" | "md" | "txt"
+    kind?: "od" | "md" | "txt"
   ) => Promise<void>;
-  migrateActiveOnedocToOd: () => Promise<string | null>;
   importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
   saveActiveFile: (opts?: { silent?: boolean }) => Promise<void>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
@@ -856,10 +902,21 @@ export interface AppState {
   ) => void;
 }
 
-const initialDoc = createWelcomeDocument();
-const initialRaw = astToMarkdown(initialDoc);
 const initialTemplateSnapshot = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
-const initialOdXml = blocksToOdXml(initialDoc.blocks);
+const rawInitialDoc = createWelcomeDocument();
+const initialNormalized = normalizeBlocksAgainstProfile(
+  rawInitialDoc.blocks,
+  initialTemplateSnapshot,
+  { migrateLegacyNum: true }
+);
+const initialDoc: DocDocument = {
+  ...rawInitialDoc,
+  blocks: initialNormalized.blocks,
+};
+const initialRaw = astToMarkdown(initialDoc);
+const initialOdXml = serializeBlocksWithLineMap(initialDoc.blocks, {
+  profile: initialTemplateSnapshot,
+}).xml;
 
 export const useAppStore = create<AppState>((set, get) => ({
   workspacePath: (() => {
@@ -878,6 +935,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   isDirty: false,
   viewMode: "preview",
   zoom: 0.92,
+  docContentVersion: 1,
+  styleVersion: 1,
 
   stylesLoaded: false,
   activeStyleId: initialDoc.styleProfileId,
@@ -1158,16 +1217,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   renumberCurrentDocument: () => {
     const curDoc = get().document;
     const activeStyle = get().getActiveStyle();
-    if (!activeStyle.numbering.enabled) {
+    if (activeStyle.numbering.enabled) {
+      set({ lastRenumberRefHits: [] });
       get().showToast(
         "info",
-        "当前样式模板未启用标题编号规范，可在【样式工作室】开启后再执行重排"
+        "当前样式已启用自动编号，系统实时维护全部标题编号"
+      );
+      return 0;
+    }
+    const hasAnyPattern = Boolean(
+      activeStyle.numbering.h1Pattern.trim() ||
+        activeStyle.numbering.h2Pattern.trim() ||
+        activeStyle.numbering.h3Pattern.trim() ||
+        activeStyle.numbering.h4Pattern.trim()
+    );
+    if (!hasAnyPattern) {
+      get().showToast(
+        "info",
+        "当前样式未配置编号模板，可在【样式工作室】开启自动编号或设置级别模式"
       );
       return 0;
     }
     const { blocks: renumbered, changes } = renumberDocumentHeadings(
       curDoc.blocks,
-      activeStyle.numbering
+      activeStyle.numbering,
+      { force: true }
     );
     if (changes.length === 0) {
       set({ lastRenumberRefHits: [] });
@@ -1289,53 +1363,60 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
+    const prevStyle = get().getActiveStyle();
     const effective = computeCachedEffectiveStyle(nextSnap, nextOverrides);
     const curDoc = get().document;
-    let nextDoc: DocDocument = {
+    const norm = normalizeBlocksAgainstProfile(curDoc.blocks, effective, {
+      migrateLegacyNum: true,
+    });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc: DocDocument = {
       ...curDoc,
       styleProfileId: nextSnap.id,
+      blocks: norm.blocks,
       updatedAt: new Date().toISOString(),
     };
-    let pushedUndo = false;
-    let refHits: ChangedNumberReferenceHit[] = [];
 
-    if (opts?.autoRenumber && effective.numbering.enabled) {
-      const { blocks: renumbered, changes } = renumberDocumentHeadings(
-        nextDoc.blocks,
-        effective.numbering
-      );
-      if (changes.length > 0) {
-        nextDoc = { ...nextDoc, blocks: renumbered };
-        pushedUndo = true;
-        refHits = findReferencesToChangedNumbers(renumbered, changes);
-      }
-    }
+    const prevNumbers = computeHeadingNumbers(curDoc.blocks, prevStyle.numbering);
+    const nextNumbers = computeHeadingNumbers(norm.blocks, effective.numbering);
+    const refHits =
+      prevStyle.numbering.enabled && effective.numbering.enabled
+        ? findReferencesToChangedNumbers(norm.blocks, prevNumbers, nextNumbers)
+        : [];
 
     const kind = get().activeFileKind;
+    const isJson = isPlainTextJsonFile(kind, get().activeFileName);
+    const nextOdXml = isJson
+      ? get().odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: effective }).xml;
+
     set({
       activeStyleId: nextSnap.id,
       templateSnapshot: nextSnap,
       docOverrides: nextOverrides,
       templateUpgradeBanner: null,
       document: nextDoc,
-      odDocXml: blocksToOdXml(nextDoc.blocks),
-      rawText: serializeDocumentToRawText(nextDoc, kind),
-      undoStack: pushedUndo
+      odDocXml: nextOdXml,
+      rawText: isJson
+        ? get().rawText
+        : serializeDocumentToRawText(nextDoc, kind),
+      undoStack: blocksChanged
         ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc]
         : get().undoStack,
-      redoStack: pushedUndo ? [] : get().redoStack,
+      redoStack: blocksChanged ? [] : get().redoStack,
       lastRenumberRefHits: refHits,
-      isDirty:
-        kind === "od" || kind === "onedoc"
-          ? true
-          : get().isDirty,
+      styleVersion: get().styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: get().docContentVersion + 1 }
+        : {}),
+      isDirty: kind === "od" ? true : get().isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
 
     if (refHits.length > 0) {
       get().showToast(
         "info",
-        `已切换模板「${nextSnap.name}」并重排标题编号，注意有 ${refHits.length} 处正文交叉引用可能已过期（如“${refHits[0].referenceText}”）`
+        `已切换模板「${nextSnap.name}」，注意有 ${refHits.length} 处正文交叉引用可能已变化（如“${refHits[0].referenceText}”）`
       );
     } else if (clearedIncompatible) {
       get().showToast(
@@ -1359,51 +1440,103 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false;
     }
 
-    const kind = get().activeFileKind;
+    const state = get();
+    const kind = state.activeFileKind;
+    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const curDoc = state.document;
+    const norm = isJson
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, applied.effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = isJson
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, {
+          profile: applied.effective,
+        }).xml;
+
     set({
       docOverrides: nextOverrides,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !isJson
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
       isDirty:
-        get().activeFilePath !== null || kind === "od"
+        state.activeFilePath !== null || kind === "od"
           ? true
-          : get().isDirty,
+          : state.isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
     return true;
   },
 
   resetStyleOverride: (pointer) => {
-    const kind = get().activeFileKind;
+    const state = get();
+    const kind = state.activeFileKind;
+    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const curDoc = state.document;
+
+    let nextOverrides: DocStyleOverrides;
+    let nextEffective: StyleProfile;
     if (!pointer) {
-      set({
-        docOverrides: {},
-        isDirty:
-          get().activeFilePath !== null || kind === "od"
-            ? true
-            : get().isDirty,
-      });
-      scheduleAutoSaveIfNeeded(get);
-      return;
+      nextOverrides = {};
+      nextEffective = state.templateSnapshot;
+    } else {
+      const candidate = { ...state.docOverrides };
+      if (!(pointer in candidate)) return;
+      delete candidate[pointer];
+      const check = applyStyleOverrides(state.templateSnapshot, candidate);
+      if (check.validationError) {
+        get().showToast(
+          "error",
+          `无法单独撤销该覆写（与其余覆写组合后非法：${check.validationError}），请先撤销关联参数或恢复全部模板默认`
+        );
+        return;
+      }
+      nextOverrides = candidate;
+      nextEffective = check.effective;
     }
 
-    const next = { ...get().docOverrides };
-    if (!(pointer in next)) return;
-    delete next[pointer];
-
-    const check = applyStyleOverrides(get().templateSnapshot, next);
-    if (check.validationError) {
-      get().showToast(
-        "error",
-        `无法单独撤销该覆写（与其余覆写组合后非法：${check.validationError}），请先撤销关联参数或恢复全部模板默认`
-      );
-      return;
-    }
+    const norm = isJson
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = isJson
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextEffective })
+          .xml;
 
     set({
-      docOverrides: next,
+      docOverrides: nextOverrides,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !isJson
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
       isDirty:
-        get().activeFilePath !== null || kind === "od"
+        state.activeFilePath !== null || kind === "od"
           ? true
-          : get().isDirty,
+          : state.isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
   },
@@ -1462,16 +1595,44 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false;
     }
 
-    const kind = get().activeFileKind;
+    const state = get();
+    const kind = state.activeFileKind;
+    const isJson = isPlainTextJsonFile(kind, state.activeFileName);
+    const curDoc = state.document;
+    const norm = isJson
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, finalCheck.effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = isJson
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, {
+          profile: finalCheck.effective,
+        }).xml;
+
     set({
       templateSnapshot: nextSnap,
       docOverrides: minimalOverrides,
       activeStyleId: nextSnap.id,
       templateUpgradeBanner: null,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !isJson
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
       isDirty:
-        get().activeFilePath !== null || kind === "od"
+        state.activeFilePath !== null || kind === "od"
           ? true
-          : get().isDirty,
+          : state.isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
     get().showToast("success", `已同步模板「${nextSnap.name}」的最新更新`);
@@ -1530,10 +1691,37 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (state.templateSnapshot.id === savedProfile.id) {
         const hasOverrides = Object.keys(state.docOverrides).length > 0;
         if (!hasOverrides) {
+          const nextSnap = cloneStyleProfile(savedProfile);
+          const norm = normalizeBlocksAgainstProfile(
+            state.document.blocks,
+            nextSnap,
+            { migrateLegacyNum: true }
+          );
+          const blocksChanged = norm.blocks !== state.document.blocks;
+          const nextDoc = blocksChanged
+            ? {
+                ...state.document,
+                blocks: norm.blocks,
+                updatedAt: new Date().toISOString(),
+              }
+            : state.document;
+          const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+            profile: nextSnap,
+          }).xml;
+
           set({
             customStyles: next,
-            templateSnapshot: cloneStyleProfile(savedProfile),
+            templateSnapshot: nextSnap,
             templateUpgradeBanner: null,
+            document: nextDoc,
+            odDocXml: nextOdXml,
+            rawText: blocksChanged
+              ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
+              : state.rawText,
+            styleVersion: state.styleVersion + 1,
+            ...(blocksChanged
+              ? { docContentVersion: state.docContentVersion + 1 }
+              : {}),
             isDirty: state.activeFilePath !== null ? true : state.isDirty,
           });
           scheduleAutoSaveIfNeeded(get);
@@ -1568,16 +1756,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       return savedProfile;
     }
 
+    const nextSnap = cloneStyleProfile(savedProfile);
+    const isJson = isPlainTextJsonFile(
+      state.activeFileKind,
+      state.activeFileName
+    );
+    const norm = isJson
+      ? { blocks: state.document.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(state.document.blocks, nextSnap, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== state.document.blocks;
+    const nextDoc: DocDocument = {
+      ...state.document,
+      styleProfileId: savedProfile.id,
+      blocks: norm.blocks,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextOdXml = isJson
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextSnap }).xml;
+
     set({
       customStyles: next,
       activeStyleId: savedProfile.id,
-      templateSnapshot: cloneStyleProfile(savedProfile),
+      templateSnapshot: nextSnap,
       docOverrides: {},
-      document: {
-        ...state.document,
-        styleProfileId: savedProfile.id,
-        updatedAt: new Date().toISOString(),
-      },
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !isJson
+          ? serializeDocumentToRawText(nextDoc, state.activeFileKind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
     });
     get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
     return savedProfile;
@@ -1871,18 +2085,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         roleOverrides ?? null
       );
 
-      // Run normalizer with target template numbering rules + optional deterministic renumbering
-      const existingIds = new Set(imported.blocks.map((b) => b.id));
-      const normalized = odXmlToBlocks(blocksToOdXml(imported.blocks), {
-        numbering: targetSnap.numbering,
-        existingIds,
+      const prevNumbers = new Map<string, string>();
+      for (const b of imported.blocks) {
+        if (b.type === "heading" && b.numPrefix) {
+          prevNumbers.set(b.id, b.numPrefix);
+        }
+      }
+
+      const norm = normalizeBlocksAgainstProfile(imported.blocks, targetSnap, {
+        migrateLegacyNum: true,
       });
-      let finalBlocks = normalized.error ? imported.blocks : normalized.blocks;
-      let renumberChanges: HeadingRenumberChange[] = [];
-      if (targetSnap.numbering.enabled) {
-        const renum = renumberDocumentHeadings(finalBlocks, targetSnap.numbering);
-        finalBlocks = renum.blocks;
-        renumberChanges = renum.changes;
+      const finalBlocks = norm.blocks;
+
+      let refHits: ChangedNumberReferenceHit[] = [];
+      if (targetSnap.numbering.enabled && prevNumbers.size > 0) {
+        const nextNumbers = computeHeadingNumbers(
+          finalBlocks,
+          targetSnap.numbering
+        );
+        refHits = findReferencesToChangedNumbers(
+          finalBlocks,
+          prevNumbers,
+          nextNumbers
+        );
       }
 
       const finalDoc: DocDocument = {
@@ -1941,16 +2166,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         kind: "od",
       });
 
-      const refHits =
-        renumberChanges.length > 0
-          ? findReferencesToChangedNumbers(finalBlocks, renumberChanges)
-          : [];
       set({ lastRenumberRefHits: refHits });
 
       if (refHits.length > 0) {
         get().showToast(
           "info",
-          `已转换为 ${outName}（已按模板重排编号，注意有 ${refHits.length} 处正文交叉引用可能已过期）`
+          `已转换为 ${outName}（已按模板统一编号，注意有 ${refHits.length} 处正文交叉引用可能已过期）`
+        );
+      } else if (norm.legacyNumMismatches > 0) {
+        get().showToast(
+          "success",
+          `已转换为 ${outName}（已按模板自动编号规则统一 ${norm.legacyNumMismatches} 处原标题编号）`
         );
       } else {
         get().showToast("success", `已将 .docx 转换为 OneDoc 文档：${outName}`);
@@ -1998,37 +2224,75 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...cur.blocks.slice(insertIdx),
     ];
     get().updateDocument({ ...cur, blocks: nextBlocks }, true);
-    set({ selectedBlockIds: [block.id] });
-    get().requestScrollToBlock(block.id);
+    const insertedId = get().document.blocks[insertIdx]?.id ?? block.id;
+    set({ selectedBlockIds: [insertedId] });
+    get().requestScrollToBlock(insertedId);
   },
 
   updateDocument: (nextDoc, pushUndo = true) => {
-    const prev = get().document;
+    const state = get();
+    const prev = state.document;
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(nextDoc.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const reconciledBlocks =
+      nextDoc.id === prev.id
+        ? reconcileBlockIds(prev.blocks, norm.blocks)
+        : norm.blocks;
+    const finalDoc: DocDocument = {
+      ...nextDoc,
+      blocks: reconciledBlocks,
+      updatedAt: new Date().toISOString(),
+    };
+
     const undoStack = pushUndo
-      ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
-      : get().undoStack;
-    const nextRaw = serializeDocumentToRawText(nextDoc, get().activeFileKind);
-    const nextOdXml = blocksToOdXml(nextDoc.blocks);
+      ? [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), prev]
+      : state.undoStack;
+    const isJson = isPlainTextJsonFile(
+      state.activeFileKind,
+      state.activeFileName
+    );
+    const nextRaw = isJson
+      ? state.rawText
+      : serializeDocumentToRawText(finalDoc, state.activeFileKind);
+    const nextOdXml = isJson
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(finalDoc.blocks, { profile: activeStyle }).xml;
+
     set({
-      document: { ...nextDoc, updatedAt: new Date().toISOString() },
+      document: finalDoc,
       rawText: nextRaw,
       odDocXml: nextOdXml,
       odCorruptError: null,
       undoStack,
-      redoStack: pushUndo ? [] : get().redoStack,
-      isDirty: get().activeFilePath !== null,
+      redoStack: pushUndo ? [] : state.redoStack,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
   },
 
   updateRawText: (text) => {
-    const kind = get().activeFileKind;
-    const curDoc = get().document;
-    const undoStack = [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc];
+    const state = get();
+    const kind = state.activeFileKind;
+    const curDoc = state.document;
+
+    if (isPlainTextJsonFile(kind, state.activeFileName)) {
+      set({
+        rawText: text,
+        isDirty: state.activeFilePath !== null,
+      });
+      scheduleAutoSaveIfNeeded(get);
+      return;
+    }
+
+    const activeStyle = state.getActiveStyle();
+    const undoStack = [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc];
 
     if (kind === "txt") {
       const lines = text.replace(/\r\n/g, "\n").split("\n");
-      const blocks: DocBlock[] = lines
+      const rawBlocks: DocBlock[] = lines
         .filter((l) => l.trim().length > 0)
         .map((l, idx) => ({
           type: "paragraph",
@@ -2036,13 +2300,19 @@ export const useAppStore = create<AppState>((set, get) => ({
           runs: [{ text: l }],
           indent: false,
         }));
+      const norm = normalizeBlocksAgainstProfile(rawBlocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
+      const blocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
       set({
         rawText: text,
         document: { ...curDoc, blocks, updatedAt: new Date().toISOString() },
-        odDocXml: blocksToOdXml(blocks),
+        odDocXml: serializeBlocksWithLineMap(blocks, { profile: activeStyle })
+          .xml,
         undoStack,
         redoStack: [],
-        isDirty: get().activeFilePath !== null,
+        docContentVersion: state.docContentVersion + 1,
+        isDirty: state.activeFilePath !== null,
       });
       scheduleAutoSaveIfNeeded(get);
       return;
@@ -2051,16 +2321,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const parsed = markdownToAst(
       text,
       curDoc.title,
-      get().activeStyleId,
+      state.activeStyleId,
       curDoc.id
     );
+    const norm = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const blocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
+    const finalDoc: DocDocument = { ...parsed, blocks };
     set({
       rawText: text,
-      document: parsed,
-      odDocXml: blocksToOdXml(parsed.blocks),
+      document: finalDoc,
+      odDocXml: serializeBlocksWithLineMap(blocks, { profile: activeStyle }).xml,
       undoStack,
       redoStack: [],
-      isDirty: get().activeFilePath !== null,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
   },
@@ -2069,15 +2345,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get();
     const curDoc = state.document;
     const activeStyle = state.getActiveStyle();
-    const existingIds = new Set<string>(curDoc.blocks.map((b) => b.id));
-    if (state.pendingDiff) {
-      for (const b of state.pendingDiff.baseBlocks) {
-        existingIds.add(b.id);
-      }
-    }
+    const existingIds = collectBaselineBlockIds(curDoc, state.pendingDiff);
 
     const parsed = odXmlToBlocks(nextXml, {
       numbering: activeStyle.numbering,
+      profile: activeStyle,
       existingIds,
     });
 
@@ -2101,7 +2373,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     cancelOdRecoveryTimer();
-    const titleBlock = parsed.blocks.find((b) => b.type === "title");
+    const norm = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const reconciledBlocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
+    const canonicalXml = serializeBlocksWithLineMap(reconciledBlocks, {
+      profile: activeStyle,
+    }).xml;
+
+    const titleBlock = reconciledBlocks.find((b) => b.type === "title");
     const nextTitle =
       titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
         ? titleBlock.text
@@ -2109,18 +2389,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextDoc: DocDocument = {
       ...curDoc,
       title: nextTitle,
-      blocks: parsed.blocks,
+      blocks: reconciledBlocks,
       updatedAt: new Date().toISOString(),
     };
 
     set({
       document: nextDoc,
       rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
-      odDocXml: opts?.normalize ? parsed.normalizedXml : nextXml,
+      odDocXml: opts?.normalize ? canonicalXml : nextXml,
       odCorruptError: null,
       undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc],
       redoStack: [],
       pendingDiff: null,
+      docContentVersion: state.docContentVersion + 1,
       isDirty: state.activeFilePath !== null || state.activeFileKind === "od",
     });
     scheduleAutoSaveIfNeeded(get);
@@ -2166,153 +2447,232 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   undo: () => {
-    const stack = get().undoStack;
+    const state = get();
+    const stack = state.undoStack;
     if (stack.length === 0) return;
-    const cur = get().document;
+    const cur = state.document;
     const prev = stack[stack.length - 1];
-    const nextRaw = serializeDocumentToRawText(prev, get().activeFileKind);
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(prev.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const finalPrev: DocDocument =
+      norm.blocks === prev.blocks ? prev : { ...prev, blocks: norm.blocks };
+    const isJson = isPlainTextJsonFile(
+      state.activeFileKind,
+      state.activeFileName
+    );
+    const nextRaw = isJson
+      ? state.rawText
+      : serializeDocumentToRawText(finalPrev, state.activeFileKind);
     set({
-      document: prev,
+      document: finalPrev,
       rawText: nextRaw,
-      odDocXml: blocksToOdXml(prev.blocks),
+      odDocXml: isJson
+        ? state.odDocXml
+        : serializeBlocksWithLineMap(finalPrev.blocks, { profile: activeStyle })
+            .xml,
       odCorruptError: null,
       undoStack: stack.slice(0, -1),
-      redoStack: [...get().redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      redoStack: [...state.redoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       pendingDiff: null,
-      isDirty: get().activeFilePath !== null,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
   },
 
   redo: () => {
-    const rStack = get().redoStack;
+    const state = get();
+    const rStack = state.redoStack;
     if (rStack.length === 0) return;
-    const cur = get().document;
+    const cur = state.document;
     const next = rStack[rStack.length - 1];
-    const nextRaw = serializeDocumentToRawText(next, get().activeFileKind);
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(next.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const finalNext: DocDocument =
+      norm.blocks === next.blocks ? next : { ...next, blocks: norm.blocks };
+    const isJson = isPlainTextJsonFile(
+      state.activeFileKind,
+      state.activeFileName
+    );
+    const nextRaw = isJson
+      ? state.rawText
+      : serializeDocumentToRawText(finalNext, state.activeFileKind);
     set({
-      document: next,
+      document: finalNext,
       rawText: nextRaw,
-      odDocXml: blocksToOdXml(next.blocks),
+      odDocXml: isJson
+        ? state.odDocXml
+        : serializeBlocksWithLineMap(finalNext.blocks, { profile: activeStyle })
+            .xml,
       odCorruptError: null,
-      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: rStack.slice(0, -1),
       pendingDiff: null,
-      isDirty: get().activeFilePath !== null,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
   },
 
   applyAgentProposal: (summary, proposedBlocks, newTitle) => {
-    const cur = get().document;
+    const state = get();
+    const cur = state.document;
+    const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
+
+    const norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
 
     // If current document is virtually empty, apply directly and record undo
     if (cur.blocks.length === 0) {
-      get().updateDocument(
+      state.updateDocument(
         {
           ...cur,
           title: nextTitle,
-          blocks: proposedBlocks,
+          blocks: norm.blocks,
         },
         true
       );
       return;
     }
 
-    const diff = createPendingDiff(summary, cur.blocks, proposedBlocks);
+    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
+    const diff = createPendingDiff(summary, cur.blocks, reconciled);
     set({
       pendingDiff: diff,
       document: newTitle ? { ...cur, title: nextTitle } : cur,
-      viewMode: get().viewMode === "source" ? "preview" : get().viewMode,
+      viewMode: state.viewMode === "source" ? "preview" : state.viewMode,
     });
   },
 
   acceptDiffEntry: (key) => {
-    const diff = get().pendingDiff;
+    const state = get();
+    const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, true);
-    const cur = get().document;
+    const cur = state.document;
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
     const nextDoc: DocDocument = {
       ...cur,
-      blocks: nextBase,
+      blocks: reconciled,
       updatedAt: new Date().toISOString(),
     };
     set({
-      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: [],
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
-      odDocXml: blocksToOdXml(nextDoc.blocks),
+      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
+      odDocXml: serializeBlocksWithLineMap(nextDoc.blocks, {
+        profile: activeStyle,
+      }).xml,
       odCorruptError: null,
       pendingDiff: remaining,
-      isDirty: get().activeFilePath !== null,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
   },
 
   rejectDiffEntry: (key) => {
-    const diff = get().pendingDiff;
+    const state = get();
+    const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, false);
-    const cur = get().document;
+    const cur = state.document;
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
+      migrateLegacyNum: true,
+    });
     const nextDoc: DocDocument = {
       ...cur,
-      blocks: nextBase,
+      blocks: norm.blocks,
       updatedAt: new Date().toISOString(),
     };
+    const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+      profile: activeStyle,
+    }).xml;
+    const changed = nextOdXml !== state.odDocXml;
     set({
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
-      odDocXml: blocksToOdXml(nextDoc.blocks),
+      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
+      odDocXml: nextOdXml,
       pendingDiff: remaining,
+      ...(changed ? { docContentVersion: state.docContentVersion + 1 } : {}),
     });
   },
 
   acceptAllDiffs: () => {
-    const diff = get().pendingDiff;
+    const state = get();
+    const diff = state.pendingDiff;
     if (!diff) return;
-    const cur = get().document;
+    const cur = state.document;
+    const activeStyle = state.getActiveStyle();
     const resolvedBlocks = resolveAcceptAllDiffs(diff);
+    const norm = normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
     const nextDoc: DocDocument = {
       ...cur,
-      blocks: resolvedBlocks,
+      blocks: reconciled,
       updatedAt: new Date().toISOString(),
     };
     set({
-      undoStack: [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
+      undoStack: [...state.undoStack.slice(-(MAX_UNDO_STEPS - 1)), cur],
       redoStack: [],
       document: nextDoc,
-      rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
-      odDocXml: blocksToOdXml(nextDoc.blocks),
+      rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
+      odDocXml: serializeBlocksWithLineMap(nextDoc.blocks, {
+        profile: activeStyle,
+      }).xml,
       odCorruptError: null,
       pendingDiff: null,
-      isDirty: get().activeFilePath !== null,
+      docContentVersion: state.docContentVersion + 1,
+      isDirty: state.activeFilePath !== null,
     });
     scheduleAutoSaveIfNeeded(get);
-    get().showToast("success", "已应用全部 AI 修改建议");
+    state.showToast("success", "已应用全部 AI 修改建议");
   },
 
   rejectAllDiffs: () => {
-    const diff = get().pendingDiff;
+    const state = get();
+    const diff = state.pendingDiff;
     if (diff) {
       const keptBlocks = resolveRejectAllDiffs(diff);
-      const cur = get().document;
+      const cur = state.document;
+      const activeStyle = state.getActiveStyle();
+      const norm = normalizeBlocksAgainstProfile(keptBlocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
       const nextDoc: DocDocument = {
         ...cur,
-        blocks: keptBlocks,
+        blocks: norm.blocks,
         updatedAt: new Date().toISOString(),
       };
+      const nextOdXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+        profile: activeStyle,
+      }).xml;
+      const changed = nextOdXml !== state.odDocXml;
       set({
         document: nextDoc,
-        rawText: serializeDocumentToRawText(nextDoc, get().activeFileKind),
-        odDocXml: blocksToOdXml(nextDoc.blocks),
+        rawText: serializeDocumentToRawText(nextDoc, state.activeFileKind),
+        odDocXml: nextOdXml,
         pendingDiff: null,
+        ...(changed ? { docContentVersion: state.docContentVersion + 1 } : {}),
       });
     } else {
       set({ pendingDiff: null });
     }
-    get().showToast("info", "已拒绝本次 AI 修改");
+    state.showToast("info", "已拒绝本次 AI 修改");
   },
 
   openWorkspaceDialog: async () => {
@@ -2392,9 +2752,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : `${dir.replace(/[\\/]+$/, "")}${sep}OneDoc_Demo`;
       await createSampleWorkspace(target);
       await get().loadWorkspace(target);
-      const firstNode =
-        get().fileTree.find((n) => n.kind === "od") ??
-        get().fileTree.find((n) => n.kind === "onedoc");
+      const firstNode = get().fileTree.find((n) => n.kind === "od");
       if (firstNode) {
         await get().openFileNode(firstNode);
       }
@@ -2447,21 +2805,48 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         let loadedDoc = payload.document;
         let loadedXml = payload.docXml;
-        let corruptError: string | null = payload.error ?? null;
+        const corruptError: string | null = payload.error ?? null;
+        let legacyNumMismatches = 0;
 
         if (!corruptError) {
-          // Run normalizer with active numbering rules after load (Wave 2 constraint ②)
           const existingIds = new Set(payload.document.blocks.map((b) => b.id));
-          const normalized = odXmlToBlocks(payload.docXml, {
+          const parsed = odXmlToBlocks(payload.docXml, {
             numbering: effectiveStyle.numbering,
+            profile: effectiveStyle,
             existingIds,
           });
-          if (!normalized.error) {
+          if (!parsed.error) {
+            const norm = normalizeBlocksAgainstProfile(
+              parsed.blocks,
+              effectiveStyle,
+              { migrateLegacyNum: true }
+            );
+            const reconciled = reconcileBlockIds(
+              payload.document.blocks,
+              norm.blocks
+            );
+            legacyNumMismatches = norm.legacyNumMismatches;
             loadedDoc = {
               ...payload.document,
-              blocks: normalized.blocks,
+              blocks: reconciled,
             };
-            loadedXml = normalized.normalizedXml;
+            loadedXml = serializeBlocksWithLineMap(reconciled, {
+              profile: effectiveStyle,
+            }).xml;
+          } else {
+            const norm = normalizeBlocksAgainstProfile(
+              payload.document.blocks,
+              effectiveStyle,
+              { migrateLegacyNum: true }
+            );
+            legacyNumMismatches = norm.legacyNumMismatches;
+            loadedDoc = {
+              ...payload.document,
+              blocks: norm.blocks,
+            };
+            loadedXml = serializeBlocksWithLineMap(norm.blocks, {
+              profile: effectiveStyle,
+            }).xml;
           }
         }
 
@@ -2490,7 +2875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           get().getAllStyles()
         );
 
-        set({
+        set((state) => ({
           activeFilePath: payload.path,
           activeFileName: node.name,
           activeFileKind: "od",
@@ -2506,19 +2891,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           pendingOdRecoveryDraft: pendingDraft,
           templateUpgradeBanner: banner,
           lastRenumberRefHits: [],
-          viewMode: corruptError
-            ? "source"
-            : get().viewMode === "docx_preview"
-            ? "preview"
-            : get().viewMode,
+          viewMode: corruptError ? "source" : state.viewMode,
           pendingDiff: null,
           pendingSwitchNode: null,
           selectedBlockIds: [],
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          styleVersion: state.styleVersion + 1,
           isDirty: false,
-        });
+        }));
         void switchDocumentSession(payload.path);
 
         if (pendingDraft) {
@@ -2533,6 +2916,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             "error",
             `doc.xml 存在语法错误，已自动切换至源码模式供修复：${corruptError}`
           );
+        } else if (legacyNumMismatches > 0) {
+          get().showToast(
+            "info",
+            `已打开 ${node.name}，并按当前自动编号规则统一 ${legacyNumMismatches} 处旧版标题编号`
+          );
         } else if (payload.warnings.length > 0) {
           get().showToast(
             "info",
@@ -2544,11 +2932,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const res = await readWorkspaceFile(node.path);
       if (res.kind === "docx") {
-        set({
+        set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "docx",
+          document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
+          rawText: "",
+          docOverrides: {},
           odManifest: null,
+          odDocXml: "",
           odAssets: {},
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
@@ -2560,83 +2952,23 @@ export const useAppStore = create<AppState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
           isDirty: false,
-        });
+        }));
         void switchDocumentSession(res.path);
         return;
       }
 
       if (res.kind === "pdf") {
-        const lines = res.content.replace(/\r\n/g, "\n").split("\n");
-        const blocks: DocBlock[] = lines
-          .filter((l) => l.trim().length > 0)
-          .map((l, idx) => ({
-            type: "paragraph",
-            id: `pdf-${idx}`,
-            runs: [{ text: l }],
-            indent: false,
-          }));
-        const doc: DocDocument = {
-          id: `pdf-${Date.now()}`,
-          title: res.name.replace(/\.pdf$/i, ""),
-          styleProfileId: get().activeStyleId,
-          updatedAt: new Date().toISOString(),
-          blocks,
-        };
-        set({
+        set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "pdf",
-          document: doc,
+          document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
           rawText: res.content,
-          odManifest: null,
-          odDocXml: blocksToOdXml(doc.blocks),
-          odAssets: {},
-          odCorruptError: null,
-          pendingOdRecoveryDraft: null,
-          templateUpgradeBanner: null,
-          lastRenumberRefHits: [],
-          pendingDiff: null,
-          pendingSwitchNode: null,
-          selectedBlockIds: [],
-          undoStack: [],
-          redoStack: [],
-          lintReport: null,
-          isDirty: false,
-        });
-        void switchDocumentSession(res.path);
-        return;
-      }
-
-      if (res.kind === "onedoc" && res.document) {
-        const rawDoc = res.document;
-        const allStyles = get().getAllStyles();
-        const matchedStyle =
-          allStyles.find((s) => s.id === rawDoc.styleProfileId) ??
-          allStyles.find((s) => s.id === get().activeStyleId) ??
-          BUILTIN_STYLE_PRESETS[0];
-        const snap = cloneStyleProfile(normalizeProfileSchema(matchedStyle));
-
-        // Normalize legacy headings on load
-        const norm = odXmlToBlocks(blocksToOdXml(rawDoc.blocks), {
-          numbering: snap.numbering,
-          existingIds: new Set(rawDoc.blocks.map((b) => b.id)),
-        });
-        const doc: DocDocument = norm.error
-          ? rawDoc
-          : { ...rawDoc, blocks: norm.blocks };
-
-        set({
-          activeFilePath: res.path,
-          activeFileName: res.name,
-          activeFileKind: "onedoc",
-          document: doc,
-          rawText: astToMarkdown(doc),
-          activeStyleId: snap.id,
-          templateSnapshot: snap,
           docOverrides: {},
           odManifest: null,
-          odDocXml: blocksToOdXml(doc.blocks),
+          odDocXml: "",
           odAssets: {},
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
@@ -2648,36 +2980,53 @@ export const useAppStore = create<AppState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
           isDirty: false,
-        });
+        }));
         void switchDocumentSession(res.path);
         return;
       }
 
       if (res.kind === "txt") {
-        const lines = res.content.replace(/\r\n/g, "\n").split("\n");
-        const doc: DocDocument = {
-          id: `txt-${Date.now()}`,
-          title: res.name.replace(/\.txt$/i, ""),
-          styleProfileId: get().activeStyleId,
-          updatedAt: new Date().toISOString(),
-          blocks: lines
+        const isJson = res.name.toLowerCase().endsWith(".json");
+        const activeStyle = get().getActiveStyle();
+        let doc: DocDocument;
+        let nextOdXml = "";
+        if (isJson) {
+          doc = createEmptyExternalDoc("json", res.name, get().activeStyleId);
+        } else {
+          const lines = res.content.replace(/\r\n/g, "\n").split("\n");
+          const rawBlocks: DocBlock[] = lines
             .filter((l) => l.trim().length > 0)
             .map((l, idx) => ({
               type: "paragraph",
               id: `txt-${idx}`,
               runs: [{ text: l }],
               indent: false,
-            })),
-        };
-        set({
+            }));
+          const norm = normalizeBlocksAgainstProfile(rawBlocks, activeStyle, {
+            migrateLegacyNum: true,
+          });
+          doc = {
+            id: `txt-${Date.now()}`,
+            title: res.name.replace(/\.txt$/i, ""),
+            styleProfileId: get().activeStyleId,
+            updatedAt: new Date().toISOString(),
+            blocks: norm.blocks,
+          };
+          nextOdXml = serializeBlocksWithLineMap(doc.blocks, {
+            profile: activeStyle,
+          }).xml;
+        }
+        set((state) => ({
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "txt",
           document: doc,
           rawText: res.content,
+          viewMode: "source",
           odManifest: null,
-          odDocXml: blocksToOdXml(doc.blocks),
+          odDocXml: nextOdXml,
           odAssets: {},
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
@@ -2689,28 +3038,37 @@ export const useAppStore = create<AppState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
           isDirty: false,
-        });
+        }));
         void switchDocumentSession(res.path);
         return;
       }
 
       // Markdown
-      const doc = markdownToAst(
+      const activeStyle = get().getActiveStyle();
+      const parsedMd = markdownToAst(
         res.content,
         res.name.replace(/\.(md|markdown)$/i, ""),
         get().activeStyleId
       );
-      set({
+      const normMd = normalizeBlocksAgainstProfile(parsedMd.blocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
+      const doc: DocDocument = { ...parsedMd, blocks: normMd.blocks };
+      set((state) => ({
         activeFilePath: res.path,
         activeFileName: res.name,
         activeFileKind: "md",
         document: doc,
         rawText: res.content,
         odManifest: null,
-        odDocXml: blocksToOdXml(doc.blocks),
+        odDocXml: serializeBlocksWithLineMap(doc.blocks, {
+          profile: activeStyle,
+        }).xml,
         odAssets: {},
         odCorruptError: null,
+        pendingOdRecoveryDraft: null,
         templateUpgradeBanner: null,
         lastRenumberRefHits: [],
         pendingDiff: null,
@@ -2719,8 +3077,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         undoStack: [],
         redoStack: [],
         lintReport: null,
+        docContentVersion: state.docContentVersion + 1,
         isDirty: false,
-      });
+      }));
       void switchDocumentSession(res.path);
     } catch (e) {
       get().showToast("error", `读取文件失败: ${String(e)}`);
@@ -2730,17 +3089,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   createNewDocumentFile: async (rawName, kind = "od") => {
     cancelAutoSaveTimer();
     const cleanBase = rawName.trim().replace(/[\\/:*?"<>|]/g, "_") || "新文档";
+    const isExplicitJson =
+      kind === "txt" && cleanBase.toLowerCase().endsWith(".json");
     const ext =
-      kind === "od"
-        ? ".od"
-        : kind === "onedoc"
-        ? ".onedoc.json"
-        : kind === "md"
-        ? ".md"
-        : ".txt";
-    const fileName = cleanBase.toLowerCase().endsWith(ext)
-      ? cleanBase
-      : `${cleanBase}${ext}`;
+      kind === "od" ? ".od" : kind === "md" ? ".md" : ".txt";
+    const fileName =
+      isExplicitJson || cleanBase.toLowerCase().endsWith(ext)
+        ? cleanBase
+        : `${cleanBase}${ext}`;
 
     const allStyles = get().getAllStyles();
     const baseStyle =
@@ -2748,9 +3104,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().templateSnapshot ??
       BUILTIN_STYLE_PRESETS[0];
     const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
-    const docTitle = cleanBase.replace(/\.(od|onedoc\.json|md|txt)$/i, "");
+    const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
-    const newDoc: DocDocument = {
+    const rawNewDoc: DocDocument = {
       id: `doc-${Date.now().toString(36)}`,
       title: docTitle,
       styleProfileId: templateSnap.id,
@@ -2763,7 +3119,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
         {
           type: "heading",
-          id: "h1",
+          id: "s1",
           level: 1,
           text: "引言",
         },
@@ -2778,6 +3134,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       ],
     };
+    const normNew = normalizeBlocksAgainstProfile(
+      rawNewDoc.blocks,
+      templateSnap,
+      { migrateLegacyNum: true }
+    );
+    const newDoc: DocDocument = { ...rawNewDoc, blocks: normNew.blocks };
+    const canonicalNewXml = serializeBlocksWithLineMap(newDoc.blocks, {
+      profile: templateSnap,
+    }).xml;
 
     const ws = get().workspacePath;
     if (kind === "od") {
@@ -2794,19 +3159,36 @@ export const useAppStore = create<AppState>((set, get) => ({
             null
           );
           await get().refreshFileTree();
-          set({
+          const savedNorm = normalizeBlocksAgainstProfile(
+            saved.document.blocks,
+            templateSnap,
+            { migrateLegacyNum: true }
+          );
+          const reconciled = reconcileBlockIds(
+            newDoc.blocks,
+            savedNorm.blocks
+          );
+          const finalSavedDoc: DocDocument = {
+            ...saved.document,
+            blocks: reconciled,
+          };
+          const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
+            profile: templateSnap,
+          }).xml;
+          set((state) => ({
             activeFilePath: saved.path,
             activeFileName: fileName,
             activeFileKind: "od",
-            document: saved.document,
-            rawText: astToMarkdown(saved.document),
+            document: finalSavedDoc,
+            rawText: astToMarkdown(finalSavedDoc),
             activeStyleId: templateSnap.id,
             templateSnapshot: templateSnap,
             docOverrides: {},
             odManifest: saved.manifest,
-            odDocXml: saved.docXml,
+            odDocXml: finalSavedXml,
             odAssets: saved.assets,
             odCorruptError: null,
+            pendingOdRecoveryDraft: null,
             templateUpgradeBanner: null,
             lastRenumberRefHits: [],
             pendingDiff: null,
@@ -2814,15 +3196,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             undoStack: [],
             redoStack: [],
             lintReport: null,
+            docContentVersion: state.docContentVersion + 1,
+            styleVersion: state.styleVersion + 1,
             isDirty: false,
-          });
+          }));
           void switchDocumentSession(saved.path);
           get().showToast("success", `已创建文档 ${fileName}`);
         } catch (e) {
           get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
         }
       } else {
-        set({
+        set((state) => ({
           activeFilePath: null,
           activeFileName: fileName,
           activeFileKind: "od",
@@ -2832,7 +3216,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           templateSnapshot: templateSnap,
           docOverrides: {},
           odManifest: null,
-          odDocXml: blocksToOdXml(newDoc.blocks),
+          odDocXml: canonicalNewXml,
           odAssets: {},
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
@@ -2843,18 +3227,23 @@ export const useAppStore = create<AppState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          styleVersion: state.styleVersion + 1,
           isDirty: false,
-        });
+        }));
       }
       return;
     }
 
-    const raw =
-      kind === "onedoc"
-        ? JSON.stringify(newDoc, null, 2)
-        : kind === "md"
-        ? astToMarkdown(newDoc)
-        : `${newDoc.title}\n\n在此开始撰写纯文本内容。\n`;
+    const raw = isExplicitJson
+      ? "{}\n"
+      : kind === "md"
+      ? astToMarkdown(newDoc)
+      : `${newDoc.title}\n\n在此开始撰写纯文本内容。\n`;
+    const fileDoc = isExplicitJson
+      ? createEmptyExternalDoc("json", fileName, templateSnap.id)
+      : newDoc;
+    const fileOdXml = isExplicitJson ? "" : canonicalNewXml;
 
     if (ws && isTauriRuntime()) {
       const sep = getPathSeparator(ws);
@@ -2862,17 +3251,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         await writeTextFile(fullPath, raw);
         await get().refreshFileTree();
-        set({
+        set((state) => ({
           activeFilePath: fullPath,
           activeFileName: fileName,
           activeFileKind: kind,
-          document: newDoc,
-          rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
+          document: fileDoc,
+          rawText: raw,
+          viewMode: kind === "txt" ? "source" : state.viewMode,
           activeStyleId: templateSnap.id,
           templateSnapshot: templateSnap,
           docOverrides: {},
           odManifest: null,
-          odDocXml: blocksToOdXml(newDoc.blocks),
+          odDocXml: fileOdXml,
           odAssets: {},
           odCorruptError: null,
           pendingOdRecoveryDraft: null,
@@ -2883,27 +3273,31 @@ export const useAppStore = create<AppState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          styleVersion: state.styleVersion + 1,
           isDirty: false,
-        });
+        }));
         void switchDocumentSession(fullPath);
         get().showToast("success", `已创建文件 ${fileName}`);
       } catch (e) {
         get().showToast("error", `创建文件失败: ${String(e)}`);
       }
     } else {
-      set({
+      set((state) => ({
         activeFilePath: null,
         activeFileName: fileName,
         activeFileKind: kind,
-        document: newDoc,
-        rawText: kind === "onedoc" ? astToMarkdown(newDoc) : raw,
+        document: fileDoc,
+        rawText: raw,
+        viewMode: kind === "txt" ? "source" : state.viewMode,
         activeStyleId: templateSnap.id,
         templateSnapshot: templateSnap,
         docOverrides: {},
         odManifest: null,
-        odDocXml: blocksToOdXml(newDoc.blocks),
+        odDocXml: fileOdXml,
         odAssets: {},
         odCorruptError: null,
+        pendingOdRecoveryDraft: null,
         templateUpgradeBanner: null,
         lastRenumberRefHits: [],
         pendingDiff: null,
@@ -2911,52 +3305,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         undoStack: [],
         redoStack: [],
         lintReport: null,
+        docContentVersion: state.docContentVersion + 1,
+        styleVersion: state.styleVersion + 1,
         isDirty: false,
-      });
-    }
-  },
-
-  migrateActiveOnedocToOd: async () => {
-    if (!isTauriRuntime()) {
-      get().showToast("info", "请在 Tauri 桌面端中迁移 .onedoc.json 为 .od");
-      return null;
-    }
-    const { activeFilePath, activeFileKind, isDirty } = get();
-    if (activeFileKind !== "onedoc" || !activeFilePath) {
-      get().showToast("info", "当前打开的不是旧版 .onedoc.json 文件");
-      return null;
-    }
-
-    if (isDirty) {
-      await get().saveActiveFile({ silent: true });
-    }
-
-    const targetOdPath = /\.onedoc\.json$/i.test(activeFilePath)
-      ? activeFilePath.replace(/\.onedoc\.json$/i, ".od")
-      : `${activeFilePath}.od`;
-
-    const snapshot = cloneStyleProfile(normalizeProfileSchema(get().getActiveStyle()));
-
-    try {
-      const createdPath = await migrateOnedocToOd(
-        activeFilePath,
-        snapshot,
-        targetOdPath
-      );
-      await get().refreshFileTree();
-      const fileName = getFileBaseName(createdPath);
-      await get().openFileNode({
-        name: fileName,
-        path: createdPath,
-        relativePath: fileName,
-        isDir: false,
-        kind: "od",
-      });
-      get().showToast("success", `已迁移并打开 OneDoc 文档：${fileName}`);
-      return createdPath;
-    } catch (e) {
-      get().showToast("error", `迁移为 .od 失败: ${String(e)}`);
-      return null;
+      }));
     }
   },
 
@@ -3020,18 +3372,32 @@ export const useAppStore = create<AppState>((set, get) => ({
           clearOdRecoveryDraft(saved.path, saved.document.id);
           const fileName = getFileBaseName(saved.path);
           await get().refreshFileTree();
-          set({
+
+          const activeStyle = get().getActiveStyle();
+          const norm = normalizeBlocksAgainstProfile(
+            saved.document.blocks,
+            activeStyle,
+            { migrateLegacyNum: true }
+          );
+          const reconciled = reconcileBlockIds(document.blocks, norm.blocks);
+          const nextDoc: DocDocument = { ...saved.document, blocks: reconciled };
+          const nextXml = serializeBlocksWithLineMap(reconciled, {
+            profile: activeStyle,
+          }).xml;
+
+          set((state) => ({
             activeFilePath: saved.path,
             activeFileName: fileName,
-            document: saved.document,
+            document: nextDoc,
             odManifest: saved.manifest,
-            odDocXml: saved.docXml,
+            odDocXml: nextXml,
             odAssets: saved.assets,
             odCorruptError: null,
             pendingOdRecoveryDraft: null,
+            docContentVersion: state.docContentVersion + 1,
             isDirty: false,
             lastSavedAt: new Date().toISOString(),
-          });
+          }));
           void switchDocumentSession(saved.path);
           get().showToast("success", `已保存 ${fileName}`);
         } catch (e) {
@@ -3065,16 +3431,55 @@ export const useAppStore = create<AppState>((set, get) => ({
         const latest = get();
         if (latest.activeFilePath === activeFilePath) {
           if (latest.document === document) {
-            set({
-              document: saved.document,
-              odManifest: saved.manifest,
-              odDocXml: saved.docXml,
-              odAssets: saved.assets,
-              odCorruptError: null,
-              pendingOdRecoveryDraft: null,
-              isDirty: false,
-              lastSavedAt: new Date().toISOString(),
-            });
+            const assetsUnchanged =
+              (saved.assetsWritten === 0 && saved.assetsRemoved === 0) ||
+              buildAssetsCacheKey(saved.assets) ===
+                buildAssetsCacheKey(latest.odAssets);
+            if (saved.docXml === latest.odDocXml && assetsUnchanged) {
+              set({
+                odManifest: saved.manifest,
+                odCorruptError: null,
+                pendingOdRecoveryDraft: null,
+                isDirty: false,
+                lastSavedAt: new Date().toISOString(),
+              });
+            } else {
+              const latestStyle = latest.getActiveStyle();
+              const norm = normalizeBlocksAgainstProfile(
+                saved.document.blocks,
+                latestStyle,
+                { migrateLegacyNum: true }
+              );
+              const reconciled = reconcileBlockIds(
+                latest.document.blocks,
+                norm.blocks
+              );
+              const nextXml =
+                saved.docXml === latest.odDocXml
+                  ? latest.odDocXml
+                  : serializeBlocksWithLineMap(reconciled, {
+                      profile: latestStyle,
+                    }).xml;
+              const nextDoc =
+                saved.docXml === latest.odDocXml
+                  ? latest.document
+                  : { ...saved.document, blocks: reconciled };
+              const contentChanged =
+                nextXml !== latest.odDocXml || !assetsUnchanged;
+              set({
+                document: nextDoc,
+                odManifest: saved.manifest,
+                odDocXml: nextXml,
+                odAssets: saved.assets,
+                odCorruptError: null,
+                pendingOdRecoveryDraft: null,
+                isDirty: false,
+                lastSavedAt: new Date().toISOString(),
+                ...(contentChanged
+                  ? { docContentVersion: latest.docContentVersion + 1 }
+                  : {}),
+              });
+            }
           } else {
             // User continued editing while save was in flight; preserve newer edits
             set({
@@ -3104,11 +3509,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const payload =
-        activeFileKind === "onedoc"
-          ? JSON.stringify(document, null, 2)
-          : rawText;
-      await writeTextFile(activeFilePath, payload);
+      await writeTextFile(activeFilePath, rawText);
       set({ isDirty: false, lastSavedAt: new Date().toISOString() });
       if (!silent) {
         get().showToast("success", `已保存 ${get().activeFileName}`);

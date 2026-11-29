@@ -6,6 +6,7 @@ import type {
 } from "../types/document";
 import type { HeadingNumbering, StyleProfile } from "../types/style";
 import {
+  NON_NUMBERED_HEADING_RE,
   computeHeadingDisplay,
   computeHeadingNumbers,
   isHeadingLevelManaged,
@@ -208,6 +209,62 @@ export interface NormalizeAgainstProfileResult {
   legacyNumMismatches: number;
 }
 
+function isExcludedHeadingTitle(
+  text: string,
+  numbering: HeadingNumbering
+): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (NON_NUMBERED_HEADING_RE.test(trimmed)) {
+    return true;
+  }
+  if (!numbering.unnumberedTitles || numbering.unnumberedTitles.length === 0) {
+    return false;
+  }
+
+  const normTitle = trimmed.replace(/\s+/g, " ").toLowerCase();
+  const compactTitle = trimmed.replace(/\s+/g, "").toLowerCase();
+
+  for (const rawEntry of numbering.unnumberedTitles) {
+    const entry = rawEntry.trim();
+    if (!entry) continue;
+    const normEntry = entry.replace(/\s+/g, " ").toLowerCase();
+    const compactEntry = entry.replace(/\s+/g, "").toLowerCase();
+
+    if (normTitle === normEntry || compactTitle === compactEntry) {
+      return true;
+    }
+    if (
+      compactEntry === "摘要" &&
+      /^(?:中英文|中文|英文|内容)?摘\s*要$/i.test(trimmed)
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "附录" &&
+      /^附\s*录(?:\s*[A-Za-z\d一二三四五六七八九十]+)?(?:\s*[:：].*)?$/i.test(
+        trimmed
+      )
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "附件" &&
+      /^附\s*件(?:\s*\d+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return true;
+    }
+    if (
+      compactEntry === "appendix" &&
+      /^appendix(?:\s+[A-Za-z\d]+)?(?:\s*[:：].*)?$/i.test(trimmed)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Normalize `DocBlock[]` against an active `StyleProfile`:
  * - Strips delta-only redundant `align` matching `profile.typography.body.align`.
@@ -217,6 +274,9 @@ export interface NormalizeAgainstProfileResult {
  *   - When `!profile.numbering.enabled`: merges `numPrefix` into `text` for zero visual change.
  *   - When `profile.numbering.enabled`: compares against `computeHeadingNumbers`, counts mismatches
  *     in `legacyNumMismatches`, and clears `numPrefix`.
+ * - When `profile.numbering.enabled`: preserves `numbered: true` ONLY for headings matching
+ *   excluded titles (`unnumberedTitles` / `NON_NUMBERED_HEADING_RE`), stripping redundant
+ *   `numbered: true` everywhere else.
  */
 export function normalizeBlocksAgainstProfile(
   blocks: DocBlock[],
@@ -234,25 +294,55 @@ export function normalizeBlocksAgainstProfile(
   const normalizedBlocks: DocBlock[] = blocks.map((block) => {
     switch (block.type) {
       case "heading": {
-        if (!migrateLegacyNum || !block.numPrefix) {
+        let nextText = block.text;
+        let nextNumPrefix = block.numPrefix;
+        let nextNumbered = block.numbered;
+        let changed = false;
+
+        if (migrateLegacyNum && block.numPrefix) {
+          if (
+            !profile.numbering.enabled ||
+            !isHeadingLevelManaged(block.level, profile.numbering)
+          ) {
+            nextText = `${block.numPrefix}${block.text}`;
+            nextNumPrefix = undefined;
+            changed = true;
+          } else {
+            const expected = expectedNumbers?.get(block.id) ?? "";
+            if (block.numPrefix !== expected) {
+              legacyNumMismatches++;
+            }
+            nextNumPrefix = undefined;
+            changed = true;
+          }
+        }
+
+        if (
+          profile.numbering.enabled &&
+          block.numbered === true &&
+          !isExcludedHeadingTitle(nextText, profile.numbering)
+        ) {
+          nextNumbered = undefined;
+          changed = true;
+        }
+
+        if (!changed) {
           return block;
         }
-        if (
-          !profile.numbering.enabled ||
-          !isHeadingLevelManaged(block.level, profile.numbering)
-        ) {
-          const { numPrefix, ...rest } = block;
-          return {
-            ...rest,
-            text: `${numPrefix}${block.text}`,
-          };
+
+        const nextHeading: Extract<DocBlock, { type: "heading" }> = {
+          type: "heading",
+          id: block.id,
+          level: block.level,
+          text: nextText,
+        };
+        if (nextNumPrefix !== undefined) {
+          nextHeading.numPrefix = nextNumPrefix;
         }
-        const expected = expectedNumbers?.get(block.id) ?? "";
-        if (block.numPrefix !== expected) {
-          legacyNumMismatches++;
+        if (nextNumbered !== undefined) {
+          nextHeading.numbered = nextNumbered;
         }
-        const { numPrefix: _omit, ...rest } = block;
-        return rest;
+        return nextHeading;
       }
 
       case "paragraph": {

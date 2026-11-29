@@ -66,9 +66,10 @@ export function TitleBar() {
   const isReadOnlyExternal =
     activeFileKind === "docx" || activeFileKind === "pdf";
   const isRichSemanticDoc =
-    activeFileKind === "od" ||
-    activeFileKind === "welcome" ||
-    activeFileKind === "onedoc";
+    activeFileKind === "od" || activeFileKind === "welcome";
+  const isPlainTextJson =
+    activeFileKind === "txt" &&
+    activeFileName.trim().toLowerCase().endsWith(".json");
 
   const overrideCount = Object.keys(docOverrides).length;
   const hasEmbeddedOnlyStyle =
@@ -84,7 +85,9 @@ export function TitleBar() {
     ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
     : "打开工作区";
 
-  const modes: { id: ViewMode; label: string }[] = isRichSemanticDoc
+  const modes: { id: ViewMode; label: string }[] = isPlainTextJson
+    ? [{ id: "source", label: "源码" }]
+    : isRichSemanticDoc
     ? [
         { id: "preview", label: "语义编辑" },
         { id: "docx_preview", label: "DOCX 预览" },
@@ -97,8 +100,11 @@ export function TitleBar() {
         { id: "source", label: "源码" },
       ];
 
-  const effectiveViewMode: ViewMode =
-    !isRichSemanticDoc && viewMode === "docx_preview" ? "preview" : viewMode;
+  const effectiveViewMode: ViewMode = isPlainTextJson
+    ? "source"
+    : !isRichSemanticDoc && viewMode === "docx_preview"
+    ? "preview"
+    : viewMode;
 
   const lintIssueCount = lintReport?.issues.length ?? 0;
   const lintBadgeCls = !lintReport
@@ -156,7 +162,7 @@ export function TitleBar() {
                 }
                 switchDocumentTemplate(nextId);
               }}
-              aria-label="切换样式契约"
+              aria-label="切换样式"
               title={
                 isReadOnlyExternal
                   ? "外部只读文件不可切换样式模板，请先转为 .od 文档"
@@ -302,7 +308,7 @@ export function TitleBar() {
           <Search className="w-4 h-4" />
         </button>
 
-        {isRichSemanticDoc && activeStyle.numbering.enabled && (
+        {isRichSemanticDoc && !activeStyle.numbering.enabled && (
           <button
             type="button"
             onClick={() => renumberCurrentDocument()}

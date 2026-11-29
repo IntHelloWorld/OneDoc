@@ -34,10 +34,6 @@ function KindBadge({ kind, active }: { kind: string; active?: boolean }) {
         ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
         : "bg-indigo-50 text-indigo-700 border-indigo-200/80",
     },
-    onedoc: {
-      label: "OLD",
-      cls: "bg-zinc-100/80 text-zinc-400 border-zinc-200/70",
-    },
     docx: {
       label: "DOCX",
       cls: "bg-zinc-100 text-zinc-600 border-zinc-200/75",
@@ -152,14 +148,6 @@ function TreeRow({
               isActive
                 ? "text-indigo-600"
                 : "text-indigo-500/85 group-hover:text-indigo-600"
-            }`}
-          />
-        ) : node.kind === "onedoc" ? (
-          <FileCode2
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isActive
-                ? "text-zinc-600"
-                : "text-zinc-400 group-hover:text-zinc-500"
             }`}
           />
         ) : node.kind === "docx" ? (

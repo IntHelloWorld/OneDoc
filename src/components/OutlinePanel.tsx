@@ -6,6 +6,11 @@ import {
   SeparatorHorizontal,
   Sparkles,
 } from "lucide-react";
+import { computeHeadingDisplay } from "../lib/headingNumbering";
+import {
+  getHeadingDisplayPrefix,
+  getHeadingDisplayText,
+} from "../lib/styleCssMapper";
 import { useAppStore } from "../store/useAppStore";
 
 type OutlineEntry =
@@ -62,6 +67,27 @@ export function OutlinePanel() {
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
+  const activeStyleId = useAppStore((s) => s.activeStyleId);
+  const customStyles = useAppStore((s) => s.customStyles);
+  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
+  const docOverrides = useAppStore((s) => s.docOverrides);
+  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
+
+  const activeStyle = useMemo(
+    () => {
+      void activeStyleId;
+      void customStyles;
+      void templateSnapshot;
+      void docOverrides;
+      return getActiveStyle();
+    },
+    [getActiveStyle, activeStyleId, customStyles, templateSnapshot, docOverrides]
+  );
+
+  const headingDisplayMap = useMemo(
+    () => computeHeadingDisplay(doc.blocks, activeStyle.numbering),
+    [doc.blocks, activeStyle.numbering]
+  );
 
   const entries = useMemo<OutlineEntry[]>(() => {
     const out: OutlineEntry[] = [];
@@ -81,12 +107,26 @@ export function OutlinePanel() {
           text: b.text.trim() || "(无副标题)",
         });
       } else if (b.type === "heading") {
+        const prefix = getHeadingDisplayPrefix(
+          b,
+          headingDisplayMap,
+          activeStyle.numbering
+        );
+        const fullText = getHeadingDisplayText(
+          b,
+          headingDisplayMap,
+          activeStyle.numbering
+        );
+        const cleanText =
+          prefix && fullText.startsWith(prefix)
+            ? fullText.slice(prefix.length)
+            : fullText;
         out.push({
           kind: "heading",
           id: b.id,
           level: b.level,
-          prefix: b.numPrefix ?? "",
-          text: b.text.trim() || "(空标题)",
+          prefix,
+          text: cleanText.trim() || "(空标题)",
         });
       } else if (b.type === "toc") {
         out.push({

@@ -9,7 +9,11 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { isTauriRuntime, writeTextFile } from "../lib/tauriBridge";
+import {
+  normalizeBlocksAgainstProfile,
+  serializeBlocksWithLineMap,
+} from "../lib/odXmlCodec";
+import { isTauriRuntime, writeOdFile } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type { DocBlock, DocDocument } from "../types/document";
 
@@ -129,7 +133,6 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const attachContextFile = useAppStore((s) => s.attachContextFile);
   const detachContextFile = useAppStore((s) => s.detachContextFile);
   const workspacePath = useAppStore((s) => s.workspacePath);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
   const updateDocument = useAppStore((s) => s.updateDocument);
   const refreshFileTree = useAppStore((s) => s.refreshFileTree);
   const openFileNode = useAppStore((s) => s.openFileNode);
@@ -222,31 +225,65 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const handleImportEditable = async () => {
     setImporting(true);
     try {
-      const nextDoc = pdfTextToDocument(rawText, fileName, activeStyleId);
+      const store = useAppStore.getState();
+      const activeStyle = store.getActiveStyle();
+      const rawDoc = pdfTextToDocument(rawText, fileName, activeStyle.id);
+      const norm = normalizeBlocksAgainstProfile(rawDoc.blocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
+      const nextDoc: DocDocument = {
+        ...rawDoc,
+        blocks: norm.blocks,
+      };
       const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
-      const targetName = `${baseName}_导入.onedoc.json`;
+      const targetName = `${baseName}_导入.od`;
 
-      if (workspacePath && isTauriRuntime()) {
+      const parentIdx = Math.max(
+        filePath.lastIndexOf("\\"),
+        filePath.lastIndexOf("/")
+      );
+      const parentDir = parentIdx >= 0 ? filePath.slice(0, parentIdx) : "";
+      const baseDir = workspacePath || parentDir;
+
+      if (baseDir && isTauriRuntime()) {
         const sep =
-          workspacePath.includes("/") && !workspacePath.includes("\\")
-            ? "/"
-            : "\\";
-        const targetPath = `${workspacePath.replace(/[\\/]+$/, "")}${sep}${targetName}`;
-        await writeTextFile(targetPath, JSON.stringify(nextDoc, null, 2));
+          baseDir.includes("/") && !baseDir.includes("\\") ? "/" : "\\";
+        const targetPath = `${baseDir.replace(/[\\/]+$/, "")}${sep}${targetName}`;
+        const saved = await writeOdFile(
+          targetPath,
+          nextDoc,
+          store.templateSnapshot,
+          store.docOverrides,
+          workspacePath,
+          null
+        );
         await refreshFileTree();
+        const outIdx = Math.max(
+          saved.path.lastIndexOf("\\"),
+          saved.path.lastIndexOf("/")
+        );
+        const outName =
+          outIdx >= 0 ? saved.path.slice(outIdx + 1) : targetName;
         await openFileNode({
-          name: targetName,
-          path: targetPath,
-          relativePath: targetName,
+          name: outName,
+          path: saved.path,
+          relativePath: outName,
           isDir: false,
-          kind: "onedoc",
+          kind: "od",
         });
-        showToast("success", `已导入 PDF 为可编辑文档 ${targetName}`);
+        showToast("success", `已导入 PDF 为可编辑文档 ${outName}`);
       } else {
+        const canonicalXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+          profile: activeStyle,
+        }).xml;
         useAppStore.setState({
           activeFilePath: null,
           activeFileName: targetName,
-          activeFileKind: "welcome",
+          activeFileKind: "od",
+          odManifest: null,
+          odDocXml: canonicalXml,
+          odAssets: {},
+          odCorruptError: null,
           pendingDiff: null,
         });
         updateDocument(nextDoc, true);

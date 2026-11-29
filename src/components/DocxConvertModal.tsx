@@ -275,8 +275,10 @@ export function DocxConvertModal({
                       </span>
                       <span className="text-zinc-300">·</span>
                       <span>
-                        编号契约：
-                        {selectedStyle.numbering.enabled ? "已启用" : "未启用"}
+                        编号规范：
+                        {selectedStyle.numbering.enabled
+                          ? "自动编号"
+                          : "未启用"}
                       </span>
                     </div>
                   )}
