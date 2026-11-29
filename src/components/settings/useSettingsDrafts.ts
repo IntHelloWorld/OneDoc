@@ -11,7 +11,6 @@ import {
 import {
   areProviderConfigsEqual,
   type CustomEndpointDraft,
-  DEFAULT_CUSTOM_ENDPOINT_DRAFT,
   describeActiveProvider,
   getCatalogModelsForMode,
   isCustomApiProtocol,
@@ -82,7 +81,7 @@ export function buildBuiltinDraft(
   };
 }
 
-export function useSettingsDrafts(open: boolean) {
+export function useSettingsDrafts() {
   const providerConfig = useAppStore((s) => s.providerConfig);
   const setProviderConfig = useAppStore((s) => s.setProviderConfig);
   const providerCatalog = useAppStore((s) => s.providerCatalog);
@@ -91,26 +90,92 @@ export function useSettingsDrafts(open: boolean) {
   const setAuthFlow = useAppStore((s) => s.setAuthFlow);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [activeTab, setActiveTab] = useState<ProviderMode>(providerConfig.mode);
-  const [oauthDraft, setOauthDraft] = useState<BuiltinDraft>({
-    providerId: "anthropic",
-    model: "claude-sonnet-4-5",
-    api: "anthropic-messages",
-    thinkingLevel: providerConfig.thinkingLevel,
-    temperature: providerConfig.temperature,
-  });
-  const [apiKeyDraft, setApiKeyDraft] = useState<BuiltinDraft>({
-    providerId: "anthropic",
-    model: "claude-sonnet-4-5",
-    api: "anthropic-messages",
-    thinkingLevel: providerConfig.thinkingLevel,
-    temperature: providerConfig.temperature,
-  });
-  const [customDraft, setCustomDraft] = useState<CustomEndpointDraft>(
-    DEFAULT_CUSTOM_ENDPOINT_DRAFT
+  const desktopMode = isTauriRuntime();
+
+  const oauthProviders = useMemo(
+    () => providerCatalog.filter((p) => p.hasOAuth),
+    [providerCatalog]
   );
+  const apiKeyProviders = useMemo(
+    () => providerCatalog.filter((p) => p.hasApiKey),
+    [providerCatalog]
+  );
+
+  const [activeTab, setActiveTab] = useState<ProviderMode>(providerConfig.mode);
+  const [oauthDraft, setOauthDraft] = useState<BuiltinDraft>(() => {
+    const defaultOAuth =
+      (providerConfig.mode === "oauth"
+        ? oauthProviders.find((p) => p.id === providerConfig.id)
+        : undefined) ??
+      oauthProviders.find((p) => p.oauthAuthenticated) ??
+      oauthProviders[0];
+    return buildBuiltinDraft(defaultOAuth, "oauth", {
+      providerId:
+        providerConfig.mode === "oauth"
+          ? providerConfig.id
+          : defaultOAuth?.id ?? "anthropic",
+      model:
+        providerConfig.mode === "oauth"
+          ? providerConfig.model
+          : defaultOAuth?.oauthModels[0]?.id ?? "claude-sonnet-4-5",
+      api:
+        providerConfig.mode === "oauth"
+          ? providerConfig.api
+          : defaultOAuth?.oauthModels[0]?.api ?? "anthropic-messages",
+      thinkingLevel: providerConfig.thinkingLevel,
+      temperature: providerConfig.temperature,
+    });
+  });
+  const [apiKeyDraft, setApiKeyDraft] = useState<BuiltinDraft>(() => {
+    const defaultApi =
+      (providerConfig.mode === "apikey"
+        ? apiKeyProviders.find((p) => p.id === providerConfig.id)
+        : undefined) ??
+      apiKeyProviders.find((p) => p.apiKeyAuthenticated) ??
+      apiKeyProviders.find((p) => p.id === "deepseek") ??
+      apiKeyProviders[0];
+    return buildBuiltinDraft(defaultApi, "apikey", {
+      providerId:
+        providerConfig.mode === "apikey"
+          ? providerConfig.id
+          : defaultApi?.id ?? "deepseek",
+      model:
+        providerConfig.mode === "apikey"
+          ? providerConfig.model
+          : defaultApi?.apiKeyModels[0]?.id ?? "",
+      api:
+        providerConfig.mode === "apikey"
+          ? providerConfig.api
+          : defaultApi?.apiKeyModels[0]?.api ?? "openai-completions",
+      thinkingLevel: providerConfig.thinkingLevel,
+      temperature: providerConfig.temperature,
+    });
+  });
+  const [customDraft, setCustomDraft] = useState<CustomEndpointDraft>(() => {
+    if (providerConfig.mode === "custom") {
+      const safeCustomApi: CustomApiProtocol = isCustomApiProtocol(
+        providerConfig.api
+      )
+        ? providerConfig.api
+        : "openai-completions";
+      return {
+        name: providerConfig.name || "私有端点",
+        api: safeCustomApi,
+        baseUrl: providerConfig.baseUrl,
+        model: providerConfig.model,
+        temperature: providerConfig.temperature,
+        thinkingLevel: providerConfig.thinkingLevel,
+      };
+    }
+    return loadSavedCustomEndpointDraft({
+      temperature: providerConfig.temperature,
+      thinkingLevel: providerConfig.thinkingLevel,
+    });
+  });
   // Keep custom endpoint secret strictly in volatile UI state (never in draft localStorage)
-  const [customApiKeyInput, setCustomApiKeyInput] = useState("");
+  const [customApiKeyInput, setCustomApiKeyInput] = useState(() =>
+    providerConfig.mode === "custom" ? providerConfig.apiKey : ""
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
   const [promptInput, setPromptInput] = useState("");
@@ -125,111 +190,9 @@ export function useSettingsDrafts(open: boolean) {
 
   const connTestSeqRef = useRef(0);
   const activeConfigVersionRef = useRef(0);
-  const desktopMode = isTauriRuntime();
 
-  const oauthProviders = useMemo(
-    () => providerCatalog.filter((p) => p.hasOAuth),
-    [providerCatalog]
-  );
-  const apiKeyProviders = useMemo(
-    () => providerCatalog.filter((p) => p.hasApiKey),
-    [providerCatalog]
-  );
-
-  // Initialize independent tab drafts when modal opens
+  // Refresh provider catalog on mount and invalidate any in-flight test on unmount
   useEffect(() => {
-    if (!open) {
-      activeConfigVersionRef.current += 1;
-      setTesting(false);
-      setTestResult(null);
-      return;
-    }
-
-    setActiveTab(providerConfig.mode);
-    setTestResult(null);
-    setTesting(false);
-    setPromptInput("");
-    setApiKeyInput("");
-    setSearchQuery("");
-
-    const defaultOAuth =
-      (providerConfig.mode === "oauth"
-        ? oauthProviders.find((p) => p.id === providerConfig.id)
-        : undefined) ??
-      oauthProviders.find((p) => p.oauthAuthenticated) ??
-      oauthProviders[0];
-
-    setOauthDraft(
-      buildBuiltinDraft(defaultOAuth, "oauth", {
-        providerId:
-          providerConfig.mode === "oauth"
-            ? providerConfig.id
-            : defaultOAuth?.id ?? "anthropic",
-        model:
-          providerConfig.mode === "oauth"
-            ? providerConfig.model
-            : defaultOAuth?.oauthModels[0]?.id ?? "claude-sonnet-4-5",
-        api:
-          providerConfig.mode === "oauth"
-            ? providerConfig.api
-            : defaultOAuth?.oauthModels[0]?.api ?? "anthropic-messages",
-        thinkingLevel: providerConfig.thinkingLevel,
-        temperature: providerConfig.temperature,
-      })
-    );
-
-    const defaultApi =
-      (providerConfig.mode === "apikey"
-        ? apiKeyProviders.find((p) => p.id === providerConfig.id)
-        : undefined) ??
-      apiKeyProviders.find((p) => p.apiKeyAuthenticated) ??
-      apiKeyProviders.find((p) => p.id === "deepseek") ??
-      apiKeyProviders[0];
-
-    setApiKeyDraft(
-      buildBuiltinDraft(defaultApi, "apikey", {
-        providerId:
-          providerConfig.mode === "apikey"
-            ? providerConfig.id
-            : defaultApi?.id ?? "deepseek",
-        model:
-          providerConfig.mode === "apikey"
-            ? providerConfig.model
-            : defaultApi?.apiKeyModels[0]?.id ?? "",
-        api:
-          providerConfig.mode === "apikey"
-            ? providerConfig.api
-            : defaultApi?.apiKeyModels[0]?.api ?? "openai-completions",
-        thinkingLevel: providerConfig.thinkingLevel,
-        temperature: providerConfig.temperature,
-      })
-    );
-
-    if (providerConfig.mode === "custom") {
-      const safeCustomApi: CustomApiProtocol = isCustomApiProtocol(
-        providerConfig.api
-      )
-        ? providerConfig.api
-        : "openai-completions";
-      setCustomDraft({
-        name: providerConfig.name || "私有端点",
-        api: safeCustomApi,
-        baseUrl: providerConfig.baseUrl,
-        model: providerConfig.model,
-        temperature: providerConfig.temperature,
-        thinkingLevel: providerConfig.thinkingLevel,
-      });
-      setCustomApiKeyInput(providerConfig.apiKey);
-    } else {
-      setCustomDraft(
-        loadSavedCustomEndpointDraft({
-          temperature: providerConfig.temperature,
-          thinkingLevel: providerConfig.thinkingLevel,
-        })
-      );
-      setCustomApiKeyInput("");
-    }
-
     if (isTauriRuntime()) {
       void refreshPiProviders().catch((err) => {
         showToast(
@@ -238,11 +201,14 @@ export function useSettingsDrafts(open: boolean) {
         );
       });
     }
-  }, [open]);
+    return () => {
+      activeConfigVersionRef.current += 1;
+    };
+  }, []);
 
   // Backfill builtin drafts if catalog arrives after modal opened (or model is no longer in channel)
   useEffect(() => {
-    if (!open || providerCatalog.length === 0) return;
+    if (providerCatalog.length === 0) return;
 
     if (oauthProviders.length > 0) {
       setOauthDraft((prev) => {
@@ -292,15 +258,11 @@ export function useSettingsDrafts(open: boolean) {
         });
       });
     }
-  }, [open, providerCatalog.length, oauthProviders, apiKeyProviders]);
+  }, [providerCatalog.length, oauthProviders, apiKeyProviders]);
 
   // Keep OAuth draft aligned after OAuth login succeeds & auto-activates
   useEffect(() => {
-    if (
-      open &&
-      authFlow?.status === "success" &&
-      providerConfig.mode === "oauth"
-    ) {
+    if (authFlow?.status === "success" && providerConfig.mode === "oauth") {
       setOauthDraft({
         providerId: providerConfig.id,
         model: providerConfig.model,
@@ -310,7 +272,6 @@ export function useSettingsDrafts(open: boolean) {
       });
     }
   }, [
-    open,
     authFlow?.status,
     providerConfig.mode,
     providerConfig.id,
