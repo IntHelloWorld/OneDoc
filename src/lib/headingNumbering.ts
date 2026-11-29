@@ -57,7 +57,7 @@ export function formatHeadingNumberByPattern(
     .replaceAll("{zh4}", toChineseNumeral(counters[3]));
 
   if (numbering.suffix === "space") {
-    return /\s$/.test(formatted) ? formatted : `${formatted} `;
+    return `${formatted.replace(/[ \t]+$/, "")} `;
   }
   if (numbering.suffix === "none") {
     return formatted.replace(/[ \t]+$/, "");
@@ -82,7 +82,7 @@ const ZH_NUM_CLASS = "[一二三四五六七八九十百零]";
  * (e.g. "2024年工作总结", "3 大核心优势", "2 个关键问题", "3.5亿元投资").
  */
 const AMBIGUOUS_AFTER_SPACE_NUMBER_RE =
-  /^(?:周年|年度|年|月|日|天|周|岁|季度|阶段|大|个|项|类|种|步|次|条|点|方面|倍|万|亿|元|名|位|家|套|台|强|版|版本|时代|G\b|GB\b|MB\b|TB\b|%|％)/i;
+  /^(?:周年|年度|年|月|日|天|周|岁|季度|阶段|大|个|项(?!目)|类|种|步|次|条|点|方面|倍|万|亿|元|名|位|家|套|台|强|版|版本|时代|G\b|GB\b|MB\b|TB\b|%|％)/i;
 
 const DECIMAL_UNIT_AFTER_MULTILEVEL_RE =
   /^(?:版|版本|时代|亿|万|元|倍|%|％|G(?![a-z])|GB\b|MB\b|TB\b|年|月|日|米|公里|吨|千瓦|万千瓦|度)/i;
@@ -229,11 +229,29 @@ interface CompiledPatternSpec {
   isMultiLevelArabic: boolean;
 }
 
+function normalizePatternWithSuffix(
+  rawPattern: string,
+  suffix?: "none" | "space"
+): string {
+  if (!rawPattern.trim()) return "";
+  if (suffix === "space") {
+    return `${rawPattern.replace(/[ \t]+$/, "")} `;
+  }
+  if (suffix === "none") {
+    return rawPattern.replace(/[ \t]+$/, "");
+  }
+  return rawPattern;
+}
+
 /**
  * Compile a template pattern like "第{zh1}章 ", "{zh1}、", "（{zh2}）", "{n1}.{n2} ", "{n1} "
  * into a strict anchored prefix RegExp that refuses 4-digit years and prose false positives.
  */
-function compileTemplatePatternRegex(pattern: string): CompiledPatternSpec | null {
+function compileTemplatePatternRegex(
+  rawPattern: string,
+  suffix?: "none" | "space"
+): CompiledPatternSpec | null {
+  const pattern = normalizePatternWithSuffix(rawPattern, suffix);
   const trimmedRight = pattern.replace(/\s+$/, "");
   if (!trimmedRight) return null;
 
@@ -244,6 +262,8 @@ function compileTemplatePatternRegex(pattern: string): CompiledPatternSpec | nul
   let lastIndex = 0;
   let tokenCount = 0;
   let arabicTokenCount = 0;
+  let hasLeadingLiteral = false;
+  let lastTokenKind: "arabic" | "zh" | null = null;
   let lastWasToken = false;
   let hasPunctDelimiterAfterLastToken = false;
 
@@ -251,15 +271,18 @@ function compileTemplatePatternRegex(pattern: string): CompiledPatternSpec | nul
   while ((m = tokenRe.exec(trimmedRight)) !== null) {
     const literal = trimmedRight.slice(lastIndex, m.index);
     if (literal) {
+      if (tokenCount === 0) hasLeadingLiteral = true;
       regexStr += buildLiteralPattern(literal);
     }
     const tokenName = m[1];
     tokenCount++;
     if (tokenName.startsWith("n")) {
       arabicTokenCount++;
+      lastTokenKind = "arabic";
       // Strictly 1..999 (never 4-digit years like 2024, never leading zeros like 03)
       regexStr += "[1-9]\\d{0,2}";
     } else {
+      lastTokenKind = "zh";
       regexStr += `${ZH_NUM_CLASS}{1,6}`;
     }
     lastIndex = m.index + m[0].length;
@@ -276,42 +299,39 @@ function compileTemplatePatternRegex(pattern: string): CompiledPatternSpec | nul
   }
 
   // If the pattern ends with an arabic dot-separated sequence like "{n1}.{n2}",
-  // prevent matching a prefix of a deeper sequence like "1.2.3" (no trailing ".digit")
+  // prevent matching a prefix of a deeper sequence like "1.2.3" or mid-number like "1.2026"
   const isMultiLevelArabic =
     arabicTokenCount >= 2 && /\{n\d\}\.\{n\d\}/.test(trimmedRight);
   const isBareSpaceNumber =
     tokenCount === 1 &&
     arabicTokenCount === 1 &&
-    !hasPunctDelimiterAfterLastToken &&
-    trimmedRight.startsWith("{n") &&
-    hasTrailingSpace;
+    !hasLeadingLiteral &&
+    !hasPunctDelimiterAfterLastToken;
 
   if (trimmedRight.endsWith(".")) {
     // Prevent "3.5亿元" from matching "{n1}." as "3." + "5亿元"
     regexStr += "(?!\\d)";
   } else if (isMultiLevelArabic && lastWasToken) {
-    regexStr += "(?!\\.\\d)";
+    regexStr += "(?![\\d.])";
+  } else if (lastWasToken && lastTokenKind === "arabic") {
+    // Prevent splitting 4-digit years like "2026年" as "202" + "6年"
+    regexStr += "(?!\\d)";
   }
 
-  if (hasTrailingSpace) {
-    if (lastWasToken) {
-      // Bare token before space (e.g. "{n1} " or "{n1}.{n2} "):
-      // For single bare number "{n1} ", require mandatory whitespace!
-      if (isBareSpaceNumber) {
-        regexStr += "\\s+";
-      } else if (isMultiLevelArabic) {
-        // Multi-level like "1.1 核心" or "1.1核心" (when followed by CJK, guarded below)
-        regexStr += "(?:\\s+|(?![\\d.])(?=[\\u4e00-\\u9fff]))";
-      } else {
-        regexStr += "\\s+";
-      }
+  if (lastWasToken) {
+    // Bare token at end (e.g. "{n1}", "{n1} ", "{zh1}", "{n1}.{n2}"):
+    // never match mid-word prose like "2026年", "3大优势", or "一带一路".
+    if (isMultiLevelArabic) {
+      // Multi-level like "1.1 核心" or "1.1核心" (when followed by CJK, guarded below)
+      regexStr += "(?:\\s+|(?![\\d.])(?=[\\u4e00-\\u9fff]))";
     } else {
-      // Ended with explicit punctuation/noun like "章", ".", "、" -> trailing space optional
-      regexStr += "\\s*";
+      regexStr += "\\s+";
     }
   } else if (hasPunctDelimiterAfterLastToken) {
-    // Allow optional trailing whitespace after "、" / "）" / "."
+    // Ended with explicit punctuation/noun like "章", ".", "、" -> trailing space optional
     regexStr += "\\s*";
+  } else if (hasTrailingSpace) {
+    regexStr += "\\s+";
   }
 
   regexStr += ")";
@@ -496,7 +516,8 @@ export function stripAutoNumberingPrefix(
 
   for (const lvl of levelsToTry) {
     const compiled = compileTemplatePatternRegex(
-      getPatternForLevel(lvl, numbering)
+      getPatternForLevel(lvl, numbering),
+      numbering.suffix
     );
     if (!compiled) continue;
     const res = tryMatchCompiledPattern(trimmedStart, text, compiled);
@@ -544,7 +565,7 @@ export function splitHeadingNumPrefix(
 
   // 1. Try current template's explicit pattern for this level first
   const levelPattern = getPatternForLevel(level, numbering);
-  const compiled = compileTemplatePatternRegex(levelPattern);
+  const compiled = compileTemplatePatternRegex(levelPattern, numbering.suffix);
   if (compiled) {
     const res = tryMatchCompiledPattern(trimmedStart, rawText, compiled);
     if (res) return res;

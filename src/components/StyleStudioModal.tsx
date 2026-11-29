@@ -103,7 +103,7 @@ const NUMBERING_LEVEL_META: {
     level: 1,
     label: "一级标题 (H1)",
     short: "H1",
-    defaultPattern: "{n1}.",
+    defaultPattern: "{n1}. ",
     tokens: ["{zh1}", "{n1}"],
   },
   {
@@ -111,7 +111,7 @@ const NUMBERING_LEVEL_META: {
     level: 2,
     label: "二级标题 (H2)",
     short: "H2",
-    defaultPattern: "{n1}.{n2}",
+    defaultPattern: "{n1}.{n2} ",
     tokens: ["{zh1}", "{zh2}", "{n1}", "{n2}"],
   },
   {
@@ -119,7 +119,7 @@ const NUMBERING_LEVEL_META: {
     level: 3,
     label: "三级标题 (H3)",
     short: "H3",
-    defaultPattern: "{n1}.{n2}.{n3}",
+    defaultPattern: "{n1}.{n2}.{n3} ",
     tokens: ["{zh1}", "{zh2}", "{zh3}", "{n1}", "{n2}", "{n3}"],
   },
   {
@@ -182,10 +182,10 @@ const NUMBERING_PRESET_SCHEMES: {
     apply: {
       enabled: true,
       schemeId: "academic",
-      h1Pattern: "{n1}",
-      h2Pattern: "{n1}.{n2}",
-      h3Pattern: "{n1}.{n2}.{n3}",
-      h4Pattern: "{n1}.{n2}.{n3}.{n4}",
+      h1Pattern: "{n1} ",
+      h2Pattern: "{n1}.{n2} ",
+      h3Pattern: "{n1}.{n2}.{n3} ",
+      h4Pattern: "{n1}.{n2}.{n3}.{n4} ",
       suffix: "space",
     },
   },
@@ -230,9 +230,7 @@ function resolveNumberingSchemeId(
   numbering: HeadingNumbering
 ): HeadingNumberingSchemeId {
   if (!numbering.enabled) return "none";
-  if (numbering.schemeId && numbering.schemeId !== "none") {
-    return numbering.schemeId;
-  }
+  if (numbering.schemeId === "custom") return "custom";
   const p1 = numbering.h1Pattern.trim();
   const p2 = numbering.h2Pattern.trim();
   const p3 = numbering.h3Pattern.trim();
@@ -245,12 +243,56 @@ function resolveNumberingSchemeId(
       p2 === preset.apply.h2Pattern.trim() &&
       p3 === preset.apply.h3Pattern.trim() &&
       p4 === preset.apply.h4Pattern.trim() &&
-      (preset.apply.suffix === undefined || effSuffix === preset.apply.suffix)
+      (preset.apply.suffix === undefined || effSuffix === preset.apply.suffix) &&
+      (!numbering.schemeId || numbering.schemeId === preset.id)
     ) {
       return preset.id;
     }
   }
   return "custom";
+}
+
+const BARE_TOKEN_SUFFIX_RE = /\{(?:n|zh)[1-4]\}$/;
+
+function endsWithBareNumberToken(pattern: string): boolean {
+  return pattern.length > 0 && BARE_TOKEN_SUFFIX_RE.test(pattern);
+}
+
+function sanitizeBareNumberPattern(pattern: string): {
+  value: string;
+  padded: boolean;
+} {
+  if (!endsWithBareNumberToken(pattern)) {
+    return { value: pattern, padded: false };
+  }
+  return { value: `${pattern} `, padded: true };
+}
+
+function sanitizeNumberingPatternsOnCommit(
+  numbering: HeadingNumbering
+): HeadingNumbering {
+  if (!numbering.enabled) return numbering;
+  const h1 = sanitizeBareNumberPattern(numbering.h1Pattern);
+  const h2 = sanitizeBareNumberPattern(numbering.h2Pattern);
+  const h3 = sanitizeBareNumberPattern(numbering.h3Pattern);
+  const h4 = sanitizeBareNumberPattern(numbering.h4Pattern);
+  const anyPadded = h1.padded || h2.padded || h3.padded || h4.padded;
+  if (!anyPadded) return numbering;
+  const hasSingleBarePadded =
+    (h1.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h1.value)) ||
+    (h2.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h2.value)) ||
+    (h3.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h3.value)) ||
+    (h4.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h4.value));
+  return {
+    ...numbering,
+    h1Pattern: h1.value,
+    h2Pattern: h2.value,
+    h3Pattern: h3.value,
+    h4Pattern: h4.value,
+    ...(hasSingleBarePadded && numbering.suffix === "none"
+      ? { suffix: "space" as const }
+      : {}),
+  };
 }
 
 function resolveNumberingSuffix(numbering: HeadingNumbering): "none" | "space" {
@@ -335,36 +377,6 @@ function isUnnumberedH1Title(
   return false;
 }
 
-/**
- * Normalize patterns for prefix detection so bare `{n1}` with `suffix: "space"`
- * behaves as `"{n1} "` (never splitting years like "2026年") and bare `{n1}`
- * without delimiters/spaces safely falls back to `GENERIC_SAFE_PATTERNS`.
- */
-function buildSuffixAwareNumberingForStrip(
-  numbering: HeadingNumbering
-): HeadingNumbering {
-  const effectiveSuffix = resolveNumberingSuffix(numbering);
-  const normalizePat = (raw: string): string => {
-    const trimmed = raw.trim();
-    if (!trimmed) return "";
-    if (effectiveSuffix === "space") {
-      return /\s$/.test(raw) ? raw : `${raw} `;
-    }
-    if (/^\{(?:n|zh)[1-4]\}$/.test(trimmed)) {
-      return "";
-    }
-    return raw.replace(/[ \t]+$/, "");
-  };
-  return {
-    ...numbering,
-    enabled: true,
-    h1Pattern: normalizePat(numbering.h1Pattern),
-    h2Pattern: normalizePat(numbering.h2Pattern),
-    h3Pattern: normalizePat(numbering.h3Pattern),
-    h4Pattern: normalizePat(numbering.h4Pattern),
-  };
-}
-
 interface ManualPrefixDetectionResult {
   count: number;
   hitsById: Map<string, { prefix: string; cleanText: string }>;
@@ -381,7 +393,6 @@ function detectManualHeadingPrefixes(
     return { count: 0, hitsById, samples };
   }
 
-  const safeNumbering = buildSuffixAwareNumberingForStrip(targetNumbering);
   let inUnnumberedH1 = false;
 
   for (const b of blocks) {
@@ -393,7 +404,7 @@ function detectManualHeadingPrefixes(
 
     const managed = isHeadingLevelManaged(b.level, targetNumbering);
     const stripped = managed
-      ? stripAutoNumberingPrefix(b.text, b.level, safeNumbering, {
+      ? stripAutoNumberingPrefix(b.text, b.level, targetNumbering, {
           allowGenericSafe: true,
         })
       : { stripped: false, text: b.text };
@@ -1127,14 +1138,46 @@ export function StyleStudioModal() {
     }
   };
 
+  const getSanitizedDraft = (): StyleProfile => {
+    const sanitizedNumbering = sanitizeNumberingPatternsOnCommit(draft.numbering);
+    if (sanitizedNumbering === draft.numbering) return draft;
+    const nextDraft = { ...draft, numbering: sanitizedNumbering };
+    setDraft(nextDraft);
+    return nextDraft;
+  };
+
+  const showCommitSuccessToast = (
+    baseMsg: string,
+    mig: {
+      migratedCount: number;
+      blockedByCorruptXml: boolean;
+      actionLabel: string;
+    }
+  ) => {
+    if (mig.blockedByCorruptXml) {
+      showToast(
+        "info",
+        `${baseMsg}（当前 doc.xml 有语法错误，暂未自动改写标题文本）`
+      );
+    } else if (mig.migratedCount > 0) {
+      showToast(
+        "success",
+        `${baseMsg}，并已${mig.actionLabel}（${mig.migratedCount} 处）`
+      );
+    } else {
+      showToast("success", baseMsg);
+    }
+  };
+
   const handleExportOds = async () => {
     if (validationError) {
       showToast("error", `无法导出非法样式：${validationError}`);
       return;
     }
+    const effectiveDraft = getSanitizedDraft();
     setExportingOds(true);
     try {
-      await exportStyleOdsDialog(draft);
+      await exportStyleOdsDialog(effectiveDraft);
     } finally {
       setExportingOds(false);
     }
@@ -1220,11 +1263,13 @@ export function StyleStudioModal() {
       return;
     }
 
+    const effectiveDraft = getSanitizedDraft();
+
     if (switchedTemplateId !== null) {
       switchDocumentTemplate(switchedTemplateId, { keepOverrides: false });
     }
 
-    const ok = applyStyleToCurrentDoc(draft);
+    const ok = applyStyleToCurrentDoc(effectiveDraft);
     if (ok) {
       const mig = applyHeadingAstMigrationIfRequested(migrationMode);
       const baseMsg =
@@ -1236,19 +1281,7 @@ export function StyleStudioModal() {
           ? `已将 ${overrideCount} 项样式微调应用到当前文档（不影响全局模板库）`
           : "当前文档样式已恢复为模板默认";
 
-      if (mig.blockedByCorruptXml) {
-        showToast(
-          "info",
-          `${baseMsg}（当前 doc.xml 有语法错误，暂未自动改写标题文本）`
-        );
-      } else if (mig.migratedCount > 0) {
-        showToast(
-          "success",
-          `${baseMsg}，并已${mig.actionLabel}（${mig.migratedCount} 处）`
-        );
-      } else {
-        showToast("success", baseMsg);
-      }
+      showCommitSuccessToast(baseMsg, mig);
       setConfirmModalOpen(false);
       setPendingSubmitAction(null);
       setOpen(false);
@@ -1262,21 +1295,25 @@ export function StyleStudioModal() {
       return;
     }
 
+    const effectiveDraft = getSanitizedDraft();
+
     setSavingTemplate(true);
     try {
-      const builtinMatch = BUILTIN_STYLE_PRESETS.find((b) => b.id === draft.id);
+      const builtinMatch = BUILTIN_STYLE_PRESETS.find(
+        (b) => b.id === effectiveDraft.id
+      );
       const isBuiltinId = Boolean(builtinMatch);
       const isUpdatingExisting = isInstalledCustomDraft && !isBuiltinId;
-      const trimmedName = draft.name.trim() || "自定义样式模板";
+      const trimmedName = effectiveDraft.name.trim() || "自定义样式模板";
       const sanitizedCustomId =
-        draft.id
+        effectiveDraft.id
           .trim()
           .replace(/[^A-Za-z0-9_-]+/g, "-")
           .replace(/^-+|-+$/g, "")
           .slice(0, 96) || `custom-${Date.now().toString(36)}`;
       const prepared: StyleProfile = isBuiltinId
         ? {
-            ...cloneStyleProfile(draft),
+            ...cloneStyleProfile(effectiveDraft),
             id: `custom-${Date.now().toString(36)}`,
             name:
               trimmedName === builtinMatch?.name && !trimmedName.endsWith("(自定义)")
@@ -1285,10 +1322,10 @@ export function StyleStudioModal() {
             category: "custom",
           }
         : {
-            ...cloneStyleProfile(draft),
+            ...cloneStyleProfile(effectiveDraft),
             id: sanitizedCustomId,
             name: trimmedName,
-            category: draft.category || "custom",
+            category: effectiveDraft.category || "custom",
           };
 
       const saved = await saveStyleProfile(prepared);
@@ -1302,19 +1339,7 @@ export function StyleStudioModal() {
         ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
         : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`;
 
-      if (mig.blockedByCorruptXml) {
-        showToast(
-          "info",
-          `${baseMsg}（当前 doc.xml 有语法错误，暂未自动改写标题文本）`
-        );
-      } else if (mig.migratedCount > 0) {
-        showToast(
-          "success",
-          `${baseMsg}，并已${mig.actionLabel}（${mig.migratedCount} 处）`
-        );
-      } else {
-        showToast("success", baseMsg);
-      }
+      showCommitSuccessToast(baseMsg, mig);
       setConfirmModalOpen(false);
       setPendingSubmitAction(null);
       setOpen(false);
@@ -2627,28 +2652,65 @@ export function StyleStudioModal() {
                                     </span>
                                   </div>
 
-                                  <div className="flex items-center gap-2">
-                                    <input
-                                      ref={(el) => {
-                                        patternInputRefs.current[meta.key] = el;
-                                      }}
-                                      type="text"
-                                      disabled={!levelActive}
-                                      value={patternVal}
-                                      placeholder={
-                                        draft.numbering.enabled
-                                          ? "留空表示该级不编号"
-                                          : "启用自动编号后可编辑"
-                                      }
-                                      onChange={(e) =>
-                                        updateNumbering((prev) => ({
-                                          ...prev,
-                                          schemeId: "custom",
-                                          [meta.key]: e.target.value,
-                                        }))
-                                      }
-                                      className={`${FIELD_INPUT} font-mono disabled:bg-zinc-100/80 disabled:text-zinc-400 disabled:cursor-not-allowed`}
-                                    />
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        ref={(el) => {
+                                          patternInputRefs.current[meta.key] = el;
+                                        }}
+                                        type="text"
+                                        disabled={!levelActive}
+                                        value={patternVal}
+                                        placeholder={
+                                          draft.numbering.enabled
+                                            ? "留空表示该级不编号"
+                                            : "启用自动编号后可编辑"
+                                        }
+                                        onChange={(e) =>
+                                          updateNumbering((prev) => ({
+                                            ...prev,
+                                            schemeId: "custom",
+                                            [meta.key]: e.target.value,
+                                          }))
+                                        }
+                                        onBlur={() => {
+                                          const { value: nextVal, padded } =
+                                            sanitizeBareNumberPattern(
+                                              draft.numbering[meta.key]
+                                            );
+                                          if (padded) {
+                                            const isSingleBare =
+                                              /^\{(?:n|zh)[1-4]\}\s$/.test(
+                                                nextVal
+                                              );
+                                            updateNumbering((prev) => ({
+                                              ...prev,
+                                              schemeId: "custom",
+                                              [meta.key]: nextVal,
+                                              ...(isSingleBare &&
+                                              prev.suffix === "none"
+                                                ? { suffix: "space" as const }
+                                                : {}),
+                                            }));
+                                          }
+                                        }}
+                                        className={`${FIELD_INPUT} font-mono disabled:bg-zinc-100/80 disabled:text-zinc-400 disabled:cursor-not-allowed ${
+                                          levelActive &&
+                                          endsWithBareNumberToken(patternVal)
+                                            ? "border-amber-400 focus:border-amber-500 focus:ring-amber-500/15"
+                                            : ""
+                                        }`}
+                                      />
+                                    </div>
+                                    {levelActive &&
+                                      endsWithBareNumberToken(patternVal) && (
+                                        <p className="text-[10.5px] text-amber-700 flex items-center gap-1">
+                                          <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                                          <span>
+                                            格式以裸编号令牌结尾且无分隔符/空格，失焦或应用时将自动补一个空格以防误判正文数字
+                                          </span>
+                                        </p>
+                                      )}
                                   </div>
 
                                   <div className="flex items-center gap-1 flex-wrap">

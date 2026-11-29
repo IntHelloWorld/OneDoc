@@ -38,6 +38,13 @@ const OPTIONAL_HEADER_FOOTER_FIELDS = new Set<string>([
   "firstPageFooterText",
 ]);
 
+const OPTIONAL_NUMBERING_FIELDS = new Set<string>([
+  "schemeId",
+  "suffix",
+  "unnumberedTitles",
+  "exportMode",
+]);
+
 const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion"]);
 
 /**
@@ -359,6 +366,9 @@ function isKnownOptionalStylePointer(tokens: readonly string[]): boolean {
   if (tokens.length === 2 && tokens[0] === "headerFooter") {
     return OPTIONAL_HEADER_FOOTER_FIELDS.has(tokens[1]);
   }
+  if (tokens.length === 2 && tokens[0] === "numbering") {
+    return OPTIONAL_NUMBERING_FIELDS.has(tokens[1]);
+  }
   if (
     tokens.length === 3 &&
     tokens[0] === "typography" &&
@@ -609,6 +619,10 @@ const FIELD_LABELS: Record<string, string> = {
   h2Pattern: "二级编号格式",
   h3Pattern: "三级编号格式",
   h4Pattern: "四级编号格式",
+  schemeId: "编号方案",
+  suffix: "编号间隔",
+  unnumberedTitles: "免编号标题名单",
+  exportMode: "导出编号模式",
   style: "风格",
   borderColor: "边框颜色",
   headerBg: "表头背景色",
