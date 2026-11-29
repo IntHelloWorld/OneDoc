@@ -27,3 +27,21 @@ export {
   type HeadingComplianceIssue,
   type HeadingComplianceResult,
 } from "./crossReferences";
+export {
+  NUMBERING_PRESET_SCHEMES,
+  applySolidifiedHeadingNumbers,
+  applyStrippedHeadingPrefixes,
+  detectManualHeadingPrefixes,
+  endsWithBareNumberToken,
+  parseUnnumberedTitlesText,
+  planSolidifyHeadingNumbers,
+  resolveNumberingSchemeId,
+  resolveNumberingSuffix,
+  sanitizeBareNumberPattern,
+  sanitizeNumberingPatternsOnCommit,
+  type HeadingMigrationSample,
+  type ManualPrefixDetectionResult,
+  type ManualPrefixHit,
+  type NumberingPresetScheme,
+  type SolidifyHeadingPlan,
+} from "./migration";

@@ -32,14 +32,23 @@ import {
   cloneStyleProfile,
 } from "../presets/stylePresets";
 import {
-  NON_NUMBERED_HEADING_RE,
-  computeHeadingDisplay,
+  NUMBERING_PRESET_SCHEMES,
+  applySolidifiedHeadingNumbers,
+  applyStrippedHeadingPrefixes,
   computeHeadingNumbers,
+  detectManualHeadingPrefixes,
+  endsWithBareNumberToken,
   formatHeadingNumberByPattern,
   isHeadingLevelManaged,
-  stripAutoNumberingPrefix,
+  parseUnnumberedTitlesText,
+  planSolidifyHeadingNumbers,
+  resolveNumberingSchemeId,
+  resolveNumberingSuffix,
+  sanitizeBareNumberPattern,
+  sanitizeNumberingPatternsOnCommit,
   type ComputedHeadingDisplay,
-} from "../lib/headingNumbering";
+  type ManualPrefixDetectionResult,
+} from "../lib/numbering";
 import { buildFontFamily, specToCss } from "../lib/styleCssMapper";
 import {
   diffStyleToOverrides,
@@ -141,75 +150,6 @@ const NUMBERING_LEVEL_META: {
   },
 ];
 
-const NUMBERING_PRESET_SCHEMES: {
-  id: HeadingNumberingSchemeId;
-  label: string;
-  preview: string;
-  apply?: Pick<
-    HeadingNumbering,
-    | "enabled"
-    | "schemeId"
-    | "h1Pattern"
-    | "h2Pattern"
-    | "h3Pattern"
-    | "h4Pattern"
-    | "suffix"
-  >;
-}[] = [
-  {
-    id: "none",
-    label: "无编号",
-    preview: "自由标题 · 不自动编号",
-  },
-  {
-    id: "gov",
-    label: "公文体",
-    preview: "一、（一）1.（1）",
-    apply: {
-      enabled: true,
-      schemeId: "gov",
-      h1Pattern: "{zh1}、",
-      h2Pattern: "（{zh2}）",
-      h3Pattern: "{n3}.",
-      h4Pattern: "（{n4}）",
-      suffix: "none",
-    },
-  },
-  {
-    id: "academic",
-    label: "学术体",
-    preview: "1 / 1.1 / 1.1.1 / 1.1.1.1",
-    apply: {
-      enabled: true,
-      schemeId: "academic",
-      h1Pattern: "{n1} ",
-      h2Pattern: "{n1}.{n2} ",
-      h3Pattern: "{n1}.{n2}.{n3} ",
-      h4Pattern: "{n1}.{n2}.{n3}.{n4} ",
-      suffix: "space",
-    },
-  },
-  {
-    id: "chapter",
-    label: "章节体",
-    preview: "第一章 / 第一节 / 一、 / （一）",
-    apply: {
-      enabled: true,
-      schemeId: "chapter",
-      h1Pattern: "第{zh1}章 ",
-      h2Pattern: "第{zh2}节 ",
-      h3Pattern: "{zh3}、",
-      h4Pattern: "（{zh4}）",
-      suffix: "none",
-    },
-  },
-  {
-    id: "custom",
-    label: "自定义",
-    preview: "自由组合各级模板与间隔",
-  },
-];
-
 const SAMPLE_OUTLINE_BLOCKS: DocBlock[] = [
   { type: "heading", id: "outline-abs", level: 1, text: "摘要" },
   { type: "heading", id: "outline-h1-1", level: 1, text: "项目背景与建设目标" },
@@ -226,273 +166,12 @@ const SPECIMEN_HEADING_BLOCKS: DocBlock[] = [
   { type: "heading", id: "spec-h2", level: 2, text: "核心技术路线" },
 ];
 
-function resolveNumberingSchemeId(
-  numbering: HeadingNumbering
-): HeadingNumberingSchemeId {
-  if (!numbering.enabled) return "none";
-  if (numbering.schemeId === "custom") return "custom";
-  const p1 = numbering.h1Pattern.trim();
-  const p2 = numbering.h2Pattern.trim();
-  const p3 = numbering.h3Pattern.trim();
-  const p4 = numbering.h4Pattern.trim();
-  const effSuffix = resolveNumberingSuffix(numbering);
-  for (const preset of NUMBERING_PRESET_SCHEMES) {
-    if (!preset.apply) continue;
-    if (
-      p1 === preset.apply.h1Pattern.trim() &&
-      p2 === preset.apply.h2Pattern.trim() &&
-      p3 === preset.apply.h3Pattern.trim() &&
-      p4 === preset.apply.h4Pattern.trim() &&
-      (preset.apply.suffix === undefined || effSuffix === preset.apply.suffix) &&
-      (!numbering.schemeId || numbering.schemeId === preset.id)
-    ) {
-      return preset.id;
-    }
-  }
-  return "custom";
-}
-
-const BARE_TOKEN_SUFFIX_RE = /\{(?:n|zh)[1-4]\}$/;
-
-function endsWithBareNumberToken(pattern: string): boolean {
-  return pattern.length > 0 && BARE_TOKEN_SUFFIX_RE.test(pattern);
-}
-
-function sanitizeBareNumberPattern(pattern: string): {
-  value: string;
-  padded: boolean;
-} {
-  if (!endsWithBareNumberToken(pattern)) {
-    return { value: pattern, padded: false };
-  }
-  return { value: `${pattern} `, padded: true };
-}
-
-function sanitizeNumberingPatternsOnCommit(
-  numbering: HeadingNumbering
-): HeadingNumbering {
-  if (!numbering.enabled) return numbering;
-  const h1 = sanitizeBareNumberPattern(numbering.h1Pattern);
-  const h2 = sanitizeBareNumberPattern(numbering.h2Pattern);
-  const h3 = sanitizeBareNumberPattern(numbering.h3Pattern);
-  const h4 = sanitizeBareNumberPattern(numbering.h4Pattern);
-  const anyPadded = h1.padded || h2.padded || h3.padded || h4.padded;
-  if (!anyPadded) return numbering;
-  const hasSingleBarePadded =
-    (h1.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h1.value)) ||
-    (h2.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h2.value)) ||
-    (h3.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h3.value)) ||
-    (h4.padded && /^\{(?:n|zh)[1-4]\}\s$/.test(h4.value));
-  return {
-    ...numbering,
-    h1Pattern: h1.value,
-    h2Pattern: h2.value,
-    h3Pattern: h3.value,
-    h4Pattern: h4.value,
-    ...(hasSingleBarePadded && numbering.suffix === "none"
-      ? { suffix: "space" as const }
-      : {}),
-  };
-}
-
-function resolveNumberingSuffix(numbering: HeadingNumbering): "none" | "space" {
-  if (numbering.suffix === "space" || numbering.suffix === "none") {
-    return numbering.suffix;
-  }
-  const hasTrailingSpace = [
-    numbering.h1Pattern,
-    numbering.h2Pattern,
-    numbering.h3Pattern,
-    numbering.h4Pattern,
-  ].some((p) => p.trim().length > 0 && /\s$/.test(p));
-  return hasTrailingSpace ? "space" : "none";
-}
-
 function areStringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false;
   }
   return true;
-}
-
-function parseUnnumberedTitlesText(raw: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const token of raw.split(/[,，;；\r\n]+/)) {
-    const clean = token.trim();
-    if (!clean) continue;
-    const key = clean.replace(/\s+/g, "").toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-  }
-  return out;
-}
-
-function isUnnumberedH1Title(
-  cleanText: string,
-  numbering: HeadingNumbering
-): boolean {
-  const trimmed = cleanText.trim();
-  if (!trimmed) return false;
-  if (numbering.unnumberedTitles === undefined) {
-    return NON_NUMBERED_HEADING_RE.test(trimmed);
-  }
-  const normTitle = trimmed.replace(/\s+/g, " ").toLowerCase();
-  const compactTitle = trimmed.replace(/\s+/g, "").toLowerCase();
-  for (const rawEntry of numbering.unnumberedTitles) {
-    const entry = rawEntry.trim();
-    if (!entry) continue;
-    const normEntry = entry.replace(/\s+/g, " ").toLowerCase();
-    const compactEntry = entry.replace(/\s+/g, "").toLowerCase();
-    if (normTitle === normEntry || compactTitle === compactEntry) return true;
-    if (
-      compactEntry === "摘要" &&
-      /^(?:中英文|中文|英文|内容)?摘\s*要$/i.test(trimmed)
-    ) {
-      return true;
-    }
-    if (
-      compactEntry === "附录" &&
-      /^附\s*录(?:\s*[A-Za-z\d一二三四五六七八九十]+)?(?:\s*[:：].*)?$/i.test(
-        trimmed
-      )
-    ) {
-      return true;
-    }
-    if (
-      compactEntry === "附件" &&
-      /^附\s*件(?:\s*\d+)?(?:\s*[:：].*)?$/i.test(trimmed)
-    ) {
-      return true;
-    }
-    if (
-      compactEntry === "appendix" &&
-      /^appendix(?:\s+[A-Za-z\d]+)?(?:\s*[:：].*)?$/i.test(trimmed)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-interface ManualPrefixDetectionResult {
-  count: number;
-  hitsById: Map<string, { prefix: string; cleanText: string }>;
-  samples: { id: string; before: string; after: string }[];
-}
-
-function detectManualHeadingPrefixes(
-  blocks: DocBlock[],
-  targetNumbering: HeadingNumbering
-): ManualPrefixDetectionResult {
-  const hitsById = new Map<string, { prefix: string; cleanText: string }>();
-  const samples: { id: string; before: string; after: string }[] = [];
-  if (!targetNumbering.enabled) {
-    return { count: 0, hitsById, samples };
-  }
-
-  let inUnnumberedH1 = false;
-
-  for (const b of blocks) {
-    if (b.type !== "heading") continue;
-    if (b.numbered === false) {
-      if (b.level === 1) inUnnumberedH1 = true;
-      continue;
-    }
-
-    const managed = isHeadingLevelManaged(b.level, targetNumbering);
-    const stripped = managed
-      ? stripAutoNumberingPrefix(b.text, b.level, targetNumbering, {
-          allowGenericSafe: true,
-        })
-      : { stripped: false, text: b.text };
-
-    const strippedClean = stripped.stripped
-      ? stripped.text.trimStart()
-      : b.text;
-
-    if (b.level === 1) {
-      if (b.numbered !== true && isUnnumberedH1Title(strippedClean, targetNumbering)) {
-        inUnnumberedH1 = true;
-        continue;
-      }
-      inUnnumberedH1 = false;
-    } else if (inUnnumberedH1) {
-      continue;
-    }
-
-    if (!managed) continue;
-
-    if (stripped.stripped && strippedClean.length > 0) {
-      const prefix = `${b.numPrefix ?? ""}${stripped.prefix ?? ""}`;
-      hitsById.set(b.id, { prefix, cleanText: strippedClean });
-      if (samples.length < 3) {
-        samples.push({
-          id: b.id,
-          before: `${b.numPrefix ?? ""}${b.text}`,
-          after: strippedClean,
-        });
-      }
-    } else if (b.numPrefix) {
-      hitsById.set(b.id, { prefix: b.numPrefix, cleanText: b.text });
-      if (samples.length < 3) {
-        samples.push({
-          id: b.id,
-          before: `${b.numPrefix}${b.text}`,
-          after: b.text,
-        });
-      }
-    }
-  }
-
-  return { count: hitsById.size, hitsById, samples };
-}
-
-function applySolidifiedHeadingNumbers(
-  blocks: DocBlock[],
-  displayMap: Map<string, ComputedHeadingDisplay>
-): { blocks: DocBlock[]; changedCount: number } {
-  let changedCount = 0;
-  const nextBlocks = blocks.map((b) => {
-    if (b.type !== "heading") return b;
-    const entry = displayMap.get(b.id);
-    if (!entry || !entry.prefix) return b;
-    const solidifiedText = `${entry.prefix}${entry.text}`;
-    if (b.text === solidifiedText && b.numPrefix === undefined) {
-      return b;
-    }
-    changedCount++;
-    const { numPrefix: _omit, ...rest } = b;
-    return {
-      ...rest,
-      text: solidifiedText,
-    };
-  });
-  return { blocks: nextBlocks, changedCount };
-}
-
-function applyStrippedHeadingPrefixes(
-  blocks: DocBlock[],
-  hitsById: Map<string, { prefix: string; cleanText: string }>
-): { blocks: DocBlock[]; changedCount: number } {
-  let changedCount = 0;
-  const nextBlocks = blocks.map((b) => {
-    if (b.type !== "heading") return b;
-    const hit = hitsById.get(b.id);
-    if (!hit) return b;
-    if (b.text === hit.cleanText && b.numPrefix === undefined) {
-      return b;
-    }
-    changedCount++;
-    const { numPrefix: _omit, ...rest } = b;
-    return {
-      ...rest,
-      text: hit.cleanText,
-    };
-  });
-  return { blocks: nextBlocks, changedCount };
 }
 
 const PAGE_SIZES: Record<string, { w: number; h: number }> = {
@@ -747,27 +426,10 @@ export function StyleStudioModal() {
         displayMap: new Map<string, ComputedHeadingDisplay>(),
       };
     }
-    const displayMap = computeHeadingDisplay(
+    return planSolidifyHeadingNumbers(
       activeDoc.blocks,
       initialActiveStyle.numbering
     );
-    const samples: { id: string; before: string; after: string }[] = [];
-    let count = 0;
-    for (const b of activeDoc.blocks) {
-      if (b.type !== "heading") continue;
-      const entry = displayMap.get(b.id);
-      if (entry && entry.prefix) {
-        count++;
-        if (samples.length < 3) {
-          samples.push({
-            id: b.id,
-            before: b.text,
-            after: `${entry.prefix}${entry.text}`,
-          });
-        }
-      }
-    }
-    return { count, samples, displayMap };
   }, [transitionDirection, activeDoc.blocks, initialActiveStyle.numbering]);
 
   const stripPlan = useMemo<ManualPrefixDetectionResult>(() => {
