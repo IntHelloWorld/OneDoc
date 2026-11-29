@@ -3,7 +3,7 @@ import { AgentPanel } from "./components/agent/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
 import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal } from "./components/settings/SettingsModal";
 import { FileTreeSidebar } from "./components/sidebar/FileTreeSidebar";
 import { StyleStudioModal } from "./components/StyleStudioModal";
 import { TitleBar } from "./components/titlebar/TitleBar";

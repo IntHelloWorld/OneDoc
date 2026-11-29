@@ -29,7 +29,7 @@ import {
   startPiLogin,
   syncPiProviderConfig,
   testPiProviderConnection,
-} from "../lib/agentEngine";
+} from "../../lib/agentEngine";
 import {
   areProviderConfigsEqual,
   type CustomEndpointDraft,
@@ -42,9 +42,10 @@ import {
   isLocalCustomUrl,
   loadSavedCustomEndpointDraft,
   validateProviderExecution,
-} from "../lib/providerUtils";
-import { isTauriRuntime, openExternalUrl } from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/providerUtils";
+import { isTauriRuntime } from "../../lib/tauri/runtime";
+import { openExternalUrl } from "../../lib/tauri/workspaceApi";
+import { useAppStore } from "../../store/useAppStore";
 import type {
   AuthUiState,
   CatalogModelInfo,
@@ -54,7 +55,7 @@ import type {
   ProviderConfig,
   ProviderMode,
   ThinkingLevel,
-} from "../types/agent";
+} from "../../types/agent";
 
 interface BuiltinDraft {
   providerId: string;
