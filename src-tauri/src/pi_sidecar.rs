@@ -27,6 +27,7 @@ pub struct PiSidecarExitEvent {
 }
 
 const MAX_TRACKED_EXITED_INSTANCES: usize = 64;
+const DEFAULT_STOP_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Default)]
 struct SidecarInner {
@@ -591,74 +592,158 @@ impl PiSidecarManager {
         Self::write_command_line(target.instance_id, target.stdin, &command_json).await
     }
 
-    pub async fn stop(&self) {
+    pub async fn stop(&self) -> Result<(), String> {
+        self.stop_with_options(DEFAULT_STOP_WAIT_TIMEOUT, |child| child.start_kill())
+            .await
+    }
+
+    async fn stop_with_options<K>(
+        &self,
+        wait_timeout: std::time::Duration,
+        kill_fn: K,
+    ) -> Result<(), String>
+    where
+        K: FnOnce(&mut Child) -> std::io::Result<()>,
+    {
         let _lifecycle_guard = self.lifecycle_lock.lock().await;
-        let (stopped_instance_id, child_to_kill) = {
+        let (stopped_instance_id, child_to_kill, prev_stdin) = {
             let mut guard = self.inner.lock().await;
             guard.running = false;
-            guard.stdin = None;
-            (guard.instance_id, guard.child.take())
+            let prev_stdin = guard.stdin.take();
+            (guard.instance_id, guard.child.take(), prev_stdin)
         };
         let Some(mut child) = child_to_kill else {
-            return;
+            return Ok(());
         };
 
         let mut stop_failure: Option<String> = None;
+        let mut child_still_alive = false;
+
         match child.try_wait() {
             Ok(Some(status)) => {
                 eprintln!(
                     "[pi-sidecar] stop(instance={stopped_instance_id}): 进程已提前退出 ({status})"
                 );
             }
-            Ok(None) => {
-                if let Err(kill_err) = child.start_kill() {
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            eprintln!(
-                                "[pi-sidecar] stop(instance={stopped_instance_id}): 进程在终止前已退出 ({status})"
-                            );
+            Ok(None) => match kill_fn(&mut child) {
+                Ok(()) => match tokio::time::timeout(wait_timeout, child.wait()).await {
+                    Ok(Ok(_status)) => {}
+                    Ok(Err(wait_err)) => match child.try_wait() {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 等待 Sidecar 实例 #{stopped_instance_id} 退出失败且进程仍存活 (wait): {wait_err}"
+                            ));
                         }
-                        Ok(None) | Err(_) => {
-                            let msg = format!(
-                                "停止 Sidecar 实例 #{stopped_instance_id} 失败 (start_kill): {kill_err}"
-                            );
-                            eprintln!("[pi-sidecar] {msg}");
-                            stop_failure = Some(msg);
+                        Err(recheck_err) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 等待 Sidecar 实例 #{stopped_instance_id} 退出失败 (wait={wait_err}; try_wait={recheck_err})"
+                            ));
                         }
+                    },
+                    Err(_elapsed) => match child.try_wait() {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 等待 Sidecar 实例 #{stopped_instance_id} 退出超时 ({}ms) 且进程仍存活",
+                                wait_timeout.as_millis()
+                            ));
+                        }
+                        Err(recheck_err) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 等待 Sidecar 实例 #{stopped_instance_id} 退出超时 ({}ms) 且状态复检失败: {recheck_err}",
+                                wait_timeout.as_millis()
+                            ));
+                        }
+                    },
+                },
+                Err(kill_err) => match child.try_wait() {
+                    Ok(Some(status)) => {
+                        eprintln!(
+                            "[pi-sidecar] stop(instance={stopped_instance_id}): 进程在终止前已退出 ({status})"
+                        );
                     }
+                    Ok(None) => {
+                        child_still_alive = true;
+                        stop_failure = Some(format!(
+                            "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 失败且进程仍存活 (start_kill): {kill_err}"
+                        ));
+                    }
+                    Err(recheck_err) => {
+                        child_still_alive = true;
+                        stop_failure = Some(format!(
+                            "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 失败 (start_kill={kill_err}; try_wait={recheck_err})"
+                        ));
+                    }
+                },
+            },
+            Err(check_err) => match kill_fn(&mut child) {
+                Ok(()) => match tokio::time::timeout(wait_timeout, child.wait()).await {
+                    Ok(Ok(_)) => {
+                        eprintln!(
+                            "[pi-sidecar] stop(instance={stopped_instance_id}): 初始 try_wait 失败 ({check_err})，但 start_kill 与有界 wait 已确认进程退出"
+                        );
+                    }
+                    Ok(Err(wait_err)) => match child.try_wait() {
+                        Ok(Some(_)) => {}
+                        Ok(None) | Err(_) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 失败 (try_wait={check_err}; wait={wait_err})"
+                            ));
+                        }
+                    },
+                    Err(_elapsed) => match child.try_wait() {
+                        Ok(Some(_)) => {}
+                        Ok(None) | Err(_) => {
+                            child_still_alive = true;
+                            stop_failure = Some(format!(
+                                "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 超时 ({}ms) (初始 try_wait={check_err})",
+                                wait_timeout.as_millis()
+                            ));
+                        }
+                    },
+                },
+                Err(kill_err) => {
+                    child_still_alive = true;
+                    stop_failure = Some(format!(
+                        "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 失败 (try_wait={check_err}; start_kill={kill_err})"
+                    ));
                 }
-                if let Err(wait_err) = child.wait().await {
-                    let msg = format!(
-                        "等待 Sidecar 实例 #{stopped_instance_id} 退出失败 (wait): {wait_err}"
-                    );
-                    eprintln!("[pi-sidecar] {msg}");
-                    stop_failure = Some(match stop_failure {
-                        Some(prev) => format!("{prev}; {msg}"),
-                        None => msg,
-                    });
-                }
+            },
+        }
+
+        if child_still_alive {
+            let err_msg = stop_failure.unwrap_or_else(|| {
+                format!(
+                    "[SIDECAR_STOP_FAILED] 停止 Sidecar 实例 #{stopped_instance_id} 失败且进程仍存活"
+                )
+            });
+            eprintln!("[pi-sidecar] {err_msg}");
+            let mut guard = self.inner.lock().await;
+            if guard.instance_id == stopped_instance_id {
+                guard.child = Some(child);
+                guard.stdin = prev_stdin;
+                guard.running = true;
+                guard.last_error = Some(err_msg.clone());
             }
-            Err(check_err) => {
-                let mut msg = format!(
-                    "停止前检查 Sidecar 实例 #{stopped_instance_id} 状态失败 (try_wait): {check_err}"
-                );
-                if let Err(kill_err) = child.start_kill() {
-                    msg.push_str(&format!("; start_kill 失败: {kill_err}"));
-                }
-                if let Err(wait_err) = child.wait().await {
-                    msg.push_str(&format!("; wait 失败: {wait_err}"));
-                }
-                eprintln!("[pi-sidecar] {msg}");
-                stop_failure = Some(msg);
-            }
+            return Err(err_msg);
         }
 
         if let Some(err_msg) = stop_failure {
+            eprintln!("[pi-sidecar] {err_msg}");
             let mut guard = self.inner.lock().await;
             if guard.instance_id == stopped_instance_id {
-                guard.last_error = Some(err_msg);
+                guard.last_error = Some(err_msg.clone());
             }
+            return Err(err_msg);
         }
+
+        Ok(())
     }
 
     pub fn stop_sync(&self) {
@@ -666,8 +751,9 @@ impl PiSidecarManager {
             Ok(mut guard) => {
                 let stopped_instance_id = guard.instance_id;
                 guard.running = false;
-                guard.stdin = None;
+                let prev_stdin = guard.stdin.take();
                 if let Some(mut child) = guard.child.take() {
+                    let mut keep_alive = false;
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             eprintln!(
@@ -684,24 +770,31 @@ impl PiSidecarManager {
                                     }
                                     Ok(None) | Err(_) => {
                                         let msg = format!(
-                                            "同步停止 Sidecar 实例 #{stopped_instance_id} 失败 (start_kill): {kill_err}"
+                                            "[SIDECAR_STOP_FAILED] 同步停止 Sidecar 实例 #{stopped_instance_id} 失败 (start_kill): {kill_err}"
                                         );
                                         eprintln!("[pi-sidecar] {msg}");
                                         guard.last_error = Some(msg);
+                                        keep_alive = true;
                                     }
                                 }
                             }
                         }
                         Err(check_err) => {
                             let mut msg = format!(
-                                "同步停止前检查 Sidecar 实例 #{stopped_instance_id} 状态失败 (try_wait): {check_err}"
+                                "[SIDECAR_STOP_FAILED] 同步停止前检查 Sidecar 实例 #{stopped_instance_id} 状态失败 (try_wait): {check_err}"
                             );
                             if let Err(kill_err) = child.start_kill() {
                                 msg.push_str(&format!("; start_kill 失败: {kill_err}"));
+                                keep_alive = true;
                             }
                             eprintln!("[pi-sidecar] {msg}");
                             guard.last_error = Some(msg);
                         }
+                    }
+                    if keep_alive {
+                        guard.child = Some(child);
+                        guard.stdin = prev_stdin;
+                        guard.running = true;
                     }
                 }
             }
@@ -741,8 +834,7 @@ pub async fn pi_send_command(
 
 #[tauri::command]
 pub async fn pi_stop_sidecar(manager: State<'_, PiSidecarManager>) -> Result<(), String> {
-    manager.stop().await;
-    Ok(())
+    manager.stop().await
 }
 
 #[cfg(test)]
@@ -909,7 +1001,7 @@ mod tests {
         );
         assert_eq!(started_io_count, 1);
 
-        manager.stop().await;
+        manager.stop().await.unwrap();
         let final_status = manager.status().await;
         assert!(!final_status.running);
     }
@@ -990,7 +1082,7 @@ mod tests {
         );
 
         // 2. Stop instance #1 -> expected_instance_id = Some(1) must reject WITHOUT auto-restarting!
-        manager.stop().await;
+        manager.stop().await.unwrap();
         let c_after_stop = spawn_count.clone();
         let exited_res = manager
             .resolve_send_target(Some(1), move || async move {
@@ -1037,7 +1129,7 @@ mod tests {
         assert!(stale_err.contains("[SIDECAR_INSTANCE_MISMATCH]"));
         assert_eq!(spawn_count.load(Ordering::SeqCst), 2);
 
-        manager.stop().await;
+        manager.stop().await.unwrap();
     }
 
     #[test]
@@ -1082,12 +1174,136 @@ mod tests {
         assert_eq!(out.status.instance_id, 1);
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
 
-        manager.stop().await;
+        manager.stop().await.unwrap();
         let status = manager.status().await;
         assert!(!status.running);
         assert_eq!(
             status.last_error, None,
             "Stopping an already-exited child must NOT record a stop failure"
         );
+    }
+
+    #[tokio::test]
+    async fn test_stop_returns_err_bounded_and_preserves_live_child_on_kill_failure() {
+        let manager = PiSidecarManager::default();
+        let out = manager
+            .start_serialized(|| async { spawn_mock_node("setTimeout(() => {}, 30000)") })
+            .await
+            .unwrap();
+        assert_eq!(out.status.instance_id, 1);
+
+        let started = std::time::Instant::now();
+        let res = manager
+            .stop_with_options(std::time::Duration::from_millis(80), |_child| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated start_kill EPERM",
+                ))
+            })
+            .await;
+        let elapsed = started.elapsed();
+
+        let err = res.expect_err("stop() must return Err when kill fails and child stays alive");
+        assert!(
+            err.contains("[SIDECAR_STOP_FAILED]"),
+            "expected [SIDECAR_STOP_FAILED] marker, got: {err}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(1000),
+            "stop() must return promptly without unbounded child.wait().await (took {elapsed:?})"
+        );
+
+        // lifecycle_lock MUST be released immediately (no deadlock!)
+        assert!(
+            manager.lifecycle_lock.try_lock().is_ok(),
+            "lifecycle_lock must be immediately acquirable after failed stop()"
+        );
+
+        // Live child handle & running=true MUST be preserved
+        {
+            let guard = manager.inner.lock().await;
+            assert!(
+                guard.child.is_some(),
+                "live child handle must be put back into inner.child"
+            );
+            assert!(
+                guard.stdin.is_some(),
+                "live stdin handle must be preserved alongside live child"
+            );
+        }
+        let status = manager.status().await;
+        assert!(
+            status.running,
+            "running must remain true while child is still alive"
+        );
+        assert!(
+            status
+                .last_error
+                .as_deref()
+                .unwrap_or("")
+                .contains("[SIDECAR_STOP_FAILED]"),
+            "last_error must record stop failure, got: {:?}",
+            status.last_error
+        );
+
+        // Real stop() must subsequently succeed and cleanly reap the surviving process
+        manager.stop().await.unwrap();
+        let final_status = manager.status().await;
+        assert!(!final_status.running);
+    }
+
+    #[tokio::test]
+    async fn test_stop_returns_err_bounded_and_preserves_live_child_on_wait_timeout() {
+        let manager = PiSidecarManager::default();
+        let out = manager
+            .start_serialized(|| async { spawn_mock_node("setTimeout(() => {}, 30000)") })
+            .await
+            .unwrap();
+        assert_eq!(out.status.instance_id, 1);
+
+        let started = std::time::Instant::now();
+        // Simulate a kill call that returns Ok(()) while the child refuses to exit within timeout
+        let res = manager
+            .stop_with_options(std::time::Duration::from_millis(60), |_child| Ok(()))
+            .await;
+        let elapsed = started.elapsed();
+
+        let err =
+            res.expect_err("stop() must return Err when bounded wait times out on live child");
+        assert!(
+            err.contains("[SIDECAR_STOP_FAILED]"),
+            "expected [SIDECAR_STOP_FAILED] marker, got: {err}"
+        );
+        assert!(
+            elapsed >= std::time::Duration::from_millis(45)
+                && elapsed < std::time::Duration::from_millis(1500),
+            "stop() wait must be bounded around configured timeout (took {elapsed:?})"
+        );
+
+        // lifecycle_lock MUST be released immediately (no deadlock!)
+        assert!(
+            manager.lifecycle_lock.try_lock().is_ok(),
+            "lifecycle_lock must be immediately acquirable after timed-out stop()"
+        );
+
+        {
+            let guard = manager.inner.lock().await;
+            assert!(
+                guard.child.is_some(),
+                "surviving child handle must be restored after bounded wait timeout"
+            );
+        }
+        let status = manager.status().await;
+        assert!(status.running);
+        assert!(status
+            .last_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("[SIDECAR_STOP_FAILED]"));
+
+        // Clean up the surviving child via real stop()
+        manager.stop().await.unwrap();
+        let final_status = manager.status().await;
+        assert!(!final_status.running);
     }
 }
