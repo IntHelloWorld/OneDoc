@@ -5,7 +5,7 @@ import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import { FileTreeSidebar } from "./components/sidebar/FileTreeSidebar";
-import { StyleStudioModal } from "./components/StyleStudioModal";
+import { StyleStudioModal } from "./components/style-studio/StyleStudioModal";
 import { TitleBar } from "./components/titlebar/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";

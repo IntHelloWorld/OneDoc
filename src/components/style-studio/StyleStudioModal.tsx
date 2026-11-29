@@ -21,8 +21,8 @@ import {
   Type,
   X,
 } from "lucide-react";
-import { ColorPickerField } from "./common/ColorPickerField";
-import { dedupeTemplateColors } from "../presets/colorPalette";
+import { ColorPickerField } from "../common/ColorPickerField";
+import { dedupeTemplateColors } from "../../presets/colorPalette";
 import {
   BUILTIN_STYLE_PRESETS,
   CHINESE_FONT_SIZES,
@@ -30,7 +30,7 @@ import {
   COMMON_ZH_FONTS,
   DEFAULT_UNNUMBERED_TITLES,
   cloneStyleProfile,
-} from "../presets/stylePresets";
+} from "../../presets/stylePresets";
 import {
   NUMBERING_PRESET_SCHEMES,
   applySolidifiedHeadingNumbers,
@@ -48,22 +48,22 @@ import {
   sanitizeNumberingPatternsOnCommit,
   type ComputedHeadingDisplay,
   type ManualPrefixDetectionResult,
-} from "../lib/numbering";
-import { buildFontFamily, specToCss } from "../lib/styleCssMapper";
+} from "../../lib/numbering";
+import { buildFontFamily, specToCss } from "../../lib/styleCssMapper";
 import {
   diffStyleToOverrides,
   getStylePointerLabel,
   validateStyleProfile,
-} from "../lib/styleOverrides";
-import { useAppStore } from "../store/useAppStore";
-import type { DocBlock } from "../types/document";
+} from "../../lib/styleOverrides";
+import { useAppStore } from "../../store/useAppStore";
+import type { DocBlock } from "../../types/document";
 import type {
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StyleProfile,
   TextStyleSpec,
   TypographySet,
-} from "../types/style";
+} from "../../types/style";
 
 type StudioTab = "page" | "typography" | "numbering";
 type TypographyRole = keyof TypographySet;
