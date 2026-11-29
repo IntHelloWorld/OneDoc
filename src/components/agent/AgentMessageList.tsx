@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   ArrowUpRight,
   Briefcase,
@@ -48,7 +48,7 @@ export interface AgentMessageListProps {
   onSelectStarterPrompt: (prompt: string) => void;
 }
 
-export function AgentMessageList({
+function AgentMessageListImpl({
   messages,
   isAccountReady,
   onOpenSettings,
@@ -145,3 +145,5 @@ export function AgentMessageList({
     </div>
   );
 }
+
+export const AgentMessageList = memo(AgentMessageListImpl);

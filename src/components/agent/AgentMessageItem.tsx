@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   AlertCircle,
   Brain,
@@ -249,7 +249,7 @@ export interface AgentMessageItemProps {
   message: AgentMessage;
 }
 
-export function AgentMessageItem({ message }: AgentMessageItemProps) {
+function AgentMessageItemImpl({ message }: AgentMessageItemProps) {
   return (
     <div
       className={
@@ -325,3 +325,5 @@ export function AgentMessageItem({ message }: AgentMessageItemProps) {
     </div>
   );
 }
+
+export const AgentMessageItem = memo(AgentMessageItemImpl);

@@ -1,14 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   compactAgentSession,
   deleteAgentSession,
-  followUpAgentPrompt,
   loadAgentSession,
   refreshAgentSessions,
   resetAgentSession,
   sendAgentPrompt,
-  steerAgentPrompt,
-  stopAgentExecution,
 } from "../../lib/agentEngine";
 import { describeActiveProvider } from "../../lib/providerUtils";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
@@ -24,20 +21,13 @@ interface AgentPanelProps {
 }
 
 export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
-  const [input, setInput] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [docOnlySessions, setDocOnlySessions] = useState(true);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
   const docId = useAppStore((s) => s.document.id);
   const activeFileName = useAppStore((s) => s.activeFileName);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
-  const customStyles = useAppStore((s) => s.customStyles);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
-  const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
-  const attachedFiles = useAppStore((s) => s.attachedFiles);
   const messages = useAppStore((s) => s.messages);
   const sessions = useAppStore((s) => s.sessions);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
@@ -47,16 +37,10 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   const providerCatalog = useAppStore((s) => s.providerCatalog);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
 
-  const detachContextFile = useAppStore((s) => s.detachContextFile);
-  const clearSelection = useAppStore((s) => s.clearSelection);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
-  const setStyleStudioOpen = useAppStore((s) => s.setStyleStudioOpen);
   const acceptAllDiffs = useAppStore((s) => s.acceptAllDiffs);
   const rejectAllDiffs = useAppStore((s) => s.rejectAllDiffs);
 
-  void activeStyleId;
-  void customStyles;
-  const activeStyle = getActiveStyle();
   const desktopMode = isTauriRuntime();
   const activeSummary = describeActiveProvider(
     providerConfig,
@@ -64,7 +48,6 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     desktopMode
   );
   const isAccountReady = activeSummary.ready;
-
   const currentDocKey = activeFilePath ?? docId;
 
   const displayedSessions = useMemo(() => {
@@ -74,23 +57,6 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     const expected = norm(currentDocKey);
     return sessions.filter((s) => norm(s.docKey) === expected);
   }, [sessions, docOnlySessions, currentDocKey]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    const nextHeight = Math.min(Math.max(el.scrollHeight, 52), 164);
-    el.style.height = `${nextHeight}px`;
-  }, [input]);
-
-  useEffect(() => {
-    if (externalPromptSignal) {
-      if (!input.trim()) {
-        setInput("请将我选中的区块改写得更加严谨、专业、条理清晰：");
-      }
-      inputRef.current?.focus();
-    }
-  }, [externalPromptSignal]);
 
   useEffect(() => {
     if (historyOpen && desktopMode && !isAgentRunning) {
@@ -109,30 +75,13 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [historyOpen]);
 
-  const handleSend = () => {
-    const trimmed = input.trim();
-    if (!trimmed) return;
-    setInput("");
-    if (isAgentRunning) {
-      if (desktopMode) void steerAgentPrompt(trimmed);
-      return;
-    }
-    void sendAgentPrompt(trimmed);
-  };
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, [setSettingsOpen]);
 
-  const handleSteer = () => {
-    const trimmed = input.trim();
-    if (!trimmed || !isAgentRunning || !desktopMode) return;
-    setInput("");
-    void steerAgentPrompt(trimmed);
-  };
-
-  const handleFollowUp = () => {
-    const trimmed = input.trim();
-    if (!trimmed || !isAgentRunning || !desktopMode) return;
-    setInput("");
-    void followUpAgentPrompt(trimmed);
-  };
+  const handleSelectStarterPrompt = useCallback((prompt: string) => {
+    void sendAgentPrompt(prompt);
+  }, []);
 
   const providerLabel =
     providerConfig.mode === "oauth"
@@ -155,7 +104,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
         onToggleHistory={() => setHistoryOpen((v) => !v)}
         onCompactSession={() => void compactAgentSession()}
         onResetSession={() => void resetAgentSession()}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
       />
 
       {historyOpen && desktopMode && (
@@ -193,8 +142,8 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       <AgentMessageList
         messages={messages}
         isAccountReady={isAccountReady}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onSelectStarterPrompt={(prompt) => void sendAgentPrompt(prompt)}
+        onOpenSettings={handleOpenSettings}
+        onSelectStarterPrompt={handleSelectStarterPrompt}
       />
 
       {pendingDiff && (
@@ -206,22 +155,8 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       )}
 
       <AgentComposer
-        input={input}
-        inputRef={inputRef}
-        activeFileName={activeFileName}
-        activeStyleName={activeStyle.name}
-        selectedBlockIds={selectedBlockIds}
-        attachedFiles={attachedFiles}
-        isAgentRunning={isAgentRunning}
         desktopMode={desktopMode}
-        onChangeInput={setInput}
-        onOpenStyleStudio={() => setStyleStudioOpen(true)}
-        onClearSelection={clearSelection}
-        onDetachFile={detachContextFile}
-        onSend={handleSend}
-        onSteer={handleSteer}
-        onFollowUp={handleFollowUp}
-        onStop={() => void stopAgentExecution()}
+        externalPromptSignal={externalPromptSignal}
       />
     </aside>
   );
