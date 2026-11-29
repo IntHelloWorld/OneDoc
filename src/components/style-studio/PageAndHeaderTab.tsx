@@ -1,0 +1,422 @@
+import {
+  UI_INPUT_CLS,
+  UI_SELECT_CLS,
+  UnitNumberInput,
+} from "../common/FormControls";
+import type { StyleProfile } from "../../types/style";
+import { PAGE_SIZES } from "./styleStudioHelpers";
+
+export interface PageAndHeaderTabProps {
+  draft: StyleProfile;
+  onChangeDraft: (next: StyleProfile) => void;
+}
+
+export function PageAndHeaderTab({
+  draft,
+  onChangeDraft,
+}: PageAndHeaderTabProps) {
+  const knownPageSize = Object.prototype.hasOwnProperty.call(
+    PAGE_SIZES,
+    draft.page.size
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-zinc-900">
+            纸张规格与版心页边距
+          </h3>
+          <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+            {draft.page.widthMm} × {draft.page.heightMm} mm
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="col-span-2 sm:col-span-1">
+            <label className="block text-[11px] text-zinc-500 mb-1">
+              纸张规格
+            </label>
+            <select
+              value={knownPageSize ? draft.page.size : "Custom"}
+              onChange={(e) => {
+                const sz = e.target.value;
+                const dims = PAGE_SIZES[sz];
+                if (dims) {
+                  onChangeDraft({
+                    ...draft,
+                    page: {
+                      ...draft.page,
+                      size: sz,
+                      widthMm: dims.w,
+                      heightMm: dims.h,
+                    },
+                  });
+                } else {
+                  onChangeDraft({
+                    ...draft,
+                    page: { ...draft.page, size: "Custom" },
+                  });
+                }
+              }}
+              className={UI_SELECT_CLS}
+            >
+              <option value="A4">A4</option>
+              <option value="B5">B5</option>
+              <option value="Letter">Letter</option>
+              <option value="A3">A3</option>
+              {!knownPageSize && (
+                <option value="Custom">
+                  自定义 ({draft.page.widthMm}×{draft.page.heightMm})
+                </option>
+              )}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-500 mb-1">
+              上边距
+            </label>
+            <UnitNumberInput
+              value={draft.page.marginTopMm}
+              step={0.5}
+              unit="mm"
+              onChange={(v) =>
+                onChangeDraft({
+                  ...draft,
+                  page: { ...draft.page, marginTopMm: v },
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-500 mb-1">
+              下边距
+            </label>
+            <UnitNumberInput
+              value={draft.page.marginBottomMm}
+              step={0.5}
+              unit="mm"
+              onChange={(v) =>
+                onChangeDraft({
+                  ...draft,
+                  page: { ...draft.page, marginBottomMm: v },
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-500 mb-1">
+              左边距
+            </label>
+            <UnitNumberInput
+              value={draft.page.marginLeftMm}
+              step={0.5}
+              unit="mm"
+              onChange={(v) =>
+                onChangeDraft({
+                  ...draft,
+                  page: { ...draft.page, marginLeftMm: v },
+                })
+              }
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-500 mb-1">
+              右边距
+            </label>
+            <UnitNumberInput
+              value={draft.page.marginRightMm}
+              step={0.5}
+              unit="mm"
+              onChange={(v) =>
+                onChangeDraft({
+                  ...draft,
+                  page: { ...draft.page, marginRightMm: v },
+                })
+              }
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
+        <h3 className="text-xs font-semibold text-zinc-900">页眉与页脚设置</h3>
+
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-5">
+            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draft.headerFooter.showHeader}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      showHeader: e.target.checked,
+                    },
+                  })
+                }
+                className="rounded accent-zinc-900 cursor-pointer"
+              />
+              <span>显示页眉</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draft.headerFooter.headerBorderBottom}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      headerBorderBottom: e.target.checked,
+                    },
+                  })
+                }
+                className="rounded accent-zinc-900 cursor-pointer"
+              />
+              <span>页眉底部分隔线</span>
+            </label>
+          </div>
+
+          {draft.headerFooter.showHeader && (
+            <div>
+              <label className="block text-[11px] text-zinc-500 mb-1">
+                {draft.headerFooter.differentOddEven
+                  ? "页眉文本（奇数页 / 默认）"
+                  : "页眉文本"}
+              </label>
+              <input
+                type="text"
+                value={draft.headerFooter.headerText}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      headerText: e.target.value,
+                    },
+                  })
+                }
+                className={UI_INPUT_CLS}
+              />
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-zinc-200/60 space-y-3">
+            <div className="flex flex-wrap items-center gap-5">
+              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.headerFooter.differentFirstPage)}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draft,
+                      headerFooter: {
+                        ...draft.headerFooter,
+                        differentFirstPage: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded accent-zinc-900 cursor-pointer"
+                />
+                <span>首页不同（封面不显示页眉与页码）</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.headerFooter.differentOddEven)}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draft,
+                      headerFooter: {
+                        ...draft.headerFooter,
+                        differentOddEven: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded accent-zinc-900 cursor-pointer"
+                />
+                <span>奇偶页不同页眉</span>
+              </label>
+            </div>
+
+            {draft.headerFooter.differentOddEven && (
+              <div>
+                <label className="block text-[11px] text-zinc-500 mb-1">
+                  偶数页眉文本
+                </label>
+                <input
+                  type="text"
+                  value={draft.headerFooter.evenHeaderText ?? ""}
+                  onChange={(e) =>
+                    onChangeDraft({
+                      ...draft,
+                      headerFooter: {
+                        ...draft.headerFooter,
+                        evenHeaderText: e.target.value || undefined,
+                      },
+                    })
+                  }
+                  placeholder="如：章节标题或文档简名（留空则沿用默认页眉）"
+                  className={UI_INPUT_CLS}
+                />
+              </div>
+            )}
+
+            {draft.headerFooter.differentFirstPage && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    首页页眉文本（可选）
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.headerFooter.firstPageHeaderText ?? ""}
+                    onChange={(e) =>
+                      onChangeDraft({
+                        ...draft,
+                        headerFooter: {
+                          ...draft.headerFooter,
+                          firstPageHeaderText: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    placeholder="留空则首页/封面不显示页眉"
+                    className={UI_INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    首页页脚文本（可选）
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.headerFooter.firstPageFooterText ?? ""}
+                    onChange={(e) =>
+                      onChangeDraft({
+                        ...draft,
+                        headerFooter: {
+                          ...draft.headerFooter,
+                          firstPageFooterText: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    placeholder="留空则首页/封面不显示页脚"
+                    className={UI_INPUT_CLS}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-zinc-200/70 space-y-3">
+          <div className="flex flex-wrap items-center gap-5">
+            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draft.headerFooter.showFooter}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      showFooter: e.target.checked,
+                    },
+                  })
+                }
+                className="rounded accent-zinc-900 cursor-pointer"
+              />
+              <span>启用页脚</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draft.headerFooter.showPageNumber}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      showPageNumber: e.target.checked,
+                    },
+                  })
+                }
+                className="rounded accent-zinc-900 cursor-pointer"
+              />
+              <span>自动页码</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] text-zinc-500 mb-1">
+                页脚附注文本
+              </label>
+              <input
+                type="text"
+                value={draft.headerFooter.footerText}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      footerText: e.target.value,
+                    },
+                  })
+                }
+                className={UI_INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-zinc-500 mb-1">
+                页码格式
+              </label>
+              <select
+                value={draft.headerFooter.pageNumberFormat}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      pageNumberFormat: e.target.value,
+                    },
+                  })
+                }
+                className={UI_SELECT_CLS}
+              >
+                <option value="plain">纯数字 (1)</option>
+                <option value="dash">公文一字线 (— 1 —)</option>
+                <option value="of_total">共几页 (1 / N)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-zinc-500 mb-1">
+                页码对齐
+              </label>
+              <select
+                value={draft.headerFooter.pageNumberAlign}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    headerFooter: {
+                      ...draft.headerFooter,
+                      pageNumberAlign: e.target.value,
+                    },
+                  })
+                }
+                className={UI_SELECT_CLS}
+              >
+                <option value="left">居左</option>
+                <option value="center">居中</option>
+                <option value="right">居右</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
