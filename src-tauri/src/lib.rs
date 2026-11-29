@@ -3,6 +3,7 @@ pub mod docx_compiler;
 pub mod docx_inspector;
 pub mod docx_patcher;
 pub mod models;
+pub mod numbering;
 pub mod od_format;
 pub mod ooxml;
 pub mod pdf_exporter;

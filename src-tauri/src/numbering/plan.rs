@@ -1,0 +1,353 @@
+use crate::models::{DocBlock, HeadingNumbering};
+use crate::numbering::numerals::{format_heading_number_by_pattern, get_pattern_for_level};
+use crate::numbering::parser::{
+    matches_configured_unnumbered_title, split_heading_num_prefix, strip_auto_numbering_prefix,
+};
+use crate::numbering::{ComputedHeadingDisplay, HeadingRenumberChange};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone)]
+pub(crate) struct HeadingPlanEntry {
+    pub block_id: String,
+    pub level: u8,
+    pub raw_text: String,
+    pub raw_num_prefix: Option<String>,
+    pub raw_numbered: Option<bool>,
+    pub managed: bool,
+    pub should_number: bool,
+    pub clean_text: String,
+    pub actual_prefix: String,
+    pub expected_prefix: String,
+    pub counters: Option<[u32; 4]>,
+}
+
+/// Single deterministic multi-level heading numbering state machine shared by
+/// `compute_heading_display`, `renumber_document_headings`, and `check_heading_numbering_compliance`.
+pub(crate) fn compute_heading_numbering_plan(
+    blocks: &[DocBlock],
+    numbering: &HeadingNumbering,
+) -> Vec<HeadingPlanEntry> {
+    let mut counters: [u32; 4] = [0, 0, 0, 0];
+    let mut in_unnumbered_h1 = false;
+    let mut plan = Vec::new();
+
+    for block in blocks {
+        let DocBlock::Heading {
+            id,
+            level,
+            text,
+            num_prefix,
+            numbered,
+        } = block
+        else {
+            continue;
+        };
+
+        let lvl = (*level).clamp(1, 4);
+        let level_pattern = get_pattern_for_level(lvl, numbering).trim();
+        let managed = !level_pattern.is_empty();
+
+        let mut actual_prefix = num_prefix.clone().unwrap_or_default();
+        let mut clean_text = text.clone();
+        if actual_prefix.is_empty() && *numbered != Some(false) {
+            if numbering.enabled {
+                let stripped = strip_auto_numbering_prefix(text, lvl, numbering, true);
+                if stripped.stripped {
+                    if let Some(p) = stripped.prefix {
+                        if !p.is_empty() {
+                            actual_prefix = p;
+                            clean_text = stripped.text;
+                        }
+                    }
+                }
+            } else {
+                let split = split_heading_num_prefix(text, lvl, numbering);
+                if split.matched {
+                    actual_prefix = split.num_prefix;
+                    clean_text = split.text;
+                }
+            }
+        }
+
+        let trimmed_clean = clean_text.trim();
+        let unnumbered_match = if lvl == 1 {
+            matches_configured_unnumbered_title(trimmed_clean, numbering)
+        } else {
+            crate::numbering::parser::UnnumberedMatch {
+                matched: false,
+                is_optional_intro: false,
+            }
+        };
+
+        let should_number = if *numbered == Some(false) {
+            if lvl == 1 {
+                in_unnumbered_h1 = true;
+            }
+            false
+        } else if *numbered == Some(true) {
+            if lvl == 1 {
+                in_unnumbered_h1 = false;
+            }
+            true
+        } else if lvl == 1 && unnumbered_match.matched {
+            if unnumbered_match.is_optional_intro && !actual_prefix.is_empty() {
+                in_unnumbered_h1 = false;
+                true
+            } else {
+                in_unnumbered_h1 = true;
+                false
+            }
+        } else if lvl > 1 && in_unnumbered_h1 {
+            false
+        } else {
+            if lvl == 1 {
+                in_unnumbered_h1 = false;
+            }
+            true
+        };
+
+        if !should_number {
+            plan.push(HeadingPlanEntry {
+                block_id: id.clone(),
+                level: lvl,
+                raw_text: text.clone(),
+                raw_num_prefix: num_prefix.clone(),
+                raw_numbered: *numbered,
+                managed,
+                should_number: false,
+                clean_text: if *numbered == Some(false) || !managed {
+                    text.clone()
+                } else {
+                    clean_text
+                },
+                actual_prefix: num_prefix.clone().unwrap_or_default(),
+                expected_prefix: String::new(),
+                counters: None,
+            });
+            continue;
+        }
+
+        let idx = (lvl - 1) as usize;
+        counters[idx] += 1;
+        for c in &mut counters[idx + 1..] {
+            *c = 0;
+        }
+
+        if !managed {
+            plan.push(HeadingPlanEntry {
+                block_id: id.clone(),
+                level: lvl,
+                raw_text: text.clone(),
+                raw_num_prefix: num_prefix.clone(),
+                raw_numbered: *numbered,
+                managed: false,
+                should_number: true,
+                clean_text: text.clone(),
+                actual_prefix,
+                expected_prefix: num_prefix.clone().unwrap_or_default(),
+                counters: Some(counters),
+            });
+            continue;
+        }
+
+        let expected_prefix = format_heading_number_by_pattern(lvl, counters, numbering);
+        plan.push(HeadingPlanEntry {
+            block_id: id.clone(),
+            level: lvl,
+            raw_text: text.clone(),
+            raw_num_prefix: num_prefix.clone(),
+            raw_numbered: *numbered,
+            managed: true,
+            should_number: true,
+            clean_text,
+            actual_prefix,
+            expected_prefix,
+            counters: Some(counters),
+        });
+    }
+
+    plan
+}
+
+/// Pure deterministic heading display plan:
+/// computes `BTreeMap<blockId, ComputedHeadingDisplay>` for every heading in `blocks`, where `text`
+/// is already cleaned of any residual handwritten prefix (`clean_text`) to guard against
+/// double numbering in preview/export.
+/// Returns an empty map immediately when `!numbering.enabled`.
+pub fn compute_heading_display(
+    blocks: &[DocBlock],
+    numbering: &HeadingNumbering,
+) -> BTreeMap<String, ComputedHeadingDisplay> {
+    let mut result = BTreeMap::new();
+    if !numbering.enabled {
+        return result;
+    }
+
+    let plan = compute_heading_numbering_plan(blocks, numbering);
+    for entry in plan {
+        let prefix = if entry.managed && entry.should_number {
+            entry.expected_prefix
+        } else {
+            String::new()
+        };
+        result.insert(
+            entry.block_id,
+            ComputedHeadingDisplay {
+                prefix,
+                text: entry.clean_text,
+            },
+        );
+    }
+    result
+}
+
+/// Pure deterministic heading numbering function:
+/// computes a `BTreeMap<blockId, prefix>` for every managed, numbered heading in `blocks`.
+pub fn compute_heading_numbers(
+    blocks: &[DocBlock],
+    numbering: &HeadingNumbering,
+) -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    if !numbering.enabled {
+        return result;
+    }
+    for (id, info) in compute_heading_display(blocks, numbering) {
+        if !info.prefix.is_empty() {
+            result.insert(id, info.prefix);
+        }
+    }
+    result
+}
+
+/// Deterministically recompute `num_prefix` for all managed numbered headings in the document.
+/// When `numbering.enabled == false` (unless `force == true`), returns cloned blocks and empty changes.
+pub fn renumber_document_headings(
+    blocks: &[DocBlock],
+    numbering: &HeadingNumbering,
+    force: bool,
+) -> (Vec<DocBlock>, Vec<HeadingRenumberChange>) {
+    if !numbering.enabled && !force {
+        return (blocks.to_vec(), Vec::new());
+    }
+
+    let plan = compute_heading_numbering_plan(blocks, numbering);
+    let plan_by_id: BTreeMap<&str, &HeadingPlanEntry> = plan
+        .iter()
+        .map(|entry| (entry.block_id.as_str(), entry))
+        .collect();
+
+    let mut changes = Vec::new();
+    let mut next_blocks = Vec::with_capacity(blocks.len());
+
+    for block in blocks {
+        let DocBlock::Heading {
+            id,
+            level,
+            text,
+            num_prefix,
+            numbered,
+        } = block
+        else {
+            next_blocks.push(block.clone());
+            continue;
+        };
+
+        let Some(entry) = plan_by_id.get(id.as_str()) else {
+            next_blocks.push(block.clone());
+            continue;
+        };
+        if !entry.managed {
+            next_blocks.push(block.clone());
+            continue;
+        }
+
+        let current_prefix = num_prefix.as_deref().unwrap_or("");
+        let target_prefix = entry.expected_prefix.as_str();
+        let target_text = entry.clean_text.as_str();
+
+        if current_prefix == target_prefix && text == target_text {
+            next_blocks.push(block.clone());
+            continue;
+        }
+
+        changes.push(HeadingRenumberChange {
+            block_id: id.clone(),
+            level: *level,
+            old_prefix: entry.actual_prefix.clone(),
+            new_prefix: target_prefix.to_string(),
+            text: target_text.to_string(),
+        });
+
+        next_blocks.push(DocBlock::Heading {
+            id: id.clone(),
+            level: *level,
+            text: target_text.to_string(),
+            num_prefix: if target_prefix.is_empty() {
+                None
+            } else {
+                Some(target_prefix.to_string())
+            },
+            numbered: *numbered,
+        });
+    }
+
+    (next_blocks, changes)
+}
+
+/// Compare two computed heading number maps (`prev_numbers` -> `next_numbers`)
+/// and produce a `Vec<HeadingRenumberChange>` for `find_references_to_changed_numbers`.
+pub fn diff_heading_numbers(
+    prev_numbers: &BTreeMap<String, String>,
+    next_numbers: &BTreeMap<String, String>,
+    blocks: &[DocBlock],
+) -> Vec<HeadingRenumberChange> {
+    let mut changes = Vec::new();
+    for block in blocks {
+        let DocBlock::Heading {
+            id, level, text, ..
+        } = block
+        else {
+            continue;
+        };
+        let old_prefix = prev_numbers.get(id).map(String::as_str).unwrap_or("");
+        let new_prefix = next_numbers.get(id).map(String::as_str).unwrap_or("");
+        if old_prefix != new_prefix {
+            changes.push(HeadingRenumberChange {
+                block_id: id.clone(),
+                level: *level,
+                old_prefix: old_prefix.to_string(),
+                new_prefix: new_prefix.to_string(),
+                text: text.clone(),
+            });
+        }
+    }
+    changes
+}
+
+/// Unified heading display resolver for DOCX compilation and PDF HTML export (OD-1 B):
+/// - When `display_map` is `Some` (`style.numbering.enabled == true`):
+///   - If the heading already carries an explicit non-empty `num_prefix` (transitional frontend
+///     callers or unmanaged levels with custom prefixes), honors it idempotently against the
+///     cleaned heading text (preventing double prefixes).
+///   - Otherwise natively injects the Rust-computed `entry.prefix` + cleaned `entry.text`.
+/// - When `display_map` is `None` (`style.numbering.enabled == false`):
+///   - Renders explicit `num_prefix` (if any) + verbatim `text`.
+pub fn resolve_heading_display_text_for_export(
+    id: &str,
+    text: &str,
+    num_prefix: Option<&str>,
+    display_map: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
+) -> String {
+    if let Some(map) = display_map {
+        if let Some(entry) = map.get(id) {
+            return match num_prefix {
+                Some(p) if !p.is_empty() => format!("{p}{}", entry.text),
+                _ => format!("{}{}", entry.prefix, entry.text),
+            };
+        }
+    }
+    match num_prefix {
+        Some(p) if !p.is_empty() => format!("{p}{text}"),
+        _ => text.to_string(),
+    }
+}

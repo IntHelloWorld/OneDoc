@@ -105,7 +105,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
     style.header_footer.even_header_text = Some("全局偶数页眉".to_string());
     style.header_footer.first_page_header_text = Some("首页专属页眉".to_string());
     style.header_footer.first_page_footer_text = Some("首页专属页脚".to_string());
-    style.numbering.enabled = true; // Compiler MUST still never auto-inject numbers
+    style.numbering.enabled = true; // OD-1 B: Rust natively computes & injects missing heading prefixes
 
     let png_bytes = STANDARD.decode(TINY_PNG_B64).expect("decode png");
     let mut extra_assets = HashMap::new();
@@ -430,7 +430,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             "w:fldCharType=\"begin\" w:dirty=\"true\"",
             "TOC \\o \"1-3\" \\h \\z \\u",
             "一、总体设计",
-            "未注前缀二级标题",
+            "（一）未注前缀二级标题",
             "1.三级标题",
             "w:fldCharType=\"end\"",
             "<w:br w:type=\"page\"/>",
@@ -439,7 +439,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             "w:val=\"Heading1\"",
             "一、总体设计",
             "w:val=\"Heading2\"",
-            "未注前缀二级标题",
+            "（一）未注前缀二级标题",
             "w:val=\"Heading3\"",
             "1.三级标题",
             "w:val=\"Heading4\"",
@@ -489,10 +489,15 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
         "word/document.xml",
     );
 
-    // Compiler MUST NOT auto-inject heading number onto num_prefix=None heading
+    // OD-1 B: Compiler natively injects Rust-computed heading number onto num_prefix=None heading
+    // while keeping explicit num_prefix headings idempotent (zero double prefixing)
     assert!(
-        !doc_xml.contains("（一）未注前缀二级标题"),
-        "docx_compiler must never auto-inject numbering on num_prefix=None"
+        doc_xml.contains("（一）未注前缀二级标题"),
+        "OD-1 B: docx_compiler must natively inject heading number when numbering.enabled == true"
+    );
+    assert!(
+        !doc_xml.contains("一、一、总体设计"),
+        "OD-1 B: explicit num_prefix must remain idempotent without double prefixing"
     );
     // Level 4 heading MUST NOT appear inside TOC preview when max_level=3
     let toc_end_idx = doc_xml.find("w:fldCharType=\"end\"").unwrap();

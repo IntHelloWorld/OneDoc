@@ -235,6 +235,14 @@ pub fn render_document_html_with_assets(
     _workspace_root: Option<&str>,
     od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> String {
+    let heading_display = if style.numbering.enabled {
+        Some(crate::numbering::compute_heading_display(
+            &doc.blocks,
+            &style.numbering,
+        ))
+    } else {
+        None
+    };
     let mut body = String::new();
 
     for block in &doc.blocks {
@@ -258,6 +266,7 @@ pub fn render_document_html_with_assets(
                 ));
             }
             "heading" => {
+                let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 let level = val
                     .get("level")
                     .and_then(|v| v.as_u64())
@@ -265,10 +274,12 @@ pub fn render_document_html_with_assets(
                     .clamp(1, 4) as u8;
                 let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let num_prefix = val.get("numPrefix").and_then(|v| v.as_str());
-                let display = match num_prefix {
-                    Some(prefix) if !prefix.is_empty() => format!("{prefix}{text}"),
-                    _ => text.to_string(),
-                };
+                let display = crate::numbering::resolve_heading_display_text_for_export(
+                    id,
+                    text,
+                    num_prefix,
+                    heading_display.as_ref(),
+                );
                 let spec = match level {
                     1 => &style.typography.h1,
                     2 => &style.typography.h2,
@@ -1575,5 +1586,56 @@ mod tests {
         assert!(html.contains(
             "<figure style=\"text-align:left;margin:8pt 0;\"><img src=\"https://example.com/ok.png\" alt=\"\" style=\"max-width:100%;\"/></figure>"
         ));
+    }
+
+    #[test]
+    fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
+        let mut style = sample_gbt9704_style();
+        style.numbering.enabled = true;
+
+        let doc = DocDocument {
+            id: "doc-pdf-num".to_string(),
+            title: "PDF 原生编号测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h0".to_string(),
+                    level: 1,
+                    text: "摘要".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "总则".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h2".to_string(),
+                    level: 2,
+                    text: "子项一".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h3".to_string(),
+                    level: 1,
+                    text: "免编号说明".to_string(),
+                    num_prefix: None,
+                    numbered: Some(false),
+                },
+            ],
+        };
+
+        let html = render_document_html(&doc, &style, None);
+        assert!(html.contains(">摘要</h1>"));
+        assert!(!html.contains("一、摘要"));
+        assert!(html.contains(">一、总则</h1>"));
+        assert!(!html.contains("一、一、总则"));
+        assert!(html.contains(">（一）子项一</h2>"));
+        assert!(html.contains(">免编号说明</h1>"));
     }
 }

@@ -1,6 +1,12 @@
 use onedoc_lib::models::{DocBlock, HeadingNumbering};
+use onedoc_lib::numbering::{
+    check_heading_numbering_compliance, compute_heading_display, compute_heading_numbers,
+    find_references_between_number_maps, format_heading_number_by_pattern, parse_chinese_numeral,
+    renumber_document_headings, split_heading_num_prefix, strip_auto_numbering_prefix,
+    to_chinese_numeral, ComputedHeadingDisplay,
+};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -43,18 +49,11 @@ struct ChineseNumeralsFixture {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExpectedDisplayEntry {
-    prefix: String,
-    text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct HeadingPlanCase {
     id: String,
     numbering: HeadingNumbering,
     blocks: Vec<DocBlock>,
-    expected_display: BTreeMap<String, ExpectedDisplayEntry>,
+    expected_display: BTreeMap<String, ComputedHeadingDisplay>,
     expected_numbers: BTreeMap<String, String>,
     #[serde(default)]
     expected_force_renumber_prefixes: Option<BTreeMap<String, String>>,
@@ -124,7 +123,7 @@ struct SplitPrefixCase {
 struct ResidualDisplayCleanup {
     numbering: HeadingNumbering,
     blocks: Vec<DocBlock>,
-    expected_display: BTreeMap<String, ExpectedDisplayEntry>,
+    expected_display: BTreeMap<String, ComputedHeadingDisplay>,
 }
 
 #[derive(Deserialize)]
@@ -194,210 +193,286 @@ struct CrossReferencesFixture {
     changed_number_reference_cases: Vec<ChangedRefCase>,
 }
 
+fn assert_heading_plan_fixture(file_name: &str) {
+    let fixture: HeadingPlanFixture = read_json(file_name);
+    assert_eq!(fixture.schema_version, 1);
+    assert!(!fixture.cases.is_empty());
+
+    for case in &fixture.cases {
+        let actual_display = compute_heading_display(&case.blocks, &case.numbering);
+        assert_eq!(
+            actual_display, case.expected_display,
+            "[{file_name}::{}] compute_heading_display mismatch",
+            case.id
+        );
+
+        let actual_numbers = compute_heading_numbers(&case.blocks, &case.numbering);
+        assert_eq!(
+            actual_numbers, case.expected_numbers,
+            "[{file_name}::{}] compute_heading_numbers mismatch",
+            case.id
+        );
+
+        if let Some(expected_force) = &case.expected_force_renumber_prefixes {
+            let (renumbered, _changes) =
+                renumber_document_headings(&case.blocks, &case.numbering, true);
+            let mut actual_force = BTreeMap::new();
+            for block in &renumbered {
+                if let DocBlock::Heading {
+                    id,
+                    num_prefix: Some(prefix),
+                    ..
+                } = block
+                {
+                    actual_force.insert(id.clone(), prefix.clone());
+                }
+            }
+            assert_eq!(
+                &actual_force, expected_force,
+                "[{file_name}::{}] force renumber prefixes mismatch",
+                case.id
+            );
+        }
+    }
+}
+
 #[test]
-fn test_numbering_cross_language_fixtures_deserialize_into_rust_models() {
-    // 1. chinese_numerals.json covers 1..=21 (一..二十一) plus edge cases
+fn test_od1_chinese_numerals_fixture_parity() {
     let zh: ChineseNumeralsFixture = read_json("chinese_numerals.json");
     assert_eq!(zh.schema_version, 1);
-    for n in 1..=21 {
-        assert!(
-            zh.to_chinese_numeral.iter().any(|c| c.input == n),
-            "chinese_numerals.json missing input {n}"
+
+    for case in &zh.to_chinese_numeral {
+        assert_eq!(
+            to_chinese_numeral(case.input),
+            case.expected,
+            "to_chinese_numeral({}) mismatch",
+            case.input
         );
     }
-    assert_eq!(
-        zh.to_chinese_numeral
-            .iter()
-            .find(|c| c.input == 21)
-            .map(|c| c.expected.as_str()),
-        Some("二十一")
-    );
-    assert!(zh
-        .parse_chinese_numeral
-        .iter()
-        .any(|c| c.input == "二十一" && c.expected == Some(21)));
-    assert!(zh
-        .parse_chinese_numeral
-        .iter()
-        .any(|c| c.input == "甲" && c.expected.is_none()));
-
-    // 2. preset_templates.json covers all 4 builtin presets + unmanaged levels
-    let presets: HeadingPlanFixture = read_json("preset_templates.json");
-    assert_eq!(presets.schema_version, 1);
-    assert_eq!(presets.cases.len(), 5);
-    for expected_id in [
-        "modern-report-disabled",
-        "gov-gbt9704-chinese-1-to-21",
-        "academic-thesis-with-unnumbered-sections",
-        "bid-proposal-chapter-hierarchy",
-        "custom-unmanaged-h3-h4",
-    ] {
-        let case = presets
-            .cases
-            .iter()
-            .find(|c| c.id == expected_id)
-            .unwrap_or_else(|| panic!("missing preset case {expected_id}"));
-        assert!(!case.blocks.is_empty());
-        assert!(!case.numbering.h1_pattern.is_empty());
+    for case in &zh.parse_chinese_numeral {
+        assert_eq!(
+            parse_chinese_numeral(&case.input),
+            case.expected,
+            "parse_chinese_numeral({:?}) mismatch",
+            case.input
+        );
     }
-    let modern = presets
-        .cases
-        .iter()
-        .find(|c| c.id == "modern-report-disabled")
-        .unwrap();
-    assert!(modern.expected_display.is_empty());
-    assert!(modern.expected_numbers.is_empty());
-    assert_eq!(
-        modern
-            .expected_force_renumber_prefixes
-            .as_ref()
-            .unwrap()
-            .get("h4")
-            .map(String::as_str),
-        Some("1.1.1.1 ")
-    );
-    let gov = presets
-        .cases
-        .iter()
-        .find(|c| c.id == "gov-gbt9704-chinese-1-to-21")
-        .unwrap();
-    assert_eq!(
-        gov.expected_numbers.get("h1-21").map(String::as_str),
-        Some("二十一、")
-    );
-    assert_eq!(gov.expected_display["h1-21"].text, "第21项议题");
+}
 
-    // 3. unnumbered_and_overrides.json
-    let unnum: HeadingPlanFixture = read_json("unnumbered_and_overrides.json");
-    assert_eq!(unnum.schema_version, 1);
-    assert_eq!(unnum.cases.len(), 4);
-    let overrides_case = unnum
-        .cases
-        .iter()
-        .find(|c| c.id == "explicit-numbered-true-and-false-overrides")
-        .unwrap();
-    assert_eq!(
-        overrides_case
-            .expected_numbers
-            .get("ov1")
-            .map(String::as_str),
-        Some("一、")
-    );
-    assert!(!overrides_case.expected_numbers.contains_key("ov2"));
-    assert_eq!(
-        overrides_case
-            .expected_numbers
-            .get("ov3")
-            .map(String::as_str),
-        Some("二、")
-    );
+#[test]
+fn test_od1_preset_templates_and_unnumbered_overrides_fixture_parity() {
+    assert_heading_plan_fixture("preset_templates.json");
+    assert_heading_plan_fixture("unnumbered_and_overrides.json");
+}
 
-    // 4. suffix_and_prefix_stripping.json
+#[test]
+fn test_od1_suffix_and_prefix_stripping_fixture_parity() {
     let sp: SuffixAndPrefixFixture = read_json("suffix_and_prefix_stripping.json");
     assert_eq!(sp.schema_version, 1);
-    assert!(sp.format_heading_number_by_pattern.iter().all(|c| {
-        !c.id.is_empty()
-            && (1..=4).contains(&c.level)
-            && c.counters.len() == 4
-            && c.numbering.enabled
-    }));
-    assert!(sp
-        .format_heading_number_by_pattern
-        .iter()
-        .any(|c| c.id == "suffix-space-appends-single-space" && c.expected == "二十一、 "));
-    assert!(sp
-        .strip_auto_numbering_prefix
-        .iter()
-        .all(|c| { !c.id.is_empty() && !c.text.is_empty() && (1..=4).contains(&c.level) }));
-    assert!(sp.strip_auto_numbering_prefix.iter().any(|c| {
-        c.id == "gov-h1-match"
-            && c.expected.stripped
-            && c.expected.prefix.as_deref() == Some("一、")
-            && c.expected.text == "总体要求"
-            && !c.allow_generic_safe
-            && c.numbering.enabled
-    }));
-    assert!(sp.split_heading_num_prefix.iter().any(|c| {
-        c.id == "split-ambiguous-zh-space"
-            && !c.raw_text.is_empty()
-            && c.level == 1
-            && !c.expected.matched
-            && c.expected.num_prefix.is_empty()
-            && c.expected.text == "一 总体思路"
-            && c.expected.ambiguous == Some(true)
-            && c.expected.warning.is_some()
-            && c.numbering.enabled
-    }));
-    assert!(sp.residual_prefix_display_cleanup.numbering.enabled);
-    assert_eq!(sp.residual_prefix_display_cleanup.blocks.len(), 4);
-    assert_eq!(
-        sp.residual_prefix_display_cleanup.expected_display["r1"].text,
-        "总则"
-    );
-    assert_eq!(
-        sp.residual_prefix_display_cleanup.expected_display["r2"].prefix,
-        "（一）"
-    );
-    assert_eq!(
-        sp.residual_prefix_display_cleanup.expected_display["r3"].text,
-        "残留手写二级标题"
-    );
 
-    // 5. cross_references.json
+    for case in &sp.format_heading_number_by_pattern {
+        let actual = format_heading_number_by_pattern(case.level, case.counters, &case.numbering);
+        assert_eq!(
+            actual, case.expected,
+            "format_heading_number_by_pattern[{}] mismatch",
+            case.id
+        );
+    }
+
+    for case in &sp.strip_auto_numbering_prefix {
+        let actual = strip_auto_numbering_prefix(
+            &case.text,
+            case.level,
+            &case.numbering,
+            case.allow_generic_safe,
+        );
+        assert_eq!(
+            actual.stripped, case.expected.stripped,
+            "strip_auto_numbering_prefix[{}].stripped mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.prefix, case.expected.prefix,
+            "strip_auto_numbering_prefix[{}].prefix mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.text, case.expected.text,
+            "strip_auto_numbering_prefix[{}].text mismatch",
+            case.id
+        );
+    }
+
+    for case in &sp.split_heading_num_prefix {
+        let actual = split_heading_num_prefix(&case.raw_text, case.level, &case.numbering);
+        assert_eq!(
+            actual.num_prefix, case.expected.num_prefix,
+            "split_heading_num_prefix[{}].num_prefix mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.text, case.expected.text,
+            "split_heading_num_prefix[{}].text mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.matched, case.expected.matched,
+            "split_heading_num_prefix[{}].matched mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.ambiguous, case.expected.ambiguous,
+            "split_heading_num_prefix[{}].ambiguous mismatch",
+            case.id
+        );
+        assert_eq!(
+            actual.warning, case.expected.warning,
+            "split_heading_num_prefix[{}].warning mismatch",
+            case.id
+        );
+    }
+
+    let residual_display = compute_heading_display(
+        &sp.residual_prefix_display_cleanup.blocks,
+        &sp.residual_prefix_display_cleanup.numbering,
+    );
+    assert_eq!(
+        residual_display, sp.residual_prefix_display_cleanup.expected_display,
+        "residual_prefix_display_cleanup mismatch"
+    );
+}
+
+#[test]
+fn test_od1_cross_references_fixture_parity() {
     let xref: CrossReferencesFixture = read_json("cross_references.json");
     assert_eq!(xref.schema_version, 1);
-    assert_eq!(xref.compliance_cases.len(), 2);
-    let auto_case = &xref.compliance_cases[0];
-    assert_eq!(auto_case.id, "auto-mode-manual-prefix-and-stale-refs");
-    assert!(auto_case.numbering.enabled);
-    assert!(!auto_case.blocks.is_empty());
-    assert!(!auto_case.expected_expected_prefixes.is_empty());
-    assert!(auto_case
-        .expected_valid_heading_numbers
-        .contains(&"1.1".to_string()));
-    assert!(auto_case.expected_issues.iter().any(|i| {
-        i.kind == "heading-manual-prefix"
-            && i.severity == "warning"
-            && i.block_id == "h2"
-            && i.auto_fixable
-            && i.expected_prefix.as_deref() == Some("第二章 ")
-            && i.actual_prefix.as_deref() == Some("一、")
-    }));
-    assert!(auto_case.expected_issues.iter().any(|i| {
-        i.kind == "stale-cross-reference"
-            && i.block_id == "p-stale"
-            && !i.auto_fixable
-            && i.reference_text.as_deref() == Some("参见第三章")
-    }));
-    assert!(
-        !auto_case
-            .expected_issues
-            .iter()
-            .any(|i| i.block_id == "p-valid"),
-        "external law citation and numeric units in p-valid must not trigger stale-cross-reference"
-    );
 
-    assert_eq!(xref.changed_number_reference_cases.len(), 1);
-    let shift = &xref.changed_number_reference_cases[0];
-    assert_eq!(shift.id, "insert-leading-chapter-shifts-refs");
-    assert!(shift.numbering.enabled);
-    assert!(!shift.before_blocks.is_empty());
-    assert!(!shift.after_blocks.is_empty());
-    assert_eq!(
-        shift.expected_prev_numbers.get("h-a").map(String::as_str),
-        Some("第一章 ")
-    );
-    assert_eq!(
-        shift.expected_next_numbers.get("h-a").map(String::as_str),
-        Some("第二章 ")
-    );
-    assert_eq!(shift.expected_hits.len(), 4);
-    assert!(shift.expected_hits.iter().any(|h| {
-        h.block_id == "p-ref"
-            && h.reference_text == "详见 1.1 节"
-            && h.heading_block_id == "h-a1"
-            && h.heading_text == "原第一节"
-            && h.old_prefix == "1.1 "
-            && h.new_prefix == "2.1 "
-    }));
+    for case in &xref.compliance_cases {
+        let result = check_heading_numbering_compliance(&case.blocks, &case.numbering);
+        assert_eq!(
+            result.expected_prefixes, case.expected_expected_prefixes,
+            "compliance[{}].expected_prefixes mismatch",
+            case.id
+        );
+
+        let expected_valid: BTreeSet<String> = case
+            .expected_valid_heading_numbers
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(
+            result.valid_heading_numbers, expected_valid,
+            "compliance[{}].valid_heading_numbers mismatch",
+            case.id
+        );
+
+        assert_eq!(
+            result.issues.len(),
+            case.expected_issues.len(),
+            "compliance[{}].issues length mismatch: actual={:?}",
+            case.id,
+            result.issues
+        );
+
+        for (idx, (actual, expected)) in result
+            .issues
+            .iter()
+            .zip(case.expected_issues.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                actual.kind.as_str(),
+                expected.kind,
+                "compliance[{}].issues[{idx}].kind mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.severity.as_str(),
+                expected.severity,
+                "compliance[{}].issues[{idx}].severity mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.block_id, expected.block_id,
+                "compliance[{}].issues[{idx}].block_id mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.auto_fixable, expected.auto_fixable,
+                "compliance[{}].issues[{idx}].auto_fixable mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.expected_prefix, expected.expected_prefix,
+                "compliance[{}].issues[{idx}].expected_prefix mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.actual_prefix, expected.actual_prefix,
+                "compliance[{}].issues[{idx}].actual_prefix mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.reference_text, expected.reference_text,
+                "compliance[{}].issues[{idx}].reference_text mismatch",
+                case.id
+            );
+        }
+    }
+
+    for case in &xref.changed_number_reference_cases {
+        let prev = compute_heading_numbers(&case.before_blocks, &case.numbering);
+        let next = compute_heading_numbers(&case.after_blocks, &case.numbering);
+        assert_eq!(
+            prev, case.expected_prev_numbers,
+            "changed_refs[{}].prev mismatch",
+            case.id
+        );
+        assert_eq!(
+            next, case.expected_next_numbers,
+            "changed_refs[{}].next mismatch",
+            case.id
+        );
+
+        let hits = find_references_between_number_maps(&case.after_blocks, &prev, &next);
+        assert_eq!(
+            hits.len(),
+            case.expected_hits.len(),
+            "changed_refs[{}].hits length mismatch: actual={:?}",
+            case.id,
+            hits
+        );
+        for (idx, (actual, expected)) in hits.iter().zip(case.expected_hits.iter()).enumerate() {
+            assert_eq!(
+                actual.block_id, expected.block_id,
+                "changed_refs[{}].hits[{idx}].block_id mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.reference_text, expected.reference_text,
+                "changed_refs[{}].hits[{idx}].reference_text mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.heading_block_id, expected.heading_block_id,
+                "changed_refs[{}].hits[{idx}].heading_block_id mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.heading_text, expected.heading_text,
+                "changed_refs[{}].hits[{idx}].heading_text mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.old_prefix, expected.old_prefix,
+                "changed_refs[{}].hits[{idx}].old_prefix mismatch",
+                case.id
+            );
+            assert_eq!(
+                actual.new_prefix, expected.new_prefix,
+                "changed_refs[{}].hits[{idx}].new_prefix mismatch",
+                case.id
+            );
+        }
+    }
 }

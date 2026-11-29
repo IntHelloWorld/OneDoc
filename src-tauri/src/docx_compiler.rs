@@ -2,8 +2,9 @@ use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
     ImageSrcKind,
 };
-use crate::models::{
-    DocBlock, DocDocument, HeadingNumbering, StyleProfile, TextRun, TextStyleSpec,
+use crate::models::{DocBlock, DocDocument, StyleProfile, TextRun, TextStyleSpec};
+use crate::numbering::{
+    compute_heading_display, resolve_heading_display_text_for_export, ComputedHeadingDisplay,
 };
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::{
@@ -23,67 +24,6 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
-
-pub fn to_chinese_numeral(num: usize) -> String {
-    if num == 0 {
-        return "零".to_string();
-    }
-    const DIGITS: [&str; 10] = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-    if num <= 9 {
-        return DIGITS[num].to_string();
-    }
-    if num < 20 {
-        return format!("十{}", DIGITS[num - 10]);
-    }
-    if num < 100 {
-        let tens = num / 10;
-        let ones = num % 10;
-        return format!("{}十{}", DIGITS[tens], DIGITS[ones]);
-    }
-    if num < 1000 {
-        let hundreds = num / 100;
-        let rem = num % 100;
-        if rem == 0 {
-            return format!("{}百", DIGITS[hundreds]);
-        }
-        let tens = rem / 10;
-        let ones = rem % 10;
-        if tens == 0 {
-            return format!("{}百零{}", DIGITS[hundreds], DIGITS[ones]);
-        }
-        return format!("{}百{}十{}", DIGITS[hundreds], DIGITS[tens], DIGITS[ones]);
-    }
-    num.to_string()
-}
-
-pub fn format_heading_number(
-    level: u8,
-    counters: &[usize; 4],
-    numbering: &HeadingNumbering,
-) -> String {
-    if !numbering.enabled {
-        return String::new();
-    }
-    let pattern = match level {
-        1 => &numbering.h1_pattern,
-        2 => &numbering.h2_pattern,
-        3 => &numbering.h3_pattern,
-        _ => &numbering.h4_pattern,
-    };
-    if pattern.trim().is_empty() {
-        return String::new();
-    }
-    let out = pattern
-        .replace("{n1}", &counters[0].to_string())
-        .replace("{n2}", &counters[1].to_string())
-        .replace("{n3}", &counters[2].to_string())
-        .replace("{n4}", &counters[3].to_string())
-        .replace("{zh1}", &to_chinese_numeral(counters[0]))
-        .replace("{zh2}", &to_chinese_numeral(counters[1]))
-        .replace("{zh3}", &to_chinese_numeral(counters[2]))
-        .replace("{zh4}", &to_chinese_numeral(counters[3]));
-    out
-}
 
 fn write_rpr_from_spec(
     w: &mut Writer<Cursor<Vec<u8>>>,
@@ -1309,21 +1249,16 @@ fn write_image_block(
     Ok(())
 }
 
-fn resolve_heading_display_text(text: &str, num_prefix: Option<&str>) -> String {
-    // 编译期永不自动注入标题编号；`style.numbering.enabled` 仅作为 AI/Lint/重排的规范管理开关。
-    match num_prefix {
-        Some(prefix) if !prefix.is_empty() => format!("{}{}", prefix, text),
-        _ => text.to_string(),
-    }
-}
-
 struct HeadingPreview {
     level: u8,
     display_text: String,
     approx_page: usize,
 }
 
-fn scan_document_outline(doc: &DocDocument) -> (Vec<HeadingPreview>, usize, bool) {
+fn scan_document_outline(
+    doc: &DocDocument,
+    heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
+) -> (Vec<HeadingPreview>, usize, bool) {
     let mut previews = Vec::new();
     let mut ordered_list_count = 0usize;
     let mut has_toc = false;
@@ -1333,13 +1268,19 @@ fn scan_document_outline(doc: &DocDocument) -> (Vec<HeadingPreview>, usize, bool
     for block in &doc.blocks {
         match block {
             DocBlock::Heading {
+                id,
                 level,
                 text,
                 num_prefix,
                 ..
             } => {
                 let lvl = (*level).clamp(1, 4);
-                let display_text = resolve_heading_display_text(text, num_prefix.as_deref());
+                let display_text = resolve_heading_display_text_for_export(
+                    id,
+                    text,
+                    num_prefix.as_deref(),
+                    heading_display,
+                );
                 previews.push(HeadingPreview {
                     level: lvl,
                     display_text,
@@ -2145,7 +2086,13 @@ fn build_document_xml_and_manifest(
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(Vec<u8>, PackageManifest, usize), String> {
-    let (heading_previews, ordered_list_count, has_toc) = scan_document_outline(doc);
+    let heading_display = if style.numbering.enabled {
+        Some(compute_heading_display(&doc.blocks, &style.numbering))
+    } else {
+        None
+    };
+    let (heading_previews, ordered_list_count, has_toc) =
+        scan_document_outline(doc, heading_display.as_ref());
     let sections = split_into_sections(&doc.blocks);
     let mut manifest = PackageManifest::new();
 
@@ -2218,13 +2165,19 @@ fn build_document_xml_and_manifest(
                     end_el(&mut w, "w:p")?;
                 }
                 DocBlock::Heading {
+                    id,
                     level,
                     text,
                     num_prefix,
                     ..
                 } => {
                     let lvl = (*level).clamp(1, 4);
-                    let display_text = resolve_heading_display_text(text, num_prefix.as_deref());
+                    let display_text = resolve_heading_display_text_for_export(
+                        id,
+                        text,
+                        num_prefix.as_deref(),
+                        heading_display.as_ref(),
+                    );
 
                     let (style_id, spec) = match lvl {
                         1 => ("Heading1", &style.typography.h1),
@@ -2819,7 +2772,7 @@ pub fn sample_gbt9704_style() -> StyleProfile {
                 0.0,
             ),
         },
-        numbering: HeadingNumbering {
+        numbering: crate::models::HeadingNumbering {
             enabled: false,
             h1_pattern: "{zh1}、".to_string(),
             h2_pattern: "（{zh2}）".to_string(),
@@ -2850,35 +2803,6 @@ mod tests {
     use quick_xml::Reader;
     use std::io::Read;
     use zip::ZipArchive;
-
-    #[test]
-    fn test_chinese_numeral_and_heading_format() {
-        assert_eq!(to_chinese_numeral(1), "一");
-        assert_eq!(to_chinese_numeral(10), "十");
-        assert_eq!(to_chinese_numeral(11), "十一");
-        assert_eq!(to_chinese_numeral(23), "二十三");
-
-        let numbering = HeadingNumbering {
-            enabled: true,
-            h1_pattern: "{zh1}、".to_string(),
-            h2_pattern: "（{zh2}）".to_string(),
-            h3_pattern: "{n1}.{n2}.{n3} ".to_string(),
-            h4_pattern: "({n4}) ".to_string(),
-            scheme_id: None,
-            suffix: None,
-            unnumbered_titles: None,
-            export_mode: None,
-        };
-        assert_eq!(format_heading_number(1, &[2, 0, 0, 0], &numbering), "二、");
-        assert_eq!(
-            format_heading_number(2, &[2, 3, 0, 0], &numbering),
-            "（三）"
-        );
-        assert_eq!(
-            format_heading_number(3, &[2, 3, 4, 0], &numbering),
-            "2.3.4 "
-        );
-    }
 
     #[test]
     fn test_compile_docx_produces_valid_ooxml_parts() {
@@ -3452,7 +3376,7 @@ mod tests {
     }
 
     #[test]
-    fn test_heading_never_auto_injects_numbering_even_when_enabled() {
+    fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
         let mut style = sample_gbt9704_style();
         assert!(!style.numbering.enabled);
 
@@ -3483,6 +3407,13 @@ mod tests {
                     num_prefix: None,
                     numbered: None,
                 },
+                DocBlock::Heading {
+                    id: "h2-sub".to_string(),
+                    level: 2,
+                    text: "二级子标题".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
             ],
         };
 
@@ -3493,21 +3424,22 @@ mod tests {
         assert!(xml.contains(">摘要<"));
         assert!(xml.contains(">一、显式前缀标题<"));
         assert!(xml.contains(">无前缀标题<"));
+        assert!(xml.contains(">二级子标题<"));
         assert!(!xml.contains("一、摘要"));
-        assert!(!xml.contains("一、无前缀标题"));
         assert!(!xml.contains("二、无前缀标题"));
 
-        // 2. numbering.enabled == true (AI/Lint/renumber governance switch): compile STILL never auto-injects!
+        // 2. OD-1 B: numbering.enabled == true computes & injects missing prefixes natively in Rust
+        // while keeping transitional explicit num_prefix idempotent and respecting numbered=false
         style.numbering.enabled = true;
         let bytes2 = compile_docx_bytes(&doc, &style).expect("compile with enabled failed");
         let mut archive2 = ZipArchive::new(Cursor::new(bytes2)).unwrap();
         let xml2 = read_zip_string(&mut archive2, "word/document.xml");
         assert!(xml2.contains(">摘要<"));
-        assert!(xml2.contains(">一、显式前缀标题<"));
-        assert!(xml2.contains(">无前缀标题<"));
         assert!(!xml2.contains("一、摘要"));
-        assert!(!xml2.contains("一、无前缀标题"));
-        assert!(!xml2.contains("二、无前缀标题"));
+        assert!(xml2.contains(">一、显式前缀标题<"));
+        assert!(!xml2.contains("一、一、显式前缀标题"));
+        assert!(xml2.contains(">二、无前缀标题<"));
+        assert!(xml2.contains(">（一）二级子标题<"));
     }
 
     #[test]
