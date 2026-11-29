@@ -5,16 +5,20 @@
  *
  * Modes:
  *   node scripts/verify-docs.mjs          Read-only verification (exits 0 on pass, 1 on failure)
- *   node scripts/verify-docs.mjs --write  Sync managed <!-- AUTO-GEN:<ID>:START/END --> blocks, then verify
+ *   node scripts/verify-docs.mjs --write  Sync managed AUTO-GEN blocks, then verify
  *
- * Active Invariants (Wave D0):
+ * Supported AUTO-GEN Marker Pairs:
+ *   <!-- AUTO-GEN:<ID> --> ... <!-- /AUTO-GEN:<ID> -->
+ *   <!-- AUTO-GEN:<ID>:START --> ... <!-- AUTO-GEN:<ID>:END -->
+ *
+ * Active Invariants (Wave D0 + D1):
+ *   INV-1  Tauri commands sync (src-tauri/src/{commands/mod.rs,lib.rs} <-> docs/specs/IPC_AND_SIDECAR_RPC.md)
+ *   INV-2  Agent tools sync (agent-sidecar/src/{protocol/toolSchemas.ts,tools.ts} <-> docs/specs/AGENT_TOOLS_AND_LINTER.md)
  *   INV-3  DocBlock variants three-way equality (TS == Rust == docs/specs/OD_FORMAT_AND_ODXML.md)
  *   INV-4  All repository Markdown relative links exist with exact case sensitivity
  *   INV-5  Stale Fact Guard across AGENTS.md, docs/INDEX.md, and docs/{architecture,specs,guides}/
  *
- * Reserved Hooks (auto-activate as Wave D1 / D2 docs land):
- *   INV-1  Tauri commands sync (src-tauri/src/{commands/mod.rs,lib.rs} <-> docs/specs/IPC_AND_SIDECAR_RPC.md)
- *   INV-2  Agent tools sync (agent-sidecar/src/{protocol/toolSchemas.ts,tools.ts} <-> docs/specs/AGENT_TOOLS_AND_LINTER.md)
+ * Reserved Hook (auto-activates in Wave D2):
  *   INV-6  Rust top-level modules & localStorage keys sync (<-> docs/architecture/OVERVIEW.md)
  */
 
@@ -122,7 +126,10 @@ function skipQuotedLiteral(source, startIdx) {
   return n;
 }
 
-export function stripCStyleComments(source) {
+export function stripCStyleComments(
+  source,
+  { allowSingleQuoteStrings = false } = {}
+) {
   let out = "";
   let i = 0;
   const n = source.length;
@@ -159,7 +166,13 @@ export function stripCStyleComments(source) {
       continue;
     }
     if (ch === "'") {
-      // Handle JS single-quoted string / Rust char literal while skipping Rust lifetimes (`'a`)
+      if (allowSingleQuoteStrings) {
+        const end = skipQuotedLiteral(source, i);
+        out += source.slice(i, end);
+        i = end;
+        continue;
+      }
+      // Rust mode: handle single-char literals (`'a'`, `'\n'`) while skipping Rust lifetimes (`'a`, `'static`)
       if (i + 1 < n && source[i + 1] === "\\") {
         let end = i + 3;
         if (end < n && source[end] === "'") end += 1;
@@ -181,7 +194,10 @@ export function stripCStyleComments(source) {
 }
 
 // ============================================================================
-// Managed <!-- AUTO-GEN:<ID>:START/END --> Section Helpers
+// Managed AUTO-GEN Section Helpers
+// Supports both:
+//   <!-- AUTO-GEN:<ID> --> ... <!-- /AUTO-GEN:<ID> -->
+//   <!-- AUTO-GEN:<ID>:START --> ... <!-- AUTO-GEN:<ID>:END -->
 // ============================================================================
 
 export function syncAutoGenBlock(
@@ -190,13 +206,29 @@ export function syncAutoGenBlock(
   generatedBody,
   { write, required = false } = {}
 ) {
-  const startTag = `<!-- AUTO-GEN:${blockId}:START -->`;
-  const endTag = `<!-- AUTO-GEN:${blockId}:END -->`;
+  const shortStart = `<!-- AUTO-GEN:${blockId} -->`;
+  const shortEnd = `<!-- /AUTO-GEN:${blockId} -->`;
+  const longStart = `<!-- AUTO-GEN:${blockId}:START -->`;
+  const longEnd = `<!-- AUTO-GEN:${blockId}:END -->`;
 
-  const startIdx = markdown.indexOf(startTag);
-  const endIdx = markdown.indexOf(endTag);
+  const shortStartIdx = markdown.indexOf(shortStart);
+  const shortEndIdx = markdown.indexOf(shortEnd);
+  const longStartIdx = markdown.indexOf(longStart);
+  const longEndIdx = markdown.indexOf(longEnd);
 
-  if (startIdx === -1 && endIdx === -1) {
+  const hasShort = shortStartIdx !== -1 || shortEndIdx !== -1;
+  const hasLong = longStartIdx !== -1 || longEndIdx !== -1;
+
+  if (hasShort && hasLong) {
+    return {
+      found: true,
+      changed: false,
+      updated: markdown,
+      error: `Duplicate/mixed AUTO-GEN marker pairs for "${blockId}"`,
+    };
+  }
+
+  if (!hasShort && !hasLong) {
     if (required) {
       return {
         found: false,
@@ -207,12 +239,24 @@ export function syncAutoGenBlock(
     }
     return { found: false, changed: false, updated: markdown, error: null };
   }
-  if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
+
+  const startTag = hasShort ? shortStart : longStart;
+  const endTag = hasShort ? shortEnd : longEnd;
+  const startIdx = hasShort ? shortStartIdx : longStartIdx;
+  const endIdx = hasShort ? shortEndIdx : longEndIdx;
+
+  if (
+    startIdx === -1 ||
+    endIdx === -1 ||
+    endIdx < startIdx ||
+    markdown.indexOf(startTag, startIdx + startTag.length) !== -1 ||
+    markdown.indexOf(endTag, endIdx + endTag.length) !== -1
+  ) {
     return {
       found: true,
       changed: false,
       updated: markdown,
-      error: `Malformed AUTO-GEN marker pair for "${blockId}"`,
+      error: `Malformed or duplicate AUTO-GEN marker pair for "${blockId}"`,
     };
   }
 
@@ -243,7 +287,9 @@ export function syncAutoGenBlock(
 // ============================================================================
 
 export function extractTsDocBlockVariants(tsSource) {
-  const cleaned = stripCStyleComments(tsSource);
+  const cleaned = stripCStyleComments(tsSource, {
+    allowSingleQuoteStrings: true,
+  });
   const match = /\bexport\s+type\s+DocBlock\s*=/.exec(cleaned);
   if (!match) {
     throw new Error(
@@ -516,16 +562,19 @@ export function checkInv3DocBlock(repoRoot, { write = false } = {}) {
   const notes = [];
 
   const tsFile = resolveFirstExisting(repoRoot, ["src/types/document.ts"]);
-  const rustFile = resolveFirstExisting(repoRoot, [
+  const rustCandidates = [
     "src-tauri/src/models/document.rs",
     "src-tauri/src/models.rs",
-  ]);
+  ];
+  const existingRustFiles = rustCandidates
+    .map((rel) => resolveFirstExisting(repoRoot, [rel]))
+    .filter(Boolean);
   const specFile = resolveFirstExisting(repoRoot, [
     "docs/specs/OD_FORMAT_AND_ODXML.md",
   ]);
 
   if (!tsFile) errors.push("INV-3: Missing src/types/document.ts");
-  if (!rustFile) {
+  if (existingRustFiles.length === 0) {
     errors.push(
       "INV-3: Missing src-tauri/src/models/document.rs or src-tauri/src/models.rs"
     );
@@ -539,12 +588,32 @@ export function checkInv3DocBlock(repoRoot, { write = false } = {}) {
 
   let tsVariants;
   let rustVariants;
+  let rustFile = null;
   let specVariants;
   const specMd = readUtf8Lf(specFile.abs);
 
   try {
     tsVariants = extractTsDocBlockVariants(readUtf8Lf(tsFile.abs));
-    rustVariants = extractRustDocBlockVariants(readUtf8Lf(rustFile.abs));
+    let lastLocateErr = null;
+    for (const candidate of existingRustFiles) {
+      try {
+        rustVariants = extractRustDocBlockVariants(readUtf8Lf(candidate.abs));
+        rustFile = candidate;
+        break;
+      } catch (err) {
+        if (err.message.includes("Could not locate `pub enum DocBlock {`")) {
+          lastLocateErr = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!rustFile) {
+      throw (
+        lastLocateErr ??
+        new Error("Could not locate `pub enum DocBlock {` in Rust source")
+      );
+    }
     specVariants = extractSpecDocBlockVariants(specMd);
   } catch (err) {
     return {
@@ -873,7 +942,8 @@ export const STALE_FACT_RULES = [
     id: "stale-tool-count-9",
     pattern:
       /(?:注册|暴露|内置|提供|共)\s*9\s*个\s*(?:文档语义|语义|结构化|Agent\s*)?工具|\b9\s+(?:structured\s+|semantic\s+|document\s+)?tools\b/i,
-    reason: "Agent tool count is 15, not 9 (check agent-sidecar/src/tools.ts)",
+    reason:
+      "Agent tool count is 15, not 9 (check agent-sidecar/src/protocol/toolSchemas.ts)",
   },
   {
     id: "stale-docblock-count-10",
@@ -963,9 +1033,9 @@ export function checkInv5StaleFacts(repoRoot) {
 }
 
 // ============================================================================
-// Reserved Hooks: INV-1 (IPC Commands), INV-2 (Agent Tools), INV-6 (Overview)
-// Path-resilient source extractors are live now; checks auto-activate when
-// Wave D1 / Wave D2 target docs are created.
+// INV-1 (IPC Commands), INV-2 (Agent Tools), INV-6 (Overview — Wave D2 Hook)
+// Path-resilient source extractors iterate candidates until the active
+// registry/definition block is matched (safe across Phase 3/4 splits).
 // ============================================================================
 
 export function extractRustTauriCommands(rustSource) {
@@ -996,7 +1066,9 @@ export function extractRustTauriCommands(rustSource) {
 }
 
 export function extractSidecarAgentTools(tsSource) {
-  const cleaned = stripCStyleComments(tsSource);
+  const cleaned = stripCStyleComments(tsSource, {
+    allowSingleQuoteStrings: true,
+  });
   const tools = [];
   const seen = new Set();
   for (const m of cleaned.matchAll(
@@ -1057,11 +1129,14 @@ function renderInlineIndexBlock(title, items) {
 }
 
 export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
-  const rustFile = resolveFirstExisting(repoRoot, [
+  const candidateFiles = [
     "src-tauri/src/commands/mod.rs",
     "src-tauri/src/lib.rs",
-  ]);
-  if (!rustFile) {
+  ]
+    .map((rel) => resolveFirstExisting(repoRoot, [rel]))
+    .filter(Boolean);
+
+  if (candidateFiles.length === 0) {
     return {
       id: "INV-1",
       status: "fail",
@@ -1073,9 +1148,29 @@ export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
     };
   }
 
+  let rustFile = null;
   let commands;
+  let lastLocateErr = null;
   try {
-    commands = extractRustTauriCommands(readUtf8Lf(rustFile.abs));
+    for (const candidate of candidateFiles) {
+      try {
+        commands = extractRustTauriCommands(readUtf8Lf(candidate.abs));
+        rustFile = candidate;
+        break;
+      } catch (err) {
+        if (err.message.includes("Could not locate `generate_handler![...]`")) {
+          lastLocateErr = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!rustFile) {
+      throw (
+        lastLocateErr ??
+        new Error("Could not locate `generate_handler![...]` in Rust source")
+      );
+    }
   } catch (err) {
     return {
       id: "INV-1",
@@ -1125,18 +1220,21 @@ export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
   return {
     id: "INV-1",
     status: errors.length === 0 ? "pass" : "fail",
-    detail: `${commands.length} Tauri commands synced against ${targetDoc.rel}`,
+    detail: `${commands.length} Tauri commands (${rustFile.rel}) synced against ${targetDoc.rel}`,
     errors,
     notes,
   };
 }
 
 export function checkInv2AgentTools(repoRoot, { write = false } = {}) {
-  const toolsFile = resolveFirstExisting(repoRoot, [
+  const candidateFiles = [
     "agent-sidecar/src/protocol/toolSchemas.ts",
     "agent-sidecar/src/tools.ts",
-  ]);
-  if (!toolsFile) {
+  ]
+    .map((rel) => resolveFirstExisting(repoRoot, [rel]))
+    .filter(Boolean);
+
+  if (candidateFiles.length === 0) {
     return {
       id: "INV-2",
       status: "fail",
@@ -1148,9 +1246,29 @@ export function checkInv2AgentTools(repoRoot, { write = false } = {}) {
     };
   }
 
+  let toolsFile = null;
   let tools;
+  let lastEmptyErr = null;
   try {
-    tools = extractSidecarAgentTools(readUtf8Lf(toolsFile.abs));
+    for (const candidate of candidateFiles) {
+      try {
+        tools = extractSidecarAgentTools(readUtf8Lf(candidate.abs));
+        toolsFile = candidate;
+        break;
+      } catch (err) {
+        if (err.message.includes("Zero Agent tools extracted")) {
+          lastEmptyErr = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!toolsFile) {
+      throw (
+        lastEmptyErr ??
+        new Error("Zero Agent tools extracted from sidecar tool definitions")
+      );
+    }
   } catch (err) {
     return {
       id: "INV-2",
@@ -1200,7 +1318,7 @@ export function checkInv2AgentTools(repoRoot, { write = false } = {}) {
   return {
     id: "INV-2",
     status: errors.length === 0 ? "pass" : "fail",
-    detail: `${tools.length} Agent tools synced against ${targetDoc.rel}`,
+    detail: `${tools.length} Agent tools (${toolsFile.rel}) synced against ${targetDoc.rel}`,
     errors,
     notes,
   };
@@ -1290,11 +1408,11 @@ export function runVerifyDocs({
   write = false,
 } = {}) {
   const results = [
+    checkInv1IpcCommands(repoRoot, { write }),
+    checkInv2AgentTools(repoRoot, { write }),
     checkInv3DocBlock(repoRoot, { write }),
     checkInv4MarkdownLinks(repoRoot),
     checkInv5StaleFacts(repoRoot),
-    checkInv1IpcCommands(repoRoot, { write }),
-    checkInv2AgentTools(repoRoot, { write }),
     checkInv6OverviewInventory(repoRoot),
   ];
 
@@ -1302,11 +1420,11 @@ export function runVerifyDocs({
   const anyNotes = results.some((r) => r.notes.length > 0);
   if (write && anyNotes) {
     const postResults = [
+      checkInv1IpcCommands(repoRoot, { write: false }),
+      checkInv2AgentTools(repoRoot, { write: false }),
       checkInv3DocBlock(repoRoot, { write: false }),
       checkInv4MarkdownLinks(repoRoot),
       checkInv5StaleFacts(repoRoot),
-      checkInv1IpcCommands(repoRoot, { write: false }),
-      checkInv2AgentTools(repoRoot, { write: false }),
       checkInv6OverviewInventory(repoRoot),
     ];
     for (let i = 0; i < postResults.length; i += 1) {

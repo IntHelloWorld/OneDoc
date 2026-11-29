@@ -85,7 +85,7 @@
 
 ### 2.3 禁用样式标签与属性清洗
 - ODXML 严禁夹带排版细节样式。解析期剥离 `<font>`、`<center>`、`<big>`、`<small>`、`<strike>`、`<s>`、`<mark>`（保留内部纯文本并报 warning）。
-- **属性清洗对齐方向（B9）**：Rust 当前剥离 8 项属性（`style|class|font|face|size|bgcolor|width|height`），TS 侧 `FORBIDDEN_STYLE_ATTRS` 覆盖 15 项（额外含 `background|border|cellpadding|cellspacing|valign|color|align` 非白名单用法）；Phase 1（`PR-1a`）将统一写侧严格过滤 15 项禁用属性与 `<span color>` 安全值校验（`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$` 或 3–20 位纯字母色名），读侧按读宽写严发射结构化 warning。
+- **属性清洗对齐（B9）**：双端写侧统一严格过滤 15 项禁用样式属性（`style|class|font|face|size|bgcolor|width|height|background|border|cellpadding|cellspacing|valign|color|align` 非白名单用法）与 `<span color>` 安全值校验（`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$` 或 3–20 位纯字母色名），读侧按读宽写严发射结构化 warning。
 
 ---
 
@@ -123,7 +123,7 @@
 
 ## 5. 16 组跨语言黄金夹具清单
 
-所有共享夹具位于 [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml)，由 Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) 与前端 Vitest（Phase 0.1 `PR-0c` 接入）在无 Profile 模式下双向验证“解析 → 规范序列化 → 幂等重解析（0 warning）”。
+所有共享夹具位于 [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml)，由 Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) 与前端 Vitest 在无 Profile 模式下双向验证“解析 → 规范序列化 → 幂等重解析（0 warning）”（16 组全绿）。
 
 | 编号 | 夹具基名 | 验证核心不变量 | 规范裁定与阶段状态 |
 | :---: | :--- | :--- | :--- |

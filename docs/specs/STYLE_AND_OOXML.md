@@ -77,10 +77,10 @@
    - 手写前缀剥离（`stripAutoNumberingPrefix` / `splitHeadingNumPrefix`）严格保护 4 位年份（`2024年工作总结`）、小数/量词（`3.5亿元`、`3 大优势`）与无分隔符词组（`一带一路建设`、`第一阶段目标`）；
    - `checkHeadingNumberingCompliance` 与 `findReferencesToChangedNumbers` 扫描段落/引用/列表/表格中的中英文章节引用（忽略书名号 `《...》` 紧邻的外部法条/文献引用），输出 `heading-manual-prefix` 与 `stale-cross-reference` 诊断。
 
-### 4.2 跨端现状与 OD-1 B 长期目标
+### 4.2 跨端现状与 OD-1 B 演进状态
 
-- **当前基线（Phase 0）**：状态机仅实现于 TS [headingNumbering.ts](../../src/lib/headingNumbering.ts)；前端在调用 `compile_od_preview_base64` / `export_docx` / `export_docx_redline` / `export_pdf` 前，由 [tauriBridge.ts](../../src/lib/tauriBridge.ts) 的 `prepareDocForCompile()` 临时克隆 AST 并注入计算后的 `numPrefix`；Rust `docx_compiler::resolve_heading_display_text` 仅拼接传入的 `num_prefix`（其内遗留未调用的死代码 `format_heading_number` 且未处理 `suffix`；`exportMode: "native"` 两端均未实现）。
-- **已拍板长期目标（OD-1 B）**：在 Rust L1 新增原生编号引擎 `src-tauri/src/numbering/`，完整实现多级编号、免编号名单/子树传播与交叉引用算法，通过双端共享夹具 `src-tauri/tests/fixtures/numbering/*.json` 与 TS `src/lib/numbering/` 100% 对齐；彻底移除 TS `prepareDocForCompile` 临时注入与 Rust 死代码 `format_heading_number`，使 Rust 编译器在无头/离线场景下具备完全自洽的标题编号能力。
+- **Phase 2 落地现状（OD-1 B Rust 原生引擎已就绪）**：Rust L1 已落地原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）并直接接入 `docx_compiler.rs`（`compute_heading_display` + `resolve_heading_display_text_for_export`），旧死代码 `format_heading_number` 已彻底删除，由 5 组共享夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁定跨端语义（`exportMode: "native"` 两端仍保持未实现）。
+- **Phase 3 收尾项**：前端 [documentApi.ts](../../src/lib/tauri/documentApi.ts) 中仍暂留临时前置注入 `prepareDocForCompile()`（Rust 编译器对有无前置注入均幂等）；Phase 3 拆分对齐 TS `src/lib/numbering/` 后彻底移除 `prepareDocForCompile()`。
 
 ---
 
@@ -114,8 +114,8 @@
 - **多分节、页眉页脚与域代码**：首个 `SectionBreak` 位于文档最前时直接配置 Section 0（`breakType = None`）；非末节将 `<w:sectPr>` 写入段落 `<w:pPr>`，末节写入体级 `<w:sectPr>`（`w:pgMar` 固定 `header="851" footer="992" gutter="0"`）；`header_text` / `footer_text` 严格区分 `Some("")`（显式清空）与 `None`（继承模板）；页码与目录采用标准 Word 域代码（`PAGE` / `NUMPAGES`、`TOC \o "1-N" \h \z \u` + `w:dirty="true"` + 静态预览行）。
 - **不可破坏红线**：
   1. **严禁擅自改动 `w:body` 元素发射顺序**（尤其是表格后空距段与首节融合顺序），`docx_patcher::export_docx_redline` 依赖该精确映射（由 G2 + G4 黄金测试共同守护）；
-  2. **破环纪律**：Phase 2 将图片策略抽至 `common::image`，`docx_compiler` 严禁依赖 `od_format`；
-  3. **BMP 缺陷修复（B6）**：Phase 1 `PR-1a` 补齐 `docx_compiler` 对 BMP 魔数与尺寸头的识别。
+  2. **破环纪律**：Phase 2 已将图片策略与 OOXML 公共原语抽至 `common::image` 与 `ooxml/*`，`docx_compiler` 零依赖 `od_format`；
+  3. **BMP 支持**：`common::image` 已完整支持 BMP 魔数与 DIB 尺寸头（12B/≥40B、正负高度）解析并由 `docx_compiler` 共用。
 
 ### 5.2 范文逆向样式分析与 AST 导入（`docx_inspector.rs`）
 
@@ -134,8 +134,8 @@
   3. `insert_after`：克隆原段落 `<w:pPr>` 时**必须剥离 `<w:sectPr>`**（防止误分裂分节），可选指定 `styleId`；
   4. `delete_paragraph`：修订模式写入 `<w:pPr><w:rPr><w:del.../></w:rPr></w:pPr>` 与 `<w:delText>`；硬删除模式若目标为表格单元格 `<w:tc>` 内**最后唯一段落**，**必须保留空 `<w:p>` 占位**并报 warning，防止 Word 报文件损坏；
   5. `add_comment`：优先按 `targetText` 跨 `<w:r>` 切分挂载 `<w:commentRangeStart/End>` + `<w:commentReference>`，无法精确切分时降级挂整段并报 warning，同时原子维护 `word/comments.xml`、`word/_rels/document.xml.rels` 与 `[Content_Types].xml`。
-- **安全红线（B5）**：`inspect_docx_paragraphs` 与 `patch_docx` 在 Phase 1（`PR-1b`）补齐 Zip-Slip 与解压字节上限校验，Phase 2 统一接入 `common::zip_guard`。
+- **安全红线**：`inspect_docx_paragraphs` 与 `patch_docx` 已统一经 [common/zip_guard.rs](../../src-tauri/src/common/zip_guard.rs) 执行 Zip-Slip 与解压字节上限校验。
 
 #### （2）AST 红线对比导出（`export_docx_redline`）
-- 分别调用 `docx_compiler::compile_docx_bytes` 编译 `base_doc` 与 `proposed_doc`，按 `DocBlock` 与 `w:body` 顶层元素切片一一映射，经块 ID + CJK Bigram Dice 相似度对齐后，生成带 Word 原生 `<w:ins>` / `<w:del>` 修订痕迹的 `.docx`（支持段落、标题、列表逐项与表格逐行红线）。
-- **演进红线**：按 **OD-3 B** 在 Phase 1 为 `export_docx_redline`（及 `export_pdf`）补齐可选 `od_path: Option<String>` 以支持 `.od` 内嵌图片渲染；Phase 4（`PR-4a-2`）将内部 `summarize_block_via_json` 替换为强类型穷举 `match DocBlock`。
+- 分别调用 `docx_compiler::compile_docx_bytes_with_assets` 编译 `base_doc` 与 `proposed_doc`，按 `DocBlock` 与 `w:body` 顶层元素切片一一映射，经块 ID + CJK Bigram Dice 相似度对齐后，生成带 Word 原生 `<w:ins>` / `<w:del>` 修订痕迹的 `.docx`（支持段落、标题、列表逐项与表格逐行红线）。
+- **演进红线**：按 **OD-3 B**，`export_docx_redline`（及 `export_pdf`）已补齐可选 `od_path: Option<String>` 以端到端渲染 `.od` 内嵌图片；Phase 4（`PR-4a-2`）将内部 `summarize_block_via_json` 替换为强类型穷举 `match DocBlock`。
