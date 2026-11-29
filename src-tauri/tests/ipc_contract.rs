@@ -8,8 +8,8 @@ use onedoc_lib::models::{
 use onedoc_lib::pdf_exporter::{FontCheckResult, PdfExportResult};
 use onedoc_lib::pi_sidecar::{PiSidecarExitEvent, PiSidecarStatus};
 use onedoc_lib::recovery::RecoveryDraft;
-use onedoc_lib::workspace_search::WorkspaceSearchHit;
-use onedoc_lib::workspace_watcher::{
+use onedoc_lib::workspace::search::WorkspaceSearchHit;
+use onedoc_lib::workspace::watcher::{
     WorkspaceChangedPayload, WorkspaceWatchErrorPayload, WorkspaceWatchStatus,
 };
 use serde::de::DeserializeOwned;

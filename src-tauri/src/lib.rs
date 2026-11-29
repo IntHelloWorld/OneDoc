@@ -12,8 +12,6 @@ pub mod pi_sidecar;
 pub mod recovery;
 pub mod style_store;
 pub mod workspace;
-pub mod workspace_search;
-pub mod workspace_watcher;
 
 use docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use models::{
@@ -26,8 +24,8 @@ use recovery::RecoveryDraft;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
-use workspace_search::WorkspaceSearchHit;
-use workspace_watcher::WorkspaceWatcherManager;
+use workspace::search::WorkspaceSearchHit;
+use workspace::watcher::WorkspaceWatcherManager;
 
 #[tauri::command]
 async fn scan_workspace(root_path: String) -> Result<Vec<FileTreeNode>, String> {
@@ -324,7 +322,7 @@ async fn search_workspace(
     case_sensitive: Option<bool>,
 ) -> Result<Vec<WorkspaceSearchHit>, String> {
     tokio::task::spawn_blocking(move || {
-        workspace_search::search_workspace(&root_path, &query, max_results, case_sensitive)
+        workspace::search::search_workspace(&root_path, &query, max_results, case_sensitive)
     })
     .await
     .map_err(|e| format!("工作区检索任务失败: {e}"))?
@@ -509,9 +507,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             scan_workspace,
-            workspace_watcher::watch_workspace,
-            workspace_watcher::unwatch_workspace,
-            workspace_watcher::get_workspace_watch_status,
+            workspace::watcher::watch_workspace,
+            workspace::watcher::unwatch_workspace,
+            workspace::watcher::get_workspace_watch_status,
             read_workspace_file,
             read_text_file,
             write_text_file,
