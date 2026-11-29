@@ -37,14 +37,17 @@ import {
   subscribePiToolRequest,
 } from "./tauriBridge";
 import {
-  isLocalCustomUrl,
+  completeLegacyBuiltinMigration,
+  DEFAULT_PROVIDER_CONFIG,
+  getCatalogModelsForMode,
+  isLegacyProviderMigrationPending,
   isProviderConfigReady,
   STORAGE_PROVIDER_KEY,
+  validateProviderExecution,
 } from "./providerUtils";
 import type {
   AgentMessage,
   AuthPromptUi,
-  LlmApiProtocol,
   ProviderCatalogItem,
   ProviderConfig,
   ProviderMode,
@@ -2318,7 +2321,17 @@ async function runSingleLlmTurn(
   }
 
   // Fallback for browser dev mode (non-Tauri)
-  const endpoint = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const browserCheck = validateProviderExecution(cfg, {
+    isDesktop: false,
+    catalog: [],
+    migrationPending: isStoredLegacyMigrationPending(),
+  });
+  if (!browserCheck.ok || !browserCheck.normalizedBaseUrl) {
+    throw new Error(
+      browserCheck.reason || "浏览器预览模式不支持当前模型配置"
+    );
+  }
+  const endpoint = `${browserCheck.normalizedBaseUrl}/chat/completions`;
   const resp = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -2377,11 +2390,67 @@ let needTurnParagraphBreak = false;
 let pendingNewAssistantBubble = false;
 let lastTrackedDocKey: string | null = null;
 let lastSessionDocOnly = false;
+let rpcRequestCounter = 0;
+let legacyMigrationInFlight = false;
+let lastReportedAuthStoreError: string | null = null;
 
 const pendingConnTests = new Map<
   string,
   { resolve: (res: { ok: boolean; message: string }) => void; timer: number }
 >();
+
+const pendingRpcCommands = new Map<
+  string,
+  {
+    command: string;
+    resolve: (data: unknown) => void;
+    reject: (err: Error) => void;
+    timer: number;
+  }
+>();
+
+function readRawSavedProviderConfig(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_PROVIDER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function isStoredLegacyMigrationPending(): boolean {
+  return isLegacyProviderMigrationPending(
+    readRawSavedProviderConfig(),
+    DEFAULT_PROVIDER_CONFIG
+  );
+}
+
+function sendPiCommandWithAck<T = unknown>(
+  cmd: Record<string, unknown> & { type: string },
+  timeoutMs = 15000
+): Promise<T> {
+  const requestId = `rpc-${cmd.type}-${Date.now()}-${++rpcRequestCounter}`;
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      pendingRpcCommands.delete(requestId);
+      reject(
+        new Error(`Pi Sidecar 指令 ${cmd.type} 等待确认超时 (${timeoutMs}ms)`)
+      );
+    }, timeoutMs);
+
+    pendingRpcCommands.set(requestId, {
+      command: cmd.type,
+      resolve: (data) => resolve(data as T),
+      reject,
+      timer,
+    });
+
+    void piSendCommand({ ...cmd, requestId }).catch((err) => {
+      window.clearTimeout(timer);
+      pendingRpcCommands.delete(requestId);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    });
+  });
+}
 
 function getCurrentDocKey(): string {
   const st = useAppStore.getState();
@@ -2395,8 +2464,8 @@ function buildConfigureCommand(cfg: ProviderConfig) {
     mode: cfg.mode,
     provider: cfg.id || "anthropic",
     api: cfg.api || "openai-completions",
-    baseUrl: cfg.baseUrl,
-    apiKey: cfg.apiKey,
+    baseUrl: cfg.mode === "custom" ? cfg.baseUrl : "",
+    apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
     model: cfg.model,
     temperature: cfg.temperature,
     thinkingLevel: cfg.thinkingLevel || "off",
@@ -2457,81 +2526,120 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     return;
   }
 
+  if (evType === "command_result") {
+    const reqId = String(ev.requestId ?? "");
+    const waiter = pendingRpcCommands.get(reqId);
+    if (waiter) {
+      window.clearTimeout(waiter.timer);
+      pendingRpcCommands.delete(reqId);
+      if (ev.ok) {
+        waiter.resolve(ev.data);
+      } else {
+        waiter.reject(
+          new Error(
+            String(ev.error || `Pi Sidecar 指令 ${waiter.command} 执行失败`)
+          )
+        );
+      }
+    }
+    return;
+  }
+
   if (evType === "providers_catalog") {
     const providers = (ev.providers as ProviderCatalogItem[]) ?? [];
     const authFilePath = String(ev.authFilePath ?? "");
+    const authStoreError =
+      typeof ev.authStoreError === "string" && ev.authStoreError.trim()
+        ? ev.authStoreError.trim()
+        : null;
     store.setProviderCatalog(providers, authFilePath);
 
-    let rawSaved: string | null = null;
-    try {
-      rawSaved = localStorage.getItem(STORAGE_PROVIDER_KEY);
-    } catch {
-      rawSaved = null;
+    if (authStoreError && authStoreError !== lastReportedAuthStoreError) {
+      lastReportedAuthStoreError = authStoreError;
+      store.showToast(
+        "error",
+        `本地凭证文件 auth.json 读取失败（已禁止覆盖原文件）：${authStoreError}`
+      );
+    } else if (!authStoreError) {
+      lastReportedAuthStoreError = null;
     }
 
-    // Migrate legacy "builtin" configs once provider catalog arrives
+    const rawSaved = readRawSavedProviderConfig();
+
+    // Complete deferred legacy "builtin" migration once provider catalog arrives
     if (rawSaved) {
-      try {
-        const parsedRaw = JSON.parse(rawSaved) as { mode?: string };
-        if (
-          (parsedRaw.mode === "builtin" || !parsedRaw.mode) &&
-          store.providerConfig.mode !== "custom"
-        ) {
-          const cur = providers.find((p) => p.id === store.providerConfig.id);
-          const resolvedMode: ProviderMode = cur?.oauthAuthenticated
-            ? "oauth"
-            : cur?.apiKeyAuthenticated
-            ? "apikey"
-            : cur?.hasOAuth && !cur?.hasApiKey
-            ? "oauth"
-            : "apikey";
-          const migratedCfg: ProviderConfig = {
-            ...store.providerConfig,
-            mode: resolvedMode,
-            name:
-              resolvedMode === "oauth"
-                ? cur?.oauthName || cur?.name || store.providerConfig.name
-                : cur?.name || store.providerConfig.name,
-            baseUrl: "",
-            apiKey: "",
-          };
-          store.setProviderConfig(migratedCfg);
-          void piSendCommand(buildConfigureCommand(migratedCfg));
-          return;
-        }
-      } catch {
-        // ignore invalid legacy JSON
+      if (
+        !legacyMigrationInFlight &&
+        isLegacyProviderMigrationPending(rawSaved, DEFAULT_PROVIDER_CONFIG)
+      ) {
+        legacyMigrationInFlight = true;
+        const migratedCfg = completeLegacyBuiltinMigration(
+          store.providerConfig,
+          providers
+        );
+        void sendPiCommandWithAck(buildConfigureCommand(migratedCfg))
+          .then(() => {
+            useAppStore.getState().setProviderConfig(migratedCfg);
+          })
+          .catch((err) => {
+            useAppStore
+              .getState()
+              .showToast(
+                "error",
+                `旧版模型配置迁移同步失败: ${
+                  err instanceof Error ? err.message : String(err)
+                }`
+              );
+          })
+          .finally(() => {
+            legacyMigrationInFlight = false;
+          });
       }
       return;
     }
 
-    // First launch (no explicit config saved): auto-adopt an already-logged-in OAuth subscription or detected env API key
-    if (!isProviderConfigReady(store.providerConfig, providers)) {
+    // First launch (no explicit config saved): auto-adopt ONLY already-logged-in
+    // OAuth subscription, stored local API key, or genuine env API key (never ambient ADC/role)
+    if (!isProviderConfigReady(store.providerConfig, providers, true)) {
       const firstOAuth = providers.find(
-        (p) => p.oauthAuthenticated && p.models.length > 0
+        (p) => p.oauthAuthenticated && p.oauthModels.length > 0
       );
       const firstApiKey = providers.find(
-        (p) => p.apiKeyAuthenticated && p.models.length > 0
+        (p) =>
+          (p.hasStoredApiKey || Boolean(p.envApiKeySource)) &&
+          p.apiKeyAuthenticated &&
+          p.apiKeyModels.length > 0
       );
       const chosen = firstOAuth ?? firstApiKey;
       if (chosen) {
         const nextMode: ProviderMode = firstOAuth ? "oauth" : "apikey";
-        const m = chosen.models[0];
-        const nextCfg: ProviderConfig = {
-          ...store.providerConfig,
-          mode: nextMode,
-          id: chosen.id,
-          name:
-            nextMode === "oauth"
-              ? chosen.oauthName || chosen.name
-              : chosen.name,
-          api: (m.api as LlmApiProtocol) || store.providerConfig.api,
-          baseUrl: "",
-          apiKey: "",
-          model: m.id,
-        };
-        store.setProviderConfig(nextCfg);
-        void piSendCommand(buildConfigureCommand(nextCfg));
+        const channelModels = getCatalogModelsForMode(chosen, nextMode);
+        const m = channelModels[0];
+        if (m) {
+          const nextCfg: ProviderConfig = {
+            ...store.providerConfig,
+            mode: nextMode,
+            id: chosen.id,
+            name:
+              nextMode === "oauth"
+                ? chosen.oauthName || chosen.name
+                : chosen.name,
+            api: m.api,
+            baseUrl: "",
+            apiKey: "",
+            model: m.id,
+          };
+          void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
+            .then(() => {
+              useAppStore.getState().setProviderConfig(nextCfg);
+            })
+            .catch((err) => {
+              console.warn(
+                "[agentEngine] Auto-adopt provider configure rejected:",
+                err
+              );
+            });
+        }
       }
     }
     return;
@@ -2630,13 +2738,14 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     });
 
     const catItem = store.providerCatalog.find((p) => p.id === providerId);
-    if (catItem && catItem.models.length > 0) {
+    const nextMode: ProviderMode = credType === "oauth" ? "oauth" : "apikey";
+    const channelModels = getCatalogModelsForMode(catItem, nextMode);
+    if (catItem && channelModels.length > 0) {
       const keepCurrentModel =
         store.providerConfig.id === catItem.id
-          ? catItem.models.find((m) => m.id === store.providerConfig.model)
+          ? channelModels.find((m) => m.id === store.providerConfig.model)
           : undefined;
-      const m = keepCurrentModel ?? catItem.models[0];
-      const nextMode: ProviderMode = credType === "oauth" ? "oauth" : "apikey";
+      const m = keepCurrentModel ?? channelModels[0];
       const nextCfg: ProviderConfig = {
         ...store.providerConfig,
         mode: nextMode,
@@ -2645,21 +2754,40 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
           nextMode === "oauth"
             ? catItem.oauthName || catItem.name
             : catItem.name,
-        api: (m.api as LlmApiProtocol) || store.providerConfig.api,
+        api: m.api,
         baseUrl: "",
         apiKey: "",
         model: m.id,
       };
-      store.setProviderConfig(nextCfg);
-      void piSendCommand(buildConfigureCommand(nextCfg));
+      void sendPiCommandWithAck(buildConfigureCommand(nextCfg))
+        .then(() => {
+          const latestStore = useAppStore.getState();
+          latestStore.setProviderConfig(nextCfg);
+          latestStore.showToast(
+            "success",
+            credType === "oauth"
+              ? `已登录 ${providerLabel}（订阅账号 OAuth），已自动启用该配置`
+              : `已配置 ${providerLabel}（API Key），已自动启用该配置`
+          );
+        })
+        .catch((err) => {
+          useAppStore
+            .getState()
+            .showToast(
+              "error",
+              `登录成功，但自动激活 ${providerLabel} 失败: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+        });
+    } else {
+      store.showToast(
+        "success",
+        credType === "oauth"
+          ? `已登录 ${providerLabel}（订阅账号 OAuth）`
+          : `已配置 ${providerLabel}（API Key）`
+      );
     }
-
-    store.showToast(
-      "success",
-      credType === "oauth"
-        ? `已登录 ${providerLabel}（订阅账号 OAuth），已自动启用该配置`
-        : `已配置 ${providerLabel}（API Key），已自动启用该配置`
-    );
     return;
   }
 
@@ -2858,7 +2986,23 @@ export async function ensurePiSidecarWired(): Promise<void> {
 
     const status = await piStartSidecar();
     useAppStore.getState().setPiSidecarStatus(status);
-    await piSendCommand(buildConfigureCommand(useAppStore.getState().providerConfig));
+    // Do NOT send ambiguous legacy configs before catalog migration finishes
+    if (!isStoredLegacyMigrationPending()) {
+      try {
+        await sendPiCommandWithAck(
+          buildConfigureCommand(useAppStore.getState().providerConfig)
+        );
+      } catch (err) {
+        useAppStore
+          .getState()
+          .showToast(
+            "error",
+            `初始模型配置未能激活，请在设置中确认：${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+      }
+    }
     const ws = useAppStore.getState().workspacePath;
     if (ws) {
       await piSendCommand({
@@ -2891,15 +3035,19 @@ export async function initPiSidecar(): Promise<void> {
 }
 
 export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
-  if (!isTauriRuntime()) return;
-  try {
-    await ensurePiSidecarWired();
-    await piSendCommand(buildConfigureCommand(cfg));
-  } catch (err) {
-    useAppStore
-      .getState()
-      .showToast("error", `同步 Pi 模型配置失败: ${String(err)}`);
+  if (!isTauriRuntime()) {
+    const check = validateProviderExecution(cfg, {
+      isDesktop: false,
+      catalog: [],
+      migrationPending: false,
+    });
+    if (!check.ok) {
+      throw new Error(check.reason || "浏览器预览模式不支持该模型配置");
+    }
+    return;
   }
+  await ensurePiSidecarWired();
+  await sendPiCommandWithAck(buildConfigureCommand(cfg));
 }
 
 export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
@@ -2981,35 +3129,44 @@ export async function switchDocumentSession(docKey: string | null): Promise<void
 export async function testPiProviderConnection(
   cfg: ProviderConfig
 ): Promise<{ ok: boolean; message: string }> {
-  if (!isTauriRuntime()) {
-    if (cfg.mode !== "custom") {
+  const desktop = isTauriRuntime();
+  const check = validateProviderExecution(cfg, {
+    isDesktop: desktop,
+    catalog: useAppStore.getState().providerCatalog,
+    migrationPending: isStoredLegacyMigrationPending(),
+  });
+
+  if (!desktop) {
+    if (!check.ok || !check.normalizedBaseUrl) {
       return {
         ok: false,
-        message:
-          "浏览器预览模式仅支持私有端点直连测试，请在桌面端测试订阅账号或内置 API 服务商",
+        message: check.reason || "浏览器预览模式不支持当前模型配置",
       };
     }
-    if (!cfg.baseUrl.trim()) {
-      return { ok: false, message: "请先填写私有端点 Base URL" };
-    }
-    if (!cfg.model.trim()) {
-      return { ok: false, message: "请先填写模型 ID" };
-    }
-    const endpoint = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const endpoint = `${check.normalizedBaseUrl}/chat/completions`;
     const resp = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+        ...(cfg.apiKey.trim()
+          ? { Authorization: `Bearer ${cfg.apiKey.trim()}` }
+          : {}),
       },
       body: JSON.stringify({
-        model: cfg.model,
+        model: cfg.model.trim(),
         messages: [{ role: "user", content: "OK" }],
         max_tokens: 5,
       }),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    return { ok: true, message: "浏览器直连测试成功" };
+    return { ok: true, message: "浏览器直连测试成功 (OpenAI Completions)" };
+  }
+
+  if (!check.ok) {
+    return {
+      ok: false,
+      message: check.reason || "当前模型配置未就绪",
+    };
   }
 
   await ensurePiSidecarWired();
@@ -3041,7 +3198,7 @@ export async function testPiProviderConnection(
 export async function refreshPiProviders(): Promise<void> {
   if (!isTauriRuntime()) return;
   await ensurePiSidecarWired();
-  await piSendCommand({ type: "list_providers" });
+  await sendPiCommandWithAck({ type: "list_providers" });
 }
 
 export async function startPiLogin(
@@ -3097,34 +3254,50 @@ export async function cancelPiLogin(): Promise<void> {
   }
 }
 
+export interface LogoutResult {
+  removed: boolean;
+  reason: "deleted" | "not_found" | "type_mismatch";
+}
+
 export async function logoutPiProvider(
   providerId: string,
   authType?: "oauth" | "api_key"
-): Promise<void> {
-  if (!isTauriRuntime()) return;
+): Promise<LogoutResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("本地凭证注销仅在 Tauri 桌面端可用");
+  }
   await ensurePiSidecarWired();
-  await piSendCommand({
+  const result = await sendPiCommandWithAck<LogoutResult>({
     type: "logout",
     providerId,
     ...(authType ? { authType } : {}),
   });
   const msg =
-    authType === "oauth"
+    result.reason === "type_mismatch"
+      ? `${providerId} 当前凭证类型已变更，未执行误删`
+      : !result.removed
+      ? `${providerId} 无可清除的本地凭证`
+      : authType === "oauth"
       ? `已退出 ${providerId} 订阅账号登录`
       : authType === "api_key"
       ? `已清除 ${providerId} 本地 API Key`
       : `已注销 ${providerId} 本地凭证`;
   useAppStore.getState().showToast("info", msg);
+  return result;
 }
 
-export async function savePiProviderApiKey(
+export async function setPiProviderApiKey(
   providerId: string,
   apiKey: string
 ): Promise<void> {
-  if (!isTauriRuntime()) return;
+  if (!isTauriRuntime()) {
+    throw new Error("内置 API 服务商密钥保存仅在 Tauri 桌面端可用");
+  }
   await ensurePiSidecarWired();
-  await piSendCommand({ type: "set_api_key", providerId, apiKey });
-  useAppStore.getState().showToast("success", `已保存 ${providerId} API Key 至 auth.json`);
+  await sendPiCommandWithAck({ type: "set_api_key", providerId, apiKey });
+  useAppStore
+    .getState()
+    .showToast("success", `已保存 ${providerId} API Key 至 auth.json`);
 }
 
 export async function stopAgentExecution(): Promise<void> {
@@ -3211,53 +3384,19 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     }
     return;
   }
-  if (!store.providerConfig.model) {
-    store.showToast("error", "请先在【模型与账号设置】中选择或填写 Model 名称");
+  const desktop = isTauriRuntime();
+  const preflight = validateProviderExecution(store.providerConfig, {
+    isDesktop: desktop,
+    catalog: store.providerCatalog,
+    migrationPending: isStoredLegacyMigrationPending(),
+  });
+  if (!preflight.ok) {
+    store.showToast(
+      desktop ? "info" : "error",
+      preflight.reason || "请先完成模型与账号配置"
+    );
     store.setSettingsOpen(true);
     return;
-  }
-  if (store.providerConfig.mode === "oauth") {
-    const catItem = store.providerCatalog.find(
-      (p) => p.id === store.providerConfig.id
-    );
-    if (store.providerCatalog.length > 0 && !catItem?.oauthAuthenticated) {
-      store.showToast(
-        "info",
-        `请先在「订阅账号登录」中登录「${
-          catItem?.oauthName || catItem?.name || store.providerConfig.id
-        }」`
-      );
-      store.setSettingsOpen(true);
-      return;
-    }
-  } else if (store.providerConfig.mode === "apikey") {
-    const catItem = store.providerCatalog.find(
-      (p) => p.id === store.providerConfig.id
-    );
-    if (store.providerCatalog.length > 0 && !catItem?.apiKeyAuthenticated) {
-      store.showToast(
-        "info",
-        `请先在「API 配置」中配置「${
-          catItem?.name || store.providerConfig.id
-        }」的 API Key 或设置对应环境变量`
-      );
-      store.setSettingsOpen(true);
-      return;
-    }
-  } else {
-    if (!store.providerConfig.baseUrl.trim()) {
-      store.showToast("error", "请先配置私有端点 API Base URL");
-      store.setSettingsOpen(true);
-      return;
-    }
-    if (
-      !store.providerConfig.apiKey.trim() &&
-      !isLocalCustomUrl(store.providerConfig.baseUrl)
-    ) {
-      store.showToast("info", "请先配置有效的 API Key（本地 Ollama 除外）");
-      store.setSettingsOpen(true);
-      return;
-    }
   }
 
   const userMsgId = `msg-u-${Date.now()}`;
@@ -3279,14 +3418,16 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
   });
 
   // Primary path: Pi Agent Sidecar via Tauri JSONL RPC
-  if (isTauriRuntime()) {
+  if (desktop) {
     activeAssistantMsgId = assistantMsgId;
     needTurnParagraphBreak = false;
     pendingNewAssistantBubble = false;
     store.setAgentRunning(true, `pi-${Date.now()}`);
     try {
       await ensurePiSidecarWired();
-      await piSendCommand(buildConfigureCommand(useAppStore.getState().providerConfig));
+      await sendPiCommandWithAck(
+        buildConfigureCommand(useAppStore.getState().providerConfig)
+      );
       await piSendCommand({
         type: "prompt",
         message: userPrompt,
@@ -3294,7 +3435,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
       });
     } catch (e) {
       store.updateMessage(assistantMsgId, {
-        error: String(e),
+        error: e instanceof Error ? e.message : String(e),
         isStreaming: false,
       });
       activeAssistantMsgId = null;

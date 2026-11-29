@@ -346,7 +346,11 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   void customStyles;
   const activeStyle = getActiveStyle();
   const desktopMode = isTauriRuntime();
-  const activeSummary = describeActiveProvider(providerConfig, providerCatalog);
+  const activeSummary = describeActiveProvider(
+    providerConfig,
+    providerCatalog,
+    desktopMode
+  );
   const isAccountReady = activeSummary.ready;
 
   const currentDocKey = activeFilePath ?? docId;

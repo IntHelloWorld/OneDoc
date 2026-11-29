@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -24,7 +24,7 @@ import {
   logoutPiProvider,
   refreshPiProviders,
   respondPiLoginPrompt,
-  savePiProviderApiKey,
+  setPiProviderApiKey,
   startPiLogin,
   syncPiProviderConfig,
   testPiProviderConnection,
@@ -34,17 +34,21 @@ import {
   type CustomEndpointDraft,
   DEFAULT_CUSTOM_ENDPOINT_DRAFT,
   describeActiveProvider,
+  getCatalogModelsForMode,
   getThinkingLevelLabel,
+  isBrowserSupportedCustomApi,
+  isCustomApiProtocol,
   isLocalCustomUrl,
   loadSavedCustomEndpointDraft,
-  saveCustomEndpointDraft,
+  validateProviderExecution,
 } from "../lib/providerUtils";
 import { isTauriRuntime, openExternalUrl } from "../lib/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import type {
   AuthUiState,
   CatalogModelInfo,
-  LlmApiProtocol,
+  CustomApiProtocol,
+  ModelApiProtocol,
   ProviderCatalogItem,
   ProviderConfig,
   ProviderMode,
@@ -54,7 +58,7 @@ import type {
 interface BuiltinDraft {
   providerId: string;
   model: string;
-  api: LlmApiProtocol;
+  api: ModelApiProtocol;
   thinkingLevel: ThinkingLevel;
   temperature: number;
 }
@@ -88,23 +92,22 @@ const SELECT_CLASS =
 
 function buildBuiltinDraft(
   provider: ProviderCatalogItem | undefined,
+  mode: "oauth" | "apikey",
   fallback: {
     providerId: string;
     model?: string;
-    api?: LlmApiProtocol;
+    api?: ModelApiProtocol;
     thinkingLevel: ThinkingLevel;
     temperature: number;
   }
 ): BuiltinDraft {
-  const matchedModel = provider?.models.find((m) => m.id === fallback.model);
-  const chosen = matchedModel ?? provider?.models[0];
+  const models = getCatalogModelsForMode(provider, mode);
+  const matchedModel = models.find((m) => m.id === fallback.model);
+  const chosen = matchedModel ?? models[0];
   return {
     providerId: provider?.id ?? fallback.providerId,
     model: chosen?.id ?? fallback.model ?? "",
-    api:
-      (chosen?.api as LlmApiProtocol) ||
-      fallback.api ||
-      "openai-completions",
+    api: chosen?.api ?? fallback.api ?? "openai-completions",
     thinkingLevel: fallback.thinkingLevel,
     temperature: fallback.temperature,
   };
@@ -125,7 +128,7 @@ function InferenceControls({
   thinkingLevel: ThinkingLevel;
   temperature: number;
   modelPlaceholder?: string;
-  onModelChange: (modelId: string, api?: LlmApiProtocol) => void;
+  onModelChange: (modelId: string, api?: ModelApiProtocol) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   onTemperatureChange: (temp: number) => void;
 }) {
@@ -146,7 +149,7 @@ function InferenceControls({
             onChange={(e) => {
               const found = models.find((item) => item.id === e.target.value);
               if (found) {
-                onModelChange(found.id, found.api as LlmApiProtocol);
+                onModelChange(found.id, found.api);
               }
             }}
             className={SELECT_CLASS}
@@ -426,6 +429,8 @@ export function SettingsModal() {
   const [customDraft, setCustomDraft] = useState<CustomEndpointDraft>(
     DEFAULT_CUSTOM_ENDPOINT_DRAFT
   );
+  // Keep custom endpoint secret strictly in volatile UI state (never in draft localStorage)
+  const [customApiKeyInput, setCustomApiKeyInput] = useState("");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [promptInput, setPromptInput] = useState("");
@@ -438,6 +443,10 @@ export function SettingsModal() {
     message: string;
   } | null>(null);
 
+  const connTestSeqRef = useRef(0);
+  const activeConfigVersionRef = useRef(0);
+  const desktopMode = isTauriRuntime();
+
   const oauthProviders = useMemo(
     () => providerCatalog.filter((p) => p.hasOAuth),
     [providerCatalog]
@@ -449,10 +458,16 @@ export function SettingsModal() {
 
   // Initialize independent tab drafts when modal opens
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      activeConfigVersionRef.current += 1;
+      setTesting(false);
+      setTestResult(null);
+      return;
+    }
 
     setActiveTab(providerConfig.mode);
     setTestResult(null);
+    setTesting(false);
     setPromptInput("");
     setApiKeyInput("");
     setSearchQuery("");
@@ -465,7 +480,7 @@ export function SettingsModal() {
       oauthProviders[0];
 
     setOauthDraft(
-      buildBuiltinDraft(defaultOAuth, {
+      buildBuiltinDraft(defaultOAuth, "oauth", {
         providerId:
           providerConfig.mode === "oauth"
             ? providerConfig.id
@@ -473,12 +488,11 @@ export function SettingsModal() {
         model:
           providerConfig.mode === "oauth"
             ? providerConfig.model
-            : defaultOAuth?.models[0]?.id ?? "claude-sonnet-4-5",
+            : defaultOAuth?.oauthModels[0]?.id ?? "claude-sonnet-4-5",
         api:
           providerConfig.mode === "oauth"
             ? providerConfig.api
-            : (defaultOAuth?.models[0]?.api as LlmApiProtocol) ||
-              "anthropic-messages",
+            : defaultOAuth?.oauthModels[0]?.api ?? "anthropic-messages",
         thinkingLevel: providerConfig.thinkingLevel,
         temperature: providerConfig.temperature,
       })
@@ -493,7 +507,7 @@ export function SettingsModal() {
       apiKeyProviders[0];
 
     setApiKeyDraft(
-      buildBuiltinDraft(defaultApi, {
+      buildBuiltinDraft(defaultApi, "apikey", {
         providerId:
           providerConfig.mode === "apikey"
             ? providerConfig.id
@@ -501,27 +515,31 @@ export function SettingsModal() {
         model:
           providerConfig.mode === "apikey"
             ? providerConfig.model
-            : defaultApi?.models[0]?.id ?? "",
+            : defaultApi?.apiKeyModels[0]?.id ?? "",
         api:
           providerConfig.mode === "apikey"
             ? providerConfig.api
-            : (defaultApi?.models[0]?.api as LlmApiProtocol) ||
-              "openai-completions",
+            : defaultApi?.apiKeyModels[0]?.api ?? "openai-completions",
         thinkingLevel: providerConfig.thinkingLevel,
         temperature: providerConfig.temperature,
       })
     );
 
     if (providerConfig.mode === "custom") {
+      const safeCustomApi: CustomApiProtocol = isCustomApiProtocol(
+        providerConfig.api
+      )
+        ? providerConfig.api
+        : "openai-completions";
       setCustomDraft({
         name: providerConfig.name || "私有端点",
-        api: providerConfig.api,
+        api: safeCustomApi,
         baseUrl: providerConfig.baseUrl,
-        apiKey: providerConfig.apiKey,
         model: providerConfig.model,
         temperature: providerConfig.temperature,
         thinkingLevel: providerConfig.thinkingLevel,
       });
+      setCustomApiKeyInput(providerConfig.apiKey);
     } else {
       setCustomDraft(
         loadSavedCustomEndpointDraft({
@@ -529,26 +547,38 @@ export function SettingsModal() {
           thinkingLevel: providerConfig.thinkingLevel,
         })
       );
+      setCustomApiKeyInput("");
     }
 
     if (isTauriRuntime()) {
-      void refreshPiProviders();
+      void refreshPiProviders().catch((err) => {
+        showToast(
+          "error",
+          `刷新服务商目录失败: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
     }
   }, [open]);
 
-  // Backfill builtin drafts if catalog arrives after modal opened
+  // Backfill builtin drafts if catalog arrives after modal opened (or model is no longer in channel)
   useEffect(() => {
     if (!open || providerCatalog.length === 0) return;
 
     if (oauthProviders.length > 0) {
       setOauthDraft((prev) => {
         const matched = oauthProviders.find((p) => p.id === prev.providerId);
-        if (matched && prev.model) return prev;
+        if (
+          matched &&
+          prev.model &&
+          matched.oauthModels.some((m) => m.id === prev.model)
+        ) {
+          return prev;
+        }
         const target =
           matched ??
           oauthProviders.find((p) => p.oauthAuthenticated) ??
           oauthProviders[0];
-        return buildBuiltinDraft(target, {
+        return buildBuiltinDraft(target, "oauth", {
           providerId: target.id,
           model: prev.model,
           api: prev.api,
@@ -561,13 +591,19 @@ export function SettingsModal() {
     if (apiKeyProviders.length > 0) {
       setApiKeyDraft((prev) => {
         const matched = apiKeyProviders.find((p) => p.id === prev.providerId);
-        if (matched && prev.model) return prev;
+        if (
+          matched &&
+          prev.model &&
+          matched.apiKeyModels.some((m) => m.id === prev.model)
+        ) {
+          return prev;
+        }
         const target =
           matched ??
           apiKeyProviders.find((p) => p.apiKeyAuthenticated) ??
           apiKeyProviders.find((p) => p.id === "deepseek") ??
           apiKeyProviders[0];
-        return buildBuiltinDraft(target, {
+        return buildBuiltinDraft(target, "apikey", {
           providerId: target.id,
           model: prev.model,
           api: prev.api,
@@ -604,9 +640,11 @@ export function SettingsModal() {
     providerConfig.temperature,
   ]);
 
-  // Clear stale connection test results whenever applied providerConfig changes
+  // Clear stale connection test results and bump config version whenever applied providerConfig changes
   const activeConfigSignature = `${providerConfig.mode}|${providerConfig.id}|${providerConfig.api}|${providerConfig.baseUrl}|${providerConfig.apiKey}|${providerConfig.model}`;
   useEffect(() => {
+    activeConfigVersionRef.current += 1;
+    setTesting(false);
     setTestResult(null);
   }, [activeConfigSignature]);
 
@@ -639,7 +677,7 @@ export function SettingsModal() {
   }, [oauthProviders, providerConfig.mode, providerConfig.id]);
 
   const envDetectedProviders = useMemo(
-    () => apiKeyProviders.filter((p) => Boolean(p.envAuthSource)),
+    () => apiKeyProviders.filter((p) => Boolean(p.envApiKeySource)),
     [apiKeyProviders]
   );
 
@@ -650,7 +688,8 @@ export function SettingsModal() {
       return (
         p.id.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
-        (p.envAuthSource?.toLowerCase().includes(q) ?? false)
+        (p.envApiKeySource?.toLowerCase().includes(q) ?? false) ||
+        (p.ambientAuthSource?.toLowerCase().includes(q) ?? false)
       );
     });
     return [...list].sort((a, b) => {
@@ -667,7 +706,11 @@ export function SettingsModal() {
 
   if (!open) return null;
 
-  const activeSummary = describeActiveProvider(providerConfig, providerCatalog);
+  const activeSummary = describeActiveProvider(
+    providerConfig,
+    providerCatalog,
+    desktopMode
+  );
   const selectedOAuthProvider = oauthProviders.find(
     (p) => p.id === oauthDraft.providerId
   );
@@ -678,10 +721,16 @@ export function SettingsModal() {
   const oauthLoggedInCount = oauthProviders.filter(
     (p) => p.oauthAuthenticated
   ).length;
+  const oauthProbeErrors = oauthProviders.filter((p) =>
+    Boolean(p.oauthProbeError)
+  );
+  const apiKeyProbeErrors = apiKeyProviders.filter((p) =>
+    Boolean(p.apiKeyProbeError)
+  );
 
   const selectOAuthProvider = (p: ProviderCatalogItem) => {
     setOauthDraft((prev) =>
-      buildBuiltinDraft(p, {
+      buildBuiltinDraft(p, "oauth", {
         providerId: p.id,
         model: prev.providerId === p.id ? prev.model : undefined,
         api: prev.providerId === p.id ? prev.api : undefined,
@@ -694,7 +743,7 @@ export function SettingsModal() {
   const selectApiKeyProvider = (p: ProviderCatalogItem) => {
     setApiKeyInput("");
     setApiKeyDraft((prev) =>
-      buildBuiltinDraft(p, {
+      buildBuiltinDraft(p, "apikey", {
         providerId: p.id,
         model: prev.providerId === p.id ? prev.model : undefined,
         api: prev.providerId === p.id ? prev.api : undefined,
@@ -739,32 +788,25 @@ export function SettingsModal() {
       name: customDraft.name.trim() || "私有端点",
       api: customDraft.api,
       baseUrl: customDraft.baseUrl.trim(),
-      apiKey: customDraft.apiKey.trim(),
+      apiKey: customApiKeyInput.trim(),
       model: customDraft.model.trim(),
       temperature: customDraft.temperature,
       thinkingLevel: customDraft.thinkingLevel,
     };
   };
 
+  /**
+   * Commit active config ONLY after sidecar ACK (or browser preflight) succeeds.
+   * On failure, previous active `providerConfig` stays untouched and error is raised.
+   */
   const activateConfig = async (
     nextCfg: ProviderConfig,
     toastText?: string
   ) => {
-    if (nextCfg.mode === "custom") {
-      saveCustomEndpointDraft({
-        name: nextCfg.name,
-        api: nextCfg.api,
-        baseUrl: nextCfg.baseUrl,
-        apiKey: nextCfg.apiKey,
-        model: nextCfg.model,
-        temperature: nextCfg.temperature,
-        thinkingLevel: nextCfg.thinkingLevel,
-      });
-    }
     const switchedChannel = nextCfg.mode !== providerConfig.mode;
-    setProviderConfig(nextCfg);
     await syncPiProviderConfig(nextCfg);
-    const desc = describeActiveProvider(nextCfg, providerCatalog);
+    setProviderConfig(nextCfg);
+    const desc = describeActiveProvider(nextCfg, providerCatalog, desktopMode);
     showToast(
       "success",
       toastText ||
@@ -779,28 +821,41 @@ export function SettingsModal() {
     if (!trimmed || !selectedApiProvider) return;
     setSavingKey(true);
     try {
-      await savePiProviderApiKey(selectedApiProvider.id, trimmed);
+      await setPiProviderApiKey(selectedApiProvider.id, trimmed);
       setApiKeyInput("");
+    } catch (err) {
+      showToast(
+        "error",
+        `保存 API Key 失败: ${err instanceof Error ? err.message : String(err)}`
+      );
     } finally {
       setSavingKey(false);
     }
   };
 
+  const handleLogoutProvider = async (
+    providerId: string,
+    authType: "oauth" | "api_key"
+  ) => {
+    try {
+      await logoutPiProvider(providerId, authType);
+    } catch (err) {
+      showToast(
+        "error",
+        `清除本地凭证失败: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  };
+
   const handleAdoptEnvProvider = async (p: ProviderCatalogItem) => {
-    const nextDraft = buildBuiltinDraft(p, {
+    if (!p.envApiKeySource) return;
+    const nextDraft = buildBuiltinDraft(p, "apikey", {
       providerId: p.id,
       model: apiKeyDraft.providerId === p.id ? apiKeyDraft.model : undefined,
       api: apiKeyDraft.providerId === p.id ? apiKeyDraft.api : undefined,
       thinkingLevel: apiKeyDraft.thinkingLevel,
       temperature: apiKeyDraft.temperature,
     });
-    setApiKeyDraft(nextDraft);
-    setApiKeyInput("");
-
-    if (p.hasStoredApiKey) {
-      await logoutPiProvider(p.id, "api_key");
-    }
-
     const nextCfg: ProviderConfig = {
       mode: "apikey",
       id: nextDraft.providerId,
@@ -812,10 +867,31 @@ export function SettingsModal() {
       temperature: nextDraft.temperature,
       thinkingLevel: nextDraft.thinkingLevel,
     };
-    await activateConfig(
-      nextCfg,
-      `已直接采用环境变量 ${p.envAuthSource} 并启用 ${p.name} (${nextCfg.model})`
-    );
+
+    setApplying(true);
+    try {
+      if (p.hasStoredApiKey) {
+        const logoutRes = await logoutPiProvider(p.id, "api_key");
+        if (logoutRes.reason === "type_mismatch") {
+          throw new Error(
+            `${p.name} 的本地凭证类型已变更，已中止清除操作，请刷新后重试`
+          );
+        }
+      }
+      await activateConfig(
+        nextCfg,
+        `已直接采用环境变量 ${p.envApiKeySource} 并启用 ${p.name} (${nextCfg.model})`
+      );
+      setApiKeyDraft(nextDraft);
+      setApiKeyInput("");
+    } catch (err) {
+      showToast(
+        "error",
+        `采用环境变量失败: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setApplying(false);
+    }
   };
 
   const handleApplyActiveTab = async () => {
@@ -825,31 +901,57 @@ export function SettingsModal() {
         activeTab === "apikey" &&
         apiKeyInput.trim() &&
         selectedApiProvider &&
-        isTauriRuntime()
+        desktopMode
       ) {
-        await savePiProviderApiKey(
-          selectedApiProvider.id,
-          apiKeyInput.trim()
-        );
+        await setPiProviderApiKey(selectedApiProvider.id, apiKeyInput.trim());
         setApiKeyInput("");
       }
       const nextCfg = buildCandidateConfig(activeTab);
       await activateConfig(nextCfg);
+    } catch (err) {
+      showToast(
+        "error",
+        `应用模型配置失败: ${err instanceof Error ? err.message : String(err)}`
+      );
     } finally {
       setApplying(false);
     }
   };
 
   const handleTestAppliedConfig = async () => {
+    const reqSeq = ++connTestSeqRef.current;
+    const cfgVersion = activeConfigVersionRef.current;
+    const targetCfg = providerConfig;
+
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await testPiProviderConnection(providerConfig);
+      const res = await testPiProviderConnection(targetCfg);
+      if (
+        connTestSeqRef.current !== reqSeq ||
+        activeConfigVersionRef.current !== cfgVersion
+      ) {
+        return;
+      }
       setTestResult(res);
     } catch (e) {
-      setTestResult({ ok: false, message: String(e) });
+      if (
+        connTestSeqRef.current !== reqSeq ||
+        activeConfigVersionRef.current !== cfgVersion
+      ) {
+        return;
+      }
+      setTestResult({
+        ok: false,
+        message: e instanceof Error ? e.message : String(e),
+      });
     } finally {
-      setTesting(false);
+      if (
+        connTestSeqRef.current === reqSeq &&
+        activeConfigVersionRef.current === cfgVersion
+      ) {
+        setTesting(false);
+      }
     }
   };
 
@@ -870,13 +972,20 @@ export function SettingsModal() {
     void respondPiLoginPrompt(authFlow.prompt.promptId, promptInput);
   };
 
-  // Validate active tab readiness for the primary apply button
+  const candidateConfig = buildCandidateConfig(activeTab);
+
+  // Validate active tab readiness for the primary apply button (shared rules with test/send)
   let draftBlockedReason: string | null = null;
   if (activeTab === "oauth") {
-    if (!isTauriRuntime()) {
+    if (!desktopMode) {
       draftBlockedReason = "订阅账号登录与切换请在 Tauri 桌面端中使用";
     } else if (!selectedOAuthProvider) {
       draftBlockedReason = "请选择一个订阅账号服务商";
+    } else if (
+      !selectedOAuthProvider.oauthAuthenticated &&
+      selectedOAuthProvider.oauthProbeError
+    ) {
+      draftBlockedReason = `凭证状态探测失败：${selectedOAuthProvider.oauthProbeError}`;
     } else if (!selectedOAuthProvider.oauthAuthenticated) {
       draftBlockedReason = `请先完成「${
         selectedOAuthProvider.oauthName || selectedOAuthProvider.name
@@ -885,7 +994,7 @@ export function SettingsModal() {
       draftBlockedReason = "请选择或填写模型 ID";
     }
   } else if (activeTab === "apikey") {
-    if (!isTauriRuntime()) {
+    if (!desktopMode) {
       draftBlockedReason = "内置 API 服务商凭证请在 Tauri 桌面端中配置";
     } else if (!selectedApiProvider) {
       draftBlockedReason = "请选择一个 API 服务商";
@@ -893,24 +1002,22 @@ export function SettingsModal() {
       !selectedApiProvider.apiKeyAuthenticated &&
       !apiKeyInput.trim()
     ) {
-      draftBlockedReason = `请先输入「${selectedApiProvider.name}」的 API Key 或使用系统环境变量`;
+      draftBlockedReason = selectedApiProvider.apiKeyProbeError
+        ? `凭证状态探测失败：${selectedApiProvider.apiKeyProbeError}`
+        : `请先输入「${selectedApiProvider.name}」的 API Key 或使用系统环境变量`;
     } else if (!apiKeyDraft.model.trim()) {
       draftBlockedReason = "请选择或填写模型 ID";
     }
   } else {
-    if (!customDraft.baseUrl.trim()) {
-      draftBlockedReason = "请填写私有端点 Base URL";
-    } else if (!customDraft.model.trim()) {
-      draftBlockedReason = "请填写模型 ID";
-    } else if (
-      !customDraft.apiKey.trim() &&
-      !isLocalCustomUrl(customDraft.baseUrl)
-    ) {
-      draftBlockedReason = "请填写 API Key（本地 Ollama / 局域网地址可留空）";
+    const customCheck = validateProviderExecution(candidateConfig, {
+      isDesktop: desktopMode,
+      catalog: providerCatalog,
+    });
+    if (!customCheck.ok) {
+      draftBlockedReason = customCheck.reason || "私有端点配置尚未完成";
     }
   }
 
-  const candidateConfig = buildCandidateConfig(activeTab);
   const isCurrentTabUnchanged =
     activeTab === providerConfig.mode &&
     areProviderConfigsEqual(candidateConfig, providerConfig) &&
@@ -1053,15 +1160,22 @@ export function SettingsModal() {
                     当前已应用配置
                   </span>
                   <span
+                    title={activeSummary.probeError}
                     className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${
                       activeSummary.ready
                         ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/60"
+                        : activeSummary.probeError
+                        ? "bg-rose-50/90 text-rose-700 border-rose-200/60"
                         : "bg-amber-50/90 text-amber-700 border-amber-200/60"
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        activeSummary.ready ? "bg-emerald-500" : "bg-amber-500"
+                        activeSummary.ready
+                          ? "bg-emerald-500"
+                          : activeSummary.probeError
+                          ? "bg-rose-500"
+                          : "bg-amber-500"
                       }`}
                     />
                     {activeSummary.statusLabel}
@@ -1170,10 +1284,19 @@ export function SettingsModal() {
                     Pi 本地凭证库
                   </span>
                 )}
-                {isTauriRuntime() && (
+                {desktopMode && (
                   <button
                     type="button"
-                    onClick={() => void refreshPiProviders()}
+                    onClick={() =>
+                      void refreshPiProviders().catch((err) => {
+                        showToast(
+                          "error",
+                          `刷新凭证状态失败: ${
+                            err instanceof Error ? err.message : String(err)
+                          }`
+                        );
+                      })
+                    }
                     title="刷新本地凭证与环境变量状态"
                     className="p-1 rounded-md text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors shrink-0 cursor-pointer"
                   >
@@ -1237,7 +1360,7 @@ export function SettingsModal() {
                   />
                 )}
 
-                {!isTauriRuntime() ? (
+                {!desktopMode ? (
                   <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/75 text-xs text-amber-800 leading-relaxed">
                     当前为浏览器预览模式；订阅账号 OAuth 登录与{" "}
                     <code className="bg-amber-100/80 px-1.5 py-0.5 rounded font-mono text-[11px]">
@@ -1251,6 +1374,20 @@ export function SettingsModal() {
                   </div>
                 ) : (
                   <>
+                    {oauthProbeErrors.length > 0 && (
+                      <div className="p-3 rounded-xl bg-rose-50/80 border border-rose-200/80 text-xs text-rose-700 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold">
+                            部分订阅账号状态探测失败（未视为“未登录”，原凭证文件未被覆盖）
+                          </div>
+                          <div className="text-[11px] break-all select-text">
+                            {oauthProbeErrors[0].oauthProbeError}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {sortedOAuthProviders.map((p) => {
                         const isSelected = oauthDraft.providerId === p.id;
@@ -1258,6 +1395,9 @@ export function SettingsModal() {
                           providerConfig.mode === "oauth" &&
                           providerConfig.id === p.id &&
                           p.oauthAuthenticated;
+                        const hasProbeErr = Boolean(
+                          !p.oauthAuthenticated && p.oauthProbeError
+                        );
                         return (
                           <div
                             key={p.id}
@@ -1278,14 +1418,17 @@ export function SettingsModal() {
                                     {p.id}
                                   </span>
                                   <span className="text-zinc-300">·</span>
-                                  <span>{p.models.length} 个模型</span>
+                                  <span>{p.oauthModels.length} 个模型</span>
                                 </div>
                               </div>
 
                               <span
+                                title={p.oauthProbeError}
                                 className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
                                   p.oauthAuthenticated
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                                    : hasProbeErr
+                                    ? "bg-rose-50/90 text-rose-700 border-rose-200/70"
                                     : "bg-zinc-100/80 text-zinc-500 border-zinc-200/60"
                                 }`}
                               >
@@ -1293,6 +1436,8 @@ export function SettingsModal() {
                                   className={`w-1.5 h-1.5 rounded-full ${
                                     p.oauthAuthenticated
                                       ? "bg-emerald-500"
+                                      : hasProbeErr
+                                      ? "bg-rose-500"
                                       : "bg-zinc-400"
                                   }`}
                                 />
@@ -1300,6 +1445,8 @@ export function SettingsModal() {
                                   ? "当前生效"
                                   : p.oauthAuthenticated
                                   ? "已登录订阅"
+                                  : hasProbeErr
+                                  ? "探测失败"
                                   : "未登录"}
                               </span>
                             </div>
@@ -1336,7 +1483,7 @@ export function SettingsModal() {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      void logoutPiProvider(p.id, "oauth")
+                                      void handleLogoutProvider(p.id, "oauth")
                                     }
                                     title="退出该服务商订阅登录"
                                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
@@ -1382,6 +1529,14 @@ export function SettingsModal() {
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                               OAuth 订阅凭证已就绪
                             </span>
+                          ) : selectedOAuthProvider.oauthProbeError ? (
+                            <span
+                              title={selectedOAuthProvider.oauthProbeError}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-rose-50/90 text-rose-700 border border-rose-200/70"
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>凭证状态探测失败</span>
+                            </span>
                           ) : (
                             <button
                               type="button"
@@ -1402,7 +1557,7 @@ export function SettingsModal() {
                         </div>
 
                         <InferenceControls
-                          models={selectedOAuthProvider.models}
+                          models={selectedOAuthProvider.oauthModels}
                           model={oauthDraft.model}
                           thinkingLevel={oauthDraft.thinkingLevel}
                           temperature={oauthDraft.temperature}
@@ -1433,7 +1588,21 @@ export function SettingsModal() {
             {/* TAB 2: Built-in API Key Providers & Env Detection */}
             {activeTab === "apikey" && (
               <div className="space-y-4">
-                {/* Detected Environment Variables Quick-Adopt Card */}
+                {desktopMode && apiKeyProbeErrors.length > 0 && (
+                  <div className="p-3 rounded-xl bg-rose-50/80 border border-rose-200/80 text-xs text-rose-700 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-semibold">
+                        部分 API 服务商凭证状态探测失败（已隔离处理，原凭证文件未被覆盖）
+                      </div>
+                      <div className="text-[11px] break-all select-text">
+                        {apiKeyProbeErrors[0].apiKeyProbeError}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Detected Genuine Environment Variable API Keys Quick-Adopt Card */}
                 {envDetectedProviders.length > 0 && (
                   <div className="p-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/45 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1467,7 +1636,7 @@ export function SettingsModal() {
                                 {p.name}
                               </span>
                               <code className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 text-emerald-800 font-mono text-[10.5px]">
-                                {p.envAuthSource}
+                                {p.envApiKeySource}
                               </code>
                               {p.hasStoredApiKey && (
                                 <span className="text-[10.5px] text-amber-700">
@@ -1485,8 +1654,9 @@ export function SettingsModal() {
                               ) : (
                                 <button
                                   type="button"
+                                  disabled={applying}
                                   onClick={() => void handleAdoptEnvProvider(p)}
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-45 transition-colors cursor-pointer"
                                 >
                                   {p.hasStoredApiKey
                                     ? "清除覆盖并采用"
@@ -1529,7 +1699,7 @@ export function SettingsModal() {
                   </div>
 
                   <div className="space-y-1.5 max-h-[200px] overflow-y-auto pr-1">
-                    {!isTauriRuntime() ? (
+                    {!desktopMode ? (
                       <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/75 text-xs text-amber-800 leading-relaxed">
                         当前为浏览器预览模式；内置 API 服务商目录与环境变量识别请在 Tauri 桌面端中使用，或切换至「私有端点 / Ollama」测试兼容接口。
                       </div>
@@ -1562,7 +1732,7 @@ export function SettingsModal() {
                                 {p.id}
                               </span>
                               <span className="text-[10.5px] text-zinc-400 tabular-nums">
-                                · {p.models.length} 模型
+                                · {p.apiKeyModels.length} 模型
                               </span>
                             </div>
 
@@ -1578,9 +1748,22 @@ export function SettingsModal() {
                                   本地密钥
                                 </span>
                               )}
-                              {p.envAuthSource && (
+                              {p.envApiKeySource && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-teal-50/90 text-teal-700 border border-teal-200/60">
-                                  环境变量 · {p.envAuthSource}
+                                  环境变量 · {p.envApiKeySource}
+                                </span>
+                              )}
+                              {!p.envApiKeySource && p.ambientAuthSource && (
+                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50/90 text-sky-700 border border-sky-200/60">
+                                  系统身份 · {p.ambientAuthSource}
+                                </span>
+                              )}
+                              {p.apiKeyProbeError && (
+                                <span
+                                  title={p.apiKeyProbeError}
+                                  className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-rose-50/90 text-rose-700 border border-rose-200/60"
+                                >
+                                  探测异常
                                 </span>
                               )}
                             </div>
@@ -1606,9 +1789,12 @@ export function SettingsModal() {
                       </div>
 
                       <span
+                        title={selectedApiProvider.apiKeyProbeError}
                         className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full border ${
                           selectedApiProvider.apiKeyAuthenticated
                             ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                            : selectedApiProvider.apiKeyProbeError
+                            ? "bg-rose-50/90 text-rose-700 border-rose-200/70"
                             : "bg-amber-50/90 text-amber-700 border-amber-200/70"
                         }`}
                       >
@@ -1616,19 +1802,34 @@ export function SettingsModal() {
                           className={`w-1.5 h-1.5 rounded-full ${
                             selectedApiProvider.apiKeyAuthenticated
                               ? "bg-emerald-500"
+                              : selectedApiProvider.apiKeyProbeError
+                              ? "bg-rose-500"
                               : "bg-amber-500"
                           }`}
                         />
                         {selectedApiProvider.hasStoredApiKey
                           ? "本地 API Key 已就绪"
-                          : selectedApiProvider.envAuthSource
-                          ? `环境变量 ${selectedApiProvider.envAuthSource} 已就绪`
+                          : selectedApiProvider.envApiKeySource
+                          ? `环境变量 ${selectedApiProvider.envApiKeySource} 已就绪`
+                          : selectedApiProvider.ambientAuthSource
+                          ? `系统环境身份 (${selectedApiProvider.ambientAuthSource}) 已就绪`
+                          : selectedApiProvider.apiKeyProbeError
+                          ? "凭证探测失败"
                           : "待配置 API Key"}
                       </span>
                     </div>
 
                     {/* Credential Status & Input */}
                     <div className="p-3 rounded-xl bg-white border border-zinc-200/80 space-y-2.5">
+                      {selectedApiProvider.apiKeyProbeError && (
+                        <div className="flex items-start gap-1.5 text-[11px] text-rose-700 bg-rose-50/75 border border-rose-200/70 rounded-lg px-2.5 py-1.5 break-all select-text">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-600" />
+                          <span>
+                            状态探测异常：{selectedApiProvider.apiKeyProbeError}
+                          </span>
+                        </div>
+                      )}
+
                       {selectedApiProvider.hasStoredApiKey ? (
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="text-[11.5px] text-emerald-800 flex items-center gap-1.5">
@@ -1640,7 +1841,7 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={() =>
-                              void logoutPiProvider(
+                              void handleLogoutProvider(
                                 selectedApiProvider.id,
                                 "api_key"
                               )
@@ -1649,21 +1850,32 @@ export function SettingsModal() {
                           >
                             <Trash2 className="w-3 h-3" />
                             <span>
-                              {selectedApiProvider.envAuthSource
+                              {selectedApiProvider.envApiKeySource
                                 ? "清除覆盖并恢复环境变量"
                                 : "清除本地密钥"}
                             </span>
                           </button>
                         </div>
-                      ) : selectedApiProvider.envAuthSource ? (
+                      ) : selectedApiProvider.envApiKeySource ? (
                         <div className="text-[11.5px] text-emerald-800 flex items-center gap-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>
                             已识别系统环境变量{" "}
                             <code className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/70 font-mono text-[10.5px]">
-                              {selectedApiProvider.envAuthSource}
+                              {selectedApiProvider.envApiKeySource}
                             </code>
                             ，无需再输入 API Key，可直接启用。
+                          </span>
+                        </div>
+                      ) : selectedApiProvider.ambientAuthSource ? (
+                        <div className="text-[11.5px] text-sky-800 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                          <span>
+                            已检测到 SDK 系统环境身份（
+                            <code className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200/70 font-mono text-[10.5px]">
+                              {selectedApiProvider.ambientAuthSource}
+                            </code>
+                            ），并非 API Key 环境变量；可直接启用或保存手动 API Key。
                           </span>
                         </div>
                       ) : (
@@ -1686,7 +1898,7 @@ export function SettingsModal() {
                           placeholder={
                             selectedApiProvider.hasStoredApiKey
                               ? "输入新的 API Key 以更新..."
-                              : selectedApiProvider.envAuthSource
+                              : selectedApiProvider.envApiKeySource
                               ? "可选：输入手动 API Key 覆盖环境变量..."
                               : `输入 ${selectedApiProvider.name} API Key...`
                           }
@@ -1702,7 +1914,7 @@ export function SettingsModal() {
                             ? "保存中..."
                             : selectedApiProvider.hasStoredApiKey
                             ? "更新密钥"
-                            : selectedApiProvider.envAuthSource
+                            : selectedApiProvider.envApiKeySource
                             ? "保存覆盖"
                             : "保存密钥"}
                         </button>
@@ -1723,7 +1935,7 @@ export function SettingsModal() {
                     </div>
 
                     <InferenceControls
-                      models={selectedApiProvider.models}
+                      models={selectedApiProvider.apiKeyModels}
                       model={apiKeyDraft.model}
                       thinkingLevel={apiKeyDraft.thinkingLevel}
                       temperature={apiKeyDraft.temperature}
@@ -1761,16 +1973,16 @@ export function SettingsModal() {
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       setCustomDraft((prev) => ({
                         ...prev,
                         name: "本地 Ollama",
                         api: "openai-completions",
                         baseUrl: "http://127.0.0.1:11434/v1",
-                        apiKey: "",
                         model: "qwen2.5:14b",
-                      }))
-                    }
+                      }));
+                      setCustomApiKeyInput("");
+                    }}
                     className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 transition-colors shrink-0 cursor-pointer"
                   >
                     填入本地 Ollama 模板
@@ -1802,29 +2014,56 @@ export function SettingsModal() {
                     </label>
                     <select
                       value={customDraft.api}
-                      onChange={(e) =>
-                        setCustomDraft((prev) => ({
-                          ...prev,
-                          api: e.target.value as LlmApiProtocol,
-                        }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (isCustomApiProtocol(val)) {
+                          setCustomDraft((prev) => ({
+                            ...prev,
+                            api: val,
+                          }));
+                        }
+                      }}
                       className={SELECT_CLASS}
                     >
                       <option value="openai-completions">
                         OpenAI Completions 兼容
                       </option>
-                      <option value="anthropic-messages">
-                        Anthropic Messages
+                      <option
+                        value="anthropic-messages"
+                        disabled={
+                          !desktopMode &&
+                          !isBrowserSupportedCustomApi("anthropic-messages")
+                        }
+                      >
+                        Anthropic Messages{desktopMode ? "" : "（仅桌面端）"}
                       </option>
-                      <option value="google-generative-ai">
-                        Google Gemini
+                      <option
+                        value="google-generative-ai"
+                        disabled={
+                          !desktopMode &&
+                          !isBrowserSupportedCustomApi("google-generative-ai")
+                        }
+                      >
+                        Google Gemini{desktopMode ? "" : "（仅桌面端）"}
                       </option>
-                      <option value="openai-responses">
-                        OpenAI Responses
+                      <option
+                        value="openai-responses"
+                        disabled={
+                          !desktopMode &&
+                          !isBrowserSupportedCustomApi("openai-responses")
+                        }
+                      >
+                        OpenAI Responses{desktopMode ? "" : "（仅桌面端）"}
                       </option>
                     </select>
                   </div>
                 </div>
+
+                {!desktopMode && (
+                  <div className="text-[11px] text-amber-700 bg-amber-50/75 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                    浏览器预览模式仅支持 OpenAI Completions 兼容协议直连；如需使用 Anthropic / Gemini / OpenAI Responses 协议，请在 Tauri 桌面端中运行。
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
@@ -1851,13 +2090,8 @@ export function SettingsModal() {
                     </label>
                     <input
                       type="password"
-                      value={customDraft.apiKey}
-                      onChange={(e) =>
-                        setCustomDraft((prev) => ({
-                          ...prev,
-                          apiKey: e.target.value,
-                        }))
-                      }
+                      value={customApiKeyInput}
+                      onChange={(e) => setCustomApiKeyInput(e.target.value)}
                       placeholder={
                         isLocalCustomUrl(customDraft.baseUrl)
                           ? "本地 / 局域网地址已允许免密直连（可留空）"

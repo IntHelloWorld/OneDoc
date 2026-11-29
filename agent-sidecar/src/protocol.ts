@@ -1,19 +1,42 @@
-import type { AuthEvent } from "@earendil-works/pi-ai";
+import type { AuthEvent, KnownApi } from "@earendil-works/pi-ai";
 
-export type SupportedApi =
-  | "openai-completions"
-  | "openai-responses"
-  | "anthropic-messages"
-  | "google-generative-ai";
+export const CUSTOM_API_PROTOCOLS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
 
-export type ProviderMode = "oauth" | "apikey" | "custom" | "builtin";
+export type CustomApiProtocol = (typeof CUSTOM_API_PROTOCOLS)[number];
+
+export type BuiltinApiProtocol = KnownApi;
+
+export type ModelApiProtocol = BuiltinApiProtocol | CustomApiProtocol;
+
+export function isCustomApiProtocol(value: unknown): value is CustomApiProtocol {
+  return (
+    typeof value === "string" &&
+    (CUSTOM_API_PROTOCOLS as readonly string[]).includes(value)
+  );
+}
+
+export const PROVIDER_MODES = ["oauth", "apikey", "custom", "builtin"] as const;
+
+export type ProviderMode = (typeof PROVIDER_MODES)[number];
+
+export function isProviderMode(value: unknown): value is ProviderMode {
+  return (
+    typeof value === "string" &&
+    (PROVIDER_MODES as readonly string[]).includes(value)
+  );
+}
 
 export type ThinkingLevelOption = "off" | "low" | "medium" | "high";
 
 export interface SidecarProviderConfig {
   mode: ProviderMode;
   provider: string;
-  api: SupportedApi;
+  api: ModelApiProtocol;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -44,7 +67,7 @@ export interface RestoredUiMessage {
 export interface CatalogModelSummary {
   id: string;
   name: string;
-  api: string;
+  api: ModelApiProtocol;
   reasoning: boolean;
   contextWindow: number;
   maxTokens: number;
@@ -60,21 +83,30 @@ export interface ProviderSummary {
   hasApiKey: boolean;
   oauthAuthenticated: boolean;
   hasStoredApiKey: boolean;
-  envAuthSource?: string;
+  /** Genuine environment-variable API key/token name (e.g. ANTHROPIC_API_KEY, OPENAI_API_KEY). */
+  envApiKeySource?: string;
+  /** Ambient SDK identity/profile/role (e.g. gcloud ADC, ECS task role, AWS_PROFILE, workload identity federation). */
+  ambientAuthSource?: string;
   apiKeyAuthenticated: boolean;
-  apiKeySource?: string;
   authenticated: boolean;
   authType?: "oauth" | "api_key";
   authSource?: string;
-  models: CatalogModelSummary[];
+  /** Isolated probe errors so probing failures are never conflated with "unauthenticated". */
+  oauthProbeError?: string;
+  apiKeyProbeError?: string;
+  /** Per-channel model lists (filtered strictly with that channel's credential). */
+  oauthModels: CatalogModelSummary[];
+  apiKeyModels: CatalogModelSummary[];
 }
 
 export type RpcCommand =
   | ({
       type: "configure";
+      requestId?: string;
     } & SidecarProviderConfig)
   | {
       type: "list_providers";
+      requestId?: string;
     }
   | {
       type: "login_start";
@@ -94,11 +126,13 @@ export type RpcCommand =
     }
   | {
       type: "logout";
+      requestId?: string;
       providerId: string;
       authType?: "oauth" | "api_key";
     }
   | {
       type: "set_api_key";
+      requestId?: string;
       providerId: string;
       apiKey: string;
     }
@@ -120,9 +154,11 @@ export type RpcCommand =
     }
   | {
       type: "compact";
+      requestId?: string;
     }
   | {
       type: "reset";
+      requestId?: string;
       sessionId?: string;
       docKey?: string | null;
     }
@@ -133,11 +169,13 @@ export type RpcCommand =
     }
   | {
       type: "load_session";
+      requestId?: string;
       workspacePath?: string | null;
       sessionId: string;
     }
   | {
       type: "delete_session";
+      requestId?: string;
       workspacePath?: string | null;
       sessionId: string;
       docKey?: string | null;
@@ -150,7 +188,7 @@ export type RpcCommand =
       requestId: string;
       mode?: ProviderMode;
       provider: string;
-      api: SupportedApi;
+      api: ModelApiProtocol;
       baseUrl: string;
       apiKey: string;
       model: string;
@@ -191,6 +229,14 @@ export interface SerializedAuthPrompt {
 export type RpcEvent =
   | { type: "ready"; version: string; tools: string[] }
   | {
+      type: "command_result";
+      requestId: string;
+      command: RpcCommand["type"];
+      ok: boolean;
+      error?: string;
+      data?: unknown;
+    }
+  | {
       type: "state";
       sessionId: string;
       isStreaming: boolean;
@@ -201,6 +247,7 @@ export type RpcEvent =
   | {
       type: "providers_catalog";
       authFilePath: string;
+      authStoreError?: string;
       providers: ProviderSummary[];
     }
   | {

@@ -2,9 +2,12 @@ import type {
   AuthInteraction,
   AuthPrompt,
   AuthType,
-  CredentialStore,
   Models,
 } from "@earendil-works/pi-ai";
+import type {
+  AtomicCredentialStore,
+  ConditionalDeleteResult,
+} from "./credentialStore.js";
 import { emitEvent, type SerializedAuthPrompt } from "./protocol.js";
 import { listProvidersCatalog } from "./streamRouter.js";
 
@@ -21,16 +24,31 @@ export class PiAuthManager {
 
   constructor(
     private models: Models,
-    private credentials: CredentialStore
+    private credentials: AtomicCredentialStore,
+    private catalogLoader: typeof listProvidersCatalog = listProvidersCatalog
   ) {}
 
-  async emitCatalog(): Promise<void> {
-    const catalog = await listProvidersCatalog();
+  async emitCatalog(): Promise<{
+    authFilePath: string;
+    providerCount: number;
+    authStoreError?: string;
+  }> {
+    const catalog = await this.catalogLoader();
     emitEvent({
       type: "providers_catalog",
       authFilePath: catalog.authFilePath,
+      ...(catalog.authStoreError
+        ? { authStoreError: catalog.authStoreError }
+        : {}),
       providers: catalog.providers,
     });
+    return {
+      authFilePath: catalog.authFilePath,
+      providerCount: catalog.providers.length,
+      ...(catalog.authStoreError
+        ? { authStoreError: catalog.authStoreError }
+        : {}),
+    };
   }
 
   startLogin(loginId: string, providerId: string, authType: AuthType): void {
@@ -171,28 +189,43 @@ export class PiAuthManager {
     }
   }
 
-  async logout(providerId: string, authType?: "oauth" | "api_key"): Promise<void> {
-    if (authType) {
-      const current = await this.credentials.read(providerId);
-      if (!current || current.type !== authType) {
-        await this.emitCatalog();
-        return;
-      }
+  async logout(
+    providerId: string,
+    authType?: "oauth" | "api_key"
+  ): Promise<ConditionalDeleteResult> {
+    const trimmedProvider = providerId?.trim();
+    if (!trimmedProvider) {
+      throw new Error("未指定要注销的服务商 ID");
     }
-    await this.models.logout(providerId);
+    const result = authType
+      ? await this.credentials.deleteIfType(trimmedProvider, authType)
+      : await this.credentials.deleteWithResult(trimmedProvider);
     await this.emitCatalog();
+    return result;
   }
 
-  async setApiKey(providerId: string, apiKey: string): Promise<void> {
+  async setApiKey(
+    providerId: string,
+    apiKey: string
+  ): Promise<{ providerId: string; cleared: boolean }> {
+    const trimmedProvider = providerId?.trim();
+    if (!trimmedProvider) {
+      throw new Error("未指定服务商 ID");
+    }
+    const provider = this.models.getProvider(trimmedProvider);
+    if (!provider || !provider.auth.apiKey) {
+      throw new Error(`服务商 "${trimmedProvider}" 不支持 API Key 通道`);
+    }
     const trimmed = apiKey.trim();
     if (!trimmed) {
-      await this.models.logout(providerId);
+      await this.credentials.deleteIfType(trimmedProvider, "api_key");
     } else {
-      await this.credentials.modify(providerId, async () => ({
+      await this.credentials.modify(trimmedProvider, async () => ({
         type: "api_key",
         key: trimmed,
       }));
     }
     await this.emitCatalog();
+    return { providerId: trimmedProvider, cleared: !trimmed };
   }
 }

@@ -1,8 +1,19 @@
-export type LlmApiProtocol =
+export type CustomApiProtocol =
   | "openai-completions"
   | "openai-responses"
   | "anthropic-messages"
   | "google-generative-ai";
+
+export type BuiltinApiProtocol =
+  | CustomApiProtocol
+  | "openai-codex-responses"
+  | "azure-openai-responses"
+  | "bedrock-converse-stream"
+  | "google-vertex"
+  | "mistral-conversations"
+  | "pi-messages";
+
+export type ModelApiProtocol = BuiltinApiProtocol;
 
 export type ProviderMode = "oauth" | "apikey" | "custom";
 
@@ -12,7 +23,7 @@ export interface ProviderConfig {
   mode: ProviderMode;
   id: string;
   name: string;
-  api: LlmApiProtocol;
+  api: ModelApiProtocol;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -23,7 +34,7 @@ export interface ProviderConfig {
 export interface CatalogModelInfo {
   id: string;
   name: string;
-  api: string;
+  api: ModelApiProtocol;
   reasoning: boolean;
   contextWindow: number;
   maxTokens: number;
@@ -39,13 +50,20 @@ export interface ProviderCatalogItem {
   hasApiKey: boolean;
   oauthAuthenticated: boolean;
   hasStoredApiKey: boolean;
-  envAuthSource?: string;
+  /** Genuine environment-variable API key / token name (e.g. ANTHROPIC_API_KEY). */
+  envApiKeySource?: string;
+  /** Ambient SDK identity / role / profile (e.g. gcloud ADC, ECS task role, AWS_PROFILE). */
+  ambientAuthSource?: string;
   apiKeyAuthenticated: boolean;
-  apiKeySource?: string;
   authenticated: boolean;
   authType?: "oauth" | "api_key";
   authSource?: string;
-  models: CatalogModelInfo[];
+  /** Per-channel isolated probe errors (distinct from unauthenticated). */
+  oauthProbeError?: string;
+  apiKeyProbeError?: string;
+  /** Per-channel available model lists. */
+  oauthModels: CatalogModelInfo[];
+  apiKeyModels: CatalogModelInfo[];
 }
 
 export interface AuthPromptOption {

@@ -7,6 +7,7 @@ import {
 import { PiAuthManager } from "./authManager.js";
 import {
   emitEvent,
+  isProviderMode,
   type RpcCommand,
   type SidecarProviderConfig,
 } from "./protocol.js";
@@ -26,6 +27,7 @@ import {
   piModels,
   resolveActiveModel,
   testPiConnection,
+  validateAndResolveActiveModel,
 } from "./streamRouter.js";
 import { createOneDocTools, HostToolBridge } from "./tools.js";
 
@@ -33,7 +35,7 @@ let config: SidecarProviderConfig = {
   mode: "builtin",
   provider: "anthropic",
   api: "anthropic-messages",
-  baseUrl: "https://api.anthropic.com",
+  baseUrl: "",
   apiKey: "",
   model: "claude-sonnet-4-5",
   temperature: 0.4,
@@ -217,22 +219,22 @@ function emitState(): void {
   });
 }
 
-async function handleCommand(cmd: RpcCommand): Promise<void> {
+async function handleCommand(cmd: RpcCommand): Promise<unknown> {
   switch (cmd.type) {
     case "configure": {
-      if (cmd.docKey !== undefined) {
-        currentDocKey = cmd.docKey ?? null;
+      if (!isProviderMode(cmd.mode)) {
+        throw new Error(`不支持的接入通道 mode: ${String(cmd.mode)}`);
       }
-      if (cmd.sessionId) {
-        currentSessionId = cmd.sessionId;
-      }
-      config = {
+      const nextDocKey =
+        cmd.docKey !== undefined ? cmd.docKey ?? null : currentDocKey;
+      const nextSessionId = cmd.sessionId || currentSessionId;
+      const candidateConfig: SidecarProviderConfig = {
         ...config,
-        mode: cmd.mode ?? config.mode,
+        mode: cmd.mode,
         provider: cmd.provider,
         api: cmd.api,
-        baseUrl: cmd.baseUrl,
-        apiKey: cmd.apiKey,
+        baseUrl: cmd.mode === "custom" ? cmd.baseUrl : "",
+        apiKey: cmd.mode === "custom" ? cmd.apiKey : "",
         model: cmd.model,
         temperature: cmd.temperature,
         thinkingLevel: cmd.thinkingLevel,
@@ -240,44 +242,57 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           cmd.workspacePath !== undefined
             ? cmd.workspacePath
             : config.workspacePath,
-        sessionId: cmd.sessionId ?? currentSessionId,
-        docKey: currentDocKey,
+        sessionId: nextSessionId,
+        docKey: nextDocKey,
       };
-      agent.state.model = resolveActiveModel(config);
+
+      // Validate (mode, provider, model, custom URL/protocol) BEFORE mutating active state
+      const resolvedModel = await validateAndResolveActiveModel(candidateConfig);
+
+      currentDocKey = nextDocKey;
+      currentSessionId = nextSessionId;
+      config = {
+        ...candidateConfig,
+        api: resolvedModel.api as SidecarProviderConfig["api"],
+        model: resolvedModel.id,
+      };
+      agent.state.model = resolvedModel;
       agent.state.thinkingLevel = config.thinkingLevel;
       agent.sessionId = currentSessionId;
       emitState();
-      break;
+      return {
+        mode: config.mode,
+        provider: config.provider,
+        model: resolvedModel.id,
+        api: resolvedModel.api,
+      };
     }
 
     case "list_providers": {
-      await authManager.emitCatalog();
-      break;
+      return await authManager.emitCatalog();
     }
 
     case "login_start": {
       authManager.startLogin(cmd.loginId, cmd.providerId, cmd.authType);
-      break;
+      return undefined;
     }
 
     case "login_prompt_response": {
       authManager.respondPrompt(cmd.promptId, cmd.value, cmd.cancelled);
-      break;
+      return undefined;
     }
 
     case "login_cancel": {
       authManager.cancelLogin(cmd.loginId);
-      break;
+      return undefined;
     }
 
     case "logout": {
-      await authManager.logout(cmd.providerId, cmd.authType);
-      break;
+      return await authManager.logout(cmd.providerId, cmd.authType);
     }
 
     case "set_api_key": {
-      await authManager.setApiKey(cmd.providerId, cmd.apiKey);
-      break;
+      return await authManager.setApiKey(cmd.providerId, cmd.apiKey);
     }
 
     case "prompt": {
@@ -287,7 +302,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           content: [{ type: "text", text: cmd.message }],
           timestamp: Date.now(),
         });
-        return;
+        return undefined;
       }
       setLeadingSystemPrompt(cmd.systemPrompt);
       void agent.prompt(cmd.message).catch((err) => {
@@ -299,7 +314,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           },
         });
       });
-      break;
+      return undefined;
     }
 
     case "steer": {
@@ -308,7 +323,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         content: [{ type: "text", text: cmd.message }],
         timestamp: Date.now(),
       });
-      break;
+      return undefined;
     }
 
     case "follow_up": {
@@ -317,18 +332,17 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         content: [{ type: "text", text: cmd.message }],
         timestamp: Date.now(),
       });
-      break;
+      return undefined;
     }
 
     case "abort": {
       agent.abort();
-      break;
+      return undefined;
     }
 
     case "compact": {
       if (agent.state.isStreaming) {
-        emitEvent({ type: "error", error: "生成进行中，无法立即压缩上下文" });
-        return;
+        throw new Error("生成进行中，无法立即压缩上下文");
       }
       const res = await compactAgentTranscript({
         messages: agent.state.messages,
@@ -344,7 +358,10 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         summary: res.summary,
         messageCount: res.compactedMessages.length,
       });
-      break;
+      return {
+        removedCount: res.removedCount,
+        messageCount: res.compactedMessages.length,
+      };
     }
 
     case "reset": {
@@ -365,7 +382,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
       agent.sessionId = currentSessionId;
       lastPersistedCount = agent.state.messages.length;
       emitState();
-      break;
+      return { sessionId: currentSessionId, docKey: currentDocKey };
     }
 
     case "list_sessions": {
@@ -375,7 +392,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           : config.workspacePath;
       const sessions = listSessions(wsPath, cmd.docKey);
       emitEvent({ type: "sessions_list", sessions });
-      break;
+      return undefined;
     }
 
     case "load_session": {
@@ -384,13 +401,11 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
           ? cmd.workspacePath
           : config.workspacePath;
       if (!wsPath) {
-        emitEvent({ type: "error", error: "未指定工作区路径，无法加载历史会话" });
-        break;
+        throw new Error("未指定工作区路径，无法加载历史会话");
       }
       const initialLoaded = loadSession(wsPath, cmd.sessionId);
       if (!initialLoaded) {
-        emitEvent({ type: "error", error: `未找到历史会话: ${cmd.sessionId}` });
-        break;
+        throw new Error(`未找到历史会话: ${cmd.sessionId}`);
       }
       if (agent.state.isStreaming) {
         agent.abort();
@@ -427,7 +442,7 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         messages: loaded.uiMessages,
       });
       emitState();
-      break;
+      return { sessionId: currentSessionId, docKey: currentDocKey };
     }
 
     case "delete_session": {
@@ -438,17 +453,18 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
       deleteSession(wsPath, cmd.sessionId);
       const sessions = listSessions(wsPath, cmd.docKey);
       emitEvent({ type: "sessions_list", sessions });
-      break;
+      return { sessionId: cmd.sessionId };
     }
 
     case "get_state": {
       emitState();
-      break;
+      return undefined;
     }
 
     case "test_connection": {
+      const mode = cmd.mode !== undefined ? cmd.mode : config.mode;
       const res = await testPiConnection({
-        mode: cmd.mode ?? config.mode,
+        mode,
         provider: cmd.provider,
         api: cmd.api,
         baseUrl: cmd.baseUrl,
@@ -461,12 +477,12 @@ async function handleCommand(cmd: RpcCommand): Promise<void> {
         ok: res.ok,
         message: res.message,
       });
-      break;
+      return undefined;
     }
 
     case "tool_call_result": {
       bridge.resolveHostResult(cmd.callId, cmd.result, cmd.isError);
-      break;
+      return undefined;
     }
   }
 }
@@ -479,20 +495,55 @@ const rl = readline.createInterface({
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
+  let parsed: RpcCommand;
   try {
-    const cmd = JSON.parse(trimmed) as RpcCommand;
-    void handleCommand(cmd).catch((err) => {
-      emitEvent({
-        type: "error",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
+    parsed = JSON.parse(trimmed) as RpcCommand;
   } catch (err) {
     emitEvent({
       type: "error",
       error: `无效 RPC 指令 JSON: ${err instanceof Error ? err.message : String(err)}`,
     });
+    return;
   }
+
+  const requestId =
+    "requestId" in parsed &&
+    typeof parsed.requestId === "string" &&
+    parsed.requestId.trim() &&
+    parsed.type !== "test_connection"
+      ? parsed.requestId
+      : undefined;
+
+  void handleCommand(parsed).then(
+    (data) => {
+      if (requestId) {
+        emitEvent({
+          type: "command_result",
+          requestId,
+          command: parsed.type,
+          ok: true,
+          ...(data !== undefined ? { data } : {}),
+        });
+      }
+    },
+    (err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      if (requestId) {
+        emitEvent({
+          type: "command_result",
+          requestId,
+          command: parsed.type,
+          ok: false,
+          error: message,
+        });
+      } else {
+        emitEvent({
+          type: "error",
+          error: message,
+        });
+      }
+    }
+  );
 });
 
 rl.on("close", () => {

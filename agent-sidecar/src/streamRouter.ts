@@ -3,6 +3,7 @@ import {
   createProvider,
   type Api,
   type Context,
+  type Credential,
   type CredentialStore,
   type Model,
   type MutableModels,
@@ -16,11 +17,15 @@ import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as googleApi from "@earendil-works/pi-ai/api/google-generative-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { FileCredentialStore, getAuthFilePath } from "./credentialStore.js";
-import type {
-  ProviderMode,
-  ProviderSummary,
-  SidecarProviderConfig,
-  SupportedApi,
+import {
+  isCustomApiProtocol,
+  isProviderMode,
+  type CatalogModelSummary,
+  type CustomApiProtocol,
+  type ModelApiProtocol,
+  type ProviderMode,
+  type ProviderSummary,
+  type SidecarProviderConfig,
 } from "./protocol.js";
 
 const CUSTOM_PROVIDER_ID = "custom-endpoint";
@@ -50,27 +55,62 @@ const POPULAR_KEY_PRIORITY = [
   "mistral",
 ];
 
-export const credentialStore = new FileCredentialStore();
-export const piModels: MutableModels = builtinModels({
-  credentials: credentialStore,
-});
+/**
+ * Ambient identity / role / profile sources returned by @earendil-works/pi-ai
+ * providers (e.g., Vertex ADC, Bedrock ECS/IAM/profile, Anthropic WIF).
+ * These are NOT environment-variable API keys and must never be labeled or
+ * auto-adopted as env API keys.
+ */
+const AMBIENT_AUTH_SOURCES = new Set([
+  "gcloud application default credentials",
+  "ECS task role",
+  "web identity token",
+  "AWS access keys",
+  "AWS_PROFILE",
+  "workload identity federation",
+]);
 
-const apiKeyOnlyStore: CredentialStore = {
-  async read(providerId, options) {
-    const cred = await credentialStore.read(providerId, options);
-    return cred?.type === "api_key" ? cred : undefined;
-  },
-  async list(options) {
-    const items = await credentialStore.list(options);
-    return items.filter((item) => item.type === "api_key");
-  },
-  modify(providerId, fn, options) {
-    return credentialStore.modify(providerId, fn, options);
-  },
-  delete(providerId, options) {
-    return credentialStore.delete(providerId, options);
-  },
-};
+const ENV_VAR_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
+
+export function classifyNonStoredApiAuth(source: string | undefined): {
+  envApiKeySource?: string;
+  ambientAuthSource?: string;
+} {
+  if (!source) return {};
+  const trimmed = source.trim();
+  if (!trimmed || trimmed === "stored credential" || trimmed === "OAuth") {
+    return {};
+  }
+  if (AMBIENT_AUTH_SOURCES.has(trimmed)) {
+    return { ambientAuthSource: trimmed };
+  }
+  if (ENV_VAR_NAME_RE.test(trimmed)) {
+    return { envApiKeySource: trimmed };
+  }
+  return { ambientAuthSource: trimmed };
+}
+
+function createScopedCredentialStore(
+  base: CredentialStore,
+  allowedType: "oauth" | "api_key"
+): CredentialStore {
+  return {
+    async read(providerId, options) {
+      const cred = await base.read(providerId, options);
+      return cred?.type === allowedType ? cred : undefined;
+    },
+    async list(options) {
+      const items = await base.list(options);
+      return items.filter((item) => item.type === allowedType);
+    },
+    modify(providerId, fn, options) {
+      return base.modify(providerId, fn, options);
+    },
+    delete(providerId, options) {
+      return base.delete(providerId, options);
+    },
+  };
+}
 
 const emptyCredentialStore: CredentialStore = {
   async read() {
@@ -85,52 +125,109 @@ const emptyCredentialStore: CredentialStore = {
   async delete() {},
 };
 
-export const oauthModels: MutableModels = createModels({
-  credentials: credentialStore,
-});
-export const apiKeyModels: MutableModels = createModels({
-  credentials: apiKeyOnlyStore,
-});
-const envOnlyModels: MutableModels = createModels({
-  credentials: emptyCredentialStore,
-});
-
-for (const p of piModels.getProviders()) {
-  if (p.auth.oauth) {
-    oauthModels.setProvider({ ...p, auth: { oauth: p.auth.oauth } });
-  }
-  if (p.auth.apiKey) {
-    apiKeyModels.setProvider({ ...p, auth: { apiKey: p.auth.apiKey } });
-    envOnlyModels.setProvider({ ...p, auth: { apiKey: p.auth.apiKey } });
-  }
+export interface ChannelRegistries {
+  credentials: CredentialStore;
+  authFilePath: () => string;
+  piModels: MutableModels;
+  oauthModels: MutableModels;
+  apiKeyModels: MutableModels;
+  envOnlyModels: MutableModels;
+  customModels: MutableModels;
 }
 
-function getModelsForMode(mode?: ProviderMode): MutableModels {
+export function createChannelRegistries(
+  store: CredentialStore,
+  authFilePath: () => string = getAuthFilePath
+): ChannelRegistries {
+  const fullModels: MutableModels = builtinModels({ credentials: store });
+  const oauthStore = createScopedCredentialStore(store, "oauth");
+  const apiKeyStore = createScopedCredentialStore(store, "api_key");
+
+  const oauthReg: MutableModels = createModels({ credentials: oauthStore });
+  const apiKeyReg: MutableModels = createModels({ credentials: apiKeyStore });
+  const envReg: MutableModels = createModels({
+    credentials: emptyCredentialStore,
+  });
+  const customReg: MutableModels = createModels({
+    credentials: emptyCredentialStore,
+  });
+
+  for (const p of fullModels.getProviders()) {
+    if (p.auth.oauth) {
+      oauthReg.setProvider({ ...p, auth: { oauth: p.auth.oauth } });
+    }
+    if (p.auth.apiKey) {
+      apiKeyReg.setProvider({ ...p, auth: { apiKey: p.auth.apiKey } });
+      envReg.setProvider({ ...p, auth: { apiKey: p.auth.apiKey } });
+    }
+  }
+
+  return {
+    credentials: store,
+    authFilePath,
+    piModels: fullModels,
+    oauthModels: oauthReg,
+    apiKeyModels: apiKeyReg,
+    envOnlyModels: envReg,
+    customModels: customReg,
+  };
+}
+
+export const credentialStore = new FileCredentialStore();
+const defaultRegistries = createChannelRegistries(credentialStore, () =>
+  credentialStore.getFilePath()
+);
+export const piModels: MutableModels = defaultRegistries.piModels;
+
+function getModelsForMode(
+  mode: ProviderMode,
+  registries: ChannelRegistries = defaultRegistries
+): MutableModels {
   switch (mode) {
     case "oauth":
-      return oauthModels;
+      return registries.oauthModels;
     case "apikey":
-      return apiKeyModels;
+      return registries.apiKeyModels;
     case "custom":
+      return registries.customModels;
     case "builtin":
-    default:
-      return piModels;
+      // Explicit legacy compatibility entry only; never reached via unknown mode fallback
+      return registries.piModels;
   }
+  throw new Error(`不支持的接入通道 mode: ${String(mode)}`);
 }
 
-export function normalizeBaseUrl(api: SupportedApi, baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+function validateCustomBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error("请先填写私有端点 Base URL");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `私有端点 Base URL 格式无效（需要完整 http:// 或 https:// 地址）: ${trimmed}`
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`私有端点 Base URL 仅支持 http/https 协议: ${trimmed}`);
+  }
+  if (!parsed.hostname) {
+    throw new Error(`私有端点 Base URL 缺少有效主机名: ${trimmed}`);
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+function normalizeCustomBaseUrl(api: CustomApiProtocol, baseUrl: string): string {
+  const clean = validateCustomBaseUrl(baseUrl);
   if (api === "anthropic-messages") {
-    const clean = trimmed || "https://api.anthropic.com";
     return clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
   }
-  if (api === "google-generative-ai") {
-    return trimmed || "https://generativelanguage.googleapis.com/v1beta";
-  }
-  return trimmed || "https://api.openai.com/v1";
+  return clean;
 }
 
-function getApiStreams(api: SupportedApi): ProviderStreams {
+function getApiStreams(api: CustomApiProtocol): ProviderStreams {
   switch (api) {
     case "openai-responses":
       return {
@@ -149,7 +246,6 @@ function getApiStreams(api: SupportedApi): ProviderStreams {
         streamSimple: googleApi.streamSimple as ProviderStreams["streamSimple"],
       };
     case "openai-completions":
-    default:
       return {
         stream: openAICompletionsApi.stream as ProviderStreams["stream"],
         streamSimple:
@@ -158,17 +254,28 @@ function getApiStreams(api: SupportedApi): ProviderStreams {
   }
 }
 
-export function syncCustomProvider(cfg: {
-  api: SupportedApi;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  thinkingLevel?: string;
-}): Model<Api> {
-  const modelId = cfg.model.trim() || "deepseek-chat";
-  const baseUrl = normalizeBaseUrl(cfg.api, cfg.baseUrl);
+function syncCustomProvider(
+  cfg: {
+    api: ModelApiProtocol;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    thinkingLevel?: string;
+  },
+  registries: ChannelRegistries = defaultRegistries
+): Model<Api> {
+  if (!isCustomApiProtocol(cfg.api)) {
+    throw new Error(
+      `私有端点不支持协议 "${String(cfg.api)}"，可选值：openai-completions / openai-responses / anthropic-messages / google-generative-ai`
+    );
+  }
+  const modelId = cfg.model?.trim();
+  if (!modelId) {
+    throw new Error("请先填写私有端点模型 ID");
+  }
+  const baseUrl = normalizeCustomBaseUrl(cfg.api, cfg.baseUrl ?? "");
   const resolvedKey = cfg.apiKey?.trim() || "ollama";
-  const model: Model<SupportedApi> = {
+  const model: Model<CustomApiProtocol> = {
     id: modelId,
     name: modelId,
     api: cfg.api,
@@ -181,7 +288,7 @@ export function syncCustomProvider(cfg: {
     maxTokens: 8192,
   };
 
-  piModels.setProvider(
+  registries.customModels.setProvider(
     createProvider({
       id: CUSTOM_PROVIDER_ID,
       name: "自定义兼容接口",
@@ -203,114 +310,223 @@ export function syncCustomProvider(cfg: {
   return model as Model<Api>;
 }
 
-export function resolveActiveModel(cfg: {
-  mode?: ProviderMode;
+export interface ResolveModelInput {
+  mode: ProviderMode;
   provider: string;
-  api: SupportedApi;
+  api: ModelApiProtocol;
   baseUrl: string;
   apiKey: string;
   model: string;
   thinkingLevel?: string;
-}): Model<Api> {
-  const mode: ProviderMode = cfg.mode ?? "builtin";
-  if (mode === "custom") {
-    return syncCustomProvider(cfg);
-  }
-
-  const registry = getModelsForMode(mode);
-  const providerId = cfg.provider || "anthropic";
-  const provider = registry.getProvider(providerId);
-  if (!provider) {
-    const fallbackProvider = piModels.getProvider(providerId);
-    if (!fallbackProvider) {
-      return syncCustomProvider(cfg);
-    }
-    const exactFallback = piModels.getModel(providerId, cfg.model);
-    if (exactFallback) return exactFallback;
-    const listFallback = fallbackProvider.getModels();
-    if (listFallback.length > 0) {
-      const first = listFallback[0];
-      if (cfg.model.trim()) {
-        return {
-          ...first,
-          id: cfg.model.trim(),
-          name: cfg.model.trim(),
-        };
-      }
-      return first;
-    }
-    return syncCustomProvider({ ...cfg, model: cfg.model || "default" });
-  }
-
-  const exact = registry.getModel(providerId, cfg.model);
-  if (exact) return exact;
-
-  const list = provider.getModels();
-  if (list.length > 0) {
-    const first = list[0];
-    if (cfg.model.trim()) {
-      return {
-        ...first,
-        id: cfg.model.trim(),
-        name: cfg.model.trim(),
-      };
-    }
-    return first;
-  }
-
-  return syncCustomProvider({ ...cfg, model: cfg.model || "default" });
 }
 
-export async function listProvidersCatalog(): Promise<{
+/**
+ * Strictly resolves (mode, provider, model) against the exact target channel
+ * registry. Never silently falls back across channels or to custom-endpoint.
+ */
+export function resolveActiveModel(
+  cfg: ResolveModelInput,
+  registries: ChannelRegistries = defaultRegistries
+): Model<Api> {
+  if (!isProviderMode(cfg.mode)) {
+    throw new Error(`不支持的接入通道 mode: ${String(cfg.mode)}`);
+  }
+
+  if (cfg.mode === "custom") {
+    return syncCustomProvider(cfg, registries);
+  }
+
+  const providerId = cfg.provider?.trim();
+  if (!providerId) {
+    throw new Error("未指定服务商 ID");
+  }
+
+  const modelId = cfg.model?.trim();
+  if (!modelId) {
+    throw new Error("未指定模型 ID");
+  }
+
+  const registry = getModelsForMode(cfg.mode, registries);
+  const provider = registry.getProvider(providerId);
+  if (!provider) {
+    const channelName =
+      cfg.mode === "oauth"
+        ? "OAuth 订阅账号"
+        : cfg.mode === "apikey"
+        ? "API Key"
+        : "内置";
+    throw new Error(`服务商 "${providerId}" 不支持${channelName}通道`);
+  }
+
+  const exact = registry.getModel(providerId, modelId);
+  if (!exact) {
+    throw new Error(
+      `服务商 "${providerId}" 在 ${cfg.mode} 通道中不支持模型 "${modelId}"`
+    );
+  }
+
+  return exact;
+}
+
+/**
+ * Async validation used by `configure` and `test_connection`:
+ * validates `(mode, provider, model)` strictly in the target channel registry,
+ * and if the provider filters models by that channel's active credential
+ * (e.g. GitHub Copilot OAuth `availableModelIds`), verifies membership there too.
+ */
+export async function validateAndResolveActiveModel(
+  cfg: ResolveModelInput,
+  registries: ChannelRegistries = defaultRegistries
+): Promise<Model<Api>> {
+  const model = resolveActiveModel(cfg, registries);
+  if (cfg.mode === "oauth" || cfg.mode === "apikey") {
+    const registry = getModelsForMode(cfg.mode, registries);
+    const provider = registry.getProvider(model.provider);
+    if (provider?.filterModels) {
+      const stored = await registries.credentials.read(model.provider);
+      const channelCred: Credential | undefined =
+        cfg.mode === "oauth"
+          ? stored?.type === "oauth"
+            ? stored
+            : undefined
+          : stored?.type === "api_key"
+          ? stored
+          : undefined;
+      if (channelCred) {
+        const allowed = provider.filterModels(provider.getModels(), channelCred);
+        if (!allowed.some((m) => m.id === model.id)) {
+          throw new Error(
+            `模型 "${model.id}" 不在当前 "${model.provider}" (${cfg.mode}) 凭证允许的模型列表中`
+          );
+        }
+      }
+    }
+  }
+  return model;
+}
+
+function toCatalogModels(models: readonly Model<Api>[]): CatalogModelSummary[] {
+  return models.map((m) => ({
+    id: m.id,
+    name: m.name,
+    api: m.api as ModelApiProtocol,
+    reasoning: Boolean(m.reasoning),
+    contextWindow: m.contextWindow,
+    maxTokens: m.maxTokens,
+  }));
+}
+
+function formatErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export async function listProvidersCatalog(
+  registries: ChannelRegistries = defaultRegistries
+): Promise<{
   authFilePath: string;
+  authStoreError?: string;
   providers: ProviderSummary[];
 }> {
-  const all = piModels
+  const all = registries.piModels
     .getProviders()
     .filter((p) => p.id !== CUSTOM_PROVIDER_ID);
 
-  const summaries: ProviderSummary[] = await Promise.all(
-    all.map(async (p) => {
-      let check: Awaited<ReturnType<typeof piModels.checkAuth>> = undefined;
-      let cred: Awaited<ReturnType<typeof credentialStore.read>> = undefined;
-      let envCheck: Awaited<ReturnType<typeof envOnlyModels.checkAuth>> =
-        undefined;
-      try {
-        [check, cred, envCheck] = await Promise.all([
-          piModels.checkAuth(p.id),
-          credentialStore.read(p.id),
-          p.auth.apiKey
-            ? envOnlyModels.checkAuth(p.id)
-            : Promise.resolve(undefined),
-        ]);
-      } catch {
-        // best-effort status check
+  let authStoreError: string | undefined;
+
+  const settledProviders = await Promise.allSettled(
+    all.map(async (p): Promise<ProviderSummary> => {
+      const [credRes, oauthRes, apiKeyRes, envRes] = await Promise.allSettled([
+        registries.credentials.read(p.id),
+        p.auth.oauth
+          ? registries.oauthModels.checkAuth(p.id)
+          : Promise.resolve(undefined),
+        p.auth.apiKey
+          ? registries.apiKeyModels.checkAuth(p.id)
+          : Promise.resolve(undefined),
+        p.auth.apiKey
+          ? registries.envOnlyModels.checkAuth(p.id)
+          : Promise.resolve(undefined),
+      ]);
+
+      let cred: Credential | undefined;
+      let credError: string | undefined;
+      if (credRes.status === "fulfilled") {
+        cred = credRes.value;
+      } else {
+        credError = formatErr(credRes.reason);
+        if (!authStoreError) {
+          authStoreError = credError;
+        }
       }
 
+      let oauthProbeError: string | undefined;
+      let oauthAuthenticated = false;
+      if (p.auth.oauth) {
+        if (oauthRes.status === "fulfilled") {
+          oauthAuthenticated = Boolean(oauthRes.value);
+        } else {
+          oauthProbeError = formatErr(oauthRes.reason);
+        }
+        if (!oauthProbeError && credError) {
+          oauthProbeError = credError;
+        }
+      }
+
+      const hasStoredApiKey = Boolean(p.auth.apiKey && cred?.type === "api_key");
+
+      let apiKeyProbeError: string | undefined;
+      let envApiKeySource: string | undefined;
+      let ambientAuthSource: string | undefined;
+      if (p.auth.apiKey) {
+        if (envRes.status === "fulfilled") {
+          const classified = classifyNonStoredApiAuth(envRes.value?.source);
+          envApiKeySource = classified.envApiKeySource;
+          ambientAuthSource = classified.ambientAuthSource;
+        } else {
+          apiKeyProbeError = formatErr(envRes.reason);
+        }
+        if (apiKeyRes.status === "rejected" && !apiKeyProbeError) {
+          apiKeyProbeError = formatErr(apiKeyRes.reason);
+        }
+        if (credError && !apiKeyProbeError) {
+          apiKeyProbeError = credError;
+        }
+      }
+
+      const apiKeyAuthenticated = Boolean(
+        p.auth.apiKey &&
+          apiKeyRes.status === "fulfilled" &&
+          Boolean(apiKeyRes.value)
+      );
+
+      // Channel-independent model lists: never let one channel's credential
+      // (e.g. GitHub Copilot OAuth availableModelIds) truncate the other channel!
       const rawModels = p.getModels();
-      const filteredModels =
-        check && p.filterModels ? p.filterModels(rawModels, cred) : rawModels;
+      const oauthCred = cred?.type === "oauth" ? cred : undefined;
+      const apiKeyCred = cred?.type === "api_key" ? cred : undefined;
 
-      const models = filteredModels.map((m) => ({
-        id: m.id,
-        name: m.name,
-        api: m.api,
-        reasoning: Boolean(m.reasoning),
-        contextWindow: m.contextWindow,
-        maxTokens: m.maxTokens,
-      }));
+      const oauthFiltered = p.auth.oauth
+        ? oauthAuthenticated && p.filterModels
+          ? p.filterModels(rawModels, oauthCred)
+          : rawModels
+        : [];
+      const apiKeyFiltered = p.auth.apiKey
+        ? apiKeyAuthenticated && p.filterModels
+          ? p.filterModels(rawModels, apiKeyCred)
+          : rawModels
+        : [];
 
-      const oauthAuthenticated = Boolean(
-        p.auth.oauth && cred?.type === "oauth"
-      );
-      const hasStoredApiKey = Boolean(
-        p.auth.apiKey && cred?.type === "api_key"
-      );
-      const envAuthSource = p.auth.apiKey ? envCheck?.source : undefined;
-      const apiKeyAuthenticated = Boolean(hasStoredApiKey || envAuthSource);
-      const apiKeySource = hasStoredApiKey
-        ? "本地凭证 (auth.json)"
-        : envAuthSource;
+      const authenticated = oauthAuthenticated || apiKeyAuthenticated;
+      const authType: "oauth" | "api_key" | undefined = oauthAuthenticated
+        ? "oauth"
+        : apiKeyAuthenticated
+        ? "api_key"
+        : undefined;
+      const authSource = oauthAuthenticated
+        ? "OAuth"
+        : hasStoredApiKey
+        ? "stored credential"
+        : envApiKeySource ?? ambientAuthSource;
 
       return {
         id: p.id,
@@ -322,16 +538,45 @@ export async function listProvidersCatalog(): Promise<{
         hasApiKey: Boolean(p.auth.apiKey),
         oauthAuthenticated,
         hasStoredApiKey,
-        envAuthSource,
+        ...(envApiKeySource ? { envApiKeySource } : {}),
+        ...(ambientAuthSource ? { ambientAuthSource } : {}),
         apiKeyAuthenticated,
-        apiKeySource,
-        authenticated: Boolean(check),
-        authType: check?.type,
-        authSource: check?.source,
-        models,
+        authenticated,
+        ...(authType ? { authType } : {}),
+        ...(authSource ? { authSource } : {}),
+        ...(oauthProbeError ? { oauthProbeError } : {}),
+        ...(apiKeyProbeError ? { apiKeyProbeError } : {}),
+        oauthModels: toCatalogModels(oauthFiltered),
+        apiKeyModels: toCatalogModels(apiKeyFiltered),
       };
     })
   );
+
+  const summaries: ProviderSummary[] = settledProviders.map((res, idx) => {
+    if (res.status === "fulfilled") {
+      return res.value;
+    }
+    const p = all[idx];
+    const errMsg = formatErr(res.reason);
+    const rawModels = p.getModels();
+    return {
+      id: p.id,
+      name: p.name,
+      hasOAuth: Boolean(p.auth.oauth),
+      oauthName: p.auth.oauth?.name,
+      oauthLabel: p.auth.oauth?.loginLabel,
+      isSubscription: p.auth.oauth?.isSubscription,
+      hasApiKey: Boolean(p.auth.apiKey),
+      oauthAuthenticated: false,
+      hasStoredApiKey: false,
+      apiKeyAuthenticated: false,
+      authenticated: false,
+      ...(p.auth.oauth ? { oauthProbeError: errMsg } : {}),
+      ...(p.auth.apiKey ? { apiKeyProbeError: errMsg } : {}),
+      oauthModels: p.auth.oauth ? toCatalogModels(rawModels) : [],
+      apiKeyModels: p.auth.apiKey ? toCatalogModels(rawModels) : [],
+    };
+  });
 
   summaries.sort((a, b) => {
     const aAuth = a.authenticated ? 0 : 1;
@@ -358,7 +603,8 @@ export async function listProvidersCatalog(): Promise<{
   });
 
   return {
-    authFilePath: getAuthFilePath(),
+    authFilePath: registries.authFilePath(),
+    ...(authStoreError ? { authStoreError } : {}),
     providers: summaries,
   };
 }
@@ -368,7 +614,8 @@ export async function listProvidersCatalog(): Promise<{
  * prioritizes `options.apiKey` over stored OAuth tokens in FileCredentialStore.
  */
 export function createPiStreamFn(
-  getConfig: () => SidecarProviderConfig
+  getConfig: () => SidecarProviderConfig,
+  registries: ChannelRegistries = defaultRegistries
 ): StreamFn {
   return (model, context, options) => {
     const cfg = getConfig();
@@ -376,7 +623,7 @@ export function createPiStreamFn(
       ...options,
       temperature: options?.temperature ?? cfg.temperature,
     };
-    return getModelsForMode(cfg.mode).streamSimple(
+    return getModelsForMode(cfg.mode, registries).streamSimple(
       model,
       context as unknown as Context,
       mergedOptions
@@ -384,57 +631,57 @@ export function createPiStreamFn(
   };
 }
 
-export async function testPiConnection(cfg: {
-  mode?: ProviderMode;
-  provider: string;
-  api: SupportedApi;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}): Promise<{ ok: boolean; message: string }> {
-  const mode: ProviderMode = cfg.mode ?? "builtin";
+export async function testPiConnection(
+  cfg: {
+    mode: ProviderMode;
+    provider: string;
+    api: ModelApiProtocol;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+  },
+  registries: ChannelRegistries = defaultRegistries
+): Promise<{ ok: boolean; message: string }> {
   try {
-    let apiAuthSourceLabel = "API Key";
+    const model = await validateAndResolveActiveModel(
+      { ...cfg, thinkingLevel: "off" },
+      registries
+    );
+    let apiAuthSourceLabel = "API 凭证";
 
-    if (mode === "oauth") {
-      const provider = piModels.getProvider(cfg.provider);
-      const cred = await credentialStore.read(cfg.provider);
-      if (!provider?.auth.oauth || cred?.type !== "oauth") {
+    if (cfg.mode === "oauth") {
+      const oauthAuth = await registries.oauthModels.checkAuth(model.provider);
+      if (!oauthAuth) {
         return {
           ok: false,
           message:
             "尚未完成该服务商的订阅账号 OAuth 登录，请先在「订阅账号登录」中完成登录",
         };
       }
-    } else if (mode === "apikey") {
-      const apiAuth = await apiKeyModels.checkAuth(cfg.provider);
+    } else if (cfg.mode === "apikey") {
+      const apiAuth = await registries.apiKeyModels.checkAuth(model.provider);
       if (!apiAuth) {
         return {
           ok: false,
           message:
-            "未检测到该服务商的 API Key，请先保存本地密钥或配置对应环境变量",
+            "未检测到该服务商的 API Key 或有效环境身份，请先保存本地密钥或配置对应环境变量",
         };
       }
-      const cred = await credentialStore.read(cfg.provider);
+      const cred = await registries.credentials.read(model.provider);
       if (cred?.type === "api_key") {
         apiAuthSourceLabel = "本地 API Key";
       } else {
-        apiAuthSourceLabel = apiAuth.source
-          ? `环境变量 ${apiAuth.source}`
-          : "环境变量 API Key";
-      }
-    } else if (mode === "custom") {
-      if (!cfg.baseUrl?.trim()) {
-        return { ok: false, message: "请先填写私有端点 Base URL" };
-      }
-      if (!cfg.model?.trim()) {
-        return { ok: false, message: "请先填写模型 ID" };
+        const classified = classifyNonStoredApiAuth(apiAuth.source);
+        if (classified.envApiKeySource) {
+          apiAuthSourceLabel = `环境变量 ${classified.envApiKeySource}`;
+        } else if (classified.ambientAuthSource) {
+          apiAuthSourceLabel = `系统环境身份 (${classified.ambientAuthSource})`;
+        }
       }
     }
 
     const startedAt = Date.now();
-    const model = resolveActiveModel({ ...cfg, mode, thinkingLevel: "off" });
-    const stream = getModelsForMode(mode).streamSimple(
+    const stream = getModelsForMode(cfg.mode, registries).streamSimple(
       model,
       {
         systemPrompt: "You are a connectivity check assistant.",
@@ -460,19 +707,19 @@ export async function testPiConnection(cfg: {
       };
     }
 
-    if (mode === "oauth") {
+    if (cfg.mode === "oauth") {
       return {
         ok: true,
         message: `连接成功 · 订阅账号 OAuth (${model.provider} / ${model.id} · ${elapsedMs}ms)`,
       };
     }
-    if (mode === "apikey") {
+    if (cfg.mode === "apikey") {
       return {
         ok: true,
         message: `连接成功 · ${apiAuthSourceLabel} (${model.provider} / ${model.id} · ${elapsedMs}ms)`,
       };
     }
-    if (mode === "custom") {
+    if (cfg.mode === "custom") {
       return {
         ok: true,
         message: `连接成功 · 私有端点 (${model.id} · ${elapsedMs}ms)`,

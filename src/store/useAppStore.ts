@@ -6,8 +6,12 @@ import {
 } from "../presets/stylePresets";
 import { refreshAgentSessions, switchDocumentSession } from "../lib/agentEngine";
 import {
+  DEFAULT_PROVIDER_CONFIG as BASE_DEFAULT_PROVIDER_CONFIG,
   STORAGE_PROVIDER_KEY,
+  isCustomApiProtocol,
+  parseStoredProviderConfig,
   saveCustomEndpointDraft,
+  scrubLegacyCustomDraftApiKey,
 } from "../lib/providerUtils";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
@@ -273,49 +277,17 @@ function loadAutoSaveEnabled(): boolean {
   return true;
 }
 
-export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = {
-  mode: "oauth",
-  id: "anthropic",
-  name: "Anthropic (Claude Pro/Max)",
-  api: "anthropic-messages",
-  baseUrl: "",
-  apiKey: "",
-  model: "claude-sonnet-4-5",
-  temperature: 0.4,
-  thinkingLevel: "off",
-};
+export const DEFAULT_PROVIDER_CONFIG: ProviderConfig =
+  BASE_DEFAULT_PROVIDER_CONFIG;
 
 function loadProviderConfig(): ProviderConfig {
+  scrubLegacyCustomDraftApiKey();
   try {
     const raw = localStorage.getItem(STORAGE_PROVIDER_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ProviderConfig> & {
-        mode?: string;
-      };
-      let resolvedMode: ProviderConfig["mode"];
-      if (
-        parsed.mode === "oauth" ||
-        parsed.mode === "apikey" ||
-        parsed.mode === "custom"
-      ) {
-        resolvedMode = parsed.mode;
-      } else if (parsed.apiKey || (parsed.baseUrl && !parsed.id)) {
-        resolvedMode = "custom";
-      } else if (parsed.id === "openai-codex") {
-        resolvedMode = "oauth";
-      } else {
-        resolvedMode = "apikey";
-      }
-      return {
-        ...DEFAULT_PROVIDER_CONFIG,
-        ...parsed,
-        mode: resolvedMode,
-      };
-    }
+    return parseStoredProviderConfig(raw, DEFAULT_PROVIDER_CONFIG).config;
   } catch {
-    // ignore storage parse failure
+    return DEFAULT_PROVIDER_CONFIG;
   }
-  return DEFAULT_PROVIDER_CONFIG;
 }
 
 function loadLocalCustomStyles(): StyleProfile[] {
@@ -1378,23 +1350,38 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   setProviderConfig: (cfg) => {
+    const customApi = isCustomApiProtocol(cfg.api)
+      ? cfg.api
+      : "openai-completions";
+    const normalized: ProviderConfig =
+      cfg.mode === "custom"
+        ? {
+            ...cfg,
+            api: customApi,
+          }
+        : {
+            ...cfg,
+            baseUrl: "",
+            apiKey: "",
+          };
     try {
-      localStorage.setItem(STORAGE_PROVIDER_KEY, JSON.stringify(cfg));
-    } catch {
-      // ignore
+      localStorage.setItem(STORAGE_PROVIDER_KEY, JSON.stringify(normalized));
+    } catch (err) {
+      console.warn("[useAppStore] Failed to persist provider config:", err);
     }
-    if (cfg.mode === "custom") {
+    if (normalized.mode === "custom") {
       saveCustomEndpointDraft({
-        name: cfg.name,
-        api: cfg.api,
-        baseUrl: cfg.baseUrl,
-        apiKey: cfg.apiKey,
-        model: cfg.model,
-        temperature: cfg.temperature,
-        thinkingLevel: cfg.thinkingLevel,
+        name: normalized.name,
+        api: customApi,
+        baseUrl: normalized.baseUrl,
+        model: normalized.model,
+        temperature: normalized.temperature,
+        thinkingLevel: normalized.thinkingLevel,
       });
+    } else {
+      scrubLegacyCustomDraftApiKey();
     }
-    set({ providerConfig: cfg });
+    set({ providerConfig: normalized });
   },
 
   initInstalledStyles: async () => {
