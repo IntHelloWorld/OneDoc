@@ -2,7 +2,7 @@ use crate::common::fs_io::{hidden_command, hidden_program, to_abs_no_verbatim};
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::docx_compiler::compile_docx_to_file_with_assets;
-use crate::models::{DocDocument, StyleProfile, TextStyleSpec};
+use crate::models::{DocBlock, DocDocument, StyleProfile, TextRun, TextStyleSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -185,32 +185,25 @@ fn spec_css(
     css
 }
 
-fn render_runs_html(runs_val: Option<&serde_json::Value>) -> String {
-    let Some(arr) = runs_val.and_then(|v| v.as_array()) else {
-        return String::new();
-    };
+fn render_runs_html(runs: &[TextRun]) -> String {
     let mut out = String::new();
-    for r in arr {
-        let text = r.get("text").and_then(|v| v.as_str()).unwrap_or("");
-        let mut s = escape_html(text).replace('\n', "<br/>");
-        if r.get("code").and_then(|v| v.as_bool()).unwrap_or(false) {
+    for r in runs {
+        let mut s = escape_html(&r.text).replace('\n', "<br/>");
+        if r.code == Some(true) {
             s = format!(
                 "<code style=\"font-family:Consolas,monospace;background:#F1F5F9;padding:1px 4px;border-radius:3px;\">{s}</code>"
             );
         }
-        if r.get("bold").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if r.bold == Some(true) {
             s = format!("<strong>{s}</strong>");
         }
-        if r.get("italic").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if r.italic == Some(true) {
             s = format!("<em>{s}</em>");
         }
-        if r.get("underline")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        {
+        if r.underline == Some(true) {
             s = format!("<u>{s}</u>");
         }
-        if let Some(color) = r.get("color").and_then(|v| v.as_str()) {
+        if let Some(color) = r.color.as_deref() {
             let trimmed = color.trim();
             if is_safe_color_value(trimmed) {
                 s = format!("<span style=\"color:{}\">{s}</span>", escape_html(trimmed));
@@ -246,60 +239,58 @@ pub fn render_document_html_with_assets(
     let mut body = String::new();
 
     for block in &doc.blocks {
-        let val = serde_json::to_value(block).unwrap_or(serde_json::Value::Null);
-        let btype = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        match btype {
-            "title" => {
-                let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        match block {
+            DocBlock::Title { text, .. } => {
                 body.push_str(&format!(
                     "<h1 style=\"{}\">{}</h1>\n",
                     spec_css(&style.typography.title, Some(false), None),
                     escape_html(text)
                 ));
             }
-            "subtitle" => {
-                let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            DocBlock::Subtitle { text, .. } => {
                 body.push_str(&format!(
                     "<div style=\"{}\">{}</div>\n",
                     spec_css(&style.typography.subtitle, Some(false), None),
                     escape_html(text)
                 ));
             }
-            "heading" => {
-                let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                let level = val
-                    .get("level")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1)
-                    .clamp(1, 4) as u8;
-                let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                let num_prefix = val.get("numPrefix").and_then(|v| v.as_str());
+            DocBlock::Heading {
+                id,
+                level,
+                text,
+                num_prefix,
+                ..
+            } => {
+                let lvl = (*level).clamp(1, 4);
                 let display = crate::numbering::resolve_heading_display_text_for_export(
                     id,
                     text,
-                    num_prefix,
+                    num_prefix.as_deref(),
                     heading_display.as_ref(),
                 );
-                let spec = match level {
+                let spec = match lvl {
                     1 => &style.typography.h1,
                     2 => &style.typography.h2,
                     3 => &style.typography.h3,
                     _ => &style.typography.h4,
                 };
-                let tag = format!("h{}", level);
+                let tag = format!("h{}", lvl);
                 body.push_str(&format!(
                     "<{tag} style=\"{}\">{}</{tag}>\n",
                     spec_css(spec, Some(false), None),
                     escape_html(&display)
                 ));
             }
-            "paragraph" => {
-                let indent = val.get("indent").and_then(|v| v.as_bool());
-                let align = val.get("align").and_then(|v| v.as_str());
-                let inner = render_runs_html(val.get("runs"));
+            DocBlock::Paragraph {
+                runs,
+                indent,
+                align,
+                ..
+            } => {
+                let inner = render_runs_html(runs);
                 body.push_str(&format!(
                     "<p style=\"{}\">{}</p>\n",
-                    spec_css(&style.typography.body, indent, align),
+                    spec_css(&style.typography.body, *indent, align.as_deref()),
                     if inner.is_empty() {
                         "&nbsp;".to_string()
                     } else {
@@ -307,26 +298,18 @@ pub fn render_document_html_with_assets(
                     }
                 ));
             }
-            "list" => {
-                let ordered = val
-                    .get("ordered")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let tag = if ordered { "ol" } else { "ul" };
+            DocBlock::List { ordered, items, .. } => {
+                let tag = if *ordered { "ol" } else { "ul" };
                 body.push_str(&format!(
                     "<{tag} style=\"{}margin-left:2em;text-indent:0;\">\n",
                     spec_css(&style.typography.body, Some(false), None)
                 ));
-                if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-                    for it in items {
-                        body.push_str(&format!("<li>{}</li>\n", render_runs_html(Some(it))));
-                    }
+                for it in items {
+                    body.push_str(&format!("<li>{}</li>\n", render_runs_html(it)));
                 }
                 body.push_str(&format!("</{tag}>\n"));
             }
-            "quote" => {
-                let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("");
-                let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            DocBlock::Quote { title, text, .. } => {
                 let bg = style
                     .typography
                     .quote
@@ -339,32 +322,36 @@ pub fn render_document_html_with_assets(
                     escape_html(&style.colors.primary),
                     escape_html(bg)
                 ));
-                if !title.trim().is_empty() {
+                if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
                     body.push_str(&format!(
                         "<div style=\"font-weight:700;color:{};margin-bottom:4pt;\">{}</div>",
                         escape_html(&style.colors.primary),
-                        escape_html(title)
+                        escape_html(t)
                     ));
                 }
                 body.push_str(&escape_html(text).replace('\n', "<br/>"));
                 body.push_str("</blockquote>\n");
             }
-            "code_block" => {
-                let code = val.get("code").and_then(|v| v.as_str()).unwrap_or("");
+            DocBlock::CodeBlock { code, .. } => {
                 body.push_str(&format!(
                     "<pre style=\"font-family:Consolas,monospace;font-size:9.5pt;background:#F8FAFC;border:1px solid #E2E8F0;padding:8pt 10pt;border-radius:4px;white-space:pre-wrap;\">{}</pre>\n",
                     escape_html(code)
                 ));
             }
-            "table" => {
-                if let Some(cap) = val.get("caption").and_then(|v| v.as_str()) {
-                    if !cap.trim().is_empty() {
-                        body.push_str(&format!(
-                            "<div style=\"{}\">{}</div>\n",
-                            spec_css(&style.typography.caption, Some(false), None),
-                            escape_html(cap)
-                        ));
-                    }
+            DocBlock::Table {
+                caption,
+                headers,
+                rows,
+                header_runs,
+                row_runs,
+                ..
+            } => {
+                if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
+                    body.push_str(&format!(
+                        "<div style=\"{}\">{}</div>\n",
+                        spec_css(&style.typography.caption, Some(false), None),
+                        escape_html(cap)
+                    ));
                 }
                 let border_color = escape_html(&style.table.border_color);
                 let is_three_line = style.table.style == "three_line";
@@ -380,84 +367,82 @@ pub fn render_document_html_with_assets(
                 body.push_str(&format!("<table style=\"{tbl_border}\">\n"));
 
                 let pad = style.table.cell_padding_pt.max(2.0);
-                if let Some(headers) = val.get("headers").and_then(|v| v.as_array()) {
-                    let h_runs = val.get("headerRuns").and_then(|v| v.as_array());
-                    let bg = if !is_three_line
-                        && !style.table.header_bg.eq_ignore_ascii_case("transparent")
+                let bg = if !is_three_line
+                    && !style.table.header_bg.eq_ignore_ascii_case("transparent")
+                {
+                    format!("background:{};", escape_html(&style.table.header_bg))
+                } else {
+                    String::new()
+                };
+                let th_border = if is_three_line {
+                    format!("border-bottom:1px solid {border_color};")
+                } else {
+                    format!("border:1px solid {border_color};")
+                };
+                body.push_str("<thead><tr>");
+                for (ci, h) in headers.iter().enumerate() {
+                    let cell_html = header_runs
+                        .as_ref()
+                        .and_then(|arr| arr.get(ci))
+                        .map(|r| render_runs_html(r))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| escape_html(h));
+                    body.push_str(&format!(
+                        "<th style=\"{}{}{}padding:{}pt;text-indent:0;\">{}</th>",
+                        spec_css(&style.typography.table_header, Some(false), None),
+                        bg,
+                        th_border,
+                        pad,
+                        cell_html
+                    ));
+                }
+                body.push_str("</tr></thead>\n");
+
+                let td_border = if is_three_line {
+                    String::new()
+                } else {
+                    format!("border:1px solid {border_color};")
+                };
+                body.push_str("<tbody>");
+                for (ri, row) in rows.iter().enumerate() {
+                    let zebra = if style.table.style == "zebra"
+                        && ri % 2 == 1
+                        && !style.table.zebra_bg.eq_ignore_ascii_case("transparent")
                     {
-                        format!("background:{};", escape_html(&style.table.header_bg))
+                        format!("background:{};", escape_html(&style.table.zebra_bg))
                     } else {
                         String::new()
                     };
-                    let th_border = if is_three_line {
-                        format!("border-bottom:1px solid {border_color};")
-                    } else {
-                        format!("border:1px solid {border_color};")
-                    };
-                    body.push_str("<thead><tr>");
-                    for (ci, h) in headers.iter().enumerate() {
-                        let cell_html = h_runs
-                            .and_then(|arr| arr.get(ci))
-                            .map(|r| render_runs_html(Some(r)))
+                    body.push_str(&format!("<tr style=\"{zebra}\">"));
+                    for (ci, cell) in row.iter().enumerate() {
+                        let cell_html = row_runs
+                            .as_ref()
+                            .and_then(|rr| rr.get(ri))
+                            .and_then(|r| r.get(ci))
+                            .map(|runs| render_runs_html(runs))
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| escape_html(h.as_str().unwrap_or("")));
+                            .unwrap_or_else(|| escape_html(cell));
                         body.push_str(&format!(
-                            "<th style=\"{}{}{}padding:{}pt;text-indent:0;\">{}</th>",
-                            spec_css(&style.typography.table_header, Some(false), None),
-                            bg,
-                            th_border,
+                            "<td style=\"{}{}padding:{}pt;text-indent:0;\">{}</td>",
+                            spec_css(&style.typography.table_cell, Some(false), None),
+                            td_border,
                             pad,
                             cell_html
                         ));
                     }
-                    body.push_str("</tr></thead>\n");
+                    body.push_str("</tr>\n");
                 }
-                if let Some(rows) = val.get("rows").and_then(|v| v.as_array()) {
-                    let r_runs = val.get("rowRuns").and_then(|v| v.as_array());
-                    let td_border = if is_three_line {
-                        String::new()
-                    } else {
-                        format!("border:1px solid {border_color};")
-                    };
-                    body.push_str("<tbody>");
-                    for (ri, row) in rows.iter().enumerate() {
-                        let zebra = if style.table.style == "zebra"
-                            && ri % 2 == 1
-                            && !style.table.zebra_bg.eq_ignore_ascii_case("transparent")
-                        {
-                            format!("background:{};", escape_html(&style.table.zebra_bg))
-                        } else {
-                            String::new()
-                        };
-                        body.push_str(&format!("<tr style=\"{zebra}\">"));
-                        if let Some(cells) = row.as_array() {
-                            for (ci, cell) in cells.iter().enumerate() {
-                                let cell_html = r_runs
-                                    .and_then(|rr| rr.get(ri))
-                                    .and_then(|r| r.as_array())
-                                    .and_then(|r| r.get(ci))
-                                    .map(|runs| render_runs_html(Some(runs)))
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| escape_html(cell.as_str().unwrap_or("")));
-                                body.push_str(&format!(
-                                    "<td style=\"{}{}padding:{}pt;text-indent:0;\">{}</td>",
-                                    spec_css(&style.typography.table_cell, Some(false), None),
-                                    td_border,
-                                    pad,
-                                    cell_html
-                                ));
-                            }
-                        }
-                        body.push_str("</tr>\n");
-                    }
-                    body.push_str("</tbody>");
-                }
+                body.push_str("</tbody>");
                 body.push_str("</table>\n");
             }
-            "divider" => {
-                let dstyle = val.get("style").and_then(|v| v.as_str()).unwrap_or("solid");
+            DocBlock::Divider {
+                style: dstyle_opt, ..
+            } => {
+                let dstyle = dstyle_opt.as_deref().unwrap_or("solid");
                 if dstyle == "double_red" {
-                    body.push_str("<hr style=\"border:none;border-top:3px double #CC0000;margin:10pt 0;\"/>\n");
+                    body.push_str(
+                        "<hr style=\"border:none;border-top:3px double #CC0000;margin:10pt 0;\"/>\n",
+                    );
                 } else {
                     body.push_str(&format!(
                         "<hr style=\"border:none;border-top:1px solid {};margin:10pt 0;\"/>\n",
@@ -465,57 +450,57 @@ pub fn render_document_html_with_assets(
                     ));
                 }
             }
-            "page_break" | "section_break" => {
+            DocBlock::PageBreak { .. } | DocBlock::SectionBreak { .. } => {
                 body.push_str(
                     "<div style=\"page-break-before:always;break-before:page;\"></div>\n",
                 );
             }
-            "image" => {
-                let src = val.get("src").and_then(|v| v.as_str()).unwrap_or("");
-                let alt = val.get("alt").and_then(|v| v.as_str()).unwrap_or("");
-                let cap = val.get("caption").and_then(|v| v.as_str()).unwrap_or("");
-                let align = val
-                    .get("align")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("center");
+            DocBlock::Image {
+                src,
+                alt,
+                caption,
+                width_mm,
+                align,
+                ..
+            } => {
+                let alt_str = alt.as_deref().unwrap_or("");
+                let cap_str = caption.as_deref().unwrap_or("");
+                let align_str = align.as_deref().unwrap_or("center");
                 let resolved_src = match classify_safe_img_src(src) {
                     Ok(ImageSrcKind::RasterDataUri(u)) | Ok(ImageSrcKind::HttpUrl(u)) => u,
                     Ok(ImageSrcKind::Asset(key)) | Ok(ImageSrcKind::LegacyAsset(key)) => od_assets
                         .and_then(|map| map.get(&key))
                         .map(|bytes| asset_bytes_to_data_uri(&key, bytes))
                         .unwrap_or_default(),
-                    _ => String::new(),
+                    Ok(ImageSrcKind::Empty) | Err(_) => String::new(),
                 };
-                let width_css = val
-                    .get("widthMm")
-                    .and_then(|v| v.as_f64())
+                let width_css = width_mm
                     .map(|w| format!("max-width:100%;width:{w}mm;"))
                     .unwrap_or_else(|| "max-width:100%;".to_string());
                 body.push_str(&format!(
                     "<figure style=\"text-align:{};margin:8pt 0;\"><img src=\"{}\" alt=\"{}\" style=\"{}\"/>",
-                    escape_html(align),
+                    escape_html(align_str),
                     escape_html(&resolved_src),
-                    escape_html(alt),
+                    escape_html(alt_str),
                     width_css
                 ));
-                if !cap.trim().is_empty() {
+                if !cap_str.trim().is_empty() {
                     body.push_str(&format!(
                         "<figcaption style=\"{}\">{}</figcaption>",
                         spec_css(&style.typography.caption, Some(false), None),
-                        escape_html(cap)
+                        escape_html(cap_str)
                     ));
                 }
                 body.push_str("</figure>\n");
             }
-            "toc" => {
-                let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("目录");
+            DocBlock::Toc { title, .. } => {
+                let title_str = title.as_deref().unwrap_or("目录");
                 body.push_str(&format!(
                     "<div style=\"margin:8pt 0 12pt 0;\"><div style=\"{}\">{}</div></div>\n",
                     spec_css(&style.typography.h2, Some(false), None),
-                    escape_html(title)
+                    escape_html(title_str)
                 ));
             }
-            _ => {}
         }
     }
 

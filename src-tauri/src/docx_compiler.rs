@@ -36,11 +36,7 @@ fn write_rpr_from_spec(
 ) -> Result<(), String> {
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
-    let font_zh = if is_code {
-        &spec.font_zh
-    } else {
-        &spec.font_zh
-    };
+    let font_zh = &spec.font_zh;
     write_empty(
         w,
         "w:rFonts",
@@ -895,12 +891,12 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
 
     while i < input.len() {
         let rest = &input[i..];
-        if rest.starts_with("***") {
-            if let Some(end) = rest[3..].find("***") {
+        if let Some(after) = rest.strip_prefix("***") {
+            if let Some(end) = after.find("***") {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
-                        text: rest[3..3 + end].to_string(),
+                        text: after[..end].to_string(),
                         bold: Some(true),
                         italic: Some(true),
                         underline: None,
@@ -912,12 +908,12 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 }
             }
         }
-        if rest.starts_with("**") {
-            if let Some(end) = rest[2..].find("**") {
+        if let Some(after) = rest.strip_prefix("**") {
+            if let Some(end) = after.find("**") {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
-                        text: rest[2..2 + end].to_string(),
+                        text: after[..end].to_string(),
                         bold: Some(true),
                         italic: None,
                         underline: None,
@@ -929,12 +925,12 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 }
             }
         }
-        if rest.starts_with('*') {
-            if let Some(end) = rest[1..].find('*') {
+        if let Some(after) = rest.strip_prefix('*') {
+            if let Some(end) = after.find('*') {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
-                        text: rest[1..1 + end].to_string(),
+                        text: after[..end].to_string(),
                         bold: None,
                         italic: Some(true),
                         underline: None,
@@ -946,12 +942,12 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 }
             }
         }
-        if rest.starts_with('`') {
-            if let Some(end) = rest[1..].find('`') {
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some(end) = after.find('`') {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
-                        text: rest[1..1 + end].to_string(),
+                        text: after[..end].to_string(),
                         bold: None,
                         italic: None,
                         underline: None,
@@ -963,12 +959,12 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 }
             }
         }
-        if rest.starts_with("<u>") {
-            if let Some(end) = rest[3..].find("</u>") {
+        if let Some(after) = rest.strip_prefix("<u>") {
+            if let Some(end) = after.find("</u>") {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
-                        text: rest[3..3 + end].to_string(),
+                        text: after[..end].to_string(),
                         bold: None,
                         italic: None,
                         underline: Some(true),
@@ -1315,7 +1311,10 @@ fn scan_document_outline(
             DocBlock::CodeBlock { code, .. } => {
                 line_budget += code.lines().count().max(2);
             }
-            _ => {
+            DocBlock::Title { .. }
+            | DocBlock::Subtitle { .. }
+            | DocBlock::Quote { .. }
+            | DocBlock::Divider { .. } => {
                 line_budget += 2;
             }
         }

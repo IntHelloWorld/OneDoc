@@ -1,5 +1,5 @@
 use crate::common::crypto::current_iso_utc;
-use crate::common::text::is_cjk_or_fullwidth;
+use crate::common::text::{is_cjk_or_fullwidth, runs_plain_text};
 use crate::common::xml::{
     attr_val, escape_xml_attr, escape_xml_text, local_name_bytes as local_name,
 };
@@ -7,7 +7,7 @@ use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, SafeZipEntry as SafeDocxEntry, ZipLimits,
 };
 use crate::docx_compiler::compile_docx_bytes_with_assets;
-use crate::models::{DocDocument, StyleProfile};
+use crate::models::{DocBlock, DocDocument, StyleProfile};
 use crate::ooxml::spec::{CT_COMMENTS, REL_COMMENTS, W_NS};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -272,9 +272,9 @@ struct ParsedParagraph {
     preserved_non_text_runs: Vec<String>,
 }
 
-fn scan_paragraphs(
-    doc_xml: &str,
-) -> Result<(Vec<ParsedParagraph>, HashMap<usize, usize>, u64), String> {
+type ScannedParagraphs = (Vec<ParsedParagraph>, HashMap<usize, usize>, u64);
+
+fn scan_paragraphs(doc_xml: &str) -> Result<ScannedParagraphs, String> {
     let mut reader = Reader::from_str(doc_xml);
     let mut paragraphs = Vec::new();
     let mut tc_p_counts: HashMap<usize, usize> = HashMap::new();
@@ -591,15 +591,19 @@ fn format_text_body_runs(tag: &str, text: &str) -> String {
     out
 }
 
+struct TrackChangeMeta<'a> {
+    author: &'a str,
+    date: &'a str,
+    next_id: &'a mut u64,
+    track_count: &'a mut usize,
+}
+
 fn render_diff_runs_xml(
     old_text: &str,
     new_text: &str,
     base_rpr: Option<&str>,
     as_track_change: bool,
-    author: &str,
-    date: &str,
-    next_id: &mut u64,
-    track_count: &mut usize,
+    meta: &mut TrackChangeMeta<'_>,
 ) -> String {
     let rpr = base_rpr.unwrap_or("");
     if !as_track_change {
@@ -615,7 +619,7 @@ fn render_diff_runs_xml(
         return format!("<w:r>{}<w:t xml:space=\"preserve\"/></w:r>", rpr);
     }
 
-    let esc_author = escape_xml_attr(author);
+    let esc_author = escape_xml_attr(meta.author);
     let mut out = String::new();
     for op in ops {
         match op {
@@ -627,27 +631,27 @@ fn render_diff_runs_xml(
                 ));
             }
             DiffOp::Del(t) => {
-                let id = *next_id;
-                *next_id += 1;
-                *track_count += 1;
+                let id = *meta.next_id;
+                *meta.next_id += 1;
+                *meta.track_count += 1;
                 out.push_str(&format!(
                     "<w:del w:id=\"{}\" w:author=\"{}\" w:date=\"{}\"><w:r>{}{}</w:r></w:del>",
                     id,
                     esc_author,
-                    date,
+                    meta.date,
                     rpr,
                     format_text_body_runs("w:delText", &t)
                 ));
             }
             DiffOp::Ins(t) => {
-                let id = *next_id;
-                *next_id += 1;
-                *track_count += 1;
+                let id = *meta.next_id;
+                *meta.next_id += 1;
+                *meta.track_count += 1;
                 out.push_str(&format!(
                     "<w:ins w:id=\"{}\" w:author=\"{}\" w:date=\"{}\"><w:r>{}{}</w:r></w:ins>",
                     id,
                     esc_author,
-                    date,
+                    meta.date,
                     rpr,
                     format_text_body_runs("w:t", &t)
                 ));
@@ -1294,15 +1298,18 @@ pub fn patch_docx(
                     continue;
                 }
                 let track = as_track_change.unwrap_or(true);
+                let mut meta = TrackChangeMeta {
+                    author: &default_author,
+                    date: &date,
+                    next_id: &mut next_id,
+                    track_count: &mut track_changes_count,
+                };
                 let runs_xml = render_diff_runs_xml(
                     &st.current_text,
                     &new_text,
                     st.orig.first_rpr_xml.as_deref(),
                     track,
-                    &default_author,
-                    &date,
-                    &mut next_id,
-                    &mut track_changes_count,
+                    &mut meta,
                 );
                 let preserved: String = st.orig.preserved_non_text_runs.concat();
                 let ppr = st.orig.ppr_xml.as_deref().unwrap_or("");
@@ -1337,15 +1344,18 @@ pub fn patch_docx(
                     );
                     if changed {
                         matched_any = true;
+                        let mut meta = TrackChangeMeta {
+                            author: &default_author,
+                            date: &date,
+                            next_id: &mut next_id,
+                            track_count: &mut track_changes_count,
+                        };
                         let runs_xml = render_diff_runs_xml(
                             &st.current_text,
                             &new_text,
                             st.orig.first_rpr_xml.as_deref(),
                             track,
-                            &default_author,
-                            &date,
-                            &mut next_id,
-                            &mut track_changes_count,
+                            &mut meta,
                         );
                         let preserved: String = st.orig.preserved_non_text_runs.concat();
                         let ppr = st.orig.ppr_xml.as_deref().unwrap_or("");
@@ -1644,171 +1654,154 @@ struct BlockSummary {
     has_caption: bool,
 }
 
-fn join_runs_json(val: Option<&serde_json::Value>) -> String {
-    let Some(arr) = val.and_then(|v| v.as_array()) else {
-        return String::new();
-    };
-    arr.iter()
-        .filter_map(|r| r.get("text").and_then(|t| t.as_str()))
-        .collect()
-}
-
-fn summarize_block_via_json(block: &crate::models::DocBlock) -> BlockSummary {
-    let val = serde_json::to_value(block).unwrap_or(serde_json::Value::Null);
-    let id = val
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let kind = val
-        .get("type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("paragraph")
-        .to_string();
-    let level = val.get("level").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
-
-    match kind.as_str() {
-        "title" | "subtitle" | "heading" => BlockSummary {
-            id,
-            kind,
-            level,
-            text: val
-                .get("text")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+fn summarize_block(block: &DocBlock) -> BlockSummary {
+    match block {
+        DocBlock::Title { id, text } => BlockSummary {
+            id: id.clone(),
+            kind: "title".to_string(),
+            level: 1,
+            text: text.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
-        "paragraph" => BlockSummary {
-            id,
-            kind,
-            level,
-            text: join_runs_json(val.get("runs")),
+        DocBlock::Subtitle { id, text } => BlockSummary {
+            id: id.clone(),
+            kind: "subtitle".to_string(),
+            level: 1,
+            text: text.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
-        "quote" => {
-            let title = val
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let body = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            let text = if title.is_empty() {
-                body.to_string()
+        DocBlock::Heading {
+            id, level, text, ..
+        } => BlockSummary {
+            id: id.clone(),
+            kind: "heading".to_string(),
+            level: *level,
+            text: text.clone(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::Paragraph { id, runs, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "paragraph".to_string(),
+            level: 1,
+            text: runs_plain_text(runs),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::Quote {
+            id, title, text, ..
+        } => {
+            let trimmed_title = title.as_deref().map(str::trim).unwrap_or("");
+            let combined = if trimmed_title.is_empty() {
+                text.clone()
             } else {
-                format!("{title}\n{body}")
+                format!("{trimmed_title}\n{text}")
             };
             BlockSummary {
-                id,
-                kind,
-                level,
-                text,
+                id: id.clone(),
+                kind: "quote".to_string(),
+                level: 1,
+                text: combined,
                 list_items: Vec::new(),
                 has_caption: false,
             }
         }
-        "code_block" => BlockSummary {
-            id,
-            kind,
-            level,
-            text: val
-                .get("code")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+        DocBlock::CodeBlock { id, code, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "code_block".to_string(),
+            level: 1,
+            text: code.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
-        "list" => {
-            let items: Vec<String> = val
-                .get("items")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().map(|it| join_runs_json(Some(it))).collect())
-                .unwrap_or_default();
-            let text = items.join("\n");
+        DocBlock::List { id, items, .. } => {
+            let list_items: Vec<String> = items.iter().map(|it| runs_plain_text(it)).collect();
+            let text = list_items.join("\n");
             BlockSummary {
-                id,
-                kind,
-                level,
+                id: id.clone(),
+                kind: "list".to_string(),
+                level: 1,
                 text,
-                list_items: items,
+                list_items,
                 has_caption: false,
             }
         }
-        "table" => {
-            let caption = val
-                .get("caption")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .filter(|s| !s.trim().is_empty());
-            let headers: Vec<String> = val
-                .get("headers")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .map(|c| c.as_str().unwrap_or("").to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut all_rows: Vec<Vec<String>> = Vec::new();
+        DocBlock::Table {
+            id,
+            caption,
+            headers,
+            rows,
+            ..
+        } => {
+            let has_caption = caption.as_deref().is_some_and(|s| !s.trim().is_empty());
+            let mut all_rows: Vec<&[String]> = Vec::new();
             if !headers.is_empty() {
-                all_rows.push(headers);
+                all_rows.push(headers.as_slice());
             }
-            if let Some(rows) = val.get("rows").and_then(|v| v.as_array()) {
-                for r in rows {
-                    if let Some(cells) = r.as_array() {
-                        all_rows.push(
-                            cells
-                                .iter()
-                                .map(|c| c.as_str().unwrap_or("").to_string())
-                                .collect(),
-                        );
-                    }
-                }
+            for r in rows {
+                all_rows.push(r.as_slice());
             }
             let flat = all_rows
                 .iter()
                 .map(|r| r.join(" | "))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let has_caption = caption.is_some();
             BlockSummary {
-                id,
-                kind,
-                level,
+                id: id.clone(),
+                kind: "table".to_string(),
+                level: 1,
                 text: flat,
                 list_items: Vec::new(),
                 has_caption,
             }
         }
-        "image" => {
-            let cap = val
-                .get("caption")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .filter(|s| !s.trim().is_empty());
-            let alt = val.get("alt").and_then(|v| v.as_str()).unwrap_or("");
+        DocBlock::Image {
+            id, alt, caption, ..
+        } => {
+            let cap = caption.as_deref().filter(|s| !s.trim().is_empty());
+            let text = cap
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| alt.clone().unwrap_or_default());
             BlockSummary {
-                id,
-                kind,
-                level,
-                text: cap.clone().unwrap_or_else(|| alt.to_string()),
+                id: id.clone(),
+                kind: "image".to_string(),
+                level: 1,
+                text,
                 list_items: Vec::new(),
                 has_caption: cap.is_some(),
             }
         }
-        _ => BlockSummary {
-            id,
-            kind,
-            level,
-            text: val
-                .get("title")
-                .or_else(|| val.get("label"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+        DocBlock::Divider { id, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "divider".to_string(),
+            level: 1,
+            text: String::new(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::PageBreak { id } => BlockSummary {
+            id: id.clone(),
+            kind: "page_break".to_string(),
+            level: 1,
+            text: String::new(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::SectionBreak { id, label, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "section_break".to_string(),
+            level: 1,
+            text: label.clone().unwrap_or_default(),
+            list_items: Vec::new(),
+            has_caption: false,
+        },
+        DocBlock::Toc { id, title, .. } => BlockSummary {
+            id: id.clone(),
+            kind: "toc".to_string(),
+            level: 1,
+            text: title.clone().unwrap_or_default(),
             list_items: Vec::new(),
             has_caption: false,
         },
@@ -2143,11 +2136,12 @@ fn map_blocks_to_body_slices(blocks: &[BlockSummary], elements: &[BodyEl]) -> Ve
                 }
             }
             "table" => {
-                if b.has_caption && idx < elements.len() {
-                    if matches!(elements[idx], BodyEl::Para { .. }) {
-                        indices.push(idx);
-                        idx += 1;
-                    }
+                if b.has_caption
+                    && idx < elements.len()
+                    && matches!(elements[idx], BodyEl::Para { .. })
+                {
+                    indices.push(idx);
+                    idx += 1;
                 }
                 if idx < elements.len() && matches!(elements[idx], BodyEl::Table { .. }) {
                     indices.push(idx);
@@ -2325,16 +2319,13 @@ fn diff_para_xml(
     let new_text = extract_plain_text_from_p_xml(prop_p_xml);
     let rpr = extract_first_rpr_from_p(base_p_xml);
     let mut track_count = 0usize;
-    let runs = render_diff_runs_xml(
-        &old_text,
-        &new_text,
-        rpr.as_deref(),
-        true,
+    let mut meta = TrackChangeMeta {
         author,
         date,
         next_id,
-        &mut track_count,
-    );
+        track_count: &mut track_count,
+    };
+    let runs = render_diff_runs_xml(&old_text, &new_text, rpr.as_deref(), true, &mut meta);
     format!("{open_tag}{ppr}{runs}</w:p>")
 }
 
@@ -2514,16 +2505,9 @@ pub fn export_docx_redline(
     let (body_prefix, base_elements, body_suffix) = extract_body_elements(&base_xml)?;
     let (_, prop_elements, _) = extract_body_elements(&prop_xml)?;
 
-    let base_summaries: Vec<BlockSummary> = base_doc
-        .blocks
-        .iter()
-        .map(summarize_block_via_json)
-        .collect();
-    let prop_summaries: Vec<BlockSummary> = proposed_doc
-        .blocks
-        .iter()
-        .map(summarize_block_via_json)
-        .collect();
+    let base_summaries: Vec<BlockSummary> = base_doc.blocks.iter().map(summarize_block).collect();
+    let prop_summaries: Vec<BlockSummary> =
+        proposed_doc.blocks.iter().map(summarize_block).collect();
 
     let base_map = map_blocks_to_body_slices(&base_summaries, &base_elements);
     let prop_map = map_blocks_to_body_slices(&prop_summaries, &prop_elements);

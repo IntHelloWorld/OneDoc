@@ -47,10 +47,12 @@ pub struct DocxStyleAnalysis {
 }
 
 fn parse_on_off_attr(e: &BytesStart<'_>) -> bool {
-    match attr_val(e, "w:val").map(|v| v.to_ascii_lowercase()) {
-        Some(ref v) if v == "0" || v == "false" || v == "off" => false,
-        _ => true,
-    }
+    !matches!(
+        attr_val(e, "w:val")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref(),
+        Some("0" | "false" | "off")
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1276,8 +1278,8 @@ fn clean_page_field_decorations(annotated: &str) -> String {
     }
     // Trim stray trailing/leading separators left next to stripped page numbers
     let cleaned = trimmed
-        .trim_end_matches(|c: char| matches!(c, ' ' | '\t' | '—' | '–' | '-' | '/' | '|'))
-        .trim_start_matches(|c: char| matches!(c, ' ' | '\t' | '—' | '–' | '-' | '/' | '|'))
+        .trim_end_matches([' ', '\t', '—', '–', '-', '/', '|'])
+        .trim_start_matches([' ', '\t', '—', '–', '-', '/', '|'])
         .trim();
     cleaned.to_string()
 }
@@ -1814,11 +1816,13 @@ fn split_numbering_prefix(text: &str) -> Option<(NumberingPrefixKind, String, St
                 return None;
             }
             segments.push(val);
-            if idx < len && (chars[idx] == '.' || chars[idx] == '．') {
-                if idx + 1 < len && chars[idx + 1].is_ascii_digit() {
-                    idx += 1;
-                    continue;
-                }
+            if idx < len
+                && (chars[idx] == '.' || chars[idx] == '．')
+                && idx + 1 < len
+                && chars[idx + 1].is_ascii_digit()
+            {
+                idx += 1;
+                continue;
             }
             break;
         }
@@ -1961,7 +1965,7 @@ fn infer_numbering_kind_from_word_num(
 fn is_caption_text(text: &str) -> bool {
     let trimmed = text.trim();
     let char_len = trimmed.chars().count();
-    if char_len < 2 || char_len > 70 {
+    if !(2..=70).contains(&char_len) {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -2618,7 +2622,7 @@ fn parse_document_xml(
                                 if let Some(ref mut cell) = cur_cell {
                                     if let Some(span) = attr_val(e, "w:val")
                                         .and_then(|v| v.parse::<usize>().ok())
-                                        .filter(|&n| n >= 2 && n <= 64)
+                                        .filter(|&n| (2..=64).contains(&n))
                                     {
                                         cell.grid_span = span;
                                         if let Some(ref mut tbl) = cur_tbl {
@@ -3426,19 +3430,20 @@ fn infer_table_styles(
         );
 
         let mut border_colors: Vec<(String, usize)> = Vec::new();
-        for edge in [
+        for e in [
             &top_b,
             &bottom_b,
             &left_b,
             &right_b,
             &inside_h_b,
             &inside_v_b,
-        ] {
-            if let Some(ref e) = edge {
-                if e.visible {
-                    if let Some(ref c) = e.color {
-                        border_colors.push((c.clone(), 2));
-                    }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if e.visible {
+                if let Some(ref c) = e.color {
+                    border_colors.push((c.clone(), 2));
                 }
             }
         }
@@ -3628,9 +3633,12 @@ fn infer_table_styles(
 
         let kind = if tbl_zebra_bg.is_some() {
             "zebra"
-        } else if !has_vert && has_top && has_bottom && !has_inside_h && tbl_header_bg.is_none() {
-            "three_line"
-        } else if !has_vert && has_top && has_bottom && row0_has_bottom && !has_inside_h {
+        } else if !has_vert
+            && has_top
+            && has_bottom
+            && !has_inside_h
+            && (tbl_header_bg.is_none() || row0_has_bottom)
+        {
             "three_line"
         } else if !has_vert && has_inside_h && tbl_header_bg.is_some() {
             "zebra"
@@ -4445,10 +4453,10 @@ fn infer_roles(paragraphs: &[&ParsedParagraph]) -> RoleInferenceOutput {
                     | NumberingPrefixKind::MultiLevel4
             );
             // If sizes are close (< 1.5pt) or both are dotted multi-level numbers, numbering rank decides!
-            if multi_pair || (a.spec.size_pt - b.spec.size_pt).abs() < 1.5 {
-                if (ra - rb).abs() > 0.01 {
-                    return ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal);
-                }
+            if (multi_pair || (a.spec.size_pt - b.spec.size_pt).abs() < 1.5)
+                && (ra - rb).abs() > 0.01
+            {
+                return ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal);
             }
         }
 
@@ -5609,7 +5617,7 @@ fn is_unnumbered_heading_title(raw: &str) -> bool {
         if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
             return true;
         }
-        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+        if let Some(sep_idx) = rest.find([':', '：']) {
             return is_alnum_or_zh_num_seq(&rest[..sep_idx]);
         }
         return is_alnum_or_zh_num_seq(rest);
@@ -5619,7 +5627,7 @@ fn is_unnumbered_heading_title(raw: &str) -> bool {
         if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
             return true;
         }
-        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+        if let Some(sep_idx) = rest.find([':', '：']) {
             let prefix = &rest[..sep_idx];
             return !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit());
         }
@@ -5635,7 +5643,7 @@ fn is_unnumbered_heading_title(raw: &str) -> bool {
         if rest.is_empty() || rest.starts_with(':') || rest.starts_with('：') {
             return true;
         }
-        if let Some(sep_idx) = rest.find(|c| c == ':' || c == '：') {
+        if let Some(sep_idx) = rest.find([':', '：']) {
             let prefix = rest[..sep_idx].trim();
             return !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphanumeric());
         }
