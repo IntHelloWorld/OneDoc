@@ -49,11 +49,11 @@ import {
   sendAgentPrompt,
   steerAgentPrompt,
   stopAgentExecution,
-} from "../lib/agentEngine";
-import { isTauriRuntime } from "../lib/tauriBridge";
-import { describeActiveProvider } from "../lib/providerUtils";
-import { useAppStore } from "../store/useAppStore";
-import type { OneDocToolName, ToolExecutionLog } from "../types/agent";
+} from "../../lib/agentEngine";
+import { isTauriRuntime } from "../../lib/tauri/runtime";
+import { describeActiveProvider } from "../../lib/providerUtils";
+import { useAppStore } from "../../store/useAppStore";
+import type { OneDocToolName, ToolExecutionLog } from "../../types/agent";
 
 interface AgentPanelProps {
   externalPromptSignal?: { nonce: number; blockId: string } | null;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { AgentPanel } from "./components/AgentPanel";
+import { AgentPanel } from "./components/agent/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
 import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
