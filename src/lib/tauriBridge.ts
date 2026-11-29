@@ -601,10 +601,18 @@ export async function piStartSidecar(): Promise<PiSidecarStatus> {
 }
 
 export async function piSendCommand(
-  command: Record<string, unknown>
+  command: Record<string, unknown>,
+  expectedInstanceId?: number | null
 ): Promise<number> {
+  const validExpected =
+    typeof expectedInstanceId === "number" &&
+    Number.isInteger(expectedInstanceId) &&
+    expectedInstanceId > 0
+      ? expectedInstanceId
+      : null;
   return invoke<number>("pi_send_command", {
     commandJson: JSON.stringify(command),
+    expectedInstanceId: validExpected,
   });
 }
 

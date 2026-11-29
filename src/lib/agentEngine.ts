@@ -2342,12 +2342,16 @@ async function runSingleLlmTurn(
   );
   const resp = await fetch(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}),
     },
     body: JSON.stringify(payload),
   });
+  if (resp.redirected || (resp.status >= 300 && resp.status < 400)) {
+    throw new Error("私有端点请求返回重定向，已拒绝跟随以防正文跨源泄漏");
+  }
 
   if (!resp.ok || !resp.body) {
     throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
@@ -2444,12 +2448,34 @@ interface ActiveLoginIntent {
   initialConfigSig: string;
   providerId: string;
   authType: "oauth" | "api_key";
+  instanceId: number | null;
 }
 
 type ReconcileCategory = "providers" | "state" | "sessions";
 
+interface PendingUnknownDeleteRecord {
+  deletedSessionId: string;
+  previousActiveSessionId: string | null;
+  workspacePath: string | null;
+  generation: number;
+}
+
 interface ReconcileMetadata {
-  deletedSessionId?: string;
+  pendingDelete?: PendingUnknownDeleteRecord;
+}
+
+interface InFlightLoadSessionOp {
+  requestId: string;
+  sessionId: string;
+  generation: number;
+  instanceId: number | null;
+}
+
+interface ConfigureAckExpectation {
+  configRevision: number;
+  mode: string;
+  provider: string;
+  model: string;
 }
 
 interface ConfigureAckData {
@@ -2457,7 +2483,7 @@ interface ConfigureAckData {
   provider: string;
   model: string;
   api: string;
-  configRevision?: number;
+  configRevision: number;
 }
 
 interface ListProvidersAckData {
@@ -2515,13 +2541,57 @@ interface GetStateAckData {
 
 interface ListSessionsAckData {
   sessions: SessionSummary[];
+  unfiltered?: boolean;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function validateConfigureAck(data: unknown): ConfigureAckData {
+function validateSessionSummaryElement(
+  item: unknown,
+  label: string
+): SessionSummary {
+  if (
+    !isPlainRecord(item) ||
+    typeof item.sessionId !== "string" ||
+    !item.sessionId.trim() ||
+    (item.docKey !== undefined &&
+      item.docKey !== null &&
+      typeof item.docKey !== "string") ||
+    typeof item.title !== "string" ||
+    typeof item.updatedAt !== "string" ||
+    typeof item.messageCount !== "number" ||
+    !Number.isFinite(item.messageCount) ||
+    item.messageCount < 0 ||
+    typeof item.preview !== "string"
+  ) {
+    throw new Error(`${label} 包含非法 SessionSummary 元素`);
+  }
+  return {
+    sessionId: item.sessionId,
+    docKey: item.docKey ?? null,
+    title: item.title,
+    updatedAt: item.updatedAt,
+    messageCount: item.messageCount,
+    preview: item.preview,
+  };
+}
+
+function validateSessionSummaryList(
+  raw: unknown,
+  label: string
+): SessionSummary[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`${label} 缺少合法的 sessions 数组`);
+  }
+  return raw.map((item) => validateSessionSummaryElement(item, label));
+}
+
+function validateConfigureAck(
+  data: unknown,
+  expected: ConfigureAckExpectation
+): ConfigureAckData {
   if (
     !isPlainRecord(data) ||
     typeof data.mode !== "string" ||
@@ -2530,18 +2600,39 @@ function validateConfigureAck(data: unknown): ConfigureAckData {
     typeof data.model !== "string" ||
     !data.model.trim() ||
     typeof data.api !== "string" ||
-    !data.api.trim()
+    !data.api.trim() ||
+    typeof data.configRevision !== "number" ||
+    !Number.isInteger(data.configRevision) ||
+    data.configRevision < 0
   ) {
-    throw new Error("configure ACK 缺少合法的模型配置确认数据");
+    throw new Error("configure ACK 缺少合法的模型配置或 configRevision 确认数据");
+  }
+  if (data.configRevision !== expected.configRevision) {
+    throw new Error(
+      `configure ACK 代次不匹配（期望 rev=${expected.configRevision}，收到 rev=${data.configRevision}）`
+    );
+  }
+  if (data.mode !== expected.mode) {
+    throw new Error(
+      `configure ACK 通道 mode 不匹配（期望 ${expected.mode}，收到 ${data.mode}）`
+    );
+  }
+  if (data.provider !== expected.provider) {
+    throw new Error(
+      `configure ACK provider 不匹配（期望 ${expected.provider}，收到 ${data.provider}）`
+    );
+  }
+  if (data.model !== expected.model) {
+    throw new Error(
+      `configure ACK model 不匹配（期望 ${expected.model}，收到 ${data.model}）`
+    );
   }
   return {
     mode: data.mode,
     provider: data.provider,
     model: data.model,
     api: data.api,
-    ...(typeof data.configRevision === "number"
-      ? { configRevision: data.configRevision }
-      : {}),
+    configRevision: data.configRevision,
   };
 }
 
@@ -2662,33 +2753,42 @@ function validateDeleteSessionAck(
     data.deletedSessionId !== expectedSessionId ||
     (data.nextActiveSessionId !== null &&
       (typeof data.nextActiveSessionId !== "string" ||
-        !data.nextActiveSessionId.trim())) ||
-    !Array.isArray(data.sessions)
+        !data.nextActiveSessionId.trim()))
   ) {
-    throw new Error("delete_session ACK 缺少合法的 deletedSessionId / nextActiveSessionId / sessions 字段");
+    throw new Error("delete_session ACK 缺少合法的 deletedSessionId / nextActiveSessionId 字段");
   }
+  const sessions = validateSessionSummaryList(data.sessions, "delete_session ACK");
   return {
     deleted: true,
     deletedSessionId: data.deletedSessionId,
     nextActiveSessionId: data.nextActiveSessionId,
-    sessions: data.sessions as SessionSummary[],
+    sessions,
   };
 }
 
-function validateResetAck(data: unknown): ResetAckData {
+function validateResetAck(
+  data: unknown,
+  expectedDocKey?: string | null
+): ResetAckData {
   if (
     !isPlainRecord(data) ||
     typeof data.sessionId !== "string" ||
     !data.sessionId.trim() ||
-    (data.docKey !== null &&
-      data.docKey !== undefined &&
-      typeof data.docKey !== "string")
+    (data.docKey !== null && typeof data.docKey !== "string")
   ) {
     throw new Error("reset ACK 缺少合法的 sessionId / docKey 字段");
   }
+  if (expectedDocKey !== undefined) {
+    const normalizedExpected = expectedDocKey ?? null;
+    if (data.docKey !== normalizedExpected) {
+      throw new Error(
+        `reset ACK docKey 不匹配（期望 ${String(normalizedExpected)}，收到 ${String(data.docKey)}）`
+      );
+    }
+  }
   return {
     sessionId: data.sessionId,
-    docKey: data.docKey ?? null,
+    docKey: data.docKey,
   };
 }
 
@@ -2734,7 +2834,9 @@ function validateGetStateAck(data: unknown): GetStateAckData {
     typeof data.sessionId !== "string" ||
     typeof data.isStreaming !== "boolean" ||
     typeof data.messageCount !== "number" ||
+    !Number.isFinite(data.messageCount) ||
     !Array.isArray(data.tools) ||
+    !data.tools.every((t) => typeof t === "string") ||
     !isPlainRecord(data.config) ||
     typeof data.config.mode !== "string" ||
     typeof data.config.provider !== "string" ||
@@ -2742,7 +2844,12 @@ function validateGetStateAck(data: unknown): GetStateAckData {
     typeof data.config.model !== "string" ||
     typeof data.config.baseUrl !== "string" ||
     typeof data.config.temperature !== "number" ||
-    typeof data.config.thinkingLevel !== "string"
+    !Number.isFinite(data.config.temperature) ||
+    typeof data.config.thinkingLevel !== "string" ||
+    (data.configRevision !== undefined &&
+      (typeof data.configRevision !== "number" ||
+        !Number.isInteger(data.configRevision) ||
+        data.configRevision < 0))
   ) {
     throw new Error("get_state ACK 缺少合法的状态快照字段");
   }
@@ -2758,30 +2865,97 @@ function validateGetStateAck(data: unknown): GetStateAckData {
   };
 }
 
-function validateListSessionsAck(data: unknown): ListSessionsAckData {
-  if (!isPlainRecord(data) || !Array.isArray(data.sessions)) {
-    throw new Error("list_sessions ACK 缺少合法的 sessions 数组");
+function validateListSessionsAck(
+  data: unknown,
+  opts?: { requireUnfiltered?: boolean }
+): ListSessionsAckData {
+  if (!isPlainRecord(data)) {
+    throw new Error("list_sessions ACK 缺少合法的对象载荷");
   }
-  return { sessions: data.sessions as SessionSummary[] };
+  if (opts?.requireUnfiltered && data.unfiltered !== true) {
+    throw new Error("list_sessions 权威核销 ACK 缺少 unfiltered=true 标志");
+  }
+  const sessions = validateSessionSummaryList(data.sessions, "list_sessions ACK");
+  return {
+    sessions,
+    ...(typeof data.unfiltered === "boolean"
+      ? { unfiltered: data.unfiltered }
+      : {}),
+  };
 }
 
-function extractEventInstanceId(ev: Record<string, unknown>): number | null {
-  if (typeof ev.instanceId === "number" && Number.isFinite(ev.instanceId)) {
-    return ev.instanceId;
+const MAX_TRACKED_EXITED_INSTANCES = 64;
+let evictedExitedInstanceWatermark = 0;
+const recentExitedSidecarInstances = new Set<number>();
+
+function recordExitedSidecarInstance(instanceId: number): void {
+  if (!Number.isInteger(instanceId) || instanceId <= 0) return;
+  if (instanceId <= evictedExitedInstanceWatermark) return;
+  recentExitedSidecarInstances.add(instanceId);
+  if (recentExitedSidecarInstances.size > MAX_TRACKED_EXITED_INSTANCES) {
+    let minId = Infinity;
+    for (const id of recentExitedSidecarInstances) {
+      if (id < minId) minId = id;
+    }
+    if (Number.isFinite(minId)) {
+      recentExitedSidecarInstances.delete(minId);
+      evictedExitedInstanceWatermark = Math.max(
+        evictedExitedInstanceWatermark,
+        minId
+      );
+    }
+  }
+}
+
+function isSidecarInstanceExited(instanceId: number): boolean {
+  if (!Number.isInteger(instanceId) || instanceId <= 0) return true;
+  return (
+    instanceId <= evictedExitedInstanceWatermark ||
+    recentExitedSidecarInstances.has(instanceId)
+  );
+}
+
+function extractValidInstanceId(ev: Record<string, unknown>): number | null {
+  const raw =
+    ev.instanceId !== undefined ? ev.instanceId : ev.sidecarInstanceId;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+    return null;
+  }
+  return raw;
+}
+
+function acceptInboundSidecarInstance(
+  ev: Record<string, unknown>
+): number | null {
+  const evInstanceId = extractValidInstanceId(ev);
+  // Strictly reject missing, non-integer, or non-positive instanceId!
+  if (evInstanceId === null) {
+    return null;
+  }
+  // Strictly reject ANY event from an already-exited instance (including same ID)!
+  if (isSidecarInstanceExited(evInstanceId)) {
+    return null;
+  }
+  // Strictly drop every event emitted by a superseded/older sidecar instance!
+  if (
+    currentSidecarInstanceId !== null &&
+    evInstanceId < currentSidecarInstanceId
+  ) {
+    return null;
   }
   if (
-    typeof ev.sidecarInstanceId === "number" &&
-    Number.isFinite(ev.sidecarInstanceId)
+    currentSidecarInstanceId === null ||
+    evInstanceId > currentSidecarInstanceId
   ) {
-    return ev.sidecarInstanceId;
+    currentSidecarInstanceId = evInstanceId;
   }
-  return null;
+  return evInstanceId;
 }
 
 let listenersWiredPromise: Promise<void> | null = null;
 let startSidecarPromise: Promise<void> | null = null;
 let currentSidecarInstanceId: number | null = null;
-const exitedSidecarInstances = new Set<number>();
+let wiredRevisionAlignedInstanceId: number | null = null;
 let activeAssistantMsgId: string | null = null;
 let activeAssistantInstanceId: number | null = null;
 let needTurnParagraphBreak = false;
@@ -2793,13 +2967,35 @@ let legacyMigrationInFlight = false;
 let lastReportedAuthStoreError: string | null = null;
 let activeLoginGeneration = 0;
 let configActivationVersion = 0;
+let userConfigIntentVersion = 0;
+let activeManualConfigureCount = 0;
 let configRevisionCounter = 0;
 let sessionTransitionGeneration = 0;
 let activeLoginIntent: ActiveLoginIntent | null = null;
+const inFlightLoadSessionOps = new Map<string, InFlightLoadSessionOp>();
+
+function alignConfigRevisionFromServer(serverRev: unknown): void {
+  if (
+    typeof serverRev === "number" &&
+    Number.isInteger(serverRev) &&
+    serverRev >= 0 &&
+    serverRev > configRevisionCounter
+  ) {
+    configRevisionCounter = serverRev;
+  }
+}
+
+function allocateNextConfigRevision(): number {
+  configRevisionCounter += 1;
+  return configRevisionCounter;
+}
 
 // Accumulating reconciliation queue (never drops later categories while in-flight)
 const pendingReconcileCategories = new Set<ReconcileCategory>();
-const pendingUnknownDeleteSessions = new Set<string>();
+const pendingUnknownDeleteSessions = new Map<
+  string,
+  PendingUnknownDeleteRecord
+>();
 let pendingUnknownConfigReconcile = false;
 let reconcileDrainRunning = false;
 
@@ -2819,9 +3015,10 @@ const pendingRpcCommands = new Map<
     command: string;
     instanceId: number | null;
     deliveryState: "pending" | "delivered";
+    isReconcile: boolean;
     meta?: ReconcileMetadata;
     validateData?: (data: unknown) => unknown;
-    resolve: (data: unknown) => void;
+    resolve: (result: { data: unknown; instanceId: number | null }) => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   }
@@ -2832,6 +3029,7 @@ const timedOutRpcCommands = new Map<
   {
     command: string;
     instanceId: number | null;
+    isReconcile: boolean;
     meta?: ReconcileMetadata;
     recordedAt: number;
   }
@@ -2875,6 +3073,7 @@ function applySessionsListToStore(sessions: SessionSummary[]): void {
 }
 
 function applyReconciledStateSnapshot(snap: GetStateAckData): void {
+  alignConfigRevisionFromServer(snap.configRevision);
   const store = useAppStore.getState();
   if (snap.sessionId && snap.sessionId.trim()) {
     store.setActiveSessionId(snap.sessionId);
@@ -2978,11 +3177,15 @@ function scheduleStateReconcileAfterUnknownOutcome(
   if (
     cmds.has("delete_session") ||
     cmds.has("load_session") ||
-    cmds.has("reset")
+    cmds.has("reset") ||
+    cmds.has("list_sessions")
   ) {
     pendingReconcileCategories.add("sessions");
-    if (meta?.deletedSessionId) {
-      pendingUnknownDeleteSessions.add(meta.deletedSessionId);
+    if (meta?.pendingDelete) {
+      pendingUnknownDeleteSessions.set(
+        meta.pendingDelete.deletedSessionId,
+        meta.pendingDelete
+      );
     }
   }
 
@@ -2999,15 +3202,25 @@ function scheduleStateReconcileAfterUnknownOutcome(
         pendingReconcileCategories.clear();
 
         await ensurePiListenersWired();
-        const status = await piStartSidecar();
+        let reconcileInstanceId = currentSidecarInstanceId;
         if (
-          typeof status.instanceId === "number" &&
-          (currentSidecarInstanceId === null ||
-            status.instanceId > currentSidecarInstanceId)
+          reconcileInstanceId === null ||
+          isSidecarInstanceExited(reconcileInstanceId) ||
+          !useAppStore.getState().piSidecarStatus.running
         ) {
-          currentSidecarInstanceId = status.instanceId;
+          const status = await piStartSidecar();
+          if (
+            typeof status.instanceId === "number" &&
+            Number.isInteger(status.instanceId) &&
+            status.instanceId > 0 &&
+            (currentSidecarInstanceId === null ||
+              status.instanceId > currentSidecarInstanceId)
+          ) {
+            currentSidecarInstanceId = status.instanceId;
+          }
+          reconcileInstanceId = currentSidecarInstanceId;
+          useAppStore.getState().setPiSidecarStatus(status);
         }
-        useAppStore.getState().setPiSidecarStatus(status);
 
         if (batch.has("providers")) {
           try {
@@ -3016,66 +3229,133 @@ function scheduleStateReconcileAfterUnknownOutcome(
               15000,
               validateListProvidersAck,
               undefined,
-              { skipReconcileOnError: true }
+              {
+                isReconcile: true,
+                skipReconcileOnError: true,
+                expectedInstanceId: reconcileInstanceId,
+              }
             );
           } catch (err) {
             console.warn(
-              "[agentEngine] Reconcile list_providers failed:",
+              "[agentEngine] Reconcile list_providers failed (bounded, no self-loop):",
               err
             );
           }
         }
 
-        if (batch.has("state")) {
+        let reconciledStateSnap: GetStateAckData | null = null;
+        if (batch.has("state") || pendingUnknownDeleteSessions.size > 0) {
           try {
-            const stateSnap = await sendPiCommandWithAck(
+            reconciledStateSnap = await sendPiCommandWithAck(
               { type: "get_state" },
               15000,
               validateGetStateAck,
               undefined,
-              { skipReconcileOnError: true }
+              {
+                isReconcile: true,
+                skipReconcileOnError: true,
+                expectedInstanceId: reconcileInstanceId,
+              }
             );
-            applyReconciledStateSnapshot(stateSnap);
+            applyReconciledStateSnapshot(reconciledStateSnap);
+            if (reconcileInstanceId !== null) {
+              wiredRevisionAlignedInstanceId = reconcileInstanceId;
+            }
           } catch (err) {
-            console.warn("[agentEngine] Reconcile get_state failed:", err);
+            console.warn(
+              "[agentEngine] Reconcile get_state failed (bounded, no self-loop):",
+              err
+            );
           }
         }
 
-        if (batch.has("sessions")) {
+        if (batch.has("sessions") || pendingUnknownDeleteSessions.size > 0) {
           const st = useAppStore.getState();
+          const workspacesToQuery = new Set<string>();
           if (st.workspacePath) {
+            workspacesToQuery.add(st.workspacePath);
+          }
+          for (const rec of pendingUnknownDeleteSessions.values()) {
+            if (rec.workspacePath) {
+              workspacesToQuery.add(rec.workspacePath);
+            }
+          }
+
+          if (workspacesToQuery.size === 0) {
+            pendingUnknownDeleteSessions.clear();
+          }
+
+          for (const wsPath of workspacesToQuery) {
+            const pendingForWs = Array.from(
+              pendingUnknownDeleteSessions.values()
+            ).filter((r) => r.workspacePath === wsPath);
+            const requireUnfiltered = pendingForWs.length > 0;
             try {
               const listSnap = await sendPiCommandWithAck(
                 {
                   type: "list_sessions",
-                  workspacePath: st.workspacePath,
-                  docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+                  workspacePath: wsPath,
+                  docKey: requireUnfiltered
+                    ? null
+                    : lastSessionDocOnly
+                    ? getCurrentDocKey()
+                    : null,
+                  ...(requireUnfiltered ? { unfiltered: true } : {}),
                 },
                 15000,
-                validateListSessionsAck,
+                (data) => validateListSessionsAck(data, { requireUnfiltered }),
                 undefined,
-                { skipReconcileOnError: true }
+                {
+                  isReconcile: true,
+                  skipReconcileOnError: true,
+                  expectedInstanceId: reconcileInstanceId,
+                }
               );
-              applySessionsListToStore(listSnap.sessions);
-              const latest = useAppStore.getState();
-              for (const deletedId of Array.from(pendingUnknownDeleteSessions)) {
-                pendingUnknownDeleteSessions.delete(deletedId);
+
+              if (wsPath === useAppStore.getState().workspacePath) {
+                applySessionsListToStore(listSnap.sessions);
+              }
+
+              // Authoritatively reconcile pending deletes ONLY when unfiltered read succeeded!
+              for (const record of pendingForWs) {
+                pendingUnknownDeleteSessions.delete(record.deletedSessionId);
                 const stillExists = listSnap.sessions.some(
-                  (s) => s.sessionId === deletedId
+                  (s) => s.sessionId === record.deletedSessionId
                 );
-                if (!stillExists && latest.activeSessionId === deletedId) {
-                  latest.setActiveSessionId(null);
-                  latest.setMessages([]);
+                if (!stillExists) {
+                  const latest = useAppStore.getState();
+                  const wasActiveDeleted =
+                    record.previousActiveSessionId === record.deletedSessionId ||
+                    latest.activeSessionId === record.deletedSessionId;
+                  if (
+                    wasActiveDeleted &&
+                    sessionTransitionGeneration === record.generation
+                  ) {
+                    activeAssistantMsgId = null;
+                    activeAssistantInstanceId = null;
+                    needTurnParagraphBreak = false;
+                    pendingNewAssistantBubble = false;
+                    latest.setQueuedSteerCount(0);
+                    latest.setAgentRunning(false, null);
+                    const nextActiveId =
+                      reconciledStateSnap?.sessionId &&
+                      reconciledStateSnap.sessionId !== record.deletedSessionId
+                        ? reconciledStateSnap.sessionId
+                        : latest.activeSessionId === record.deletedSessionId
+                        ? null
+                        : latest.activeSessionId;
+                    latest.setActiveSessionId(nextActiveId);
+                    latest.setMessages([]);
+                  }
                 }
               }
             } catch (err) {
+              // Preserve pendingUnknownDeleteSessions when list_sessions fails!
               console.warn(
-                "[agentEngine] Reconcile list_sessions failed:",
+                "[agentEngine] Reconcile list_sessions failed (preserving pending deletes):",
                 err
               );
             }
-          } else {
-            pendingUnknownDeleteSessions.clear();
           }
         }
       }
@@ -3096,12 +3376,17 @@ function scheduleStateReconcileAfterUnknownOutcome(
 }
 
 function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
-  const exitedInstanceId =
-    typeof ev.instanceId === "number" && Number.isFinite(ev.instanceId)
-      ? ev.instanceId
-      : null;
+  const exitedInstanceId = extractValidInstanceId(
+    ev as unknown as Record<string, unknown>
+  );
   if (exitedInstanceId !== null) {
-    exitedSidecarInstances.add(exitedInstanceId);
+    recordExitedSidecarInstance(exitedInstanceId);
+    if (
+      wiredRevisionAlignedInstanceId !== null &&
+      wiredRevisionAlignedInstanceId <= exitedInstanceId
+    ) {
+      wiredRevisionAlignedInstanceId = null;
+    }
   }
   const reason = ev.reason || "Sidecar 连接已断开";
   const store = useAppStore.getState();
@@ -3153,11 +3438,11 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
   }
 
   const affectedCommands = new Set<string>();
-  const affectedDeleteIds: string[] = [];
+  const affectedDeletes: PendingUnknownDeleteRecord[] = [];
   for (const [reqId, waiter] of Array.from(pendingRpcCommands.entries())) {
     if (waiter.deliveryState !== "delivered") {
       // Command hasn't resolved its delivered instanceId from Rust yet;
-      // its post-delivery check against `exitedSidecarInstances` will handle it.
+      // its post-delivery check against `isSidecarInstanceExited` will handle it.
       continue;
     }
     if (
@@ -3167,9 +3452,11 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
     ) {
       globalThis.clearTimeout(waiter.timer);
       pendingRpcCommands.delete(reqId);
-      affectedCommands.add(waiter.command);
-      if (waiter.meta?.deletedSessionId) {
-        affectedDeleteIds.push(waiter.meta.deletedSessionId);
+      if (!waiter.isReconcile) {
+        affectedCommands.add(waiter.command);
+        if (waiter.meta?.pendingDelete) {
+          affectedDeletes.push(waiter.meta.pendingDelete);
+        }
       }
       waiter.reject(
         new RpcCommandError(
@@ -3201,31 +3488,46 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
     }
   }
 
-  for (const deletedId of affectedDeleteIds) {
-    pendingUnknownDeleteSessions.add(deletedId);
+  for (const pendingDel of affectedDeletes) {
+    pendingUnknownDeleteSessions.set(pendingDel.deletedSessionId, pendingDel);
   }
   if (affectedCommands.size > 0) {
     scheduleStateReconcileAfterUnknownOutcome(affectedCommands);
   }
 }
 
-function sendPiCommandWithAck<T = unknown>(
+interface SendPiCommandAckOptions {
+  skipReconcileOnError?: boolean;
+  isReconcile?: boolean;
+  expectedInstanceId?: number | null;
+  onRequestCreated?: (requestId: string) => void;
+}
+
+function sendPiCommandWithAckMeta<T = unknown>(
   cmd: Record<string, unknown> & { type: string },
   timeoutMs = 15000,
   validateData?: (data: unknown) => T,
   meta?: ReconcileMetadata,
-  opts?: { skipReconcileOnError?: boolean }
-): Promise<T> {
+  opts?: SendPiCommandAckOptions
+): Promise<{ data: T; instanceId: number | null }> {
   const requestId = `rpc-${cmd.type}-${Date.now()}-${++rpcRequestCounter}`;
-  const initialInstanceId = currentSidecarInstanceId;
-  return new Promise<T>((resolve, reject) => {
+  const isReconcile = Boolean(opts?.isReconcile || opts?.skipReconcileOnError);
+  const targetExpectedInstanceId =
+    opts && "expectedInstanceId" in opts
+      ? opts.expectedInstanceId ?? null
+      : currentSidecarInstanceId;
+  opts?.onRequestCreated?.(requestId);
+
+  return new Promise<{ data: T; instanceId: number | null }>((resolve, reject) => {
     const waiter = {
       command: cmd.type,
-      instanceId: initialInstanceId as number | null,
+      instanceId: targetExpectedInstanceId as number | null,
       deliveryState: "pending" as "pending" | "delivered",
+      isReconcile,
       meta,
       validateData: validateData as ((data: unknown) => unknown) | undefined,
-      resolve: (data: unknown) => resolve(data as T),
+      resolve: (res: { data: unknown; instanceId: number | null }) =>
+        resolve({ data: res.data as T, instanceId: res.instanceId }),
       reject,
       timer: globalThis.setTimeout(() => {
         pendingRpcCommands.delete(requestId);
@@ -3238,10 +3540,11 @@ function sendPiCommandWithAck<T = unknown>(
         timedOutRpcCommands.set(requestId, {
           command: cmd.type,
           instanceId: waiter.instanceId,
+          isReconcile,
           meta,
           recordedAt: now,
         });
-        if (!opts?.skipReconcileOnError) {
+        if (!isReconcile) {
           scheduleStateReconcileAfterUnknownOutcome([cmd.type], meta);
         }
         reject(
@@ -3258,14 +3561,17 @@ function sendPiCommandWithAck<T = unknown>(
 
     pendingRpcCommands.set(requestId, waiter);
 
-    void piSendCommand({ ...cmd, requestId }).then(
+    void piSendCommand({ ...cmd, requestId }, targetExpectedInstanceId).then(
       (deliveredId) => {
         const resolvedId =
-          typeof deliveredId === "number" && Number.isFinite(deliveredId)
+          typeof deliveredId === "number" &&
+          Number.isInteger(deliveredId) &&
+          deliveredId > 0
             ? deliveredId
-            : currentSidecarInstanceId;
+            : targetExpectedInstanceId ?? currentSidecarInstanceId;
         if (
           resolvedId !== null &&
+          !isSidecarInstanceExited(resolvedId) &&
           (currentSidecarInstanceId === null ||
             resolvedId > currentSidecarInstanceId)
         ) {
@@ -3280,10 +3586,10 @@ function sendPiCommandWithAck<T = unknown>(
 
         // If the exact instance this command was written to ALREADY exited
         // before invoke resolved, reject immediately with unknown_disconnected!
-        if (resolvedId !== null && exitedSidecarInstances.has(resolvedId)) {
+        if (resolvedId !== null && isSidecarInstanceExited(resolvedId)) {
           globalThis.clearTimeout(waiter.timer);
           pendingRpcCommands.delete(requestId);
-          if (!opts?.skipReconcileOnError) {
+          if (!isReconcile) {
             scheduleStateReconcileAfterUnknownOutcome([cmd.type], meta);
           }
           reject(
@@ -3317,6 +3623,18 @@ function sendPiCommandWithAck<T = unknown>(
   });
 }
 
+function sendPiCommandWithAck<T = unknown>(
+  cmd: Record<string, unknown> & { type: string },
+  timeoutMs = 15000,
+  validateData?: (data: unknown) => T,
+  meta?: ReconcileMetadata,
+  opts?: SendPiCommandAckOptions
+): Promise<T> {
+  return sendPiCommandWithAckMeta(cmd, timeoutMs, validateData, meta, opts).then(
+    (res) => res.data
+  );
+}
+
 function getCurrentDocKey(): string {
   const st = useAppStore.getState();
   return st.activeFilePath ?? st.document.id;
@@ -3324,7 +3642,7 @@ function getCurrentDocKey(): string {
 
 function buildConfigureCommand(
   cfg: ProviderConfig,
-  configRevision = ++configRevisionCounter
+  configRevision = allocateNextConfigRevision()
 ) {
   const st = useAppStore.getState();
   return {
@@ -3335,31 +3653,29 @@ function buildConfigureCommand(
     api: cfg.api || "openai-completions",
     baseUrl: cfg.mode === "custom" ? cfg.baseUrl : "",
     apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
-    model: cfg.model,
+    model: cfg.model.trim(),
     temperature: cfg.temperature,
     thinkingLevel: cfg.thinkingLevel || "off",
     workspacePath: st.workspacePath,
-    docKey: st.activeFilePath ?? st.document.id,
-    ...(st.activeSessionId ? { sessionId: st.activeSessionId } : {}),
+  };
+}
+
+function buildConfigureExpectation(
+  cfg: ProviderConfig,
+  configRevision: number
+): ConfigureAckExpectation {
+  return {
+    configRevision,
+    mode: cfg.mode,
+    provider: cfg.id || "anthropic",
+    model: cfg.model.trim(),
   };
 }
 
 function handlePiRpcEvent(ev: Record<string, unknown>): void {
-  const evInstanceId = extractEventInstanceId(ev);
-  if (evInstanceId !== null) {
-    // Strictly drop EVERY event emitted by a superseded/older sidecar instance!
-    if (
-      currentSidecarInstanceId !== null &&
-      evInstanceId < currentSidecarInstanceId
-    ) {
-      return;
-    }
-    if (
-      currentSidecarInstanceId === null ||
-      evInstanceId > currentSidecarInstanceId
-    ) {
-      currentSidecarInstanceId = evInstanceId;
-    }
+  const evInstanceId = acceptInboundSidecarInstance(ev);
+  if (evInstanceId === null) {
+    return;
   }
 
   const store = useAppStore.getState();
@@ -3369,12 +3685,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     store.setPiSidecarStatus({
       ...store.piSidecarStatus,
       running: true,
-      ...(currentSidecarInstanceId !== null
-        ? { instanceId: currentSidecarInstanceId }
-        : {}),
+      instanceId: evInstanceId,
       lastError: null,
     });
     if (evType === "state") {
+      alignConfigRevisionFromServer(ev.configRevision);
       if (typeof ev.sessionId === "string" && ev.sessionId) {
         store.setActiveSessionId(ev.sessionId);
       }
@@ -3390,15 +3705,48 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
   }
 
   if (evType === "sessions_list") {
-    const sessions = Array.isArray(ev.sessions)
-      ? (ev.sessions as SessionSummary[])
-      : [];
-    applySessionsListToStore(sessions);
+    try {
+      const sessions = validateSessionSummaryList(ev.sessions, "sessions_list");
+      applySessionsListToStore(sessions);
+    } catch (err) {
+      console.warn("[agentEngine] Ignored malformed sessions_list event:", err);
+    }
     return;
   }
 
   if (evType === "session_loaded") {
-    const sessionId = typeof ev.sessionId === "string" ? ev.sessionId : null;
+    const sessionId =
+      typeof ev.sessionId === "string" && ev.sessionId.trim()
+        ? ev.sessionId
+        : null;
+    const evReqId =
+      typeof ev.requestId === "string" && ev.requestId.trim()
+        ? ev.requestId
+        : null;
+    let matchedOp: InFlightLoadSessionOp | undefined = evReqId
+      ? inFlightLoadSessionOps.get(evReqId)
+      : undefined;
+    if (!matchedOp && sessionId) {
+      for (const op of inFlightLoadSessionOps.values()) {
+        if (
+          op.sessionId === sessionId &&
+          (op.instanceId === null || op.instanceId === evInstanceId)
+        ) {
+          if (!matchedOp || op.generation > matchedOp.generation) {
+            matchedOp = op;
+          }
+        }
+      }
+    }
+    // User-intent generation is ONLY incremented when a user initiates a session
+    // transition — NEVER by a `session_loaded` notification. Drop stale loads!
+    if (
+      !sessionId ||
+      !matchedOp ||
+      matchedOp.generation !== sessionTransitionGeneration
+    ) {
+      return;
+    }
     const restored = Array.isArray(ev.messages)
       ? (ev.messages as RestoredUiMessage[])
       : [];
@@ -3410,7 +3758,6 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
       timestamp: m.timestamp,
       isStreaming: false,
     }));
-    sessionTransitionGeneration += 1;
     activeAssistantMsgId = null;
     activeAssistantInstanceId = null;
     needTurnParagraphBreak = false;
@@ -3426,51 +3773,79 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     const reqId = typeof ev.requestId === "string" ? ev.requestId : "";
     const waiter = reqId ? pendingRpcCommands.get(reqId) : undefined;
     if (waiter) {
+      // Strictly reject/ignore ACKs coming from a different sidecar instance!
+      if (waiter.instanceId !== null && evInstanceId !== waiter.instanceId) {
+        return;
+      }
       globalThis.clearTimeout(waiter.timer);
       pendingRpcCommands.delete(reqId);
       if (typeof ev.ok !== "boolean") {
+        if (!waiter.isReconcile) {
+          scheduleStateReconcileAfterUnknownOutcome(
+            [waiter.command],
+            waiter.meta
+          );
+        }
         waiter.reject(
           new RpcCommandError(
             "unknown_invalid_ack",
             waiter.command,
             reqId,
-            waiter.instanceId,
+            evInstanceId,
             `Pi Sidecar 返回了无效的 command_result ACK（缺少布尔 ok 字段）`
           )
         );
-        scheduleStateReconcileAfterUnknownOutcome([waiter.command], waiter.meta);
         return;
       }
-      if (typeof ev.command === "string" && ev.command !== waiter.command) {
+      // Require `ev.command` to be present and EXACTLY match the expected command!
+      if (typeof ev.command !== "string" || ev.command !== waiter.command) {
+        if (!waiter.isReconcile) {
+          scheduleStateReconcileAfterUnknownOutcome(
+            [waiter.command],
+            waiter.meta
+          );
+        }
         waiter.reject(
           new RpcCommandError(
             "unknown_invalid_ack",
             waiter.command,
             reqId,
-            waiter.instanceId,
-            `Pi Sidecar 返回的 command_result 指令名不匹配（期望 ${waiter.command}，收到 ${ev.command}）`
+            evInstanceId,
+            `Pi Sidecar 返回的 command_result 指令名缺失或不匹配（期望 ${waiter.command}，收到 ${String(
+              ev.command
+            )}）`
           )
         );
-        scheduleStateReconcileAfterUnknownOutcome([waiter.command], waiter.meta);
         return;
       }
       if (ev.ok) {
         if (waiter.validateData) {
           try {
             const validated = waiter.validateData(ev.data);
-            waiter.resolve(validated);
+            if (
+              waiter.command === "configure" &&
+              isPlainRecord(validated) &&
+              typeof validated.configRevision === "number"
+            ) {
+              alignConfigRevisionFromServer(validated.configRevision);
+            }
+            waiter.resolve({ data: validated, instanceId: evInstanceId });
           } catch (validationErr) {
-            scheduleStateReconcileAfterUnknownOutcome(
-              [waiter.command],
-              waiter.meta
-            );
+            if (!waiter.isReconcile) {
+              scheduleStateReconcileAfterUnknownOutcome(
+                [waiter.command],
+                waiter.meta
+              );
+            }
             waiter.reject(
               new RpcCommandError(
                 "unknown_invalid_ack",
                 waiter.command,
                 reqId,
-                waiter.instanceId,
-                `Pi Sidecar 返回了不符合契约的 ${waiter.command} ACK 数据（已触发状态重查）：${
+                evInstanceId,
+                `Pi Sidecar 返回了不符合契约的 ${waiter.command} ACK 数据${
+                  waiter.isReconcile ? "（重查中止）" : "（已触发状态重查）"
+                }：${
                   validationErr instanceof Error
                     ? validationErr.message
                     : String(validationErr)
@@ -3479,7 +3854,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             );
           }
         } else {
-          waiter.resolve(ev.data);
+          waiter.resolve({ data: ev.data, instanceId: evInstanceId });
         }
       } else {
         waiter.reject(
@@ -3487,7 +3862,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             "rejected",
             waiter.command,
             reqId,
-            waiter.instanceId,
+            evInstanceId,
             String(ev.error || `Pi Sidecar 指令 ${waiter.command} 执行失败`)
           )
         );
@@ -3498,12 +3873,17 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     // Late ACK arriving after a timeout on the same instance -> re-reconcile
     // post-commit state so UI converges even if the first reconcile ran early!
     const lateEntry = reqId ? timedOutRpcCommands.get(reqId) : undefined;
-    if (lateEntry) {
+    if (
+      lateEntry &&
+      (lateEntry.instanceId === null || lateEntry.instanceId === evInstanceId)
+    ) {
       timedOutRpcCommands.delete(reqId);
-      scheduleStateReconcileAfterUnknownOutcome(
-        [lateEntry.command],
-        lateEntry.meta
-      );
+      if (!lateEntry.isReconcile) {
+        scheduleStateReconcileAfterUnknownOutcome(
+          [lateEntry.command],
+          lateEntry.meta
+        );
+      }
     }
     return;
   }
@@ -3533,24 +3913,34 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     if (rawSaved) {
       if (
         !legacyMigrationInFlight &&
+        activeManualConfigureCount === 0 &&
         isLegacyProviderMigrationPending(rawSaved, DEFAULT_PROVIDER_CONFIG)
       ) {
         legacyMigrationInFlight = true;
         const expectedActVer = configActivationVersion;
+        const expectedUserIntentVer = userConfigIntentVersion;
         const expectedSig = getProviderConfigSignature(store.providerConfig);
         const migratedCfg = completeLegacyBuiltinMigration(
           store.providerConfig,
           providers
         );
+        const migratedRev = allocateNextConfigRevision();
         void sendPiCommandWithAck(
-          buildConfigureCommand(migratedCfg),
+          buildConfigureCommand(migratedCfg, migratedRev),
           15000,
-          validateConfigureAck
+          (data) =>
+            validateConfigureAck(
+              data,
+              buildConfigureExpectation(migratedCfg, migratedRev)
+            ),
+          undefined,
+          { expectedInstanceId: evInstanceId }
         )
           .then(() => {
             const latest = useAppStore.getState();
             if (
               configActivationVersion !== expectedActVer ||
+              userConfigIntentVersion !== expectedUserIntentVer ||
               getProviderConfigSignature(latest.providerConfig) !== expectedSig
             ) {
               return;
@@ -3576,7 +3966,11 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
 
     // First launch (no explicit config saved): auto-adopt ONLY already-logged-in
     // OAuth subscription, stored real API key, or genuine env API key (never ambient ADC/role or env-only stored config)
-    if (!isProviderConfigReady(store.providerConfig, providers, true)) {
+    if (
+      activeManualConfigureCount === 0 &&
+      userConfigIntentVersion === 0 &&
+      !isProviderConfigReady(store.providerConfig, providers, true)
+    ) {
       const firstOAuth = providers.find(
         (p) => p.oauthAuthenticated && p.oauthModels.length > 0
       );
@@ -3593,6 +3987,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         const m = channelModels[0];
         if (m) {
           const expectedActVer = configActivationVersion;
+          const expectedUserIntentVer = userConfigIntentVersion;
           const expectedSig = getProviderConfigSignature(store.providerConfig);
           const nextCfg: ProviderConfig = {
             ...store.providerConfig,
@@ -3607,15 +4002,23 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             apiKey: "",
             model: m.id,
           };
+          const autoAdoptRev = allocateNextConfigRevision();
           void sendPiCommandWithAck(
-            buildConfigureCommand(nextCfg),
+            buildConfigureCommand(nextCfg, autoAdoptRev),
             15000,
-            validateConfigureAck
+            (data) =>
+              validateConfigureAck(
+                data,
+                buildConfigureExpectation(nextCfg, autoAdoptRev)
+              ),
+            undefined,
+            { expectedInstanceId: evInstanceId }
           )
             .then(() => {
               const latest = useAppStore.getState();
               if (
                 configActivationVersion !== expectedActVer ||
+                userConfigIntentVersion !== expectedUserIntentVer ||
                 getProviderConfigSignature(latest.providerConfig) !== expectedSig
               ) {
                 return;
@@ -3804,11 +4207,17 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
         apiKey: "",
         model: m.id,
       };
-      const autoConfigureRevision = ++configRevisionCounter;
+      const autoConfigureRevision = allocateNextConfigRevision();
       void sendPiCommandWithAck(
         buildConfigureCommand(nextCfg, autoConfigureRevision),
         15000,
-        validateConfigureAck
+        (data) =>
+          validateConfigureAck(
+            data,
+            buildConfigureExpectation(nextCfg, autoConfigureRevision)
+          ),
+        undefined,
+        { expectedInstanceId: evInstanceId }
       )
         .then(() => {
           // Checkpoint 2 (M07 / P1-10): re-verify login generation and manual activation
@@ -3825,14 +4234,18 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             // If login was cancelled or superseded without a newer manual configure,
             // restore sidecar to the still-active UI providerConfig and surface any failure.
             if (configActivationVersion === expectedActivationVersion) {
-              const compRevision = ++configRevisionCounter;
+              const compCfg = latestStore.providerConfig;
+              const compRevision = allocateNextConfigRevision();
               void sendPiCommandWithAck(
-                buildConfigureCommand(
-                  latestStore.providerConfig,
-                  compRevision
-                ),
+                buildConfigureCommand(compCfg, compRevision),
                 15000,
-                validateConfigureAck
+                (data) =>
+                  validateConfigureAck(
+                    data,
+                    buildConfigureExpectation(compCfg, compRevision)
+                  ),
+                undefined,
+                { expectedInstanceId: evInstanceId }
               ).catch((compErr) => {
                 console.warn(
                   "[agentEngine] Failed to restore providerConfig after cancelled/superseded login:",
@@ -3936,7 +4349,10 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
   if (evType === "test_connection_result") {
     const reqId = String(ev.requestId ?? "");
     const waiter = pendingConnTests.get(reqId);
-    if (waiter) {
+    if (
+      waiter &&
+      (waiter.instanceId === null || waiter.instanceId === evInstanceId)
+    ) {
       globalThis.clearTimeout(waiter.timer);
       pendingConnTests.delete(reqId);
       waiter.resolve({
@@ -4105,22 +4521,11 @@ async function ensurePiListenersWired(): Promise<void> {
     try {
       unlisteners.push(
         await subscribePiToolRequest(async (req) => {
-          const reqInstanceId = extractEventInstanceId(
+          const reqInstanceId = acceptInboundSidecarInstance(
             req as unknown as Record<string, unknown>
           );
-          if (
-            reqInstanceId !== null &&
-            currentSidecarInstanceId !== null &&
-            reqInstanceId < currentSidecarInstanceId
-          ) {
+          if (reqInstanceId === null) {
             return;
-          }
-          if (
-            reqInstanceId !== null &&
-            (currentSidecarInstanceId === null ||
-              reqInstanceId > currentSidecarInstanceId)
-          ) {
-            currentSidecarInstanceId = reqInstanceId;
           }
 
           try {
@@ -4128,35 +4533,46 @@ async function ensurePiListenersWired(): Promise<void> {
               req.name,
               JSON.stringify(req.args ?? {})
             );
-            // Re-check instance before replying so a slow tool call from an old
-            // instance never injects a bogus result into a restarted instance.
+            // Re-check instance before replying so a slow tool call from an exited
+            // or superseded instance NEVER delivers a result to a restarted instance.
             if (
-              reqInstanceId !== null &&
-              currentSidecarInstanceId !== null &&
-              reqInstanceId < currentSidecarInstanceId
+              isSidecarInstanceExited(reqInstanceId) ||
+              currentSidecarInstanceId !== reqInstanceId
             ) {
               return;
             }
-            await piSendCommand({
-              type: "tool_call_result",
-              callId: req.callId,
-              result,
-              isError: false,
-            });
+            await piSendCommand(
+              {
+                type: "tool_call_result",
+                callId: req.callId,
+                result,
+                isError: false,
+              },
+              reqInstanceId
+            );
           } catch (err) {
             if (
-              reqInstanceId !== null &&
-              currentSidecarInstanceId !== null &&
-              reqInstanceId < currentSidecarInstanceId
+              isSidecarInstanceExited(reqInstanceId) ||
+              currentSidecarInstanceId !== reqInstanceId
             ) {
               return;
             }
-            await piSendCommand({
-              type: "tool_call_result",
-              callId: req.callId,
-              result: JSON.stringify({ error: String(err) }),
-              isError: true,
-            });
+            try {
+              await piSendCommand(
+                {
+                  type: "tool_call_result",
+                  callId: req.callId,
+                  result: JSON.stringify({ error: String(err) }),
+                  isError: true,
+                },
+                reqInstanceId
+              );
+            } catch (sendErr) {
+              console.warn(
+                `[agentEngine] Dropped tool_call_result for instance #${reqInstanceId}:`,
+                sendErr
+              );
+            }
           }
         })
       );
@@ -4194,37 +4610,109 @@ async function ensurePiListenersWired(): Promise<void> {
   return listenersWiredPromise;
 }
 
-export async function ensurePiSidecarWired(): Promise<void> {
+export async function ensurePiSidecarWired(opts?: {
+  skipInitialConfigure?: boolean;
+}): Promise<void> {
   if (!isTauriRuntime()) return;
   if (
     listenersWiredPromise &&
     useAppStore.getState().piSidecarStatus.running &&
-    currentSidecarInstanceId !== null
+    currentSidecarInstanceId !== null &&
+    !isSidecarInstanceExited(currentSidecarInstanceId)
   ) {
     await listenersWiredPromise;
-    return;
+    if (wiredRevisionAlignedInstanceId === currentSidecarInstanceId) {
+      return;
+    }
+    if (!startSidecarPromise) {
+      const targetId = currentSidecarInstanceId;
+      const stateSnap = await sendPiCommandWithAck(
+        { type: "get_state" },
+        15000,
+        validateGetStateAck,
+        undefined,
+        {
+          isReconcile: true,
+          skipReconcileOnError: true,
+          expectedInstanceId: targetId,
+        }
+      );
+      alignConfigRevisionFromServer(stateSnap.configRevision);
+      wiredRevisionAlignedInstanceId = targetId;
+      return;
+    }
   }
   if (startSidecarPromise) return startSidecarPromise;
 
+  const startupUserIntentVersion = userConfigIntentVersion;
   startSidecarPromise = (async () => {
     await ensurePiListenersWired();
 
     const status = await piStartSidecar();
-    if (
+    const startedInstanceId =
       typeof status.instanceId === "number" &&
+      Number.isInteger(status.instanceId) &&
+      status.instanceId > 0
+        ? status.instanceId
+        : null;
+    if (
+      startedInstanceId !== null &&
       (currentSidecarInstanceId === null ||
-        status.instanceId > currentSidecarInstanceId)
+        startedInstanceId > currentSidecarInstanceId)
     ) {
-      currentSidecarInstanceId = status.instanceId;
+      currentSidecarInstanceId = startedInstanceId;
     }
+    const targetInstanceId = startedInstanceId ?? currentSidecarInstanceId;
     useAppStore.getState().setPiSidecarStatus(status);
-    // Do NOT send ambiguous legacy configs before catalog migration finishes
-    if (!isStoredLegacyMigrationPending()) {
+
+    // Instance-level revision handshake: align local configRevisionCounter with
+    // backend's committed configRevision BEFORE issuing any configure command
+    // (handles frontend reload reconnecting to an already-running Sidecar!).
+    if (targetInstanceId !== null) {
+      const stateSnap = await sendPiCommandWithAck(
+        { type: "get_state" },
+        15000,
+        validateGetStateAck,
+        undefined,
+        {
+          isReconcile: true,
+          skipReconcileOnError: true,
+          expectedInstanceId: targetInstanceId,
+        }
+      );
+      alignConfigRevisionFromServer(stateSnap.configRevision);
+      wiredRevisionAlignedInstanceId = targetInstanceId;
+      if (
+        !useAppStore.getState().activeSessionId &&
+        stateSnap.sessionId &&
+        stateSnap.sessionId.trim()
+      ) {
+        useAppStore.getState().setActiveSessionId(stateSnap.sessionId);
+      }
+    }
+
+    // Startup recovery MUST NEVER override an explicit manual user config intent
+    // or send ambiguous legacy configs before catalog migration finishes.
+    const shouldSkipInitialConfigure =
+      Boolean(opts?.skipInitialConfigure) ||
+      activeManualConfigureCount > 0 ||
+      userConfigIntentVersion !== startupUserIntentVersion ||
+      isStoredLegacyMigrationPending();
+
+    if (!shouldSkipInitialConfigure) {
       try {
+        const initCfg = useAppStore.getState().providerConfig;
+        const initRev = allocateNextConfigRevision();
         await sendPiCommandWithAck(
-          buildConfigureCommand(useAppStore.getState().providerConfig),
+          buildConfigureCommand(initCfg, initRev),
           15000,
-          validateConfigureAck
+          (data) =>
+            validateConfigureAck(
+              data,
+              buildConfigureExpectation(initCfg, initRev)
+            ),
+          undefined,
+          { expectedInstanceId: targetInstanceId }
         );
       } catch (err) {
         useAppStore
@@ -4239,11 +4727,14 @@ export async function ensurePiSidecarWired(): Promise<void> {
     }
     const ws = useAppStore.getState().workspacePath;
     if (ws) {
-      await piSendCommand({
-        type: "list_sessions",
-        workspacePath: ws,
-        docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
-      });
+      await piSendCommand(
+        {
+          type: "list_sessions",
+          workspacePath: ws,
+          docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+        },
+        targetInstanceId
+      );
     }
   })()
     .catch((err) => {
@@ -4275,27 +4766,39 @@ export async function initPiSidecar(): Promise<void> {
 }
 
 export async function syncPiProviderConfig(cfg: ProviderConfig): Promise<void> {
-  // Record explicit user activation intent & monotonic configRevision immediately
-  // so any in-flight OAuth login completion cannot overwrite the user's choice.
+  // Record explicit user activation intent IMMEDIATELY before any await so neither
+  // cold-start recovery nor in-flight OAuth completion can overtake the user's choice.
+  const myUserIntentVersion = ++userConfigIntentVersion;
   configActivationVersion += 1;
-  const rev = ++configRevisionCounter;
-  if (!isTauriRuntime()) {
-    const check = validateProviderExecution(cfg, {
-      isDesktop: false,
-      catalog: [],
-      migrationPending: false,
-    });
-    if (!check.ok) {
-      throw new Error(check.reason || "浏览器预览模式不支持该模型配置");
+  activeManualConfigureCount += 1;
+  try {
+    if (!isTauriRuntime()) {
+      const check = validateProviderExecution(cfg, {
+        isDesktop: false,
+        catalog: [],
+        migrationPending: false,
+      });
+      if (!check.ok) {
+        throw new Error(check.reason || "浏览器预览模式不支持该模型配置");
+      }
+      return;
     }
-    return;
+    await ensurePiSidecarWired({ skipInitialConfigure: true });
+    if (userConfigIntentVersion !== myUserIntentVersion) {
+      throw new Error("当前模型配置请求已被更新的手动配置操作取代");
+    }
+    const rev = allocateNextConfigRevision();
+    await sendPiCommandWithAck(
+      buildConfigureCommand(cfg, rev),
+      15000,
+      (data) =>
+        validateConfigureAck(data, buildConfigureExpectation(cfg, rev)),
+      undefined,
+      { expectedInstanceId: currentSidecarInstanceId }
+    );
+  } finally {
+    activeManualConfigureCount = Math.max(0, activeManualConfigureCount - 1);
   }
-  await ensurePiSidecarWired();
-  await sendPiCommandWithAck(
-    buildConfigureCommand(cfg, rev),
-    15000,
-    validateConfigureAck
-  );
 }
 
 export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
@@ -4309,27 +4812,58 @@ export async function refreshAgentSessions(docOnly?: boolean): Promise<void> {
     return;
   }
   await ensurePiSidecarWired();
-  await piSendCommand({
-    type: "list_sessions",
-    workspacePath: st.workspacePath,
-    docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
-  });
+  const ack = await sendPiCommandWithAck(
+    {
+      type: "list_sessions",
+      workspacePath: st.workspacePath,
+      docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
+    },
+    15000,
+    validateListSessionsAck,
+    undefined,
+    { expectedInstanceId: currentSidecarInstanceId }
+  );
+  applySessionsListToStore(ack.sessions);
 }
 
 export async function loadAgentSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime() || !sessionId) return;
   const st = useAppStore.getState();
-  sessionTransitionGeneration += 1;
+  const loadGen = ++sessionTransitionGeneration;
   await ensurePiSidecarWired();
-  await sendPiCommandWithAck(
-    {
-      type: "load_session",
-      workspacePath: st.workspacePath,
-      sessionId,
-    },
-    15000,
-    (data) => validateLoadSessionAck(data, sessionId)
-  );
+  if (sessionTransitionGeneration !== loadGen) {
+    return;
+  }
+  const targetInstanceId = currentSidecarInstanceId;
+  let createdReqId: string | null = null;
+  try {
+    await sendPiCommandWithAck(
+      {
+        type: "load_session",
+        workspacePath: st.workspacePath,
+        sessionId,
+      },
+      15000,
+      (data) => validateLoadSessionAck(data, sessionId),
+      undefined,
+      {
+        expectedInstanceId: targetInstanceId,
+        onRequestCreated: (reqId) => {
+          createdReqId = reqId;
+          inFlightLoadSessionOps.set(reqId, {
+            requestId: reqId,
+            sessionId,
+            generation: loadGen,
+            instanceId: targetInstanceId,
+          });
+        },
+      }
+    );
+  } finally {
+    if (createdReqId) {
+      inFlightLoadSessionOps.delete(createdReqId);
+    }
+  }
 }
 
 export async function deleteAgentSession(
@@ -4341,21 +4875,31 @@ export async function deleteAgentSession(
   }
   if (!isTauriRuntime() || !sessionId) return false;
   const st = useAppStore.getState();
-  const deleteGen = sessionTransitionGeneration;
-  const wasActiveAtStart = st.activeSessionId === sessionId;
+  const previousActiveSessionId = st.activeSessionId;
+  const workspacePath = st.workspacePath;
+  const deleteGen = ++sessionTransitionGeneration;
+  const wasActiveAtStart = previousActiveSessionId === sessionId;
   await ensurePiSidecarWired();
   let ack: DeleteSessionAckData;
   try {
     ack = await sendPiCommandWithAck(
       {
         type: "delete_session",
-        workspacePath: st.workspacePath,
+        workspacePath,
         sessionId,
         docKey: lastSessionDocOnly ? getCurrentDocKey() : null,
       },
       15000,
       (data) => validateDeleteSessionAck(data, sessionId),
-      { deletedSessionId: sessionId }
+      {
+        pendingDelete: {
+          deletedSessionId: sessionId,
+          previousActiveSessionId,
+          workspacePath,
+          generation: deleteGen,
+        },
+      },
+      { expectedInstanceId: currentSidecarInstanceId }
     );
   } catch (err) {
     useAppStore
@@ -4369,6 +4913,7 @@ export async function deleteAgentSession(
     return false;
   }
 
+  pendingUnknownDeleteSessions.delete(sessionId);
   applySessionsListToStore(ack.sessions);
 
   // Atomically clear old messages & bind nextActiveSessionId using BOTH
@@ -4430,7 +4975,9 @@ export async function switchDocumentSession(
     const ack = await sendPiCommandWithAck(
       { type: "reset", docKey },
       15000,
-      validateResetAck
+      (data) => validateResetAck(data, docKey),
+      undefined,
+      { expectedInstanceId: currentSidecarInstanceId }
     );
     if (sessionTransitionGeneration === switchGen) {
       const store = useAppStore.getState();
@@ -4502,6 +5049,7 @@ export async function testPiProviderConnection(
     );
     const resp = await fetch(endpoint, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(cfg.apiKey.trim()
@@ -4514,6 +5062,9 @@ export async function testPiProviderConnection(
         max_tokens: 5,
       }),
     });
+    if (resp.redirected || (resp.status >= 300 && resp.status < 400)) {
+      throw new Error("私有端点连接测试返回重定向，已拒绝跟随");
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     return { ok: true, message: "浏览器直连测试成功 (OpenAI Completions)" };
   }
@@ -4540,24 +5091,30 @@ export async function testPiProviderConnection(
     };
 
     pendingConnTests.set(requestId, waiter);
-    void piSendCommand({
-      type: "test_connection",
-      requestId,
-      mode: cfg.mode,
-      provider: cfg.id || "anthropic",
-      api: cfg.api || "openai-completions",
-      baseUrl:
-        cfg.mode === "custom" ? check.normalizedBaseUrl || cfg.baseUrl : "",
-      apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
-      model: cfg.model,
-    }).then(
+    void piSendCommand(
+      {
+        type: "test_connection",
+        requestId,
+        mode: cfg.mode,
+        provider: cfg.id || "anthropic",
+        api: cfg.api || "openai-completions",
+        baseUrl:
+          cfg.mode === "custom" ? check.normalizedBaseUrl || cfg.baseUrl : "",
+        apiKey: cfg.mode === "custom" ? cfg.apiKey : "",
+        model: cfg.model,
+      },
+      initialInstanceId
+    ).then(
       (deliveredId) => {
         const resolvedId =
-          typeof deliveredId === "number" && Number.isFinite(deliveredId)
+          typeof deliveredId === "number" &&
+          Number.isInteger(deliveredId) &&
+          deliveredId > 0
             ? deliveredId
-            : currentSidecarInstanceId;
+            : initialInstanceId ?? currentSidecarInstanceId;
         if (
           resolvedId !== null &&
+          !isSidecarInstanceExited(resolvedId) &&
           (currentSidecarInstanceId === null ||
             resolvedId > currentSidecarInstanceId)
         ) {
@@ -4568,7 +5125,7 @@ export async function testPiProviderConnection(
         }
         waiter.instanceId = resolvedId;
         waiter.deliveryState = "delivered";
-        if (resolvedId !== null && exitedSidecarInstances.has(resolvedId)) {
+        if (resolvedId !== null && isSidecarInstanceExited(resolvedId)) {
           globalThis.clearTimeout(waiter.timer);
           pendingConnTests.delete(requestId);
           resolve({
@@ -4595,7 +5152,9 @@ export async function refreshPiProviders(): Promise<void> {
   await sendPiCommandWithAck(
     { type: "list_providers" },
     15000,
-    validateListProvidersAck
+    validateListProvidersAck,
+    undefined,
+    { expectedInstanceId: currentSidecarInstanceId }
   );
 }
 
@@ -4613,6 +5172,7 @@ export async function startPiLogin(
   await ensurePiSidecarWired();
   const loginId = `login-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const generation = ++activeLoginGeneration;
+  const targetInstanceId = currentSidecarInstanceId;
   const initialConfigSig = getProviderConfigSignature(
     useAppStore.getState().providerConfig
   );
@@ -4623,6 +5183,7 @@ export async function startPiLogin(
     initialConfigSig,
     providerId,
     authType,
+    instanceId: targetInstanceId,
   };
   useAppStore.getState().setAuthFlow({
     loginId,
@@ -4632,12 +5193,15 @@ export async function startPiLogin(
     status: "running",
   });
   try {
-    await piSendCommand({
-      type: "login_start",
-      loginId,
-      providerId,
-      authType,
-    });
+    await piSendCommand(
+      {
+        type: "login_start",
+        loginId,
+        providerId,
+        authType,
+      },
+      targetInstanceId
+    );
   } catch (err) {
     if (
       activeLoginIntent?.loginId === loginId &&
@@ -4664,26 +5228,45 @@ export async function respondPiLoginPrompt(
   cancelled?: boolean
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  const targetInstanceId =
+    activeLoginIntent?.instanceId ?? currentSidecarInstanceId;
   useAppStore.getState().setAuthFlow((prev) =>
     prev ? { ...prev, prompt: undefined } : prev
   );
-  await piSendCommand({
-    type: "login_prompt_response",
-    promptId,
-    value,
-    cancelled,
-  });
+  await piSendCommand(
+    {
+      type: "login_prompt_response",
+      promptId,
+      value,
+      cancelled,
+    },
+    targetInstanceId
+  );
 }
 
 export async function cancelPiLogin(): Promise<void> {
   const flow = useAppStore.getState().authFlow;
+  const targetInstanceId =
+    activeLoginIntent?.instanceId ?? currentSidecarInstanceId;
   // Advance login generation immediately so any in-flight completion for the
   // cancelled loginId is ignored even before sidecar processes login_cancel.
   activeLoginGeneration += 1;
   activeLoginIntent = null;
   useAppStore.getState().setAuthFlow(null);
-  if (flow && isTauriRuntime()) {
-    await piSendCommand({ type: "login_cancel", loginId: flow.loginId });
+  if (
+    flow &&
+    isTauriRuntime() &&
+    targetInstanceId !== null &&
+    !isSidecarInstanceExited(targetInstanceId)
+  ) {
+    try {
+      await piSendCommand(
+        { type: "login_cancel", loginId: flow.loginId },
+        targetInstanceId
+      );
+    } catch (err) {
+      console.warn("[agentEngine] cancelPiLogin send failed:", err);
+    }
   }
 }
 
@@ -4860,7 +5443,14 @@ export async function clearPiProviderApiKey(
 export async function stopAgentExecution(): Promise<void> {
   const { activeRequestId, setAgentRunning } = useAppStore.getState();
   if (isTauriRuntime()) {
-    await piSendCommand({ type: "abort" });
+    const abortInstanceId = activeAssistantInstanceId ?? currentSidecarInstanceId;
+    if (abortInstanceId !== null && !isSidecarInstanceExited(abortInstanceId)) {
+      try {
+        await piSendCommand({ type: "abort" }, abortInstanceId);
+      } catch (err) {
+        console.warn("[agentEngine] abort send failed:", err);
+      }
+    }
     setAgentRunning(false, null);
     return;
   }
@@ -4873,6 +5463,12 @@ export async function stopAgentExecution(): Promise<void> {
 export async function steerAgentPrompt(message: string): Promise<void> {
   const trimmed = message.trim();
   if (!trimmed || !isTauriRuntime()) return;
+  const targetInstanceId = activeAssistantInstanceId ?? currentSidecarInstanceId;
+  if (targetInstanceId === null || isSidecarInstanceExited(targetInstanceId)) {
+    throw new Error(
+      `[SIDECAR_INSTANCE_MISMATCH] 当前运行实例 #${targetInstanceId ?? 0} 已退出，无法发送 steer 指令`
+    );
+  }
   const store = useAppStore.getState();
   store.addMessage({
     id: `msg-steer-${Date.now()}`,
@@ -4884,13 +5480,18 @@ export async function steerAgentPrompt(message: string): Promise<void> {
   store.setQueuedSteerCount(store.queuedSteerCount + 1);
   needTurnParagraphBreak = true;
   pendingNewAssistantBubble = true;
-  await ensurePiSidecarWired();
-  await piSendCommand({ type: "steer", message: trimmed });
+  await piSendCommand({ type: "steer", message: trimmed }, targetInstanceId);
 }
 
 export async function followUpAgentPrompt(message: string): Promise<void> {
   const trimmed = message.trim();
   if (!trimmed || !isTauriRuntime()) return;
+  const targetInstanceId = activeAssistantInstanceId ?? currentSidecarInstanceId;
+  if (targetInstanceId === null || isSidecarInstanceExited(targetInstanceId)) {
+    throw new Error(
+      `[SIDECAR_INSTANCE_MISMATCH] 当前运行实例 #${targetInstanceId ?? 0} 已退出，无法发送 follow_up 指令`
+    );
+  }
   const store = useAppStore.getState();
   store.addMessage({
     id: `msg-fu-${Date.now()}`,
@@ -4901,8 +5502,7 @@ export async function followUpAgentPrompt(message: string): Promise<void> {
   store.setQueuedSteerCount(store.queuedSteerCount + 1);
   needTurnParagraphBreak = true;
   pendingNewAssistantBubble = true;
-  await ensurePiSidecarWired();
-  await piSendCommand({ type: "follow_up", message: trimmed });
+  await piSendCommand({ type: "follow_up", message: trimmed }, targetInstanceId);
 }
 
 export async function compactAgentSession(): Promise<void> {
@@ -4919,7 +5519,9 @@ export async function compactAgentSession(): Promise<void> {
   await sendPiCommandWithAck(
     { type: "compact" },
     30000,
-    validateCompactAck
+    validateCompactAck,
+    undefined,
+    { expectedInstanceId: currentSidecarInstanceId }
   );
 }
 
@@ -4938,12 +5540,15 @@ export async function resetAgentSession(): Promise<boolean> {
   }
 
   const resetGen = ++sessionTransitionGeneration;
+  const expectedDocKey = getCurrentDocKey();
   try {
     await ensurePiSidecarWired();
     const ack = await sendPiCommandWithAck(
-      { type: "reset", docKey: getCurrentDocKey() },
+      { type: "reset", docKey: expectedDocKey },
       15000,
-      validateResetAck
+      (data) => validateResetAck(data, expectedDocKey),
+      undefined,
+      { expectedInstanceId: currentSidecarInstanceId }
     );
     // Clear UI messages ONLY AFTER backend reset ACK confirms completion!
     if (sessionTransitionGeneration === resetGen) {
@@ -5022,25 +5627,57 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     store.setAgentRunning(true, `pi-${Date.now()}`);
     try {
       await ensurePiSidecarWired();
-      if (activeAssistantMsgId === assistantMsgId) {
-        activeAssistantInstanceId = currentSidecarInstanceId;
+      const targetInstanceId = currentSidecarInstanceId;
+      if (
+        targetInstanceId === null ||
+        isSidecarInstanceExited(targetInstanceId)
+      ) {
+        throw new Error(
+          `[SIDECAR_INSTANCE_MISMATCH] Pi Sidecar 实例 #${targetInstanceId ?? 0} 不可用，已拒绝发送 prompt`
+        );
       }
-      await sendPiCommandWithAck(
-        buildConfigureCommand(useAppStore.getState().providerConfig),
+      if (activeAssistantMsgId === assistantMsgId) {
+        activeAssistantInstanceId = targetInstanceId;
+      }
+      const latestCfg = useAppStore.getState().providerConfig;
+      const cfgRev = allocateNextConfigRevision();
+      const cfgAck = await sendPiCommandWithAckMeta(
+        buildConfigureCommand(latestCfg, cfgRev),
         15000,
-        validateConfigureAck
+        (data) =>
+          validateConfigureAck(data, buildConfigureExpectation(latestCfg, cfgRev)),
+        undefined,
+        { expectedInstanceId: targetInstanceId }
       );
-      const deliveredId = await piSendCommand({
-        type: "prompt",
-        message: userPrompt,
-        systemPrompt: buildSystemPrompt(),
-      });
-      if (typeof deliveredId === "number" && Number.isFinite(deliveredId)) {
-        if (
-          currentSidecarInstanceId === null ||
-          deliveredId > currentSidecarInstanceId
-        ) {
-          currentSidecarInstanceId = deliveredId;
+      const confirmedInstanceId = cfgAck.instanceId ?? targetInstanceId;
+      const confirmedConfigRevision = cfgAck.data.configRevision;
+      if (
+        confirmedInstanceId === null ||
+        isSidecarInstanceExited(confirmedInstanceId) ||
+        currentSidecarInstanceId !== confirmedInstanceId
+      ) {
+        throw new Error(
+          `[SIDECAR_INSTANCE_MISMATCH] 已确认配置的 Sidecar 实例 #${confirmedInstanceId ?? 0} 已退出或变更，已拒绝向未配置的新实例发送 prompt`
+        );
+      }
+      const deliveredId = await piSendCommand(
+        {
+          type: "prompt",
+          message: userPrompt,
+          systemPrompt: buildSystemPrompt(),
+          expectedConfigRevision: confirmedConfigRevision,
+        },
+        confirmedInstanceId
+      );
+      if (
+        typeof deliveredId === "number" &&
+        Number.isInteger(deliveredId) &&
+        deliveredId > 0
+      ) {
+        if (deliveredId !== confirmedInstanceId) {
+          throw new Error(
+            `[SIDECAR_INSTANCE_MISMATCH] prompt 投递目标实例 #${deliveredId} 与已确认配置的实例 #${confirmedInstanceId} 不一致`
+          );
         }
         if (activeAssistantMsgId === assistantMsgId) {
           activeAssistantInstanceId = deliveredId;

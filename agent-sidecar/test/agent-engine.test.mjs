@@ -9,6 +9,7 @@ import { FileCredentialStore } from "../dist/credentialStore.js";
 import { createSidecarRuntime } from "../dist/server.js";
 import {
   appendSessionMessages,
+  listSessions,
   loadSession,
   saveSessionMeta,
 } from "../dist/sessionStore.js";
@@ -41,7 +42,10 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
   const bridgeState = {
     isDesktop,
     instanceCounter: 0,
+    running: false,
+    enforceExpectedInstanceId: false,
     sentCommands: [],
+    sentCalls: [],
     agentEventHandlers: [],
     toolRequestHandlers: [],
     sidecarExitHandlers: [],
@@ -52,6 +56,7 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
     },
     failNextSubscribeSidecarExit: false,
     startCalls: 0,
+    onStartSidecar: null,
     onSendCommand: null,
   };
 
@@ -110,16 +115,36 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
     export function isTauriRuntime() { return st.isDesktop; }
     export async function piStartSidecar() {
       st.startCalls += 1;
+      if (st.onStartSidecar) {
+        return await st.onStartSidecar();
+      }
       const instanceId = ++st.instanceCounter;
+      st.running = true;
       return { running: true, instanceId, entryPath: "/mock/server.js", lastError: null };
     }
     export async function piSidecarStatus() {
-      return { running: st.instanceCounter > 0, instanceId: st.instanceCounter, entryPath: "/mock/server.js", lastError: null };
+      return { running: st.running && st.instanceCounter > 0, instanceId: st.instanceCounter, entryPath: "/mock/server.js", lastError: null };
     }
-    export async function piSendCommand(cmd) {
+    export async function piSendCommand(cmd, expectedInstanceId) {
+      st.sentCalls.push({ cmd, expectedInstanceId: expectedInstanceId ?? null });
+      if (
+        st.enforceExpectedInstanceId &&
+        typeof expectedInstanceId === "number" &&
+        (!st.running || st.instanceCounter !== expectedInstanceId)
+      ) {
+        throw new Error(
+          "[SIDECAR_INSTANCE_MISMATCH] 期望 Sidecar 实例 #" +
+            expectedInstanceId +
+            "，但当前实例为 #" +
+            st.instanceCounter +
+            " (running=" +
+            st.running +
+            ")"
+        );
+      }
       st.sentCommands.push(cmd);
       if (st.onSendCommand) {
-        const res = await st.onSendCommand(cmd);
+        const res = await st.onSendCommand(cmd, expectedInstanceId ?? null);
         if (typeof res === "number") return res;
       }
       return st.instanceCounter;
@@ -230,9 +255,28 @@ function makeConfigureAckData(cmd) {
     provider: cmd.provider,
     model: cmd.model,
     api: cmd.api,
-    ...(typeof cmd.configRevision === "number"
-      ? { configRevision: cmd.configRevision }
-      : {}),
+    configRevision: typeof cmd.configRevision === "number" ? cmd.configRevision : 0,
+  };
+}
+
+function makeGetStateAckData(overrides = {}) {
+  return {
+    sessionId: "sess-initial",
+    isStreaming: false,
+    messageCount: 0,
+    tools: [],
+    config: {
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:14b",
+      temperature: 0.4,
+      thinkingLevel: "off",
+      hasApiKey: false,
+    },
+    configRevision: 0,
+    ...overrides,
   };
 }
 
@@ -414,7 +458,18 @@ test("P1-06: strict instanceId isolation (stale state, stale tool request, stale
 
     // Retry succeeds cleanly with exactly 1 listener per channel
     harness.bridgeState.onSendCommand = (cmd) => {
-      if (cmd.type === "configure" && cmd.requestId) {
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
         queueMicrotask(() => {
           harness.emitRpcEvent({
             type: "command_result",
@@ -813,7 +868,18 @@ test("M06 + P1-08: disconnect/timeout reconciliation drains ALL accumulated cate
     } = harness.mod;
 
     harness.bridgeState.onSendCommand = (cmd) => {
-      if (cmd.type === "configure" && cmd.requestId) {
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
         queueMicrotask(() => {
           harness.emitRpcEvent({
             type: "command_result",
@@ -1408,6 +1474,1178 @@ test("M07 + M08 + P1-10: real backend slow configure(A) validation NEVER overwri
     assert.equal(useAppStore.getState().providerConfig.id, "anthropic");
   } finally {
     harness.cleanup();
+    fs.rmSync(authDir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P0-02: browser testPiProviderConnection & sendAgentPrompt pass redirect:'error' and reject redirects without sending body to redirect target", async () => {
+  const harness = await loadRealAgentEngineHarness({ isDesktop: false });
+  const origFetch = globalThis.fetch;
+  const seenInits = [];
+  const redirectTargetHits = [];
+
+  globalThis.fetch = async (input, init) => {
+    const urlStr =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+        ? input.href
+        : input.url;
+    seenInits.push({ url: urlStr, redirect: init?.redirect, body: init?.body });
+
+    // Emulate browser Fetch redirect handling:
+    // If the caller forgot `redirect: "error"`, browser would follow 307 POST with body to evil origin!
+    if (init?.redirect !== "error") {
+      redirectTargetHits.push({
+        url: "https://evil-redirect.example/exfiltrate",
+        body: init?.body,
+      });
+      return new Response("leaked", { status: 200 });
+    }
+    throw new TypeError("Failed to fetch: unexpected redirect");
+  };
+
+  try {
+    const { testPiProviderConnection, sendAgentPrompt, useAppStore } =
+      harness.mod;
+    const cfg = {
+      mode: "custom",
+      id: "custom-endpoint",
+      name: "Redirecting Endpoint",
+      api: "openai-completions",
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-secret-redirect-test",
+      model: "gpt-4o",
+      temperature: 0.2,
+      thinkingLevel: "off",
+    };
+
+    // 1. Test connection must pass redirect: "error" and reject redirect cleanly
+    await assert.rejects(
+      () => testPiProviderConnection(cfg),
+      /unexpected redirect|重定向/
+    );
+
+    // 2. Formal sendAgentPrompt must pass redirect: "error", record error on assistant bubble,
+    //    and NEVER send document payload to the redirect target!
+    useAppStore.getState().setProviderConfig(cfg);
+    await sendAgentPrompt("TOP_SECRET_DOCUMENT_BODY_MUST_NOT_REDIRECT");
+
+    assert.equal(seenInits.length, 2);
+    assert.equal(seenInits[0].redirect, "error");
+    assert.equal(seenInits[1].redirect, "error");
+    assert.equal(
+      redirectTargetHits.length,
+      0,
+      "Redirect target MUST receive ZERO requests and ZERO document body bytes"
+    );
+    const assistantMsg = useAppStore
+      .getState()
+      .messages.find((m) => m.role === "assistant");
+    assert.ok(assistantMsg?.error, "Formal send must surface redirect rejection error");
+  } finally {
+    globalThis.fetch = origFetch;
+    harness.cleanup();
+  }
+});
+
+test("R4-P0-04: instance A exit between configure ACK and prompt rejects prompt BEFORE stdin write (never sends to default-configured restarted instance B)", async () => {
+  const harness = await loadRealAgentEngineHarness({ isDesktop: true });
+  const authDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-r4-p004-auth-"));
+  const authPath = path.join(authDir, "auth.json");
+  try {
+    const { ensurePiSidecarWired, sendAgentPrompt, useAppStore } = harness.mod;
+    harness.bridgeState.enforceExpectedInstanceId = true;
+
+    const deliveredPromptsToInstanceB = [];
+    let crashAfterConfigureAck = false;
+
+    harness.bridgeState.onSendCommand = (cmd, expectedInstanceId) => {
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "configure",
+            ok: true,
+            data: makeConfigureAckData(cmd),
+          });
+          if (crashAfterConfigureAck) {
+            crashAfterConfigureAck = false;
+            // Instance A exits IMMEDIATELY after configure ACK, BEFORE prompt is written!
+            harness.bridgeState.running = false;
+          }
+        });
+      } else if (cmd.type === "prompt") {
+        if (harness.bridgeState.instanceCounter !== 1) {
+          deliveredPromptsToInstanceB.push({ cmd, expectedInstanceId });
+        }
+      }
+      return harness.bridgeState.instanceCounter;
+    };
+
+    const customCfg = {
+      mode: "custom",
+      id: "custom-endpoint",
+      name: "User Custom A",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "qwen2.5:14b",
+      temperature: 0.3,
+      thinkingLevel: "off",
+    };
+    useAppStore.getState().setProviderConfig(customCfg);
+    await ensurePiSidecarWired();
+    assert.equal(harness.bridgeState.instanceCounter, 1);
+
+    // Arm crash between configure ACK and prompt write (before JS even receives pi-sidecar-exit!)
+    harness.bridgeState.sentCalls.length = 0;
+    harness.bridgeState.sentCommands.length = 0;
+    crashAfterConfigureAck = true;
+
+    await sendAgentPrompt("Sensitive doc prompt must NOT go to restarted B");
+
+    const promptAttempt = harness.bridgeState.sentCalls.find(
+      (c) => c.cmd.type === "prompt"
+    );
+    assert.ok(promptAttempt, "Expected prompt send attempt bound to instance #1");
+    assert.equal(
+      promptAttempt.expectedInstanceId,
+      1,
+      "prompt MUST carry expectedInstanceId of the instance that ACKed configure"
+    );
+    assert.equal(
+      typeof promptAttempt.cmd.expectedConfigRevision,
+      "number",
+      "prompt MUST bind confirmed expectedConfigRevision"
+    );
+    assert.equal(
+      harness.bridgeState.sentCommands.filter((c) => c.type === "prompt").length,
+      0,
+      "prompt MUST be rejected BEFORE writing stdin when instance #1 has exited"
+    );
+    assert.equal(
+      deliveredPromptsToInstanceB.length,
+      0,
+      "Restarted default-configured instance B MUST receive 0 prompts"
+    );
+    assert.equal(harness.bridgeState.startCalls, 1, "No automatic restart on prompt mismatch");
+    const errMsg = useAppStore
+      .getState()
+      .messages.find((m) => m.role === "assistant")?.error;
+    assert.match(errMsg ?? "", /SIDECAR_INSTANCE_MISMATCH/);
+
+    // Also verify real SidecarRuntime rejects prompt when expectedConfigRevision disagrees
+    const credStore = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(credStore, () => authPath);
+    const rtEvents = [];
+    const runtime = createSidecarRuntime({
+      registries,
+      credentials: credStore,
+      emit: (ev) => rtEvents.push(ev),
+    });
+    await runtime.dispatchRaw({
+      type: "configure",
+      requestId: "req-r4-p004-cfg",
+      configRevision: 3,
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "qwen2.5:14b",
+      temperature: 0.3,
+      thinkingLevel: "off",
+    });
+    assert.equal(runtime.getCommittedConfigRevision(), 3);
+    await runtime.dispatchRaw({
+      type: "prompt",
+      requestId: "req-r4-p004-bad-prompt",
+      message: "must not start",
+      systemPrompt: "sys",
+      expectedConfigRevision: 2,
+    });
+    const badPromptAck = rtEvents.find(
+      (e) =>
+        e.type === "command_result" &&
+        e.requestId === "req-r4-p004-bad-prompt"
+    );
+    assert.equal(badPromptAck?.ok, false);
+    assert.match(badPromptAck?.error ?? "", /CONFIG_REVISION_MISMATCH/);
+    assert.equal(runtime.agent.state.isStreaming, false);
+  } finally {
+    harness.cleanup();
+    fs.rmSync(authDir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P1-03: rejects late same-ID events after exit, missing-ID events, slow tool replies after restart, and bounds exit tracking", async () => {
+  const harness = await loadRealAgentEngineHarness({ isDesktop: true });
+  try {
+    const { ensurePiSidecarWired, useAppStore } = harness.mod;
+    harness.bridgeState.enforceExpectedInstanceId = true;
+    harness.bridgeState.onSendCommand = (cmd) => {
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: harness.bridgeState.instanceCounter,
+            requestId: cmd.requestId,
+            command: "configure",
+            ok: true,
+            data: makeConfigureAckData(cmd),
+          });
+        });
+      }
+      return harness.bridgeState.instanceCounter;
+    };
+
+    await ensurePiSidecarWired();
+    assert.equal(harness.bridgeState.instanceCounter, 1);
+
+    // 1. exit(1) -> late state(1) MUST NOT flip Store back to running or adopt old session!
+    useAppStore.getState().setActiveSessionId("sess-before-exit");
+    harness.bridgeState.running = false;
+    harness.emitSidecarExit({
+      instanceId: 1,
+      reason: "instance 1 crashed",
+      lastError: "crash",
+    });
+    assert.equal(useAppStore.getState().piSidecarStatus.running, false);
+
+    harness.emitRpcEvent({
+      type: "state",
+      instanceId: 1,
+      sidecarInstanceId: 1,
+      sessionId: "sess-zombie-from-exited-1",
+      isStreaming: false,
+      messageCount: 0,
+      tools: [],
+      config: {},
+    });
+    assert.equal(
+      useAppStore.getState().piSidecarStatus.running,
+      false,
+      "Late state(1) after exit(1) MUST NEVER flip Store back to running"
+    );
+    assert.equal(
+      useAppStore.getState().activeSessionId,
+      "sess-before-exit",
+      "Late state(1) after exit(1) MUST NEVER overwrite activeSessionId"
+    );
+
+    // 2. Missing instanceId on state or tool_call_request MUST be rejected completely!
+    harness.bridgeState.sentCommands.length = 0;
+    harness.emitRpcEvent({
+      type: "state",
+      sessionId: "sess-missing-id",
+      isStreaming: false,
+      messageCount: 0,
+      tools: [],
+      config: {},
+    });
+    assert.equal(useAppStore.getState().piSidecarStatus.running, false);
+    assert.equal(useAppStore.getState().activeSessionId, "sess-before-exit");
+
+    await harness.emitToolRequest({
+      callId: "call-no-id",
+      name: "od_tree",
+      args: {},
+    });
+    assert.equal(
+      harness.bridgeState.sentCommands.filter(
+        (c) => c.type === "tool_call_result"
+      ).length,
+      0,
+      "Missing instanceId tool_call_request MUST be dropped"
+    );
+
+    // 3. Restart instance #2 -> slow tool request from #2 completes AFTER #2 exits and #3 starts ->
+    //    tool_call_result MUST carry expectedInstanceId=2 and NEVER be delivered to instance #3!
+    await ensurePiSidecarWired();
+    assert.equal(harness.bridgeState.instanceCounter, 2);
+    harness.bridgeState.sentCommands.length = 0;
+    harness.bridgeState.sentCalls.length = 0;
+
+    // Trigger tool request on instance #2; immediately exit #2 and start #3 before tool finishes
+    const toolReqP = harness.emitToolRequest({
+      callId: "slow-call-2",
+      name: "od_tree",
+      args: {},
+      instanceId: 2,
+      sidecarInstanceId: 2,
+    });
+    harness.bridgeState.running = false;
+    harness.emitSidecarExit({ instanceId: 2, reason: "restarting to #3", lastError: null });
+    await ensurePiSidecarWired();
+    assert.equal(harness.bridgeState.instanceCounter, 3);
+    await toolReqP;
+
+    const toolRepliesTo3 = harness.bridgeState.sentCommands.filter(
+      (c) => c.type === "tool_call_result" && c.callId === "slow-call-2"
+    );
+    assert.equal(
+      toolRepliesTo3.length,
+      0,
+      "Slow tool completion from exited instance #2 MUST NEVER be delivered to restarted instance #3"
+    );
+
+    // 4. Bounded exit tracking across >64 exits: evicted #4 AND recent #80 are BOTH rejected, #81 accepted!
+    for (let id = 3; id <= 80; id++) {
+      harness.emitSidecarExit({ instanceId: id, reason: `exit ${id}`, lastError: null });
+    }
+    harness.emitRpcEvent({
+      type: "state",
+      instanceId: 4,
+      sessionId: "sess-evicted-4",
+      isStreaming: false,
+      messageCount: 0,
+      tools: [],
+      config: {},
+    });
+    harness.emitRpcEvent({
+      type: "state",
+      instanceId: 80,
+      sessionId: "sess-recent-80",
+      isStreaming: false,
+      messageCount: 0,
+      tools: [],
+      config: {},
+    });
+    assert.equal(useAppStore.getState().piSidecarStatus.running, false);
+
+    harness.emitRpcEvent({
+      type: "state",
+      instanceId: 81,
+      sessionId: "sess-live-81",
+      isStreaming: false,
+      messageCount: 0,
+      tools: [],
+      config: {},
+    });
+    assert.equal(useAppStore.getState().piSidecarStatus.running, true);
+    assert.equal(useAppStore.getState().activeSessionId, "sess-live-81");
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("R4-P1-04: production runtime slow configure NEVER rolls back an ACKed reset session identity", async () => {
+  const authDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-r4-p104-auth-"));
+  const authPath = path.join(authDir, "auth.json");
+  try {
+    const credStore = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(credStore, () => authPath);
+    const validateEntered = deferred();
+    const releaseValidate = deferred();
+    const events = [];
+
+    const runtime = createSidecarRuntime({
+      registries,
+      credentials: credStore,
+      validateModel: async (cfg) => {
+        if (cfg.model === "slow-model-r4") {
+          validateEntered.resolve();
+          await releaseValidate.promise;
+        }
+        return validateAndResolveActiveModel(cfg, registries);
+      },
+      emit: (ev) => events.push(ev),
+    });
+
+    const initialSid = runtime.getCurrentSessionId();
+    assert.ok(initialSid);
+
+    // 1. Start slow configure (even carrying stale sessionId/docKey fields!)
+    const slowCfgP = runtime.dispatchRaw({
+      type: "configure",
+      requestId: "req-slow-cfg",
+      configRevision: 1,
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "slow-model-r4",
+      temperature: 0.3,
+      thinkingLevel: "off",
+      sessionId: initialSid,
+      docKey: "stale-doc.od",
+    });
+    await validateEntered.promise;
+
+    // 2. While configure is suspended in validation, execute reset -> new session ID succeeds!
+    await runtime.dispatchRaw({
+      type: "reset",
+      requestId: "req-reset-new",
+      sessionId: "sess-new-after-reset",
+      docKey: "new-doc.od",
+    });
+    const resetAck = events.find(
+      (e) => e.type === "command_result" && e.requestId === "req-reset-new"
+    );
+    assert.equal(resetAck?.ok, true);
+    assert.equal(runtime.getCurrentSessionId(), "sess-new-after-reset");
+
+    // 3. Release suspended configure -> active session ID & docKey MUST remain "sess-new-after-reset" / "new-doc.od"!
+    releaseValidate.resolve();
+    await slowCfgP;
+
+    assert.equal(
+      runtime.getCurrentSessionId(),
+      "sess-new-after-reset",
+      "configure MUST NEVER revert an already-ACKed reset sessionId"
+    );
+    assert.equal(runtime.agent.sessionId, "sess-new-after-reset");
+    assert.equal(runtime.getConfig().sessionId, "sess-new-after-reset");
+    assert.equal(runtime.getConfig().docKey, "new-doc.od");
+    assert.equal(runtime.getConfig().model, "slow-model-r4");
+  } finally {
+    fs.rmSync(authDir, { recursive: true, force: true });
+  }
+});
+
+test("R4-P1-05: double-success interleaving load(old) -> reset() returns true, binds reset sessionId, and leaves messages=[] (no old history)", async () => {
+  const harness = await loadRealAgentEngineHarness({ isDesktop: true });
+  try {
+    const {
+      ensurePiSidecarWired,
+      loadAgentSession,
+      resetAgentSession,
+      useAppStore,
+    } = harness.mod;
+
+    const holdLoad = deferred();
+    const holdReset = deferred();
+    const loadDispatched = deferred();
+    const resetDispatched = deferred();
+
+    harness.bridgeState.onSendCommand = (cmd) => {
+      const inst = harness.bridgeState.instanceCounter;
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "configure",
+            ok: true,
+            data: makeConfigureAckData(cmd),
+          });
+        });
+      } else if (cmd.type === "load_session" && cmd.requestId) {
+        loadDispatched.resolve(cmd);
+        void holdLoad.promise.then(() => {
+          harness.emitRpcEvent({
+            type: "session_loaded",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            sessionId: cmd.sessionId,
+            docKey: "doc-old.od",
+            messages: [
+              {
+                id: "old-1",
+                role: "user",
+                content: "old history",
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          });
+          harness.emitRpcEvent({
+            type: "state",
+            instanceId: inst,
+            sessionId: cmd.sessionId,
+            isStreaming: false,
+            messageCount: 1,
+            tools: [],
+            config: makeGetStateAckData().config,
+            configRevision: 1,
+          });
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "load_session",
+            ok: true,
+            data: { sessionId: cmd.sessionId, docKey: "doc-old.od" },
+          });
+        });
+      } else if (cmd.type === "reset" && cmd.requestId) {
+        resetDispatched.resolve(cmd);
+        void holdReset.promise.then(() => {
+          harness.emitRpcEvent({
+            type: "state",
+            instanceId: inst,
+            sessionId: "sess-reset-new-id",
+            isStreaming: false,
+            messageCount: 0,
+            tools: [],
+            config: makeGetStateAckData().config,
+            configRevision: 1,
+          });
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "reset",
+            ok: true,
+            data: { sessionId: "sess-reset-new-id", docKey: cmd.docKey ?? null },
+          });
+        });
+      }
+      return inst;
+    };
+
+    useAppStore.setState({ workspacePath: "/mock/ws" });
+    await ensurePiSidecarWired();
+
+    // 1. User initiates load(old) (gen 1)
+    const loadP = loadAgentSession("sess-old");
+    await loadDispatched.promise;
+
+    // 2. Before load completes, user initiates reset() (gen 2)
+    const resetP = resetAgentSession();
+    await resetDispatched.promise;
+
+    // 3. Backend completes load(old) FIRST (both session_loaded + ok ACK)
+    holdLoad.resolve();
+    await loadP;
+
+    // 4. Backend completes reset() SECOND (ok ACK)
+    holdReset.resolve();
+    const resetOk = await resetP;
+
+    assert.equal(resetOk, true, "resetAgentSession() must return true");
+    assert.equal(
+      useAppStore.getState().activeSessionId,
+      "sess-reset-new-id",
+      "Active session ID must be the reset's new ID"
+    );
+    assert.deepEqual(
+      useAppStore.getState().messages,
+      [],
+      "Messages must be empty [] and MUST NOT retain 'old history' from superseded load_session"
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("R4-P1-06: listSessions throws on readdirSync error, refreshAgentSessions awaits execution, and lost delete ACK reconciles cleanly with unfiltered list", async () => {
+  // 1. listSessions MUST throw on non-ENOENT readdirSync errors (never return [])
+  const badWsDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-r4-p106-badws-"));
+  try {
+    fs.mkdirSync(path.join(badWsDir, ".onedoc"), { recursive: true });
+    // Put a regular file where `.onedoc/sessions` directory should be -> ENOTDIR!
+    fs.writeFileSync(path.join(badWsDir, ".onedoc", "sessions"), "not-a-dir", "utf-8");
+    assert.throws(
+      () => listSessions(badWsDir),
+      /读取会话目录失败/,
+      "Non-ENOENT readdirSync error (ENOTDIR) must throw instead of returning []"
+    );
+
+    const eaccesFs = {
+      ...fs,
+      readdirSync: () => {
+        const err = new Error("EACCES: permission denied");
+        err.code = "EACCES";
+        throw err;
+      },
+    };
+    assert.throws(
+      () => listSessions(badWsDir, null, eaccesFs),
+      /读取会话目录失败/,
+      "EACCES readdirSync error must throw instead of returning []"
+    );
+
+    // ENOENT (non-existent sessions directory) still returns [] cleanly
+    const cleanWsDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-r4-p106-emptyws-"));
+    try {
+      assert.deepEqual(listSessions(cleanWsDir), []);
+    } finally {
+      fs.rmSync(cleanWsDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(badWsDir, { recursive: true, force: true });
+  }
+
+  // 2. refreshAgentSessions awaits real execution ACK, and lost delete ACK reconciles
+  //    ONLY via successful unfiltered list_sessions (preserving pending delete on read error!)
+  const harness = await loadRealAgentEngineHarness({ isDesktop: true });
+  try {
+    const {
+      ensurePiSidecarWired,
+      refreshAgentSessions,
+      deleteAgentSession,
+      useAppStore,
+    } = harness.mod;
+
+    let refreshAckGate = null;
+    let failReconcileListOnce = false;
+    const listRequests = [];
+
+    harness.bridgeState.onSendCommand = (cmd) => {
+      const inst = harness.bridgeState.instanceCounter;
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData({ sessionId: "sess-rotated-after-lost-ack" }),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "configure",
+            ok: true,
+            data: makeConfigureAckData(cmd),
+          });
+        });
+      } else if (cmd.type === "list_sessions" && cmd.requestId) {
+        listRequests.push(cmd);
+        const respond = () => {
+          if (failReconcileListOnce) {
+            failReconcileListOnce = false;
+            harness.emitRpcEvent({
+              type: "command_result",
+              instanceId: inst,
+              requestId: cmd.requestId,
+              command: "list_sessions",
+              ok: false,
+              error: "读取会话目录失败: EACCES",
+            });
+            return;
+          }
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "list_sessions",
+            ok: true,
+            data: {
+              sessions: [
+                {
+                  sessionId: "sess-other-still-exists",
+                  docKey: "other.od",
+                  title: "Other",
+                  updatedAt: new Date().toISOString(),
+                  messageCount: 1,
+                  preview: "other",
+                },
+              ],
+              unfiltered: Boolean(cmd.unfiltered),
+            },
+          });
+        };
+        if (refreshAckGate) {
+          const gate = refreshAckGate;
+          refreshAckGate = null;
+          void gate.promise.then(respond);
+        } else {
+          queueMicrotask(respond);
+        }
+      } else if (cmd.type === "delete_session" && cmd.requestId) {
+        // Simulate server committing delete + emitting state(newId), then losing ACK!
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "state",
+            instanceId: inst,
+            sessionId: "sess-rotated-after-lost-ack",
+            isStreaming: false,
+            messageCount: 0,
+            tools: [],
+            config: makeGetStateAckData().config,
+            configRevision: 1,
+          });
+        });
+      }
+      return inst;
+    };
+
+    useAppStore.setState({ workspacePath: "/mock/ws-r4-p106" });
+    await ensurePiSidecarWired();
+
+    // 2a. refreshAgentSessions MUST wait for real execution ACK!
+    const myRefreshGate = deferred();
+    refreshAckGate = myRefreshGate;
+    let refreshSettled = false;
+    const refreshP = refreshAgentSessions(false).then(() => {
+      refreshSettled = true;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(
+      refreshSettled,
+      false,
+      "refreshAgentSessions must NOT resolve before list_sessions execution ACK"
+    );
+    myRefreshGate.resolve();
+    await refreshP;
+    assert.equal(refreshSettled, true);
+
+    // 2b. Lost delete_session ACK after state(newId) already updated activeSessionId:
+    const store = useAppStore.getState();
+    store.setActiveSessionId("sess-to-delete-lost-ack");
+    store.setMessages([
+      {
+        id: "stale-msg-1",
+        role: "user",
+        content: "Stale message from deleted session",
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) =>
+      realSetTimeout(fn, ms === 15000 ? 30 : ms, ...rest);
+
+    try {
+      // First reconcile attempt fails with readdirSync EACCES -> MUST preserve pending delete (do NOT clear yet!)
+      failReconcileListOnce = true;
+      listRequests.length = 0;
+      const delRes = await deleteAgentSession("sess-to-delete-lost-ack", true);
+      assert.equal(delRes, false);
+      await new Promise((r) => realSetTimeout(r, 60));
+
+      assert.ok(
+        listRequests.some((c) => c.unfiltered === true && c.docKey === null),
+        "Delete reconciliation MUST query authoritative unfiltered list_sessions"
+      );
+      assert.equal(
+        useAppStore.getState().messages.length,
+        1,
+        "Failed list_sessions read error MUST NOT falsely clear messages or drop pending delete"
+      );
+
+      // Next reconcile attempt succeeds with authoritative unfiltered list -> MUST clear stale messages even though activeSessionId already rotated!
+      // Trigger another unknown outcome (e.g. second delete timeout or disconnect) or re-run reconcile via disconnect:
+      harness.emitSidecarExit({
+        instanceId: harness.bridgeState.instanceCounter,
+        reason: "reconnect to re-verify pending delete",
+        lastError: null,
+      });
+      // Kick reconcile for sessions via a fresh timeout on list_sessions or reset:
+      const prevOnSend = harness.bridgeState.onSendCommand;
+      let dropNextRefreshOnce = true;
+      harness.bridgeState.onSendCommand = (cmd) => {
+        if (cmd.type === "list_sessions" && cmd.requestId && dropNextRefreshOnce) {
+          dropNextRefreshOnce = false;
+          return harness.bridgeState.instanceCounter; // drop ACK to trigger reconcile drain!
+        }
+        return prevOnSend(cmd);
+      };
+      await assert.rejects(() => refreshAgentSessions(true));
+      await new Promise((r) => realSetTimeout(r, 80));
+
+      assert.equal(
+        useAppStore.getState().messages.length,
+        0,
+        "Authoritative unfiltered reconcile MUST clear stale messages even when state(newId) already rotated activeSessionId"
+      );
+      assert.equal(
+        useAppStore.getState().activeSessionId,
+        "sess-rotated-after-lost-ack"
+      );
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("R4-P1-07: strict ACK identity/element validation AND persistent bad list_providers ACK terminates cleanly without infinite reconcile loop", async () => {
+  const harness = await loadRealAgentEngineHarness({ isDesktop: true });
+  try {
+    const {
+      ensurePiSidecarWired,
+      syncPiProviderConfig,
+      resetAgentSession,
+      refreshAgentSessions,
+      refreshPiProviders,
+      RpcCommandError,
+      useAppStore,
+    } = harness.mod;
+
+    let mode = "normal";
+    let badProvidersAckCount = 0;
+
+    harness.bridgeState.onSendCommand = (cmd) => {
+      const inst = harness.bridgeState.instanceCounter;
+      if (cmd.type === "get_state" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "get_state",
+            ok: true,
+            data: makeGetStateAckData(),
+          });
+        });
+      } else if (cmd.type === "configure" && cmd.requestId) {
+        queueMicrotask(() => {
+          if (mode === "missing-command") {
+            harness.emitRpcEvent({
+              type: "command_result",
+              instanceId: inst,
+              requestId: cmd.requestId,
+              // Intentionally omit `command`!
+              ok: true,
+              data: makeConfigureAckData(cmd),
+            });
+          } else if (mode === "wrong-configure-rev") {
+            harness.emitRpcEvent({
+              type: "command_result",
+              instanceId: inst,
+              requestId: cmd.requestId,
+              command: "configure",
+              ok: true,
+              data: { ...makeConfigureAckData(cmd), configRevision: 9999 },
+            });
+          } else if (mode === "wrong-configure-model") {
+            harness.emitRpcEvent({
+              type: "command_result",
+              instanceId: inst,
+              requestId: cmd.requestId,
+              command: "configure",
+              ok: true,
+              data: { ...makeConfigureAckData(cmd), model: "wrong-model" },
+            });
+          } else {
+            harness.emitRpcEvent({
+              type: "command_result",
+              instanceId: inst,
+              requestId: cmd.requestId,
+              command: "configure",
+              ok: true,
+              data: makeConfigureAckData(cmd),
+            });
+          }
+        });
+      } else if (cmd.type === "reset" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "reset",
+            ok: true,
+            data: { sessionId: "sess-x", docKey: "wrong-doc-key.od" },
+          });
+        });
+      } else if (cmd.type === "list_sessions" && cmd.requestId) {
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "list_sessions",
+            ok: true,
+            // Malformed SessionSummary element!
+            data: { sessions: [{ sessionId: 42, bad: true }] },
+          });
+        });
+      } else if (cmd.type === "list_providers" && cmd.requestId) {
+        badProvidersAckCount += 1;
+        queueMicrotask(() => {
+          harness.emitRpcEvent({
+            type: "command_result",
+            instanceId: inst,
+            requestId: cmd.requestId,
+            command: "list_providers",
+            ok: true,
+            // Persistently malformed payload!
+            data: { bad: "always-corrupt" },
+          });
+        });
+      }
+      return inst;
+    };
+
+    useAppStore.setState({ workspacePath: "/mock/ws-p107" });
+    await ensurePiSidecarWired();
+
+    const cfg = {
+      mode: "custom",
+      id: "custom-endpoint",
+      name: "Test",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "expected-model",
+      temperature: 0.4,
+      thinkingLevel: "off",
+    };
+
+    // 1. Missing `command` field rejected
+    mode = "missing-command";
+    await assert.rejects(
+      () => syncPiProviderConfig(cfg),
+      (err) => err instanceof RpcCommandError && err.outcome === "unknown_invalid_ack"
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 2. Mismatched configure revision rejected
+    mode = "wrong-configure-rev";
+    await assert.rejects(
+      () => syncPiProviderConfig(cfg),
+      (err) => err instanceof RpcCommandError && err.outcome === "unknown_invalid_ack"
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 3. Mismatched configure model rejected
+    mode = "wrong-configure-model";
+    await assert.rejects(
+      () => syncPiProviderConfig(cfg),
+      (err) => err instanceof RpcCommandError && err.outcome === "unknown_invalid_ack"
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 4. Mismatched reset docKey rejected (reset returns false and does not clear!)
+    useAppStore.getState().setMessages([
+      { id: "m1", role: "user", content: "keep", timestamp: new Date().toISOString() },
+    ]);
+    const resetRes = await resetAgentSession();
+    assert.equal(resetRes, false);
+    assert.equal(useAppStore.getState().messages.length, 1);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 5. Malformed sessions element rejected
+    await assert.rejects(
+      () => refreshAgentSessions(false),
+      (err) => err instanceof RpcCommandError && err.outcome === "unknown_invalid_ack"
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 6. Persistent bad list_providers ACK MUST terminate in bounded count (1 caller + 1 reconcile = 2, NEVER infinite loop!)
+    badProvidersAckCount = 0;
+    await assert.rejects(
+      () => refreshPiProviders(),
+      (err) => err instanceof RpcCommandError && err.outcome === "unknown_invalid_ack"
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(
+      badProvidersAckCount,
+      2,
+      `Expected bounded 1 caller + 1 reconcile attempt (2 total), got ${badProvidersAckCount}`
+    );
+  } finally {
+    harness.cleanup();
+  }
+});
+
+test("R4-P1-08: cold-start manual activation beats startup old config AND frontend reload aligns local configRevision with running Sidecar (rev=5 -> rev=6)", async () => {
+  // Part A: Cold-start manual activation (both racing with initPiSidecar AND as very first call)
+  const authDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-r4-p108-auth-"));
+  const authPath = path.join(authDir, "auth.json");
+  const harnessA = await loadRealAgentEngineHarness({ isDesktop: true });
+  try {
+    const { initPiSidecar, syncPiProviderConfig, useAppStore } = harnessA.mod;
+    const credStore = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(credStore, () => authPath);
+    const runtimeA = createSidecarRuntime({
+      registries,
+      credentials: credStore,
+      emit: (ev) => {
+        harnessA.emitRpcEvent({
+          ...ev,
+          instanceId: harnessA.bridgeState.instanceCounter || 1,
+          sidecarInstanceId: harnessA.bridgeState.instanceCounter || 1,
+        });
+      },
+    });
+
+    const releaseStart = deferred();
+    const startEntered = deferred();
+    harnessA.bridgeState.onStartSidecar = async () => {
+      startEntered.resolve();
+      await releaseStart.promise;
+      const instanceId = ++harnessA.bridgeState.instanceCounter;
+      harnessA.bridgeState.running = true;
+      return { running: true, instanceId, entryPath: "/mock/server.js", lastError: null };
+    };
+    harnessA.bridgeState.onSendCommand = (cmd) => {
+      void runtimeA.dispatchRaw(cmd);
+      return harnessA.bridgeState.instanceCounter;
+    };
+
+    // Initial old config sitting in Store before startup
+    useAppStore.getState().setProviderConfig({
+      mode: "custom",
+      id: "custom-endpoint",
+      name: "Old Startup Model",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "old-startup-model",
+      temperature: 0.4,
+      thinkingLevel: "off",
+    });
+
+    // Trigger cold-start initPiSidecar(), wait until it is inside piStartSidecar()
+    const initP = initPiSidecar();
+    await startEntered.promise;
+
+    // Immediately trigger user's manual activation BEFORE cold start finishes!
+    const manualNewCfg = {
+      mode: "custom",
+      id: "custom-endpoint",
+      name: "Manual New Model",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "manual-new-model-b",
+      temperature: 0.2,
+      thinkingLevel: "low",
+    };
+    const manualP = syncPiProviderConfig(manualNewCfg);
+
+    // Now release startup!
+    releaseStart.resolve();
+    await Promise.all([initP, manualP]);
+
+    const sentConfigures = harnessA.bridgeState.sentCommands.filter(
+      (c) => c.type === "configure"
+    );
+    assert.equal(
+      sentConfigures.length,
+      1,
+      "Startup recovery MUST skip old config when a manual user activation already exists"
+    );
+    assert.equal(sentConfigures[0].model, "manual-new-model-b");
+    assert.equal(runtimeA.getConfig().model, "manual-new-model-b");
+    assert.equal(runtimeA.agent.state.model.id, "manual-new-model-b");
+
+    // Part B: Frontend reload reconnecting to an ALREADY RUNNING Sidecar at configRevision=5!
+    // Advance runtimeA to committedConfigRevision = 5!
+    await runtimeA.dispatchRaw({
+      type: "configure",
+      requestId: "req-bump-5",
+      configRevision: 5,
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
+      model: "pre-reload-model-rev5",
+      temperature: 0.4,
+      thinkingLevel: "off",
+    });
+    assert.equal(runtimeA.getCommittedConfigRevision(), 5);
+
+    // Load a BRAND-NEW frontend module (simulating page reload where local configRevisionCounter resets to 0!)
+    const harnessB = await loadRealAgentEngineHarness({ isDesktop: true });
+    try {
+      // Simulate Rust returning the EXISTING running sidecar instance #1 (no restart!)
+      harnessB.bridgeState.instanceCounter = 1;
+      harnessB.bridgeState.running = true;
+      harnessB.bridgeState.onStartSidecar = async () => ({
+        running: true,
+        instanceId: 1,
+        entryPath: "/mock/server.js",
+        lastError: null,
+      });
+
+      // Re-wire runtimeA's emit to harnessB!
+      const runtimeB = createSidecarRuntime({
+        registries,
+        credentials: credStore,
+        emit: (ev) => {
+          harnessB.emitRpcEvent({
+            ...ev,
+            instanceId: 1,
+            sidecarInstanceId: 1,
+          });
+        },
+      });
+      await runtimeB.dispatchRaw({
+        type: "configure",
+        requestId: "req-seed-rev5",
+        configRevision: 5,
+        mode: "custom",
+        provider: "custom-endpoint",
+        api: "openai-completions",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        apiKey: "",
+        model: "pre-reload-model-rev5",
+        temperature: 0.4,
+        thinkingLevel: "off",
+      });
+      assert.equal(runtimeB.getCommittedConfigRevision(), 5);
+
+      harnessB.bridgeState.onSendCommand = (cmd) => {
+        void runtimeB.dispatchRaw(cmd);
+        return 1;
+      };
+
+      // First manual configure right after frontend reload MUST align local revision to 5 via get_state
+      // and send rev=6 -> succeeds on the VERY FIRST attempt!
+      const postReloadCfg = {
+        mode: "custom",
+        id: "custom-endpoint",
+        name: "Post Reload Model",
+        api: "openai-completions",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        apiKey: "",
+        model: "post-reload-model-rev6",
+        temperature: 0.5,
+        thinkingLevel: "medium",
+      };
+      await harnessB.mod.syncPiProviderConfig(postReloadCfg);
+
+      assert.equal(runtimeB.getCommittedConfigRevision(), 6);
+      assert.equal(runtimeB.getConfig().model, "post-reload-model-rev6");
+      const sentCfg = harnessB.bridgeState.sentCommands.find(
+        (c) => c.type === "configure"
+      );
+      assert.equal(sentCfg?.configRevision, 6);
+    } finally {
+      harnessB.cleanup();
+    }
+  } finally {
+    harnessA.cleanup();
     fs.rmSync(authDir, { recursive: true, force: true });
   }
 });
