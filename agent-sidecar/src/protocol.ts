@@ -116,6 +116,7 @@ export const KNOWN_RPC_COMMAND_TYPES = [
   "login_cancel",
   "logout",
   "set_api_key",
+  "clear_api_key",
   "prompt",
   "steer",
   "follow_up",
@@ -142,6 +143,7 @@ export type RpcCommand =
   | ({
       type: "configure";
       requestId?: string;
+      configRevision?: number;
     } & SidecarProviderConfig)
   | {
       type: "list_providers";
@@ -176,6 +178,11 @@ export type RpcCommand =
       apiKey: string;
     }
   | {
+      type: "clear_api_key";
+      requestId?: string;
+      providerId: string;
+    }
+  | {
       type: "prompt";
       message: string;
       systemPrompt: string;
@@ -203,6 +210,7 @@ export type RpcCommand =
     }
   | {
       type: "list_sessions";
+      requestId?: string;
       workspacePath?: string | null;
       docKey?: string | null;
     }
@@ -221,6 +229,7 @@ export type RpcCommand =
     }
   | {
       type: "get_state";
+      requestId?: string;
     }
   | {
       type: "test_connection";
@@ -241,7 +250,13 @@ export type RpcCommand =
 
 export type ValidatedRpcCommandResult =
   | { ok: true; command: RpcCommand; requestId?: string }
-  | { ok: false; error: string; requestId?: string; commandName?: string };
+  | {
+      ok: false;
+      error: string;
+      requestId?: string;
+      testRequestId?: string;
+      commandName?: string;
+    };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -281,9 +296,14 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
   let requestId: string | undefined;
   if (Object.prototype.hasOwnProperty.call(raw, "requestId") && raw.requestId !== undefined) {
     if (!isNonEmptyString(raw.requestId)) {
+      const fallbackTestId =
+        rawType === "test_connection" && isNonEmptyString(raw.testId)
+          ? raw.testId
+          : undefined;
       return {
         ok: false,
         commandName,
+        ...(fallbackTestId ? { testRequestId: fallbackTestId } : {}),
         error: `无效 RPC 指令 (${commandName})：requestId 必须是非空字符串`,
       };
     }
@@ -300,9 +320,14 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
   }
 
   const ackRequestId = rawType === "test_connection" ? undefined : requestId;
+  const testRequestId =
+    rawType === "test_connection"
+      ? requestId ?? (isNonEmptyString(raw.testId) ? raw.testId : undefined)
+      : undefined;
   const fail = (reason: string): ValidatedRpcCommandResult => ({
     ok: false,
     requestId: ackRequestId,
+    ...(testRequestId ? { testRequestId } : {}),
     commandName: rawType,
     error: `无效 ${rawType} 指令：${reason}`,
   });
@@ -331,6 +356,14 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
       }
       if (!isOptionalNullableString(raw.docKey)) {
         return fail("docKey 必须是字符串或 null");
+      }
+      if (
+        raw.configRevision !== undefined &&
+        (typeof raw.configRevision !== "number" ||
+          !Number.isInteger(raw.configRevision) ||
+          raw.configRevision < 0)
+      ) {
+        return fail("configRevision 必须是非负整数");
       }
       return {
         ok: true,
@@ -379,6 +412,10 @@ export function validateInboundRpcCommand(raw: unknown): ValidatedRpcCommandResu
     case "set_api_key":
       if (!isNonEmptyString(raw.providerId)) return fail("providerId 必须是非空字符串");
       if (typeof raw.apiKey !== "string") return fail("apiKey 必须是字符串");
+      return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
+
+    case "clear_api_key":
+      if (!isNonEmptyString(raw.providerId)) return fail("providerId 必须是非空字符串");
       return { ok: true, requestId: ackRequestId, command: raw as unknown as RpcCommand };
 
     case "prompt":
@@ -491,6 +528,7 @@ export type RpcEvent =
       messageCount: number;
       tools: string[];
       config: Omit<SidecarProviderConfig, "apiKey"> & { hasApiKey: boolean };
+      configRevision?: number;
     }
   | {
       type: "providers_catalog";

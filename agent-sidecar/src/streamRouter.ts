@@ -249,7 +249,20 @@ export function validateCustomBaseUrl(rawUrl: string): string {
     throw new Error(`私有端点 Base URL 不允许包含查询参数或锚点: ${trimmed}`);
   }
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
-  return `${parsed.origin}${cleanPath}`;
+  const normalizedUrl = new URL(parsed.href);
+  if (cleanPath) {
+    normalizedUrl.pathname = cleanPath;
+  }
+  if (normalizedUrl.origin !== parsed.origin) {
+    throw new Error(`私有端点 Base URL 规范化后发生跨源偏移: ${trimmed}`);
+  }
+  const normalized = cleanPath
+    ? `${normalizedUrl.origin}${normalizedUrl.pathname}`
+    : parsed.origin;
+  if (new URL(normalized).origin !== parsed.origin) {
+    throw new Error(`私有端点 Base URL 规范化后发生跨源偏移: ${trimmed}`);
+  }
+  return normalized;
 }
 
 function normalizeCustomBaseUrl(
@@ -258,7 +271,22 @@ function normalizeCustomBaseUrl(
 ): string {
   const clean = validateCustomBaseUrl(baseUrl);
   if (api === "anthropic-messages") {
-    return clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
+    const parsed = new URL(clean);
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    if (cleanPath.endsWith("/v1")) {
+      const strippedPath = cleanPath.slice(0, -3).replace(/\/+$/, "");
+      const target = new URL(parsed.href);
+      if (strippedPath) {
+        target.pathname = strippedPath;
+      }
+      const nextUrl = strippedPath
+        ? `${target.origin}${target.pathname}`
+        : parsed.origin;
+      if (new URL(nextUrl).origin !== parsed.origin) {
+        throw new Error(`私有端点 Base URL 规范化后发生跨源偏移: ${baseUrl}`);
+      }
+      return nextUrl;
+    }
   }
   return clean;
 }
@@ -305,13 +333,48 @@ export interface CustomRequestContext {
   readonly models: MutableModels;
 }
 
-const customContextsByModel = new WeakMap<Model<Api>, CustomRequestContext>();
+/**
+ * Immutable per-model execution channel binding for BOTH builtin (oauth /
+ * apikey / legacy builtin) and custom private endpoints. `createPiStreamFn`
+ * strictly routes ONLY via this binding and NEVER synthesizes or reroutes a
+ * model using the current active config.
+ */
+export type BoundExecutionChannel =
+  | {
+      readonly mode: "custom";
+      readonly providerId: string;
+      readonly modelId: string;
+      readonly authChannel: "custom";
+      readonly temperature?: number;
+      readonly customContext: CustomRequestContext;
+    }
+  | {
+      readonly mode: "oauth" | "apikey" | "builtin";
+      readonly providerId: string;
+      readonly modelId: string;
+      readonly authChannel: "oauth" | "apikey" | "builtin";
+      readonly temperature?: number;
+      readonly registries: ChannelRegistries;
+      readonly rawModel: Model<Api>;
+    };
+
+const executionChannelsByModel = new WeakMap<
+  Model<Api>,
+  BoundExecutionChannel
+>();
+
+export function getBoundExecutionChannel(
+  model: Model<Api>
+): BoundExecutionChannel | undefined {
+  return executionChannelsByModel.get(model);
+}
 
 export function createCustomRequestContext(cfg: {
   api: ModelApiProtocol;
   baseUrl: string;
   apiKey: string;
   model: string;
+  temperature?: number;
   thinkingLevel?: string;
 }): CustomRequestContext {
   if (!isCustomApiProtocol(cfg.api)) {
@@ -370,7 +433,19 @@ export function createCustomRequestContext(cfg: {
     model,
     models: isolatedModels,
   });
-  customContextsByModel.set(model as Model<Api>, ctx);
+  executionChannelsByModel.set(
+    model as Model<Api>,
+    Object.freeze({
+      mode: "custom",
+      providerId: CUSTOM_PROVIDER_ID,
+      modelId: model.id,
+      authChannel: "custom",
+      ...(typeof cfg.temperature === "number" && Number.isFinite(cfg.temperature)
+        ? { temperature: cfg.temperature }
+        : {}),
+      customContext: ctx,
+    })
+  );
   return ctx;
 }
 
@@ -381,13 +456,14 @@ export interface ResolveModelInput {
   baseUrl: string;
   apiKey: string;
   model: string;
+  temperature?: number;
   thinkingLevel?: string;
 }
 
 /**
  * Strictly resolves (mode, provider, model) against the exact target channel
- * registry. Custom endpoints construct a fresh immutable CustomRequestContext
- * without mutating any shared registry.
+ * registry and binds an immutable execution channel to the returned model
+ * handle (for BOTH builtin and custom modes).
  */
 export function resolveActiveModel(
   cfg: ResolveModelInput,
@@ -430,7 +506,24 @@ export function resolveActiveModel(
     );
   }
 
-  return exact;
+  // Create a distinct frozen handle per resolution so concurrent oauth/apikey/
+  // custom runs never alias or overwrite each other's WeakMap channel binding.
+  const boundModel: Readonly<Model<Api>> = Object.freeze({ ...exact });
+  executionChannelsByModel.set(
+    boundModel,
+    Object.freeze({
+      mode: cfg.mode,
+      providerId: exact.provider,
+      modelId: exact.id,
+      authChannel: cfg.mode,
+      ...(typeof cfg.temperature === "number" && Number.isFinite(cfg.temperature)
+        ? { temperature: cfg.temperature }
+        : {}),
+      registries,
+      rawModel: exact,
+    })
+  );
+  return boundModel;
 }
 
 /**
@@ -684,44 +777,73 @@ export async function listProvidersCatalog(
 /**
  * Important: Never inject an empty or stale apiKey here, because Models.applyAuth()
  * prioritizes `options.apiKey` over stored OAuth tokens in FileCredentialStore.
- * For custom models, executes strictly through the model's bound immutable
- * CustomRequestContext so concurrent tests or reconfigurations never mix keys
- * or protocols across endpoints.
+ * Every model (builtin oauth/apikey/builtin AND custom) MUST execute strictly
+ * through its immutable WeakMap `BoundExecutionChannel` binding; unbound or
+ * mismatched models immediately abort instead of falling back to active config.
  */
 export function createPiStreamFn(
-  getConfig: () => SidecarProviderConfig,
-  registries: ChannelRegistries = defaultRegistries
+  getConfig?: () => SidecarProviderConfig,
+  _registries?: ChannelRegistries
 ): StreamFn {
+  void _registries;
   return (model, context, options) => {
-    const cfg = getConfig();
+    const bound = executionChannelsByModel.get(model);
+    if (!bound) {
+      throw new Error(
+        `模型 "${model?.provider ?? "unknown"}/${
+          model?.id ?? "unknown"
+        }" 缺少已绑定的执行通道上下文，已拒绝使用当前活动配置改发请求`
+      );
+    }
+
+    if (bound.providerId !== model.provider || bound.modelId !== model.id) {
+      throw new Error(
+        `模型 "${model.provider}/${model.id}" 与已绑定的执行通道 (${bound.mode}:${bound.providerId}/${bound.modelId}) 不匹配，已中止发送`
+      );
+    }
+
+    const fallbackTemp =
+      bound.temperature !== undefined
+        ? bound.temperature
+        : getConfig?.().temperature;
     const mergedOptions: SimpleStreamOptions = {
       ...options,
-      temperature: options?.temperature ?? cfg.temperature,
+      ...(options?.temperature !== undefined
+        ? { temperature: options.temperature }
+        : fallbackTemp !== undefined
+        ? { temperature: fallbackTemp }
+        : {}),
     };
 
-    const boundCustomCtx = customContextsByModel.get(model);
-    if (boundCustomCtx) {
-      return boundCustomCtx.models.streamSimple(
-        boundCustomCtx.model as Model<Api>,
+    if (bound.mode === "custom") {
+      if (
+        bound.authChannel !== "custom" ||
+        bound.customContext.model !== model ||
+        bound.customContext.providerId !== model.provider
+      ) {
+        throw new Error(
+          `私有端点模型 "${model.id}" 的执行通道绑定校验失败，已中止发送`
+        );
+      }
+      return bound.customContext.models.streamSimple(
+        bound.customContext.model as Model<Api>,
         context as unknown as Context,
         mergedOptions
       );
     }
 
-    if (cfg.mode === "custom") {
-      const freshCtx = createCustomRequestContext({
-        ...cfg,
-        model: model.id || cfg.model,
-      });
-      return freshCtx.models.streamSimple(
-        freshCtx.model as Model<Api>,
-        context as unknown as Context,
-        mergedOptions
+    if (
+      bound.authChannel !== bound.mode ||
+      bound.rawModel.provider !== model.provider ||
+      bound.rawModel.id !== model.id
+    ) {
+      throw new Error(
+        `内置模型 "${model.provider}/${model.id}" 的执行通道绑定校验失败，已中止发送`
       );
     }
 
-    return getBuiltinModelsForMode(cfg.mode, registries).streamSimple(
-      model,
+    return getBuiltinModelsForMode(bound.mode, bound.registries).streamSimple(
+      bound.rawModel,
       context as unknown as Context,
       mergedOptions
     );
@@ -822,8 +944,17 @@ export async function testPiConnection(
     }
 
     const startedAt = Date.now();
-    const stream = getBuiltinModelsForMode(cfg.mode, registries).streamSimple(
-      model,
+    const bound = executionChannelsByModel.get(model);
+    if (!bound || bound.mode === "custom") {
+      throw new Error(
+        `内置模型 "${model.provider}/${model.id}" 缺少有效执行通道绑定`
+      );
+    }
+    const stream = getBuiltinModelsForMode(
+      bound.mode,
+      bound.registries
+    ).streamSimple(
+      bound.rawModel,
       {
         systemPrompt: "You are a connectivity check assistant.",
         messages: [

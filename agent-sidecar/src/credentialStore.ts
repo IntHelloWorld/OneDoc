@@ -17,6 +17,18 @@ export interface ConditionalDeleteResult {
   reason: ConditionalDeleteReason;
 }
 
+export type ClearApiKeyReason =
+  | "key_cleared_env_preserved"
+  | "deleted"
+  | "not_found"
+  | "type_mismatch";
+
+export interface ClearApiKeyResult {
+  removed: boolean;
+  preservedEnv: boolean;
+  reason: ClearApiKeyReason;
+}
+
 export interface FileCredentialStoreOptions {
   /** Override auth.json path (or lazy resolver); defaults to getAuthFilePath(). */
   filePath?: string | (() => string);
@@ -28,14 +40,39 @@ export interface FileCredentialStoreOptions {
   updateLockMs?: number;
   /** Initial retry delay for lock contention in ms (default: 10). */
   retryBaseMs?: number;
+  /** Optional filesystem adapter (defaults to node:fs; useful for barrier tests). */
+  fs?: typeof fs;
 }
 
 const DEFAULT_LOCK_TIMEOUT_MS = 30_000;
 const DEFAULT_STALE_LOCK_MS = 30_000;
+/**
+ * Pi CLI's synchronous `FileAuthStorageBackend.withLock()` calls
+ * `proper-lockfile.lockSync(path)` with default `stale = 10_000` ms.
+ * Renewing our lock every 3_000 ms leaves >3x safety margin against both
+ * sync CLI (`stale=10s`) and async CLI (`stale=30s`).
+ */
+const DEFAULT_UPDATE_LOCK_MS = 3_000;
 const DEFAULT_RETRY_BASE_MS = 10;
 const MAX_RETRY_DELAY_MS = 2_000;
 const MAX_EPERM_RETRIES = 5;
 const MAX_SYMLINK_DEPTH = 40;
+
+export function computeEffectiveUpdateLockMs(
+  staleLockMs: number,
+  updateLockMs?: number
+): number {
+  const effectiveStaleMs = Math.max(staleLockMs, 2_000);
+  const defaultUpdateMs = Math.min(
+    DEFAULT_UPDATE_LOCK_MS,
+    Math.floor(effectiveStaleMs / 3)
+  );
+  const requested = updateLockMs ?? defaultUpdateMs;
+  return Math.max(
+    1_000,
+    Math.min(requested, Math.floor(effectiveStaleMs / 2))
+  );
+}
 
 /**
  * Shared in-process queue keyed by canonical real auth.json path.
@@ -250,10 +287,13 @@ export function validateCredentialEntry(
  * non-object JSON roots, or ANY malformed credential entry MUST throw and
  * MUST NEVER silently return `{}` or overwrite the file.
  */
-export function readAuthMapSync(filePath: string): Record<string, Credential> {
+export function readAuthMapSync(
+  filePath: string,
+  fsImpl: typeof fs = fs
+): Record<string, Credential> {
   let raw: string;
   try {
-    raw = fs.readFileSync(filePath, "utf-8");
+    raw = fsImpl.readFileSync(filePath, "utf-8");
   } catch (err) {
     if (isErrno(err, "ENOENT")) {
       return {};
@@ -300,12 +340,15 @@ export function readAuthMapSync(filePath: string): Record<string, Credential> {
  * (including corrupted ones) are NEVER overwritten and racing creators never
  * observe a 0-byte newly created file.
  */
-function ensureAuthFileExistsForLock(realPath: string): void {
+function ensureAuthFileExistsForLock(
+  realPath: string,
+  fsImpl: typeof fs = fs
+): void {
   const dir = path.dirname(realPath);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   try {
-    const st = fs.statSync(realPath);
+    const st = fsImpl.statSync(realPath);
     if (st.isDirectory()) {
       throw new Error(
         `Failed to read auth.json (${realPath}): target path is a directory`
@@ -323,17 +366,17 @@ function ensureAuthFileExistsForLock(realPath: string): void {
     .toString("hex")}`;
   let fd: number | undefined;
   try {
-    fd = fs.openSync(initTmp, "wx", 0o600);
-    fs.writeFileSync(fd, "{}\n", "utf-8");
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
+    fd = fsImpl.openSync(initTmp, "wx", 0o600);
+    fsImpl.writeFileSync(fd, "{}\n", "utf-8");
+    fsImpl.fsyncSync(fd);
+    fsImpl.closeSync(fd);
     fd = undefined;
     if (process.platform !== "win32") {
-      fs.chmodSync(initTmp, 0o600);
+      fsImpl.chmodSync(initTmp, 0o600);
     }
 
     try {
-      fs.linkSync(initTmp, realPath);
+      fsImpl.linkSync(initTmp, realPath);
     } catch (linkErr) {
       if (isErrno(linkErr, "EEXIST")) {
         // Another process created it concurrently — never touch it
@@ -347,12 +390,12 @@ function ensureAuthFileExistsForLock(realPath: string): void {
         isErrno(linkErr, "ENOTSUP")
       ) {
         try {
-          const directFd = fs.openSync(realPath, "wx", 0o600);
+          const directFd = fsImpl.openSync(realPath, "wx", 0o600);
           try {
-            fs.writeFileSync(directFd, "{}\n", "utf-8");
-            fs.fsyncSync(directFd);
+            fsImpl.writeFileSync(directFd, "{}\n", "utf-8");
+            fsImpl.fsyncSync(directFd);
           } finally {
-            fs.closeSync(directFd);
+            fsImpl.closeSync(directFd);
           }
         } catch (wxErr) {
           if (!isErrno(wxErr, "EEXIST")) {
@@ -366,13 +409,13 @@ function ensureAuthFileExistsForLock(realPath: string): void {
   } finally {
     if (fd !== undefined) {
       try {
-        fs.closeSync(fd);
+        fsImpl.closeSync(fd);
       } catch {
         // ignore close failure
       }
     }
     try {
-      fs.unlinkSync(initTmp);
+      fsImpl.unlinkSync(initTmp);
     } catch {
       // ignore temp cleanup failure
     }
@@ -382,7 +425,6 @@ function ensureAuthFileExistsForLock(realPath: string): void {
 interface AcquiredLockHandle {
   lockDirPath: string;
   verifyOwnership: () => void;
-  isCompromised: () => boolean;
   release: () => Promise<void>;
 }
 
@@ -401,7 +443,8 @@ function createCompromisedError(
 
 /**
  * Acquires a Pi CLI-compatible `proper-lockfile` directory lock (`<realpath>.lock`)
- * with automatic mtime heartbeat renewal, Windows EPERM retry, live ownership
+ * with automatic mtime heartbeat renewal (aligned to sync Pi CLI's 10s stale
+ * window), pre-acquire stale-reclaim guard, Windows EPERM retry, live ownership
  * verification before commit, and safe release that refuses to remove another
  * holder's lock if ownership was lost.
  */
@@ -413,10 +456,16 @@ async function acquirePiCompatibleLock(
     staleLockMs: number;
     updateLockMs?: number;
     retryBaseMs: number;
+    fs?: typeof fs;
   }
 ): Promise<AcquiredLockHandle> {
+  const fsImpl = options.fs ?? fs;
   const lockDirPath = `${realPath}.lock`;
   const effectiveStaleMs = Math.max(options.staleLockMs, 2_000);
+  const effectiveUpdateMs = computeEffectiveUpdateLockMs(
+    effectiveStaleMs,
+    options.updateLockMs
+  );
   const deadline = Date.now() + options.lockTimeoutMs;
   let retry = 0;
   let epermRetries = 0;
@@ -430,12 +479,17 @@ async function acquirePiCompatibleLock(
     let expectedMtimeMs: number | null = null;
     let pendingUtimesMtimeMs: number | null = null;
     let expectedIno: bigint | null = null;
+    let observedStaleMtimeMs: number | null = null;
+    let observedStaleIno: bigint | null = null;
 
-    const checkOwnershipSync = (): { ok: true } | { ok: false; reason: string; cause?: unknown } => {
+    const checkOwnershipSync = ():
+      | { ok: true }
+      | { ok: false; reason: string; cause?: unknown } => {
       if (lockCompromised) {
         return {
           ok: false,
-          reason: lockCompromisedError?.message || "lock compromised callback triggered",
+          reason:
+            lockCompromisedError?.message || "lock compromised callback triggered",
           cause: lockCompromisedError,
         };
       }
@@ -446,8 +500,8 @@ async function acquirePiCompatibleLock(
       let st: fs.Stats;
       let stBig: fs.BigIntStats;
       try {
-        st = fs.statSync(lockDirPath);
-        stBig = fs.statSync(lockDirPath, { bigint: true });
+        st = fsImpl.statSync(lockDirPath);
+        stBig = fsImpl.statSync(lockDirPath, { bigint: true });
       } catch (err) {
         return {
           ok: false,
@@ -507,12 +561,95 @@ async function acquirePiCompatibleLock(
 
     const lockDirKey = getFileQueueKey(lockDirPath);
 
+    const checkPreAcquireStaleReclaim = ():
+      | { allow: true }
+      | { allow: false; err: NodeJS.ErrnoException } => {
+      let curSt: fs.Stats;
+      let curBig: fs.BigIntStats;
+      try {
+        curSt = fsImpl.statSync(lockDirPath);
+        curBig = fsImpl.statSync(lockDirPath, { bigint: true });
+      } catch (err) {
+        if (isErrno(err, "ENOENT")) {
+          return { allow: false, err: err as NodeJS.ErrnoException };
+        }
+        return { allow: false, err: err as NodeJS.ErrnoException };
+      }
+
+      const curMtimeMs = curSt.mtime.getTime();
+      const stillStale = curMtimeMs < Date.now() - effectiveStaleMs;
+      const mtimeChanged =
+        observedStaleMtimeMs !== null && curMtimeMs !== observedStaleMtimeMs;
+      const inoChanged =
+        observedStaleIno !== null &&
+        observedStaleIno !== 0n &&
+        curBig.ino !== 0n &&
+        curBig.ino !== observedStaleIno;
+
+      if (!stillStale || mtimeChanged || inoChanged) {
+        observedStaleMtimeMs = null;
+        observedStaleIno = null;
+        const lockedErr = new Error(
+          `Refused to delete reclaimed/live lock directory (${lockDirPath})`
+        ) as NodeJS.ErrnoException;
+        lockedErr.code = "ELOCKED";
+        return { allow: false, err: lockedErr };
+      }
+
+      return { allow: true };
+    };
+
     // Per-lock fs wrapper passed to proper-lockfile:
-    // 1. Tracks heartbeat mtime updates so verifyOwnership() stays exact.
-    // 2. Guards rmdir/rmdirSync AFTER acquisition so unlock never deletes a
+    // 1. Records observed stale lock fingerprint before stale reclaim.
+    // 2. Guards rmdir BEFORE acquisition so competing stale reclaimers cannot
+    //    delete a fresh lock directory just acquired by another winner.
+    // 3. Tracks heartbeat mtime updates so verifyOwnership() stays exact.
+    // 4. Guards rmdir/rmdirSync AFTER acquisition so unlock never deletes a
     //    foreign lock directory if ownership was lost between heartbeats.
     const trackedFs: typeof fs = {
-      ...fs,
+      ...fsImpl,
+      stat: ((
+        targetPath: fs.PathLike,
+        optsOrCb: unknown,
+        maybeCb?: unknown
+      ) => {
+        const cb = (
+          typeof optsOrCb === "function" ? optsOrCb : maybeCb
+        ) as (err: NodeJS.ErrnoException | null, stats: fs.Stats) => void;
+        const opts =
+          typeof optsOrCb === "function" ? undefined : (optsOrCb as fs.StatOptions);
+        const isOurLockDir =
+          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
+
+        const wrappedCb = (
+          err: NodeJS.ErrnoException | null,
+          stats: fs.Stats
+        ) => {
+          if (!err && stats && !acquired && isOurLockDir) {
+            const mtimeMs = stats.mtime.getTime();
+            if (mtimeMs < Date.now() - effectiveStaleMs) {
+              observedStaleMtimeMs = mtimeMs;
+              try {
+                observedStaleIno = fsImpl.statSync(lockDirPath, {
+                  bigint: true,
+                }).ino;
+              } catch {
+                observedStaleIno = null;
+              }
+            } else {
+              observedStaleMtimeMs = null;
+              observedStaleIno = null;
+            }
+          }
+          cb(err, stats);
+        };
+
+        if (opts !== undefined) {
+          fsImpl.stat(targetPath, opts as fs.StatOptions & { bigint?: false }, wrappedCb);
+        } else {
+          fsImpl.stat(targetPath, wrappedCb);
+        }
+      }) as typeof fs.stat,
       utimes: ((
         targetPath: fs.PathLike,
         atime: fs.TimeLike,
@@ -520,13 +657,14 @@ async function acquirePiCompatibleLock(
         cb: fs.NoParamCallback
       ) => {
         const isOurLockDir =
-          acquired && getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
+          acquired &&
+          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
         const nextMtimeMs =
           mtime instanceof Date ? mtime.getTime() : Number(mtime) * 1000;
         if (isOurLockDir && Number.isFinite(nextMtimeMs)) {
           pendingUtimesMtimeMs = nextMtimeMs;
         }
-        fs.utimes(targetPath, atime, mtime, (err) => {
+        fsImpl.utimes(targetPath, atime, mtime, (err) => {
           if (isOurLockDir) {
             if (!err && pendingUtimesMtimeMs !== null) {
               expectedMtimeMs = pendingUtimesMtimeMs;
@@ -545,41 +683,57 @@ async function acquirePiCompatibleLock(
           typeof cbOrOpts === "function" ? cbOrOpts : maybeCb
         ) as fs.NoParamCallback;
         const opts =
-          typeof cbOrOpts === "function" ? undefined : (cbOrOpts as fs.RmDirOptions);
-        if (
-          acquired &&
-          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey
-        ) {
-          const check = checkOwnershipSync();
-          if (!check.ok) {
-            lockCompromised = true;
-            const err = createCompromisedError(
-              lockDirPath,
-              `refused to delete foreign lock on release (${check.reason})`,
-              check.cause
-            );
-            cb(err);
-            return;
+          typeof cbOrOpts === "function"
+            ? undefined
+            : (cbOrOpts as fs.RmDirOptions);
+        const isOurLockDir =
+          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
+
+        if (isOurLockDir) {
+          if (acquired) {
+            const check = checkOwnershipSync();
+            if (!check.ok) {
+              lockCompromised = true;
+              const err = createCompromisedError(
+                lockDirPath,
+                `refused to delete foreign lock on release (${check.reason})`,
+                check.cause
+              );
+              cb(err);
+              return;
+            }
+          } else {
+            const reclaimCheck = checkPreAcquireStaleReclaim();
+            if (!reclaimCheck.allow) {
+              cb(reclaimCheck.err);
+              return;
+            }
           }
         }
         if (opts !== undefined) {
-          fs.rmdir(targetPath, opts, cb);
+          fsImpl.rmdir(targetPath, opts, cb);
         } else {
-          fs.rmdir(targetPath, cb);
+          fsImpl.rmdir(targetPath, cb);
         }
       }) as typeof fs.rmdir,
       rmdirSync: ((targetPath: fs.PathLike, opts?: fs.RmDirOptions) => {
-        if (
-          acquired &&
-          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey
-        ) {
-          const check = checkOwnershipSync();
-          if (!check.ok) {
-            lockCompromised = true;
-            return;
+        const isOurLockDir =
+          getFileQueueKey(path.resolve(String(targetPath))) === lockDirKey;
+        if (isOurLockDir) {
+          if (acquired) {
+            const check = checkOwnershipSync();
+            if (!check.ok) {
+              lockCompromised = true;
+              return;
+            }
+          } else {
+            const reclaimCheck = checkPreAcquireStaleReclaim();
+            if (!reclaimCheck.allow) {
+              throw reclaimCheck.err;
+            }
           }
         }
-        fs.rmdirSync(targetPath, opts);
+        fsImpl.rmdirSync(targetPath, opts);
       }) as typeof fs.rmdirSync,
     };
 
@@ -588,9 +742,7 @@ async function acquirePiCompatibleLock(
       rawRelease = await lockfile.lock(realPath, {
         retries: 0,
         stale: effectiveStaleMs,
-        ...(options.updateLockMs !== undefined
-          ? { update: options.updateLockMs }
-          : {}),
+        update: effectiveUpdateMs,
         realpath: true,
         fs: trackedFs,
         onCompromised: (err: Error) => {
@@ -638,8 +790,8 @@ async function acquirePiCompatibleLock(
 
     // Initialize ownership fingerprint immediately after acquiring
     try {
-      const st = fs.statSync(lockDirPath);
-      const stBig = fs.statSync(lockDirPath, { bigint: true });
+      const st = fsImpl.statSync(lockDirPath);
+      const stBig = fsImpl.statSync(lockDirPath, { bigint: true });
       if (!st.isDirectory()) {
         throw createCompromisedError(
           lockDirPath,
@@ -687,9 +839,78 @@ async function acquirePiCompatibleLock(
     return {
       lockDirPath,
       verifyOwnership,
-      isCompromised: () => lockCompromised,
       release: safeRelease,
     };
+  }
+}
+
+function writeBufferFullSync(
+  fd: number,
+  buf: Buffer,
+  fsImpl: typeof fs
+): void {
+  let offset = 0;
+  while (offset < buf.length) {
+    const written = fsImpl.writeSync(fd, buf, offset, buf.length - offset, offset);
+    if (written <= 0) {
+      throw new Error("Short write to auth.json");
+    }
+    offset += written;
+  }
+}
+
+async function writeExistingInPlace(
+  realPath: string,
+  buf: Buffer,
+  verifyOwnership: () => void,
+  signal: AbortSignal | undefined,
+  fsImpl: typeof fs
+): Promise<void> {
+  const maxOpenAttempts = process.platform === "win32" ? 5 : 1;
+  let fd: number | undefined;
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt < maxOpenAttempts; attempt++) {
+    verifyOwnership();
+    signal?.throwIfAborted();
+    try {
+      fd = fsImpl.openSync(realPath, "r+");
+      lastErr = undefined;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (
+        attempt + 1 < maxOpenAttempts &&
+        (isErrno(err, "EPERM") || isErrno(err, "EBUSY"))
+      ) {
+        await sleepAbortable(15 * (attempt + 1), signal);
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (lastErr || fd === undefined) {
+    throw lastErr ?? new Error(`Unable to open existing auth.json (${realPath})`);
+  }
+
+  try {
+    // Re-verify lock ownership right before mutating file bytes in place!
+    verifyOwnership();
+    signal?.throwIfAborted();
+    writeBufferFullSync(fd, buf, fsImpl);
+    fsImpl.ftruncateSync(fd, buf.length);
+    fsImpl.fsyncSync(fd);
+    fsImpl.closeSync(fd);
+    fd = undefined;
+    verifyOwnership();
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fsImpl.closeSync(fd);
+      } catch {
+        // ignore close failure during cleanup
+      }
+    }
   }
 }
 
@@ -697,7 +918,8 @@ async function writeAuthMapAtomic(
   realPath: string,
   data: Record<string, Credential>,
   verifyOwnership: () => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fsImpl: typeof fs = fs
 ): Promise<void> {
   // Validate every entry before writing a single byte
   for (const [providerId, cred] of Object.entries(data)) {
@@ -707,65 +929,197 @@ async function writeAuthMapAtomic(
   verifyOwnership();
   signal?.throwIfAborted();
 
-  const dir = path.dirname(realPath);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
-    .randomBytes(4)
-    .toString("hex")}`;
   const payload = `${JSON.stringify(data, null, 2)}\n`;
+  const buf = Buffer.from(payload, "utf-8");
 
-  let fd: number | undefined;
+  let existingStat: fs.Stats | null = null;
   try {
-    fd = fs.openSync(tmpPath, "wx", 0o600);
-    fs.writeFileSync(fd, payload, "utf-8");
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = undefined;
-
-    if (process.platform !== "win32") {
-      fs.chmodSync(tmpPath, 0o600);
+    existingStat = fsImpl.statSync(realPath);
+    if (existingStat.isDirectory()) {
+      throw new Error(
+        `Failed to write auth.json (${realPath}): target path is a directory`
+      );
     }
+  } catch (err) {
+    if (!isErrno(err, "ENOENT")) {
+      throw new Error(
+        `Failed to stat auth.json (${realPath}): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        { cause: err }
+      );
+    }
+  }
 
-    const maxRenameAttempts = process.platform === "win32" ? 5 : 1;
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < maxRenameAttempts; attempt++) {
-      // Re-verify lock ownership immediately before committing rename!
+  try {
+    if (process.platform === "win32") {
+      if (existingStat !== null) {
+        // On Windows, mutate the existing file handle in-place while holding
+        // proper-lockfile + live ownership check so NO temp file inherits a
+        // wider parent DACL and the file's explicit NTFS DACL, inheritance
+        // flags (/inheritance:r), and owner are 100% preserved.
+        await writeExistingInPlace(
+          realPath,
+          buf,
+          verifyOwnership,
+          signal,
+          fsImpl
+        );
+        return;
+      }
+
+      // Target does not exist yet: create exclusively with 0o600
+      const dir = path.dirname(realPath);
+      fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
       verifyOwnership();
       signal?.throwIfAborted();
+      let newFd: number | undefined;
       try {
-        fs.renameSync(tmpPath, realPath);
-        lastErr = undefined;
-        break;
+        newFd = fsImpl.openSync(realPath, "wx", 0o600);
+        writeBufferFullSync(newFd, buf, fsImpl);
+        fsImpl.fsyncSync(newFd);
+        fsImpl.closeSync(newFd);
+        newFd = undefined;
+        verifyOwnership();
+        return;
+      } catch (wxErr) {
+        if (newFd !== undefined) {
+          try {
+            fsImpl.closeSync(newFd);
+          } catch {
+            // ignore close failure
+          }
+        }
+        if (isErrno(wxErr, "EEXIST")) {
+          await writeExistingInPlace(
+            realPath,
+            buf,
+            verifyOwnership,
+            signal,
+            fsImpl
+          );
+          return;
+        }
+        throw wxErr;
+      }
+    }
+
+    // POSIX: preserve existing security metadata (owner uid/gid & exact mode)
+    const dir = path.dirname(realPath);
+    fsImpl.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+    if (existingStat !== null) {
+      const origMode = existingStat.mode & 0o7777;
+      const procUid =
+        typeof process.geteuid === "function" ? process.geteuid() : undefined;
+      const procGid =
+        typeof process.getegid === "function" ? process.getegid() : undefined;
+      const sameOwner =
+        procUid !== undefined &&
+        procGid !== undefined &&
+        existingStat.uid === procUid &&
+        existingStat.gid === procGid;
+
+      if (!sameOwner) {
+        // Different owner/group cannot be preserved via temp-file rename;
+        // perform locked in-place write (fails with EACCES if not writable).
+        await writeExistingInPlace(
+          realPath,
+          buf,
+          verifyOwnership,
+          signal,
+          fsImpl
+        );
+        return;
+      }
+
+      if ((origMode & 0o200) === 0 && procUid !== 0) {
+        const eacces = new Error(
+          `EACCES: refusing to replace read-only auth.json (${realPath}, mode=0o${origMode.toString(
+            8
+          )})`
+        ) as NodeJS.ErrnoException;
+        eacces.code = "EACCES";
+        throw eacces;
+      }
+
+      const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
+        .randomBytes(4)
+        .toString("hex")}`;
+      // Create strictly no wider than the existing target AND at most 0o600
+      const createMode = origMode & 0o600;
+      let fd: number | undefined;
+      try {
+        fd = fsImpl.openSync(tmpPath, "wx", createMode);
+        writeBufferFullSync(fd, buf, fsImpl);
+        fsImpl.fsyncSync(fd);
+        fsImpl.fchmodSync(fd, origMode);
+        const appliedMode = fsImpl.fstatSync(fd).mode & 0o7777;
+        if (appliedMode !== origMode) {
+          throw new Error(
+            `Failed to preserve auth.json permissions (expected 0o${origMode.toString(
+              8
+            )}, got 0o${appliedMode.toString(8)})`
+          );
+        }
+        fsImpl.closeSync(fd);
+        fd = undefined;
+
+        verifyOwnership();
+        signal?.throwIfAborted();
+        fsImpl.renameSync(tmpPath, realPath);
+        verifyOwnership();
+        return;
       } catch (err) {
-        lastErr = err;
-        if (
-          attempt + 1 < maxRenameAttempts &&
-          (isErrno(err, "EPERM") || isErrno(err, "EBUSY"))
-        ) {
-          await sleepAbortable(15 * (attempt + 1), signal);
-          continue;
+        if (fd !== undefined) {
+          try {
+            fsImpl.closeSync(fd);
+          } catch {
+            // ignore close failure
+          }
+        }
+        try {
+          fsImpl.unlinkSync(tmpPath);
+        } catch {
+          // ignore temp cleanup failure
         }
         throw err;
       }
     }
-    if (lastErr) {
-      throw lastErr;
-    }
 
-    verifyOwnership();
-  } catch (err) {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close failure during error cleanup
-      }
-    }
+    // POSIX brand-new file: atomic temp file with 0o600
+    const tmpPath = `${realPath}.tmp.${process.pid}.${Date.now()}.${crypto
+      .randomBytes(4)
+      .toString("hex")}`;
+    let fd: number | undefined;
     try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore temp cleanup failure
+      fd = fsImpl.openSync(tmpPath, "wx", 0o600);
+      writeBufferFullSync(fd, buf, fsImpl);
+      fsImpl.fsyncSync(fd);
+      fsImpl.fchmodSync(fd, 0o600);
+      fsImpl.closeSync(fd);
+      fd = undefined;
+
+      verifyOwnership();
+      signal?.throwIfAborted();
+      fsImpl.renameSync(tmpPath, realPath);
+      verifyOwnership();
+    } catch (err) {
+      if (fd !== undefined) {
+        try {
+          fsImpl.closeSync(fd);
+        } catch {
+          // ignore close failure
+        }
+      }
+      try {
+        fsImpl.unlinkSync(tmpPath);
+      } catch {
+        // ignore temp cleanup failure
+      }
+      throw err;
     }
+  } catch (err) {
     if (isErrno(err, "ECOMPROMISED")) {
       throw err;
     }
@@ -788,6 +1142,10 @@ export interface AtomicCredentialStore extends CredentialStore {
     providerId: string,
     options?: AuthOperationOptions
   ): Promise<ConditionalDeleteResult>;
+  clearApiKey(
+    providerId: string,
+    options?: AuthOperationOptions
+  ): Promise<ClearApiKeyResult>;
 }
 
 /**
@@ -795,9 +1153,11 @@ export interface AtomicCredentialStore extends CredentialStore {
  * Uses the exact same `proper-lockfile` `<realpath>.lock` directory protocol as
  * Pi CLI (`FileAuthStorageBackend`) with:
  * - Realpath resolution across file & parent directory symlinks
- * - Automatic mtime heartbeat renewal and live ownership/compromise verification
+ * - Automatic mtime heartbeat renewal aligned to sync CLI's 10s stale threshold
+ * - Pre-acquire stale-reclaim guard and post-acquire live ownership checks
  * - Lock-protected reads AND writes (preventing torn reads against Pi CLI writeFileSync)
- * - Atomic temp-file rename against the real target preserving symlinks & 0o600 mode
+ * - Security-metadata-preserving writes (Windows in-place preserves NTFS DACL/owner;
+ *   POSIX preserves exact mode & owner with strictly bounded temp permissions)
  * - Strict per-entry credential schema validation refusing to overwrite corrupt files
  */
 export class FileCredentialStore implements AtomicCredentialStore {
@@ -806,6 +1166,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
   private readonly staleLockMs: number;
   private readonly updateLockMs?: number;
   private readonly retryBaseMs: number;
+  private readonly fsImpl: typeof fs;
 
   constructor(options?: FileCredentialStoreOptions) {
     const filePathOpt = options?.filePath;
@@ -819,6 +1180,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
     this.staleLockMs = options?.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
     this.updateLockMs = options?.updateLockMs;
     this.retryBaseMs = options?.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+    this.fsImpl = options?.fs ?? fs;
   }
 
   getFilePath(): string {
@@ -870,7 +1232,9 @@ export class FileCredentialStore implements AtomicCredentialStore {
 
   private async runLockedTransaction<T>(
     signal: AbortSignal | undefined,
-    options: { isWrite: boolean; createIfMissing: boolean },
+    options:
+      | { isWrite: boolean; createIfMissing: true }
+      | { isWrite: boolean; createIfMissing: false; onMissing: () => T },
     task: (ctx: {
       realPath: string;
       verifyOwnership: () => void;
@@ -885,17 +1249,15 @@ export class FileCredentialStore implements AtomicCredentialStore {
       const canonicalPath = resolveRealAuthFilePath(rawPath);
 
       if (options.createIfMissing) {
-        ensureAuthFileExistsForLock(canonicalPath);
+        ensureAuthFileExistsForLock(canonicalPath, this.fsImpl);
       } else {
         let st: fs.Stats;
         try {
-          st = fs.statSync(canonicalPath);
+          st = this.fsImpl.statSync(canonicalPath);
         } catch (err) {
           if (isErrno(err, "ENOENT")) {
-            return task({
-              realPath: canonicalPath,
-              verifyOwnership: () => {},
-            });
+            // Never execute any write/delete task without a real lock!
+            return options.onMissing();
           }
           throw new Error(
             `Failed to read auth.json (${canonicalPath}): ${
@@ -911,13 +1273,28 @@ export class FileCredentialStore implements AtomicCredentialStore {
         }
       }
 
-      const lockHandle = await acquirePiCompatibleLock(canonicalPath, {
-        signal,
-        lockTimeoutMs: this.lockTimeoutMs,
-        staleLockMs: this.staleLockMs,
-        updateLockMs: this.updateLockMs,
-        retryBaseMs: this.retryBaseMs,
-      });
+      let lockHandle: AcquiredLockHandle;
+      try {
+        lockHandle = await acquirePiCompatibleLock(canonicalPath, {
+          signal,
+          lockTimeoutMs: this.lockTimeoutMs,
+          staleLockMs: this.staleLockMs,
+          updateLockMs: this.updateLockMs,
+          retryBaseMs: this.retryBaseMs,
+          fs: this.fsImpl,
+        });
+      } catch (err) {
+        if (!options.createIfMissing) {
+          const cause =
+            err && typeof err === "object" && "cause" in err
+              ? (err as { cause?: unknown }).cause
+              : undefined;
+          if (isErrno(err, "ENOENT") || isErrno(cause, "ENOENT")) {
+            return options.onMissing();
+          }
+        }
+        throw err;
+      }
 
       try {
         lockHandle.verifyOwnership();
@@ -951,7 +1328,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
 
       let st: fs.Stats;
       try {
-        st = fs.statSync(canonicalPath);
+        st = this.fsImpl.statSync(canonicalPath);
       } catch (err) {
         if (pendingReadSnapshots.get(queueKey) === batchPromise) {
           pendingReadSnapshots.delete(queueKey);
@@ -983,6 +1360,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
           staleLockMs: this.staleLockMs,
           updateLockMs: this.updateLockMs,
           retryBaseMs: this.retryBaseMs,
+          fs: this.fsImpl,
         });
       } catch (err) {
         if (pendingReadSnapshots.get(queueKey) === batchPromise) {
@@ -1005,7 +1383,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
           pendingReadSnapshots.delete(queueKey);
         }
         lockHandle.verifyOwnership();
-        const data = readAuthMapSync(canonicalPath);
+        const data = readAuthMapSync(canonicalPath, this.fsImpl);
         lockHandle.verifyOwnership();
         return data;
       } finally {
@@ -1055,7 +1433,7 @@ export class FileCredentialStore implements AtomicCredentialStore {
       async ({ realPath, verifyOwnership }) => {
         options?.signal?.throwIfAborted();
         verifyOwnership();
-        const initialMap = readAuthMapSync(realPath);
+        const initialMap = readAuthMapSync(realPath, this.fsImpl);
         const current = initialMap[providerId]
           ? structuredClone(initialMap[providerId])
           : undefined;
@@ -1067,15 +1445,16 @@ export class FileCredentialStore implements AtomicCredentialStore {
         }
         validateCredentialEntry(providerId, updated);
         // Re-read inside the held lock right before committing and verify lock
-        // ownership before atomic replacement so no concurrent corruption or
-        // lost lock can ever overwrite auth.json.
-        const latestMap = readAuthMapSync(realPath);
+        // ownership before atomic/metadata-preserving write so no concurrent
+        // corruption or lost lock can ever overwrite auth.json.
+        const latestMap = readAuthMapSync(realPath, this.fsImpl);
         latestMap[providerId] = updated;
         await writeAuthMapAtomic(
           realPath,
           latestMap,
           verifyOwnership,
-          options?.signal
+          options?.signal,
+          this.fsImpl
         );
         return structuredClone(updated);
       }
@@ -1095,11 +1474,15 @@ export class FileCredentialStore implements AtomicCredentialStore {
   ): Promise<ConditionalDeleteResult> {
     return this.runLockedTransaction(
       options?.signal,
-      { isWrite: true, createIfMissing: false },
+      {
+        isWrite: true,
+        createIfMissing: false,
+        onMissing: () => ({ removed: false, reason: "not_found" as const }),
+      },
       async ({ realPath, verifyOwnership }) => {
         options?.signal?.throwIfAborted();
         verifyOwnership();
-        const map = readAuthMapSync(realPath);
+        const map = readAuthMapSync(realPath, this.fsImpl);
         if (!Object.prototype.hasOwnProperty.call(map, providerId)) {
           return { removed: false, reason: "not_found" };
         }
@@ -1108,7 +1491,8 @@ export class FileCredentialStore implements AtomicCredentialStore {
           realPath,
           map,
           verifyOwnership,
-          options?.signal
+          options?.signal,
+          this.fsImpl
         );
         return { removed: true, reason: "deleted" };
       }
@@ -1122,11 +1506,15 @@ export class FileCredentialStore implements AtomicCredentialStore {
   ): Promise<ConditionalDeleteResult> {
     return this.runLockedTransaction(
       options?.signal,
-      { isWrite: true, createIfMissing: false },
+      {
+        isWrite: true,
+        createIfMissing: false,
+        onMissing: () => ({ removed: false, reason: "not_found" as const }),
+      },
       async ({ realPath, verifyOwnership }) => {
         options?.signal?.throwIfAborted();
         verifyOwnership();
-        const map = readAuthMapSync(realPath);
+        const map = readAuthMapSync(realPath, this.fsImpl);
         const current = map[providerId];
         if (!current) {
           return { removed: false, reason: "not_found" };
@@ -1139,9 +1527,99 @@ export class FileCredentialStore implements AtomicCredentialStore {
           realPath,
           map,
           verifyOwnership,
-          options?.signal
+          options?.signal,
+          this.fsImpl
         );
         return { removed: true, reason: "deleted" };
+      }
+    );
+  }
+
+  /**
+   * Single-lock atomic clear of a stored API key:
+   * - If `auth.json` or the provider entry does not exist -> `not_found`.
+   * - If the entry is `oauth` -> `type_mismatch` (untouched).
+   * - If the entry is `api_key` with non-empty `env` -> strips ONLY `key`,
+   *   preserving the latest `env` in the same lock transaction.
+   * - If the entry is `api_key` without `env` -> deletes the entry completely.
+   */
+  async clearApiKey(
+    providerId: string,
+    options?: AuthOperationOptions
+  ): Promise<ClearApiKeyResult> {
+    return this.runLockedTransaction(
+      options?.signal,
+      {
+        isWrite: true,
+        createIfMissing: false,
+        onMissing: () => ({
+          removed: false,
+          preservedEnv: false,
+          reason: "not_found" as const,
+        }),
+      },
+      async ({ realPath, verifyOwnership }) => {
+        options?.signal?.throwIfAborted();
+        verifyOwnership();
+        const map = readAuthMapSync(realPath, this.fsImpl);
+        const current = map[providerId];
+        if (!current) {
+          return { removed: false, preservedEnv: false, reason: "not_found" };
+        }
+        if (current.type !== "api_key") {
+          return {
+            removed: false,
+            preservedEnv: false,
+            reason: "type_mismatch",
+          };
+        }
+
+        const hasEnv = Boolean(
+          current.env &&
+            typeof current.env === "object" &&
+            !Array.isArray(current.env) &&
+            Object.keys(current.env).length > 0
+        );
+
+        if (hasEnv) {
+          if (current.key === undefined) {
+            return {
+              removed: false,
+              preservedEnv: true,
+              reason: "key_cleared_env_preserved",
+            };
+          }
+          map[providerId] = {
+            type: "api_key",
+            env: { ...current.env },
+          };
+          await writeAuthMapAtomic(
+            realPath,
+            map,
+            verifyOwnership,
+            options?.signal,
+            this.fsImpl
+          );
+          return {
+            removed: true,
+            preservedEnv: true,
+            reason: "key_cleared_env_preserved",
+          };
+        }
+
+        delete map[providerId];
+        await writeAuthMapAtomic(
+          realPath,
+          map,
+          verifyOwnership,
+          options?.signal,
+          this.fsImpl
+        );
+        return {
+          removed: true,
+          preservedEnv: false,
+          reason: "deleted",
+        };
       }
     );
   }

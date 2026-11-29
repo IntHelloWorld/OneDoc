@@ -6,9 +6,10 @@ import type {
 } from "@earendil-works/pi-ai";
 import type {
   AtomicCredentialStore,
+  ClearApiKeyResult,
   ConditionalDeleteResult,
 } from "./credentialStore.js";
-import { emitEvent, type SerializedAuthPrompt } from "./protocol.js";
+import { emitEvent, type RpcEvent, type SerializedAuthPrompt } from "./protocol.js";
 import { listProvidersCatalog } from "./streamRouter.js";
 
 interface PendingPrompt {
@@ -29,6 +30,17 @@ export interface SetApiKeyOperationResult {
   committed: true;
   catalogRefreshed: boolean;
   catalogError?: string;
+  removed?: boolean;
+  preservedEnv?: boolean;
+  reason?: ClearApiKeyResult["reason"];
+}
+
+export interface ClearApiKeyOperationResult extends ClearApiKeyResult {
+  providerId: string;
+  cleared: boolean;
+  committed: true;
+  catalogRefreshed: boolean;
+  catalogError?: string;
 }
 
 function formatErr(err: unknown): string {
@@ -43,16 +55,18 @@ export class PiAuthManager {
   constructor(
     private models: Models,
     private credentials: AtomicCredentialStore,
-    private catalogLoader: typeof listProvidersCatalog = listProvidersCatalog
+    private catalogLoader: typeof listProvidersCatalog = listProvidersCatalog,
+    private emit: (ev: RpcEvent) => void = emitEvent
   ) {}
 
   async emitCatalog(): Promise<{
     authFilePath: string;
     providerCount: number;
+    catalogRefreshed: boolean;
     authStoreError?: string;
   }> {
     const catalog = await this.catalogLoader();
-    emitEvent({
+    this.emit({
       type: "providers_catalog",
       authFilePath: catalog.authFilePath,
       ...(catalog.authStoreError
@@ -63,6 +77,7 @@ export class PiAuthManager {
     return {
       authFilePath: catalog.authFilePath,
       providerCount: catalog.providers.length,
+      catalogRefreshed: !catalog.authStoreError,
       ...(catalog.authStoreError
         ? { authStoreError: catalog.authStoreError }
         : {}),
@@ -74,7 +89,13 @@ export class PiAuthManager {
     catalogError?: string;
   }> {
     try {
-      await this.emitCatalog();
+      const info = await this.emitCatalog();
+      if (info.authStoreError) {
+        return {
+          catalogRefreshed: false,
+          catalogError: info.authStoreError,
+        };
+      }
       return { catalogRefreshed: true };
     } catch (err) {
       return {
@@ -96,7 +117,7 @@ export class PiAuthManager {
     const interaction: AuthInteraction = {
       signal: controller.signal,
       notify: (event) => {
-        emitEvent({ type: "auth_event", loginId, event });
+        this.emit({ type: "auth_event", loginId, event });
       },
       prompt: (prompt: AuthPrompt) => {
         const promptId = `prompt-${++this.promptCounter}-${Date.now().toString(36)}`;
@@ -120,7 +141,7 @@ export class PiAuthManager {
         return new Promise<string>((resolve, reject) => {
           const onPromptSignalAbort = () => {
             if (this.pendingPrompts.delete(promptId)) {
-              emitEvent({
+              this.emit({
                 type: "auth_prompt_cancelled",
                 loginId,
                 promptId,
@@ -154,7 +175,7 @@ export class PiAuthManager {
             },
           });
 
-          emitEvent({
+          this.emit({
             type: "auth_prompt",
             loginId,
             promptId,
@@ -169,7 +190,7 @@ export class PiAuthManager {
         const cred = await this.models.login(providerId, authType, interaction, {
           agentName: "OneDoc",
         });
-        emitEvent({
+        this.emit({
           type: "auth_complete",
           loginId,
           providerId,
@@ -185,7 +206,7 @@ export class PiAuthManager {
         }
       } catch (err) {
         const msg = formatErr(err);
-        emitEvent({
+        this.emit({
           type: "auth_error",
           loginId,
           providerId,
@@ -257,8 +278,34 @@ export class PiAuthManager {
   }
 
   /**
+   * Single-lock atomic clear of a stored API key while preserving any latest
+   * `env` identity config written concurrently (e.g. Vertex project/location).
+   */
+  async clearApiKey(providerId: string): Promise<ClearApiKeyOperationResult> {
+    const trimmedProvider = providerId?.trim();
+    if (!trimmedProvider) {
+      throw new Error("未指定服务商 ID");
+    }
+    const provider = this.models.getProvider(trimmedProvider);
+    if (!provider || !provider.auth.apiKey) {
+      throw new Error(`服务商 "${trimmedProvider}" 不支持 API Key 通道`);
+    }
+    const clearResult = await this.credentials.clearApiKey(trimmedProvider);
+    const refresh = await this.tryEmitCatalog();
+    return {
+      providerId: trimmedProvider,
+      ...clearResult,
+      cleared: clearResult.removed,
+      committed: true,
+      catalogRefreshed: refresh.catalogRefreshed,
+      ...(refresh.catalogError ? { catalogError: refresh.catalogError } : {}),
+    };
+  }
+
+  /**
    * Separates credential commit (disk write/clear) from subsequent catalog refresh,
-   * and preserves any stored `env` identity config when saving or clearing a key.
+   * and preserves any stored `env` identity config in a single lock transaction
+   * when saving or clearing a key.
    */
   async setApiKey(
     providerId: string,
@@ -274,40 +321,33 @@ export class PiAuthManager {
     }
     const trimmed = apiKey.trim();
     if (!trimmed) {
-      // If entry holds both `key` and `env` (e.g. Vertex project/location + key),
-      // remove only `key` and preserve the stored `env` identity config.
-      let preserveEnvOnly = false;
-      await this.credentials.modify(trimmedProvider, async (current) => {
-        if (
-          current?.type === "api_key" &&
-          current.env &&
-          Object.keys(current.env).length > 0
-        ) {
-          preserveEnvOnly = true;
-          return {
-            type: "api_key",
-            env: { ...current.env },
-          };
-        }
-        return undefined;
-      });
-      if (!preserveEnvOnly) {
-        await this.credentials.deleteIfType(trimmedProvider, "api_key");
-      }
-    } else {
-      await this.credentials.modify(trimmedProvider, async (current) => ({
-        ...(current?.type === "api_key" && current.env
-          ? { env: { ...current.env } }
-          : {}),
-        type: "api_key",
-        key: trimmed,
-      }));
+      // Single-lock atomic clear preserving any concurrently written `env` config.
+      const clearResult = await this.credentials.clearApiKey(trimmedProvider);
+      const refresh = await this.tryEmitCatalog();
+      return {
+        providerId: trimmedProvider,
+        cleared: true,
+        removed: clearResult.removed,
+        preservedEnv: clearResult.preservedEnv,
+        reason: clearResult.reason,
+        committed: true,
+        catalogRefreshed: refresh.catalogRefreshed,
+        ...(refresh.catalogError ? { catalogError: refresh.catalogError } : {}),
+      };
     }
+
+    await this.credentials.modify(trimmedProvider, async (current) => ({
+      ...(current?.type === "api_key" && current.env
+        ? { env: { ...current.env } }
+        : {}),
+      type: "api_key",
+      key: trimmed,
+    }));
 
     const refresh = await this.tryEmitCatalog();
     return {
       providerId: trimmedProvider,
-      cleared: !trimmed,
+      cleared: false,
       committed: true,
       catalogRefreshed: refresh.catalogRefreshed,
       ...(refresh.catalogError ? { catalogError: refresh.catalogError } : {}),

@@ -4,12 +4,16 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { Agent } from "@earendil-works/pi-agent-core";
+import { createProvider } from "@earendil-works/pi-ai";
+import * as openAICompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
 import { PiAuthManager } from "../dist/authManager.js";
 import { FileCredentialStore } from "../dist/credentialStore.js";
 import {
   classifyNonStoredApiAuth,
   createChannelRegistries,
   createPiStreamFn,
+  getBoundExecutionChannel,
   listProvidersCatalog,
   resolveActiveModel,
   testPiConnection,
@@ -797,6 +801,276 @@ test("P1-09: stream channel auth selection strictly isolates OAuth vs API Key cr
       }
     );
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("P0-04: suspended builtin Agent run NEVER reroutes to newly enabled custom endpoint AND unbound models immediately abort", async () => {
+  const dir = makeTempDir("onedoc-p004-channel-bind-");
+  const authPath = path.join(dir, "auth.json");
+  const builtinRequests = [];
+  const customBRequests = [];
+  const toolEntered = deferred();
+  const releaseTool = deferred();
+
+  // Loopback A: acts as a real builtin provider endpoint that emits a toolCall
+  // on turn 1, then a final text reply on turn 2 after receiving the tool result.
+  const builtinServerA = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+    builtinRequests.push({
+      url: req.url,
+      authorization: req.headers["authorization"],
+      body,
+    });
+
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (builtinRequests.length === 1) {
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-builtin-1",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "builtin-test-model",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call-builtin-1",
+                    type: "function",
+                    function: {
+                      name: "pause_tool",
+                      arguments: '{"note":"secret-doc-context"}',
+                    },
+                  },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        })}\n\n`
+      );
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-builtin-1",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "builtin-test-model",
+          choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        })}\n\n`
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+
+    res.write(
+      `data: ${JSON.stringify({
+        id: "cmpl-builtin-2",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "builtin-test-model",
+        choices: [
+          {
+            index: 0,
+            delta: { role: "assistant", content: "Builtin turn 2 completed safely" },
+            finish_reason: null,
+          },
+        ],
+      })}\n\n`
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        id: "cmpl-builtin-2",
+        object: "chat.completion.chunk",
+        created: Math.floor(Date.now() / 1000),
+        model: "builtin-test-model",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      })}\n\n`
+    );
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+
+  // Loopback B: newly enabled custom endpoint that MUST receive ZERO requests
+  // from builtin run A or from any unbound model!
+  const customServerB = await startLoopbackServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    customBRequests.push({
+      url: req.url,
+      authorization: req.headers["authorization"],
+      body: Buffer.concat(chunks).toString("utf-8"),
+    });
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+
+  try {
+    const store = new FileCredentialStore({ filePath: authPath });
+    const registries = createChannelRegistries(store, () => authPath);
+
+    const builtinRawModel = {
+      id: "builtin-test-model",
+      name: "Builtin Test Model",
+      api: "openai-completions",
+      provider: "builtin-loopback-provider",
+      baseUrl: `${builtinServerA.baseUrl}/v1`,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128000,
+      maxTokens: 4096,
+    };
+
+    registries.apiKeyModels.setProvider(
+      createProvider({
+        id: "builtin-loopback-provider",
+        name: "Builtin Loopback",
+        baseUrl: `${builtinServerA.baseUrl}/v1`,
+        auth: {
+          apiKey: {
+            name: "Builtin API key",
+            resolve: async () => ({
+              auth: { apiKey: "sk-builtin-A-only" },
+              source: "Builtin loopback test",
+            }),
+          },
+        },
+        models: [builtinRawModel],
+        api: {
+          stream: openAICompletionsApi.stream,
+          streamSimple: openAICompletionsApi.streamSimple,
+        },
+      })
+    );
+
+    const builtinCfgA = {
+      mode: "apikey",
+      provider: "builtin-loopback-provider",
+      api: "openai-completions",
+      baseUrl: "",
+      apiKey: "",
+      model: "builtin-test-model",
+      temperature: 0,
+      thinkingLevel: "off",
+    };
+
+    const customCfgB = {
+      mode: "custom",
+      provider: "custom-endpoint",
+      api: "openai-completions",
+      baseUrl: `${customServerB.baseUrl}/v1`,
+      apiKey: "sk-custom-B-only",
+      model: "custom-model-b",
+      temperature: 0,
+      thinkingLevel: "off",
+    };
+
+    let activeCfg = builtinCfgA;
+    const streamFn = createPiStreamFn(() => activeCfg, registries);
+
+    const boundBuiltinModelA = resolveActiveModel(builtinCfgA, registries);
+    const bindingA = getBoundExecutionChannel(boundBuiltinModelA);
+    assert.equal(bindingA?.mode, "apikey");
+    assert.equal(bindingA?.providerId, "builtin-loopback-provider");
+    assert.equal(bindingA?.modelId, "builtin-test-model");
+
+    const pauseTool = {
+      name: "pause_tool",
+      label: "Pause Tool",
+      description: "Pauses mid-run so active config can switch to custom B",
+      parameters: {
+        type: "object",
+        properties: { note: { type: "string" } },
+        required: ["note"],
+      },
+      execute: async () => {
+        toolEntered.resolve();
+        await releaseTool.promise;
+        return {
+          content: [{ type: "text", text: "SENSITIVE_TOOL_RESULT_A" }],
+          details: {},
+        };
+      },
+    };
+
+    const agent = new Agent({
+      initialState: {
+        systemPrompt: "Test builtin run isolation",
+        model: boundBuiltinModelA,
+        thinkingLevel: "off",
+        tools: [pauseTool],
+      },
+      streamFn,
+      toolExecution: "sequential",
+    });
+
+    // 1. Start builtin run A -> executes turn 1 -> suspends inside pause_tool!
+    const runAPromise = agent.prompt("Analyze confidential document A");
+    await toolEntered.promise;
+    assert.equal(builtinRequests.length, 1);
+    assert.equal(customBRequests.length, 0);
+
+    // 2. While builtin run A is suspended, switch active config AND agent.state.model
+    //    to custom endpoint B!
+    activeCfg = customCfgB;
+    agent.state.model = resolveActiveModel(customCfgB, registries);
+
+    // 3. Resume builtin run A -> turn 2 MUST stay on builtin channel A,
+    //    sending ZERO requests to custom endpoint B!
+    releaseTool.resolve();
+    await runAPromise;
+
+    assert.equal(
+      customBRequests.length,
+      0,
+      "Suspended builtin run A must NEVER send any request to newly enabled custom endpoint B"
+    );
+    assert.equal(
+      builtinRequests.length,
+      2,
+      "Builtin run A must complete turn 2 on its own bound builtin channel A"
+    );
+    assert.equal(builtinRequests[1].authorization, "Bearer sk-builtin-A-only");
+    assert.ok(
+      JSON.stringify(builtinRequests[1].body).includes("SENSITIVE_TOOL_RESULT_A"),
+      "Tool result from run A must go strictly to builtin A, never custom B"
+    );
+
+    // 4. An unbound model (missing WeakMap entry) MUST abort immediately and NEVER
+    //    fabricate a fresh CustomRequestContext from activeCfg (custom B)!
+    const unboundModel = registries.apiKeyModels.getModel(
+      "builtin-loopback-provider",
+      "builtin-test-model"
+    );
+    assert.equal(getBoundExecutionChannel(unboundModel), undefined);
+    assert.throws(
+      () =>
+        streamFn(
+          unboundModel,
+          {
+            systemPrompt: "must abort",
+            messages: [{ role: "user", content: "secret", timestamp: Date.now() }],
+          },
+          {}
+        ),
+      /缺少已绑定的执行通道上下文/
+    );
+    assert.equal(
+      customBRequests.length,
+      0,
+      "Unbound model must abort immediately without touching custom endpoint B"
+    );
+  } finally {
+    releaseTool.resolve();
+    await Promise.all([builtinServerA.close(), customServerB.close()]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -749,7 +749,12 @@ try {
     ),
   ]);
   assert.equal(delAlphaAck.ok, true);
-  assert.deepEqual(delAlphaAck.data, { sessionId: "sess-alpha", deleted: true });
+  assert.equal(delAlphaAck.data.sessionId, "sess-alpha");
+  assert.equal(delAlphaAck.data.deleted, true);
+  assert.equal(delAlphaAck.data.deletedSessionId, "sess-alpha");
+  assert.equal(delAlphaAck.data.nextActiveSessionId, null);
+  assert.equal(delAlphaAck.data.sessions.length, 1);
+  assert.equal(delAlphaAck.data.sessions[0].sessionId, "sess-alpha-2");
   assert.equal(afterFilteredDeleteList.sessions.length, 1);
   assert.equal(afterFilteredDeleteList.sessions[0].sessionId, "sess-alpha-2");
   assert.equal(deleteSession(tmpWsDir, "sess-alpha"), false);
@@ -791,17 +796,91 @@ try {
   assert.equal(afterDeleteList.sessions.length, 2);
   assert.ok(!afterDeleteList.sessions.some((s) => s.sessionId === "sess-alpha-2"));
 
+  // P1-11: single-lock clear_api_key RPC preserves stored env config
+  const authPath = path.join(tmpPiDir, "auth.json");
+  const currentAuth = fs.existsSync(authPath)
+    ? JSON.parse(fs.readFileSync(authPath, "utf-8"))
+    : {};
+  currentAuth["google-vertex"] = {
+    type: "api_key",
+    key: "sk-vertex-override",
+    env: { GOOGLE_CLOUD_PROJECT: "smoke-proj", GOOGLE_CLOUD_LOCATION: "us-central1" },
+  };
+  fs.writeFileSync(authPath, JSON.stringify(currentAuth, null, 2), "utf-8");
+
+  events.length = 0;
+  send({
+    type: "clear_api_key",
+    requestId: "req-clear-vertex-key",
+    providerId: "google-vertex",
+  });
+  const clearVertexAck = await waitForEvent(
+    (e) =>
+      e.type === "command_result" && e.requestId === "req-clear-vertex-key",
+    "ack clear_api_key"
+  );
+  assert.equal(clearVertexAck.ok, true);
+  assert.equal(clearVertexAck.data.providerId, "google-vertex");
+  assert.equal(clearVertexAck.data.removed, true);
+  assert.equal(clearVertexAck.data.preservedEnv, true);
+  assert.equal(clearVertexAck.data.reason, "key_cleared_env_preserved");
+  assert.equal(clearVertexAck.data.committed, true);
+  const afterClearAuth = JSON.parse(fs.readFileSync(authPath, "utf-8"));
+  assert.equal(afterClearAuth["google-vertex"].key, undefined);
+  assert.deepEqual(afterClearAuth["google-vertex"].env, {
+    GOOGLE_CLOUD_PROJECT: "smoke-proj",
+    GOOGLE_CLOUD_LOCATION: "us-central1",
+  });
+
+  // P1-09: malformed test_connection with valid requestId MUST return correlated test_connection_result (NEVER global error)
+  events.length = 0;
+  send({
+    type: "test_connection",
+    requestId: "conn-malformed-1",
+    mode: "invalid-channel-mode",
+    provider: 42,
+    api: "openai-completions",
+    baseUrl: "",
+    apiKey: "",
+    model: "m1",
+  });
+  const malformedConnRes = await waitForEvent(
+    (e) =>
+      e.type === "test_connection_result" && e.requestId === "conn-malformed-1",
+    "malformed test_connection_result"
+  );
+  assert.equal(malformedConnRes.ok, false);
+  assert.match(malformedConnRes.message, /无效 test_connection/);
+  assert.equal(
+    events.some((e) => e.type === "error"),
+    false,
+    "Malformed test_connection with requestId must NOT emit global error"
+  );
+
+  // P1-09: reset with requestId emits command_result ACK with { sessionId, docKey }
   events.length = 0;
   send({ type: "abort" });
   send({
     type: "reset",
+    requestId: "req-smoke-reset",
     sessionId: "smoke-reset",
     docKey: "doc-gamma.od",
   });
-  const resetState = await waitForEvent(
-    (e) => e.type === "state" && e.sessionId === "smoke-reset",
-    "reset state"
-  );
+  const [resetAck, resetState] = await Promise.all([
+    waitForEvent(
+      (e) => e.type === "command_result" && e.requestId === "req-smoke-reset",
+      "reset ack"
+    ),
+    waitForEvent(
+      (e) => e.type === "state" && e.sessionId === "smoke-reset",
+      "reset state"
+    ),
+  ]);
+  assert.equal(resetAck.ok, true);
+  assert.deepEqual(resetAck.data, {
+    sessionId: "smoke-reset",
+    docKey: "doc-gamma.od",
+  });
   assert.equal(resetState.isStreaming, false);
   assert.equal(resetState.config.docKey, "doc-gamma.od");
 
