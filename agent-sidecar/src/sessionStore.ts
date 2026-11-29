@@ -188,44 +188,116 @@ export function buildSessionSummary(params: {
   };
 }
 
-function readJsonlMessages(filePath: string): AgentMessage[] {
-  const raw = fs.readFileSync(filePath, "utf-8");
+function isErrnoCode(err: unknown, code: string): boolean {
+  return (
+    Boolean(err) &&
+    typeof err === "object" &&
+    "code" in (err as object) &&
+    (err as NodeJS.ErrnoException).code === code
+  );
+}
+
+export interface ListSessionsOptions {
+  strict?: boolean;
+}
+
+function readJsonlMessages(
+  filePath: string,
+  fsImpl: typeof fs = fs,
+  options?: ListSessionsOptions
+): AgentMessage[] {
+  const raw = fsImpl.readFileSync(filePath, "utf-8");
   const messages: AgentMessage[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
+  const lines = raw.split(/\r?\n/);
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const trimmed = lines[lineIdx].trim();
     if (!trimmed) continue;
     try {
       const parsed = JSON.parse(trimmed) as AgentMessage;
       if (parsed && typeof parsed === "object" && "role" in parsed) {
         messages.push(parsed);
       }
-    } catch {
-      // Ignore malformed lines (e.g., partial crash flush)
+    } catch (err) {
+      if (options?.strict) {
+        throw new Error(
+          `解析会话消息文件失败 (${filePath}:${lineIdx + 1}): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          { cause: err }
+        );
+      }
+      process.stderr.write(
+        `[pi-sidecar] ignoring malformed jsonl line ${lineIdx + 1} in ${filePath}: ${
+          err instanceof Error ? err.message : String(err)
+        }\n`
+      );
     }
   }
   return messages;
 }
 
-function readSessionMetaFile(metaPath: string): SessionSummary | undefined {
+function readSessionMetaFile(
+  metaPath: string,
+  fsImpl: typeof fs = fs,
+  options?: ListSessionsOptions
+): SessionSummary | undefined {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(metaPath, "utf-8");
-    const parsed = JSON.parse(raw) as Partial<SessionSummary>;
-    if (!parsed || typeof parsed.sessionId !== "string") return undefined;
-    return {
-      sessionId: parsed.sessionId,
-      docKey: parsed.docKey ?? null,
-      title: typeof parsed.title === "string" ? parsed.title : "新对话",
-      updatedAt:
-        typeof parsed.updatedAt === "string"
-          ? parsed.updatedAt
-          : new Date().toISOString(),
-      messageCount:
-        typeof parsed.messageCount === "number" ? parsed.messageCount : 0,
-      preview: typeof parsed.preview === "string" ? parsed.preview : "",
-    };
-  } catch {
+    raw = fsImpl.readFileSync(metaPath, "utf-8");
+  } catch (err) {
+    if (isErrnoCode(err, "ENOENT")) {
+      return undefined;
+    }
+    throw new Error(
+      `读取会话元数据文件失败 (${metaPath}): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      { cause: err }
+    );
+  }
+
+  let parsed: Partial<SessionSummary>;
+  try {
+    parsed = JSON.parse(raw) as Partial<SessionSummary>;
+  } catch (err) {
+    if (options?.strict) {
+      throw new Error(
+        `解析会话元数据文件失败 (${metaPath}): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        { cause: err }
+      );
+    }
+    process.stderr.write(
+      `[pi-sidecar] ignoring malformed session meta ${metaPath}: ${
+        err instanceof Error ? err.message : String(err)
+      }\n`
+    );
     return undefined;
   }
+
+  if (!parsed || typeof parsed.sessionId !== "string") {
+    if (options?.strict) {
+      throw new Error(`会话元数据文件缺少合法 sessionId (${metaPath})`);
+    }
+    process.stderr.write(
+      `[pi-sidecar] ignoring session meta without valid sessionId: ${metaPath}\n`
+    );
+    return undefined;
+  }
+
+  return {
+    sessionId: parsed.sessionId,
+    docKey: parsed.docKey ?? null,
+    title: typeof parsed.title === "string" ? parsed.title : "新对话",
+    updatedAt:
+      typeof parsed.updatedAt === "string"
+        ? parsed.updatedAt
+        : new Date().toISOString(),
+    messageCount:
+      typeof parsed.messageCount === "number" ? parsed.messageCount : 0,
+    preview: typeof parsed.preview === "string" ? parsed.preview : "",
+  };
 }
 
 export function appendSessionMessages(
@@ -268,21 +340,18 @@ export function saveSessionMeta(
 export function listSessions(
   workspacePath: string | null | undefined,
   docKey?: string | null,
-  fsImpl: typeof fs = fs
+  fsImpl: typeof fs = fs,
+  options?: ListSessionsOptions
 ): SessionSummary[] {
   if (!workspacePath) return [];
   const dir = sessionsDir(workspacePath);
+  const strict = Boolean(options?.strict);
 
   let dirents: fs.Dirent[];
   try {
     dirents = fsImpl.readdirSync(dir, { withFileTypes: true });
   } catch (err) {
-    if (
-      err &&
-      typeof err === "object" &&
-      "code" in err &&
-      (err as NodeJS.ErrnoException).code === "ENOENT"
-    ) {
+    if (isErrnoCode(err, "ENOENT")) {
       return [];
     }
     throw new Error(
@@ -312,21 +381,80 @@ export function listSessions(
   const summaries: SessionSummary[] = [];
   for (const [key, files] of entries.entries()) {
     let summary = files.metaPath
-      ? readSessionMetaFile(files.metaPath)
+      ? readSessionMetaFile(files.metaPath, fsImpl, { strict })
       : undefined;
 
     if (!summary && files.jsonlPath) {
+      let agentMessages: AgentMessage[];
       try {
-        const agentMessages = readJsonlMessages(files.jsonlPath);
-        if (agentMessages.length === 0) continue;
+        agentMessages = readJsonlMessages(files.jsonlPath, fsImpl, { strict });
+      } catch (err) {
+        if (isErrnoCode(err, "ENOENT")) {
+          continue;
+        }
+        throw new Error(
+          `读取会话消息文件失败 (${files.jsonlPath}): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          { cause: err }
+        );
+      }
+      if (agentMessages.length === 0) {
+        if (strict) {
+          let mtimeIso: string;
+          try {
+            mtimeIso = new Date(
+              fsImpl.statSync(files.jsonlPath).mtimeMs
+            ).toISOString();
+          } catch (statErr) {
+            if (isErrnoCode(statErr, "ENOENT")) {
+              continue;
+            }
+            throw new Error(
+              `读取会话文件状态失败 (${files.jsonlPath}): ${
+                statErr instanceof Error ? statErr.message : String(statErr)
+              }`,
+              { cause: statErr }
+            );
+          }
+          summary = {
+            sessionId: key,
+            docKey: null,
+            title: "新对话",
+            updatedAt: mtimeIso,
+            messageCount: 0,
+            preview: "",
+          };
+        } else {
+          continue;
+        }
+      } else {
         const lastMsg = agentMessages[agentMessages.length - 1] as {
           timestamp?: unknown;
         };
-        const updatedAt =
+        let updatedAt: string;
+        if (
           typeof lastMsg?.timestamp === "number" &&
           Number.isFinite(lastMsg.timestamp)
-            ? new Date(lastMsg.timestamp).toISOString()
-            : new Date(fs.statSync(files.jsonlPath).mtimeMs).toISOString();
+        ) {
+          updatedAt = new Date(lastMsg.timestamp).toISOString();
+        } else {
+          try {
+            updatedAt = new Date(
+              fsImpl.statSync(files.jsonlPath).mtimeMs
+            ).toISOString();
+          } catch (statErr) {
+            if (isErrnoCode(statErr, "ENOENT")) {
+              continue;
+            }
+            throw new Error(
+              `读取会话文件状态失败 (${files.jsonlPath}): ${
+                statErr instanceof Error ? statErr.message : String(statErr)
+              }`,
+              { cause: statErr }
+            );
+          }
+        }
         summary =
           buildSessionSummary({
             sessionId: key,
@@ -334,8 +462,6 @@ export function listSessions(
             agentMessages,
             updatedAt,
           }) ?? undefined;
-      } catch {
-        // Ignore unreadable legacy session files
       }
     }
 

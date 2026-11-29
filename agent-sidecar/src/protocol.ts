@@ -542,7 +542,8 @@ export type RpcEvent =
       messageCount: number;
       tools: string[];
       config: Omit<SidecarProviderConfig, "apiKey"> & { hasApiKey: boolean };
-      configRevision?: number;
+      configRevision: number;
+      maxSeenConfigRevision: number;
     }
   | {
       type: "providers_catalog";

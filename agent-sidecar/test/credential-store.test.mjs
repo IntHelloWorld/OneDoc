@@ -1726,7 +1726,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
         verifyOwnership: () => {},
         fsImpl: env.mockFs,
       },
-      { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+      { geteuid: () => 1000, detectExtendedAcl: () => false }
     );
     const openTmp = env.ops.find((o) => o.op === "openSync" && o.flags === "wx");
     assert.equal(openTmp.mode, 0o600, "Temp file MUST be created with origMode & 0o600");
@@ -1760,7 +1760,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
             verifyOwnership: () => {},
             fsImpl: env.mockFs,
           },
-          { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+          { geteuid: () => 1000, detectExtendedAcl: () => false }
         ),
       /Short write/
     );
@@ -1789,7 +1789,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
             verifyOwnership: () => {},
             fsImpl: env.mockFs,
           },
-          { geteuid: () => 1000, getegid: () => 100, detectExtendedAcl: () => false }
+          { geteuid: () => 1000, detectExtendedAcl: () => false }
         ),
       /cannot match original owner\/group/
     );
@@ -1817,7 +1817,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
             verifyOwnership: () => {},
             fsImpl: env.mockFs,
           },
-          { geteuid: () => 1000, getegid: () => 100, detectExtendedAcl: () => false }
+          { geteuid: () => 1000, detectExtendedAcl: () => false }
         ),
       /owner\/group mismatch persisted/
     );
@@ -1838,7 +1838,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
             verifyOwnership: () => {},
             fsImpl: env.mockFs,
           },
-          { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => true }
+          { geteuid: () => 1000, detectExtendedAcl: () => true }
         ),
       /extended ACL/
     );
@@ -1858,7 +1858,7 @@ test("R4-P0-05: POSIX atomic replace handles short writes, preserves non-default
           verifyOwnership: () => {},
           fsImpl: env.mockFs,
         },
-        { geteuid: () => 1000, getegid: () => 1000, detectExtendedAcl: () => false }
+        { geteuid: () => 1000, detectExtendedAcl: () => false }
       )
     );
     assert.equal(env.files.get(env.targetKey).buf.toString("utf-8"), origPayload);

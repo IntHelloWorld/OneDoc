@@ -604,12 +604,21 @@ export async function piSendCommand(
   command: Record<string, unknown>,
   expectedInstanceId?: number | null
 ): Promise<number> {
-  const validExpected =
-    typeof expectedInstanceId === "number" &&
-    Number.isInteger(expectedInstanceId) &&
-    expectedInstanceId > 0
-      ? expectedInstanceId
-      : null;
+  let validExpected: number | null = null;
+  if (expectedInstanceId !== undefined && expectedInstanceId !== null) {
+    if (
+      typeof expectedInstanceId !== "number" ||
+      !Number.isInteger(expectedInstanceId) ||
+      expectedInstanceId <= 0
+    ) {
+      throw new Error(
+        `[INVALID_EXPECTED_INSTANCE_ID] expectedInstanceId 必须是正整数，收到: ${String(
+          expectedInstanceId
+        )}`
+      );
+    }
+    validExpected = expectedInstanceId;
+  }
   return invoke<number>("pi_send_command", {
     commandJson: JSON.stringify(command),
     expectedInstanceId: validExpected,

@@ -15,9 +15,12 @@ import {
   emitEvent,
   isProviderMode,
   validateInboundRpcCommand,
+  type ProviderMode,
   type RpcCommand,
   type RpcEvent,
+  type SessionSummary,
   type SidecarProviderConfig,
+  type ThinkingLevelOption,
 } from "./protocol.js";
 import {
   appendSessionMessages,
@@ -113,19 +116,45 @@ export function createSidecarRuntime(
   let configureQueue: Promise<void> = Promise.resolve();
   let latestRequestedConfigRevision = 0;
   let committedConfigRevision = 0;
+  let hasCommittedConfig = false;
+  let committedRawConfigFingerprint: string | null = null;
+  let committedResolvedConfigFingerprint: string | null = null;
+  let committedRequestWorkspacePath: string | null | undefined = undefined;
+  let workspaceBindingSeq = 0;
 
   let sessionQueue: Promise<void> = Promise.resolve();
   const suppressedPersistenceSessionIds = new Set<string>();
 
+  function buildNormalizedConfigFingerprint(cfg: {
+    mode: ProviderMode;
+    provider: string;
+    api: string;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    temperature: number;
+    thinkingLevel: ThinkingLevelOption;
+  }): string {
+    const isCustom = cfg.mode === "custom";
+    return JSON.stringify({
+      mode: cfg.mode,
+      provider: cfg.provider.trim(),
+      api: cfg.api.trim(),
+      baseUrl: isCustom ? cfg.baseUrl.trim().replace(/\/+$/, "") : "",
+      apiKey: isCustom ? cfg.apiKey : "",
+      model: cfg.model.trim(),
+      temperature: cfg.temperature,
+      thinkingLevel: cfg.thinkingLevel,
+    });
+  }
+
   // Immutable per-run binding keyed strictly by each run's unique AbortSignal.
-  // Production `transformContext` MUST use ONLY this run's immutable `{ runId, model, signal }`
+  // Production `transformContext` MUST use ONLY this run's immutable `{ model, signal }`
   // and MUST NEVER read mutable `agent.state.model`.
   interface ActiveRunBinding {
-    readonly runId: number;
     readonly model: Model<Api>;
     readonly signal: AbortSignal;
   }
-  let nextRunId = 0;
   const runBindingsBySignal = new WeakMap<AbortSignal, ActiveRunBinding>();
 
   function bindRunContext(
@@ -136,7 +165,6 @@ export function createSidecarRuntime(
     const existing = runBindingsBySignal.get(signal);
     if (existing) return existing;
     const binding: ActiveRunBinding = Object.freeze({
-      runId: ++nextRunId,
       model,
       signal,
     });
@@ -349,6 +377,10 @@ export function createSidecarRuntime(
 
   function buildStateSnapshot() {
     const { apiKey, ...restCfg } = config;
+    const maxSeenConfigRevision = Math.max(
+      committedConfigRevision,
+      latestRequestedConfigRevision
+    );
     return {
       sessionId: currentSessionId,
       isStreaming: agent.state.isStreaming,
@@ -356,6 +388,7 @@ export function createSidecarRuntime(
       tools: agent.state.tools.map((t) => t.name),
       config: { ...restCfg, hasApiKey: Boolean(apiKey?.trim()) },
       configRevision: committedConfigRevision,
+      maxSeenConfigRevision,
     };
   }
 
@@ -375,26 +408,22 @@ export function createSidecarRuntime(
     switch (cmd.type) {
       case "configure": {
         const requestedRev = cmd.configRevision;
+        const wsSeqAtStart = workspaceBindingSeq;
+        const maxSeenAtArrival = Math.max(
+          committedConfigRevision,
+          latestRequestedConfigRevision
+        );
+        let claimedNewRevision = false;
         if (
           typeof requestedRev === "number" &&
-          requestedRev > latestRequestedConfigRevision
+          requestedRev > maxSeenAtArrival
         ) {
           latestRequestedConfigRevision = requestedRev;
+          claimedNewRevision = true;
         }
         return enqueueConfigure(async () => {
           if (!isProviderMode(cmd.mode)) {
             throw new Error(`不支持的接入通道 mode: ${String(cmd.mode)}`);
-          }
-          if (typeof requestedRev === "number") {
-            const latestSeen = Math.max(
-              committedConfigRevision,
-              latestRequestedConfigRevision
-            );
-            if (requestedRev < latestSeen) {
-              throw new Error(
-                `配置请求已被更新的配置代次取代 (revision=${requestedRev}, latest=${latestSeen})`
-              );
-            }
           }
 
           // Provider/model configure MUST NEVER snapshot or write back session
@@ -414,6 +443,49 @@ export function createSidecarRuntime(
                 ? cmd.workspacePath
                 : config.workspacePath,
           };
+          const candidateFingerprint =
+            buildNormalizedConfigFingerprint(candidateConfig);
+
+          if (typeof requestedRev === "number") {
+            const latestSeen = Math.max(
+              committedConfigRevision,
+              latestRequestedConfigRevision
+            );
+            if (requestedRev < latestSeen) {
+              throw new Error(
+                `[CONFIG_REVISION_STALE] 配置请求已被更新的配置代次取代 (revision=${requestedRev}, latest=${latestSeen})`
+              );
+            }
+            if (requestedRev <= committedConfigRevision) {
+              const wsMatchesCommitted =
+                cmd.workspacePath === undefined ||
+                cmd.workspacePath === committedRequestWorkspacePath ||
+                cmd.workspacePath === config.workspacePath;
+              const isIdenticalReplay =
+                hasCommittedConfig &&
+                requestedRev === committedConfigRevision &&
+                wsMatchesCommitted &&
+                (candidateFingerprint === committedRawConfigFingerprint ||
+                  candidateFingerprint === committedResolvedConfigFingerprint);
+              if (isIdenticalReplay) {
+                return {
+                  mode: config.mode,
+                  provider: config.provider,
+                  model: config.model,
+                  api: config.api,
+                  configRevision: committedConfigRevision,
+                };
+              }
+              throw new Error(
+                `[CONFIG_REVISION_CONFLICT] 配置代次 ${requestedRev} 已被占用且配置内容与已提交配置不一致（当前已提交代次=${committedConfigRevision}），新配置必须使用严格递增的 configRevision`
+              );
+            }
+            if (!claimedNewRevision) {
+              throw new Error(
+                `[CONFIG_REVISION_CONFLICT] 配置代次 ${requestedRev} 已被更早的配置请求占用，请使用严格递增的 configRevision`
+              );
+            }
+          }
 
           // Validate (mode, provider, model, custom URL/protocol) BEFORE mutating active state
           const resolvedModel = await validateModel(candidateConfig);
@@ -425,12 +497,23 @@ export function createSidecarRuntime(
               committedConfigRevision,
               latestRequestedConfigRevision
             );
-            if (requestedRev < latestSeen) {
+            if (
+              requestedRev < latestSeen ||
+              requestedRev <= committedConfigRevision
+            ) {
               throw new Error(
-                `配置请求在校验期间已被更新的配置代次取代 (revision=${requestedRev}, latest=${latestSeen})`
+                `[CONFIG_REVISION_STALE] 配置请求在校验期间已被更新的配置代次取代 (revision=${requestedRev}, latest=${latestSeen})`
               );
             }
           }
+
+          // Adopt cmd.workspacePath ONLY if no session operation updated workspace
+          // binding while this configure was queued or awaiting validation.
+          const nextWorkspacePath =
+            cmd.workspacePath !== undefined &&
+            workspaceBindingSeq === wsSeqAtStart
+              ? cmd.workspacePath
+              : config.workspacePath;
 
           config = {
             ...config,
@@ -445,23 +528,30 @@ export function createSidecarRuntime(
             model: resolvedModel.id,
             temperature: candidateConfig.temperature,
             thinkingLevel: candidateConfig.thinkingLevel,
-            workspacePath:
-              cmd.workspacePath !== undefined
-                ? cmd.workspacePath
-                : config.workspacePath,
+            workspacePath: nextWorkspacePath,
             sessionId: currentSessionId,
             docKey: currentDocKey,
           };
           agent.state.model = resolvedModel;
           agent.state.thinkingLevel = config.thinkingLevel;
           if (typeof requestedRev === "number") {
-            committedConfigRevision = Math.max(
-              committedConfigRevision,
+            committedConfigRevision = requestedRev;
+            latestRequestedConfigRevision = Math.max(
+              latestRequestedConfigRevision,
               requestedRev
             );
           } else {
-            committedConfigRevision += 1;
+            const nextRev =
+              Math.max(committedConfigRevision, latestRequestedConfigRevision) +
+              1;
+            committedConfigRevision = nextRev;
+            latestRequestedConfigRevision = nextRev;
           }
+          hasCommittedConfig = true;
+          committedRawConfigFingerprint = candidateFingerprint;
+          committedResolvedConfigFingerprint =
+            buildNormalizedConfigFingerprint(config);
+          committedRequestWorkspacePath = cmd.workspacePath;
           emitState();
           return {
             mode: config.mode,
@@ -513,17 +603,10 @@ export function createSidecarRuntime(
             `[CONFIG_REVISION_MISMATCH] prompt 期望配置代次 ${cmd.expectedConfigRevision}，但后端已提交代次为 ${committedConfigRevision}，已拒绝启动 run`
           );
         }
-        if (agent.state.isStreaming) {
-          agent.steer({
-            role: "user",
-            content: [{ type: "text", text: cmd.message }],
-            timestamp: Date.now(),
-          });
-          return {
-            steered: true,
-            configRevision: committedConfigRevision,
-            sessionId: currentSessionId,
-          };
+        if (agent.state.isStreaming || Boolean(agent.signal)) {
+          throw new Error(
+            `[AGENT_BUSY] 当前仍有进行中的生成任务尚未结束，已拒绝启动新 prompt（如需向当前运行任务插话，请使用 steer 指令）`
+          );
         }
         setLeadingSystemPrompt(cmd.systemPrompt);
         const runModel = agent.state.model;
@@ -542,6 +625,8 @@ export function createSidecarRuntime(
           started: true,
           configRevision: committedConfigRevision,
           sessionId: currentSessionId,
+          model: config.model,
+          mode: config.mode,
         };
       }
 
@@ -626,7 +711,9 @@ export function createSidecarRuntime(
             ? cmd.workspacePath
             : config.workspacePath;
         const effectiveDocKey = cmd.unfiltered ? null : cmd.docKey;
-        const sessions = listSessionsFn(wsPath, effectiveDocKey);
+        const sessions = listSessionsFn(wsPath, effectiveDocKey, undefined, {
+          strict: Boolean(cmd.unfiltered),
+        });
         if (!cmd.unfiltered) {
           emit({ type: "sessions_list", sessions });
         }
@@ -668,6 +755,7 @@ export function createSidecarRuntime(
           agent.state.messages = [...leadingSys, ...nonSystem];
           currentSessionId = cmd.sessionId;
           currentDocKey = loaded.meta?.docKey ?? null;
+          workspaceBindingSeq += 1;
           config = {
             ...config,
             workspacePath: wsPath,
@@ -733,8 +821,10 @@ export function createSidecarRuntime(
                 .toString(36)
                 .slice(2, 6)}`;
               nextActiveSessionId = currentSessionId;
+              workspaceBindingSeq += 1;
               config = {
                 ...config,
+                workspacePath: wsPath,
                 sessionId: currentSessionId,
               };
               agent.sessionId = currentSessionId;
@@ -742,14 +832,25 @@ export function createSidecarRuntime(
               emitState();
             }
 
-            const sessions = listSessionsFn(wsPath, cmd.docKey);
-            emit({ type: "sessions_list", sessions });
+            let sessions: SessionSummary[] | undefined;
+            let listRefreshError: string | undefined;
+            try {
+              sessions = listSessionsFn(wsPath, cmd.docKey);
+              emit({ type: "sessions_list", sessions });
+            } catch (listErr) {
+              listRefreshError =
+                listErr instanceof Error ? listErr.message : String(listErr);
+              process.stderr.write(
+                `[pi-sidecar] delete_session committed (${cmd.sessionId}), but listSessions failed: ${listRefreshError}\n`
+              );
+            }
             return {
               sessionId: cmd.sessionId,
               deleted: true,
               deletedSessionId: cmd.sessionId,
               nextActiveSessionId,
-              sessions,
+              ...(sessions !== undefined ? { sessions } : {}),
+              ...(listRefreshError !== undefined ? { listRefreshError } : {}),
             };
           } finally {
             if (isDeletingActive) {

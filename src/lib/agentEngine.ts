@@ -2486,6 +2486,20 @@ interface ConfigureAckData {
   configRevision: number;
 }
 
+interface PromptAckExpectation {
+  configRevision: number;
+  mode: string;
+  model: string;
+}
+
+interface PromptAckData {
+  started: true;
+  configRevision: number;
+  sessionId?: string;
+  model: string;
+  mode: string;
+}
+
 interface ListProvidersAckData {
   authFilePath: string;
   providerCount: number;
@@ -2498,7 +2512,8 @@ interface DeleteSessionAckData {
   deleted: true;
   deletedSessionId: string;
   nextActiveSessionId: string | null;
-  sessions: SessionSummary[];
+  sessions?: SessionSummary[];
+  listRefreshError?: string;
 }
 
 interface ResetAckData {
@@ -2536,7 +2551,8 @@ interface GetStateAckData {
   messageCount: number;
   tools: string[];
   config: StateConfigSnapshot;
-  configRevision?: number;
+  configRevision: number;
+  maxSeenConfigRevision: number;
 }
 
 interface ListSessionsAckData {
@@ -2633,6 +2649,50 @@ function validateConfigureAck(
     model: data.model,
     api: data.api,
     configRevision: data.configRevision,
+  };
+}
+
+function validatePromptAck(
+  data: unknown,
+  expected: PromptAckExpectation
+): PromptAckData {
+  if (
+    !isPlainRecord(data) ||
+    data.started !== true ||
+    typeof data.configRevision !== "number" ||
+    !Number.isInteger(data.configRevision) ||
+    data.configRevision < 0 ||
+    typeof data.model !== "string" ||
+    !data.model.trim() ||
+    typeof data.mode !== "string" ||
+    !data.mode.trim() ||
+    (data.sessionId !== undefined && typeof data.sessionId !== "string")
+  ) {
+    throw new Error(
+      "prompt ACK 缺少合法的 started=true / configRevision / model / mode 启动确认字段"
+    );
+  }
+  if (data.configRevision !== expected.configRevision) {
+    throw new Error(
+      `prompt ACK configRevision 不匹配（期望 rev=${expected.configRevision}，收到 rev=${data.configRevision}）`
+    );
+  }
+  if (data.mode !== expected.mode) {
+    throw new Error(
+      `prompt ACK mode 不匹配（期望 ${expected.mode}，收到 ${data.mode}）`
+    );
+  }
+  if (data.model !== expected.model) {
+    throw new Error(
+      `prompt ACK model 不匹配（期望 ${expected.model}，收到 ${data.model}）`
+    );
+  }
+  return {
+    started: true,
+    configRevision: data.configRevision,
+    model: data.model,
+    mode: data.mode,
+    ...(typeof data.sessionId === "string" ? { sessionId: data.sessionId } : {}),
   };
 }
 
@@ -2753,16 +2813,30 @@ function validateDeleteSessionAck(
     data.deletedSessionId !== expectedSessionId ||
     (data.nextActiveSessionId !== null &&
       (typeof data.nextActiveSessionId !== "string" ||
-        !data.nextActiveSessionId.trim()))
+        !data.nextActiveSessionId.trim())) ||
+    (data.listRefreshError !== undefined &&
+      (typeof data.listRefreshError !== "string" ||
+        !data.listRefreshError.trim()))
   ) {
-    throw new Error("delete_session ACK 缺少合法的 deletedSessionId / nextActiveSessionId 字段");
+    throw new Error(
+      "delete_session ACK 缺少合法的 deletedSessionId / nextActiveSessionId 字段"
+    );
   }
-  const sessions = validateSessionSummaryList(data.sessions, "delete_session ACK");
+  const hasListRefreshError = typeof data.listRefreshError === "string";
+  let sessions: SessionSummary[] | undefined;
+  if (data.sessions !== undefined) {
+    sessions = validateSessionSummaryList(data.sessions, "delete_session ACK");
+  } else if (!hasListRefreshError) {
+    throw new Error("delete_session ACK 缺少合法的 sessions 数组");
+  }
   return {
     deleted: true,
     deletedSessionId: data.deletedSessionId,
     nextActiveSessionId: data.nextActiveSessionId,
-    sessions,
+    ...(sessions !== undefined ? { sessions } : {}),
+    ...(hasListRefreshError
+      ? { listRefreshError: data.listRefreshError }
+      : {}),
   };
 }
 
@@ -2846,12 +2920,17 @@ function validateGetStateAck(data: unknown): GetStateAckData {
     typeof data.config.temperature !== "number" ||
     !Number.isFinite(data.config.temperature) ||
     typeof data.config.thinkingLevel !== "string" ||
-    (data.configRevision !== undefined &&
-      (typeof data.configRevision !== "number" ||
-        !Number.isInteger(data.configRevision) ||
-        data.configRevision < 0))
+    typeof data.configRevision !== "number" ||
+    !Number.isInteger(data.configRevision) ||
+    data.configRevision < 0 ||
+    typeof data.maxSeenConfigRevision !== "number" ||
+    !Number.isInteger(data.maxSeenConfigRevision) ||
+    data.maxSeenConfigRevision < 0 ||
+    data.maxSeenConfigRevision < data.configRevision
   ) {
-    throw new Error("get_state ACK 缺少合法的状态快照字段");
+    throw new Error(
+      "get_state ACK 缺少合法的状态快照或配置代次字段 (configRevision / maxSeenConfigRevision)"
+    );
   }
   return {
     sessionId: data.sessionId,
@@ -2859,9 +2938,8 @@ function validateGetStateAck(data: unknown): GetStateAckData {
     messageCount: data.messageCount,
     tools: data.tools as string[],
     config: data.config as unknown as StateConfigSnapshot,
-    ...(typeof data.configRevision === "number"
-      ? { configRevision: data.configRevision }
-      : {}),
+    configRevision: data.configRevision,
+    maxSeenConfigRevision: data.maxSeenConfigRevision,
   };
 }
 
@@ -2971,6 +3049,8 @@ let userConfigIntentVersion = 0;
 let activeManualConfigureCount = 0;
 let configRevisionCounter = 0;
 let sessionTransitionGeneration = 0;
+let inFlightSessionTransitions = 0;
+let promptStartInFlight = false;
 let activeLoginIntent: ActiveLoginIntent | null = null;
 const inFlightLoadSessionOps = new Map<string, InFlightLoadSessionOp>();
 
@@ -3018,6 +3098,7 @@ const pendingRpcCommands = new Map<
     isReconcile: boolean;
     meta?: ReconcileMetadata;
     validateData?: (data: unknown) => unknown;
+    onAckValidated?: (data: unknown, instanceId: number) => void;
     resolve: (result: { data: unknown; instanceId: number | null }) => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
@@ -3073,9 +3154,15 @@ function applySessionsListToStore(sessions: SessionSummary[]): void {
 }
 
 function applyReconciledStateSnapshot(snap: GetStateAckData): void {
-  alignConfigRevisionFromServer(snap.configRevision);
+  alignConfigRevisionFromServer(
+    Math.max(snap.configRevision, snap.maxSeenConfigRevision)
+  );
   const store = useAppStore.getState();
-  if (snap.sessionId && snap.sessionId.trim()) {
+  if (
+    inFlightSessionTransitions === 0 &&
+    snap.sessionId &&
+    snap.sessionId.trim()
+  ) {
     store.setActiveSessionId(snap.sessionId);
   }
   if (
@@ -3165,6 +3252,7 @@ function scheduleStateReconcileAfterUnknownOutcome(
   }
   if (
     cmds.has("configure") ||
+    cmds.has("prompt") ||
     cmds.has("reset") ||
     cmds.has("load_session") ||
     cmds.has("delete_session")
@@ -3231,7 +3319,6 @@ function scheduleStateReconcileAfterUnknownOutcome(
               undefined,
               {
                 isReconcile: true,
-                skipReconcileOnError: true,
                 expectedInstanceId: reconcileInstanceId,
               }
             );
@@ -3253,7 +3340,6 @@ function scheduleStateReconcileAfterUnknownOutcome(
               undefined,
               {
                 isReconcile: true,
-                skipReconcileOnError: true,
                 expectedInstanceId: reconcileInstanceId,
               }
             );
@@ -3281,7 +3367,7 @@ function scheduleStateReconcileAfterUnknownOutcome(
             }
           }
 
-          if (workspacesToQuery.size === 0) {
+          if (workspacesToQuery.size === 0 && reconciledStateSnap !== null) {
             pendingUnknownDeleteSessions.clear();
           }
 
@@ -3307,7 +3393,6 @@ function scheduleStateReconcileAfterUnknownOutcome(
                 undefined,
                 {
                   isReconcile: true,
-                  skipReconcileOnError: true,
                   expectedInstanceId: reconcileInstanceId,
                 }
               );
@@ -3316,38 +3401,51 @@ function scheduleStateReconcileAfterUnknownOutcome(
                 applySessionsListToStore(listSnap.sessions);
               }
 
-              // Authoritatively reconcile pending deletes ONLY when unfiltered read succeeded!
-              for (const record of pendingForWs) {
-                pendingUnknownDeleteSessions.delete(record.deletedSessionId);
-                const stillExists = listSnap.sessions.some(
-                  (s) => s.sessionId === record.deletedSessionId
-                );
-                if (!stillExists) {
-                  const latest = useAppStore.getState();
-                  const wasActiveDeleted =
-                    record.previousActiveSessionId === record.deletedSessionId ||
-                    latest.activeSessionId === record.deletedSessionId;
-                  if (
-                    wasActiveDeleted &&
-                    sessionTransitionGeneration === record.generation
-                  ) {
-                    activeAssistantMsgId = null;
-                    activeAssistantInstanceId = null;
-                    needTurnParagraphBreak = false;
-                    pendingNewAssistantBubble = false;
-                    latest.setQueuedSteerCount(0);
-                    latest.setAgentRunning(false, null);
-                    const nextActiveId =
-                      reconciledStateSnap?.sessionId &&
-                      reconciledStateSnap.sessionId !== record.deletedSessionId
-                        ? reconciledStateSnap.sessionId
-                        : latest.activeSessionId === record.deletedSessionId
-                        ? null
-                        : latest.activeSessionId;
-                    latest.setActiveSessionId(nextActiveId);
-                    latest.setMessages([]);
+              // Authoritatively reconcile pending deletes ONLY when BOTH
+              // get_state succeeded (`reconciledStateSnap !== null`) AND
+              // authoritative unfiltered list_sessions succeeded!
+              if (pendingForWs.length > 0 && reconciledStateSnap !== null) {
+                for (const record of pendingForWs) {
+                  pendingUnknownDeleteSessions.delete(record.deletedSessionId);
+                  const stillExists = listSnap.sessions.some(
+                    (s) => s.sessionId === record.deletedSessionId
+                  );
+                  if (!stillExists) {
+                    const latest = useAppStore.getState();
+                    const wasActiveDeleted =
+                      record.previousActiveSessionId ===
+                        record.deletedSessionId ||
+                      latest.activeSessionId === record.deletedSessionId;
+                    if (
+                      wasActiveDeleted &&
+                      sessionTransitionGeneration === record.generation
+                    ) {
+                      activeAssistantMsgId = null;
+                      activeAssistantInstanceId = null;
+                      needTurnParagraphBreak = false;
+                      pendingNewAssistantBubble = false;
+                      latest.setQueuedSteerCount(0);
+                      latest.setAgentRunning(false, null);
+                      const nextActiveId =
+                        reconciledStateSnap.sessionId &&
+                        reconciledStateSnap.sessionId !==
+                          record.deletedSessionId
+                          ? reconciledStateSnap.sessionId
+                          : latest.activeSessionId === record.deletedSessionId
+                          ? null
+                          : latest.activeSessionId;
+                      latest.setActiveSessionId(nextActiveId);
+                      latest.setMessages([]);
+                    }
                   }
                 }
+              } else if (
+                pendingForWs.length > 0 &&
+                reconciledStateSnap === null
+              ) {
+                console.warn(
+                  "[agentEngine] Reconcile get_state unavailable; preserving pendingUnknownDeleteSessions until both get_state and unfiltered list_sessions succeed"
+                );
               }
             } catch (err) {
               // Preserve pendingUnknownDeleteSessions when list_sessions fails!
@@ -3496,11 +3594,11 @@ function handlePiSidecarExit(ev: PiSidecarExitEvent): void {
   }
 }
 
-interface SendPiCommandAckOptions {
-  skipReconcileOnError?: boolean;
+interface SendPiCommandAckOptions<T = unknown> {
   isReconcile?: boolean;
   expectedInstanceId?: number | null;
   onRequestCreated?: (requestId: string) => void;
+  onAckValidated?: (data: T, instanceId: number) => void;
 }
 
 function sendPiCommandWithAckMeta<T = unknown>(
@@ -3508,10 +3606,10 @@ function sendPiCommandWithAckMeta<T = unknown>(
   timeoutMs = 15000,
   validateData?: (data: unknown) => T,
   meta?: ReconcileMetadata,
-  opts?: SendPiCommandAckOptions
+  opts?: SendPiCommandAckOptions<T>
 ): Promise<{ data: T; instanceId: number | null }> {
   const requestId = `rpc-${cmd.type}-${Date.now()}-${++rpcRequestCounter}`;
-  const isReconcile = Boolean(opts?.isReconcile || opts?.skipReconcileOnError);
+  const isReconcile = Boolean(opts?.isReconcile);
   const targetExpectedInstanceId =
     opts && "expectedInstanceId" in opts
       ? opts.expectedInstanceId ?? null
@@ -3526,6 +3624,9 @@ function sendPiCommandWithAckMeta<T = unknown>(
       isReconcile,
       meta,
       validateData: validateData as ((data: unknown) => unknown) | undefined,
+      onAckValidated: opts?.onAckValidated as
+        | ((data: unknown, instanceId: number) => void)
+        | undefined,
       resolve: (res: { data: unknown; instanceId: number | null }) =>
         resolve({ data: res.data as T, instanceId: res.instanceId }),
       reject,
@@ -3628,7 +3729,7 @@ function sendPiCommandWithAck<T = unknown>(
   timeoutMs = 15000,
   validateData?: (data: unknown) => T,
   meta?: ReconcileMetadata,
-  opts?: SendPiCommandAckOptions
+  opts?: SendPiCommandAckOptions<T>
 ): Promise<T> {
   return sendPiCommandWithAckMeta(cmd, timeoutMs, validateData, meta, opts).then(
     (res) => res.data
@@ -3690,7 +3791,12 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
     });
     if (evType === "state") {
       alignConfigRevisionFromServer(ev.configRevision);
-      if (typeof ev.sessionId === "string" && ev.sessionId) {
+      alignConfigRevisionFromServer(ev.maxSeenConfigRevision);
+      if (
+        inFlightSessionTransitions === 0 &&
+        typeof ev.sessionId === "string" &&
+        ev.sessionId
+      ) {
         store.setActiveSessionId(ev.sessionId);
       }
       if (pendingUnknownConfigReconcile && isPlainRecord(ev.config)) {
@@ -3829,6 +3935,7 @@ function handlePiRpcEvent(ev: Record<string, unknown>): void {
             ) {
               alignConfigRevisionFromServer(validated.configRevision);
             }
+            waiter.onAckValidated?.(validated, evInstanceId);
             waiter.resolve({ data: validated, instanceId: evInstanceId });
           } catch (validationErr) {
             if (!waiter.isReconcile) {
@@ -4633,11 +4740,12 @@ export async function ensurePiSidecarWired(opts?: {
         undefined,
         {
           isReconcile: true,
-          skipReconcileOnError: true,
           expectedInstanceId: targetId,
         }
       );
-      alignConfigRevisionFromServer(stateSnap.configRevision);
+      alignConfigRevisionFromServer(
+        Math.max(stateSnap.configRevision, stateSnap.maxSeenConfigRevision)
+      );
       wiredRevisionAlignedInstanceId = targetId;
       return;
     }
@@ -4666,8 +4774,9 @@ export async function ensurePiSidecarWired(opts?: {
     useAppStore.getState().setPiSidecarStatus(status);
 
     // Instance-level revision handshake: align local configRevisionCounter with
-    // backend's committed configRevision BEFORE issuing any configure command
-    // (handles frontend reload reconnecting to an already-running Sidecar!).
+    // backend's maxSeenConfigRevision BEFORE issuing any configure command
+    // (handles frontend reload reconnecting to an already-running Sidecar,
+    // including after prior failed configure attempts raised latestRequestedConfigRevision!).
     if (targetInstanceId !== null) {
       const stateSnap = await sendPiCommandWithAck(
         { type: "get_state" },
@@ -4676,13 +4785,15 @@ export async function ensurePiSidecarWired(opts?: {
         undefined,
         {
           isReconcile: true,
-          skipReconcileOnError: true,
           expectedInstanceId: targetInstanceId,
         }
       );
-      alignConfigRevisionFromServer(stateSnap.configRevision);
+      alignConfigRevisionFromServer(
+        Math.max(stateSnap.configRevision, stateSnap.maxSeenConfigRevision)
+      );
       wiredRevisionAlignedInstanceId = targetInstanceId;
       if (
+        inFlightSessionTransitions === 0 &&
         !useAppStore.getState().activeSessionId &&
         stateSnap.sessionId &&
         stateSnap.sessionId.trim()
@@ -4830,14 +4941,15 @@ export async function loadAgentSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime() || !sessionId) return;
   const st = useAppStore.getState();
   const loadGen = ++sessionTransitionGeneration;
-  await ensurePiSidecarWired();
-  if (sessionTransitionGeneration !== loadGen) {
-    return;
-  }
-  const targetInstanceId = currentSidecarInstanceId;
+  inFlightSessionTransitions += 1;
   let createdReqId: string | null = null;
   try {
-    await sendPiCommandWithAck(
+    await ensurePiSidecarWired();
+    if (sessionTransitionGeneration !== loadGen) {
+      return;
+    }
+    const targetInstanceId = currentSidecarInstanceId;
+    const ack = await sendPiCommandWithAck(
       {
         type: "load_session",
         workspacePath: st.workspacePath,
@@ -4859,10 +4971,14 @@ export async function loadAgentSession(sessionId: string): Promise<void> {
         },
       }
     );
+    if (sessionTransitionGeneration === loadGen) {
+      useAppStore.getState().setActiveSessionId(ack.sessionId);
+    }
   } finally {
     if (createdReqId) {
       inFlightLoadSessionOps.delete(createdReqId);
     }
+    inFlightSessionTransitions = Math.max(0, inFlightSessionTransitions - 1);
   }
 }
 
@@ -4879,9 +4995,10 @@ export async function deleteAgentSession(
   const workspacePath = st.workspacePath;
   const deleteGen = ++sessionTransitionGeneration;
   const wasActiveAtStart = previousActiveSessionId === sessionId;
-  await ensurePiSidecarWired();
+  inFlightSessionTransitions += 1;
   let ack: DeleteSessionAckData;
   try {
+    await ensurePiSidecarWired();
     ack = await sendPiCommandWithAck(
       {
         type: "delete_session",
@@ -4911,10 +5028,21 @@ export async function deleteAgentSession(
         }`
       );
     return false;
+  } finally {
+    inFlightSessionTransitions = Math.max(0, inFlightSessionTransitions - 1);
   }
 
   pendingUnknownDeleteSessions.delete(sessionId);
-  applySessionsListToStore(ack.sessions);
+  if (ack.sessions !== undefined) {
+    applySessionsListToStore(ack.sessions);
+  } else {
+    const curSessions = useAppStore.getState().sessions;
+    useAppStore
+      .getState()
+      .setSessions(
+        curSessions.filter((s) => s.sessionId !== ack.deletedSessionId)
+      );
+  }
 
   // Atomically clear old messages & bind nextActiveSessionId using BOTH
   // operation generation AND ACK's { deletedSessionId, nextActiveSessionId }.
@@ -4946,6 +5074,21 @@ export async function deleteAgentSession(
     latest.setActiveSessionId(ack.nextActiveSessionId);
     latest.setMessages([]);
   }
+
+  if (ack.listRefreshError) {
+    useAppStore
+      .getState()
+      .showToast(
+        "info",
+        `已删除会话，但刷新会话列表失败（${ack.listRefreshError}），正在重新刷新`
+      );
+    void refreshAgentSessions().catch((refreshErr) => {
+      console.warn(
+        "[agentEngine] Retry refreshAgentSessions failed after delete_session:",
+        refreshErr
+      );
+    });
+  }
   return true;
 }
 
@@ -4970,6 +5113,7 @@ export async function switchDocumentSession(
     return;
   }
 
+  inFlightSessionTransitions += 1;
   try {
     await ensurePiSidecarWired();
     const ack = await sendPiCommandWithAck(
@@ -5023,6 +5167,8 @@ export async function switchDocumentSession(
         }`
       );
     scheduleStateReconcileAfterUnknownOutcome(["reset"]);
+  } finally {
+    inFlightSessionTransitions = Math.max(0, inFlightSessionTransitions - 1);
   }
 }
 
@@ -5541,6 +5687,7 @@ export async function resetAgentSession(): Promise<boolean> {
 
   const resetGen = ++sessionTransitionGeneration;
   const expectedDocKey = getCurrentDocKey();
+  inFlightSessionTransitions += 1;
   try {
     await ensurePiSidecarWired();
     const ack = await sendPiCommandWithAck(
@@ -5573,6 +5720,8 @@ export async function resetAgentSession(): Promise<boolean> {
         }`
       );
     return false;
+  } finally {
+    inFlightSessionTransitions = Math.max(0, inFlightSessionTransitions - 1);
   }
 }
 
@@ -5582,6 +5731,9 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     if (isTauriRuntime()) {
       await steerAgentPrompt(userPrompt);
     }
+    return;
+  }
+  if (promptStartInFlight) {
     return;
   }
   const desktop = isTauriRuntime();
@@ -5614,17 +5766,14 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     content: "",
     tools: [],
     timestamp: new Date().toISOString(),
-    isStreaming: true,
+    isStreaming: !desktop,
   });
 
   // Primary path: Pi Agent Sidecar via Tauri JSONL RPC
   if (desktop) {
+    promptStartInFlight = true;
     sessionTransitionGeneration += 1;
-    activeAssistantMsgId = assistantMsgId;
-    activeAssistantInstanceId = currentSidecarInstanceId;
-    needTurnParagraphBreak = false;
-    pendingNewAssistantBubble = false;
-    store.setAgentRunning(true, `pi-${Date.now()}`);
+    let promptStartedOnServer = false;
     try {
       await ensurePiSidecarWired();
       const targetInstanceId = currentSidecarInstanceId;
@@ -5635,9 +5784,6 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         throw new Error(
           `[SIDECAR_INSTANCE_MISMATCH] Pi Sidecar 实例 #${targetInstanceId ?? 0} 不可用，已拒绝发送 prompt`
         );
-      }
-      if (activeAssistantMsgId === assistantMsgId) {
-        activeAssistantInstanceId = targetInstanceId;
       }
       const latestCfg = useAppStore.getState().providerConfig;
       const cfgRev = allocateNextConfigRevision();
@@ -5660,37 +5806,69 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
           `[SIDECAR_INSTANCE_MISMATCH] 已确认配置的 Sidecar 实例 #${confirmedInstanceId ?? 0} 已退出或变更，已拒绝向未配置的新实例发送 prompt`
         );
       }
-      const deliveredId = await piSendCommand(
+      const promptAck = await sendPiCommandWithAckMeta(
         {
           type: "prompt",
           message: userPrompt,
           systemPrompt: buildSystemPrompt(),
           expectedConfigRevision: confirmedConfigRevision,
         },
-        confirmedInstanceId
+        15000,
+        (data) =>
+          validatePromptAck(data, {
+            configRevision: confirmedConfigRevision,
+            mode: cfgAck.data.mode,
+            model: cfgAck.data.model,
+          }),
+        undefined,
+        {
+          expectedInstanceId: confirmedInstanceId,
+          onAckValidated: (_ackData, ackInstanceId) => {
+            if (ackInstanceId !== confirmedInstanceId) {
+              return;
+            }
+            promptStartedOnServer = true;
+            activeAssistantMsgId = assistantMsgId;
+            activeAssistantInstanceId = ackInstanceId;
+            needTurnParagraphBreak = false;
+            pendingNewAssistantBubble = false;
+            const latestStore = useAppStore.getState();
+            latestStore.updateMessage(assistantMsgId, { isStreaming: true });
+            latestStore.setAgentRunning(true, `pi-${Date.now()}`);
+          },
+        }
       );
-      if (
-        typeof deliveredId === "number" &&
-        Number.isInteger(deliveredId) &&
-        deliveredId > 0
-      ) {
-        if (deliveredId !== confirmedInstanceId) {
-          throw new Error(
-            `[SIDECAR_INSTANCE_MISMATCH] prompt 投递目标实例 #${deliveredId} 与已确认配置的实例 #${confirmedInstanceId} 不一致`
-          );
-        }
-        if (activeAssistantMsgId === assistantMsgId) {
-          activeAssistantInstanceId = deliveredId;
-        }
+      const deliveredId = promptAck.instanceId ?? confirmedInstanceId;
+      if (deliveredId !== confirmedInstanceId) {
+        throw new Error(
+          `[SIDECAR_INSTANCE_MISMATCH] prompt 投递目标实例 #${deliveredId} 与已确认配置的实例 #${confirmedInstanceId} 不一致`
+        );
+      }
+      if (!promptStartedOnServer) {
+        promptStartedOnServer = true;
+        activeAssistantMsgId = assistantMsgId;
+        activeAssistantInstanceId = deliveredId;
+        needTurnParagraphBreak = false;
+        pendingNewAssistantBubble = false;
+        const latestStore = useAppStore.getState();
+        latestStore.updateMessage(assistantMsgId, { isStreaming: true });
+        latestStore.setAgentRunning(true, `pi-${Date.now()}`);
       }
     } catch (e) {
-      store.updateMessage(assistantMsgId, {
+      const latestStore = useAppStore.getState();
+      latestStore.updateMessage(assistantMsgId, {
         error: e instanceof Error ? e.message : String(e),
         isStreaming: false,
       });
-      activeAssistantMsgId = null;
-      activeAssistantInstanceId = null;
-      store.setAgentRunning(false, null);
+      if (activeAssistantMsgId === assistantMsgId) {
+        activeAssistantMsgId = null;
+        activeAssistantInstanceId = null;
+      }
+      if (promptStartedOnServer) {
+        latestStore.setAgentRunning(false, null);
+      }
+    } finally {
+      promptStartInFlight = false;
     }
     return;
   }

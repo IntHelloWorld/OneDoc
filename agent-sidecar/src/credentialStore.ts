@@ -43,7 +43,6 @@ export type AtomicReplaceImpl = (ctx: AtomicReplaceContext) => Promise<void>;
 
 export interface PosixAtomicReplaceHooks {
   geteuid?: () => number | undefined;
-  getegid?: () => number | undefined;
   detectExtendedAcl?: (filePath: string) => boolean;
 }
 
@@ -1137,9 +1136,14 @@ export async function atomicReplaceWindows(
         }
       );
 
+      let abortCloseTimer: ReturnType<typeof setTimeout> | null = null;
       const finish = (err?: Error) => {
         if (settled) return;
         settled = true;
+        if (abortCloseTimer !== null) {
+          clearTimeout(abortCloseTimer);
+          abortCloseTimer = null;
+        }
         ctx.signal?.removeEventListener("abort", onAbort);
         if (err) {
           reject(err);
@@ -1168,14 +1172,17 @@ export async function atomicReplaceWindows(
         } catch {
           // ignore kill failure
         }
-        finish(abortErr);
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish(abortErr);
+          return;
+        }
+        if (abortCloseTimer === null) {
+          abortCloseTimer = setTimeout(() => {
+            finish(abortErr);
+          }, 1500);
+          abortCloseTimer.unref?.();
+        }
       };
-
-      if (ctx.signal?.aborted) {
-        onAbort();
-        return;
-      }
-      ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
       child.on("error", (err) => {
         finish(
@@ -1234,6 +1241,12 @@ export async function atomicReplaceWindows(
         const detail = stderrBuf.trim() || `helper exited with code ${code}`;
         finish(new Error(`Windows atomic credential replace failed: ${detail}`));
       });
+
+      if (ctx.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
       // Stream payload bytes strictly over stdin (never command-line arguments)
       const header = Buffer.alloc(4);
