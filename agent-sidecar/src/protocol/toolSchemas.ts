@@ -161,7 +161,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "read_workspace_file",
     label: "读取参考文件",
     description:
-      "读取工作区中指定文件的内容（自动解析 .od / .docx / .pdf / .md / .txt / .json 可读文本，支持 offset/limit 分段读取）。",
+      "读取工作区中指定文件的内容（自动解析 .od / .docx / .pdf / .md / .txt / .json 可读文本），支持 offset/limit 分段读取大文件。",
     parameters: {
       type: "object",
       properties: {
@@ -221,7 +221,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "lint_document",
     label: "文档排版质检",
     description:
-      "检查当前文档的标题层级、编号规范合规性、过期交叉引用、图表序号、表格列数一致性、空块、公文规范及系统字体安装情况；可选自动修复。",
+      "对当前文档执行智能排版合规检查（标题跳级、编号规范合规性、过期交叉引用、图表题注序列、表格列数一致性、空块、公文 GB/T 9704 规范、推荐目录及系统字体安装情况）；可选自动修复。",
     parameters: {
       type: "object",
       properties: {
@@ -246,7 +246,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
       properties: {
         path: { type: "string", description: ".docx 文件绝对路径或工作区相对路径" },
         startIndex: { type: "number", description: "起始段落索引（可选，默认 0）" },
-        limit: { type: "number", description: "最多返回的段落条数（可选）" },
+        limit: { type: "number", description: "最多返回的段落条数（可选，默认 80）" },
       },
       required: ["path"],
     },

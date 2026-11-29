@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ONEDOC_TOOL_NAMES } from "@onedoc/agent-protocol";
+import {
+  BUILTIN_API_PROTOCOLS,
+  CUSTOM_API_PROTOCOLS,
+  isModelApiProtocol,
+  ONEDOC_TOOL_DEFINITIONS,
+  ONEDOC_TOOL_NAMES,
+  toOpenAiToolSchemas,
+  type AssertKnownApiExhaustive,
+  type OneDocToolName,
+} from "@onedoc/agent-protocol";
+import {
+  BUILTIN_API_PROTOCOLS as FE_BUILTIN_API_PROTOCOLS,
+  CUSTOM_API_PROTOCOLS as FE_CUSTOM_API_PROTOCOLS,
+} from "../providerUtils";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { readRepoTextFile } from "../../../tests/setup/fixtureIo.mjs";
 import type { PiSidecarExitEvent, PiSidecarStatus } from "../../types/agent";
@@ -193,15 +206,6 @@ vi.mock("../tauriBridge", async (importOriginal) => {
   };
 });
 
-function extractToolNames(source: string, pattern: RegExp): string[] {
-  const names: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = pattern.exec(source)) !== null) {
-    names.push(m[1]);
-  }
-  return names.sort();
-}
-
 function makeSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
@@ -235,21 +239,127 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     globalThis.fetch = originalFetch;
   });
 
-  it("keeps the 15 tool names identical between agentEngine.ts and @onedoc/agent-protocol SSOT", () => {
+  it("locks all 15 unified tool schemas and API protocol SSOT (incl. openai-codex-responses)", () => {
+    const _exhaustiveKnownApi: AssertKnownApiExhaustive = true;
+    expect(_exhaustiveKnownApi).toBe(true);
+
+    // 1. Zero duplicate inline AGENT_TOOLS definition in agentEngine.ts
     const feSource = readRepoTextFile("src", "lib", "agentEngine.ts");
+    expect(feSource).toContain("const AGENT_TOOLS = toOpenAiToolSchemas();");
+    expect(feSource).not.toContain("const AGENT_TOOLS = [");
 
-    const feToolsSection = feSource.slice(
-      feSource.indexOf("const AGENT_TOOLS = ["),
-      feSource.indexOf("];", feSource.indexOf("const AGENT_TOOLS = ["))
-    );
-    const feNames = extractToolNames(
-      feToolsSection,
-      /function:\s*\{\s*name:\s*"([a-z0-9_]+)"/g
-    );
-    const sidecarNames = [...ONEDOC_TOOL_NAMES].sort();
+    // 2. Exact 15 tool contract snapshot (names, labels, parameter keys, required keys)
+    const openAiTools = toOpenAiToolSchemas();
+    expect(ONEDOC_TOOL_DEFINITIONS).toHaveLength(15);
+    expect(ONEDOC_TOOL_NAMES).toHaveLength(15);
+    expect(openAiTools).toHaveLength(15);
 
-    expect(feNames).toHaveLength(15);
-    expect(feNames).toEqual(sidecarNames);
+    const expectedContract: Record<
+      OneDocToolName,
+      { label: string; props: string[]; required: string[] }
+    > = {
+      od_tree: { label: "读取文档章节大纲", props: [], required: [] },
+      od_read: {
+        label: "读取文档 XML 切片",
+        props: ["sectionId", "startLine", "endLine"],
+        required: [],
+      },
+      od_search: {
+        label: "搜索当前文档内容",
+        props: ["query", "regex", "caseSensitive", "maxResults"],
+        required: ["query"],
+      },
+      od_edit: {
+        label: "精准批量编辑文档 XML",
+        props: ["summary", "edits", "sectionId", "expectedRevision"],
+        required: ["summary", "edits"],
+      },
+      od_write: {
+        label: "起草或整章重写 XML",
+        props: ["summary", "xml", "sectionId", "expectedRevision"],
+        required: ["summary", "xml"],
+      },
+      inspect_style_profile: { label: "查看样式规范", props: [], required: [] },
+      list_workspace_files: { label: "列出工作区文件", props: [], required: [] },
+      read_workspace_file: {
+        label: "读取参考文件",
+        props: ["path", "offset", "limit"],
+        required: ["path"],
+      },
+      search_workspace: {
+        label: "搜索工作区",
+        props: ["query", "maxResults"],
+        required: ["query"],
+      },
+      update_style_profile: {
+        label: "调整文档样式",
+        props: [
+          "styleId",
+          "bodyFontZh",
+          "bodySizePt",
+          "bodyLineSpacingValue",
+          "bodyFirstLineIndentChars",
+          "tableStyle",
+          "numberingEnabled",
+        ],
+        required: [],
+      },
+      lint_document: {
+        label: "文档排版质检",
+        props: ["autoFix", "checkFonts"],
+        required: [],
+      },
+      inspect_docx_structure: {
+        label: "检查 DOCX 段落结构",
+        props: ["path", "startIndex", "limit"],
+        required: ["path"],
+      },
+      patch_existing_docx: {
+        label: "无损修订已有 DOCX",
+        props: ["sourcePath", "outputPath", "author", "operations"],
+        required: ["sourcePath", "operations"],
+      },
+      export_docx: {
+        label: "编译导出 DOCX",
+        props: ["filename"],
+        required: [],
+      },
+      export_pdf: {
+        label: "导出 PDF",
+        props: ["filename"],
+        required: [],
+      },
+    };
+
+    const actualContract = Object.fromEntries(
+      ONEDOC_TOOL_DEFINITIONS.map((def, idx) => {
+        const oa = openAiTools[idx];
+        expect(oa.type).toBe("function");
+        expect(oa.function.name).toBe(def.name);
+        expect(oa.function.description).toBe(def.description);
+        expect(oa.function.parameters).toEqual(def.parameters);
+        const params = def.parameters as {
+          properties?: Record<string, unknown>;
+          required?: readonly string[];
+        };
+        return [
+          def.name,
+          {
+            label: def.label,
+            props: Object.keys(params.properties ?? {}),
+            required: [...(params.required ?? [])],
+          },
+        ];
+      })
+    );
+    expect(actualContract).toEqual(expectedContract);
+
+    // 3. API protocols SSOT parity including openai-codex-responses
+    expect(BUILTIN_API_PROTOCOLS).toContain("openai-codex-responses");
+    expect(isModelApiProtocol("openai-codex-responses")).toBe(true);
+    expect(isModelApiProtocol("unknown-proto")).toBe(false);
+    expect([...BUILTIN_API_PROTOCOLS]).toEqual([...FE_BUILTIN_API_PROTOCOLS]);
+    expect([...CUSTOM_API_PROTOCOLS]).toEqual([...FE_CUSTOM_API_PROTOCOLS]);
   });
 
   it("wires Sidecar listeners and executes pi-tool-request -> od_tree / od_read / od_search / od_edit -> tool_call_result", async () => {

@@ -9,7 +9,24 @@ export const CUSTOM_API_PROTOCOLS = [
 
 export type CustomApiProtocol = (typeof CUSTOM_API_PROTOCOLS)[number];
 
-export type BuiltinApiProtocol = KnownApi;
+export const BUILTIN_API_PROTOCOLS = [
+  ...CUSTOM_API_PROTOCOLS,
+  "openai-codex-responses",
+  "azure-openai-responses",
+  "bedrock-converse-stream",
+  "google-vertex",
+  "mistral-conversations",
+  "pi-messages",
+] as const satisfies readonly KnownApi[];
+
+export type BuiltinApiProtocol = (typeof BUILTIN_API_PROTOCOLS)[number];
+
+// Compile-time bidirectional assertion: BuiltinApiProtocol === KnownApi (incl. openai-codex-responses)
+export type AssertKnownApiExhaustive = Exclude<KnownApi, BuiltinApiProtocol> extends never
+  ? Exclude<BuiltinApiProtocol, KnownApi> extends never
+    ? true
+    : never
+  : never;
 
 export type ModelApiProtocol = BuiltinApiProtocol | CustomApiProtocol;
 
@@ -17,6 +34,13 @@ export function isCustomApiProtocol(value: unknown): value is CustomApiProtocol 
   return (
     typeof value === "string" &&
     (CUSTOM_API_PROTOCOLS as readonly string[]).includes(value)
+  );
+}
+
+export function isModelApiProtocol(value: unknown): value is ModelApiProtocol {
+  return (
+    typeof value === "string" &&
+    (BUILTIN_API_PROTOCOLS as readonly string[]).includes(value)
   );
 }
 

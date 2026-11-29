@@ -53,7 +53,7 @@ import {
 import { isTauriRuntime } from "../lib/tauriBridge";
 import { describeActiveProvider } from "../lib/providerUtils";
 import { useAppStore } from "../store/useAppStore";
-import type { ToolExecutionLog } from "../types/agent";
+import type { OneDocToolName, ToolExecutionLog } from "../types/agent";
 
 interface AgentPanelProps {
   externalPromptSignal?: { nonce: number; blockId: string } | null;
@@ -91,7 +91,7 @@ const STARTER_PROMPTS = [
 ];
 
 const TOOL_META: Record<
-  string,
+  OneDocToolName,
   { label: string; icon: typeof Wrench }
 > = {
   od_tree: { label: "查看文档章节树", icon: ListTree },
@@ -113,7 +113,9 @@ const TOOL_META: Record<
 
 function ToolRow({ log }: { log: ToolExecutionLog }) {
   const [expanded, setExpanded] = useState(false);
-  const meta = TOOL_META[log.name];
+  const meta = Object.prototype.hasOwnProperty.call(TOOL_META, log.name)
+    ? TOOL_META[log.name as OneDocToolName]
+    : undefined;
   const ToolIcon = meta?.icon ?? Wrench;
   const hasDetails = Boolean(log.argsPreview || log.resultPreview);
 
