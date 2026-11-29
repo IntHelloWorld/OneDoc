@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "command": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --message-format=json",
+  "clippyVersion": "clippy 0.1.92 (ded5c06cf2 2025-12-08)",
   "total": 28,
   "byLint": {
     "clippy::collapsible_if": 3,
