@@ -2446,7 +2446,7 @@ pub fn compile_od_preview_base64(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::sample_gbt9704_style;
+    use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
     use crate::test_support::TempTestDir;
 
     const TINY_PNG_B64: &str =

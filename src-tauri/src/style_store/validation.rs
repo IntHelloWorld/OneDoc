@@ -1,0 +1,124 @@
+use super::BUILTIN_STYLE_IDS;
+use crate::common::crypto::{canonical_json_string, sha256_hex};
+use crate::common::fs_io::is_windows_reserved_name;
+use crate::models::{StyleProfile, TextStyleSpec};
+
+pub fn compute_style_hash(profile: &StyleProfile) -> String {
+    let val = serde_json::to_value(profile).unwrap_or(serde_json::Value::Null);
+    let canonical = canonical_json_string(&val);
+    sha256_hex(canonical.as_bytes())
+}
+
+pub fn is_builtin_style_id(id: &str) -> bool {
+    BUILTIN_STYLE_IDS.contains(&id)
+}
+
+pub fn validate_style_id(id: &str) -> Result<&str, String> {
+    if id.is_empty() || id.len() > 128 {
+        return Err("样式模板 ID 不能为空且长度不得超过 128 个字符".to_string());
+    }
+    if id.contains("..") || id.contains('/') || id.contains('\\') || id.contains('\0') {
+        return Err("样式模板 ID 包含非法路径字符".to_string());
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("样式模板 ID 仅允许包含字母、数字、连字符 (-) 和下划线 (_)".to_string());
+    }
+    if is_windows_reserved_name(id) {
+        return Err("样式模板 ID 不能使用系统保留文件名".to_string());
+    }
+    Ok(id)
+}
+
+pub(super) fn sanitize_legacy_style_id(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() || trimmed.len() > 128 || is_windows_reserved_name(&trimmed) {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn validate_text_spec(label: &str, spec: &TextStyleSpec) -> Result<(), String> {
+    if !spec.size_pt.is_finite() || spec.size_pt <= 0.0 {
+        return Err(format!("样式校验失败：{label}字号必须大于 0pt"));
+    }
+    if !spec.line_spacing_value.is_finite() || spec.line_spacing_value <= 0.0 {
+        return Err(format!("样式校验失败：{label}行距必须大于 0"));
+    }
+    if !spec.space_before_pt.is_finite()
+        || spec.space_before_pt < 0.0
+        || !spec.space_after_pt.is_finite()
+        || spec.space_after_pt < 0.0
+    {
+        return Err(format!("样式校验失败：{label}段前段后间距不能为负数"));
+    }
+    if !spec.first_line_indent_chars.is_finite() || spec.first_line_indent_chars < 0.0 {
+        return Err(format!("样式校验失败：{label}首行缩进不能为负数"));
+    }
+    Ok(())
+}
+
+pub fn validate_style_profile(profile: &StyleProfile) -> Result<(), String> {
+    let p = &profile.page;
+    if !p.width_mm.is_finite() || p.width_mm <= 0.0 {
+        return Err("样式校验失败：纸张宽度必须大于 0mm".to_string());
+    }
+    if !p.height_mm.is_finite() || p.height_mm <= 0.0 {
+        return Err("样式校验失败：纸张高度必须大于 0mm".to_string());
+    }
+    if !p.margin_left_mm.is_finite()
+        || p.margin_left_mm < 0.0
+        || !p.margin_right_mm.is_finite()
+        || p.margin_right_mm < 0.0
+        || !p.margin_top_mm.is_finite()
+        || p.margin_top_mm < 0.0
+        || !p.margin_bottom_mm.is_finite()
+        || p.margin_bottom_mm < 0.0
+    {
+        return Err("样式校验失败：页边距不能为负数或非法数值".to_string());
+    }
+    if p.margin_left_mm + p.margin_right_mm >= p.width_mm {
+        return Err(format!(
+            "样式校验失败：左右页边距之和 ({}mm) 必须小于纸张宽度 ({}mm)",
+            p.margin_left_mm + p.margin_right_mm,
+            p.width_mm
+        ));
+    }
+    if p.margin_top_mm + p.margin_bottom_mm >= p.height_mm {
+        return Err(format!(
+            "样式校验失败：上下页边距之和 ({}mm) 必须小于纸张高度 ({}mm)",
+            p.margin_top_mm + p.margin_bottom_mm,
+            p.height_mm
+        ));
+    }
+
+    let t = &profile.typography;
+    validate_text_spec("主标题", &t.title)?;
+    validate_text_spec("副标题", &t.subtitle)?;
+    validate_text_spec("一级标题", &t.h1)?;
+    validate_text_spec("二级标题", &t.h2)?;
+    validate_text_spec("三级标题", &t.h3)?;
+    validate_text_spec("四级标题", &t.h4)?;
+    validate_text_spec("正文", &t.body)?;
+    validate_text_spec("引用", &t.quote)?;
+    validate_text_spec("题注", &t.caption)?;
+    validate_text_spec("表头", &t.table_header)?;
+    validate_text_spec("表格单元格", &t.table_cell)?;
+
+    if !profile.table.cell_padding_pt.is_finite() || profile.table.cell_padding_pt < 0.0 {
+        return Err("样式校验失败：表格单元格内边距不能为负数".to_string());
+    }
+
+    Ok(())
+}

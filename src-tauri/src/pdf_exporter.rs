@@ -1121,8 +1121,8 @@ pub fn check_installed_fonts(fonts: Vec<String>) -> Result<Vec<FontCheckResult>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::sample_gbt9704_style;
     use crate::models::{DocBlock, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
 
     #[test]
     fn test_font_alias_index_matching() {

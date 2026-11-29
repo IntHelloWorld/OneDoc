@@ -2760,8 +2760,9 @@ pub fn export_docx_redline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::{compile_docx_bytes, sample_gbt9704_style};
+    use crate::docx_compiler::compile_docx_bytes;
     use crate::models::{DocBlock, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
     use crate::test_support::TempTestDir;
 
     fn assert_valid_xml(xml: &str, label: &str) {

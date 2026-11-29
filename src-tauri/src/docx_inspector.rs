@@ -6157,7 +6157,8 @@ pub fn extract_docx_text(path: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::{compile_docx_to_file, sample_gbt9704_style};
+    use crate::docx_compiler::compile_docx_to_file;
+    use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
     use crate::test_support::TempTestDir;
     use std::fs::File;
     use std::io::Write;

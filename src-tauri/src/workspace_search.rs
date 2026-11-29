@@ -219,8 +219,9 @@ pub fn search_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docx_compiler::{compile_docx_to_file, sample_gbt9704_style};
+    use crate::docx_compiler::compile_docx_to_file;
     use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
     use crate::test_support::TempTestDir;
     use lopdf::content::{Content, Operation};
     use lopdf::{dictionary, Document as PdfDoc, Object, Stream};
