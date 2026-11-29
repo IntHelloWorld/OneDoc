@@ -26,6 +26,7 @@ export function TitleBar() {
   const activeFileName = useAppStore((s) => s.activeFileName);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const activeFileDeletedOnDisk = useAppStore((s) => s.activeFileDeletedOnDisk);
+  const activeFileSyncUncertain = useAppStore((s) => s.activeFileSyncUncertain);
   const isDirty = useAppStore((s) => s.isDirty);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
@@ -396,6 +397,8 @@ export function TitleBar() {
             ? "工作区扫描异常，自动保存已暂停以保护当前内容"
             : watchBlocksActive
             ? "文件监听已降级，自动保存已暂停以防误覆写"
+            : activeFileSyncUncertain
+            ? "当前文件磁盘状态尚未重新核实，自动保存已暂停（手动保存或重新扫描原工作区可恢复）"
             : null;
           const isPaused = autoSaveEnabled && Boolean(autoSavePausedReason);
           return (

@@ -189,6 +189,20 @@ export async function unwatchWorkspace(watchId: number): Promise<boolean> {
   return invoke<boolean>("unwatch_workspace", { watchId });
 }
 
+export interface WorkspaceWatchStatus {
+  watchId: number;
+  active: boolean;
+  state: string;
+  rootPath: string | null;
+  reason: string | null;
+}
+
+export async function getWorkspaceWatchStatus(
+  watchId: number
+): Promise<WorkspaceWatchStatus> {
+  return invoke<WorkspaceWatchStatus>("get_workspace_watch_status", { watchId });
+}
+
 export interface WorkspaceChangedPayload {
   rootPath: string;
   watchId: number;

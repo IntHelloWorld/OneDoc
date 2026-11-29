@@ -41,8 +41,14 @@ import {
   diffStyleToOverrides,
   validateStyleProfile,
 } from "../lib/styleOverrides";
-import { pathsEqual } from "../lib/pathUtils";
 import {
+  getPathSeparatorForPath,
+  isWindowsStylePath,
+  isWorkspaceTrackedPath,
+  pathsEqual,
+} from "../lib/pathUtils";
+import {
+  FileSaveCoordinator,
   WorkspaceScanCoordinator,
   canScheduleAutoSave,
   classifyWorkspaceScanError,
@@ -128,6 +134,17 @@ const IDENTITY_OVERRIDE_POINTERS = new Set([
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let odRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+let odRecoveryTimerMeta: {
+  docId: string;
+  filePath: string | null;
+  editRevision: number;
+} | null = null;
+let nextDocIdSeq = 0;
+
+function createUniqueDocId(prefix: string): string {
+  nextDocIdSeq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${nextDocIdSeq}`;
+}
 
 export interface OdRecoveryDraft {
   path: string | null;
@@ -135,6 +152,7 @@ export interface OdRecoveryDraft {
   xml: string;
   savedAt: string;
   baseUpdatedAt?: string;
+  editRevision?: number;
 }
 
 function cancelOdRecoveryTimer(): void {
@@ -142,6 +160,7 @@ function cancelOdRecoveryTimer(): void {
     clearTimeout(odRecoveryTimer);
     odRecoveryTimer = null;
   }
+  odRecoveryTimerMeta = null;
 }
 
 function getOdRecoveryKeys(filePath: string | null, docId: string): string[] {
@@ -159,7 +178,8 @@ function saveOdRecoveryDraftNow(
   filePath: string | null,
   docId: string,
   xml: string,
-  baseUpdatedAt?: string
+  baseUpdatedAt?: string,
+  editRevision?: number
 ): OdRecoveryDraft | null {
   const keys = getOdRecoveryKeys(filePath, docId);
   if (keys.length === 0) return null;
@@ -169,6 +189,7 @@ function saveOdRecoveryDraftNow(
     xml,
     savedAt: new Date().toISOString(),
     ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+    ...(editRevision !== undefined ? { editRevision } : {}),
   };
   try {
     // Store under primary key (filePath if present, else docId)
@@ -195,6 +216,7 @@ function readOdRecoveryDraft(
           xml: parsed.xml,
           savedAt: parsed.savedAt,
           baseUpdatedAt: parsed.baseUpdatedAt,
+          editRevision: parsed.editRevision,
         };
       }
     } catch {
@@ -216,15 +238,30 @@ function clearOdRecoveryDraft(filePath: string | null, docId: string): void {
 
 function scheduleOdRecoveryDraft(get: () => AppState): void {
   cancelOdRecoveryTimer();
+  const scheduled = get();
+  const meta = {
+    docId: scheduled.document.id,
+    filePath: scheduled.activeFilePath,
+    editRevision: scheduled.editRevision,
+  };
+  odRecoveryTimerMeta = meta;
   odRecoveryTimer = setTimeout(() => {
+    const activeMeta = odRecoveryTimerMeta;
     odRecoveryTimer = null;
+    odRecoveryTimerMeta = null;
     const latest = get();
-    if (latest.odCorruptError && latest.odDocXml) {
+    if (
+      activeMeta &&
+      latest.document.id === activeMeta.docId &&
+      latest.odCorruptError &&
+      latest.odDocXml
+    ) {
       saveOdRecoveryDraftNow(
         latest.activeFilePath,
         latest.document.id,
         latest.odDocXml,
-        latest.odManifest?.updatedAt ?? latest.document.updatedAt
+        latest.odManifest?.updatedAt ?? latest.document.updatedAt,
+        latest.editRevision
       );
     }
   }, 500);
@@ -376,18 +413,20 @@ function computeTemplateUpgradeBanner(
 }
 
 function getPathSeparator(basePath: string | null): string {
-  return basePath && basePath.includes("/") && !basePath.includes("\\")
-    ? "/"
-    : "\\";
+  return getPathSeparatorForPath(basePath);
 }
 
 function getParentDir(filePath: string): string {
-  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  const idx = isWindowsStylePath(filePath)
+    ? Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"))
+    : filePath.lastIndexOf("/");
   return idx >= 0 ? filePath.slice(0, idx) : "";
 }
 
 function getFileBaseName(filePath: string): string {
-  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  const idx = isWindowsStylePath(filePath)
+    ? Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"))
+    : filePath.lastIndexOf("/");
   return idx >= 0 ? filePath.slice(idx + 1) : filePath;
 }
 
@@ -633,7 +672,7 @@ function createEmptyExternalDoc(
   styleProfileId: string
 ): DocDocument {
   return {
-    id: `${prefix}-${Date.now()}`,
+    id: createUniqueDocId(prefix),
     title: fileName.replace(/\.[^.]+$/i, "") || fileName,
     styleProfileId,
     updatedAt: new Date().toISOString(),
@@ -695,9 +734,11 @@ function formatWorkspaceScanErrorToast(error: WorkspaceScanError): string {
   switch (error.kind) {
     case "not_found":
       return "工作区目录不存在或已被外部移除，已暂停自动保存并保留当前编辑内容";
+    case "not_a_directory":
+      return "工作区路径不是有效目录，已暂停自动保存并保留当前编辑内容";
     case "permission":
       return "无权限访问当前工作区目录，已暂停自动保存并保留当前编辑内容";
-    default:
+    case "io_error":
       return `扫描工作区目录失败（已暂停自动保存）：${error.message}`;
   }
 }
@@ -730,6 +771,7 @@ export interface AppState {
   activeFileName: string;
   activeFileKind: FileKind | "welcome";
   activeFileDeletedOnDisk: boolean;
+  activeFileSyncUncertain: boolean;
   editRevision: number;
   document: DocDocument;
   rawText: string;
@@ -930,6 +972,13 @@ const initialOdXml = serializeBlocksWithLineMap(initialDoc.blocks, {
 }).xml;
 
 export const useAppStore = create<AppState>((set, get) => {
+  const fileSaveCoordinator = new FileSaveCoordinator();
+  let lastCommittedSave: {
+    docId: string;
+    path: string;
+    revision: number;
+  } | null = null;
+
   const workspaceScanCoordinator = new WorkspaceScanCoordinator({
     scan: (rootPath) => scanWorkspace(rootPath),
     getCurrentWorkspace: () => get().workspacePath,
@@ -1014,6 +1063,7 @@ export const useAppStore = create<AppState>((set, get) => {
   activeFileName: "示例文档 · 智能平台方案.od",
   activeFileKind: "welcome",
   activeFileDeletedOnDisk: false,
+  activeFileSyncUncertain: false,
   editRevision: 0,
   document: initialDoc,
   rawText: initialRaw,
@@ -2556,7 +2606,8 @@ export const useAppStore = create<AppState>((set, get) => {
         state.activeFilePath,
         state.document.id,
         state.odDocXml,
-        state.odManifest?.updatedAt ?? state.document.updatedAt
+        state.odManifest?.updatedAt ?? state.document.updatedAt,
+        state.editRevision
       );
     }
   },
@@ -2880,7 +2931,16 @@ export const useAppStore = create<AppState>((set, get) => {
     if (degraded) {
       cancelAutoSaveTimer();
     }
-    set({ workspaceWatchDegraded: degraded });
+    set((state) => {
+      const affectsActiveFile =
+        Boolean(degraded) &&
+        state.activeFilePath !== null &&
+        isWorkspaceTrackedPath(state.activeFilePath, degraded!.workspacePath);
+      return {
+        workspaceWatchDegraded: degraded,
+        ...(affectsActiveFile ? { activeFileSyncUncertain: true } : {}),
+      };
+    });
   },
 
   retryWorkspaceWatch: () => {
@@ -2932,13 +2992,34 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     if (action === "save") {
       const before = get();
+      const expectedDocId = before.document.id;
+      const expectedRevision = before.editRevision;
       const needsInteractive =
         !before.activeFilePath ||
         (before.activeFileKind === "od" && Boolean(before.odCorruptError));
       const saved = await get().saveActiveFile({
         silent: !needsInteractive,
       });
-      if (!saved || get().isDirty || Boolean(get().odCorruptError)) {
+      const after = get();
+      const hasPendingSave = fileSaveCoordinator.hasPendingOrRunning(
+        after.activeFilePath
+      );
+      const committedLatest =
+        after.activeFilePath !== null &&
+        lastCommittedSave !== null &&
+        lastCommittedSave.docId === expectedDocId &&
+        pathsEqual(lastCommittedSave.path, after.activeFilePath) &&
+        lastCommittedSave.revision === after.editRevision &&
+        lastCommittedSave.revision >= expectedRevision;
+
+      if (
+        !saved ||
+        after.isDirty ||
+        Boolean(after.odCorruptError) ||
+        after.document.id !== expectedDocId ||
+        hasPendingSave ||
+        !committedLatest
+      ) {
         set({ pendingSwitchNode: null });
         return;
       }
@@ -2953,6 +3034,7 @@ export const useAppStore = create<AppState>((set, get) => {
     if (node.isDir || !isTauriRuntime()) return;
     cancelAutoSaveTimer();
     cancelOdRecoveryTimer();
+    lastCommittedSave = null;
     try {
       // Pure-source OneDoc .od container
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
@@ -3041,6 +3123,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: node.name,
           activeFileKind: "od",
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: loadedDoc,
           rawText: astToMarkdown(loadedDoc),
           activeStyleId: templateSnapshot.id,
@@ -3100,6 +3183,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: res.name,
           activeFileKind: "docx",
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
           rawText: "",
           docOverrides: {},
@@ -3130,6 +3214,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: res.name,
           activeFileKind: "pdf",
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
           rawText: res.content,
           docOverrides: {},
@@ -3175,7 +3260,7 @@ export const useAppStore = create<AppState>((set, get) => {
             migrateLegacyNum: true,
           });
           doc = {
-            id: `txt-${Date.now()}`,
+            id: createUniqueDocId("txt"),
             title: res.name.replace(/\.txt$/i, ""),
             styleProfileId: get().activeStyleId,
             updatedAt: new Date().toISOString(),
@@ -3190,6 +3275,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: res.name,
           activeFileKind: "txt",
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: doc,
           rawText: res.content,
           viewMode: "source",
@@ -3230,6 +3316,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeFileName: res.name,
         activeFileKind: "md",
         activeFileDeletedOnDisk: false,
+        activeFileSyncUncertain: false,
         document: doc,
         rawText: res.content,
         odManifest: null,
@@ -3260,6 +3347,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
   createNewDocumentFile: async (rawName, kind = "od") => {
     cancelAutoSaveTimer();
+    cancelOdRecoveryTimer();
+    lastCommittedSave = null;
     const cleanBase = rawName.trim().replace(/[\\/:*?"<>|]/g, "_") || "新文档";
     const isExplicitJson =
       kind === "txt" && cleanBase.toLowerCase().endsWith(".json");
@@ -3279,7 +3368,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
     const rawNewDoc: DocDocument = {
-      id: `doc-${Date.now().toString(36)}`,
+      id: createUniqueDocId("doc"),
       title: docTitle,
       styleProfileId: templateSnap.id,
       updatedAt: new Date().toISOString(),
@@ -3352,6 +3441,7 @@ export const useAppStore = create<AppState>((set, get) => {
             activeFileName: fileName,
             activeFileKind: "od",
             activeFileDeletedOnDisk: false,
+            activeFileSyncUncertain: false,
             document: finalSavedDoc,
             rawText: astToMarkdown(finalSavedDoc),
             activeStyleId: templateSnap.id,
@@ -3385,6 +3475,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: fileName,
           activeFileKind: "od",
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: newDoc,
           rawText: astToMarkdown(newDoc),
           activeStyleId: templateSnap.id,
@@ -3432,6 +3523,7 @@ export const useAppStore = create<AppState>((set, get) => {
           activeFileName: fileName,
           activeFileKind: kind,
           activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
           document: fileDoc,
           rawText: raw,
           viewMode: kind === "txt" ? "source" : state.viewMode,
@@ -3466,6 +3558,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeFileName: fileName,
         activeFileKind: kind,
         activeFileDeletedOnDisk: false,
+        activeFileSyncUncertain: false,
         document: fileDoc,
         rawText: raw,
         viewMode: kind === "txt" ? "source" : state.viewMode,
@@ -3542,80 +3635,161 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         const savePath = await pickSaveOdPath(candidate.path);
         if (!savePath) return false;
-        try {
-          const saved = await writeOdFile(
-            savePath,
-            document,
-            templateSnapshot,
-            docOverrides,
-            workspacePath,
-            null,
-            odAssets
-          );
-          cancelOdRecoveryTimer();
-          clearOdRecoveryDraft(null, document.id);
-          clearOdRecoveryDraft(saved.path, saved.document.id);
-          const fileName = getFileBaseName(saved.path);
-          await get().refreshFileTree();
 
-          const latest = get();
-          if (
-            latest.activeFilePath === null &&
-            latest.activeFileKind === "od"
-          ) {
-            if (latest.editRevision === saveRevision) {
-              const activeStyle = latest.getActiveStyle();
-              const norm = normalizeBlocksAgainstProfile(
-                saved.document.blocks,
-                activeStyle,
-                { migrateLegacyNum: true }
-              );
-              const reconciled = reconcileBlockIds(
-                document.blocks,
-                norm.blocks
-              );
-              const nextDoc: DocDocument = {
-                ...saved.document,
-                blocks: reconciled,
-              };
-              const nextXml = serializeBlocksWithLineMap(reconciled, {
-                profile: activeStyle,
-              }).xml;
-
-              set((state) => ({
-                activeFilePath: saved.path,
-                activeFileName: fileName,
-                activeFileDeletedOnDisk: false,
-                document: nextDoc,
-                odManifest: saved.manifest,
-                odDocXml: nextXml,
-                odAssets: saved.assets,
-                odCorruptError: null,
-                pendingOdRecoveryDraft: null,
-                docContentVersion: state.docContentVersion + 1,
-                isDirty: false,
-                lastSavedAt: new Date().toISOString(),
-              }));
-            } else {
-              // User continued editing while Save As was in flight: bind path but keep dirty & newer edits
-              set({
-                activeFilePath: saved.path,
-                activeFileName: fileName,
-                odManifest: saved.manifest,
-                odAssets: { ...latest.odAssets, ...saved.assets },
-                pendingOdRecoveryDraft: null,
-                lastSavedAt: new Date().toISOString(),
-              });
-              scheduleAutoSaveIfNeeded(get);
-            }
-            void switchDocumentSession(saved.path);
-          }
-          get().showToast("success", `已保存 ${fileName}`);
-          return true;
-        } catch (e) {
-          get().showToast("error", `保存 .od 失败: ${String(e)}`);
+        // Re-check document identity & corrupt state after modal picker resolves
+        const afterPick = get();
+        if (
+          afterPick.document.id !== document.id ||
+          afterPick.activeFilePath !== null ||
+          afterPick.activeFileKind !== "od"
+        ) {
           return false;
         }
+        if (afterPick.odCorruptError) {
+          get().flushOdRecoveryDraft();
+          get().showToast(
+            "info",
+            "doc.xml 尚有语法错误，暂无法写入 .od；已将当前源码保存为本地恢复草稿，修复语法后即可正式保存"
+          );
+          return false;
+        }
+
+        const initialDoc = afterPick.document;
+        const initialRev = afterPick.editRevision;
+        const initialTemplate = afterPick.templateSnapshot;
+        const initialOverrides = afterPick.docOverrides;
+        const initialWs = afterPick.workspacePath;
+        const initialAssets = afterPick.odAssets;
+
+        const res = await fileSaveCoordinator.enqueue<{
+          ok: boolean;
+          fileName?: string;
+        }>({
+          targetPath: savePath,
+          docId: initialDoc.id,
+          revision: initialRev,
+          forceWrite: true,
+          execute: async () => {
+            const beforeWrite = get();
+            const canUpgrade =
+              beforeWrite.activeFilePath === null &&
+              beforeWrite.activeFileKind === "od" &&
+              beforeWrite.document.id === initialDoc.id &&
+              !beforeWrite.odCorruptError &&
+              beforeWrite.editRevision >= initialRev;
+
+            const writeDoc = canUpgrade ? beforeWrite.document : initialDoc;
+            const writeRev = canUpgrade ? beforeWrite.editRevision : initialRev;
+            const writeTemplate = canUpgrade
+              ? beforeWrite.templateSnapshot
+              : initialTemplate;
+            const writeOverrides = canUpgrade
+              ? beforeWrite.docOverrides
+              : initialOverrides;
+            const writeWs = canUpgrade ? beforeWrite.workspacePath : initialWs;
+            const writeAssets = canUpgrade ? beforeWrite.odAssets : initialAssets;
+
+            try {
+              const saved = await writeOdFile(
+                savePath,
+                writeDoc,
+                writeTemplate,
+                writeOverrides,
+                writeWs,
+                null,
+                writeAssets
+              );
+              const fileName = getFileBaseName(saved.path);
+              const latest = get();
+              const commit = evaluateSaveCommit(
+                {
+                  targetPath: saved.path,
+                  docId: writeDoc.id,
+                  editRevision: writeRev,
+                  isSaveAs: true,
+                },
+                {
+                  activeFilePath: latest.activeFilePath,
+                  activeFileKind: latest.activeFileKind,
+                  docId: latest.document.id,
+                  editRevision: latest.editRevision,
+                  odCorruptError: latest.odCorruptError,
+                }
+              );
+
+              if (commit.canClearRecoveryDraft) {
+                cancelOdRecoveryTimer();
+                clearOdRecoveryDraft(null, writeDoc.id);
+                clearOdRecoveryDraft(saved.path, saved.document.id);
+              }
+
+              if (commit.canBindSaveAsPath) {
+                if (commit.canClearDirtyAndDeleted) {
+                  const activeStyle = latest.getActiveStyle();
+                  const norm = normalizeBlocksAgainstProfile(
+                    saved.document.blocks,
+                    activeStyle,
+                    { migrateLegacyNum: true }
+                  );
+                  const reconciled = reconcileBlockIds(
+                    writeDoc.blocks,
+                    norm.blocks
+                  );
+                  const nextDoc: DocDocument = {
+                    ...saved.document,
+                    blocks: reconciled,
+                  };
+                  const nextXml = serializeBlocksWithLineMap(reconciled, {
+                    profile: activeStyle,
+                  }).xml;
+
+                  set((state) => ({
+                    activeFilePath: saved.path,
+                    activeFileName: fileName,
+                    activeFileDeletedOnDisk: false,
+                    activeFileSyncUncertain: false,
+                    document: nextDoc,
+                    odManifest: saved.manifest,
+                    odDocXml: nextXml,
+                    odAssets: saved.assets,
+                    odCorruptError: null,
+                    pendingOdRecoveryDraft: null,
+                    docContentVersion: state.docContentVersion + 1,
+                    isDirty: false,
+                    lastSavedAt: new Date().toISOString(),
+                  }));
+                  lastCommittedSave = {
+                    docId: writeDoc.id,
+                    path: saved.path,
+                    revision: writeRev,
+                  };
+                } else {
+                  // Same document continued editing while Save As was in flight:
+                  // bind path, keep dirty/corrupt state & recovery timer/drafts intact
+                  set({
+                    activeFilePath: saved.path,
+                    activeFileName: fileName,
+                    odManifest: saved.manifest,
+                    odAssets: { ...latest.odAssets, ...saved.assets },
+                    lastSavedAt: new Date().toISOString(),
+                  });
+                  scheduleAutoSaveIfNeeded(get);
+                }
+                void switchDocumentSession(saved.path);
+              }
+
+              return { ok: true, fileName };
+            } catch (e) {
+              get().showToast("error", `保存 .od 失败: ${String(e)}`);
+              return { ok: false };
+            }
+          },
+        });
+
+        if (!res.ok) return false;
+        await get().refreshFileTree();
+        get().showToast("success", `已保存 ${res.fileName ?? ""}`);
+        return true;
       }
       const exported = await get().exportActiveDocx();
       return Boolean(exported);
@@ -3629,143 +3803,266 @@ export const useAppStore = create<AppState>((set, get) => {
     }
 
     if (activeFileKind === "od") {
-      try {
-        const saved = await writeOdFile(
-          activeFilePath,
-          document,
-          templateSnapshot,
-          docOverrides,
-          workspacePath,
-          activeFilePath,
-          odAssets
-        );
-        cancelOdRecoveryTimer();
-        clearOdRecoveryDraft(activeFilePath, document.id);
-        const latest = get();
-        const commit = evaluateSaveCommit(
-          { targetPath: activeFilePath, editRevision: saveRevision },
-          {
-            activeFilePath: latest.activeFilePath,
-            editRevision: latest.editRevision,
-          }
-        );
+      const targetPath = activeFilePath;
+      const initialDoc = document;
+      const initialRev = saveRevision;
+      const initialTemplate = templateSnapshot;
+      const initialOverrides = docOverrides;
+      const initialWs = workspacePath;
+      const initialAssets = odAssets;
+      const initialDeleted = wasDeletedOnDisk;
 
-        if (commit.canClearDirtyAndDeleted) {
-          const assetsUnchanged =
-            (saved.assetsWritten === 0 && saved.assetsRemoved === 0) ||
-            buildAssetsCacheKey(saved.assets) ===
-              buildAssetsCacheKey(latest.odAssets);
-          if (saved.docXml === latest.odDocXml && assetsUnchanged) {
-            set({
-              odManifest: saved.manifest,
-              odCorruptError: null,
-              pendingOdRecoveryDraft: null,
-              activeFileDeletedOnDisk: false,
-              isDirty: false,
-              lastSavedAt: new Date().toISOString(),
-            });
-          } else {
-            const latestStyle = latest.getActiveStyle();
-            const norm = normalizeBlocksAgainstProfile(
-              saved.document.blocks,
-              latestStyle,
-              { migrateLegacyNum: true }
-            );
-            const reconciled = reconcileBlockIds(
-              latest.document.blocks,
-              norm.blocks
-            );
-            const nextXml =
-              saved.docXml === latest.odDocXml
-                ? latest.odDocXml
-                : serializeBlocksWithLineMap(reconciled, {
-                    profile: latestStyle,
-                  }).xml;
-            const nextDoc =
-              saved.docXml === latest.odDocXml
-                ? latest.document
-                : { ...saved.document, blocks: reconciled };
-            const contentChanged =
-              nextXml !== latest.odDocXml || !assetsUnchanged;
-            set({
-              document: nextDoc,
-              odManifest: saved.manifest,
-              odDocXml: nextXml,
-              odAssets: saved.assets,
-              odCorruptError: null,
-              pendingOdRecoveryDraft: null,
-              activeFileDeletedOnDisk: false,
-              isDirty: false,
-              lastSavedAt: new Date().toISOString(),
-              ...(contentChanged
-                ? { docContentVersion: latest.docContentVersion + 1 }
-                : {}),
-            });
-          }
-        } else if (commit.sameActiveFile) {
-          // User continued editing while save was in flight: preserve isDirty, activeFileDeletedOnDisk & newer edits
-          set({
-            odManifest: saved.manifest,
-            odAssets: { ...latest.odAssets, ...saved.assets },
-            pendingOdRecoveryDraft: null,
-            lastSavedAt: new Date().toISOString(),
-          });
-          scheduleAutoSaveIfNeeded(get);
-        }
+      const res = await fileSaveCoordinator.enqueue<{
+        ok: boolean;
+        warnings?: string[];
+        shouldRefreshTree?: boolean;
+      }>({
+        targetPath,
+        docId: initialDoc.id,
+        revision: initialRev,
+        forceWrite: initialDeleted,
+        execute: async () => {
+          const beforeWrite = get();
+          const canUpgrade =
+            beforeWrite.activeFilePath !== null &&
+            pathsEqual(beforeWrite.activeFilePath, targetPath) &&
+            beforeWrite.activeFileKind === "od" &&
+            beforeWrite.document.id === initialDoc.id &&
+            !beforeWrite.odCorruptError &&
+            beforeWrite.editRevision >= initialRev;
 
-        if (wasDeletedOnDisk && (commit.canClearDirtyAndDeleted || !commit.sameActiveFile)) {
-          await get().refreshFileTree();
-        }
-        if (!silent) {
-          if (saved.warnings.length > 0) {
-            get().showToast(
-              "info",
-              `已保存 ${get().activeFileName}（提示：${saved.warnings[0]}）`
-            );
-          } else {
-            get().showToast("success", `已保存 ${get().activeFileName}`);
-          }
-        }
-        return true;
-      } catch (e) {
-        get().showToast("error", `保存 .od 失败: ${String(e)}`);
-        return false;
-      }
-    }
+          const writeDoc = canUpgrade ? beforeWrite.document : initialDoc;
+          const writeRev = canUpgrade ? beforeWrite.editRevision : initialRev;
+          const writeTemplate = canUpgrade
+            ? beforeWrite.templateSnapshot
+            : initialTemplate;
+          const writeOverrides = canUpgrade
+            ? beforeWrite.docOverrides
+            : initialOverrides;
+          const writeWs = canUpgrade ? beforeWrite.workspacePath : initialWs;
+          const writeAssets = canUpgrade ? beforeWrite.odAssets : initialAssets;
+          const writeWasDeleted =
+            initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
 
-    try {
-      await writeTextFile(activeFilePath, rawText);
-      const latest = get();
-      const commit = evaluateSaveCommit(
-        { targetPath: activeFilePath, editRevision: saveRevision },
-        {
-          activeFilePath: latest.activeFilePath,
-          editRevision: latest.editRevision,
-        }
-      );
-      if (commit.canClearDirtyAndDeleted) {
-        set({
-          isDirty: false,
-          activeFileDeletedOnDisk: false,
-          lastSavedAt: new Date().toISOString(),
-        });
-      } else if (commit.sameActiveFile) {
-        set({
-          lastSavedAt: new Date().toISOString(),
-        });
-        scheduleAutoSaveIfNeeded(get);
-      }
-      if (wasDeletedOnDisk && (commit.canClearDirtyAndDeleted || !commit.sameActiveFile)) {
+          try {
+            const saved = await writeOdFile(
+              targetPath,
+              writeDoc,
+              writeTemplate,
+              writeOverrides,
+              writeWs,
+              targetPath,
+              writeAssets
+            );
+
+            const latest = get();
+            const commit = evaluateSaveCommit(
+              {
+                targetPath,
+                docId: writeDoc.id,
+                editRevision: writeRev,
+              },
+              {
+                activeFilePath: latest.activeFilePath,
+                activeFileKind: latest.activeFileKind,
+                docId: latest.document.id,
+                editRevision: latest.editRevision,
+                odCorruptError: latest.odCorruptError,
+              }
+            );
+
+            if (commit.canClearRecoveryDraft) {
+              cancelOdRecoveryTimer();
+              clearOdRecoveryDraft(targetPath, writeDoc.id);
+            }
+
+            if (commit.canClearDirtyAndDeleted) {
+              const assetsUnchanged =
+                (saved.assetsWritten === 0 && saved.assetsRemoved === 0) ||
+                buildAssetsCacheKey(saved.assets) ===
+                  buildAssetsCacheKey(latest.odAssets);
+              if (saved.docXml === latest.odDocXml && assetsUnchanged) {
+                set({
+                  odManifest: saved.manifest,
+                  odCorruptError: null,
+                  pendingOdRecoveryDraft: null,
+                  activeFileDeletedOnDisk: false,
+                  activeFileSyncUncertain: false,
+                  isDirty: false,
+                  lastSavedAt: new Date().toISOString(),
+                });
+              } else {
+                const latestStyle = latest.getActiveStyle();
+                const norm = normalizeBlocksAgainstProfile(
+                  saved.document.blocks,
+                  latestStyle,
+                  { migrateLegacyNum: true }
+                );
+                const reconciled = reconcileBlockIds(
+                  latest.document.blocks,
+                  norm.blocks
+                );
+                const nextXml =
+                  saved.docXml === latest.odDocXml
+                    ? latest.odDocXml
+                    : serializeBlocksWithLineMap(reconciled, {
+                        profile: latestStyle,
+                      }).xml;
+                const nextDoc =
+                  saved.docXml === latest.odDocXml
+                    ? latest.document
+                    : { ...saved.document, blocks: reconciled };
+                const contentChanged =
+                  nextXml !== latest.odDocXml || !assetsUnchanged;
+                set({
+                  document: nextDoc,
+                  odManifest: saved.manifest,
+                  odDocXml: nextXml,
+                  odAssets: saved.assets,
+                  odCorruptError: null,
+                  pendingOdRecoveryDraft: null,
+                  activeFileDeletedOnDisk: false,
+                  activeFileSyncUncertain: false,
+                  isDirty: false,
+                  lastSavedAt: new Date().toISOString(),
+                  ...(contentChanged
+                    ? { docContentVersion: latest.docContentVersion + 1 }
+                    : {}),
+                });
+              }
+              lastCommittedSave = {
+                docId: writeDoc.id,
+                path: targetPath,
+                revision: writeRev,
+              };
+            } else if (commit.sameDocument && commit.sameActiveFile) {
+              // User continued editing the same document while save was in flight:
+              // preserve isDirty, activeFileDeletedOnDisk, activeFileSyncUncertain,
+              // pendingOdRecoveryDraft & active recovery timer/drafts!
+              set({
+                odManifest: saved.manifest,
+                odAssets: { ...latest.odAssets, ...saved.assets },
+                lastSavedAt: new Date().toISOString(),
+              });
+              scheduleAutoSaveIfNeeded(get);
+            }
+
+            return {
+              ok: true,
+              warnings: saved.warnings,
+              shouldRefreshTree:
+                writeWasDeleted &&
+                (commit.canClearDirtyAndDeleted || !commit.sameActiveFile),
+            };
+          } catch (e) {
+            get().showToast("error", `保存 .od 失败: ${String(e)}`);
+            return { ok: false };
+          }
+        },
+      });
+
+      if (!res.ok) return false;
+      if (res.shouldRefreshTree) {
         await get().refreshFileTree();
       }
       if (!silent) {
-        get().showToast("success", `已保存 ${get().activeFileName}`);
+        if (res.warnings && res.warnings.length > 0) {
+          get().showToast(
+            "info",
+            `已保存 ${get().activeFileName}（提示：${res.warnings[0]}）`
+          );
+        } else {
+          get().showToast("success", `已保存 ${get().activeFileName}`);
+        }
       }
       return true;
-    } catch (e) {
-      get().showToast("error", `保存失败: ${String(e)}`);
-      return false;
     }
+
+    const targetPath = activeFilePath;
+    const initialDocId = document.id;
+    const initialKind = activeFileKind;
+    const initialRev = saveRevision;
+    const initialRawText = rawText;
+    const initialDeleted = wasDeletedOnDisk;
+
+    const textRes = await fileSaveCoordinator.enqueue<{
+      ok: boolean;
+      shouldRefreshTree?: boolean;
+    }>({
+      targetPath,
+      docId: initialDocId,
+      revision: initialRev,
+      forceWrite: initialDeleted,
+      execute: async () => {
+        const beforeWrite = get();
+        const canUpgrade =
+          beforeWrite.activeFilePath !== null &&
+          pathsEqual(beforeWrite.activeFilePath, targetPath) &&
+          beforeWrite.activeFileKind === initialKind &&
+          beforeWrite.document.id === initialDocId &&
+          beforeWrite.editRevision >= initialRev;
+
+        const writeRawText = canUpgrade ? beforeWrite.rawText : initialRawText;
+        const writeRev = canUpgrade ? beforeWrite.editRevision : initialRev;
+        const writeWasDeleted =
+          initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
+
+        try {
+          await writeTextFile(targetPath, writeRawText);
+          const latest = get();
+          const commit = evaluateSaveCommit(
+            {
+              targetPath,
+              docId: initialDocId,
+              editRevision: writeRev,
+            },
+            {
+              activeFilePath: latest.activeFilePath,
+              activeFileKind: latest.activeFileKind,
+              docId: latest.document.id,
+              editRevision: latest.editRevision,
+              odCorruptError: latest.odCorruptError,
+            }
+          );
+          if (commit.canClearDirtyAndDeleted) {
+            set({
+              isDirty: false,
+              activeFileDeletedOnDisk: false,
+              activeFileSyncUncertain: false,
+              lastSavedAt: new Date().toISOString(),
+            });
+            lastCommittedSave = {
+              docId: initialDocId,
+              path: targetPath,
+              revision: writeRev,
+            };
+          } else if (commit.sameDocument && commit.sameActiveFile) {
+            set({
+              lastSavedAt: new Date().toISOString(),
+            });
+            scheduleAutoSaveIfNeeded(get);
+          }
+          return {
+            ok: true,
+            shouldRefreshTree:
+              writeWasDeleted &&
+              (commit.canClearDirtyAndDeleted || !commit.sameActiveFile),
+          };
+        } catch (e) {
+          get().showToast("error", `保存失败: ${String(e)}`);
+          return { ok: false };
+        }
+      },
+    });
+
+    if (!textRes.ok) return false;
+    if (textRes.shouldRefreshTree) {
+      await get().refreshFileTree();
+    }
+    if (!silent) {
+      get().showToast("success", `已保存 ${get().activeFileName}`);
+    }
+    return true;
   },
 
   exportActiveDocx: async (explicitPath) => {

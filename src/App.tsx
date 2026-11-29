@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { DocumentCanvas } from "./components/DocumentCanvas";
@@ -10,13 +10,17 @@ import { TitleBar } from "./components/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { initPiSidecar } from "./lib/agentEngine";
 import {
+  getWorkspaceWatchStatus,
   isTauriRuntime,
   subscribeWorkspaceChanged,
   subscribeWorkspaceWatchError,
   unwatchWorkspace,
   watchWorkspace,
 } from "./lib/tauriBridge";
-import { startWorkspaceWatchSession } from "./lib/workspaceSync";
+import {
+  startWorkspaceWatchSession,
+  type WorkspaceWatchSessionHandle,
+} from "./lib/workspaceSync";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
@@ -24,6 +28,7 @@ export default function App() {
     nonce: number;
     blockId: string;
   } | null>(null);
+  const watchSessionRef = useRef<WorkspaceWatchSessionHandle | null>(null);
 
   const toast = useAppStore((s) => s.toast);
   const clearToast = useAppStore((s) => s.clearToast);
@@ -68,6 +73,7 @@ export default function App() {
       focusRefreshTimer = window.setTimeout(() => {
         focusRefreshTimer = null;
         if (!disposed && useAppStore.getState().workspacePath) {
+          void watchSessionRef.current?.checkHealth();
           void useAppStore.getState().refreshFileTree();
         }
       }, 120);
@@ -108,6 +114,7 @@ export default function App() {
       subscribeError: subscribeWorkspaceWatchError,
       watchWorkspace,
       unwatchWorkspace,
+      getWatchStatus: getWorkspaceWatchStatus,
       isDocumentVisible: () => document.visibilityState === "visible",
       getCurrentWorkspace: () => useAppStore.getState().workspacePath,
       onRefreshNeeded: () => useAppStore.getState().refreshFileTree(),
@@ -120,12 +127,19 @@ export default function App() {
           useAppStore.getState().setWorkspaceWatchDegraded(null);
         }
       },
+      onRebuildNeeded: () => {
+        useAppStore.getState().retryWorkspaceWatch();
+      },
       onUnwatchError: (err) => {
         console.error("[OneDoc] unwatchWorkspace failed:", err);
       },
     });
+    watchSessionRef.current = session;
 
     return () => {
+      if (watchSessionRef.current === session) {
+        watchSessionRef.current = null;
+      }
       session.dispose();
     };
   }, [workspacePath, workspaceWatchNonce]);

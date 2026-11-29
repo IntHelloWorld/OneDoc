@@ -635,6 +635,8 @@ export function FileTreeSidebar() {
                   <div className="font-medium">
                     {workspaceScanError.kind === "not_found"
                       ? "工作区目录不存在或已移除"
+                      : workspaceScanError.kind === "not_a_directory"
+                      ? "工作区路径不是有效目录"
                       : workspaceScanError.kind === "permission"
                       ? "工作区目录无访问权限"
                       : "工作区目录扫描异常"}

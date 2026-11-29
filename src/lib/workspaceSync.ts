@@ -1,13 +1,19 @@
 import type { FileKind, FileTreeNode } from "../types/workspace.ts";
 import {
   dirNamesEqualForPath,
+  getPathSeparatorForPath,
   getRelativeSegmentsWithinRoot,
+  isWindowsStylePath,
   isWorkspaceTrackedPath,
   normalizeFsPath,
   pathsEqual,
 } from "./pathUtils.ts";
 
-export type WorkspaceScanErrorKind = "not_found" | "permission" | "io";
+export type WorkspaceScanErrorKind =
+  | "not_found"
+  | "not_a_directory"
+  | "permission"
+  | "io_error";
 export type WorkspaceErrorKind = WorkspaceScanErrorKind | "watcher";
 
 export interface WorkspaceScanError {
@@ -24,14 +30,22 @@ export interface WorkspaceWatchDegraded {
 
 export interface WorkspaceChangedEventPayload {
   rootPath: string;
-  watchId?: number;
+  watchId: number;
 }
 
 export interface WorkspaceWatchErrorEventPayload {
   rootPath: string;
-  watchId?: number;
-  kind?: string;
+  watchId: number;
+  kind: string;
   message: string;
+}
+
+export interface WorkspaceWatchStatus {
+  watchId: number;
+  active: boolean;
+  state: string;
+  rootPath: string | null;
+  reason: string | null;
 }
 
 export interface DisplayFileTreeNode extends Omit<FileTreeNode, "children"> {
@@ -81,38 +95,34 @@ export function areFileTreesEqual(
   return true;
 }
 
+const STRUCTURED_ERROR_PREFIX_RE = /^\[([A-Z0-9_]+)\](?:\s|$)/;
+
+/**
+ * Strictly classify Rust workspace scan errors by their structured `[CODE]` prefix.
+ * Never guesses error kinds from OS error number substrings (e.g. `os error 3` vs `os error 32`).
+ */
 export function classifyWorkspaceScanError(
   err: unknown
 ): { kind: WorkspaceScanErrorKind; message: string } {
   const raw =
     err instanceof Error ? err.message : typeof err === "string" ? err : String(err);
   const message = raw.trim() || "未知文件系统错误";
-  const upper = message.toUpperCase();
-
-  if (
-    upper.includes("[WORKSPACE_NOT_FOUND]") ||
-    upper.includes("[NOT_FOUND]") ||
-    upper.includes("ENOENT") ||
-    message.includes("工作区目录不存在") ||
-    message.includes("工作区路径不是有效目录") ||
-    message.includes("os error 2") ||
-    message.includes("os error 3")
-  ) {
-    return { kind: "not_found", message };
+  const match = STRUCTURED_ERROR_PREFIX_RE.exec(message);
+  if (match) {
+    switch (match[1]) {
+      case "WORKSPACE_NOT_FOUND":
+        return { kind: "not_found", message };
+      case "NOT_A_DIRECTORY":
+        return { kind: "not_a_directory", message };
+      case "PERMISSION_DENIED":
+        return { kind: "permission", message };
+      case "IO_ERROR":
+        return { kind: "io_error", message };
+      default:
+        return { kind: "io_error", message };
+    }
   }
-
-  if (
-    upper.includes("[PERMISSION_DENIED]") ||
-    upper.includes("PERMISSIONDENIED") ||
-    upper.includes("EACCES") ||
-    upper.includes("EPERM") ||
-    message.includes("拒绝访问") ||
-    message.includes("os error 5")
-  ) {
-    return { kind: "permission", message };
-  }
-
-  return { kind: "io", message };
+  return { kind: "io_error", message };
 }
 
 export function classifyWorkspaceWatchError(
@@ -125,22 +135,33 @@ export function classifyWorkspaceWatchError(
 
   if (
     explicitKind === "not_found" ||
+    explicitKind === "not_a_directory" ||
     explicitKind === "permission" ||
-    explicitKind === "io" ||
+    explicitKind === "io_error" ||
     explicitKind === "watcher"
   ) {
     return { kind: explicitKind, message };
   }
 
-  const upper = message.toUpperCase();
-  if (upper.includes("[WATCHER_ERROR]")) {
-    return { kind: "watcher", message };
+  const match = STRUCTURED_ERROR_PREFIX_RE.exec(message);
+  if (match) {
+    switch (match[1]) {
+      case "WATCHER_ERROR":
+      case "WATCHER_CANCELLED":
+        return { kind: "watcher", message };
+      case "WORKSPACE_NOT_FOUND":
+        return { kind: "not_found", message };
+      case "NOT_A_DIRECTORY":
+        return { kind: "not_a_directory", message };
+      case "PERMISSION_DENIED":
+        return { kind: "permission", message };
+      case "IO_ERROR":
+        return { kind: "io_error", message };
+      default:
+        return { kind: "watcher", message };
+    }
   }
 
-  const scanClass = classifyWorkspaceScanError(message);
-  if (scanClass.kind === "not_found" || scanClass.kind === "permission") {
-    return scanClass;
-  }
   return { kind: "watcher", message };
 }
 
@@ -153,8 +174,10 @@ export interface WorkspaceSyncSnapshotState<
   activeFilePath: string | null;
   activeFileKind: FileKind | "welcome";
   activeFileDeletedOnDisk: boolean;
+  activeFileSyncUncertain: boolean;
   isDirty: boolean;
   workspaceScanError: WorkspaceScanError | null;
+  workspaceWatchDegraded?: WorkspaceWatchDegraded | null;
 }
 
 export interface WorkspaceScanSuccessOutcome<
@@ -166,6 +189,7 @@ export interface WorkspaceScanSuccessOutcome<
     fileTree: FileTreeNode[];
     attachedFiles: TAttached[];
     activeFileDeletedOnDisk: boolean;
+    activeFileSyncUncertain: boolean;
     isDirty: boolean;
     workspaceScanError: WorkspaceScanError | null;
   }> | null;
@@ -187,9 +211,10 @@ export function computeWorkspaceScanSuccess<
   );
   const attachedChanged = nextAttached.length !== state.attachedFiles.length;
 
-  // Preserve activeFileDeletedOnDisk by default: scanning an unrelated workspace
-  // MUST NEVER clear deletion protection that belongs to the active file.
+  // Preserve activeFileDeletedOnDisk & activeFileSyncUncertain by default:
+  // scanning an unrelated workspace MUST NEVER clear protection belonging to the active file.
   let nextDeletedOnDisk = state.activeFileDeletedOnDisk;
+  let nextSyncUncertain = state.activeFileSyncUncertain;
   let markDirty = false;
   let shouldCancelAutoSave = false;
 
@@ -197,6 +222,7 @@ export function computeWorkspaceScanSuccess<
     const exists = existingPaths.has(normalizeFsPath(state.activeFilePath));
     if (!exists) {
       nextDeletedOnDisk = true;
+      nextSyncUncertain = false;
       if (!state.activeFileDeletedOnDisk) {
         shouldCancelAutoSave = true;
         if (
@@ -209,12 +235,23 @@ export function computeWorkspaceScanSuccess<
       }
     } else {
       nextDeletedOnDisk = false;
+      const watchStillDegradedForActive =
+        Boolean(state.workspaceWatchDegraded) &&
+        isWorkspaceTrackedPath(
+          state.activeFilePath,
+          state.workspaceWatchDegraded!.workspacePath
+        );
+      if (!watchStillDegradedForActive) {
+        nextSyncUncertain = false;
+      }
     }
   }
 
   const treeChanged = !areFileTreesEqual(state.fileTree, tree);
   const deletedStateChanged =
     nextDeletedOnDisk !== state.activeFileDeletedOnDisk;
+  const uncertainStateChanged =
+    nextSyncUncertain !== state.activeFileSyncUncertain;
   const clearScanError = state.workspaceScanError !== null;
 
   if (
@@ -222,6 +259,7 @@ export function computeWorkspaceScanSuccess<
     treeChanged ||
     attachedChanged ||
     deletedStateChanged ||
+    uncertainStateChanged ||
     markDirty ||
     clearScanError
   ) {
@@ -233,6 +271,9 @@ export function computeWorkspaceScanSuccess<
         ...(attachedChanged ? { attachedFiles: nextAttached } : {}),
         ...(deletedStateChanged
           ? { activeFileDeletedOnDisk: nextDeletedOnDisk }
+          : {}),
+        ...(uncertainStateChanged
+          ? { activeFileSyncUncertain: nextSyncUncertain }
           : {}),
         ...(markDirty ? { isDirty: true } : {}),
         ...(clearScanError ? { workspaceScanError: null } : {}),
@@ -250,6 +291,7 @@ export interface WorkspaceScanFailureOutcome {
   patch: Partial<{
     fileTree: FileTreeNode[];
     activeFileDeletedOnDisk: boolean;
+    activeFileSyncUncertain: boolean;
     isDirty: boolean;
     workspaceScanError: WorkspaceScanError | null;
   }>;
@@ -275,26 +317,34 @@ export function computeWorkspaceScanFailure<
     prev.kind !== nextError.kind ||
     !pathsEqual(prev.workspacePath, nextError.workspacePath);
 
+  const rootMissing = kind === "not_found" || kind === "not_a_directory";
   let nextDeletedOnDisk = state.activeFileDeletedOnDisk;
+  let nextSyncUncertain = state.activeFileSyncUncertain;
   let markDirty = false;
 
-  if (
-    kind === "not_found" &&
-    state.activeFilePath &&
-    isWorkspaceTrackedPath(state.activeFilePath, ws)
-  ) {
-    nextDeletedOnDisk = true;
-    if (
-      state.activeFileKind === "od" ||
-      state.activeFileKind === "md" ||
-      state.activeFileKind === "txt"
-    ) {
-      markDirty = true;
+  if (state.activeFilePath && isWorkspaceTrackedPath(state.activeFilePath, ws)) {
+    if (rootMissing) {
+      nextDeletedOnDisk = true;
+      nextSyncUncertain = false;
+      if (
+        state.activeFileKind === "od" ||
+        state.activeFileKind === "md" ||
+        state.activeFileKind === "txt"
+      ) {
+        markDirty = true;
+      }
+    } else {
+      // Permission / IO error: do NOT falsely mark file deleted or wipe fileTree,
+      // but mark active file's disk state uncertain so switching workspaces cannot
+      // accidentally re-enable auto-save for it.
+      nextSyncUncertain = true;
     }
   }
 
   const deletedStateChanged =
     nextDeletedOnDisk !== state.activeFileDeletedOnDisk;
+  const uncertainStateChanged =
+    nextSyncUncertain !== state.activeFileSyncUncertain;
 
   return {
     error: nextError,
@@ -302,11 +352,12 @@ export function computeWorkspaceScanFailure<
     shouldNotifyToast,
     patch: {
       workspaceScanError: nextError,
-      ...(kind === "not_found" && state.fileTree.length > 0
-        ? { fileTree: [] }
-        : {}),
+      ...(rootMissing && state.fileTree.length > 0 ? { fileTree: [] } : {}),
       ...(deletedStateChanged
         ? { activeFileDeletedOnDisk: nextDeletedOnDisk }
+        : {}),
+      ...(uncertainStateChanged
+        ? { activeFileSyncUncertain: nextSyncUncertain }
         : {}),
       ...(markDirty ? { isDirty: true } : {}),
     },
@@ -319,6 +370,7 @@ export interface AutoSaveGuardState {
   activeFilePath: string | null;
   activeFileKind: FileKind | "welcome";
   activeFileDeletedOnDisk: boolean;
+  activeFileSyncUncertain: boolean;
   odCorruptError: string | null;
   workspacePath: string | null;
   workspaceScanError: WorkspaceScanError | null;
@@ -332,6 +384,7 @@ export function canScheduleAutoSave(state: AutoSaveGuardState): boolean {
     !state.isDirty ||
     !state.activeFilePath ||
     state.activeFileDeletedOnDisk ||
+    state.activeFileSyncUncertain ||
     !state.isTauri
   ) {
     return false;
@@ -368,42 +421,210 @@ export function canScheduleAutoSave(state: AutoSaveGuardState): boolean {
 }
 
 export interface SaveCommitSnapshot {
-  targetPath: string;
+  targetPath: string | null;
+  docId: string;
   editRevision: number;
+  isSaveAs?: boolean;
 }
 
 export interface SaveCommitCurrentState {
   activeFilePath: string | null;
+  activeFileKind: FileKind | "welcome";
+  docId: string;
   editRevision: number;
+  odCorruptError: string | null;
 }
 
 export interface SaveCommitDecision {
+  sameDocument: boolean;
   sameActiveFile: boolean;
   sameEditRevision: boolean;
+  canBindSaveAsPath: boolean;
   canClearDirtyAndDeleted: boolean;
+  canClearRecoveryDraft: boolean;
 }
 
 export function evaluateSaveCommit(
   snapshot: SaveCommitSnapshot,
   current: SaveCommitCurrentState
 ): SaveCommitDecision {
+  const sameDocument = current.docId === snapshot.docId;
+
+  if (snapshot.isSaveAs) {
+    const sameActiveFile =
+      current.activeFilePath === null && current.activeFileKind === "od";
+    const canBindSaveAsPath = sameDocument && sameActiveFile;
+    const sameEditRevision =
+      canBindSaveAsPath && current.editRevision === snapshot.editRevision;
+    const canClearDirtyAndDeleted = sameEditRevision;
+    const canClearRecoveryDraft =
+      canClearDirtyAndDeleted && current.odCorruptError === null;
+    return {
+      sameDocument,
+      sameActiveFile,
+      sameEditRevision,
+      canBindSaveAsPath,
+      canClearDirtyAndDeleted,
+      canClearRecoveryDraft,
+    };
+  }
+
   const sameActiveFile =
+    snapshot.targetPath !== null &&
     current.activeFilePath !== null &&
     pathsEqual(current.activeFilePath, snapshot.targetPath);
   const sameEditRevision =
-    sameActiveFile && current.editRevision === snapshot.editRevision;
+    sameDocument && sameActiveFile && current.editRevision === snapshot.editRevision;
+  const canClearDirtyAndDeleted = sameEditRevision;
+  const canClearRecoveryDraft =
+    canClearDirtyAndDeleted && current.odCorruptError === null;
   return {
+    sameDocument,
     sameActiveFile,
     sameEditRevision,
-    canClearDirtyAndDeleted: sameActiveFile && sameEditRevision,
+    canBindSaveAsPath: false,
+    canClearDirtyAndDeleted,
+    canClearRecoveryDraft,
   };
 }
 
+// ============================================================================
+// Per-Target-File Serialized Save Coordinator (B01)
+// ============================================================================
+
+export interface FileSaveJob<TResult> {
+  targetPath: string;
+  docId: string;
+  revision: number;
+  forceWrite?: boolean;
+  execute: () => Promise<TResult>;
+}
+
+interface SaveWaiter<TResult> {
+  resolve: (value: TResult) => void;
+  reject: (err: unknown) => void;
+}
+
+interface ActiveSaveEntry<TResult> {
+  docId: string;
+  revision: number;
+  forceWrite: boolean;
+  job: FileSaveJob<TResult>;
+  waiters: SaveWaiter<TResult>[];
+}
+
+interface FileSaveSlot {
+  running: ActiveSaveEntry<unknown> | null;
+  queue: ActiveSaveEntry<unknown>[];
+}
+
 /**
- * Single-flight workspace scan coordinator:
- * - At most 1 in-flight scan for the active workspace root
- * - At most 1 coalesced trailing rescan flag if refreshes arrive during a scan
- * - Switching roots invalidates older generations so stale root results/errors never commit
+ * Serializes all disk writes targeting the same normalized file path.
+ * - At most 1 disk write is in-flight per target path at any instant, so an older
+ *   slow write can NEVER complete after and overwrite a newer write on disk.
+ * - While a write is in-flight, newer save requests for the same document & path
+ *   coalesce into a single pending latest write, and all waiting callers resolve
+ *   only when that superseding write finishes.
+ */
+export class FileSaveCoordinator {
+  private readonly slots = new Map<string, FileSaveSlot>();
+
+  enqueue<TResult>(job: FileSaveJob<TResult>): Promise<TResult> {
+    const key = normalizeFsPath(job.targetPath);
+    let slot = this.slots.get(key);
+    if (!slot) {
+      slot = { running: null, queue: [] };
+      this.slots.set(key, slot);
+    }
+
+    return new Promise<TResult>((resolve, reject) => {
+      const waiter: SaveWaiter<TResult> = { resolve, reject };
+
+      if (!slot!.running) {
+        const entry: ActiveSaveEntry<TResult> = {
+          docId: job.docId,
+          revision: job.revision,
+          forceWrite: Boolean(job.forceWrite),
+          job,
+          waiters: [waiter],
+        };
+        slot!.running = entry as ActiveSaveEntry<unknown>;
+        void this.drain(key, slot!);
+        return;
+      }
+
+      // Join identical in-flight write if no newer write is queued and forceWrite is not requested
+      if (
+        slot!.queue.length === 0 &&
+        slot!.running.docId === job.docId &&
+        slot!.running.revision === job.revision &&
+        !job.forceWrite
+      ) {
+        slot!.running.waiters.push(waiter as SaveWaiter<unknown>);
+        return;
+      }
+
+      // Coalesce pending writes for the same document targeting this path into the latest revision
+      const tail = slot!.queue[slot!.queue.length - 1];
+      if (tail && tail.docId === job.docId) {
+        if (job.revision >= tail.revision || job.forceWrite) {
+          tail.job = job as FileSaveJob<unknown>;
+          tail.revision = Math.max(tail.revision, job.revision);
+        }
+        tail.forceWrite = tail.forceWrite || Boolean(job.forceWrite);
+        tail.waiters.push(waiter as SaveWaiter<unknown>);
+        return;
+      }
+
+      const queued: ActiveSaveEntry<TResult> = {
+        docId: job.docId,
+        revision: job.revision,
+        forceWrite: Boolean(job.forceWrite),
+        job,
+        waiters: [waiter],
+      };
+      slot!.queue.push(queued as ActiveSaveEntry<unknown>);
+    });
+  }
+
+  hasPendingOrRunning(targetPath: string | null | undefined): boolean {
+    if (!targetPath) return false;
+    const slot = this.slots.get(normalizeFsPath(targetPath));
+    return Boolean(slot && (slot.running !== null || slot.queue.length > 0));
+  }
+
+  private async drain(key: string, slot: FileSaveSlot): Promise<void> {
+    try {
+      while (slot.running) {
+        const current = slot.running;
+        try {
+          const result = await current.job.execute();
+          for (const w of current.waiters) {
+            w.resolve(result);
+          }
+        } catch (err) {
+          for (const w of current.waiters) {
+            w.reject(err);
+          }
+        }
+
+        const next = slot.queue.shift() ?? null;
+        slot.running = next;
+      }
+    } finally {
+      if (!slot.running && slot.queue.length === 0 && this.slots.get(key) === slot) {
+        this.slots.delete(key);
+      }
+    }
+  }
+}
+
+/**
+ * Single-flight workspace scan coordinator (M05):
+ * - Separates user-requested `targetRootKey` from currently displayed root (`getCurrentWorkspace`)
+ * - Stale-root `refresh(A)` is ignored when `targetRootKey` has already moved to `B`,
+ *   so an old-root refresh can NEVER cancel or supersede an in-flight `load(B)`
+ * - Same-root `load(A)` and `refresh(A)` share one in-flight slot + one coalesced rescan flag
  */
 export interface WorkspaceScanCoordinatorHooks {
   scan: (rootPath: string) => Promise<FileTreeNode[]>;
@@ -425,6 +646,8 @@ interface ScanSlot {
   rootPath: string;
   rootKey: string;
   pendingRescan: boolean;
+  pendingForceSetTree: boolean;
+  pendingIsLoad: boolean;
   forceSetTree: boolean;
   isLoad: boolean;
   promise: Promise<boolean>;
@@ -432,7 +655,7 @@ interface ScanSlot {
 
 export class WorkspaceScanCoordinator {
   private generation = 0;
-  private activeRootKey: string | null = null;
+  private targetRootKey: string | null = null;
   private inFlight: ScanSlot | null = null;
   private readonly hooks: WorkspaceScanCoordinatorHooks;
 
@@ -442,13 +665,42 @@ export class WorkspaceScanCoordinator {
 
   async load(rootPath: string): Promise<boolean> {
     const rootKey = normalizeFsPath(rootPath);
+
+    // Coalesce same-root load onto active in-flight slot (load or refresh) instead of spawning parallel scans
+    if (
+      this.inFlight &&
+      this.inFlight.rootKey === rootKey &&
+      this.inFlight.gen === this.generation
+    ) {
+      this.targetRootKey = rootKey;
+      this.inFlight.pendingRescan = true;
+      this.inFlight.pendingForceSetTree = true;
+      this.inFlight.pendingIsLoad = true;
+      return this.inFlight.promise;
+    }
+
     const gen = ++this.generation;
-    this.activeRootKey = rootKey;
+    this.targetRootKey = rootKey;
     return this.startSlot(gen, rootPath, rootKey, true, true);
   }
 
   async refresh(rootPath: string): Promise<boolean> {
     const rootKey = normalizeFsPath(rootPath);
+
+    // If the user has already requested a different target root (e.g. load(B) is in-flight
+    // while displayed root is still A), ignore refresh(A) instead of cancelling load(B).
+    if (this.targetRootKey !== null && this.targetRootKey !== rootKey) {
+      return false;
+    }
+
+    if (this.targetRootKey === null) {
+      const displayed = this.hooks.getCurrentWorkspace();
+      if (!displayed || normalizeFsPath(displayed) !== rootKey) {
+        return false;
+      }
+      this.targetRootKey = rootKey;
+    }
+
     if (
       this.inFlight &&
       this.inFlight.rootKey === rootKey &&
@@ -458,10 +710,6 @@ export class WorkspaceScanCoordinator {
       return this.inFlight.promise;
     }
 
-    if (this.activeRootKey !== rootKey) {
-      this.generation += 1;
-      this.activeRootKey = rootKey;
-    }
     return this.startSlot(this.generation, rootPath, rootKey, false, false);
   }
 
@@ -477,6 +725,8 @@ export class WorkspaceScanCoordinator {
       rootPath,
       rootKey,
       pendingRescan: false,
+      pendingForceSetTree: false,
+      pendingIsLoad: false,
       forceSetTree,
       isLoad,
       promise: Promise.resolve(false),
@@ -490,42 +740,52 @@ export class WorkspaceScanCoordinator {
       try {
         do {
           slot.pendingRescan = false;
+          const runForce = currentForce;
+          const runIsLoad = currentIsLoad;
+          currentForce = false;
+          currentIsLoad = false;
+
           try {
             const tree = await this.hooks.scan(slot.rootPath);
             if (slot.gen !== this.generation) {
               return false;
             }
-            if (!currentIsLoad) {
+            if (!runIsLoad) {
               const curWs = this.hooks.getCurrentWorkspace();
               if (!curWs || !pathsEqual(curWs, slot.rootPath)) {
                 return false;
               }
             }
             this.hooks.onSuccess(slot.rootPath, tree, {
-              forceSetTree: currentForce,
-              isLoad: currentIsLoad,
+              forceSetTree: runForce,
+              isLoad: runIsLoad,
             });
             lastOk = true;
           } catch (err) {
             if (slot.gen !== this.generation) {
               return false;
             }
-            if (!currentIsLoad) {
+            if (!runIsLoad) {
               const curWs = this.hooks.getCurrentWorkspace();
               if (!curWs || !pathsEqual(curWs, slot.rootPath)) {
                 return false;
               }
             }
-            this.hooks.onError(slot.rootPath, err, { isLoad: currentIsLoad });
+            this.hooks.onError(slot.rootPath, err, { isLoad: runIsLoad });
             lastOk = false;
-            if (currentIsLoad) {
-              const fallbackWs = this.hooks.getCurrentWorkspace();
-              this.activeRootKey = fallbackWs ? normalizeFsPath(fallbackWs) : null;
+            if (runIsLoad && !slot.pendingRescan) {
+              const displayedWs = this.hooks.getCurrentWorkspace();
+              this.targetRootKey = displayedWs ? normalizeFsPath(displayedWs) : null;
               return false;
             }
           }
-          currentForce = false;
-          currentIsLoad = false;
+
+          if (slot.pendingRescan) {
+            currentForce = slot.pendingForceSetTree;
+            currentIsLoad = slot.pendingIsLoad;
+            slot.pendingForceSetTree = false;
+            slot.pendingIsLoad = false;
+          }
         } while (slot.pendingRescan && slot.gen === this.generation);
 
         return lastOk;
@@ -542,13 +802,15 @@ export class WorkspaceScanCoordinator {
 }
 
 /**
- * Coordinated lifecycle session for workspace watcher + event subscription + calibration scan.
- * Enforces P1-01 (paired watch/unwatch token even when disposed before watch resolves) and
- * P1-02 (subscribe -> watch -> calibration snapshot scan, unified degraded fallback).
+ * Coordinated lifecycle session for workspace watcher + event subscription + calibration scan + health check.
+ * Enforces P1-01 (paired watch/unwatch token), P1-02 (subscribe -> watch -> calibration), and M03
+ * (preserve startup-phase runtime errors per token, verify active status before clearing degraded state,
+ * and detect detached backend handles via `getWatchStatus` to degrade and rebuild).
  */
 export interface WorkspaceWatchSessionOptions {
   rootPath: string;
   pollIntervalMs?: number;
+  healthCheckIntervalMs?: number;
   subscribeChanged: (
     handler: (payload: WorkspaceChangedEventPayload) => void
   ) => Promise<() => void>;
@@ -557,11 +819,13 @@ export interface WorkspaceWatchSessionOptions {
   ) => Promise<() => void>;
   watchWorkspace: (rootPath: string) => Promise<number>;
   unwatchWorkspace: (watchId: number) => Promise<boolean | void>;
+  getWatchStatus: (watchId: number) => Promise<WorkspaceWatchStatus>;
   isDocumentVisible: () => boolean;
   getCurrentWorkspace: () => string | null;
   onRefreshNeeded: (rootPath: string) => void | Promise<unknown>;
   onDegraded: (degraded: WorkspaceWatchDegraded) => void;
   onHealthy: (rootPath: string) => void;
+  onRebuildNeeded?: (rootPath: string, status: WorkspaceWatchStatus) => void;
   onUnwatchError?: (err: unknown) => void;
   setIntervalFn?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
   clearIntervalFn?: (id: ReturnType<typeof setInterval>) => void;
@@ -569,6 +833,7 @@ export interface WorkspaceWatchSessionOptions {
 
 export interface WorkspaceWatchSessionHandle {
   ready: Promise<void>;
+  checkHealth: () => Promise<boolean>;
   dispose: () => void;
 }
 
@@ -576,19 +841,36 @@ export function startWorkspaceWatchSession(
   opts: WorkspaceWatchSessionOptions
 ): WorkspaceWatchSessionHandle {
   const pollMs = opts.pollIntervalMs ?? 2500;
+  const healthMs = opts.healthCheckIntervalMs ?? 15000;
   const setIntervalFn = opts.setIntervalFn ?? setInterval;
   const clearIntervalFn = opts.clearIntervalFn ?? clearInterval;
 
   let disposed = false;
   let watchToken: number | null = null;
+  let tokenDegraded = false;
+  let rebuildTriggered = false;
   let unlistenChanged: (() => void) | null = null;
   let unlistenError: (() => void) | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let healthTimer: ReturnType<typeof setInterval> | null = null;
+  let healthCheckInFlight: Promise<boolean> | null = null;
+
+  const startupErrorsByToken = new Map<
+    number,
+    { kind: WorkspaceErrorKind; message: string }
+  >();
 
   const stopPolling = () => {
     if (pollTimer !== null) {
       clearIntervalFn(pollTimer);
       pollTimer = null;
+    }
+  };
+
+  const stopHealthCheck = () => {
+    if (healthTimer !== null) {
+      clearIntervalFn(healthTimer);
+      healthTimer = null;
     }
   };
 
@@ -606,6 +888,7 @@ export function startWorkspaceWatchSession(
     const curWs = opts.getCurrentWorkspace();
     if (!curWs || !pathsEqual(curWs, opts.rootPath)) return;
 
+    stopHealthCheck();
     opts.onDegraded({
       kind,
       message,
@@ -622,21 +905,104 @@ export function startWorkspaceWatchSession(
           opts.isDocumentVisible()
         ) {
           void opts.onRefreshNeeded(opts.rootPath);
+          if (watchToken !== null) {
+            void checkHealth();
+          }
         }
       }, pollMs);
     }
   };
+
+  const startHealthCheck = () => {
+    if (disposed || healthMs <= 0 || healthTimer !== null) return;
+    healthTimer = setIntervalFn(() => {
+      if (disposed) return;
+      const activeWs = opts.getCurrentWorkspace();
+      if (
+        activeWs &&
+        pathsEqual(activeWs, opts.rootPath) &&
+        opts.isDocumentVisible() &&
+        watchToken !== null
+      ) {
+        void checkHealth();
+      }
+    }, healthMs);
+  };
+
+  const handleDetachedStatus = (
+    status: WorkspaceWatchStatus,
+    triggerRefresh: boolean
+  ) => {
+    tokenDegraded = true;
+    watchToken = null;
+    const detail = status.reason || `状态 ${status.state}`;
+    enterDegraded(
+      "watcher",
+      `文件监听句柄已失联（已降级为定时轮询并触发重建）：${detail}`
+    );
+    if (triggerRefresh) {
+      void opts.onRefreshNeeded(opts.rootPath);
+    }
+    if (!rebuildTriggered) {
+      const curWs = opts.getCurrentWorkspace();
+      if (curWs && pathsEqual(curWs, opts.rootPath)) {
+        rebuildTriggered = true;
+        opts.onRebuildNeeded?.(opts.rootPath, status);
+      }
+    }
+  };
+
+  const checkHealthInternal = (triggerRefreshOnDetach: boolean): Promise<boolean> => {
+    if (disposed || watchToken === null) {
+      return Promise.resolve(false);
+    }
+    if (healthCheckInFlight) {
+      return healthCheckInFlight;
+    }
+
+    const tokenToCheck = watchToken;
+    let task: Promise<boolean> | null = null;
+    task = (async () => {
+      try {
+        const status = await opts.getWatchStatus(tokenToCheck);
+        if (disposed || watchToken !== tokenToCheck) {
+          return false;
+        }
+        if (status.active) {
+          return true;
+        }
+        handleDetachedStatus(status, triggerRefreshOnDetach);
+        return false;
+      } catch (err) {
+        if (disposed || watchToken !== tokenToCheck) {
+          return false;
+        }
+        tokenDegraded = true;
+        const classified = classifyWorkspaceWatchError(err, "watcher");
+        enterDegraded(
+          classified.kind,
+          `文件监听状态核对失败（已降级为定时轮询）：${classified.message}`
+        );
+        return false;
+      } finally {
+        if (healthCheckInFlight === task) {
+          healthCheckInFlight = null;
+        }
+      }
+    })();
+
+    healthCheckInFlight = task;
+    return task;
+  };
+
+  const checkHealth = (): Promise<boolean> => checkHealthInternal(true);
 
   const ready = (async () => {
     // Step 1: Subscribe to watcher events BEFORE starting native watcher (closes P1-02 gap)
     try {
       const fnChanged = await opts.subscribeChanged((payload) => {
         if (disposed) return;
-        if (
-          watchToken !== null &&
-          payload.watchId !== undefined &&
-          payload.watchId !== watchToken
-        ) {
+        if (watchToken !== null && payload.watchId !== watchToken) {
           return;
         }
         const curWs = opts.getCurrentWorkspace();
@@ -652,26 +1018,37 @@ export function startWorkspaceWatchSession(
 
       const fnError = await opts.subscribeError((payload) => {
         if (disposed) return;
-        if (
-          watchToken !== null &&
-          payload.watchId !== undefined &&
-          payload.watchId !== watchToken
-        ) {
+        if (watchToken !== null && payload.watchId !== watchToken) {
           return;
         }
         const curWs = opts.getCurrentWorkspace();
-        if (!curWs || !pathsEqual(payload.rootPath, curWs)) {
+        if (
+          !curWs ||
+          !pathsEqual(payload.rootPath, opts.rootPath) ||
+          !pathsEqual(payload.rootPath, curWs)
+        ) {
           return;
         }
         const classified = classifyWorkspaceWatchError(
           payload.message,
           payload.kind
         );
-        enterDegraded(
-          classified.kind,
-          `工作区监听异常（已降级为定时轮询）：${classified.message}`
-        );
-        if (classified.kind === "not_found") {
+        const degradedMessage = `工作区监听异常（已降级为定时轮询）：${classified.message}`;
+        if (watchToken === null) {
+          // Startup-phase runtime error: record keyed by watchId so resolving watchWorkspace
+          // with this same token can NEVER erase degraded state / polling.
+          startupErrorsByToken.set(payload.watchId, {
+            kind: classified.kind,
+            message: degradedMessage,
+          });
+        } else {
+          tokenDegraded = true;
+        }
+        enterDegraded(classified.kind, degradedMessage);
+        if (
+          classified.kind === "not_found" ||
+          classified.kind === "not_a_directory"
+        ) {
           void opts.onRefreshNeeded(opts.rootPath);
         }
       });
@@ -718,19 +1095,42 @@ export function startWorkspaceWatchSession(
     }
 
     watchToken = token;
+
+    // Step 2b (M03): If this exact watch token already emitted a runtime error during startup,
+    // keep degraded mode & polling active — NEVER clear back to healthy!
+    const startupErrForToken = startupErrorsByToken.get(token);
+    if (startupErrForToken) {
+      tokenDegraded = true;
+      enterDegraded(startupErrForToken.kind, startupErrForToken.message);
+      await opts.onRefreshNeeded(opts.rootPath);
+      return;
+    }
+
+    // Step 2c (M03): Verify the newly registered token is actually alive on backend before marking healthy.
+    const alive = await checkHealthInternal(false);
+    if (disposed || !alive || tokenDegraded) {
+      if (!disposed) {
+        await opts.onRefreshNeeded(opts.rootPath);
+      }
+      return;
+    }
+
     stopPolling();
     opts.onHealthy(opts.rootPath);
+    startHealthCheck();
 
-    // Step 3: Run calibration snapshot scan AFTER watch is active so zero events are missed (P1-02)
+    // Step 3: Run calibration snapshot scan AFTER watch is verified active so zero events are missed (P1-02)
     await opts.onRefreshNeeded(opts.rootPath);
   })();
 
   return {
     ready,
+    checkHealth,
     dispose: () => {
       if (disposed) return;
       disposed = true;
       stopPolling();
+      stopHealthCheck();
       cleanupListeners();
       const tokenToStop = watchToken;
       watchToken = null;
@@ -800,7 +1200,11 @@ function insertGhostDeletedNode(
 
   const [dirName, ...rest] = relSegs;
   const isPosixRoot = parentPath === "/";
-  const cleanParent = isPosixRoot ? "" : parentPath.replace(/[\\/]+$/, "");
+  const cleanParent = isPosixRoot
+    ? ""
+    : isWindowsStylePath(parentPath)
+    ? parentPath.replace(/[\\/]+$/, "")
+    : parentPath.replace(/\/+$/, "");
   const dirPath = isPosixRoot
     ? `/${dirName}`
     : cleanParent
@@ -877,8 +1281,7 @@ export function buildDisplayFileTree(
     return fileTree;
   }
 
-  const sep =
-    workspacePath.includes("/") && !workspacePath.includes("\\") ? "/" : "\\";
+  const sep = getPathSeparatorForPath(workspacePath);
   const relPath = relSegs.join("/");
   const displayName = relSegs[relSegs.length - 1] || activeFileName;
   const ghostFile: DisplayFileTreeNode = {
