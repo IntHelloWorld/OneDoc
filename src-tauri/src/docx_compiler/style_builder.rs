@@ -1,0 +1,402 @@
+use crate::models::{StyleProfile, TextRun, TextStyleSpec};
+use crate::ooxml::color::{clean_hex, has_visible_color};
+use crate::ooxml::spec::{map_align, pt_to_half_pt, pt_to_twips, W_NS};
+use crate::ooxml::xml_writer::{
+    end_el, finish_writer, new_writer, start_el, write_empty, write_text_el, write_xml_decl,
+};
+use quick_xml::Writer;
+use std::io::Cursor;
+pub(super) fn write_rpr_from_spec(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+    override_bold: Option<bool>,
+    override_italic: Option<bool>,
+    override_underline: Option<bool>,
+    override_color: Option<&str>,
+    is_code: bool,
+) -> Result<(), String> {
+    start_el(w, "w:rPr", &[])?;
+    let font_en = if is_code { "Consolas" } else { &spec.font_en };
+    let font_zh = &spec.font_zh;
+    write_empty(
+        w,
+        "w:rFonts",
+        &[
+            ("w:ascii", font_en),
+            ("w:hAnsi", font_en),
+            ("w:eastAsia", font_zh),
+            ("w:cs", font_en),
+        ],
+    )?;
+
+    let bold = override_bold.unwrap_or(spec.bold);
+    if bold {
+        write_empty(w, "w:b", &[])?;
+        write_empty(w, "w:bCs", &[])?;
+    } else if override_bold == Some(false) {
+        write_empty(w, "w:b", &[("w:val", "0")])?;
+    }
+
+    let italic = override_italic.unwrap_or(spec.italic);
+    if italic {
+        write_empty(w, "w:i", &[])?;
+        write_empty(w, "w:iCs", &[])?;
+    }
+
+    if override_underline == Some(true) {
+        write_empty(w, "w:u", &[("w:val", "single")])?;
+    }
+
+    let color_hex = override_color
+        .map(|c| clean_hex(c, "1E293B"))
+        .unwrap_or_else(|| clean_hex(&spec.color, "1E293B"));
+    write_empty(w, "w:color", &[("w:val", &color_hex)])?;
+
+    let sz_pt = if is_code {
+        (spec.size_pt - 1.0).max(8.5)
+    } else {
+        spec.size_pt
+    };
+    let half_pt = pt_to_half_pt(sz_pt).to_string();
+    write_empty(w, "w:sz", &[("w:val", &half_pt)])?;
+    write_empty(w, "w:szCs", &[("w:val", &half_pt)])?;
+
+    if is_code {
+        write_empty(
+            w,
+            "w:shd",
+            &[
+                ("w:val", "clear"),
+                ("w:color", "auto"),
+                ("w:fill", "F1F5F9"),
+            ],
+        )?;
+    }
+    end_el(w, "w:rPr")
+}
+
+pub(super) fn write_ppr_from_spec(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+    style_id: Option<&str>,
+    override_indent: Option<bool>,
+    override_align: Option<&str>,
+) -> Result<(), String> {
+    start_el(w, "w:pPr", &[])?;
+    if let Some(sid) = style_id {
+        write_empty(w, "w:pStyle", &[("w:val", sid)])?;
+    }
+    if spec.keep_with_next.unwrap_or(false) {
+        write_empty(w, "w:keepNext", &[])?;
+        write_empty(w, "w:keepLines", &[])?;
+    }
+
+    if spec.border_bottom.unwrap_or(false) {
+        start_el(w, "w:pBdr", &[])?;
+        write_empty(
+            w,
+            "w:bottom",
+            &[
+                ("w:val", "single"),
+                ("w:sz", "6"),
+                ("w:space", "4"),
+                ("w:color", "CBD5E1"),
+            ],
+        )?;
+        end_el(w, "w:pBdr")?;
+    }
+
+    if let Some(bg) = &spec.background_color {
+        if has_visible_color(bg) {
+            let fill = clean_hex(bg, "F8FAFC");
+            write_empty(
+                w,
+                "w:shd",
+                &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
+            )?;
+        }
+    }
+
+    let before = pt_to_twips(spec.space_before_pt).to_string();
+    let after = pt_to_twips(spec.space_after_pt).to_string();
+    if spec.line_spacing_rule == "exact" {
+        let line = pt_to_twips(spec.line_spacing_value).to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "exact"),
+            ],
+        )?;
+    } else {
+        let line = (spec.line_spacing_value * 240.0).round() as i64;
+        let line_str = line.max(240).to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line_str),
+                ("w:lineRule", "auto"),
+            ],
+        )?;
+    }
+
+    let effective_indent = match override_indent {
+        Some(false) => 0.0,
+        Some(true) => {
+            if spec.first_line_indent_chars > 0.0 {
+                spec.first_line_indent_chars
+            } else {
+                2.0
+            }
+        }
+        None => spec.first_line_indent_chars,
+    };
+    if effective_indent > 0.0 {
+        let chars_val = (effective_indent * 100.0).round() as i64;
+        let twips_val = pt_to_twips(effective_indent * spec.size_pt);
+        let chars_s = chars_val.to_string();
+        let twips_s = twips_val.to_string();
+        write_empty(
+            w,
+            "w:ind",
+            &[("w:firstLineChars", &chars_s), ("w:firstLine", &twips_s)],
+        )?;
+    } else if override_indent == Some(false) {
+        write_empty(
+            w,
+            "w:ind",
+            &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
+        )?;
+    }
+
+    let jc = map_align(override_align.unwrap_or(&spec.align));
+    write_empty(w, "w:jc", &[("w:val", jc)])?;
+    end_el(w, "w:pPr")
+}
+
+pub(super) fn write_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+    run: &TextRun,
+) -> Result<(), String> {
+    start_el(w, "w:r", &[])?;
+    write_rpr_from_spec(
+        w,
+        spec,
+        run.bold,
+        run.italic,
+        run.underline,
+        run.color.as_deref(),
+        run.code.unwrap_or(false),
+    )?;
+    // Handle embedded newlines cleanly as <w:br/>
+    let parts: Vec<&str> = run.text.split('\n').collect();
+    for (idx, part) in parts.iter().enumerate() {
+        if idx > 0 {
+            write_empty(w, "w:br", &[])?;
+        }
+        write_text_el(w, "w:t", &[("xml:space", "preserve")], part)?;
+    }
+    end_el(w, "w:r")
+}
+
+fn write_style_definition(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style_id: &str,
+    name: &str,
+    is_default: bool,
+    based_on: Option<&str>,
+    outline_lvl: Option<u8>,
+    spec: &TextStyleSpec,
+) -> Result<(), String> {
+    let mut attrs = vec![("w:type", "paragraph"), ("w:styleId", style_id)];
+    if is_default {
+        attrs.push(("w:default", "1"));
+    }
+    start_el(w, "w:style", &attrs)?;
+    write_empty(w, "w:name", &[("w:val", name)])?;
+    if let Some(base) = based_on {
+        write_empty(w, "w:basedOn", &[("w:val", base)])?;
+    }
+    if outline_lvl.is_some() {
+        write_empty(w, "w:next", &[("w:val", "Normal")])?;
+    }
+    write_empty(w, "w:qFormat", &[])?;
+
+    start_el(w, "w:pPr", &[])?;
+    if let Some(lvl) = outline_lvl {
+        let lvl_str = lvl.to_string();
+        write_empty(w, "w:outlineLvl", &[("w:val", &lvl_str)])?;
+    }
+    if spec.keep_with_next.unwrap_or(false) {
+        write_empty(w, "w:keepNext", &[])?;
+        write_empty(w, "w:keepLines", &[])?;
+    }
+    let before = pt_to_twips(spec.space_before_pt).to_string();
+    let after = pt_to_twips(spec.space_after_pt).to_string();
+    if spec.line_spacing_rule == "exact" {
+        let line = pt_to_twips(spec.line_spacing_value).to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "exact"),
+            ],
+        )?;
+    } else {
+        let line = ((spec.line_spacing_value * 240.0).round() as i64)
+            .max(240)
+            .to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "auto"),
+            ],
+        )?;
+    }
+    if spec.first_line_indent_chars > 0.0 {
+        let chars_val = ((spec.first_line_indent_chars * 100.0).round() as i64).to_string();
+        let twips_val = pt_to_twips(spec.first_line_indent_chars * spec.size_pt).to_string();
+        write_empty(
+            w,
+            "w:ind",
+            &[
+                ("w:firstLineChars", &chars_val),
+                ("w:firstLine", &twips_val),
+            ],
+        )?;
+    }
+    write_empty(w, "w:jc", &[("w:val", map_align(&spec.align))])?;
+    end_el(w, "w:pPr")?;
+
+    write_rpr_from_spec(w, spec, None, None, None, None, false)?;
+    end_el(w, "w:style")
+}
+
+pub(super) fn build_styles_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
+    let mut w = new_writer();
+    write_xml_decl(&mut w)?;
+    start_el(&mut w, "w:styles", &[("xmlns:w", W_NS)])?;
+
+    // DocDefaults
+    start_el(&mut w, "w:docDefaults", &[])?;
+    start_el(&mut w, "w:rPrDefault", &[])?;
+    write_rpr_from_spec(
+        &mut w,
+        &style.typography.body,
+        None,
+        None,
+        None,
+        None,
+        false,
+    )?;
+    end_el(&mut w, "w:rPrDefault")?;
+    start_el(&mut w, "w:pPrDefault", &[])?;
+    start_el(&mut w, "w:pPr", &[])?;
+    write_empty(
+        &mut w,
+        "w:spacing",
+        &[("w:after", "0"), ("w:line", "240"), ("w:lineRule", "auto")],
+    )?;
+    end_el(&mut w, "w:pPr")?;
+    end_el(&mut w, "w:pPrDefault")?;
+    end_el(&mut w, "w:docDefaults")?;
+
+    write_style_definition(
+        &mut w,
+        "Normal",
+        "Normal",
+        true,
+        None,
+        None,
+        &style.typography.body,
+    )?;
+    write_style_definition(
+        &mut w,
+        "OneDocTitle",
+        "Title",
+        false,
+        Some("Normal"),
+        None,
+        &style.typography.title,
+    )?;
+    write_style_definition(
+        &mut w,
+        "OneDocSubtitle",
+        "Subtitle",
+        false,
+        Some("Normal"),
+        None,
+        &style.typography.subtitle,
+    )?;
+    write_style_definition(
+        &mut w,
+        "Heading1",
+        "heading 1",
+        false,
+        Some("Normal"),
+        Some(0),
+        &style.typography.h1,
+    )?;
+    write_style_definition(
+        &mut w,
+        "Heading2",
+        "heading 2",
+        false,
+        Some("Normal"),
+        Some(1),
+        &style.typography.h2,
+    )?;
+    write_style_definition(
+        &mut w,
+        "Heading3",
+        "heading 3",
+        false,
+        Some("Normal"),
+        Some(2),
+        &style.typography.h3,
+    )?;
+    write_style_definition(
+        &mut w,
+        "Heading4",
+        "heading 4",
+        false,
+        Some("Normal"),
+        Some(3),
+        &style.typography.h4,
+    )?;
+    write_style_definition(
+        &mut w,
+        "OneDocQuote",
+        "Quote",
+        false,
+        Some("Normal"),
+        None,
+        &style.typography.quote,
+    )?;
+    write_style_definition(
+        &mut w,
+        "OneDocCaption",
+        "Caption",
+        false,
+        Some("Normal"),
+        None,
+        &style.typography.caption,
+    )?;
+
+    end_el(&mut w, "w:styles")?;
+    finish_writer(w)
+}
