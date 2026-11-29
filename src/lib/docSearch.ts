@@ -1,0 +1,426 @@
+import type { DocBlock, DocDocument, TextRun } from "../types/document";
+
+export type MatchField =
+  | "title"
+  | "subtitle"
+  | "heading"
+  | "paragraph"
+  | "quote_title"
+  | "quote_text"
+  | "list_item"
+  | "code"
+  | "table_caption"
+  | "table_header"
+  | "table_cell"
+  | "image_caption";
+
+export interface FindMatch {
+  id: string;
+  blockId: string;
+  field: MatchField;
+  itemIndex?: number;
+  colIndex?: number;
+  start: number;
+  end: number;
+}
+
+export function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function replaceTextCount(
+  source: string,
+  find: string,
+  replace: string,
+  caseSensitive: boolean
+): { next: string; count: number } {
+  if (!find || !source) return { next: source, count: 0 };
+  const flags = caseSensitive ? "g" : "gi";
+  const re = new RegExp(escapeRegExp(find), flags);
+  let count = 0;
+  const next = source.replace(re, () => {
+    count++;
+    return replace;
+  });
+  return { next, count };
+}
+
+export function findAllRanges(
+  text: string,
+  query: string,
+  caseSensitive: boolean
+): { start: number; end: number }[] {
+  if (!text || !query) return [];
+  const re = new RegExp(escapeRegExp(query), caseSensitive ? "g" : "gi");
+  const ranges: { start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m[0].length === 0) break;
+    ranges.push({ start: m.index, end: m.index + m[0].length });
+  }
+  return ranges;
+}
+
+export function collectDocumentMatches(
+  doc: DocDocument,
+  query: string,
+  caseSensitive: boolean
+): FindMatch[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const matches: FindMatch[] = [];
+  const pushFromText = (
+    text: string | undefined,
+    blockId: string,
+    field: MatchField,
+    itemIndex?: number,
+    colIndex?: number
+  ) => {
+    if (!text) return;
+    const ranges = findAllRanges(text, query, caseSensitive);
+    ranges.forEach((r, idx) => {
+      matches.push({
+        id: `${blockId}:${field}:${itemIndex ?? ""}:${colIndex ?? ""}:${idx}`,
+        blockId,
+        field,
+        itemIndex,
+        colIndex,
+        start: r.start,
+        end: r.end,
+      });
+    });
+  };
+
+  for (const b of doc.blocks) {
+    switch (b.type) {
+      case "title":
+        pushFromText(b.text, b.id, "title");
+        break;
+      case "subtitle":
+        pushFromText(b.text, b.id, "subtitle");
+        break;
+      case "heading":
+        pushFromText(b.text, b.id, "heading");
+        break;
+      case "paragraph":
+        pushFromText(
+          b.runs.map((r) => r.text).join(""),
+          b.id,
+          "paragraph"
+        );
+        break;
+      case "quote":
+        pushFromText(b.title, b.id, "quote_title");
+        pushFromText(b.text, b.id, "quote_text");
+        break;
+      case "list":
+        b.items.forEach((runs, idx) => {
+          pushFromText(
+            runs.map((r) => r.text).join(""),
+            b.id,
+            "list_item",
+            idx
+          );
+        });
+        break;
+      case "code_block":
+        pushFromText(b.code, b.id, "code");
+        break;
+      case "table":
+        pushFromText(b.caption, b.id, "table_caption");
+        b.headers.forEach((h, ci) => {
+          const text = b.headerRuns?.[ci]?.length
+            ? b.headerRuns[ci].map((r) => r.text).join("")
+            : h;
+          pushFromText(text, b.id, "table_header", undefined, ci);
+        });
+        b.rows.forEach((row, ri) => {
+          row.forEach((cell, ci) => {
+            const text = b.rowRuns?.[ri]?.[ci]?.length
+              ? b.rowRuns[ri][ci].map((r) => r.text).join("")
+              : cell;
+            pushFromText(text, b.id, "table_cell", ri, ci);
+          });
+        });
+        break;
+      case "image":
+        pushFromText(b.caption, b.id, "image_caption");
+        break;
+      case "divider":
+      case "page_break":
+      case "toc":
+      case "section_break":
+        break;
+    }
+  }
+
+  return matches;
+}
+
+export function replaceInRuns(
+  runs: TextRun[],
+  start: number,
+  end: number,
+  replacement: string
+): TextRun[] {
+  const next: TextRun[] = [];
+  let pos = 0;
+  let inserted = false;
+
+  for (const run of runs) {
+    const runStart = pos;
+    const runEnd = pos + run.text.length;
+    pos = runEnd;
+
+    if (runEnd <= start || runStart >= end) {
+      next.push(run);
+      continue;
+    }
+
+    const localStart = Math.max(0, start - runStart);
+    const localEnd = Math.min(run.text.length, end - runStart);
+    const before = run.text.slice(0, localStart);
+    const after = run.text.slice(localEnd);
+
+    if (!inserted) {
+      inserted = true;
+      const mergedText = `${before}${replacement}${after}`;
+      if (mergedText.length > 0 || runs.length === 1) {
+        next.push({ ...run, text: mergedText });
+      }
+    } else {
+      const remaining = `${before}${after}`;
+      if (remaining.length > 0) {
+        next.push({ ...run, text: remaining });
+      }
+    }
+  }
+
+  return next.length > 0 ? next : [{ text: "" }];
+}
+
+export function applySingleMatchReplace(
+  doc: DocDocument,
+  match: FindMatch,
+  replacement: string
+): DocDocument {
+  const spliceText = (src: string) =>
+    `${src.slice(0, match.start)}${replacement}${src.slice(match.end)}`;
+
+  const nextBlocks: DocBlock[] = doc.blocks.map((b) => {
+    if (b.id !== match.blockId) return b;
+
+    switch (b.type) {
+      case "title":
+      case "subtitle":
+      case "heading":
+        return { ...b, text: spliceText(b.text) };
+      case "paragraph":
+        return {
+          ...b,
+          runs: replaceInRuns(b.runs, match.start, match.end, replacement),
+        };
+      case "quote":
+        if (match.field === "quote_title" && b.title !== undefined) {
+          return { ...b, title: spliceText(b.title) };
+        }
+        return { ...b, text: spliceText(b.text) };
+      case "list": {
+        const idx = match.itemIndex ?? -1;
+        return {
+          ...b,
+          items: b.items.map((runs, i) =>
+            i === idx ? replaceInRuns(runs, match.start, match.end, replacement) : runs
+          ),
+        };
+      }
+      case "code_block":
+        return { ...b, code: spliceText(b.code) };
+      case "table": {
+        if (match.field === "table_caption" && b.caption !== undefined) {
+          return { ...b, caption: spliceText(b.caption) };
+        }
+        if (match.field === "table_header" && match.colIndex !== undefined) {
+          const ci = match.colIndex;
+          const nextHeaderRuns = b.headerRuns
+            ? b.headerRuns.map((runs, idx) =>
+                idx === ci
+                  ? replaceInRuns(runs, match.start, match.end, replacement)
+                  : runs
+              )
+            : undefined;
+          const nextHeaders = b.headers.map((h, idx) => {
+            if (idx !== ci) return h;
+            if (nextHeaderRuns?.[ci]) {
+              return nextHeaderRuns[ci].map((r) => r.text).join("");
+            }
+            return spliceText(h);
+          });
+          return {
+            ...b,
+            headers: nextHeaders,
+            ...(nextHeaderRuns ? { headerRuns: nextHeaderRuns } : {}),
+          };
+        }
+        if (
+          match.field === "table_cell" &&
+          match.itemIndex !== undefined &&
+          match.colIndex !== undefined
+        ) {
+          const ri = match.itemIndex;
+          const ci = match.colIndex;
+          const nextRowRuns = b.rowRuns
+            ? b.rowRuns.map((row, rIdx) =>
+                rIdx === ri
+                  ? row.map((runs, cIdx) =>
+                      cIdx === ci
+                        ? replaceInRuns(runs, match.start, match.end, replacement)
+                        : runs
+                    )
+                  : row
+              )
+            : undefined;
+          const nextRows = b.rows.map((row, rIdx) =>
+            rIdx === ri
+              ? row.map((cell, cIdx) => {
+                  if (cIdx !== ci) return cell;
+                  if (nextRowRuns?.[ri]?.[ci]) {
+                    return nextRowRuns[ri][ci].map((r) => r.text).join("");
+                  }
+                  return spliceText(cell);
+                })
+              : row
+          );
+          return {
+            ...b,
+            rows: nextRows,
+            ...(nextRowRuns ? { rowRuns: nextRowRuns } : {}),
+          };
+        }
+        return b;
+      }
+      case "image":
+        if (match.field === "image_caption" && b.caption !== undefined) {
+          return { ...b, caption: spliceText(b.caption) };
+        }
+        return b;
+      case "divider":
+      case "page_break":
+      case "toc":
+      case "section_break":
+        return b;
+    }
+  });
+
+  const titleBlock = nextBlocks.find((b) => b.type === "title");
+  return {
+    ...doc,
+    title: titleBlock && titleBlock.type === "title" ? titleBlock.text : doc.title,
+    blocks: nextBlocks,
+  };
+}
+
+export function replaceAllInDocumentBlocks(
+  doc: DocDocument,
+  find: string,
+  replace: string,
+  caseSensitive: boolean
+): { doc: DocDocument; totalCount: number } {
+  if (!find) return { doc, totalCount: 0 };
+
+  let totalCount = 0;
+  const rep = (text: string): string => {
+    const res = replaceTextCount(text, find, replace, caseSensitive);
+    totalCount += res.count;
+    return res.next;
+  };
+
+  const nextBlocks: DocBlock[] = doc.blocks.map((b) => {
+    switch (b.type) {
+      case "title":
+      case "subtitle":
+      case "heading":
+        return { ...b, text: rep(b.text) };
+      case "paragraph":
+        return {
+          ...b,
+          runs: b.runs.map((r) => ({ ...r, text: rep(r.text) })),
+        };
+      case "list":
+        return {
+          ...b,
+          items: b.items.map((item) =>
+            item.map((r) => ({ ...r, text: rep(r.text) }))
+          ),
+        };
+      case "quote":
+        return {
+          ...b,
+          ...(b.title !== undefined ? { title: rep(b.title) } : {}),
+          text: rep(b.text),
+        };
+      case "code_block":
+        return { ...b, code: rep(b.code) };
+      case "table":
+        return {
+          ...b,
+          ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
+          headers: b.headers.map(rep),
+          rows: b.rows.map((row) => row.map(rep)),
+          ...(b.headerRuns
+            ? {
+                headerRuns: b.headerRuns.map((cell) =>
+                  cell.map((r) => ({ ...r, text: rep(r.text) }))
+                ),
+              }
+            : {}),
+          ...(b.rowRuns
+            ? {
+                rowRuns: b.rowRuns.map((row) =>
+                  row.map((cell) =>
+                    cell.map((r) => ({ ...r, text: rep(r.text) }))
+                  )
+                ),
+              }
+            : {}),
+        };
+      case "image":
+        return {
+          ...b,
+          ...(b.alt !== undefined ? { alt: rep(b.alt) } : {}),
+          ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
+        };
+      case "toc":
+        return {
+          ...b,
+          ...(b.title !== undefined ? { title: rep(b.title) } : {}),
+        };
+      case "section_break":
+        return {
+          ...b,
+          ...(b.headerText !== undefined ? { headerText: rep(b.headerText) } : {}),
+          ...(b.footerText !== undefined ? { footerText: rep(b.footerText) } : {}),
+          ...(b.label !== undefined ? { label: rep(b.label) } : {}),
+        };
+      case "divider":
+      case "page_break":
+        return b;
+    }
+  });
+
+  if (totalCount === 0) {
+    return { doc, totalCount: 0 };
+  }
+
+  const nextTitleBlock = nextBlocks.find((b) => b.type === "title");
+  const nextTitle =
+    nextTitleBlock && nextTitleBlock.type === "title"
+      ? nextTitleBlock.text
+      : doc.title;
+
+  return {
+    doc: { ...doc, title: nextTitle, blocks: nextBlocks },
+    totalCount,
+  };
+}

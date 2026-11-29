@@ -876,6 +876,8 @@ export class WorkspaceScanCoordinator {
  * (preserve startup-phase runtime errors per token, verify active status before clearing degraded state,
  * and detect detached backend handles via `getWatchStatus` to degrade and rebuild).
  */
+export type TimerHandle = ReturnType<typeof setInterval> | number;
+
 export interface WorkspaceWatchSessionOptions {
   rootPath: string;
   pollIntervalMs?: number;
@@ -896,8 +898,8 @@ export interface WorkspaceWatchSessionOptions {
   onHealthy: (rootPath: string) => void;
   onRebuildNeeded?: (rootPath: string, status: WorkspaceWatchStatus) => void;
   onUnwatchError?: (err: unknown) => void;
-  setIntervalFn?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
-  clearIntervalFn?: (id: ReturnType<typeof setInterval>) => void;
+  setIntervalFn?: (fn: () => void, ms: number) => TimerHandle;
+  clearIntervalFn?: (id: TimerHandle) => void;
 }
 
 export interface WorkspaceWatchSessionHandle {
@@ -920,8 +922,8 @@ export function startWorkspaceWatchSession(
   let rebuildTriggered = false;
   let unlistenChanged: (() => void) | null = null;
   let unlistenError: (() => void) | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let healthTimer: ReturnType<typeof setInterval> | null = null;
+  let pollTimer: TimerHandle | null = null;
+  let healthTimer: TimerHandle | null = null;
   let healthCheckInFlight: Promise<boolean> | null = null;
 
   const startupErrorsByToken = new Map<

@@ -1,0 +1,407 @@
+import type { XmlNormalizeWarning } from "../../types/document";
+
+// ============================================================================
+// XML Escaping & Unescaping
+// ============================================================================
+
+export function escapeXmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export function escapeCdata(code: string): string {
+  return code.replace(/]]>/g, "]]]]><![CDATA[>");
+}
+
+const VALID_ENTITY_RE = /^&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/;
+
+export function decodeXmlEntities(
+  raw: string,
+  line: number,
+  warnings: XmlNormalizeWarning[]
+): string {
+  if (!raw.includes("&")) return raw;
+
+  let out = "";
+  let i = 0;
+  let warnedOnThisChunk = false;
+
+  while (i < raw.length) {
+    if (raw[i] !== "&") {
+      out += raw[i++];
+      continue;
+    }
+
+    const slice = raw.slice(i);
+    const m = slice.match(VALID_ENTITY_RE);
+    if (!m) {
+      // Auto-heal lone unescaped `&` (e.g., "R&D", "A & B")
+      out += "&";
+      i++;
+      if (!warnedOnThisChunk) {
+        warnedOnThisChunk = true;
+        warnings.push({
+          kind: "unescaped-ampersand",
+          line,
+          message: `第 ${line} 行检测到未转义的 "&" 字符，已自动容错转义为 "&amp;"`,
+        });
+      }
+      continue;
+    }
+
+    const entity = m[0];
+    i += entity.length;
+    if (entity === "&amp;") out += "&";
+    else if (entity === "&lt;") out += "<";
+    else if (entity === "&gt;") out += ">";
+    else if (entity === "&quot;") out += '"';
+    else if (entity === "&apos;") out += "'";
+    else if (entity === "&nbsp;") out += "\u00A0";
+    else if (entity.startsWith("&#x") || entity.startsWith("&#X")) {
+      const cp = parseInt(entity.slice(3, -1), 16);
+      out += Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : entity;
+    } else if (entity.startsWith("&#")) {
+      const cp = parseInt(entity.slice(2, -1), 10);
+      out += Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : entity;
+    } else {
+      out += entity;
+    }
+  }
+
+  return out;
+}
+
+// ============================================================================
+// Zero-Dependency Line-Aware XML Parser (Browser + Node.js identical)
+// ============================================================================
+
+export interface XmlElementNode {
+  kind: "element";
+  tag: string;
+  attrs: Map<string, string>;
+  children: XmlNode[];
+  startLine: number;
+  endLine: number;
+}
+
+export interface XmlTextNode {
+  kind: "text";
+  text: string;
+  isCdata: boolean;
+  line: number;
+}
+
+export type XmlNode = XmlElementNode | XmlTextNode;
+
+export interface XmlParseResult {
+  root?: XmlElementNode;
+  error?: string;
+  errorLine?: number;
+}
+
+const VOID_HTML_TAGS = new Set(["br", "hr", "img"]);
+
+export function parseXmlTree(
+  rawXml: string,
+  warnings: XmlNormalizeWarning[]
+): XmlParseResult {
+  const xml = rawXml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const len = xml.length;
+  let pos = 0;
+  let line = 1;
+
+  const advance = (count = 1): void => {
+    for (let k = 0; k < count; k++) {
+      if (xml[pos] === "\n") line++;
+      pos++;
+    }
+  };
+
+  const skipWhitespace = (): void => {
+    while (pos < len && /\s/.test(xml[pos])) {
+      advance();
+    }
+  };
+
+  const stack: XmlElementNode[] = [];
+  let root: XmlElementNode | undefined;
+
+  while (pos < len) {
+    if (xml[pos] !== "<") {
+      const start = pos;
+      const startLine = line;
+      while (pos < len && xml[pos] !== "<") {
+        advance();
+      }
+      const rawText = xml.slice(start, pos);
+      if (stack.length > 0) {
+        const decoded = decodeXmlEntities(rawText, startLine, warnings);
+        stack[stack.length - 1].children.push({
+          kind: "text",
+          text: decoded,
+          isCdata: false,
+          line: startLine,
+        });
+      } else if (rawText.trim().length > 0) {
+        return {
+          error: `第 ${startLine} 行存在根节点 <od-doc> 之外的游离文本`,
+          errorLine: startLine,
+        };
+      }
+      continue;
+    }
+
+    // Comments: <!-- ... -->
+    if (xml.startsWith("<!--", pos)) {
+      const startLine = line;
+      const endIdx = xml.indexOf("-->", pos + 4);
+      if (endIdx === -1) {
+        return {
+          error: `第 ${startLine} 行 XML 注释未闭合 ("-->")`,
+          errorLine: startLine,
+        };
+      }
+      advance(endIdx + 3 - pos);
+      continue;
+    }
+
+    // CDATA: <![CDATA[ ... ]]>
+    if (xml.startsWith("<![CDATA[", pos)) {
+      const startLine = line;
+      advance(9);
+      const endIdx = xml.indexOf("]]>", pos);
+      if (endIdx === -1) {
+        return {
+          error: `第 ${startLine} 行 CDATA 区块未闭合 ("]]>")`,
+          errorLine: startLine,
+        };
+      }
+      const cdataText = xml.slice(pos, endIdx);
+      advance(endIdx + 3 - pos);
+      if (stack.length > 0) {
+        stack[stack.length - 1].children.push({
+          kind: "text",
+          text: cdataText,
+          isCdata: true,
+          line: startLine,
+        });
+      }
+      continue;
+    }
+
+    // Processing instruction: <?xml ... ?>
+    if (xml.startsWith("<?", pos)) {
+      const startLine = line;
+      const endIdx = xml.indexOf("?>", pos + 2);
+      if (endIdx === -1) {
+        return {
+          error: `第 ${startLine} 行处理指令未闭合 ("?>")`,
+          errorLine: startLine,
+        };
+      }
+      advance(endIdx + 2 - pos);
+      continue;
+    }
+
+    // DOCTYPE declaration
+    if (xml.startsWith("<!DOCTYPE", pos) || xml.startsWith("<!doctype", pos)) {
+      const startLine = line;
+      const endIdx = xml.indexOf(">", pos + 9);
+      if (endIdx === -1) {
+        return {
+          error: `第 ${startLine} 行 DOCTYPE 声明未闭合`,
+          errorLine: startLine,
+        };
+      }
+      advance(endIdx + 1 - pos);
+      continue;
+    }
+
+    // Closing tag: </tag>
+    if (xml.startsWith("</", pos)) {
+      const startLine = line;
+      advance(2);
+      skipWhitespace();
+      const nameStart = pos;
+      while (pos < len && /[A-Za-z0-9_:-]/.test(xml[pos])) {
+        advance();
+      }
+      const tagName = xml.slice(nameStart, pos).toLowerCase();
+      skipWhitespace();
+      if (pos >= len || xml[pos] !== ">") {
+        return {
+          error: `第 ${startLine} 行结束标签 </${tagName}> 缺少 ">"`,
+          errorLine: startLine,
+        };
+      }
+      advance(); // consume '>'
+
+      if (stack.length === 0) {
+        return {
+          error: `第 ${startLine} 行出现多余的结束标签 </${tagName}>`,
+          errorLine: startLine,
+        };
+      }
+      const top = stack[stack.length - 1];
+      if (top.tag !== tagName) {
+        return {
+          error: `第 ${startLine} 行标签不匹配：期望 </${top.tag}>（起始于第 ${top.startLine} 行），但遇到 </${tagName}>`,
+          errorLine: startLine,
+        };
+      }
+      top.endLine = line;
+      stack.pop();
+      continue;
+    }
+
+    // Opening or self-closing tag: <tag attr="val" ...>
+    const tagStartLine = line;
+    advance(); // consume '<'
+    const nameStart = pos;
+    while (pos < len && /[A-Za-z0-9_:-]/.test(xml[pos])) {
+      advance();
+    }
+    const tagName = xml.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      return {
+        error: `第 ${tagStartLine} 行检测到无效的 "<" 标签起始符（正文中请使用 "&lt;" 转义）`,
+        errorLine: tagStartLine,
+      };
+    }
+
+    const attrs = new Map<string, string>();
+    let selfClosing = false;
+
+    while (pos < len) {
+      skipWhitespace();
+      if (pos >= len) {
+        return {
+          error: `第 ${tagStartLine} 行标签 <${tagName}> 未闭合`,
+          errorLine: tagStartLine,
+        };
+      }
+      if (xml.startsWith("/>", pos)) {
+        selfClosing = true;
+        advance(2);
+        break;
+      }
+      if (xml[pos] === ">") {
+        advance();
+        break;
+      }
+
+      const attrLine = line;
+      const attrStart = pos;
+      while (pos < len && /[A-Za-z0-9_:-]/.test(xml[pos])) {
+        advance();
+      }
+      const attrName = xml.slice(attrStart, pos).toLowerCase();
+      if (!attrName) {
+        return {
+          error: `第 ${attrLine} 行标签 <${tagName}> 存在无效属性字符 "${xml[pos]}"`,
+          errorLine: attrLine,
+        };
+      }
+
+      skipWhitespace();
+      let attrVal = "";
+      if (pos < len && xml[pos] === "=") {
+        advance(); // '='
+        skipWhitespace();
+        if (pos < len && (xml[pos] === '"' || xml[pos] === "'")) {
+          const quote = xml[pos];
+          advance();
+          const valStart = pos;
+          while (pos < len && xml[pos] !== quote) {
+            advance();
+          }
+          if (pos >= len) {
+            return {
+              error: `第 ${attrLine} 行属性 ${attrName} 的引号未闭合`,
+              errorLine: attrLine,
+            };
+          }
+          const rawVal = xml.slice(valStart, pos);
+          advance(); // closing quote
+          attrVal = decodeXmlEntities(rawVal, attrLine, warnings);
+        } else {
+          // Tolerate unquoted attribute values? Reject to keep XML strict, or recover
+          return {
+            error: `第 ${attrLine} 行属性 ${attrName} 的值必须使用引号包裹`,
+            errorLine: attrLine,
+          };
+        }
+      } else {
+        // Boolean attribute shorthand
+        attrVal = "true";
+      }
+      attrs.set(attrName, attrVal);
+    }
+
+    const elem: XmlElementNode = {
+      kind: "element",
+      tag: tagName,
+      attrs,
+      children: [],
+      startLine: tagStartLine,
+      endLine: line,
+    };
+
+    if (stack.length > 0) {
+      stack[stack.length - 1].children.push(elem);
+    } else if (!root) {
+      root = elem;
+    } else {
+      return {
+        error: `第 ${tagStartLine} 行存在多个根元素（已有 <${root.tag}>，又遇到 <${tagName}>）`,
+        errorLine: tagStartLine,
+      };
+    }
+
+    // Handle self-closing tags and HTML void tags written without trailing `/` (e.g. `<br>` -> normalized)
+    if (!selfClosing && !VOID_HTML_TAGS.has(tagName)) {
+      stack.push(elem);
+    } else if (!selfClosing && VOID_HTML_TAGS.has(tagName)) {
+      // Tolerate `<br>` or `<hr>` without slash; if followed immediately by `</br>`, let closing logic handle?
+      // Actually if someone wrote `<br></br>`, pushing would work, whereas `<br>` alone wouldn't close.
+      // Check if an immediate `</tag>` follows before next tag:
+      const closeTag = `</${tagName}>`;
+      if (xml.slice(pos, pos + closeTag.length).toLowerCase() === closeTag) {
+        advance(closeTag.length);
+        elem.endLine = line;
+      }
+    }
+  }
+
+  if (stack.length > 0) {
+    const unclosed = stack[stack.length - 1];
+    return {
+      error: `第 ${unclosed.startLine} 行标签 <${unclosed.tag}> 未闭合`,
+      errorLine: unclosed.startLine,
+    };
+  }
+
+  if (!root) {
+    return {
+      error: "XML 内容为空，缺少根元素 <od-doc version=\"1\">",
+      errorLine: 1,
+    };
+  }
+
+  return { root };
+}

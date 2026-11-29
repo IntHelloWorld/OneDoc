@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { DocBlock } from "../../types/document";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
-import type { ComputedHeadingDisplay } from "../numbering/patterns";
+import type { ComputedHeadingDisplay } from "../numbering/planner";
 
 export type HeadingDisplayMap =
   | Map<string, string>

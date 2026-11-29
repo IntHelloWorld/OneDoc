@@ -1,2 +1,2 @@
 // Temporary thin re-export facade (scheduled for removal in Phase 6).
-export * from "./odxml/converter";
+export * from "./odxml/index";

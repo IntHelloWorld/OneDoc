@@ -234,3 +234,47 @@ export function isWorkspaceTrackedPath(
   }
   return TRACKED_EXT_RE.test(segments[segments.length - 1]);
 }
+
+export function normalizePathSlashes(p: string): string {
+  return p.replace(/\\/g, "/");
+}
+
+export function resolveExportOutputPath(
+  explicitPath: string | undefined,
+  workspacePath: string | null,
+  defaultFileName: string
+): { isExplicit: boolean; path: string } {
+  if (explicitPath) {
+    const resolved =
+      !isAbsoluteFsPath(explicitPath) && workspacePath
+        ? joinFsPath(workspacePath, explicitPath)
+        : explicitPath;
+    return { isExplicit: true, path: resolved };
+  }
+  const fallback = workspacePath
+    ? joinFsPath(workspacePath, defaultFileName)
+    : defaultFileName;
+  return { isExplicit: false, path: fallback };
+}
+
+export function resolveWorkspacePath(
+  inputPath: string,
+  workspacePath: string | null,
+  flatFiles: readonly { path: string; relativePath: string }[] = []
+): string {
+  const normInput = normalizePathSlashes(inputPath.trim());
+  const matched =
+    flatFiles.find(
+      (f) =>
+        f.path === inputPath ||
+        f.relativePath === inputPath ||
+        normalizePathSlashes(f.path) === normInput ||
+        normalizePathSlashes(f.relativePath) === normInput
+    ) ?? null;
+  if (matched) return matched.path;
+
+  if (!isAbsoluteFsPath(inputPath) && workspacePath) {
+    return joinFsPath(workspacePath, inputPath);
+  }
+  return inputPath;
+}

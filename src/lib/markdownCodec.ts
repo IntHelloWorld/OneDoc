@@ -1,2 +1,2 @@
 // Temporary thin re-export facade (scheduled for removal in Phase 6).
-export * from "./markdown/blockCodec";
+export * from "./markdown/index";

@@ -1,3 +1,9 @@
+import {
+  isLightSwatchBg,
+  isTransparentColor as isTransparentColorCore,
+  normalizeHexColorUpper,
+} from "../lib/style/color";
+
 export interface Swatch {
   hex: string;
   name: string;
@@ -49,35 +55,18 @@ const SWATCH_NAME_MAP: ReadonlyMap<string, string> = (() => {
  * 将合法的 `#RGB` / `#RRGGBB` 颜色串归一化为大写 `#RRGGBB`；不合法或 `transparent` 返回 `null`。
  */
 export function normalizeHexColor(input: string): string | null {
-  if (typeof input !== "string") return null;
-  const trimmed = input.trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
-    return trimmed.toUpperCase();
-  }
-  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
-    const r = trimmed[1];
-    const g = trimmed[2];
-    const b = trimmed[3];
-    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
-  }
-  return null;
+  return normalizeHexColorUpper(input);
 }
 
 export function isTransparentColor(input: string): boolean {
-  return typeof input === "string" && input.trim().toLowerCase() === "transparent";
+  return isTransparentColorCore(input);
 }
 
 /**
  * 判断颜色是否偏浅（用于浅色/白色色块在白底上的可见细边框）。
  */
 export function isLightColor(hex: string): boolean {
-  const norm = normalizeHexColor(hex);
-  if (!norm) return false;
-  const r = Number.parseInt(norm.slice(1, 3), 16);
-  const g = Number.parseInt(norm.slice(3, 5), 16);
-  const b = Number.parseInt(norm.slice(5, 7), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance >= 0.72;
+  return isLightSwatchBg(hex);
 }
 
 /**
