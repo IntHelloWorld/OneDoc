@@ -805,3 +805,151 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
     assert!(paras[4].contains("附则"));
     assert!(!paras[4].contains("<w:ins"));
 }
+
+#[test]
+fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_prefix() {
+    let tmp_dir = TempTestDir::new("onedoc_od1_redline_edges");
+
+    // Case 1: numbering.enabled = true, un-anchored heading (different ID) shifted 一、 -> 二、
+    // AND stale num_prefix cleaned while effective display stays identical -> zero spurious diff!
+    let mut style = sample_gbt9704_style();
+    style.numbering.enabled = true;
+    let out_enabled = tmp_dir.path().join("redline_enabled_edges.docx");
+
+    let base_enabled = DocDocument {
+        id: "doc-edge-1".to_string(),
+        title: "红线边界测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-30T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Heading {
+                id: "old-h1".to_string(),
+                level: 1,
+                text: "九、总则".to_string(), // residual handwritten prefix -> compiles to "一、总则"
+                num_prefix: None,
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "old-h2".to_string(),
+                level: 1,
+                text: "实施计划".to_string(), // stale num_prefix -> compiles to "二、实施计划"
+                num_prefix: Some("八、".to_string()),
+                numbered: None,
+            },
+        ],
+    };
+    let prop_enabled = DocDocument {
+        id: "doc-edge-1".to_string(),
+        title: "红线边界测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-30T00:01:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Heading {
+                id: "old-h1".to_string(),
+                level: 1,
+                text: "总则".to_string(), // cleaned text -> still compiles to "一、总则" (Unchanged!)
+                num_prefix: None,
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "new-lead".to_string(),
+                level: 1,
+                text: "背景说明".to_string(), // inserted -> "二、背景说明"
+                num_prefix: None,
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "reid-h2".to_string(), // different ID! must still align via clean text similarity
+                level: 1,
+                text: "实施计划".to_string(), // shifted -> "三、实施计划"
+                num_prefix: None,
+                numbered: None,
+            },
+        ],
+    };
+
+    export_docx_redline(
+        &base_enabled,
+        &prop_enabled,
+        &style,
+        &out_enabled.to_string_lossy(),
+        Some("审校".to_string()),
+        None,
+    )
+    .expect("export_docx_redline enabled edges failed");
+
+    let mut zip = ZipArchive::new(File::open(&out_enabled).unwrap()).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "od1 enabled edge redline");
+    let (_, elems, _) = extract_body_elements(&xml).unwrap();
+    let paras: Vec<&str> = elems
+        .iter()
+        .filter_map(|e| match e {
+            BodyEl::Para { xml, .. } => Some(xml.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paras.len(), 3);
+    // 0: "一、总则" unchanged (stale prefix cleaned without bogus diff)
+    assert!(paras[0].contains("一、总则"));
+    assert!(!paras[0].contains("<w:del") && !paras[0].contains("<w:ins"));
+    // 1: inserted "二、背景说明"
+    assert!(paras[1].contains("<w:ins") && paras[1].contains("二、背景说明"));
+    // 2: re-ID'd "实施计划" aligned as Modified (二 -> 三), not Delete+Add!
+    assert!(paras[2].contains("<w:delText xml:space=\"preserve\">二</w:delText>"));
+    assert!(paras[2].contains("<w:t xml:space=\"preserve\">三</w:t>"));
+    assert!(paras[2].contains("、实施计划"));
+
+    // Case 2: numbering.enabled = false, manual num_prefix change must still emit tracked diff
+    style.numbering.enabled = false;
+    let out_disabled = tmp_dir.path().join("redline_disabled_manual_prefix.docx");
+    let base_manual = DocDocument {
+        id: "doc-edge-2".to_string(),
+        title: "手动编号红线".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-30T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Heading {
+            id: "h1".to_string(),
+            level: 1,
+            text: "附则".to_string(),
+            num_prefix: Some("一、".to_string()),
+            numbered: None,
+        }],
+    };
+    let prop_manual = DocDocument {
+        id: "doc-edge-2".to_string(),
+        title: "手动编号红线".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-30T00:01:00Z".to_string(),
+        blocks: vec![DocBlock::Heading {
+            id: "h1".to_string(),
+            level: 1,
+            text: "附则".to_string(),
+            num_prefix: Some("二、".to_string()),
+            numbered: None,
+        }],
+    };
+    export_docx_redline(
+        &base_manual,
+        &prop_manual,
+        &style,
+        &out_disabled.to_string_lossy(),
+        None,
+        None,
+    )
+    .expect("export_docx_redline manual prefix failed");
+    let mut zip2 = ZipArchive::new(File::open(&out_disabled).unwrap()).unwrap();
+    let mut xml2 = String::new();
+    zip2.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml2)
+        .unwrap();
+    assert_valid_xml(&xml2, "manual prefix redline");
+    assert!(xml2.contains("<w:delText xml:space=\"preserve\">一</w:delText>"));
+    assert!(xml2.contains("<w:t xml:space=\"preserve\">二</w:t>"));
+    assert!(xml2.contains("、附则"));
+}
