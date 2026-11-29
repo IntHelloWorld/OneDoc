@@ -1,0 +1,19 @@
+* text=auto eol=lf
+
+*.rs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+*.toml text eol=lf
+*.xml text eol=lf
+*.html text eol=lf
+
+*.png binary
+*.ico binary
+*.docx binary
+*.od binary
+*.pdf binary
