@@ -16,13 +16,13 @@ import {
   isTauriRuntime,
   patchDocx,
   pickSaveDocxPath,
-} from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
 import type {
   DocxParagraphInfo,
   DocxPatchOperation,
   DocxPatchResult,
-} from "../types/document";
+} from "../../types/document";
 
 interface DocxPatchModalProps {
   open: boolean;

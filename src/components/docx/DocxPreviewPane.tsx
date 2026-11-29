@@ -13,12 +13,12 @@ import {
 import {
   paginateDocxContainer,
   waitForDocxResources,
-} from "../lib/docxPaginator";
-import { isTauriRuntime, readFileBase64 } from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
+} from "../../lib/docxPaginator";
+import { isTauriRuntime, readFileBase64 } from "../../lib/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
 import { DocxConvertModal } from "./DocxConvertModal";
 import { DocxPatchModal } from "./DocxPatchModal";
-import "./docx-preview.css";
+import "../docx-preview.css";
 
 interface DocxPreviewPaneProps {
   filePath: string;

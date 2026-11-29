@@ -12,11 +12,11 @@ import {
 import {
   normalizeBlocksAgainstProfile,
   serializeBlocksWithLineMap,
-} from "../lib/odXmlCodec";
-import { getBaseName, getParentDir, joinFsPath } from "../lib/pathUtils";
-import { isTauriRuntime } from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
-import type { DocBlock, DocDocument } from "../types/document";
+} from "../../lib/odXmlCodec";
+import { getBaseName, getParentDir, joinFsPath } from "../../lib/pathUtils";
+import { isTauriRuntime } from "../../lib/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
+import type { DocBlock, DocDocument } from "../../types/document";
 
 interface PdfPreviewPaneProps {
   filePath: string;

@@ -19,25 +19,25 @@ import {
 import {
   paginateDocxContainer,
   waitForDocxResources,
-} from "../lib/docxPaginator";
+} from "../../lib/docxPaginator";
 import {
   buildAssetsCacheKey,
   buildOdPreviewCacheKey,
   odPreviewController,
-} from "../lib/odPreviewController";
-import { computeOdXmlRevision } from "../lib/odXmlCodec";
-import { computeStyleFingerprint } from "../lib/styleOverrides";
-import { isTauriRuntime } from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
-import type { DocDocument } from "../types/document";
-import type { StyleProfile } from "../types/style";
-import type { ViewMode } from "../types/workspace";
-import { CodeEditor } from "./CodeEditor";
-import { DocxPreviewPane } from "./DocxPreviewPane";
-import { FindReplaceBar } from "./FindReplaceBar";
-import { PagedPreview } from "./PagedPreview";
-import { PdfPreviewPane } from "./PdfPreviewPane";
-import "./docx-preview.css";
+} from "../../lib/odPreviewController";
+import { computeOdXmlRevision } from "../../lib/odXmlCodec";
+import { computeStyleFingerprint } from "../../lib/styleOverrides";
+import { isTauriRuntime } from "../../lib/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
+import type { DocDocument } from "../../types/document";
+import type { StyleProfile } from "../../types/style";
+import type { ViewMode } from "../../types/workspace";
+import { CodeEditor } from "../CodeEditor";
+import { DocxPreviewPane } from "../docx/DocxPreviewPane";
+import { FindReplaceBar } from "../FindReplaceBar";
+import { PagedPreview } from "../PagedPreview";
+import { PdfPreviewPane } from "../docx/PdfPreviewPane";
+import "../docx-preview.css";
 
 interface DocumentCanvasProps {
   onFocusPromptForBlock?: (blockId: string) => void;

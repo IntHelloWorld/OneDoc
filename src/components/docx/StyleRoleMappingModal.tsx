@@ -12,11 +12,11 @@ import {
 import {
   CURRENT_STYLE_SCHEMA_VERSION,
   cloneStyleProfile,
-} from "../presets/stylePresets";
-import { validateStyleProfile } from "../lib/styleOverrides";
-import { applyRoleMappingToProfile } from "../lib/tauriBridge";
-import { useAppStore } from "../store/useAppStore";
-import type { InferredRole, StyleProfile } from "../types/style";
+} from "../../presets/stylePresets";
+import { validateStyleProfile } from "../../lib/styleOverrides";
+import { applyRoleMappingToProfile } from "../../lib/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
+import type { InferredRole, StyleProfile } from "../../types/style";
 
 const ROLE_OPTIONS: { value: InferredRole; label: string }[] = [
   { value: "title", label: "主标题 (title)" },

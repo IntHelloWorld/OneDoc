@@ -7,8 +7,8 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { BUILTIN_STYLE_PRESETS } from "../presets/stylePresets";
-import { useAppStore } from "../store/useAppStore";
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import { useAppStore } from "../../store/useAppStore";
 import { setPendingConvertOutputName } from "./StyleRoleMappingModal";
 
 interface DocxConvertModalProps {
