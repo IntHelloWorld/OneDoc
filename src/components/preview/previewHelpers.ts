@@ -1,11 +1,18 @@
 import type { CSSProperties } from "react";
+import { parseInlineRuns, runsToMarkdown } from "../../lib/markdownCodec";
 import {
   isHeadingLevelManaged,
   isUnnumberedHeadingTitle,
+  splitHeadingNumPrefix,
   stripAutoNumberingPrefix,
 } from "../../lib/numbering";
-import { specToCss } from "../../lib/styleCssMapper";
-import type { DocBlock } from "../../types/document";
+import {
+  getHeadingDisplayPrefix,
+  getHeadingDisplayText,
+  specToCss,
+  type HeadingDisplayMap,
+} from "../../lib/styleCssMapper";
+import type { DocBlock, DocDocument } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
 
 export interface HighlightConfig {
@@ -202,4 +209,120 @@ export function isHeadingExcludedFromNumbering(
     return true;
   }
   return false;
+}
+
+export interface InlineEditPayload {
+  textDraft: string;
+  imageDraft: ImageEditDraft;
+}
+
+export function getInitialTextEditDraft(
+  block: DocBlock,
+  numbering: HeadingNumbering,
+  headingDisplayMap: HeadingDisplayMap
+): string {
+  if (block.type === "title" || block.type === "subtitle" || block.type === "quote") {
+    return block.text;
+  }
+  if (block.type === "paragraph") {
+    return runsToMarkdown(block.runs);
+  }
+  if (block.type === "heading") {
+    if (numbering.enabled && isHeadingLevelManaged(block.level, numbering)) {
+      const autoPrefix = getHeadingDisplayPrefix(
+        block,
+        headingDisplayMap,
+        numbering
+      );
+      const fullText = getHeadingDisplayText(
+        block,
+        headingDisplayMap,
+        numbering
+      );
+      return autoPrefix && fullText.startsWith(autoPrefix)
+        ? fullText.slice(autoPrefix.length)
+        : fullText;
+    }
+    return getHeadingDisplayText(block, headingDisplayMap, numbering);
+  }
+  return "";
+}
+
+export function getInitialImageEditDraft(block: DocBlock): ImageEditDraft {
+  if (block.type === "image") {
+    return {
+      alt: block.alt ?? "",
+      caption: block.caption ?? "",
+      widthMm: block.widthMm ? String(block.widthMm) : "",
+      align: block.align ?? "center",
+    };
+  }
+  return { alt: "", caption: "", widthMm: "", align: "center" };
+}
+
+export function applyInlineEditToDocument(
+  doc: DocDocument,
+  blockId: string,
+  payload: InlineEditPayload,
+  numbering: HeadingNumbering
+): DocDocument {
+  const { textDraft, imageDraft } = payload;
+  let nextTitle = doc.title;
+  const nextBlocks = doc.blocks.map((item) => {
+    if (item.id !== blockId) return item;
+    if (item.type === "title") {
+      nextTitle = textDraft;
+      return { ...item, text: textDraft };
+    }
+    if (item.type === "subtitle") {
+      return { ...item, text: textDraft };
+    }
+    if (item.type === "heading") {
+      if (numbering.enabled && isHeadingLevelManaged(item.level, numbering)) {
+        const nextHeading: HeadingBlock = { ...item, text: textDraft };
+        delete nextHeading.numPrefix;
+        return nextHeading;
+      }
+      if (item.numbered === false) {
+        const nextHeading: HeadingBlock = { ...item, text: textDraft };
+        delete nextHeading.numPrefix;
+        return nextHeading;
+      }
+      const split = splitHeadingNumPrefix(textDraft, item.level, numbering);
+      if (split.matched) {
+        return {
+          ...item,
+          numPrefix: split.numPrefix,
+          text: split.text,
+        };
+      }
+      const nextHeading: HeadingBlock = { ...item, text: textDraft };
+      delete nextHeading.numPrefix;
+      return nextHeading;
+    }
+    if (item.type === "paragraph") {
+      return { ...item, runs: parseInlineRuns(textDraft) };
+    }
+    if (item.type === "quote") {
+      return { ...item, text: textDraft };
+    }
+    if (item.type === "image") {
+      const parsedWidth = imageDraft.widthMm.trim()
+        ? Number(imageDraft.widthMm.trim())
+        : undefined;
+      return {
+        ...item,
+        alt: imageDraft.alt.trim() || undefined,
+        caption: imageDraft.caption.trim() || undefined,
+        widthMm:
+          parsedWidth && Number.isFinite(parsedWidth) && parsedWidth > 0
+            ? parsedWidth
+            : undefined,
+        align: imageDraft.align,
+      };
+    }
+    return item;
+  });
+
+  return { ...doc, title: nextTitle, blocks: nextBlocks };
 }

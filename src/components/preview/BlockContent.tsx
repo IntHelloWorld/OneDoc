@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
 import { parseInlineRuns } from "../../lib/markdownCodec";
@@ -29,7 +29,7 @@ export interface BlockContentProps {
   headingDisplayMap?: HeadingDisplayMap;
 }
 
-export function BlockContent({
+function BlockContentImpl({
   block,
   style,
   odAssets,
@@ -469,3 +469,5 @@ export function BlockContent({
       return assertNever(block);
   }
 }
+
+export const BlockContent = memo(BlockContentImpl);

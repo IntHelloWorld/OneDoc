@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useRef, useState } from "react";
 import { Bold, Code, Italic, Underline } from "lucide-react";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
@@ -8,39 +8,71 @@ import {
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import {
+  getInitialImageEditDraft,
+  getInitialTextEditDraft,
   isHeadingExcludedFromNumbering,
   type ImageEditDraft,
+  type InlineEditPayload,
 } from "./previewHelpers";
 
 export interface BlockInlineEditorProps {
   block: DocBlock;
   style: StyleProfile;
   headingDisplayMap: HeadingDisplayMap;
-  editDraft: string;
-  imageDraft: ImageEditDraft;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
-  onChangeEditDraft: (val: string) => void;
-  onChangeImageDraft: (updater: (prev: ImageEditDraft) => ImageEditDraft) => void;
-  onWrapSelection: (prefix: string, suffix: string, placeholder: string) => void;
   onToggleHeadingNumbered: (blockId: string) => void;
   onCancel: () => void;
-  onCommit: (block: DocBlock) => void;
+  onCommit: (blockId: string, payload: InlineEditPayload) => void;
 }
 
+/**
+ * Owns its own volatile editing draft (`editDraft` / `imageDraft`) so keystrokes
+ * never trigger re-renders in `PagedPreview`, sibling pages, or sibling `BlockCard`s.
+ */
 export function BlockInlineEditor({
   block,
   style,
   headingDisplayMap,
-  editDraft,
-  imageDraft,
-  textareaRef,
-  onChangeEditDraft,
-  onChangeImageDraft,
-  onWrapSelection,
   onToggleHeadingNumbered,
   onCancel,
   onCommit,
 }: BlockInlineEditorProps) {
+  const [editDraft, setEditDraft] = useState<string>(() =>
+    getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
+  );
+  const [imageDraft, setImageDraft] = useState<ImageEditDraft>(() =>
+    getInitialImageEditDraft(block)
+  );
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const handleCommit = () => {
+    onCommit(block.id, { textDraft: editDraft, imageDraft });
+  };
+
+  const wrapSelection = (
+    prefix: string,
+    suffix: string,
+    placeholder: string
+  ) => {
+    const ta = textareaRef.current;
+    if (!ta) {
+      setEditDraft((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = ta.selectionStart ?? editDraft.length;
+    const end = ta.selectionEnd ?? editDraft.length;
+    const selected = editDraft.slice(start, end);
+    const inner = selected || placeholder;
+    const nextText =
+      editDraft.slice(0, start) + prefix + inner + suffix + editDraft.slice(end);
+    setEditDraft(nextText);
+    const selStart = start + prefix.length;
+    const selEnd = selStart + inner.length;
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(selStart, selEnd);
+    });
+  };
+
   if (block.type === "image") {
     return (
       <div
@@ -56,7 +88,7 @@ export function BlockInlineEditor({
               type="text"
               value={imageDraft.caption}
               onChange={(e) =>
-                onChangeImageDraft((d) => ({ ...d, caption: e.target.value }))
+                setImageDraft((d) => ({ ...d, caption: e.target.value }))
               }
               placeholder="例如：图1 系统总体架构"
               className="w-full px-2.5 py-1.5 text-xs bg-[#FAFAFB] border border-zinc-200/90 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
@@ -70,7 +102,7 @@ export function BlockInlineEditor({
               type="text"
               value={imageDraft.alt}
               onChange={(e) =>
-                onChangeImageDraft((d) => ({ ...d, alt: e.target.value }))
+                setImageDraft((d) => ({ ...d, alt: e.target.value }))
               }
               placeholder="图片说明"
               className="w-full px-2.5 py-1.5 text-xs bg-[#FAFAFB] border border-zinc-200/90 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
@@ -86,7 +118,7 @@ export function BlockInlineEditor({
               max={280}
               value={imageDraft.widthMm}
               onChange={(e) =>
-                onChangeImageDraft((d) => ({ ...d, widthMm: e.target.value }))
+                setImageDraft((d) => ({ ...d, widthMm: e.target.value }))
               }
               placeholder="默认自适应"
               className="w-full px-2.5 py-1.5 text-xs bg-[#FAFAFB] border border-zinc-200/90 rounded-lg outline-none focus:bg-white focus:border-indigo-400 tabular-nums"
@@ -101,7 +133,7 @@ export function BlockInlineEditor({
                 <button
                   key={al}
                   type="button"
-                  onClick={() => onChangeImageDraft((d) => ({ ...d, align: al }))}
+                  onClick={() => setImageDraft((d) => ({ ...d, align: al }))}
                   className={`flex-1 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                     imageDraft.align === al
                       ? "bg-indigo-50 border-indigo-300 text-indigo-700"
@@ -124,7 +156,7 @@ export function BlockInlineEditor({
           </button>
           <button
             type="button"
-            onClick={() => onCommit(block)}
+            onClick={handleCommit}
             className="px-3 py-1 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             完成编辑
@@ -180,7 +212,7 @@ export function BlockInlineEditor({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => onWrapSelection("**", "**", "粗体文本")}
+              onClick={() => wrapSelection("**", "**", "粗体文本")}
               title="加粗 (**...**)"
               className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
@@ -188,7 +220,7 @@ export function BlockInlineEditor({
             </button>
             <button
               type="button"
-              onClick={() => onWrapSelection("*", "*", "斜体文本")}
+              onClick={() => wrapSelection("*", "*", "斜体文本")}
               title="斜体 (*...*)"
               className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
@@ -196,7 +228,7 @@ export function BlockInlineEditor({
             </button>
             <button
               type="button"
-              onClick={() => onWrapSelection("<u>", "</u>", "下划线文本")}
+              onClick={() => wrapSelection("<u>", "</u>", "下划线文本")}
               title="下划线 (<u>...</u>)"
               className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
@@ -204,7 +236,7 @@ export function BlockInlineEditor({
             </button>
             <button
               type="button"
-              onClick={() => onWrapSelection("`", "`", "code")}
+              onClick={() => wrapSelection("`", "`", "code")}
               title="行内代码 (`...`)"
               className="p-1 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
@@ -220,25 +252,25 @@ export function BlockInlineEditor({
       <textarea
         ref={textareaRef}
         value={editDraft}
-        onChange={(e) => onChangeEditDraft(e.target.value)}
+        onChange={(e) => setEditDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
             onCancel();
           } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
-            onCommit(block);
+            handleCommit();
           } else if (block.type === "paragraph" && (e.ctrlKey || e.metaKey)) {
             const k = e.key.toLowerCase();
             if (k === "b") {
               e.preventDefault();
-              onWrapSelection("**", "**", "粗体文本");
+              wrapSelection("**", "**", "粗体文本");
             } else if (k === "i") {
               e.preventDefault();
-              onWrapSelection("*", "*", "斜体文本");
+              wrapSelection("*", "*", "斜体文本");
             } else if (k === "u") {
               e.preventDefault();
-              onWrapSelection("<u>", "</u>", "下划线文本");
+              wrapSelection("<u>", "</u>", "下划线文本");
             }
           }
         }}
@@ -260,7 +292,7 @@ export function BlockInlineEditor({
           </button>
           <button
             type="button"
-            onClick={() => onCommit(block)}
+            onClick={handleCommit}
             className="px-3 py-1 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             完成编辑

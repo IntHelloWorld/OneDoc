@@ -7,31 +7,25 @@ import {
   useState,
 } from "react";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
-import { parseInlineRuns, runsToMarkdown } from "../../lib/markdownCodec";
 import {
   computeHeadingDisplay,
   isHeadingLevelManaged,
-  splitHeadingNumPrefix,
 } from "../../lib/numbering";
-import {
-  getHeadingDisplayPrefix,
-  getHeadingDisplayText,
-} from "../../lib/styleCssMapper";
 import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
 import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
-import { useAppStore } from "../../store/useAppStore";
+import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { BlockDiffEntry, DocBlock } from "../../types/document";
 import { BlockCard } from "./BlockCard";
-import { BlockInlineEditor } from "./BlockInlineEditor";
 import { DiffReviewBlock, PendingDiffBanner } from "./DiffReviewBlock";
 import {
+  applyInlineEditToDocument,
   isHeadingExcludedByDefaultTitle,
   isHeadingExcludedFromNumbering,
   splitIntoSections,
   uid,
   type HeadingBlock,
   type HighlightConfig,
-  type ImageEditDraft,
+  type InlineEditPayload,
   type SectionBreakBlock,
 } from "./previewHelpers";
 import {
@@ -53,12 +47,8 @@ export function PagedPreview({
   activeFindBlockId = null,
 }: PagedPreviewProps) {
   const doc = useAppStore((s) => s.document);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
-  const customStyles = useAppStore((s) => s.customStyles);
-  const templateSnapshot = useAppStore((s) => s.templateSnapshot);
-  const docOverrides = useAppStore((s) => s.docOverrides);
+  const style = useActiveStyle();
   const odAssets = useAppStore((s) => s.odAssets);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
   const zoom = useAppStore((s) => s.zoom);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
@@ -80,13 +70,6 @@ export function PagedPreview({
   const showToast = useAppStore((s) => s.showToast);
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState("");
-  const [imageDraft, setImageDraft] = useState<ImageEditDraft>({
-    alt: "",
-    caption: "",
-    widthMm: "",
-    align: "center",
-  });
   const [manualImageOpen, setManualImageOpen] = useState(false);
   const [manualImageSrc, setManualImageSrc] = useState("");
   const [blockDiffModeIds, setBlockDiffModeIds] = useState<
@@ -104,17 +87,10 @@ export function PagedPreview({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
     height: number;
   }>({ width: 0, height: 0 });
-
-  void activeStyleId;
-  void customStyles;
-  void templateSnapshot;
-  void docOverrides;
-  const style = getActiveStyle();
 
   const measureNaturalSize = useCallback(() => {
     const el = contentRef.current;
@@ -215,213 +191,117 @@ export function PagedPreview({
     [pendingDiff, baseHeadingDisplayMap, style.numbering]
   );
 
-  const toggleHeadingNumbered = (blockId: string) => {
-    if (pendingDiff) return;
-    let nextExcluded = false;
-    const nextBlocks = doc.blocks.map((item) => {
-      if (item.id !== blockId || item.type !== "heading") return item;
-      const currentlyExcluded = isHeadingExcludedFromNumbering(
-        item,
-        style.numbering
-      );
-      nextExcluded = !currentlyExcluded;
-      const nextHeading: HeadingBlock = { ...item };
-      if (currentlyExcluded) {
-        if (
-          style.numbering.enabled &&
-          isHeadingExcludedByDefaultTitle(item, style.numbering)
-        ) {
-          nextHeading.numbered = true;
+  const toggleHeadingNumbered = useCallback(
+    (blockId: string) => {
+      const state = useAppStore.getState();
+      if (state.pendingDiff) return;
+      const numbering = state.effectiveStyle.numbering;
+      let nextExcluded = false;
+      const nextBlocks = state.document.blocks.map((item) => {
+        if (item.id !== blockId || item.type !== "heading") return item;
+        const currentlyExcluded = isHeadingExcludedFromNumbering(
+          item,
+          numbering
+        );
+        nextExcluded = !currentlyExcluded;
+        const nextHeading: HeadingBlock = { ...item };
+        if (currentlyExcluded) {
+          if (
+            numbering.enabled &&
+            isHeadingExcludedByDefaultTitle(item, numbering)
+          ) {
+            nextHeading.numbered = true;
+          } else {
+            delete nextHeading.numbered;
+          }
+          if (numbering.enabled && isHeadingLevelManaged(item.level, numbering)) {
+            delete nextHeading.numPrefix;
+          }
         } else {
-          delete nextHeading.numbered;
-        }
-        if (
-          style.numbering.enabled &&
-          isHeadingLevelManaged(item.level, style.numbering)
-        ) {
+          nextHeading.numbered = false;
           delete nextHeading.numPrefix;
         }
-      } else {
-        nextHeading.numbered = false;
-        delete nextHeading.numPrefix;
-      }
-      return nextHeading;
-    });
-    updateDocument({ ...doc, blocks: nextBlocks }, true);
-    setHeadingContextMenu(null);
-    showToast(
-      "info",
-      nextExcluded ? "已将该标题设为不参与编号" : "已恢复该标题参与自动编号"
-    );
-  };
-
-  const beginInlineEdit = (b: DocBlock) => {
-    if (b.type === "title" || b.type === "subtitle") {
-      setEditingId(b.id);
-      setEditDraft(b.text);
-    } else if (b.type === "heading") {
-      setEditingId(b.id);
-      if (
-        style.numbering.enabled &&
-        isHeadingLevelManaged(b.level, style.numbering)
-      ) {
-        const autoPrefix = getHeadingDisplayPrefix(
-          b,
-          proposedHeadingDisplayMap,
-          style.numbering
-        );
-        const fullText = getHeadingDisplayText(
-          b,
-          proposedHeadingDisplayMap,
-          style.numbering
-        );
-        const cleanText =
-          autoPrefix && fullText.startsWith(autoPrefix)
-            ? fullText.slice(autoPrefix.length)
-            : fullText;
-        setEditDraft(cleanText);
-      } else {
-        setEditDraft(
-          getHeadingDisplayText(b, proposedHeadingDisplayMap, style.numbering)
-        );
-      }
-    } else if (b.type === "paragraph") {
-      setEditingId(b.id);
-      setEditDraft(runsToMarkdown(b.runs));
-    } else if (b.type === "quote") {
-      setEditingId(b.id);
-      setEditDraft(b.text);
-    } else if (b.type === "image") {
-      setEditingId(b.id);
-      setImageDraft({
-        alt: b.alt ?? "",
-        caption: b.caption ?? "",
-        widthMm: b.widthMm ? String(b.widthMm) : "",
-        align: b.align ?? "center",
-      });
-    }
-  };
-
-  const commitInlineEdit = (b: DocBlock) => {
-    let nextTitle = doc.title;
-    const nextBlocks = doc.blocks.map((item) => {
-      if (item.id !== b.id) return item;
-      if (item.type === "title") {
-        nextTitle = editDraft;
-        return { ...item, text: editDraft };
-      }
-      if (item.type === "subtitle") {
-        return { ...item, text: editDraft };
-      }
-      if (item.type === "heading") {
-        if (
-          style.numbering.enabled &&
-          isHeadingLevelManaged(item.level, style.numbering)
-        ) {
-          const nextHeading: HeadingBlock = { ...item, text: editDraft };
-          delete nextHeading.numPrefix;
-          return nextHeading;
-        }
-        if (item.numbered === false) {
-          const nextHeading: HeadingBlock = { ...item, text: editDraft };
-          delete nextHeading.numPrefix;
-          return nextHeading;
-        }
-        const split = splitHeadingNumPrefix(
-          editDraft,
-          item.level,
-          style.numbering
-        );
-        if (split.matched) {
-          return {
-            ...item,
-            numPrefix: split.numPrefix,
-            text: split.text,
-          };
-        }
-        const nextHeading: HeadingBlock = { ...item, text: editDraft };
-        delete nextHeading.numPrefix;
         return nextHeading;
-      }
-      if (item.type === "paragraph") {
-        return { ...item, runs: parseInlineRuns(editDraft) };
-      }
-      if (item.type === "quote") {
-        return { ...item, text: editDraft };
-      }
-      if (item.type === "image") {
-        const parsedWidth = imageDraft.widthMm.trim()
-          ? Number(imageDraft.widthMm.trim())
-          : undefined;
-        return {
-          ...item,
-          alt: imageDraft.alt.trim() || undefined,
-          caption: imageDraft.caption.trim() || undefined,
-          widthMm:
-            parsedWidth && Number.isFinite(parsedWidth) && parsedWidth > 0
-              ? parsedWidth
-              : undefined,
-          align: imageDraft.align,
-        };
-      }
-      return item;
-    });
-    updateDocument({ ...doc, title: nextTitle, blocks: nextBlocks }, true);
+      });
+      updateDocument({ ...state.document, blocks: nextBlocks }, true);
+      setHeadingContextMenu(null);
+      showToast(
+        "info",
+        nextExcluded ? "已将该标题设为不参与编号" : "已恢复该标题参与自动编号"
+      );
+    },
+    [updateDocument, showToast]
+  );
+
+  const handleBeginEdit = useCallback((blockId: string) => {
+    setEditingId(blockId);
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
     setEditingId(null);
-  };
+  }, []);
 
-  const wrapSelectionInEditor = (
-    prefix: string,
-    suffix: string,
-    placeholder: string
-  ) => {
-    const ta = textareaRef.current;
-    if (!ta) {
-      setEditDraft((prev) => `${prev}${prefix}${placeholder}${suffix}`);
-      return;
-    }
-    const start = ta.selectionStart ?? editDraft.length;
-    const end = ta.selectionEnd ?? editDraft.length;
-    const selected = editDraft.slice(start, end);
-    const inner = selected || placeholder;
-    const nextText =
-      editDraft.slice(0, start) + prefix + inner + suffix + editDraft.slice(end);
-    setEditDraft(nextText);
-    const selStart = start + prefix.length;
-    const selEnd = selStart + inner.length;
-    requestAnimationFrame(() => {
-      ta.focus();
-      ta.setSelectionRange(selStart, selEnd);
-    });
-  };
+  const handleCommitEdit = useCallback(
+    (blockId: string, payload: InlineEditPayload) => {
+      const state = useAppStore.getState();
+      const nextDoc = applyInlineEditToDocument(
+        state.document,
+        blockId,
+        payload,
+        state.effectiveStyle.numbering
+      );
+      updateDocument(nextDoc, true);
+      setEditingId(null);
+    },
+    [updateDocument]
+  );
 
-  const moveBlock = (id: string, delta: -1 | 1) => {
-    const idx = doc.blocks.findIndex((b) => b.id === id);
-    const target = idx + delta;
-    if (idx < 0 || target < 0 || target >= doc.blocks.length) return;
-    const copy = [...doc.blocks];
-    const [item] = copy.splice(idx, 1);
-    copy.splice(target, 0, item);
-    updateDocument({ ...doc, blocks: copy }, true);
-  };
+  const handleOpenHeadingContextMenu = useCallback(
+    (blockId: string, x: number, y: number) => {
+      setHeadingContextMenu({ blockId, x, y });
+    },
+    []
+  );
 
-  const deleteBlock = (id: string) => {
-    updateDocument(
-      { ...doc, blocks: doc.blocks.filter((b) => b.id !== id) },
-      true
-    );
-  };
+  const moveBlock = useCallback(
+    (id: string, delta: -1 | 1) => {
+      const curDoc = useAppStore.getState().document;
+      const idx = curDoc.blocks.findIndex((b) => b.id === id);
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= curDoc.blocks.length) return;
+      const copy = [...curDoc.blocks];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      updateDocument({ ...curDoc, blocks: copy }, true);
+    },
+    [updateDocument]
+  );
 
-  const toggleSectionOrientation = (sb: SectionBreakBlock) => {
-    const nextOrientation: "portrait" | "landscape" =
-      sb.orientation === "landscape" ? "portrait" : "landscape";
-    const nextBlocks = doc.blocks.map((item) =>
-      item.id === sb.id && item.type === "section_break"
-        ? { ...item, orientation: nextOrientation }
-        : item
-    );
-    updateDocument({ ...doc, blocks: nextBlocks }, true);
-  };
+  const deleteBlock = useCallback(
+    (id: string) => {
+      const curDoc = useAppStore.getState().document;
+      updateDocument(
+        { ...curDoc, blocks: curDoc.blocks.filter((b) => b.id !== id) },
+        true
+      );
+    },
+    [updateDocument]
+  );
+
+  const toggleSectionOrientation = useCallback(
+    (sb: SectionBreakBlock) => {
+      const curDoc = useAppStore.getState().document;
+      const nextOrientation: "portrait" | "landscape" =
+        sb.orientation === "landscape" ? "portrait" : "landscape";
+      const nextBlocks = curDoc.blocks.map((item) =>
+        item.id === sb.id && item.type === "section_break"
+          ? { ...item, orientation: nextOrientation }
+          : item
+      );
+      updateDocument({ ...curDoc, blocks: nextBlocks }, true);
+    },
+    [updateDocument]
+  );
 
   const handleInsertParagraph = () => {
     insertBlockAfterSelected({
@@ -524,61 +404,66 @@ export function PagedPreview({
   const estimatedPages = Math.max(1, pageBreakCount + 1);
   const activeFindQuery = findReplaceOpen && findQuery.trim() ? findQuery : "";
 
-  const makeHighlight = (blockId: string): HighlightConfig | undefined =>
-    activeFindQuery
-      ? {
-          query: activeFindQuery,
-          caseSensitive: findCaseSensitive,
-          isActiveBlock: activeFindBlockId === blockId,
-        }
-      : undefined;
+  const inactiveHighlight = useMemo<HighlightConfig | undefined>(
+    () =>
+      activeFindQuery
+        ? {
+            query: activeFindQuery,
+            caseSensitive: findCaseSensitive,
+            isActiveBlock: false,
+          }
+        : undefined,
+    [activeFindQuery, findCaseSensitive]
+  );
 
-  const renderInteractiveBlock = (b: DocBlock) => {
-    const isEditing = editingId === b.id;
-    return (
-      <BlockCard
-        key={b.id}
-        block={b}
-        style={style}
-        odAssets={odAssets}
-        allHeadings={allHeadings}
-        headingDisplayMap={proposedHeadingDisplayMap}
-        highlight={makeHighlight(b.id)}
-        isSelected={selectedBlockIds.includes(b.id)}
-        isEditing={isEditing}
-        isPulsed={pulsedBlockId === b.id}
-        hasPendingDiff={Boolean(pendingDiff)}
-        inlineEditor={
-          isEditing ? (
-            <BlockInlineEditor
-              block={b}
-              style={style}
-              headingDisplayMap={proposedHeadingDisplayMap}
-              editDraft={editDraft}
-              imageDraft={imageDraft}
-              textareaRef={textareaRef}
-              onChangeEditDraft={setEditDraft}
-              onChangeImageDraft={setImageDraft}
-              onWrapSelection={wrapSelectionInEditor}
-              onToggleHeadingNumbered={toggleHeadingNumbered}
-              onCancel={() => setEditingId(null)}
-              onCommit={commitInlineEdit}
-            />
-          ) : undefined
-        }
-        onSelect={toggleBlockSelection}
-        onBeginEdit={beginInlineEdit}
-        onOpenHeadingContextMenu={(blockId, x, y) =>
-          setHeadingContextMenu({ blockId, x, y })
-        }
-        onToggleHeadingNumbered={toggleHeadingNumbered}
-        onFocusPromptForBlock={onFocusPromptForBlock}
-        onMoveBlock={moveBlock}
-        onDeleteBlock={deleteBlock}
-        onJumpToHeading={requestScrollToBlock}
-      />
-    );
-  };
+  const activeHighlight = useMemo<HighlightConfig | undefined>(
+    () =>
+      activeFindQuery
+        ? {
+            query: activeFindQuery,
+            caseSensitive: findCaseSensitive,
+            isActiveBlock: true,
+          }
+        : undefined,
+    [activeFindQuery, findCaseSensitive]
+  );
+
+  const selectedIdSet = useMemo(
+    () => new Set(selectedBlockIds),
+    [selectedBlockIds]
+  );
+
+  const renderInteractiveBlock = (b: DocBlock) => (
+    <BlockCard
+      key={b.id}
+      block={b}
+      style={style}
+      odAssets={odAssets}
+      allHeadings={allHeadings}
+      headingDisplayMap={proposedHeadingDisplayMap}
+      highlight={
+        activeFindQuery
+          ? activeFindBlockId === b.id
+            ? activeHighlight
+            : inactiveHighlight
+          : undefined
+      }
+      isSelected={selectedIdSet.has(b.id)}
+      isEditing={editingId === b.id}
+      isPulsed={pulsedBlockId === b.id}
+      hasPendingDiff={Boolean(pendingDiff)}
+      onSelect={toggleBlockSelection}
+      onBeginEdit={handleBeginEdit}
+      onCancelEdit={handleCancelEdit}
+      onCommitEdit={handleCommitEdit}
+      onOpenHeadingContextMenu={handleOpenHeadingContextMenu}
+      onToggleHeadingNumbered={toggleHeadingNumbered}
+      onFocusPromptForBlock={onFocusPromptForBlock}
+      onMoveBlock={moveBlock}
+      onDeleteBlock={deleteBlock}
+      onJumpToHeading={requestScrollToBlock}
+    />
+  );
 
   const renderDiffEntry = (entry: BlockDiffEntry) => {
     if (entry.kind === "unchanged" && (entry.newBlock || entry.oldBlock)) {
@@ -700,7 +585,7 @@ export function PagedPreview({
                           <SectionDividerPill
                             key={`sb-pill-${sb.id}`}
                             sb={sb}
-                            isSelected={selectedBlockIds.includes(sb.id)}
+                            isSelected={selectedIdSet.has(sb.id)}
                             isPulsed={pulsedBlockId === sb.id}
                             hasPendingDiff={Boolean(pendingDiff)}
                             onSelect={toggleBlockSelection}

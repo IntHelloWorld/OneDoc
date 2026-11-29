@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,11 +10,13 @@ import type { HeadingDisplayMap } from "../../lib/styleCssMapper";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { BlockContent } from "./BlockContent";
+import { BlockInlineEditor } from "./BlockInlineEditor";
 import {
   isEditableBlock,
   isHeadingExcludedFromNumbering,
   type HeadingBlock,
   type HighlightConfig,
+  type InlineEditPayload,
 } from "./previewHelpers";
 
 export interface BlockCardProps {
@@ -28,9 +30,10 @@ export interface BlockCardProps {
   isEditing: boolean;
   isPulsed: boolean;
   hasPendingDiff: boolean;
-  inlineEditor?: ReactNode;
   onSelect: (blockId: string, multi: boolean) => void;
-  onBeginEdit: (block: DocBlock) => void;
+  onBeginEdit: (blockId: string) => void;
+  onCancelEdit: () => void;
+  onCommitEdit: (blockId: string, payload: InlineEditPayload) => void;
   onOpenHeadingContextMenu: (blockId: string, x: number, y: number) => void;
   onToggleHeadingNumbered: (blockId: string) => void;
   onFocusPromptForBlock?: (blockId: string) => void;
@@ -39,7 +42,7 @@ export interface BlockCardProps {
   onJumpToHeading: (blockId: string) => void;
 }
 
-export function BlockCard({
+function BlockCardImpl({
   block,
   style,
   odAssets,
@@ -50,9 +53,10 @@ export function BlockCard({
   isEditing,
   isPulsed,
   hasPendingDiff,
-  inlineEditor,
   onSelect,
   onBeginEdit,
+  onCancelEdit,
+  onCommitEdit,
   onOpenHeadingContextMenu,
   onToggleHeadingNumbered,
   onFocusPromptForBlock,
@@ -75,7 +79,7 @@ export function BlockCard({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (!hasPendingDiff && canInlineEdit) onBeginEdit(block);
+        if (!hasPendingDiff && canInlineEdit) onBeginEdit(block.id);
       }}
       onContextMenu={(e) => {
         if (block.type === "heading" && !hasPendingDiff && !isEditing) {
@@ -172,7 +176,7 @@ export function BlockCard({
           {canInlineEdit && (
             <button
               type="button"
-              onClick={() => onBeginEdit(block)}
+              onClick={() => onBeginEdit(block.id)}
               title="直接编辑（也可双击区块）"
               className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
             >
@@ -207,7 +211,15 @@ export function BlockCard({
       )}
 
       {isEditing ? (
-        inlineEditor
+        <BlockInlineEditor
+          key={block.id}
+          block={block}
+          style={style}
+          headingDisplayMap={headingDisplayMap}
+          onToggleHeadingNumbered={onToggleHeadingNumbered}
+          onCancel={onCancelEdit}
+          onCommit={onCommitEdit}
+        />
       ) : (
         <BlockContent
           block={block}
@@ -222,3 +234,5 @@ export function BlockCard({
     </div>
   );
 }
+
+export const BlockCard = memo(BlockCardImpl);
