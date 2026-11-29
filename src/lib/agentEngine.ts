@@ -2195,7 +2195,7 @@ ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f
 
 ## 文件所有权边界与进阶工具
 - **只读与纯文本保护**：外部 \`.docx\`、\`.pdf\` 及纯文本 \`.json\` 文件，严禁使用 \`od_edit\` / \`od_write\` / \`od_tree\` / \`od_read\` / \`od_search\` 按 \`.od\` XML 读取或改写。
-  * 普通 \`.json\` / \`.txt\` 文本文件：请使用 \`read_workspace_file\` 直接阅读并向用户说明。
+  * 当前打开的 \`.json\` 纯文本文件、以及工作区中**未打开**的 \`.txt\`/\`.json\` 参考文件，请使用 \`read_workspace_file\` 阅读（普通 \`.txt\` 文档处于当前打开状态时仍支持 \`od_*\` 读写）。
   * 若需无损修订外部 \`.docx\`：调用 \`inspect_docx_structure\` + \`patch_existing_docx\` 生成独立修订副本（支持 Track Changes 与批注）。
   * 若需用 OneDoc 模板深度重编外部 \`.docx\` / \`.pdf\`：提示用户在界面中先将其转换为 \`.od\` 文档。
 - 检索工作区资料（支持 \`.od / .docx / .pdf / .md / .txt / .json\`）：使用 \`list_workspace_files\`、\`search_workspace\`、\`read_workspace_file\`。
