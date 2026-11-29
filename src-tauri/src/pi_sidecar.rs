@@ -122,9 +122,9 @@ impl PiSidecarManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            format!("启动 Pi Agent Sidecar 失败 (node={node_bin}): {e}")
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动 Pi Agent Sidecar 失败 (node={node_bin}): {e}"))?;
 
         let stdin = child
             .stdin
@@ -315,8 +315,7 @@ mod tests {
         let src_tauri_dir = tmp.join("src-tauri");
         std::fs::create_dir_all(&src_tauri_dir).unwrap();
 
-        let found_from_root =
-            resolve_sidecar_entry_from_candidates(Some(&tmp), None, None);
+        let found_from_root = resolve_sidecar_entry_from_candidates(Some(&tmp), None, None);
         assert_eq!(found_from_root.as_deref(), Some(entry.as_path()));
 
         let found_from_tauri =

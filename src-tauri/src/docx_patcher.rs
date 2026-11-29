@@ -213,9 +213,7 @@ fn compute_token_diff(old_text: &str, new_text: &str) -> Vec<DiffOp> {
 
     // Strip common prefix and suffix to keep DP compact
     let mut prefix = 0;
-    while prefix < old_toks.len()
-        && prefix < new_toks.len()
-        && old_toks[prefix] == new_toks[prefix]
+    while prefix < old_toks.len() && prefix < new_toks.len() && old_toks[prefix] == new_toks[prefix]
     {
         prefix += 1;
     }
@@ -316,7 +314,9 @@ struct ParsedParagraph {
     preserved_non_text_runs: Vec<String>,
 }
 
-fn scan_paragraphs(doc_xml: &str) -> Result<(Vec<ParsedParagraph>, HashMap<usize, usize>, u64), String> {
+fn scan_paragraphs(
+    doc_xml: &str,
+) -> Result<(Vec<ParsedParagraph>, HashMap<usize, usize>, u64), String> {
     let mut reader = Reader::from_str(doc_xml);
     let mut paragraphs = Vec::new();
     let mut tc_p_counts: HashMap<usize, usize> = HashMap::new();
@@ -362,7 +362,10 @@ fn scan_paragraphs(doc_xml: &str) -> Result<(Vec<ParsedParagraph>, HashMap<usize
                 let name = e.name();
                 let local = local_name(name.as_ref());
 
-                if matches!(local, b"ins" | b"del" | b"commentRangeStart" | b"commentRangeEnd") {
+                if matches!(
+                    local,
+                    b"ins" | b"del" | b"commentRangeStart" | b"commentRangeEnd"
+                ) {
                     if let Some(id_s) = attr_val(e, "w:id") {
                         if let Ok(id_num) = id_s.parse::<u64>() {
                             max_rev_id = max_rev_id.max(id_num);
@@ -453,7 +456,10 @@ fn scan_paragraphs(doc_xml: &str) -> Result<(Vec<ParsedParagraph>, HashMap<usize
                 let name = e.name();
                 let local = local_name(name.as_ref());
 
-                if matches!(local, b"ins" | b"del" | b"commentRangeStart" | b"commentRangeEnd") {
+                if matches!(
+                    local,
+                    b"ins" | b"del" | b"commentRangeStart" | b"commentRangeEnd"
+                ) {
                     if let Some(id_s) = attr_val(e, "w:id") {
                         if let Ok(id_num) = id_s.parse::<u64>() {
                             max_rev_id = max_rev_id.max(id_num);
@@ -746,12 +752,20 @@ fn split_paragraph_outer(p_xml: &str) -> Option<(String, String, String)> {
                 let gt_pos = body[ppr_start..].find('>').unwrap_or(usize::MAX);
                 if ppr_self_end < gt_pos {
                     let end = ppr_start + ppr_self_end + 2;
-                    return Some((open_tag, body[ppr_start..end].to_string(), body[end..].to_string()));
+                    return Some((
+                        open_tag,
+                        body[ppr_start..end].to_string(),
+                        body[end..].to_string(),
+                    ));
                 }
             }
             if let Some(ppr_close) = body[ppr_start..].find("</w:pPr>") {
                 let end = ppr_start + ppr_close + "</w:pPr>".len();
-                return Some((open_tag, body[ppr_start..end].to_string(), body[end..].to_string()));
+                return Some((
+                    open_tag,
+                    body[ppr_start..end].to_string(),
+                    body[end..].to_string(),
+                ));
             }
         }
     }
@@ -821,11 +835,7 @@ fn extract_plain_text_from_p_xml(p_xml: &str) -> String {
     text
 }
 
-fn find_direct_run_match_and_wrap_comment(
-    inner: &str,
-    needle: &str,
-    cid: u64,
-) -> Option<String> {
+fn find_direct_run_match_and_wrap_comment(inner: &str, needle: &str, cid: u64) -> Option<String> {
     // Locate top-level <w:r>...</w:r> slices directly inside paragraph inner XML
     let mut reader = Reader::from_str(inner);
     let mut depth = 0usize;
@@ -881,7 +891,10 @@ fn find_direct_run_match_and_wrap_comment(
                 let n = e.name();
                 let local = local_name(n.as_ref());
                 if run_start.is_some()
-                    && matches!(local, b"drawing" | b"pict" | b"fldChar" | b"br" | b"tab" | b"commentReference")
+                    && matches!(
+                        local,
+                        b"drawing" | b"pict" | b"fldChar" | b"br" | b"tab" | b"commentReference"
+                    )
                 {
                     run_has_special = true;
                 }
@@ -936,12 +949,8 @@ fn find_direct_run_match_and_wrap_comment(
     let match_start_char = combined[..byte_idx].chars().count();
     let match_end_char = match_start_char + needle.chars().count();
 
-    let first_idx = runs
-        .iter()
-        .position(|r| r.char_end > match_start_char)?;
-    let last_idx = runs
-        .iter()
-        .rposition(|r| r.char_start < match_end_char)?;
+    let first_idx = runs.iter().position(|r| r.char_end > match_start_char)?;
+    let last_idx = runs.iter().rposition(|r| r.char_start < match_end_char)?;
 
     // Ensure no unrelated non-run elements sit strictly between first_idx and last_idx
     for w in runs[first_idx..=last_idx].windows(2) {
@@ -1342,7 +1351,8 @@ pub fn patch_docx(
                 );
                 let preserved: String = st.orig.preserved_non_text_runs.concat();
                 let ppr = st.orig.ppr_xml.as_deref().unwrap_or("");
-                st.current_xml = format!("{}{}{}{}</w:p>", st.orig.open_tag, ppr, runs_xml, preserved);
+                st.current_xml =
+                    format!("{}{}{}{}</w:p>", st.orig.open_tag, ppr, runs_xml, preserved);
                 st.current_text = new_text;
                 applied_count += 1;
             }
@@ -1410,7 +1420,10 @@ pub fn patch_docx(
                 };
                 let track = as_track_change.unwrap_or(true);
                 let base_ppr = if let Some(ref sid) = style_id {
-                    format!("<w:pPr><w:pStyle w:val=\"{}\"/></w:pPr>", escape_xml_attr(sid))
+                    format!(
+                        "<w:pPr><w:pStyle w:val=\"{}\"/></w:pPr>",
+                        escape_xml_attr(sid)
+                    )
                 } else if let Some(ref orig_ppr) = st.orig.ppr_xml {
                     strip_sect_pr_from_ppr(orig_ppr)
                 } else {
@@ -1613,7 +1626,9 @@ pub fn patch_docx(
         let opts = SimpleFileOptions::default().compression_method(compression);
 
         if entry.is_dir() {
-            zip_out.add_directory(&name, opts).map_err(|e| e.to_string())?;
+            zip_out
+                .add_directory(&name, opts)
+                .map_err(|e| e.to_string())?;
             continue;
         }
 
@@ -1702,10 +1717,7 @@ fn summarize_block_via_json(block: &crate::models::DocBlock) -> BlockSummary {
         .and_then(|v| v.as_str())
         .unwrap_or("paragraph")
         .to_string();
-    let level = val
-        .get("level")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(1) as u8;
+    let level = val.get("level").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
 
     match kind.as_str() {
         "title" | "subtitle" | "heading" => BlockSummary {
@@ -1729,7 +1741,11 @@ fn summarize_block_via_json(block: &crate::models::DocBlock) -> BlockSummary {
             has_caption: false,
         },
         "quote" => {
-            let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let title = val
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             let body = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let text = if title.is_empty() {
                 body.to_string()
@@ -2300,7 +2316,8 @@ fn mark_para_xml_as_track(
             "<w:del w:id=\"{}\" w:author=\"{}\" w:date=\"{}\"/>",
             mark_id, esc_author, date
         );
-        let new_ppr = inject_ppr_track_marker(if ppr.is_empty() { None } else { Some(&ppr) }, &marker);
+        let new_ppr =
+            inject_ppr_track_marker(if ppr.is_empty() { None } else { Some(&ppr) }, &marker);
         if text.is_empty() {
             format!("{open_tag}{new_ppr}{inner}</w:p>")
         } else {
@@ -2318,7 +2335,8 @@ fn mark_para_xml_as_track(
             "<w:ins w:id=\"{}\" w:author=\"{}\" w:date=\"{}\"/>",
             mark_id, esc_author, date
         );
-        let new_ppr = inject_ppr_track_marker(if ppr.is_empty() { None } else { Some(&ppr) }, &marker);
+        let new_ppr =
+            inject_ppr_track_marker(if ppr.is_empty() { None } else { Some(&ppr) }, &marker);
         if text.is_empty() {
             format!("{open_tag}{new_ppr}{inner}</w:p>")
         } else {
@@ -2388,7 +2406,8 @@ fn mark_table_xml_as_track(
         if p.start > cursor {
             out.push_str(&tbl_xml[cursor..p.start]);
         }
-        let marked = mark_para_xml_as_track(&tbl_xml[p.start..p.end], is_del, author, date, next_id);
+        let marked =
+            mark_para_xml_as_track(&tbl_xml[p.start..p.end], is_del, author, date, next_id);
         out.push_str(&marked);
         cursor = p.end;
     }
@@ -2530,8 +2549,11 @@ pub fn export_docx_redline(
     let (body_prefix, base_elements, body_suffix) = extract_body_elements(&base_xml)?;
     let (_, prop_elements, _) = extract_body_elements(&prop_xml)?;
 
-    let base_summaries: Vec<BlockSummary> =
-        base_doc.blocks.iter().map(summarize_block_via_json).collect();
+    let base_summaries: Vec<BlockSummary> = base_doc
+        .blocks
+        .iter()
+        .map(summarize_block_via_json)
+        .collect();
     let prop_summaries: Vec<BlockSummary> = proposed_doc
         .blocks
         .iter()
@@ -2642,70 +2664,94 @@ pub fn export_docx_redline(
                         for k in shared..b_idxs.len() {
                             if let BodyEl::Para { xml, .. } = &base_elements[b_idxs[k]] {
                                 body_out.push_str(&mark_para_xml_as_track(
-                                    xml, true, author_str, &date, &mut next_id,
+                                    xml,
+                                    true,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
                                 ));
                             }
                         }
                         for k in shared..p_idxs.len() {
                             if let BodyEl::Para { xml, .. } = &prop_elements[p_idxs[k]] {
                                 body_out.push_str(&mark_para_xml_as_track(
-                                    xml, false, author_str, &date, &mut next_id,
+                                    xml,
+                                    false,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
                                 ));
                             }
                         }
                     }
                     "table" => {
-                        let b_tbl = b_idxs
-                            .iter()
-                            .find_map(|&ei| match &base_elements[ei] {
-                                BodyEl::Table { xml } => Some(xml),
-                                _ => None,
-                            });
-                        let p_tbl = p_idxs
-                            .iter()
-                            .find_map(|&ei| match &prop_elements[ei] {
-                                BodyEl::Table { xml } => Some(xml),
-                                _ => None,
-                            });
+                        let b_tbl = b_idxs.iter().find_map(|&ei| match &base_elements[ei] {
+                            BodyEl::Table { xml } => Some(xml),
+                            _ => None,
+                        });
+                        let p_tbl = p_idxs.iter().find_map(|&ei| match &prop_elements[ei] {
+                            BodyEl::Table { xml } => Some(xml),
+                            _ => None,
+                        });
                         if base_summaries[bi].has_caption || prop_summaries[pi].has_caption {
-                            let b_cap = base_summaries[bi].has_caption.then(|| {
-                                b_idxs.first().and_then(|&ei| match &base_elements[ei] {
-                                    BodyEl::Para { xml, .. } => Some(xml.as_str()),
-                                    _ => None,
+                            let b_cap = base_summaries[bi]
+                                .has_caption
+                                .then(|| {
+                                    b_idxs.first().and_then(|&ei| match &base_elements[ei] {
+                                        BodyEl::Para { xml, .. } => Some(xml.as_str()),
+                                        _ => None,
+                                    })
                                 })
-                            }).flatten();
-                            let p_cap = prop_summaries[pi].has_caption.then(|| {
-                                p_idxs.first().and_then(|&ei| match &prop_elements[ei] {
-                                    BodyEl::Para { xml, .. } => Some(xml.as_str()),
-                                    _ => None,
+                                .flatten();
+                            let p_cap = prop_summaries[pi]
+                                .has_caption
+                                .then(|| {
+                                    p_idxs.first().and_then(|&ei| match &prop_elements[ei] {
+                                        BodyEl::Para { xml, .. } => Some(xml.as_str()),
+                                        _ => None,
+                                    })
                                 })
-                            }).flatten();
+                                .flatten();
                             match (b_cap, p_cap) {
                                 (Some(bc), Some(pc)) => body_out.push_str(&diff_para_xml(
-                                    bc, pc, author_str, &date, &mut next_id,
+                                    bc,
+                                    pc,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
                                 )),
                                 (Some(bc), None) => body_out.push_str(&mark_para_xml_as_track(
-                                    bc, true, author_str, &date, &mut next_id,
+                                    bc,
+                                    true,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
                                 )),
                                 (None, Some(pc)) => body_out.push_str(&mark_para_xml_as_track(
-                                    pc, false, author_str, &date, &mut next_id,
+                                    pc,
+                                    false,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
                                 )),
                                 (None, None) => {}
                             }
                         }
                         if let (Some(bt), Some(pt)) = (b_tbl, p_tbl) {
                             body_out.push_str(&diff_table_xml(
-                                bt, pt, author_str, &date, &mut next_id,
+                                bt,
+                                pt,
+                                author_str,
+                                &date,
+                                &mut next_id,
                             ));
                         }
                         // Trailing spacing paragraph
                         body_out.push_str("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"120\" w:line=\"240\"/></w:pPr></w:p>");
                     }
                     _ if b_idxs.len() == 1 && p_idxs.len() == 1 => {
-                        if let (
-                            BodyEl::Para { xml: bxml, .. },
-                            BodyEl::Para { xml: pxml, .. },
-                        ) = (&base_elements[b_idxs[0]], &prop_elements[p_idxs[0]])
+                        if let (BodyEl::Para { xml: bxml, .. }, BodyEl::Para { xml: pxml, .. }) =
+                            (&base_elements[b_idxs[0]], &prop_elements[p_idxs[0]])
                         {
                             body_out.push_str(&diff_para_xml(
                                 bxml,
@@ -2737,7 +2783,9 @@ pub fn export_docx_redline(
         let name = entry.name().to_string();
         let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         if entry.is_dir() {
-            zip_out.add_directory(&name, opts).map_err(|e| e.to_string())?;
+            zip_out
+                .add_directory(&name, opts)
+                .map_err(|e| e.to_string())?;
             continue;
         }
         let mut raw = Vec::new();
@@ -2793,7 +2841,9 @@ mod tests {
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),
-                    runs: vec![TextRun::plain("各部门应当按照甲方要求于本月底完成材料报送。")],
+                    runs: vec![TextRun::plain(
+                        "各部门应当按照甲方要求于本月底完成材料报送。",
+                    )],
                     indent: None,
                     align: None,
                 },
@@ -2987,7 +3037,8 @@ mod tests {
             _ => panic!("unexpected variant"),
         }
 
-        let comment_json = r#"{"op":"add_comment","paragraphIndex":0,"targetText":"关键词","comment":"意见"}"#;
+        let comment_json =
+            r#"{"op":"add_comment","paragraphIndex":0,"targetText":"关键词","comment":"意见"}"#;
         assert!(serde_json::from_str::<DocxPatchOperation>(comment_json).is_ok());
     }
 
@@ -3133,7 +3184,9 @@ mod tests {
             .unwrap();
         assert_valid_xml(&doc_xml, "del+find word/document.xml");
         // Paragraph 0 remains tracked-deleted with original text, never overwritten by 新词
-        assert!(doc_xml.contains("<w:delText xml:space=\"preserve\">待删除条款包含关键字</w:delText>"));
+        assert!(
+            doc_xml.contains("<w:delText xml:space=\"preserve\">待删除条款包含关键字</w:delText>")
+        );
         let paras = inspect_docx_paragraphs(&out_path.to_string_lossy()).unwrap();
         assert_eq!(paras[0].text, "");
         assert_eq!(paras[1].text, "保留条款包含新词");

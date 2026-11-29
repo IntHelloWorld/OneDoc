@@ -250,7 +250,11 @@ mod tests {
             "# 调研记录\n这里包含 QuantumTarget 与 quantumtarget 两次命中\n",
         )
         .unwrap();
-        fs::write(dir.join("docs/ref.txt"), "第二行参考资料\nQuantumTarget 指标说明\n").unwrap();
+        fs::write(
+            dir.join("docs/ref.txt"),
+            "第二行参考资料\nQuantumTarget 指标说明\n",
+        )
+        .unwrap();
 
         // .onedoc.json and .json indexed as plain text (kind == "txt")
         let onedoc = DocDocument {
@@ -282,12 +286,7 @@ mod tests {
             Some(&dir),
         )
         .unwrap();
-        compile_docx_to_file(
-            &onedoc,
-            &style,
-            &dir.join("spec.docx").to_string_lossy(),
-        )
-        .unwrap();
+        compile_docx_to_file(&onedoc, &style, &dir.join("spec.docx").to_string_lossy()).unwrap();
 
         // Supported .pdf
         let mut pdf = PdfDoc::with_version("1.5");
@@ -305,7 +304,10 @@ mod tests {
                 Operation::new("BT", vec![]),
                 Operation::new("Tf", vec!["F1".into(), 12.into()]),
                 Operation::new("Td", vec![50.into(), 700.into()]),
-                Operation::new("Tj", vec![Object::string_literal("PDF QuantumTarget reference")]),
+                Operation::new(
+                    "Tj",
+                    vec![Object::string_literal("PDF QuantumTarget reference")],
+                ),
                 Operation::new("ET", vec![]),
             ],
         };

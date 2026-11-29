@@ -442,7 +442,8 @@ mod tests {
             {"type":"toc","id":"toc1","title":"目录","maxLevel":3},
             {"type":"section_break","id":"sb1","breakType":"nextPage","orientation":"landscape","pageNumberStyle":"lowerRoman","pageNumberStart":1,"differentFirstPage":true,"headerText":"H","footerText":"F","label":"S1"}
         ]"#;
-        let blocks: Vec<DocBlock> = serde_json::from_str(camel_json).expect("camelCase parse failed");
+        let blocks: Vec<DocBlock> =
+            serde_json::from_str(camel_json).expect("camelCase parse failed");
         assert_eq!(blocks.len(), 4);
 
         // Serialize back -> must emit camelCase keys
@@ -553,7 +554,8 @@ mod tests {
             "exportMode": "text",
             "futureUnknownField": 42
         }"#;
-        let ext: HeadingNumbering = serde_json::from_str(extended_json).expect("extended numbering");
+        let ext: HeadingNumbering =
+            serde_json::from_str(extended_json).expect("extended numbering");
         assert_eq!(ext.scheme_id.as_deref(), Some("academic"));
         assert_eq!(ext.suffix.as_deref(), Some("space"));
         assert_eq!(

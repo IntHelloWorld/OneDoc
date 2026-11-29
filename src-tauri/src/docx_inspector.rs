@@ -241,9 +241,7 @@ fn apply_theme_tint_shade(
         if s.is_empty() {
             return None;
         }
-        u8::from_str_radix(s, 16)
-            .ok()
-            .map(|v| (v as f64) / 255.0)
+        u8::from_str_radix(s, 16).ok().map(|v| (v as f64) / 255.0)
     };
     let tint = parse_mod(theme_tint);
     let shade = parse_mod(theme_shade);
@@ -533,7 +531,10 @@ impl ThemeInfo {
     }
 
     fn resolve_zh_theme(&self, theme_attr: &str) -> Option<String> {
-        let key = theme_attr.trim().trim_start_matches('+').to_ascii_lowercase();
+        let key = theme_attr
+            .trim()
+            .trim_start_matches('+')
+            .to_ascii_lowercase();
         if key.starts_with("major") {
             self.major_zh().map(|s| s.to_string())
         } else if key.starts_with("minor") {
@@ -544,7 +545,10 @@ impl ThemeInfo {
     }
 
     fn resolve_en_theme(&self, theme_attr: &str) -> Option<String> {
-        let key = theme_attr.trim().trim_start_matches('+').to_ascii_lowercase();
+        let key = theme_attr
+            .trim()
+            .trim_start_matches('+')
+            .to_ascii_lowercase();
         if key.starts_with("major") {
             self.major_en().map(|s| s.to_string())
         } else if key.starts_with("minor") {
@@ -641,8 +645,7 @@ fn parse_theme_xml(xml: &str) -> ThemeInfo {
                         cur_clr_slot = Some(local.to_ascii_lowercase());
                     }
                     "srgbClr" if cur_clr_slot.is_some() => {
-                        if let Some(hex) =
-                            attr_val(e, "val").and_then(|v| normalize_hex_color(&v))
+                        if let Some(hex) = attr_val(e, "val").and_then(|v| normalize_hex_color(&v))
                         {
                             if let Some(ref slot) = cur_clr_slot {
                                 info.colors.insert(slot.clone(), hex);
@@ -808,7 +811,9 @@ struct ParsedBorders {
 }
 
 fn parse_border_edge(e: &BytesStart<'_>, theme: &ThemeInfo) -> ParsedBorderEdge {
-    let val = attr_val(e, "w:val").unwrap_or_default().to_ascii_lowercase();
+    let val = attr_val(e, "w:val")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let sz = attr_val(e, "w:sz").and_then(|v| v.parse::<f64>().ok());
     let visible = !val.is_empty() && val != "none" && val != "nil" && sz != Some(0.0);
     let color = if visible {
@@ -1067,7 +1072,8 @@ fn parse_styles_xml(
                     }
                     "top" | "bottom" | "left" | "right" if in_tbl_cell_mar => {
                         if let Some((_, ref mut tdef)) = cur_tbl {
-                            if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok()) {
+                            if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok())
+                            {
                                 let pt = twips_to_pt(w);
                                 match local.as_str() {
                                     "top" => tdef.cell_mar.top_pt = Some(pt),
@@ -1167,7 +1173,8 @@ fn parse_styles_xml(
                             None
                         };
                         if let Some(s) = target {
-                            if let Some(v) = attr_val(e, "w:val").and_then(|x| x.parse::<f64>().ok())
+                            if let Some(v) =
+                                attr_val(e, "w:val").and_then(|x| x.parse::<f64>().ok())
                             {
                                 if v > 0.0 {
                                     s.size_pt = Some(round1(v / 2.0));
@@ -1703,10 +1710,12 @@ fn clean_page_field_decorations(annotated: &str) -> String {
     }
     // Remove any leftover isolated page decoration symbols if only whitespace + decoration remained
     let trimmed = s.trim();
-    if trimmed
-        .chars()
-        .all(|c| matches!(c, ' ' | '\t' | '—' | '–' | '―' | '－' | '-' | '/' | '第' | '页' | '共'))
-    {
+    if trimmed.chars().all(|c| {
+        matches!(
+            c,
+            ' ' | '\t' | '—' | '–' | '―' | '－' | '-' | '/' | '第' | '页' | '共'
+        )
+    }) {
         return String::new();
     }
     // Trim stray trailing/leading separators left next to stripped page numbers
@@ -1717,11 +1726,7 @@ fn clean_page_field_decorations(annotated: &str) -> String {
     cleaned.to_string()
 }
 
-fn detect_page_num_format(
-    has_page: bool,
-    has_numpages: bool,
-    annotated: &str,
-) -> Option<String> {
+fn detect_page_num_format(has_page: bool, has_numpages: bool, annotated: &str) -> Option<String> {
     if !has_page && !has_numpages {
         return None;
     }
@@ -2018,21 +2023,21 @@ fn parse_header_footer_xml(
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum NumberingPrefixKind {
-    ChapterZh(char),    // 第X章 / 第X篇 / 第X部
-    ChapterArabic(char),// 第1章 / 第1篇 / 第1部
-    SectionZh,          // 第X节
-    SectionArabic,      // 第1节
-    ZhDunhao,           // 一、
-    ZhParenFull,        // （一）
-    ZhParenHalf,        // (一)
-    MultiLevel4,        // 1.1.1.1
-    MultiLevel3,        // 1.1.1
-    MultiLevel2,        // 1.1
+    ChapterZh(char),                      // 第X章 / 第X篇 / 第X部
+    ChapterArabic(char),                  // 第1章 / 第1篇 / 第1部
+    SectionZh,                            // 第X节
+    SectionArabic,                        // 第1节
+    ZhDunhao,                             // 一、
+    ZhParenFull,                          // （一）
+    ZhParenHalf,                          // (一)
+    MultiLevel4,                          // 1.1.1.1
+    MultiLevel3,                          // 1.1.1
+    MultiLevel2,                          // 1.1
     ArabicDot { sep: char, space: bool }, // 1. / 1. / 1、
-    ArabicSpace,        // 1 引言
-    ArabicParenFull,    // （1）
-    ArabicParenHalf { space: bool }, // (1)
-    CircledNum,         // ①
+    ArabicSpace,                          // 1 引言
+    ArabicParenFull,                      // （1）
+    ArabicParenHalf { space: bool },      // (1)
+    CircledNum,                           // ①
 }
 
 impl NumberingPrefixKind {
@@ -2105,8 +2110,30 @@ fn is_zh_num_char(c: char) -> bool {
 fn is_unit_or_false_positive_follow(c: char) -> bool {
     matches!(
         c,
-        '年' | '月' | '日' | '时' | '分' | '秒' | '亿' | '万' | '千' | '百' | '元' | '倍' | '个'
-            | '项' | '条' | '次' | '家' | '人' | '名' | '岁' | '米' | '吨' | '斤' | '%' | '％'
+        '年' | '月'
+            | '日'
+            | '时'
+            | '分'
+            | '秒'
+            | '亿'
+            | '万'
+            | '千'
+            | '百'
+            | '元'
+            | '倍'
+            | '个'
+            | '项'
+            | '条'
+            | '次'
+            | '家'
+            | '人'
+            | '名'
+            | '岁'
+            | '米'
+            | '吨'
+            | '斤'
+            | '%'
+            | '％'
     )
 }
 
@@ -2118,7 +2145,9 @@ fn split_numbering_prefix(text: &str) -> Option<(NumberingPrefixKind, String, St
     let chars: Vec<char> = trimmed.chars().collect();
     let len = chars.len();
 
-    let build_split = |kind: NumberingPrefixKind, prefix_end: usize| -> Option<(NumberingPrefixKind, String, String)> {
+    let build_split = |kind: NumberingPrefixKind,
+                       prefix_end: usize|
+     -> Option<(NumberingPrefixKind, String, String)> {
         let mut split_at = prefix_end;
         while split_at < len && chars[split_at].is_whitespace() {
             split_at += 1;
@@ -2194,7 +2223,10 @@ fn split_numbering_prefix(text: &str) -> Option<(NumberingPrefixKind, String, St
                     return build_split(kind, after_idx);
                 }
                 if inner.len() <= 2 && inner.iter().all(|c| c.is_ascii_digit()) {
-                    let has_space = chars.get(after_idx).map(|c| c.is_whitespace()).unwrap_or(false);
+                    let has_space = chars
+                        .get(after_idx)
+                        .map(|c| c.is_whitespace())
+                        .unwrap_or(false);
                     let kind = if is_full {
                         NumberingPrefixKind::ArabicParenFull
                     } else {
@@ -2306,7 +2338,10 @@ fn detect_numbering_prefix(text: &str) -> Option<NumberingPrefixKind> {
     split_numbering_prefix(text).map(|(kind, _, _)| kind)
 }
 
-fn infer_numbering_kind_from_word_num(num_fmt: &str, lvl_text: &str) -> Option<NumberingPrefixKind> {
+fn infer_numbering_kind_from_word_num(
+    num_fmt: &str,
+    lvl_text: &str,
+) -> Option<NumberingPrefixKind> {
     let fmt = num_fmt.to_ascii_lowercase();
     let txt = lvl_text.trim();
     if txt.contains("章") {
@@ -2443,7 +2478,8 @@ fn detect_explicit_style_role(
             || candidate == "heading 1"
             || candidate == "标题 1"
             || candidate == "标题1"
-            || (candidate == "1" && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
+            || (candidate == "1"
+                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
         {
             return Some("h1");
         }
@@ -2451,7 +2487,8 @@ fn detect_explicit_style_role(
             || candidate == "heading 2"
             || candidate == "标题 2"
             || candidate == "标题2"
-            || (candidate == "2" && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
+            || (candidate == "2"
+                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
         {
             return Some("h2");
         }
@@ -2459,7 +2496,8 @@ fn detect_explicit_style_role(
             || candidate == "heading 3"
             || candidate == "标题 3"
             || candidate == "标题3"
-            || (candidate == "3" && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
+            || (candidate == "3"
+                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
         {
             return Some("h3");
         }
@@ -2467,7 +2505,8 @@ fn detect_explicit_style_role(
             || candidate == "heading 4"
             || candidate == "标题 4"
             || candidate == "标题4"
-            || (candidate == "4" && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
+            || (candidate == "4"
+                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
         {
             return Some("h4");
         }
@@ -2703,7 +2742,14 @@ fn aggregate_run_samples(
     fallback: &TextStyleSpec,
     prefer_major_theme: bool,
 ) -> TextStyleSpec {
-    aggregate_run_samples_with_bg(samples, base_props, theme, fallback, prefer_major_theme, None)
+    aggregate_run_samples_with_bg(
+        samples,
+        base_props,
+        theme,
+        fallback,
+        prefer_major_theme,
+        None,
+    )
 }
 
 fn default_fallback_spec() -> TextStyleSpec {
@@ -2864,15 +2910,13 @@ fn parse_document_xml(
                 if in_sect_pr {
                     match local.as_str() {
                         "pgSz" => {
-                            if let Some(w) =
-                                attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok())
+                            if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok())
                             {
                                 if w > 0.0 {
                                     cur_sect.pg_w_mm = Some(twips_to_mm(w));
                                 }
                             }
-                            if let Some(h) =
-                                attr_val(e, "w:h").and_then(|v| v.parse::<f64>().ok())
+                            if let Some(h) = attr_val(e, "w:h").and_then(|v| v.parse::<f64>().ok())
                             {
                                 if h > 0.0 {
                                     cur_sect.pg_h_mm = Some(twips_to_mm(h));
@@ -3350,8 +3394,7 @@ fn parse_document_xml(
                     "instrText" if is_start && in_r => in_instr_text = true,
                     "docPr" | "cNvPr" if in_p => {
                         if cur_image_alt.is_none() {
-                            cur_image_alt =
-                                attr_val(e, "descr").filter(|s| !s.trim().is_empty());
+                            cur_image_alt = attr_val(e, "descr").filter(|s| !s.trim().is_empty());
                         }
                     }
                     "extent" if in_p => {
@@ -3473,10 +3516,7 @@ fn parse_document_xml(
                             in_cell_r = false;
                             in_cell_rpr = false;
                             if !cell_r_text.is_empty() {
-                                let w = cell_r_text
-                                    .chars()
-                                    .filter(|c| !c.is_whitespace())
-                                    .count();
+                                let w = cell_r_text.chars().filter(|c| !c.is_whitespace()).count();
                                 if w > 0 {
                                     if let Some(ref mut cell) = cur_cell {
                                         let resolved_color = if cell_r_color == ExtractedColor::Auto
@@ -3561,10 +3601,7 @@ fn parse_document_xml(
                         in_r = false;
                         in_r_rpr = false;
                         if !cur_run_text.is_empty() {
-                            let w = cur_run_text
-                                .chars()
-                                .filter(|c| !c.is_whitespace())
-                                .count();
+                            let w = cur_run_text.chars().filter(|c| !c.is_whitespace()).count();
                             if w > 0 {
                                 cur_run_samples.push(RunSample {
                                     char_weight: w,
@@ -3656,10 +3693,8 @@ fn parse_document_xml(
                             style_name.as_deref(),
                             base_props.outline_lvl,
                         );
-                        let prefer_major = matches!(
-                            explicit_role,
-                            Some("title" | "h1" | "h2" | "h3" | "h4")
-                        );
+                        let prefer_major =
+                            matches!(explicit_role, Some("title" | "h1" | "h2" | "h3" | "h4"));
                         let effective_spec = aggregate_run_samples(
                             &cur_run_samples,
                             &base_props,
@@ -3804,11 +3839,10 @@ fn infer_table_styles(
             .as_deref()
             .and_then(|sid| styles.table_styles.get(sid));
 
-        let resolve_edge = |inline: &Option<ParsedBorderEdge>,
-                            def: Option<&ParsedBorderEdge>|
-         -> Option<ParsedBorderEdge> {
-            inline.clone().or_else(|| def.cloned())
-        };
+        let resolve_edge =
+            |inline: &Option<ParsedBorderEdge>,
+             def: Option<&ParsedBorderEdge>|
+             -> Option<ParsedBorderEdge> { inline.clone().or_else(|| def.cloned()) };
 
         let top_b = resolve_edge(
             &tbl.borders.top,
@@ -3836,7 +3870,14 @@ fn infer_table_styles(
         );
 
         let mut border_colors: Vec<(String, usize)> = Vec::new();
-        for edge in [&top_b, &bottom_b, &left_b, &right_b, &inside_h_b, &inside_v_b] {
+        for edge in [
+            &top_b,
+            &bottom_b,
+            &left_b,
+            &right_b,
+            &inside_h_b,
+            &inside_v_b,
+        ] {
             if let Some(ref e) = edge {
                 if e.visible {
                     if let Some(ref c) = e.color {
@@ -3887,7 +3928,13 @@ fn infer_table_styles(
         if let Some(row0) = tbl.rows.first() {
             repeat_header = row0.is_tbl_header;
             for cell in &row0.cells {
-                if cell.borders.top.as_ref().map(|b| b.visible).unwrap_or(false) {
+                if cell
+                    .borders
+                    .top
+                    .as_ref()
+                    .map(|b| b.visible)
+                    .unwrap_or(false)
+                {
                     row0_has_top = true;
                 }
                 if let Some(ref b) = cell.borders.bottom {
@@ -3898,7 +3945,12 @@ fn infer_table_styles(
                         }
                     }
                 }
-                if cell.borders.left.as_ref().map(|b| b.visible).unwrap_or(false)
+                if cell
+                    .borders
+                    .left
+                    .as_ref()
+                    .map(|b| b.visible)
+                    .unwrap_or(false)
                     || cell
                         .borders
                         .right
@@ -3943,7 +3995,12 @@ fn infer_table_styles(
                         }
                     }
                 }
-                if cell.borders.left.as_ref().map(|b| b.visible).unwrap_or(false)
+                if cell
+                    .borders
+                    .left
+                    .as_ref()
+                    .map(|b| b.visible)
+                    .unwrap_or(false)
                     || cell
                         .borders
                         .right
@@ -4397,8 +4454,10 @@ fn infer_roles(paragraphs: &[&ParsedParagraph]) -> RoleInferenceOutput {
 
     // Pre-scan: detect if any non-explicit visual group contains multiple distinct numbering kinds
     // (e.g., H1 and H2 both styled as 14pt bold Heiti, distinguished only by "一、" vs "（一）").
-    let mut vis_group_prefixes: HashMap<(VisualSig, &'static str, String), HashSet<NumberingPrefixKind>> =
-        HashMap::new();
+    let mut vis_group_prefixes: HashMap<
+        (VisualSig, &'static str, String),
+        HashSet<NumberingPrefixKind>,
+    > = HashMap::new();
     for p in &active_paras {
         if p.explicit_role.is_some() || p.is_list_item || p.is_quote_styled || p.is_caption_text {
             continue;
@@ -4484,7 +4543,11 @@ fn infer_roles(paragraphs: &[&ParsedParagraph]) -> RoleInferenceOutput {
             .map(|p| p.text.chars().count())
             .max()
             .unwrap_or(0);
-        let min_para_index = paras.iter().map(|p| p.para_index).min().unwrap_or(usize::MAX);
+        let min_para_index = paras
+            .iter()
+            .map(|p| p.para_index)
+            .min()
+            .unwrap_or(usize::MAX);
         let sentence_punct_count = paras
             .iter()
             .filter(|p| ends_with_sentence_punct(&p.text))
@@ -4521,7 +4584,9 @@ fn infer_roles(paragraphs: &[&ParsedParagraph]) -> RoleInferenceOutput {
             .collect();
 
         let (explicit_role, is_list, is_quote, is_caption) = match key {
-            ClusterKey::Explicit { role, .. } => (Some(role), false, role == "quote", role == "caption"),
+            ClusterKey::Explicit { role, .. } => {
+                (Some(role), false, role == "quote", role == "caption")
+            }
             ClusterKey::List { .. } => (None, true, false, false),
             ClusterKey::Quote { .. } => (None, false, true, false),
             ClusterKey::Caption { .. } => (None, false, false, true),
@@ -5230,10 +5295,7 @@ pub fn analyze_docx_styles(
         None => ParsedNumberingDef::default(),
     };
 
-    let settings_path = rels
-        .settings_path
-        .as_deref()
-        .unwrap_or("word/settings.xml");
+    let settings_path = rels.settings_path.as_deref().unwrap_or("word/settings.xml");
     let even_and_odd = pkg
         .read_xml(settings_path)?
         .map(|xml| parse_settings_even_odd(&xml))
@@ -5243,28 +5305,23 @@ pub fn analyze_docx_styles(
     let doc_xml = pkg
         .read_xml("word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
-    let parsed_doc = parse_document_xml(
-        &doc_xml,
-        &styles,
-        &numbering,
-        &theme,
-        &mut referenced_theme,
-    )?;
+    let parsed_doc =
+        parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
 
     if referenced_theme && !theme.loaded {
-        warnings.push(
-            "样式引用了主题字体，但缺少 word/theme/theme1.xml，已回退为默认字体".to_string(),
-        );
+        warnings
+            .push("样式引用了主题字体，但缺少 word/theme/theme1.xml，已回退为默认字体".to_string());
     }
 
     // Apply stylesheet priors ONLY for styles actually referenced in document body (except Normal/default)
-    let apply_prior = |candidates: &[&str], target: &mut TextStyleSpec, prefer_major: bool, always: bool| {
-        if let Some(s) = resolve_style_chain(&styles.para_styles, candidates) {
-            if always || parsed_doc.used_style_ids.contains(&s.style_id) {
-                *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
+    let apply_prior =
+        |candidates: &[&str], target: &mut TextStyleSpec, prefer_major: bool, always: bool| {
+            if let Some(s) = resolve_style_chain(&styles.para_styles, candidates) {
+                if always || parsed_doc.used_style_ids.contains(&s.style_id) {
+                    *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
+                }
             }
-        }
-    };
+        };
     if let Some(ref def_id) = styles.default_para_style_id {
         apply_prior(
             &[def_id.as_str(), "Normal", "a", "正文"],
@@ -5452,7 +5509,11 @@ pub fn analyze_docx_styles(
             hf_summary_parts.push(format!(
                 "页眉「{}」{}",
                 hdr.text,
-                if hdr.has_bottom_border { "(带底线)" } else { "" }
+                if hdr.has_bottom_border {
+                    "(带底线)"
+                } else {
+                    ""
+                }
             ));
         } else {
             base_profile.header_footer.show_header = false;
@@ -5735,7 +5796,8 @@ pub fn analyze_docx_styles(
         }
     }
 
-    if let Some(inherit_note) = finalize_heading_colors_and_primary(&mut base_profile, &applied_roles)
+    if let Some(inherit_note) =
+        finalize_heading_colors_and_primary(&mut base_profile, &applied_roles)
     {
         summary.push(inherit_note);
     }
@@ -6119,13 +6181,8 @@ pub fn import_docx_to_ast_with_mapping(
     let doc_xml = pkg
         .read_xml("word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
-    let parsed_doc = parse_document_xml(
-        &doc_xml,
-        &styles,
-        &numbering,
-        &theme,
-        &mut referenced_theme,
-    )?;
+    let parsed_doc =
+        parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
 
     // 2. Load ONLY images actually referenced by body paragraphs under independent image budget.
     // Oversized, EMF/WMF, or SVG images degrade to placeholder blocks instead of failing import.
@@ -6188,8 +6245,7 @@ pub fn import_docx_to_ast_with_mapping(
         })
         .collect();
     let inference = infer_roles(&paragraphs);
-    let (role_map, _, _) =
-        resolve_effective_role_map(&inference.clusters, role_overrides);
+    let (role_map, _, _) = resolve_effective_role_map(&inference.clusters, role_overrides);
 
     let title_fallback = Path::new(path)
         .file_stem()
@@ -6312,7 +6368,8 @@ pub fn import_docx_to_ast_with_mapping(
                         parsed_doc.elements.get(el_idx + 1),
                         Some(ParsedBodyElement::Table(_))
                     );
-                    if !p.text.starts_with('表') && !p.text.to_ascii_lowercase().starts_with("table")
+                    if !p.text.starts_with('表')
+                        && !p.text.to_ascii_lowercase().starts_with("table")
                     {
                         if let Some(DocBlock::Image { caption, .. }) = blocks.last_mut() {
                             if caption.is_none() {
@@ -6384,8 +6441,7 @@ pub fn import_docx_to_ast_with_mapping(
                         };
                         let numbered = if num_prefix.is_some() {
                             Some(true)
-                        } else if !has_source_numbering && is_unnumbered_heading_title(&pure_text)
-                        {
+                        } else if !has_source_numbering && is_unnumbered_heading_title(&pure_text) {
                             Some(false)
                         } else {
                             None
@@ -6407,15 +6463,10 @@ pub fn import_docx_to_ast_with_mapping(
                         });
                     }
                     _ => {
-                        let body_color = role_spec
-                            .map(|s| s.color.as_str())
-                            .unwrap_or("#000000");
+                        let body_color = role_spec.map(|s| s.color.as_str()).unwrap_or("#000000");
                         let cleaned_runs = clean_delta_runs(&p.runs, body_color);
                         if p.is_list_item && overridden_role.is_none() {
-                            if let Some(DocBlock::List {
-                                ordered, items, ..
-                            }) = blocks.last_mut()
-                            {
+                            if let Some(DocBlock::List { ordered, items, .. }) = blocks.last_mut() {
                                 if *ordered == p.list_ordered {
                                     items.push(cleaned_runs);
                                     continue;
@@ -6631,7 +6682,10 @@ mod tests {
 
         let imported = import_docx_to_ast(&path_str, "gov-gbt9704").expect("import failed");
         assert_eq!(imported.title, "年度工作总结报告");
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { id, .. } if id == "ttl1")));
+        assert!(imported
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Title { id, .. } if id == "ttl1")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { id, level: 1, text, .. } if id == "s1" && text.contains("工作成效"))));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Table { id, headers, rows, .. } if id == "t1" && headers == &vec!["指标", "数值"] && rows.len() == 1)));
 
@@ -7279,7 +7333,10 @@ mod tests {
             Some("word/theme/theme1.xml")
         );
         assert_eq!(resolve_ooxml_target("word", "../../etc/passwd"), None);
-        assert_eq!(resolve_ooxml_target("word", "https://evil.example/a.xml"), None);
+        assert_eq!(
+            resolve_ooxml_target("word", "https://evil.example/a.xml"),
+            None
+        );
         assert_eq!(resolve_ooxml_target("word", "C:\\Windows\\win.ini"), None);
     }
 
@@ -7447,13 +7504,25 @@ mod tests {
             })
             .collect();
         assert_eq!(ids1, ids2);
-        assert_eq!(ids1, vec!["ttl1", "sub1", "s1", "s2", "p1", "s3", "q1", "t1"]);
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Title { text, .. } if text == "系统架构设计说明书")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Subtitle { text, .. } if text == "技术评审版 V1.0")));
+        assert_eq!(
+            ids1,
+            vec!["ttl1", "sub1", "s1", "s2", "p1", "s3", "q1", "t1"]
+        );
+        assert!(imported
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Title { text, .. } if text == "系统架构设计说明书")));
+        assert!(imported
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Subtitle { text, .. } if text == "技术评审版 V1.0")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 1, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1. ") && *numbered == Some(true) && text == "总体架构")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 2, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1 ") && *numbered == Some(true) && text == "核心组件")));
         assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Heading { level: 3, num_prefix, numbered, text, .. } if num_prefix.as_deref() == Some("1.1.1 ") && *numbered == Some(true) && text == "安全边界")));
-        assert!(imported.blocks.iter().any(|b| matches!(b, DocBlock::Quote { text, .. } if text.contains("路径穿越"))));
+        assert!(imported
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Quote { text, .. } if text.contains("路径穿越"))));
 
         // Deleted tracked-change text must NOT appear in imported AST or extracted text
         let extracted = extract_docx_text(path.to_str().unwrap()).expect("extract text failed");
@@ -7545,13 +7614,15 @@ mod tests {
         let mut emf_bytes = vec![0u8; 48];
         emf_bytes[0..4].copy_from_slice(b"\x01\x00\x00\x00");
         emf_bytes[40..44].copy_from_slice(b" EMF");
-        let svg_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        let svg_bytes =
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
 
         {
             let file = File::create(&path).unwrap();
             let mut zip = ZipWriter::new(file);
             let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            zip.start_file("word/_rels/document.xml.rels", opts).unwrap();
+            zip.start_file("word/_rels/document.xml.rels", opts)
+                .unwrap();
             zip.write_all(rels_xml.as_bytes()).unwrap();
             zip.start_file("word/document.xml", opts).unwrap();
             zip.write_all(doc_xml.as_bytes()).unwrap();
@@ -7581,8 +7652,8 @@ mod tests {
         assert!(analysis.warnings.iter().any(|w| w.contains("合并单元格")));
 
         // 2. AST import succeeds despite >50MB of images in zip; XML was parsed first!
-        let imported =
-            import_docx_to_ast(path_str, "modern-report").expect("import should not fail on huge images");
+        let imported = import_docx_to_ast(path_str, "modern-report")
+            .expect("import should not fail on huge images");
         let imgs: Vec<(&str, &str, Option<&str>)> = imported
             .blocks
             .iter()
@@ -7807,8 +7878,8 @@ mod tests {
         base.typography.h3.color = "#2563EB".to_string();
         base.typography.h4.color = "#3B82F6".to_string();
 
-        let analysis = analyze_docx_styles(path.to_str().unwrap(), base.clone())
-            .expect("analyze failed");
+        let analysis =
+            analyze_docx_styles(path.to_str().unwrap(), base.clone()).expect("analyze failed");
         assert_eq!(analysis.profile.typography.h1.color, "#000000");
         assert_eq!(analysis.profile.typography.h2.color, "#111111");
         assert_eq!(analysis.profile.typography.h3.color, "#111111");
@@ -7817,7 +7888,9 @@ mod tests {
         assert!(analysis
             .summary
             .iter()
-            .any(|s| s.contains("未观测标题层级颜色继承") && s.contains("H3、H4") && s.contains("H2")));
+            .any(|s| s.contains("未观测标题层级颜色继承")
+                && s.contains("H3、H4")
+                && s.contains("H2")));
 
         // Body-only document (zero headings observed) -> H1..H4 fall back to body color & primary syncs
         let body_only_doc = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -7923,7 +7996,8 @@ mod tests {
             let file = File::create(&path).unwrap();
             let mut zip = ZipWriter::new(file);
             let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            zip.start_file("word/_rels/document.xml.rels", opts).unwrap();
+            zip.start_file("word/_rels/document.xml.rels", opts)
+                .unwrap();
             zip.write_all(rels_xml.as_bytes()).unwrap();
             zip.start_file("word/document.xml", opts).unwrap();
             zip.write_all(doc_xml.as_bytes()).unwrap();
@@ -7932,8 +8006,8 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let imported = import_docx_to_ast(path.to_str().unwrap(), "modern-report")
-            .expect("import failed");
+        let imported =
+            import_docx_to_ast(path.to_str().unwrap(), "modern-report").expect("import failed");
 
         // 1. Headings preserve raw num_prefix + numbered=Some(true) (TS handles template-side cleanup);
         // unnumbered titles without source numbering get numbered=Some(false); IDs use "s" prefix.

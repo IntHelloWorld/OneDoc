@@ -103,9 +103,9 @@ pub(crate) fn should_trigger_refresh(
     }
 
     match event.kind {
-        EventKind::Access(_)
-        | EventKind::Modify(ModifyKind::Metadata(_))
-        | EventKind::Other => return false,
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) | EventKind::Other => {
+            return false
+        }
         _ => {}
     }
 
@@ -317,9 +317,7 @@ pub async fn watch_workspace(
 }
 
 #[tauri::command]
-pub async fn unwatch_workspace(
-    manager: State<'_, WorkspaceWatcherManager>,
-) -> Result<(), String> {
+pub async fn unwatch_workspace(manager: State<'_, WorkspaceWatcherManager>) -> Result<(), String> {
     manager.stop_sync();
     Ok(())
 }
@@ -327,8 +325,8 @@ pub async fn unwatch_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, RemoveKind, RenameMode};
     use notify::event::Flag;
+    use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, RemoveKind, RenameMode};
 
     #[test]
     fn test_should_trigger_refresh_filters_ignored_and_unsupported() {
@@ -393,9 +391,8 @@ mod tests {
         // Access & Metadata events do NOT trigger
         let access_ev = Event::new(EventKind::Access(AccessKind::Any)).add_path(doc_md.clone());
         assert!(!should_trigger_refresh(&tmp, &canonical, &access_ev));
-        let meta_ev =
-            Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
-                .add_path(doc_md.clone());
+        let meta_ev = Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
+            .add_path(doc_md.clone());
         assert!(!should_trigger_refresh(&tmp, &canonical, &meta_ev));
 
         // Unsupported existing file (.log) does NOT trigger

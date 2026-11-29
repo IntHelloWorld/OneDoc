@@ -189,7 +189,11 @@ fn escape_html(s: &str) -> String {
     out
 }
 
-fn spec_css(spec: &TextStyleSpec, indent_override: Option<bool>, align_override: Option<&str>) -> String {
+fn spec_css(
+    spec: &TextStyleSpec,
+    indent_override: Option<bool>,
+    align_override: Option<&str>,
+) -> String {
     let indent = match indent_override {
         Some(false) => 0.0,
         Some(true) => {
@@ -246,7 +250,10 @@ fn render_runs_html(runs_val: Option<&serde_json::Value>) -> String {
         if r.get("italic").and_then(|v| v.as_bool()).unwrap_or(false) {
             s = format!("<em>{s}</em>");
         }
-        if r.get("underline").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if r.get("underline")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             s = format!("<u>{s}</u>");
         }
         if let Some(color) = r.get("color").and_then(|v| v.as_str()) {
@@ -287,7 +294,11 @@ pub fn render_document_html(
                 ));
             }
             "heading" => {
-                let level = val.get("level").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 4) as u8;
+                let level = val
+                    .get("level")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1)
+                    .clamp(1, 4) as u8;
                 let text = val.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let num_prefix = val.get("numPrefix").and_then(|v| v.as_str());
                 let display = match num_prefix {
@@ -314,11 +325,18 @@ pub fn render_document_html(
                 body.push_str(&format!(
                     "<p style=\"{}\">{}</p>\n",
                     spec_css(&style.typography.body, indent, align),
-                    if inner.is_empty() { "&nbsp;".to_string() } else { inner }
+                    if inner.is_empty() {
+                        "&nbsp;".to_string()
+                    } else {
+                        inner
+                    }
                 ));
             }
             "list" => {
-                let ordered = val.get("ordered").and_then(|v| v.as_bool()).unwrap_or(false);
+                let ordered = val
+                    .get("ordered")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let tag = if ordered { "ol" } else { "ul" };
                 body.push_str(&format!(
                     "<{tag} style=\"{}margin-left:2em;text-indent:0;\">\n",
@@ -473,13 +491,18 @@ pub fn render_document_html(
                 }
             }
             "page_break" | "section_break" => {
-                body.push_str("<div style=\"page-break-before:always;break-before:page;\"></div>\n");
+                body.push_str(
+                    "<div style=\"page-break-before:always;break-before:page;\"></div>\n",
+                );
             }
             "image" => {
                 let src = val.get("src").and_then(|v| v.as_str()).unwrap_or("");
                 let alt = val.get("alt").and_then(|v| v.as_str()).unwrap_or("");
                 let cap = val.get("caption").and_then(|v| v.as_str()).unwrap_or("");
-                let align = val.get("align").and_then(|v| v.as_str()).unwrap_or("center");
+                let align = val
+                    .get("align")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("center");
                 let resolved_src = match crate::od_format::classify_safe_img_src(src) {
                     Ok(crate::od_format::ImageSrcKind::RasterDataUri(u))
                     | Ok(crate::od_format::ImageSrcKind::HttpUrl(u)) => u,
@@ -507,10 +530,7 @@ pub fn render_document_html(
                 body.push_str("</figure>\n");
             }
             "toc" => {
-                let title = val
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("目录");
+                let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("目录");
                 body.push_str(&format!(
                     "<div style=\"margin:8pt 0 12pt 0;\"><div style=\"{}\">{}</div></div>\n",
                     spec_css(&style.typography.h2, Some(false), None),
@@ -605,7 +625,9 @@ fn try_libreoffice_pdf(
     let generated = tmp_dir.join("export_source.pdf");
     let ok = status.map(|s| s.success()).unwrap_or(false)
         && generated.is_file()
-        && fs::metadata(&generated).map(|m| m.len() > 0).unwrap_or(false);
+        && fs::metadata(&generated)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
 
     if ok {
         if let Some(parent) = abs_pdf_path.parent() {
@@ -677,7 +699,13 @@ try {
 "#;
 
     let status = hidden_program("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script])
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            ps_script,
+        ])
         .env("ONEDOC_DOCX", &tmp_docx)
         .env("ONEDOC_PDF", abs_pdf_path)
         .status();
@@ -846,14 +874,40 @@ fn font_aliases(query: &str) -> Vec<String> {
     let q_lower = query.trim().to_lowercase();
     let q_norm = normalize_font_key(query);
     let groups: &[&[&str]] = &[
-        &["仿宋_gb2312", "仿宋", "fangsong_gb2312", "fangsong", "simfang", "stfangsong"],
+        &[
+            "仿宋_gb2312",
+            "仿宋",
+            "fangsong_gb2312",
+            "fangsong",
+            "simfang",
+            "stfangsong",
+        ],
         &["宋体", "新宋体", "simsun", "nsimsun", "songti", "stsong"],
         &["黑体", "simhei", "heiti", "stheiti"],
-        &["楷体_gb2312", "楷体", "kaiti_gb2312", "kaiti", "simkai", "stkaiti"],
+        &[
+            "楷体_gb2312",
+            "楷体",
+            "kaiti_gb2312",
+            "kaiti",
+            "simkai",
+            "stkaiti",
+        ],
         &["微软雅黑", "microsoft yahei", "msyh", "msyhbd", "msyhl"],
         &["方正小标宋简体", "方正小标宋", "fzxbs", "fzxbsjw", "fzxbsk"],
-        &["思源黑体 cn", "思源黑体", "noto sans cjk sc", "noto sans cjk", "source han sans"],
-        &["思源宋体 cn", "思源宋体", "noto serif cjk sc", "noto serif cjk", "source han serif"],
+        &[
+            "思源黑体 cn",
+            "思源黑体",
+            "noto sans cjk sc",
+            "noto sans cjk",
+            "source han sans",
+        ],
+        &[
+            "思源宋体 cn",
+            "思源宋体",
+            "noto serif cjk sc",
+            "noto serif cjk",
+            "source han serif",
+        ],
         &["times new roman", "times", "timesbd", "timesi"],
         &["calibri", "carlito"],
         &["arial", "arialbd", "liberation sans"],
@@ -891,10 +945,14 @@ impl InstalledFontIndex {
         let low = key.trim().to_lowercase();
         let norm = normalize_font_key(key);
         if !low.is_empty() {
-            self.entries.entry(low).or_insert_with(|| file_path.to_string());
+            self.entries
+                .entry(low)
+                .or_insert_with(|| file_path.to_string());
         }
         if !norm.is_empty() {
-            self.entries.entry(norm).or_insert_with(|| file_path.to_string());
+            self.entries
+                .entry(norm)
+                .or_insert_with(|| file_path.to_string());
         }
     }
 

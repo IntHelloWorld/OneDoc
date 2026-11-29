@@ -28,19 +28,15 @@ const REL_FOOTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
 const REL_SETTINGS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
-const REL_IMAGE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 const CT_DOCUMENT: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-const CT_STYLES: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
 const CT_NUMBERING: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
-const CT_HEADER: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
-const CT_FOOTER: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
+const CT_HEADER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
+const CT_FOOTER: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
 const CT_SETTINGS: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
 
@@ -159,8 +155,12 @@ fn finish_writer(writer: Writer<Cursor<Vec<u8>>>) -> Result<Vec<u8>, String> {
 }
 
 fn write_xml_decl(w: &mut Writer<Cursor<Vec<u8>>>) -> Result<(), String> {
-    w.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), Some("yes"))))
-        .map_err(|e| e.to_string())
+    w.write_event(Event::Decl(BytesDecl::new(
+        "1.0",
+        Some("UTF-8"),
+        Some("yes"),
+    )))
+    .map_err(|e| e.to_string())
 }
 
 fn write_empty(
@@ -220,7 +220,11 @@ fn write_rpr_from_spec(
 ) -> Result<(), String> {
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
-    let font_zh = if is_code { &spec.font_zh } else { &spec.font_zh };
+    let font_zh = if is_code {
+        &spec.font_zh
+    } else {
+        &spec.font_zh
+    };
     write_empty(
         w,
         "w:rFonts",
@@ -268,7 +272,11 @@ fn write_rpr_from_spec(
         write_empty(
             w,
             "w:shd",
-            &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", "F1F5F9")],
+            &[
+                ("w:val", "clear"),
+                ("w:color", "auto"),
+                ("w:fill", "F1F5F9"),
+            ],
         )?;
     }
     end_el(w, "w:rPr")
@@ -501,8 +509,7 @@ impl PackageManifest {
         self.image_exts
             .entry(ext.to_string())
             .or_insert_with(|| mime.to_string());
-        self.rels
-            .push((rid.clone(), REL_IMAGE.to_string(), target));
+        self.rels.push((rid.clone(), REL_IMAGE.to_string(), target));
         self.extra_entries.push((zip_path, bytes));
         (rid, filename)
     }
@@ -513,7 +520,8 @@ impl PackageManifest {
             .push((rid, REL_SETTINGS.to_string(), "settings.xml".to_string()));
         self.part_overrides
             .push(("/word/settings.xml".to_string(), CT_SETTINGS.to_string()));
-        self.extra_entries.push(("word/settings.xml".to_string(), xml));
+        self.extra_entries
+            .push(("word/settings.xml".to_string(), xml));
     }
 }
 
@@ -699,7 +707,10 @@ fn write_style_definition(
         write_empty(
             w,
             "w:ind",
-            &[("w:firstLineChars", &chars_val), ("w:firstLine", &twips_val)],
+            &[
+                ("w:firstLineChars", &chars_val),
+                ("w:firstLine", &twips_val),
+            ],
         )?;
     }
     write_empty(w, "w:jc", &[("w:val", map_align(&spec.align))])?;
@@ -717,7 +728,15 @@ fn build_styles_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
     // DocDefaults
     start_el(&mut w, "w:docDefaults", &[])?;
     start_el(&mut w, "w:rPrDefault", &[])?;
-    write_rpr_from_spec(&mut w, &style.typography.body, None, None, None, None, false)?;
+    write_rpr_from_spec(
+        &mut w,
+        &style.typography.body,
+        None,
+        None,
+        None,
+        None,
+        false,
+    )?;
     end_el(&mut w, "w:rPrDefault")?;
     start_el(&mut w, "w:pPrDefault", &[])?;
     start_el(&mut w, "w:pPr", &[])?;
@@ -830,11 +849,7 @@ fn build_numbering_xml(body: &TextStyleSpec, ordered_list_count: usize) -> Resul
     write_empty(&mut w, "w:lvlText", &[("w:val", "•")])?;
     write_empty(&mut w, "w:lvlJc", &[("w:val", "left")])?;
     start_el(&mut w, "w:pPr", &[])?;
-    write_empty(
-        &mut w,
-        "w:ind",
-        &[("w:left", "420"), ("w:hanging", "260")],
-    )?;
+    write_empty(&mut w, "w:ind", &[("w:left", "420"), ("w:hanging", "260")])?;
     end_el(&mut w, "w:pPr")?;
     start_el(&mut w, "w:rPr", &[])?;
     write_empty(
@@ -860,11 +875,7 @@ fn build_numbering_xml(body: &TextStyleSpec, ordered_list_count: usize) -> Resul
     write_empty(&mut w, "w:lvlText", &[("w:val", "%1.")])?;
     write_empty(&mut w, "w:lvlJc", &[("w:val", "left")])?;
     start_el(&mut w, "w:pPr", &[])?;
-    write_empty(
-        &mut w,
-        "w:ind",
-        &[("w:left", "420"), ("w:hanging", "280")],
-    )?;
+    write_empty(&mut w, "w:ind", &[("w:left", "420"), ("w:hanging", "280")])?;
     end_el(&mut w, "w:pPr")?;
     end_el(&mut w, "w:lvl")?;
     end_el(&mut w, "w:abstractNum")?;
@@ -1199,11 +1210,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
     runs
 }
 
-fn compute_col_twips(
-    content_twips: i64,
-    col_count: usize,
-    col_widths: Option<&[f64]>,
-) -> Vec<i64> {
+fn compute_col_twips(content_twips: i64, col_count: usize, col_widths: Option<&[f64]>) -> Vec<i64> {
     if col_count <= 1 {
         return vec![content_twips.max(400)];
     }
@@ -1344,14 +1351,10 @@ fn parse_image_dimensions(bytes: &[u8]) -> (u32, u32) {
             let data_end = data_start.saturating_add(chunk_size).min(bytes.len());
             let chunk = &bytes[data_start..data_end];
             if fourcc == b"VP8X" && chunk.len() >= 10 {
-                let w = 1
-                    + (chunk[4] as u32
-                        | ((chunk[5] as u32) << 8)
-                        | ((chunk[6] as u32) << 16));
-                let h = 1
-                    + (chunk[7] as u32
-                        | ((chunk[8] as u32) << 8)
-                        | ((chunk[9] as u32) << 16));
+                let w =
+                    1 + (chunk[4] as u32 | ((chunk[5] as u32) << 8) | ((chunk[6] as u32) << 16));
+                let h =
+                    1 + (chunk[7] as u32 | ((chunk[8] as u32) << 8) | ((chunk[9] as u32) << 16));
                 if w > 0 && h > 0 {
                     return (w, h);
                 }
@@ -1469,8 +1472,7 @@ fn write_image_block(
                 _ => ((px_w as f64) * 9525.0).round() as i64,
             };
             let mut cx = desired_cx.max(36000).min(max_w_emu);
-            let mut cy =
-                ((cx as f64) * (px_h.max(1) as f64) / (px_w.max(1) as f64)).round() as i64;
+            let mut cy = ((cx as f64) * (px_h.max(1) as f64) / (px_w.max(1) as f64)).round() as i64;
             cy = cy.max(36000);
             if cy > max_h_emu && max_h_emu > 36000 {
                 let scale = (max_h_emu as f64) / (cy as f64);
@@ -1548,18 +1550,17 @@ fn write_image_block(
             start_el(
                 w,
                 "a:graphicData",
-                &[("uri", "http://schemas.openxmlformats.org/drawingml/2006/picture")],
+                &[(
+                    "uri",
+                    "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                )],
             )?;
             start_el(w, "pic:pic", &[("xmlns:pic", PIC_NS)])?;
             start_el(w, "pic:nvPicPr", &[])?;
             write_empty(
                 w,
                 "pic:cNvPr",
-                &[
-                    ("id", &doc_pr_id_s),
-                    ("name", &filename),
-                    ("descr", descr),
-                ],
+                &[("id", &doc_pr_id_s), ("name", &filename), ("descr", descr)],
             )?;
             write_empty(w, "pic:cNvPicPr", &[])?;
             end_el(w, "pic:nvPicPr")?;
@@ -1590,9 +1591,7 @@ fn write_image_block(
             end_el(w, "w:p")?;
         }
         Err(reason) => {
-            let label = alt
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(src);
+            let label = alt.filter(|s| !s.trim().is_empty()).unwrap_or(src);
             start_el(w, "w:p", &[])?;
             write_ppr_from_spec(
                 w,
@@ -1867,7 +1866,13 @@ fn write_table_block(
     if let Some(cap) = caption {
         if !cap.trim().is_empty() {
             start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(w, &style.typography.caption, Some("OneDocCaption"), None, None)?;
+            write_ppr_from_spec(
+                w,
+                &style.typography.caption,
+                Some("OneDocCaption"),
+                None,
+                None,
+            )?;
             write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
             end_el(w, "w:p")?;
         }
@@ -1878,12 +1883,7 @@ fn write_table_block(
     let rr_cols = row_runs
         .map(|rr| rr.iter().map(|r| r.len()).max().unwrap_or(0))
         .unwrap_or(0);
-    let col_count = headers
-        .len()
-        .max(hr_cols)
-        .max(r_cols)
-        .max(rr_cols)
-        .max(1);
+    let col_count = headers.len().max(hr_cols).max(r_cols).max(rr_cols).max(1);
 
     let effective_content_twips = content_twips.max(2000);
     let col_twips = compute_col_twips(effective_content_twips, col_count, col_widths);
@@ -1895,11 +1895,7 @@ fn write_table_block(
 
     start_el(w, "w:tbl", &[])?;
     start_el(w, "w:tblPr", &[])?;
-    write_empty(
-        w,
-        "w:tblW",
-        &[("w:w", &total_w_str), ("w:type", "dxa")],
-    )?;
+    write_empty(w, "w:tblW", &[("w:w", &total_w_str), ("w:type", "dxa")])?;
     write_empty(w, "w:jc", &[("w:val", "center")])?;
 
     // Table borders
@@ -1967,7 +1963,14 @@ fn write_table_block(
             write_empty(w, "w:insideV", &[("w:val", "none")])?;
         }
         _ => {
-            for edge in ["w:top", "w:left", "w:bottom", "w:right", "w:insideH", "w:insideV"] {
+            for edge in [
+                "w:top",
+                "w:left",
+                "w:bottom",
+                "w:right",
+                "w:insideH",
+                "w:insideV",
+            ] {
                 write_empty(
                     w,
                     edge,
@@ -2215,11 +2218,12 @@ struct SectionGeometry {
 fn compute_section_geometry(style: &StyleProfile, orientation: Option<&str>) -> SectionGeometry {
     let base_w = style.page.width_mm;
     let base_h = style.page.height_mm;
-    let (pg_w_mm, pg_h_mm, is_landscape) = match orientation.map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("landscape") => (base_w.max(base_h), base_w.min(base_h), true),
-        Some("portrait") => (base_w.min(base_h), base_w.max(base_h), false),
-        _ => (base_w, base_h, base_w > base_h),
-    };
+    let (pg_w_mm, pg_h_mm, is_landscape) =
+        match orientation.map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("landscape") => (base_w.max(base_h), base_w.min(base_h), true),
+            Some("portrait") => (base_w.min(base_h), base_w.max(base_h), false),
+            _ => (base_w, base_h, base_w > base_h),
+        };
     let content_twips = (mm_to_twips(pg_w_mm)
         - mm_to_twips(style.page.margin_left_mm)
         - mm_to_twips(style.page.margin_right_mm))
@@ -2271,15 +2275,24 @@ fn prepare_section_headers_footers(
         None if hf.show_footer => Some(hf.footer_text.as_str()),
         None => None,
     };
-    let show_page_num = match cfg.page_number_style.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
+    let show_page_num = match cfg
+        .page_number_style
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("none") => false,
-        Some("decimal") | Some("lowerroman") | Some("upperroman") | Some("lower_roman") | Some("upper_roman") => true,
+        Some("decimal") | Some("lowerroman") | Some("upperroman") | Some("lower_roman")
+        | Some("upper_roman") => true,
         _ => hf.show_footer && hf.show_page_number,
     };
 
     let default_hdr_rid = manifest.add_header(build_header_xml_with_text(style, default_hdr_text)?);
-    let default_ftr_rid =
-        manifest.add_footer(build_footer_xml_with_opts(style, default_ftr_text, show_page_num)?);
+    let default_ftr_rid = manifest.add_footer(build_footer_xml_with_opts(
+        style,
+        default_ftr_text,
+        show_page_num,
+    )?);
 
     let (first_hdr_rid, first_ftr_rid) = if different_first_page {
         let f_hdr = manifest.add_header(build_header_xml_with_text(
@@ -2362,11 +2375,7 @@ fn write_sect_pr(
         )?;
     }
     if let Some(ref rid) = hf_refs.even_hdr_rid {
-        write_empty(
-            w,
-            "w:headerReference",
-            &[("w:type", "even"), ("r:id", rid)],
-        )?;
+        write_empty(w, "w:headerReference", &[("w:type", "even"), ("r:id", rid)])?;
     }
 
     // 2. footerReference
@@ -2383,11 +2392,7 @@ fn write_sect_pr(
         )?;
     }
     if let Some(ref rid) = hf_refs.even_ftr_rid {
-        write_empty(
-            w,
-            "w:footerReference",
-            &[("w:type", "even"), ("r:id", rid)],
-        )?;
+        write_empty(w, "w:footerReference", &[("w:type", "even"), ("r:id", rid)])?;
     }
 
     // 3. type (for sections after the first, or if explicitly set)
@@ -2674,7 +2679,11 @@ fn build_document_xml_and_manifest(
                     write_empty(
                         &mut w,
                         "w:shd",
-                        &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", "F8FAFC")],
+                        &[
+                            ("w:val", "clear"),
+                            ("w:color", "auto"),
+                            ("w:fill", "F8FAFC"),
+                        ],
                     )?;
                     write_empty(&mut w, "w:ind", &[("w:left", "180"), ("w:right", "180")])?;
                     write_empty(
@@ -3015,17 +3024,116 @@ pub fn sample_gbt9704_style() -> StyleProfile {
             callout_bg: "#FEF2F2".to_string(),
         },
         typography: TypographySet {
-            title: make_spec("方正小标宋简体", "Times New Roman", 22.0, false, "center", "exact", 30.0, 0.0),
-            subtitle: make_spec("仿宋_GB2312", "Times New Roman", 16.0, false, "center", "exact", 28.0, 0.0),
-            h1: make_spec("黑体", "Times New Roman", 16.0, false, "left", "exact", 28.0, 2.0),
-            h2: make_spec("楷体_GB2312", "Times New Roman", 16.0, false, "left", "exact", 28.0, 2.0),
-            h3: make_spec("仿宋_GB2312", "Times New Roman", 16.0, true, "left", "exact", 28.0, 2.0),
-            h4: make_spec("仿宋_GB2312", "Times New Roman", 16.0, false, "left", "exact", 28.0, 2.0),
-            body: make_spec("仿宋_GB2312", "Times New Roman", 16.0, false, "justify", "exact", 28.0, 2.0),
-            quote: make_spec("楷体_GB2312", "Times New Roman", 14.0, false, "justify", "exact", 24.0, 0.0),
-            caption: make_spec("黑体", "Times New Roman", 10.5, true, "center", "multiple", 1.25, 0.0),
-            table_header: make_spec("黑体", "Times New Roman", 10.5, true, "center", "multiple", 1.15, 0.0),
-            table_cell: make_spec("仿宋_GB2312", "Times New Roman", 10.5, false, "left", "multiple", 1.15, 0.0),
+            title: make_spec(
+                "方正小标宋简体",
+                "Times New Roman",
+                22.0,
+                false,
+                "center",
+                "exact",
+                30.0,
+                0.0,
+            ),
+            subtitle: make_spec(
+                "仿宋_GB2312",
+                "Times New Roman",
+                16.0,
+                false,
+                "center",
+                "exact",
+                28.0,
+                0.0,
+            ),
+            h1: make_spec(
+                "黑体",
+                "Times New Roman",
+                16.0,
+                false,
+                "left",
+                "exact",
+                28.0,
+                2.0,
+            ),
+            h2: make_spec(
+                "楷体_GB2312",
+                "Times New Roman",
+                16.0,
+                false,
+                "left",
+                "exact",
+                28.0,
+                2.0,
+            ),
+            h3: make_spec(
+                "仿宋_GB2312",
+                "Times New Roman",
+                16.0,
+                true,
+                "left",
+                "exact",
+                28.0,
+                2.0,
+            ),
+            h4: make_spec(
+                "仿宋_GB2312",
+                "Times New Roman",
+                16.0,
+                false,
+                "left",
+                "exact",
+                28.0,
+                2.0,
+            ),
+            body: make_spec(
+                "仿宋_GB2312",
+                "Times New Roman",
+                16.0,
+                false,
+                "justify",
+                "exact",
+                28.0,
+                2.0,
+            ),
+            quote: make_spec(
+                "楷体_GB2312",
+                "Times New Roman",
+                14.0,
+                false,
+                "justify",
+                "exact",
+                24.0,
+                0.0,
+            ),
+            caption: make_spec(
+                "黑体",
+                "Times New Roman",
+                10.5,
+                true,
+                "center",
+                "multiple",
+                1.25,
+                0.0,
+            ),
+            table_header: make_spec(
+                "黑体",
+                "Times New Roman",
+                10.5,
+                true,
+                "center",
+                "multiple",
+                1.15,
+                0.0,
+            ),
+            table_cell: make_spec(
+                "仿宋_GB2312",
+                "Times New Roman",
+                10.5,
+                false,
+                "left",
+                "multiple",
+                1.15,
+                0.0,
+            ),
         },
         numbering: HeadingNumbering {
             enabled: false,
@@ -3076,8 +3184,14 @@ mod tests {
             export_mode: None,
         };
         assert_eq!(format_heading_number(1, &[2, 0, 0, 0], &numbering), "二、");
-        assert_eq!(format_heading_number(2, &[2, 3, 0, 0], &numbering), "（三）");
-        assert_eq!(format_heading_number(3, &[2, 3, 4, 0], &numbering), "2.3.4 ");
+        assert_eq!(
+            format_heading_number(2, &[2, 3, 0, 0], &numbering),
+            "（三）"
+        );
+        assert_eq!(
+            format_heading_number(3, &[2, 3, 4, 0], &numbering),
+            "2.3.4 "
+        );
     }
 
     #[test]
@@ -3143,10 +3257,22 @@ mod tests {
                 DocBlock::Table {
                     id: "b8".to_string(),
                     caption: Some("表1 阶段任务安排".to_string()),
-                    headers: vec!["阶段".to_string(), "负责人".to_string(), "截止日期".to_string()],
+                    headers: vec![
+                        "阶段".to_string(),
+                        "负责人".to_string(),
+                        "截止日期".to_string(),
+                    ],
                     rows: vec![
-                        vec!["一期".to_string(), "信息中心".to_string(), "12月10日".to_string()],
-                        vec!["二期".to_string(), "办公室".to_string(), "12月30日".to_string()],
+                        vec![
+                            "一期".to_string(),
+                            "信息中心".to_string(),
+                            "12月10日".to_string(),
+                        ],
+                        vec![
+                            "二期".to_string(),
+                            "办公室".to_string(),
+                            "12月30日".to_string(),
+                        ],
                     ],
                     col_widths: None,
                     col_aligns: None,
@@ -3238,7 +3364,10 @@ mod tests {
                 DocBlock::List {
                     id: "l1".to_string(),
                     ordered: true,
-                    items: vec![vec![TextRun::plain("第一项")], vec![TextRun::plain("第二项")]],
+                    items: vec![
+                        vec![TextRun::plain("第一项")],
+                        vec![TextRun::plain("第二项")],
+                    ],
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),
@@ -3249,7 +3378,10 @@ mod tests {
                 DocBlock::List {
                     id: "l2".to_string(),
                     ordered: true,
-                    items: vec![vec![TextRun::plain("新列表第一项")], vec![TextRun::plain("新列表第二项")]],
+                    items: vec![
+                        vec![TextRun::plain("新列表第一项")],
+                        vec![TextRun::plain("新列表第二项")],
+                    ],
                 },
                 DocBlock::List {
                     id: "l3".to_string(),
@@ -3267,7 +3399,10 @@ mod tests {
         assert!(numbering.contains("w:numId=\"1\""));
         assert!(numbering.contains("w:numId=\"2\""));
         assert!(numbering.contains("w:numId=\"3\""));
-        assert_eq!(numbering.matches("<w:startOverride w:val=\"1\"/>").count(), 2);
+        assert_eq!(
+            numbering.matches("<w:startOverride w:val=\"1\"/>").count(),
+            2
+        );
 
         let doc_xml = read_zip_string(&mut archive, "word/document.xml");
         assert!(doc_xml.contains("<w:numId w:val=\"2\"/>"));
@@ -3583,11 +3718,7 @@ mod tests {
                 DocBlock::Table {
                     id: "wt1".to_string(),
                     caption: Some("表1 横向全宽对比矩阵".to_string()),
-                    headers: vec![
-                        "维度".to_string(),
-                        "方案A".to_string(),
-                        "方案B".to_string(),
-                    ],
+                    headers: vec!["维度".to_string(), "方案A".to_string(), "方案B".to_string()],
                     rows: vec![vec![
                         "吞吐".to_string(),
                         "10k/s".to_string(),

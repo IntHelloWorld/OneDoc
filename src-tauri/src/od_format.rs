@@ -462,7 +462,12 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
             continue;
         }
         let mut s = escape_xml_text_with_br(&run.text);
-        if let Some(color) = run.color.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        if let Some(color) = run
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
             s = format!("<span color=\"{}\">{}</span>", escape_xml_attr(color), s);
         }
         if run.code == Some(true) {
@@ -532,7 +537,10 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                     out.push_str(&format!(" align=\"{}\"", escape_xml_attr(a)));
                 }
                 if let Some(ind) = indent {
-                    out.push_str(&format!(" indent=\"{}\"", if *ind { "true" } else { "false" }));
+                    out.push_str(&format!(
+                        " indent=\"{}\"",
+                        if *ind { "true" } else { "false" }
+                    ));
                 }
                 out.push('>');
                 out.push_str(&serialize_runs_xml(runs));
@@ -587,7 +595,10 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 out.push_str("  <table");
                 if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
                     let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();
-                    out.push_str(&format!(" data-col-widths=\"{}\"", escape_xml_attr(&s.join(","))));
+                    out.push_str(&format!(
+                        " data-col-widths=\"{}\"",
+                        escape_xml_attr(&s.join(","))
+                    ));
                 }
                 if let Some(aligns) = col_aligns.as_ref().filter(|a| !a.is_empty()) {
                     out.push_str(&format!(
@@ -723,7 +734,10 @@ pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
                 if let Some(v) = orientation.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" orientation=\"{}\"", escape_xml_attr(v)));
                 }
-                if let Some(v) = page_number_style.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Some(v) = page_number_style
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
                     out.push_str(&format!(" page-number-style=\"{}\"", escape_xml_attr(v)));
                 }
                 if let Some(v) = page_number_start {
@@ -822,7 +836,12 @@ impl InlineRunBuilder {
         });
     }
 
-    fn enter_inline(&mut self, tag: &str, attrs: &HashMap<String, String>, warnings: &mut Vec<String>) {
+    fn enter_inline(
+        &mut self,
+        tag: &str,
+        attrs: &HashMap<String, String>,
+        warnings: &mut Vec<String>,
+    ) {
         match tag {
             "b" | "strong" => self.bold += 1,
             "i" | "em" => self.italic += 1,
@@ -918,7 +937,9 @@ fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
                             let val = attr
                                 .unescape_value()
                                 .map(|c| c.into_owned())
-                                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+                                .unwrap_or_else(|_| {
+                                    String::from_utf8_lossy(&attr.value).to_string()
+                                });
                             let trimmed = val.trim();
                             if !trimmed.is_empty() {
                                 reserved.insert(trimmed.to_string());
@@ -935,7 +956,9 @@ fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
                             let val = attr
                                 .unescape_value()
                                 .map(|c| c.into_owned())
-                                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+                                .unwrap_or_else(|_| {
+                                    String::from_utf8_lossy(&attr.value).to_string()
+                                });
                             let trimmed = val.trim();
                             if !trimmed.is_empty() {
                                 reserved.insert(trimmed.to_string());
@@ -1098,10 +1121,7 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
             align,
         }),
         ActiveBlock::List {
-            id,
-            ordered,
-            items,
-            ..
+            id, ordered, items, ..
         } => blocks.push(DocBlock::List { id, ordered, items }),
         ActiveBlock::Quote {
             id,
@@ -1351,7 +1371,8 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                                 &mut prefix_counters,
                                 &mut warnings,
                             );
-                            let align = attrs.get("align").cloned().filter(|s| !s.trim().is_empty());
+                            let align =
+                                attrs.get("align").cloned().filter(|s| !s.trim().is_empty());
                             let indent = attrs.get("indent").and_then(|v| match v.as_str() {
                                 "true" => Some(true),
                                 "false" => Some(false),
@@ -1978,12 +1999,13 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
     let style_bytes = entries
         .get("style.json")
         .ok_or_else(|| "无效的 .od 文件：缺少 style.json".to_string())?;
-    let template_snapshot: StyleProfile = serde_json::from_slice(style_bytes)
-        .map_err(|e| format!("解析 style.json 失败: {e}"))?;
+    let template_snapshot: StyleProfile =
+        serde_json::from_slice(style_bytes).map_err(|e| format!("解析 style.json 失败: {e}"))?;
 
     let doc_overrides: BTreeMap<String, serde_json::Value> = match entries.get("overrides.json") {
-        Some(bytes) => serde_json::from_slice(bytes)
-            .map_err(|e| format!("解析 overrides.json 失败: {e}"))?,
+        Some(bytes) => {
+            serde_json::from_slice(bytes).map_err(|e| format!("解析 overrides.json 失败: {e}"))?
+        }
         None => BTreeMap::new(),
     };
 
@@ -2612,7 +2634,12 @@ mod tests {
             _ => panic!("expected paragraph"),
         }
         match &blocks[1] {
-            DocBlock::Heading { id, num_prefix, text, .. } => {
+            DocBlock::Heading {
+                id,
+                num_prefix,
+                text,
+                ..
+            } => {
                 assert_ne!(id, "p1");
                 assert_eq!(num_prefix.as_deref(), Some("1. "));
                 assert_eq!(text, "重复ID测试");
@@ -2703,7 +2730,10 @@ mod tests {
             }
             let mut sorted = names.clone();
             sorted.sort();
-            assert_eq!(names, sorted, "ZIP entries must be deterministically sorted");
+            assert_eq!(
+                names, sorted,
+                "ZIP entries must be deterministically sorted"
+            );
         }
 
         // Read back & compile in-memory DOCX preview with embedded assets/... images!
@@ -2791,8 +2821,7 @@ mod tests {
         {
             let f = File::create(&bomb_path).unwrap();
             let mut zw = ZipWriter::new(f);
-            let opts =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
             zw.start_file("doc.xml", opts).unwrap();
             let chunk = vec![b'A'; 1024 * 1024];
             for _ in 0..21 {
@@ -2808,8 +2837,7 @@ mod tests {
         {
             let f = File::create(&total_bomb_path).unwrap();
             let mut zw = ZipWriter::new(f);
-            let opts =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
             let chunk = vec![b'B'; 1024 * 1024];
             for idx in 0..4 {
                 zw.start_file(format!("assets/blob{idx}.bin"), opts)
@@ -2953,7 +2981,9 @@ mod tests {
 </od-doc>"#;
         let (parsed, warnings) = od_xml_to_blocks(legacy_xml).expect("legacy parse failed");
         assert!(warnings.is_empty());
-        assert!(matches!(&parsed[0], DocBlock::Title { id, text } if id == "legacy-t" && text == "旧标题"));
+        assert!(
+            matches!(&parsed[0], DocBlock::Title { id, text } if id == "legacy-t" && text == "旧标题")
+        );
         assert!(matches!(
             &parsed[1],
             DocBlock::Heading { id, level: 3, num_prefix, text, .. }
@@ -2980,7 +3010,10 @@ mod tests {
         bad_style.page.margin_left_mm = 150.0;
         bad_style.page.margin_right_mm = 100.0; // 250 >= 210mm invalid printable area!
         let mut bad_overrides = BTreeMap::new();
-        bad_overrides.insert("/typography/body/sizePt".to_string(), serde_json::json!(-5.0));
+        bad_overrides.insert(
+            "/typography/body/sizePt".to_string(),
+            serde_json::json!(-5.0),
+        );
 
         // Also include dangerous/local/UNC img src -> must NEVER fs::read, strip to "" + warn
         let secret_png = dir.join("secret.png");
@@ -3028,9 +3061,18 @@ mod tests {
         let saved = write_od_file(&od_path, &doc, &bad_style, &bad_overrides, Some(&dir))
             .expect("invalid style must NOT block saving .od");
         assert!(od_path.is_file());
-        assert_eq!(saved.assets_written, 0, "local/UNC images must NEVER be ingested silently");
-        assert!(saved.warnings.iter().any(|w| w.contains("模板样式校验告警")));
-        assert!(saved.warnings.iter().any(|w| w.contains("文档样式覆写校验告警")));
+        assert_eq!(
+            saved.assets_written, 0,
+            "local/UNC images must NEVER be ingested silently"
+        );
+        assert!(saved
+            .warnings
+            .iter()
+            .any(|w| w.contains("模板样式校验告警")));
+        assert!(saved
+            .warnings
+            .iter()
+            .any(|w| w.contains("文档样式覆写校验告警")));
         assert!(saved.warnings.iter().any(|w| w.contains("安全拦截")));
         match &saved.document.blocks[1] {
             DocBlock::Image { src, .. } => assert!(src.is_empty()),
@@ -3076,10 +3118,14 @@ mod tests {
                 .unwrap();
             zw.finish().unwrap();
         }
-        let recovered = read_od_file(&broken_od).expect("broken doc.xml should open in source recovery mode");
+        let recovered =
+            read_od_file(&broken_od).expect("broken doc.xml should open in source recovery mode");
         assert!(recovered.error.is_some());
         assert!(recovered.document.blocks.is_empty());
-        assert_eq!(recovered.doc_xml, "<od-doc version=\"1\"><p id=\"p1\">unclosed tag");
+        assert_eq!(
+            recovered.doc_xml,
+            "<od-doc version=\"1\"><p id=\"p1\">unclosed tag"
+        );
 
         // 3. Explicit user-initiated local image ingestion helper
         let ok_uri = read_local_image_data_uri(&secret_png, Some(&dir))
