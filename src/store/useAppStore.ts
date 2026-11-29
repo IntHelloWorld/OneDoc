@@ -3522,14 +3522,19 @@ export const useAppStore = create<AppState>((set, get) => {
         : `${cleanBase}${ext}`;
 
     const before = get();
+    const ws = before.workspacePath;
+    const willWriteToDisk = Boolean(ws && isTauriRuntime());
     const source = {
       docId: before.document.id,
       path: before.activeFilePath,
       editRevision: before.editRevision,
     };
-    const createSwitchSeq = ++openSwitchSeq;
+    const createSwitchSeq = willWriteToDisk ? ++openSwitchSeq : openSwitchSeq;
 
-    const verifyReadyToActivateCreatedFile = (createdName: string): boolean => {
+    const verifyReadyToActivateCreatedFile = (
+      createdName: string,
+      createdOnDisk: boolean
+    ): boolean => {
       const latest = get();
       const sameSeq = createSwitchSeq === openSwitchSeq;
       const sameDoc = latest.document.id === source.docId;
@@ -3549,11 +3554,18 @@ export const useAppStore = create<AppState>((set, get) => {
           fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath);
         get().showToast(
           "info",
-          hasUnsavedOrPending
-            ? `已创建文件 ${createdName}，但当前文档有未保存修改，暂未切换`
-            : `已创建文件 ${createdName}，因当前文档状态已变更，暂未切换`
+          createdOnDisk
+            ? hasUnsavedOrPending
+              ? `已创建文件 ${createdName}，但当前文档有未保存修改，暂未切换`
+              : `已创建文件 ${createdName}，因当前文档状态已变更，暂未切换`
+            : hasUnsavedOrPending
+            ? "当前文档有未保存修改，请先保存或另存后再新建文档"
+            : "当前文档状态已变更，暂未新建文档"
         );
         return false;
+      }
+      if (!createdOnDisk) {
+        openSwitchSeq += 1;
       }
       cancelAutoSaveTimer();
       cancelOdRecoveryTimer();
@@ -3607,7 +3619,6 @@ export const useAppStore = create<AppState>((set, get) => {
       profile: templateSnap,
     }).xml;
 
-    const ws = before.workspacePath;
     if (kind === "od") {
       if (ws && isTauriRuntime()) {
         const fullPath = joinFsPath(ws, fileName);
@@ -3625,7 +3636,7 @@ export const useAppStore = create<AppState>((set, get) => {
               }),
           });
           await get().refreshFileTree();
-          if (!verifyReadyToActivateCreatedFile(fileName)) {
+          if (!verifyReadyToActivateCreatedFile(fileName, true)) {
             return;
           }
           const savedNorm = normalizeBlocksAgainstProfile(
@@ -3679,9 +3690,9 @@ export const useAppStore = create<AppState>((set, get) => {
           get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
         }
       } else {
-        cancelAutoSaveTimer();
-        cancelOdRecoveryTimer();
-        lastCommittedSave = null;
+        if (!verifyReadyToActivateCreatedFile(fileName, false)) {
+          return;
+        }
         set((state) => ({
           activeFilePath: null,
           activeFileName: fileName,
@@ -3738,7 +3749,7 @@ export const useAppStore = create<AppState>((set, get) => {
           execute: () => writeTextFile(fullPath, raw, { createNew: true }),
         });
         await get().refreshFileTree();
-        if (!verifyReadyToActivateCreatedFile(fileName)) {
+        if (!verifyReadyToActivateCreatedFile(fileName, true)) {
           return;
         }
         set((state) => ({
@@ -3777,9 +3788,9 @@ export const useAppStore = create<AppState>((set, get) => {
         get().showToast("error", `创建文件失败: ${String(e)}`);
       }
     } else {
-      cancelAutoSaveTimer();
-      cancelOdRecoveryTimer();
-      lastCommittedSave = null;
+      if (!verifyReadyToActivateCreatedFile(fileName, false)) {
+        return;
+      }
       set((state) => ({
         activeFilePath: null,
         activeFileName: fileName,

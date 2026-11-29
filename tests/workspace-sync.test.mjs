@@ -2117,7 +2117,8 @@ test("P0-02 (REAL useAppStore): unsaved .od tracks dirty before path binding; Sa
   assert.equal(getParagraphText(useAppStore.getState().document), "second");
   assert.deepEqual(readCalls, []);
 
-  // Also verify unsaved pathless .md tracks dirty via updateRawText
+  // Also verify unsaved pathless .md tracks dirty via updateRawText (starting from a clean harness)
+  resetStoreHarness();
   useAppStore.setState({ workspacePath: null, pendingSwitchNode: null });
   await useAppStore.getState().createNewDocumentFile("Scratch", "md");
   assert.equal(useAppStore.getState().activeFilePath, null);
@@ -3029,4 +3030,76 @@ test("R4-P0-01 (REAL useAppStore, .od): editing clean source A while creating B.
   assert.equal(useAppStore.getState().activeFilePath, pathE);
   assert.equal(useAppStore.getState().isDirty, false);
   assert.deepEqual(bridgeState.switchDocumentSessionCalls, [pathC, pathE]);
+});
+
+test("CB-P0-01 (REAL useAppStore): no-workspace createNewDocumentFile (.od and .md) preserves dirty source buffer and undoStack", async () => {
+  resetStoreHarness();
+
+  // Start with no workspace (default initial desktop state) and autoSave disabled
+  useAppStore.setState({ workspacePath: null, autoSaveEnabled: false });
+
+  // Case 1: create an initial clean untitled .od document, then edit it until dirty (with undo entry)
+  await useAppStore.getState().createNewDocumentFile("SourceOd", "od");
+  assert.equal(useAppStore.getState().workspacePath, null);
+  assert.equal(useAppStore.getState().activeFilePath, null);
+  assert.equal(useAppStore.getState().activeFileKind, "od");
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  const sourceOdId = useAppStore.getState().document.id;
+  const editedOd = structuredClone(useAppStore.getState().document);
+  editedOd.blocks[2].runs = [{ text: "Unsaved OD draft without workspace" }];
+  useAppStore.getState().updateDocument(editedOd);
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.ok(useAppStore.getState().undoStack.length > 0);
+  const undoLenBefore = useAppStore.getState().undoStack.length;
+
+  // Attempt creating both a new .od and a new .md while dirty -> BOTH must be blocked
+  await useAppStore.getState().createNewDocumentFile("OverwriteOd", "od");
+  assert.equal(useAppStore.getState().document.id, sourceOdId);
+  assert.equal(useAppStore.getState().activeFileName, "SourceOd.od");
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.equal(useAppStore.getState().undoStack.length, undoLenBefore);
+  assert.equal(
+    useAppStore.getState().document.blocks[2].runs[0].text,
+    "Unsaved OD draft without workspace"
+  );
+  assert.equal(useAppStore.getState().toast?.type, "info");
+  assert.doesNotMatch(useAppStore.getState().toast?.text ?? "", /已创建文件/);
+
+  await useAppStore.getState().createNewDocumentFile("OverwriteMd", "md");
+  assert.equal(useAppStore.getState().document.id, sourceOdId);
+  assert.equal(useAppStore.getState().activeFileName, "SourceOd.od");
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.equal(useAppStore.getState().undoStack.length, undoLenBefore);
+  assert.doesNotMatch(useAppStore.getState().toast?.text ?? "", /已创建文件/);
+
+  // Case 2: once clean, creating untitled .md succeeds; editing .md until dirty blocks creating new .od/.md
+  useAppStore.setState({ isDirty: false });
+  await useAppStore.getState().createNewDocumentFile("SourceMd", "md");
+  assert.equal(useAppStore.getState().activeFilePath, null);
+  assert.equal(useAppStore.getState().activeFileName, "SourceMd.md");
+  assert.equal(useAppStore.getState().activeFileKind, "md");
+  assert.equal(useAppStore.getState().isDirty, false);
+
+  const sourceMdId = useAppStore.getState().document.id;
+  useAppStore
+    .getState()
+    .updateRawText("# SourceMd\n\nUnsaved markdown draft without workspace\n");
+  assert.equal(useAppStore.getState().isDirty, true);
+
+  await useAppStore.getState().createNewDocumentFile("BlockedFromMd", "md");
+  assert.equal(useAppStore.getState().document.id, sourceMdId);
+  assert.equal(useAppStore.getState().activeFileName, "SourceMd.md");
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.match(
+    useAppStore.getState().rawText,
+    /Unsaved markdown draft without workspace/
+  );
+  assert.doesNotMatch(useAppStore.getState().toast?.text ?? "", /已创建文件/);
+
+  await useAppStore.getState().createNewDocumentFile("BlockedOdFromMd", "od");
+  assert.equal(useAppStore.getState().document.id, sourceMdId);
+  assert.equal(useAppStore.getState().activeFileName, "SourceMd.md");
+  assert.equal(useAppStore.getState().isDirty, true);
+  assert.doesNotMatch(useAppStore.getState().toast?.text ?? "", /已创建文件/);
 });
