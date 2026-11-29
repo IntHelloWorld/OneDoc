@@ -30,11 +30,11 @@ OneDoc 是集成了本地文件系统读写、ZIP/OOXML 解包、浏览器 WebVi
 以下三项基线为当前本地桌面开发阶段的明确已知限制，**严禁在常规重构 PR 中未经评审顺带臆改**，将在面向外部终端用户正式分发前单独立项治理：
 1. **WebView CSP 配置**：[tauri.conf.json](../../src-tauri/tauri.conf.json) 当前配置 `"security": { "csp": null }`（尚未收紧为显式策略）。
 2. **基础文本/二进制读取 IPC 路径边界**：`read_text_file`、`write_text_file` 与 `read_file_base64` 当前接受绝对路径而未施加工作区根目录围栏（仅 `delete_workspace_file` 与 `read_local_image_data_uri` 实施工作区边界校验）。
-3. **Sidecar 宿主 Node 运行时依赖**：[pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs) 运行期依赖宿主环境中的 `node`（或 `ONEDOC_NODE_PATH`），`agent-sidecar/dist/server.js` 及其 Node 运行时尚未打包为独立桌面安装包内嵌二进制。
+3. **Sidecar 宿主 Node 运行时依赖**：[pi_sidecar/mod.rs](../../src-tauri/src/pi_sidecar/mod.rs) 运行期依赖宿主环境中的 `node`（或 `ONEDOC_NODE_PATH`），`agent-sidecar/dist/server.js` 及其 Node 运行时尚未打包为独立桌面安装包内嵌二进制。
 
 ### 3. OD-5 本地 Windows 验证门禁与旧文档清理策略
 - **零云端 CI 文件**：按 OD-5 拍板方向，本仓库**不创建 `.github/workflows/` CI 配置文件**；所有里程碑与 PR 均以本地 Windows 宿主机实跑 `npm run verify`（覆盖前端/Sidecar 类型检查与单测、循环依赖检查、Vite 构建、Rust `cargo test`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 及 `node scripts/verify-docs.mjs`）叠加本地 `npm run tauri dev` 12 步桌面端核心冒烟作为唯一权威门禁。
-- **直删旧文档零存根**：Wave D1 完成历史 ADR 拆分后，Wave D2 将原地重写 `README.zh-CN.md`/`README.md` 并直接删除历史旧文档 `docs/{ARCHITECTURE,DESIGN_DECISIONS,STYLE_AND_OOXML}.md`，不留重定向存根文件。
+- **直删旧文档零存根**：Wave D1 完成历史 ADR 拆分后，Wave D2 已原地重写 `README.zh-CN.md`/`README.md` 并直接删除历史旧文档 `docs/{ARCHITECTURE,DESIGN_DECISIONS,STYLE_AND_OOXML}.md`，不留重定向存根文件。
 
 ## 权衡与后果
 

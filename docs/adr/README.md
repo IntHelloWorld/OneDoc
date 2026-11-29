@@ -5,7 +5,7 @@
 > **使用与修订规则**：
 > 1. **历史不可篡改**：已合入的 ADR 保留原始背景、决策与权衡正文，**不充当实时 API 手册**（实时契约请查阅 [docs/INDEX.md](../INDEX.md) 指向的 `docs/specs/`）。
 > 2. **演进与推翻**：后续演进在文末追加 `## 修订记录（Amendment）`；若新决策推翻旧决策，保留原文并仅在顶部元数据追加 `Superseded by ADR-XXXX`。
-> 3. **与旧文档关系（OD-5）**：`ADR-0001` ~ `ADR-0006` 拆自重构前的 [docs/DESIGN_DECISIONS.md](../DESIGN_DECISIONS.md) 并完整保留原决策正文；Wave D2 完成后将按 OD-5 直接删除旧 `docs/DESIGN_DECISIONS.md`。
+> 3. **与旧文档关系（OD-5）**：`ADR-0001` ~ `ADR-0006` 拆自重构前的历史文档 `docs/DESIGN_DECISIONS.md` 并完整保留原决策正文；该旧文档已按 OD-5 在 Wave D2 直接删除（零存根）。
 
 ---
 

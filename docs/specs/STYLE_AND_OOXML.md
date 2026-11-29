@@ -79,14 +79,14 @@
 
 ### 4.2 跨端现状与 OD-1 B 落地状态
 
-- **OD-1 B 前后端原生同构已完成**：Rust L1 原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）已全面接入 `docx_compiler.rs` 与 `docx_patcher::export_docx_redline`（旧死代码 `format_heading_number` 已彻底删除）；TS 侧已拆分至 [src/lib/numbering/index.ts](../../src/lib/numbering/index.ts)（`patterns` / `planner` / `crossReferences`），双端由 5 组共享夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁死语义一致（`exportMode: "native"` 两端仍保持未实现）。
-- **彻底废除前置注入**：前端 [documentApi.ts](../../src/lib/tauri/documentApi.ts) 中的临时 `prepareDocForCompile()` 已于 Phase 3 彻底移除，`exportDocx` / `exportDocxRedline` / `exportPdf` / `compileOdPreviewBase64` 均直接传递原始 `DocDocument` 给 Rust 原生计算编号。
+- **OD-1 B 前后端原生同构已完成**：Rust L1 原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）已全面接入 `docx_compiler/` 与 `docx_patcher::export_docx_redline`（旧死代码 `format_heading_number` 已彻底删除）；TS 侧已拆分至 [src/lib/numbering/index.ts](../../src/lib/numbering/index.ts)（`patterns` / `planner` / `crossReferences` / `migration`），双端由 5 组共享夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁死语义一致（`exportMode: "native"` 两端仍保持未实现）。
+- **彻底废除前置注入**：前端 [documentApi.ts](../../src/lib/tauri/documentApi.ts) 中的临时 `prepareDocForCompile()` 已彻底移除，`exportDocx` / `exportDocxRedline` / `exportPdf` / `compileOdPreviewBase64` 均直接传递原始 `DocDocument` 给 Rust 原生计算编号。
 
 ---
 
 ## 5. OOXML 编译、逆向分析与无损修订红线
 
-### 5.1 确定性 OOXML 编译器（`docx_compiler.rs`）
+### 5.1 确定性 OOXML 编译器（`docx_compiler/`）
 
 #### （1）包结构（6 固定部件 + 动态扩展部件）
 `compile_docx_bytes_with_assets_with_compression` 写入 **6 个固定部件**（`[Content_Types].xml`、`_rels/.rels`、`word/_rels/document.xml.rels`、`word/styles.xml`、`word/numbering.xml`、`word/document.xml`）及 `manifest.extra_entries` 动态部件：
@@ -117,14 +117,14 @@
   2. **破环纪律**：Phase 2 已将图片策略与 OOXML 公共原语抽至 `common::image` 与 `ooxml/*`，`docx_compiler` 零依赖 `od_format`；
   3. **BMP 支持**：`common::image` 已完整支持 BMP 魔数与 DIB 尺寸头（12B/≥40B、正负高度）解析并由 `docx_compiler` 共用。
 
-### 5.2 范文逆向样式分析与 AST 导入（`docx_inspector.rs`）
+### 5.2 范文逆向样式分析与 AST 导入（`docx_inspector/`）
 
 - **双阶段统计聚类流程**：`analyze_docx_styles` 解析 `theme1.xml`（主题色/字体与 HSL 亮度调制）、`styles.xml`、`numbering.xml`、页眉页脚与正文段落/表格 → 生成确定性排序的 `InferredRoleCluster`（`cluster-N`、推荐角色、置信度、样本段落与推断编号模板）→ 用户在 `StyleRoleMappingModal` 确认后调用 `apply_role_mapping_to_profile` 或 `import_docx_to_ast_with_mapping`。（`extract_docx_style_profile` 为薄包装；旧零调用 `import_docx_to_ast` 按 OD-2 A 在 Phase 1 退役。）
 - **样式继承链解析（`resolve_style_from_start`）**：内置 `visited: HashSet` 防 `basedOn` 循环死链，**最多向上追溯 10 层**并衔接 `__doc_default__`，按 `DocDefaults → Base → Child` 顺序合并。
 - **安全读入限额与图片分类**：单 XML ≤ 16 MiB、总 XML ≤ 64 MiB、单图 ≤ 24 MiB、总图 ≤ 256 MiB；魔数优先识别 PNG/JPEG/GIF/WebP/BMP，显式识别并告警跳过不支持的 `EMF`/`WMF`/`SVG`。
 - **红线**：`cluster-N` 聚类顺序与 ID 必须保持确定性（由 G3 黄金测试锁死）。
 
-### 5.3 存量无损外科修订与 AST 红线导出（`docx_patcher.rs`）
+### 5.3 存量无损外科修订与 AST 红线导出（`docx_patcher/`）
 
 #### （1）存量 `.docx` 字节保留式修订（`inspect_docx_paragraphs` + `patch_docx`）
 - 扫描 `word/document.xml` 各 `<w:p>` 的原始字节起止偏移，仅重写受操作影响的段落区间并直接切片拼接回原文；未修改的 ZIP 条目（主题、SmartArt、宏、媒体、页眉页脚等）**逐字节原样复制**。

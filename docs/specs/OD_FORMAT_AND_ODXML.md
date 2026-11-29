@@ -26,7 +26,7 @@
 
 ### 1.3 安全限额与 Zip-Slip / Zip-Bomb 防护（读写双侧强制）
 
-`od_format.rs` 在**读取**（`read_archive_entries_safely`）与**写入前**（`validate_zip_entries_for_write`）执行完全一致的硬上限：
+`od_format/` 在**读取**（`read_archive_entries_safely`）与**写入前**（`validate_zip_entries_for_write`）执行完全一致的硬上限：
 
 | 防护项 | 常量 / 函数 | 强制上限 / 规则 |
 | :--- | :--- | :--- |
@@ -107,7 +107,7 @@
 
 ## 4. 图片安全白名单与边界
 
-`doc.xml` 的 `<img src="...">` 遵循零本地隐式读取、零自动外联铁律（Rust `classify_safe_img_src` 与 TS `isSafeImageSrc` / Phase 3 统一的 `src/lib/imagePolicy.ts`）：
+`doc.xml` 的 `<img src="...">` 遵循零本地隐式读取、零自动外联铁律（Rust [common/image.rs](../../src-tauri/src/common/image.rs) `classify_safe_img_src` 与 TS [imagePolicy.ts](../../src/lib/imagePolicy.ts) `isSafeImageSrc`）：
 
 | 类别 | 写侧规则（严格） | 读侧规则（读宽写严） | 运行时加载与编译行为 |
 | :--- | :--- | :--- | :--- |
@@ -123,23 +123,23 @@
 
 ## 5. 16 组跨语言黄金夹具清单
 
-所有共享夹具位于 [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml)，由 Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) 与前端 Vitest 在无 Profile 模式下双向验证“解析 → 规范序列化 → 幂等重解析（0 warning）”（16 组全绿）。
+所有共享夹具位于 [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml)，由 Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) 与前端 [odxmlFixtures.golden.test.ts](../../src/lib/__tests__/odxmlFixtures.golden.test.ts) 在无 Profile 模式下双向验证“解析 → 规范序列化 → 幂等重解析（0 warning）”（16 组全绿）。
 
-| 编号 | 夹具基名 | 验证核心不变量 | 规范裁定与阶段状态 |
+| 编号 | 夹具基名 | 验证核心不变量 | 规范裁定与校验状态 |
 | :---: | :--- | :--- | :--- |
-| **01** | `01-missing-dup-reserved-ids` | 全 13 块两遍 ID 分配（防抢占与重复重分配）及 ID-less 输出 | 已落盘运行（Rust 绿 / PR-0c 接入 TS） |
-| **02** | `02-loose-ampersand` | 文本与属性内裸 `&` 容错转义，合法实体保持不变 | 已落盘运行 |
-| **03** | `03-nbsp-entity` | `&nbsp;` 归一化为 U+00A0 | 已落盘运行 |
-| **04** | `04-cdata-edge` | 代码块 CDATA 内 `]]>` 拆分与 `<`/`&` 原样保留 | 已落盘运行 |
-| **05** | `05-strip-style-and-font` | 剥离禁用样式标签（`<font>`）与禁用属性，保留合法语义属性 | 已落盘运行 |
-| **06** | `06-heading-plain-no-num` | 无 Profile 模式下普通标题与显式 `<num>` 保留，不误拆 `2024年` | 已落盘运行 |
-| **07** | `07-heading-numbered-false` | `numbered="false"` 精确往返保留 | 已落盘运行 |
-| **08** | `08-dangerous-img-src` | 拦截 `javascript:`/`vbscript:`/`svg+xml`/`file://`/UNC/本地与穿越路径，放行安全 `assets/`、光栅 Data URI 与 `https://` | 已落盘运行 |
-| **09** | `09-table-rich-runs` | 表格 `data-col-widths`/`data-col-aligns`、`<caption>` 与表头/单元格富文本 runs | 已落盘运行 |
-| **10** | `10-section-break-full` | `<od-toc>` 与 `<od-section-break>` 全属性往返 | 已落盘运行 |
-| **11** | `11-inline-nesting-and-lists` | `<strong>`/`<em>` 归一化、`<b><i><u><code><span>` 规范嵌套与 `<ol>`/`<ul>` 列表 | 已落盘运行 |
-| **12** | `12-quotes-and-empty-blocks` | 多段 `<blockquote>` `<p>`→`<br/>`、空 `<p/>` 与空单元格归一化 | 已落盘运行 |
-| **13** | `13-heading-numbered-true` | 锁定 `numbered="true"` 往返不丢失（修 Rust B1 数据丢失 Bug） | **裁定采用 TS 形态**（Phase 0.1 建夹具 / Phase 1 `PR-1a` 转绿） |
-| **14** | `14-empty-list` | 锁定空列表 `<ul>`/`<ol>` 规范换行格式（两行 `  <ul>\n  </ul>`） | **裁定采用 Rust 形态**（Phase 0.1 建夹具 / Phase 1 `PR-1a` 转绿） |
-| **15** | `15-image-src-policy` | 锁定图片白名单（`png\|jpeg\|jpg\|gif\|webp\|bmp` + 写侧单段 `assets/`）与读宽写严 warning | **裁定写侧混合对齐 + 读宽写严**（Phase 0.1 建夹具 / Phase 1 `PR-1a` 转绿） |
-| **16** | `16-empty-attrs-and-jagged-table` | (a) 不齐表格行 pad 至 `.max(header_cols)` 取 **Rust**；(b) 一般空白装饰属性省略取 **Rust**；(c) `SectionBreak` `header-text=""`/`footer-text=""` 显式保留取 **TS**（区分 `Some("")` 清空与 `None` 继承）；(d) 15 项禁用属性与 `<span color>` 白名单对齐 | **分项裁定**（Phase 0.1 建夹具 / Phase 1 `PR-1a` 转绿） |
+| **01** | `01-missing-dup-reserved-ids` | 全 13 块两遍 ID 分配（防抢占与重复重分配）及 ID-less 输出 | Rust & TS 双端全绿 |
+| **02** | `02-loose-ampersand` | 文本与属性内裸 `&` 容错转义，合法实体保持不变 | Rust & TS 双端全绿 |
+| **03** | `03-nbsp-entity` | `&nbsp;` 归一化为 U+00A0 | Rust & TS 双端全绿 |
+| **04** | `04-cdata-edge` | 代码块 CDATA 内 `]]>` 拆分与 `<`/`&` 原样保留 | Rust & TS 双端全绿 |
+| **05** | `05-strip-style-and-font` | 剥离禁用样式标签（`<font>`）与禁用属性，保留合法语义属性 | Rust & TS 双端全绿 |
+| **06** | `06-heading-plain-no-num` | 无 Profile 模式下普通标题与显式 `<num>` 保留，不误拆 `2024年` | Rust & TS 双端全绿 |
+| **07** | `07-heading-numbered-false` | `numbered="false"` 精确往返保留 | Rust & TS 双端全绿 |
+| **08** | `08-dangerous-img-src` | 拦截 `javascript:`/`vbscript:`/`svg+xml`/`file://`/UNC/本地与穿越路径，放行安全 `assets/`、光栅 Data URI 与 `https://` | Rust & TS 双端全绿 |
+| **09** | `09-table-rich-runs` | 表格 `data-col-widths`/`data-col-aligns`、`<caption>` 与表头/单元格富文本 runs | Rust & TS 双端全绿 |
+| **10** | `10-section-break-full` | `<od-toc>` 与 `<od-section-break>` 全属性往返 | Rust & TS 双端全绿 |
+| **11** | `11-inline-nesting-and-lists` | `<strong>`/`<em>` 归一化、`<b><i><u><code><span>` 规范嵌套与 `<ol>`/`<ul>` 列表 | Rust & TS 双端全绿 |
+| **12** | `12-quotes-and-empty-blocks` | 多段 `<blockquote>` `<p>`→`<br/>`、空 `<p/>` 与空单元格归一化 | Rust & TS 双端全绿 |
+| **13** | `13-heading-numbered-true` | 锁定 `numbered="true"` 往返不丢失（修 Rust B1 数据丢失 Bug） | **裁定采用 TS 形态**（双端全绿） |
+| **14** | `14-empty-list` | 锁定空列表 `<ul>`/`<ol>` 规范换行格式（两行 `  <ul>\n  </ul>`） | **裁定采用 Rust 形态**（双端全绿） |
+| **15** | `15-image-src-policy` | 锁定图片白名单（`png\|jpeg\|jpg\|gif\|webp\|bmp` + 写侧单段 `assets/`）与读宽写严 warning | **裁定写侧混合对齐 + 读宽写严**（双端全绿） |
+| **16** | `16-empty-attrs-and-jagged-table` | (a) 不齐表格行 pad 至 `.max(header_cols)` 取 **Rust**；(b) 一般空白装饰属性省略取 **Rust**；(c) `SectionBreak` `header-text=""`/`footer-text=""` 显式保留取 **TS**（区分 `Some("")` 清空与 `None` 继承）；(d) 15 项禁用属性与 `<span color>` 白名单对齐 | **分项裁定**（双端全绿） |

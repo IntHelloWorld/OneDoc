@@ -11,14 +11,12 @@
  *   <!-- AUTO-GEN:<ID> --> ... <!-- /AUTO-GEN:<ID> -->
  *   <!-- AUTO-GEN:<ID>:START --> ... <!-- AUTO-GEN:<ID>:END -->
  *
- * Active Invariants (Wave D0 + D1):
+ * Active Invariants (All 6 active — Wave D0–D3 complete):
  *   INV-1  Tauri commands sync (src-tauri/src/{commands/mod.rs,lib.rs} <-> docs/specs/IPC_AND_SIDECAR_RPC.md)
  *   INV-2  Agent tools sync (agent-sidecar/src/{protocol/toolSchemas.ts,tools.ts} <-> docs/specs/AGENT_TOOLS_AND_LINTER.md)
  *   INV-3  DocBlock variants three-way equality (TS == Rust == docs/specs/OD_FORMAT_AND_ODXML.md)
  *   INV-4  All repository Markdown relative links exist with exact case sensitivity
  *   INV-5  Stale Fact Guard across AGENTS.md, docs/INDEX.md, and docs/{architecture,specs,guides}/
- *
- * Reserved Hook (auto-activates in Wave D2):
  *   INV-6  Rust top-level modules & localStorage keys sync (<-> docs/architecture/OVERVIEW.md)
  */
 

@@ -10,8 +10,8 @@
 
 ### 决策
 采用 **快慢双通道分离**：
-- **快通道（编辑与 AI 流式输出）**：[PagedPreview.tsx](../../src/components/PagedPreview.tsx) + [styleCssMapper.ts](../../src/lib/styleCssMapper.ts) 直接把 `DocBlock[] + StyleProfile` 映射为真实毫米比例（`210mm × 297mm` 等）的轻量 DOM 纸张视图。调节字号/行距或切换样式时零磁盘 IO、60fps 即时响应；源码视图采用虚拟滚动的 CodeMirror 6（[CodeEditor.tsx](../../src/components/CodeEditor.tsx)）。
-- **慢通道（终稿导出与外部 `.docx` 查看）**：导出时异步交由 Rust 生成标准 OOXML；浏览工作区内第三方原生 `.docx` 文件时，通过 [DocxPreviewPane.tsx](../../src/components/DocxPreviewPane.tsx) 调用 `docx-preview` 直接还原原文档页面。
+- **快通道（编辑与 AI 流式输出）**：[PagedPreview.tsx](../../src/components/preview/PagedPreview.tsx) + [style/cssMapper.ts](../../src/lib/style/cssMapper.ts) 直接把 `DocBlock[] + StyleProfile` 映射为真实毫米比例（`210mm × 297mm` 等）的轻量 DOM 纸张视图。调节字号/行距或切换样式时零磁盘 IO、60fps 即时响应；源码视图采用虚拟滚动的 CodeMirror 6（[CodeEditor.tsx](../../src/components/CodeEditor.tsx)）。
+- **慢通道（终稿导出与外部 `.docx` 查看）**：导出时异步交由 Rust 生成标准 OOXML；浏览工作区内第三方原生 `.docx` 文件时，通过 [DocxPreviewPane.tsx](../../src/components/docx/DocxPreviewPane.tsx) 调用 `docx-preview` 直接还原原文档页面。
 
 ### 权衡与后果
 - **优点**：开发迭代极快、无传染性开源协议风险、编辑态流畅度极高。

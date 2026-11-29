@@ -1,6 +1,6 @@
 # OneDoc Tauri IPC 与 Pi Sidecar RPC 协议规范
 
-> 本文档是 OneDoc 全量 Tauri Commands、Tauri Events、IPC 线缆序列化契约（OD-3 B）、崩溃恢复草稿持久化（OD-4 B）、Pi Sidecar JSONL RPC 协议（`@onedoc/agent-protocol`）以及三通道鉴权与凭据隔离机制的**唯一真相源（SSOT）**，核验基线为 [lib.rs](../../src-tauri/src/lib.rs)、[commands/mod.rs](../../src-tauri/src/commands/mod.rs)、[recovery.rs](../../src-tauri/src/recovery.rs)、[pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs)、[workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs)、[src/lib/tauri/index.ts](../../src/lib/tauri/index.ts)、[odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts)、[rpc.ts](../../agent-sidecar/src/protocol/rpc.ts)、[runtime.ts](../../agent-sidecar/src/runtime.ts)、[streamRouter.ts](../../agent-sidecar/src/streamRouter.ts)、[authManager.ts](../../agent-sidecar/src/authManager.ts)、[credentialStore.ts](../../agent-sidecar/src/credentialStore.ts) 与 [providerUtils.ts](../../src/lib/providerUtils.ts)。Agent 15 个工具的业务逻辑与 `docLinter` 规则请见 [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md)。
+> 本文档是 OneDoc 全量 Tauri Commands、Tauri Events、IPC 线缆序列化契约（OD-3 B）、崩溃恢复草稿持久化（OD-4 B）、Pi Sidecar JSONL RPC 协议（`@onedoc/agent-protocol`）以及三通道鉴权与凭据隔离机制的**唯一真相源（SSOT）**，核验基线为 [lib.rs](../../src-tauri/src/lib.rs)、[commands/mod.rs](../../src-tauri/src/commands/mod.rs)、[recovery.rs](../../src-tauri/src/recovery.rs)、[pi_sidecar/mod.rs](../../src-tauri/src/pi_sidecar/mod.rs)、[workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs)、[src/lib/tauri/index.ts](../../src/lib/tauri/index.ts)、[odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts)、[rpc.ts](../../agent-sidecar/src/protocol/rpc.ts)、[runtime.ts](../../agent-sidecar/src/runtime.ts)、[streamRouter.ts](../../agent-sidecar/src/streamRouter.ts)、[authManager.ts](../../agent-sidecar/src/authManager.ts)、[credentials/fileCredentialStore.ts](../../agent-sidecar/src/credentials/fileCredentialStore.ts) 与 [providerUtils.ts](../../src/lib/providerUtils.ts)。Agent 15 个工具的业务逻辑与 `docLinter` 规则请见 [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md)。
 
 ---
 
@@ -107,9 +107,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `workspace-changed` | [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs) | `subscribeWorkspaceChanged` | `{ rootPath: string, watchId: number }` | 250ms 防抖 + 1000ms 最大等待合批；过滤忽略目录、不支持扩展名及深度 > 7 段路径；前端按 `watchId` 丢弃过时监听事件 |
 | `workspace-watch-error` | [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs) | `subscribeWorkspaceWatchError` | `{ rootPath: string, watchId: number, kind: "not_found" \| "permission" \| "io_error" \| "watcher", message: string }` | 错误通道有界容量 16 且 `select!` 优先消费；若 `app.emit` 自身失败，后端自动摘除监听器并记录 `detached_emit_error` |
-| `pi-agent-event` | [pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs) | `subscribePiAgentEvent` | `SidecarRpcEvent`（即 `RpcEvent & { instanceId: number, sidecarInstanceId: number }`） | 转发除 `tool_call_request` 外的全部 Sidecar stdout JSONL 事件；Rust 强制覆盖注入单调 `instanceId`（并附兼容字段 `sidecarInstanceId`） |
-| `pi-tool-request` | [pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs) | `subscribePiToolRequest` | `{ callId: string, name: string, args: unknown, instanceId: number, sidecarInstanceId: number }` | 独立事件通道转发 `type === "tool_call_request"`，避免与高频流式文本事件互相阻塞 |
-| `pi-sidecar-exit` | [pi_sidecar.rs](../../src-tauri/src/pi_sidecar.rs) | `subscribePiSidecarExit` | `{ instanceId: number, reason: string, lastError?: string }` | 每个 `instanceId` 严格去重仅发射一次（有界已退出集合 64 + 单调 `evicted_exit_watermark`）；旧实例迟到 EOF 绝不覆写已重启的新实例状态 |
+| `pi-agent-event` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiAgentEvent` | `SidecarRpcEvent`（即 `RpcEvent & { instanceId: number, sidecarInstanceId: number }`） | 转发除 `tool_call_request` 外的全部 Sidecar stdout JSONL 事件；Rust 强制覆盖注入单调 `instanceId`（并附兼容字段 `sidecarInstanceId`） |
+| `pi-tool-request` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiToolRequest` | `{ callId: string, name: string, args: unknown, instanceId: number, sidecarInstanceId: number }` | 独立事件通道转发 `type === "tool_call_request"`，避免与高频流式文本事件互相阻塞 |
+| `pi-sidecar-exit` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiSidecarExit` | `{ instanceId: number, reason: string, lastError?: string }` | 每个 `instanceId` 严格去重仅发射一次（有界已退出集合 64 + 单调 `evicted_exit_watermark`）；旧实例迟到 EOF 绝不覆写已重启的新实例状态 |
 
 ---
 
@@ -153,7 +153,7 @@
 
 ### 3.4 分布式一致性与防乱序不变量
 
-1. **`requestId` ACK 与未知状态核对（`agentEngine.ts`）**：
+1. **`requestId` ACK 与未知状态核对（[rpcTransport.ts](../../src/lib/agent/rpcTransport.ts) / [reconciler.ts](../../src/lib/agent/reconciler.ts)）**：
    - 前端 `sendPiCommandWithAckMeta` 为关键命令分配全局递增 `requestId`，收到 `command_result` 后严格校验：① 来源 `instanceId` 匹配；② `typeof ok === "boolean"`；③ `ev.command === waiter.command`；④ 通过对应指令的 schema 校验器（如 `validateConfigureAck` / `validatePromptAck` / `validateDeleteSessionAck`）。
    - 异常被精确分类为 5 种 `RpcCommandError.outcome`：`rejected`（服务端明确拒绝）、`transport_error`（写入 stdin 失败）、`unknown_disconnected`（发出后实例退出）、`unknown_timeout`（超时，并记入 `timedOutRpcCommands` 60s 窗口捕获迟到 ACK）、`unknown_invalid_ack`。凡属 `unknown_*` 一律触发有界核对队列 `scheduleStateReconcileAfterUnknownOutcome`（按受影响域串行补发 `list_providers` / `get_state` / `list_sessions(unfiltered: true)`），**绝不臆断成功或私自清空 UI 状态**。
 2. **`expectedInstanceId` 严格实例栅栏**：
@@ -188,7 +188,7 @@
 3. **私有端点零共享状态与强 URL 校验**：`createCustomRequestContext` 为每次解析与 `test_connection` 构造全新冻结的 `Model` 与独立 `MutableModels`；`validateCustomBaseUrl` 强制 `http://` / `https://`、有效主机名、禁止内嵌 `user:pass`、禁止 `?query` / `#hash`、校验规范化与 `anthropic-messages` 尾 `/v1` 剥离后 origin 零偏移。
 4. **不可变通道 WeakMap 绑定**：`resolveActiveModel` 返回冻结模型副本并写入 `executionChannelsByModel: WeakMap<Model, BoundExecutionChannel>`；`createPiStreamFn` 仅按该绑定路由且对内置模型**不传入**覆盖性 `options.apiKey`（防止压制 `pi-ai` OAuth 自动续期），未绑定或身份不匹配立即抛错中止。
 
-### 4.3 `auth.json` 跨进程文件锁与原子写入（[credentialStore.ts](../../agent-sidecar/src/credentialStore.ts)）
+### 4.3 `auth.json` 跨进程文件锁与原子写入（[credentials/fileCredentialStore.ts](../../agent-sidecar/src/credentials/fileCredentialStore.ts)）
 
 - **共享路径与符号链接归一**：默认 `$PI_CODING_AGENT_DIR/auth.json`（未设时 `~/.pi/agent/auth.json`），与原生 `pi` CLI 共用；操作前经 `resolveRealAuthFilePath` 追随文件及祖先目录符号链接（上限 40 层），确保所有别名共享同一 `<realpath>.lock` 目录锁。
 - **双层串行 + 单飞读合批**：进程内按规范路径在 `fileQueues` 串行排队，并发只读快照经 `pendingReadSnapshots` 线性化合批（一旦有写请求入队或进入跨进程锁即失效，绝不复读过期快照）。
