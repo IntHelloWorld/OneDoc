@@ -19,34 +19,19 @@ export const IDENTITY_OVERRIDE_POINTERS = new Set([
   "/schemaVersion",
 ]);
 
-// Reference cache so getActiveStyle() returns a stable reference when templateSnapshot & docOverrides haven't changed
-let cachedActiveSnap: StyleProfile | null = null;
-let cachedActiveOverrides: DocStyleOverrides | null = null;
-let cachedEffectiveStyle: StyleProfile | null = null;
-
-export function computeCachedEffectiveStyle(
+/**
+ * Pure, stateless derivation of the effective style profile from a template snapshot
+ * and RFC 6901 document overrides. Stored atomically in `AppState.effectiveStyle`.
+ */
+export function deriveEffectiveStyle(
   templateSnapshot: StyleProfile,
   docOverrides: DocStyleOverrides
 ): StyleProfile {
-  if (
-    cachedActiveSnap === templateSnapshot &&
-    cachedActiveOverrides === docOverrides &&
-    cachedEffectiveStyle !== null
-  ) {
-    return cachedEffectiveStyle;
+  if (Object.keys(docOverrides).length === 0) {
+    return templateSnapshot;
   }
-  const keys = Object.keys(docOverrides);
-  let effective: StyleProfile;
-  if (keys.length === 0) {
-    effective = templateSnapshot;
-  } else {
-    const applied = applyStyleOverrides(templateSnapshot, docOverrides);
-    effective = applied.validationError ? templateSnapshot : applied.effective;
-  }
-  cachedActiveSnap = templateSnapshot;
-  cachedActiveOverrides = docOverrides;
-  cachedEffectiveStyle = effective;
-  return effective;
+  const applied = applyStyleOverrides(templateSnapshot, docOverrides);
+  return applied.validationError ? templateSnapshot : applied.effective;
 }
 
 export function loadLocalCustomStyles(): StyleProfile[] {

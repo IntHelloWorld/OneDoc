@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { StyleProfile } from "../types/style";
 import { createInitialDocumentBundle } from "./services/documentHelpers";
 import {
   DEFAULT_PROVIDER_CONFIG,
@@ -47,3 +48,12 @@ export const useAppStore = create<AppState>((set, get) => {
     ...createUiSlice(set, get),
   };
 });
+
+/** Atomic selector for the active effective style profile. */
+export const selectActiveStyle = (state: AppState): StyleProfile =>
+  state.effectiveStyle;
+
+/** Convenience React hook subscribing directly to `effectiveStyle`. */
+export function useActiveStyle(): StyleProfile {
+  return useAppStore(selectActiveStyle);
+}

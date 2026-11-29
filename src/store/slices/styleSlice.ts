@@ -38,8 +38,8 @@ import { createDocxImportActions } from "../services/docxImportService";
 import {
   IDENTITY_OVERRIDE_POINTERS,
   STORAGE_LEGACY_MIGRATED_KEY,
-  computeCachedEffectiveStyle,
   computeTemplateUpgradeBanner,
+  deriveEffectiveStyle,
   filterDocumentOverrides,
   loadLocalCustomStyles,
   markWorkspaceStylesMigrated,
@@ -54,6 +54,7 @@ export type StyleSlice = Pick<
   | "customStyles"
   | "templateSnapshot"
   | "docOverrides"
+  | "effectiveStyle"
   | "templateUpgradeBanner"
   | "pendingStyleAnalysis"
   | "styleVersion"
@@ -91,16 +92,14 @@ export function createStyleSlice(
     customStyles: isTauriRuntime() ? [] : loadLocalCustomStyles(),
     templateSnapshot: initial.initialTemplateSnapshot,
     docOverrides: {},
+    effectiveStyle: initial.initialTemplateSnapshot,
     templateUpgradeBanner: null,
     pendingStyleAnalysis: null,
     styleVersion: 1,
 
   getAllStyles: () => [...BUILTIN_STYLE_PRESETS, ...get().customStyles],
 
-  getActiveStyle: () => {
-    const { templateSnapshot, docOverrides } = get();
-    return computeCachedEffectiveStyle(templateSnapshot, docOverrides);
-  },
+  getActiveStyle: () => get().effectiveStyle,
 
   initInstalledStyles: async () => {
     if (!isTauriRuntime()) {
@@ -200,8 +199,8 @@ export function createStyleSlice(
       }
     }
 
-    const prevStyle = get().getActiveStyle();
-    const effective = computeCachedEffectiveStyle(nextSnap, nextOverrides);
+    const prevStyle = get().effectiveStyle;
+    const effective = deriveEffectiveStyle(nextSnap, nextOverrides);
     const curDoc = get().document;
     const kind = get().activeFileKind;
     const skipDocMutation = isNonSemanticDocument(kind, get().activeFileName);
@@ -242,6 +241,7 @@ export function createStyleSlice(
       activeStyleId: nextSnap.id,
       templateSnapshot: nextSnap,
       docOverrides: nextOverrides,
+      effectiveStyle: effective,
       templateUpgradeBanner: null,
       document: nextDoc,
       odDocXml: nextOdXml,
@@ -316,6 +316,8 @@ export function createStyleSlice(
 
     set({
       docOverrides: nextOverrides,
+      effectiveStyle:
+        Object.keys(nextOverrides).length === 0 ? snap : applied.effective,
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText:
@@ -362,7 +364,10 @@ export function createStyleSlice(
         return;
       }
       nextOverrides = candidate;
-      nextEffective = check.effective;
+      nextEffective =
+        Object.keys(candidate).length === 0
+          ? state.templateSnapshot
+          : check.effective;
     }
 
     const norm = skipDocMutation
@@ -381,6 +386,7 @@ export function createStyleSlice(
 
     set({
       docOverrides: nextOverrides,
+      effectiveStyle: nextEffective,
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText:
@@ -478,6 +484,10 @@ export function createStyleSlice(
     set({
       templateSnapshot: nextSnap,
       docOverrides: minimalOverrides,
+      effectiveStyle:
+        Object.keys(minimalOverrides).length === 0
+          ? nextSnap
+          : finalCheck.effective,
       activeStyleId: nextSnap.id,
       templateUpgradeBanner: null,
       document: nextDoc,

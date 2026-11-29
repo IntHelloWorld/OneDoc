@@ -123,6 +123,7 @@ export function createStyleLibraryActions(
           set({
             customStyles: next,
             templateSnapshot: nextSnap,
+            effectiveStyle: nextSnap,
             templateUpgradeBanner: null,
             document: nextDoc,
             odDocXml: nextOdXml,
@@ -194,6 +195,7 @@ export function createStyleLibraryActions(
       activeStyleId: savedProfile.id,
       templateSnapshot: nextSnap,
       docOverrides: {},
+      effectiveStyle: nextSnap,
       document: nextDoc,
       odDocXml: nextOdXml,
       rawText: blocksChanged

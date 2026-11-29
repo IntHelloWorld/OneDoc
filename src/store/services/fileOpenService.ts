@@ -31,8 +31,8 @@ import {
 } from "./odRecoveryStorage";
 import { storeEvents } from "./storeEvents";
 import {
-  computeCachedEffectiveStyle,
   computeTemplateUpgradeBanner,
+  deriveEffectiveStyle,
   filterDocumentOverrides,
   normalizeProfileSchema,
 } from "./styleHelpers";
@@ -91,7 +91,7 @@ export function createFileOpenActions(
         const payload = await readOdFile(node.path);
         const templateSnapshot = normalizeProfileSchema(payload.templateSnapshot);
         const docOverrides = filterDocumentOverrides(payload.docOverrides ?? {});
-        const effectiveStyle = computeCachedEffectiveStyle(
+        const effectiveStyle = deriveEffectiveStyle(
           templateSnapshot,
           docOverrides
         );
@@ -183,6 +183,7 @@ export function createFileOpenActions(
           activeStyleId: templateSnapshot.id,
           templateSnapshot,
           docOverrides,
+          effectiveStyle,
           odManifest: payload.manifest,
           odDocXml: loadedXml,
           odAssets: payload.assets ?? {},
@@ -244,6 +245,7 @@ export function createFileOpenActions(
           document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
           rawText: "",
           docOverrides: {},
+          effectiveStyle: state.templateSnapshot,
           odManifest: null,
           odDocXml: "",
           odAssets: {},
@@ -278,6 +280,7 @@ export function createFileOpenActions(
           document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
           rawText: res.content,
           docOverrides: {},
+          effectiveStyle: state.templateSnapshot,
           odManifest: null,
           odDocXml: "",
           odAssets: {},

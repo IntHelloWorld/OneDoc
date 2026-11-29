@@ -93,6 +93,8 @@ export interface AppState {
   customStyles: StyleProfile[];
   templateSnapshot: StyleProfile;
   docOverrides: DocStyleOverrides;
+  /** Atomically derived effective style (`templateSnapshot` + `docOverrides`). */
+  effectiveStyle: StyleProfile;
   odManifest: OdManifest | null;
   odDocXml: string;
   odAssets: Record<string, string>;
