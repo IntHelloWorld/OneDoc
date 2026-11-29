@@ -1,0 +1,12 @@
+[
+  {
+    "font": "仿宋_GB2312",
+    "installed": true,
+    "matchedFile": "C:\\Windows\\Fonts\\simfang.ttf"
+  },
+  {
+    "font": "NonExistentFontXYZ",
+    "installed": false,
+    "matchedFile": null
+  }
+]

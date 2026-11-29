@@ -1104,4 +1104,141 @@ mod tests {
         );
         assert_ne!(gv1_hash, gv2_hash);
     }
+
+    #[test]
+    fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields() {
+        fn set_text_spec_options(spec: &mut TextStyleSpec, populate: bool) {
+            if populate {
+                spec.keep_with_next = Some(true);
+                spec.border_bottom = Some(true);
+                spec.background_color = Some("#EFF6FF".to_string());
+            } else {
+                spec.keep_with_next = None;
+                spec.border_bottom = None;
+                spec.background_color = None;
+            }
+        }
+
+        fn build_profile(populate_optional: bool) -> StyleProfile {
+            let mut p = sample_gbt9704_style();
+            if populate_optional {
+                p.schema_version = Some(1);
+                p.header_footer.different_first_page = Some(true);
+                p.header_footer.different_odd_even = Some(true);
+                p.header_footer.even_header_text = Some("偶数页眉".to_string());
+                p.header_footer.first_page_header_text = Some("首页页眉".to_string());
+                p.header_footer.first_page_footer_text = Some("首页页脚".to_string());
+                p.numbering.scheme_id = Some("gov".to_string());
+                p.numbering.suffix = Some("none".to_string());
+                p.numbering.unnumbered_titles =
+                    Some(vec!["摘要".to_string(), "参考文献".to_string()]);
+                p.numbering.export_mode = Some("text".to_string());
+            } else {
+                p.schema_version = None;
+                p.header_footer.different_first_page = None;
+                p.header_footer.different_odd_even = None;
+                p.header_footer.even_header_text = None;
+                p.header_footer.first_page_header_text = None;
+                p.header_footer.first_page_footer_text = None;
+                p.numbering.scheme_id = None;
+                p.numbering.suffix = None;
+                p.numbering.unnumbered_titles = None;
+                p.numbering.export_mode = None;
+            }
+            for spec in [
+                &mut p.typography.title,
+                &mut p.typography.subtitle,
+                &mut p.typography.h1,
+                &mut p.typography.h2,
+                &mut p.typography.h3,
+                &mut p.typography.h4,
+                &mut p.typography.body,
+                &mut p.typography.quote,
+                &mut p.typography.caption,
+                &mut p.typography.table_header,
+                &mut p.typography.table_cell,
+            ] {
+                set_text_spec_options(spec, populate_optional);
+            }
+            p
+        }
+
+        fn escape_pointer_token(seg: &str) -> String {
+            seg.replace('~', "~0").replace('/', "~1")
+        }
+
+        fn collect_optional_diff_pointers(
+            some_val: &serde_json::Value,
+            none_val: &serde_json::Value,
+            prefix: &str,
+            out: &mut BTreeMap<String, serde_json::Value>,
+        ) {
+            if let (Some(some_obj), Some(none_obj)) = (some_val.as_object(), none_val.as_object()) {
+                for (k, sv) in some_obj {
+                    let ptr = format!("{prefix}/{}", escape_pointer_token(k));
+                    match none_obj.get(k) {
+                        None => {
+                            out.insert(ptr, sv.clone());
+                        }
+                        Some(nv) => {
+                            collect_optional_diff_pointers(sv, nv, &ptr, out);
+                        }
+                    }
+                }
+            }
+        }
+
+        let all_none = build_profile(false);
+        let all_some = build_profile(true);
+
+        let none_json = serde_json::to_value(&all_none).unwrap();
+        let some_json = serde_json::to_value(&all_some).unwrap();
+
+        let mut diff_pointers = BTreeMap::new();
+        collect_optional_diff_pointers(&some_json, &none_json, "", &mut diff_pointers);
+
+        // 1 (schemaVersion) + 5 (headerFooter) + 4 (numbering) + 11 * 3 (typography) = 43 optional pointers
+        assert_eq!(
+            diff_pointers.len(),
+            43,
+            "unexpected count of optional StyleProfile pointers: {:?}",
+            diff_pointers.keys().collect::<Vec<_>>()
+        );
+
+        for ptr in diff_pointers.keys() {
+            let tokens = decode_json_pointer(ptr).expect("valid RFC 6901 pointer");
+            assert!(
+                is_known_optional_style_pointer(&tokens),
+                "is_known_optional_style_pointer is missing optional StyleProfile field: {ptr}"
+            );
+        }
+
+        // Applying all 43 optional overrides onto all_none must succeed with ZERO warnings
+        // and produce the exact same canonical hash as all_some!
+        let (effective, warnings) = apply_style_overrides(&all_none, &diff_pointers)
+            .expect("applying all known optional pointers must succeed");
+        assert!(
+            warnings.is_empty(),
+            "known optional pointers must emit zero warnings, got: {warnings:?}"
+        );
+        assert_eq!(
+            compute_style_hash(&effective),
+            compute_style_hash(&all_some)
+        );
+
+        // Explicit null on a known optional pointer is accepted cleanly without warning and remains None
+        let mut null_override = BTreeMap::new();
+        null_override.insert(
+            "/headerFooter/differentFirstPage".to_string(),
+            serde_json::Value::Null,
+        );
+        let (after_null, null_warnings) =
+            apply_style_overrides(&all_none, &null_override).expect("null optional override");
+        assert!(null_warnings.is_empty());
+        assert_eq!(after_null.header_footer.different_first_page, None);
+
+        // Unknown pointer must NOT be allowlisted and must emit an orphan warning
+        let unknown_tokens = decode_json_pointer("/headerFooter/nonExistentOptional").unwrap();
+        assert!(!is_known_optional_style_pointer(&unknown_tokens));
+    }
 }

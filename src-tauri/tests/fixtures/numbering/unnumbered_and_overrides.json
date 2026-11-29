@@ -1,0 +1,457 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "default-fallback-regex-all-titles",
+      "description": "When unnumberedTitles is omitted, NON_NUMBERED_HEADING_RE matches Chinese/English front & back matter and suppresses child headings",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "u1",
+          "level": 1,
+          "text": "摘 要"
+        },
+        {
+          "type": "heading",
+          "id": "u1-child",
+          "level": 2,
+          "text": "摘要子节应免编号"
+        },
+        {
+          "type": "heading",
+          "id": "u2",
+          "level": 1,
+          "text": "中英文摘要"
+        },
+        {
+          "type": "heading",
+          "id": "u3",
+          "level": 1,
+          "text": "Abstract"
+        },
+        {
+          "type": "heading",
+          "id": "u4",
+          "level": 1,
+          "text": "Executive Summary"
+        },
+        {
+          "type": "heading",
+          "id": "u5",
+          "level": 1,
+          "text": "Table of Contents"
+        },
+        {
+          "type": "heading",
+          "id": "u6",
+          "level": 1,
+          "text": "前言"
+        },
+        {
+          "type": "heading",
+          "id": "u7",
+          "level": 1,
+          "text": "Preface"
+        },
+        {
+          "type": "heading",
+          "id": "n1",
+          "level": 1,
+          "text": "正文第一章"
+        },
+        {
+          "type": "heading",
+          "id": "n1-1",
+          "level": 2,
+          "text": "正文首节"
+        },
+        {
+          "type": "heading",
+          "id": "u8",
+          "level": 1,
+          "text": "References"
+        },
+        {
+          "type": "heading",
+          "id": "u9",
+          "level": 1,
+          "text": "Acknowledgments"
+        },
+        {
+          "type": "heading",
+          "id": "u10",
+          "level": 1,
+          "text": "后记"
+        },
+        {
+          "type": "heading",
+          "id": "u11",
+          "level": 1,
+          "text": "附录 B：补充说明"
+        },
+        {
+          "type": "heading",
+          "id": "u12",
+          "level": 1,
+          "text": "Appendix C: Tables"
+        },
+        {
+          "type": "heading",
+          "id": "u13",
+          "level": 1,
+          "text": "附件2：申报表"
+        }
+      ],
+      "expectedDisplay": {
+        "u1": {
+          "prefix": "",
+          "text": "摘 要"
+        },
+        "u1-child": {
+          "prefix": "",
+          "text": "摘要子节应免编号"
+        },
+        "u2": {
+          "prefix": "",
+          "text": "中英文摘要"
+        },
+        "u3": {
+          "prefix": "",
+          "text": "Abstract"
+        },
+        "u4": {
+          "prefix": "",
+          "text": "Executive Summary"
+        },
+        "u5": {
+          "prefix": "",
+          "text": "Table of Contents"
+        },
+        "u6": {
+          "prefix": "",
+          "text": "前言"
+        },
+        "u7": {
+          "prefix": "",
+          "text": "Preface"
+        },
+        "n1": {
+          "prefix": "一、",
+          "text": "正文第一章"
+        },
+        "n1-1": {
+          "prefix": "（一）",
+          "text": "正文首节"
+        },
+        "u8": {
+          "prefix": "",
+          "text": "References"
+        },
+        "u9": {
+          "prefix": "",
+          "text": "Acknowledgments"
+        },
+        "u10": {
+          "prefix": "",
+          "text": "后记"
+        },
+        "u11": {
+          "prefix": "",
+          "text": "附录 B：补充说明"
+        },
+        "u12": {
+          "prefix": "",
+          "text": "Appendix C: Tables"
+        },
+        "u13": {
+          "prefix": "",
+          "text": "附件2：申报表"
+        }
+      },
+      "expectedNumbers": {
+        "n1": "一、",
+        "n1-1": "（一）"
+      }
+    },
+    {
+      "id": "optional-intro-heading-in-fallback-mode",
+      "description": "In fallback regex mode, plain 引言 is unnumbered, whereas 引言 with explicit numPrefix is numbered",
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "intro-plain",
+          "level": 1,
+          "text": "引言"
+        },
+        {
+          "type": "heading",
+          "id": "intro-sub",
+          "level": 2,
+          "text": "引言下子节"
+        },
+        {
+          "type": "heading",
+          "id": "intro-explicit",
+          "level": 1,
+          "text": "引言",
+          "numPrefix": "一、"
+        },
+        {
+          "type": "heading",
+          "id": "next-h1",
+          "level": 1,
+          "text": "主体内容"
+        }
+      ],
+      "expectedDisplay": {
+        "intro-plain": {
+          "prefix": "",
+          "text": "引言"
+        },
+        "intro-sub": {
+          "prefix": "",
+          "text": "引言下子节"
+        },
+        "intro-explicit": {
+          "prefix": "一、",
+          "text": "引言"
+        },
+        "next-h1": {
+          "prefix": "二、",
+          "text": "主体内容"
+        }
+      },
+      "expectedNumbers": {
+        "intro-explicit": "一、",
+        "next-h1": "二、"
+      }
+    },
+    {
+      "id": "configured-unnumbered-titles-list",
+      "description": "Explicit unnumberedTitles overrides fallback regex: configured entries & special prefixes match, unlisted 前言/引言 are numbered",
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{n1}. ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "附录",
+          "附件",
+          "Appendix",
+          "结语"
+        ]
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "c1",
+          "level": 1,
+          "text": "中文摘要"
+        },
+        {
+          "type": "heading",
+          "id": "c2",
+          "level": 1,
+          "text": "前言"
+        },
+        {
+          "type": "heading",
+          "id": "c3",
+          "level": 1,
+          "text": "引言"
+        },
+        {
+          "type": "heading",
+          "id": "c4",
+          "level": 1,
+          "text": "结语"
+        },
+        {
+          "type": "heading",
+          "id": "c5",
+          "level": 1,
+          "text": "附录一：配置清单"
+        },
+        {
+          "type": "heading",
+          "id": "c6",
+          "level": 1,
+          "text": "附件 3：接口说明"
+        },
+        {
+          "type": "heading",
+          "id": "c7",
+          "level": 1,
+          "text": "Appendix D: Metrics"
+        }
+      ],
+      "expectedDisplay": {
+        "c1": {
+          "prefix": "",
+          "text": "中文摘要"
+        },
+        "c2": {
+          "prefix": "1. ",
+          "text": "前言"
+        },
+        "c3": {
+          "prefix": "2. ",
+          "text": "引言"
+        },
+        "c4": {
+          "prefix": "",
+          "text": "结语"
+        },
+        "c5": {
+          "prefix": "",
+          "text": "附录一：配置清单"
+        },
+        "c6": {
+          "prefix": "",
+          "text": "附件 3：接口说明"
+        },
+        "c7": {
+          "prefix": "",
+          "text": "Appendix D: Metrics"
+        }
+      },
+      "expectedNumbers": {
+        "c2": "1. ",
+        "c3": "2. "
+      }
+    },
+    {
+      "id": "explicit-numbered-true-and-false-overrides",
+      "description": "numbered=true forces numbering on exempt titles (and clears inUnnumberedH1); numbered=false suppresses numbering without incrementing counters",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "ov1",
+          "level": 1,
+          "text": "摘要",
+          "numbered": true
+        },
+        {
+          "type": "heading",
+          "id": "ov1-sub",
+          "level": 2,
+          "text": "强制编号摘要子节"
+        },
+        {
+          "type": "heading",
+          "id": "ov2",
+          "level": 1,
+          "text": "手动关闭编号的一级标题",
+          "numbered": false
+        },
+        {
+          "type": "heading",
+          "id": "ov2-sub",
+          "level": 2,
+          "text": "其子节随之免编号"
+        },
+        {
+          "type": "heading",
+          "id": "ov3",
+          "level": 1,
+          "text": "继续连续编号的二号章"
+        },
+        {
+          "type": "heading",
+          "id": "ov3-skip",
+          "level": 2,
+          "text": "单独跳过的二级标题",
+          "numbered": false
+        },
+        {
+          "type": "heading",
+          "id": "ov3-sub1",
+          "level": 2,
+          "text": "实际第一个二级标题"
+        },
+        {
+          "type": "heading",
+          "id": "ov3-sub2",
+          "level": 2,
+          "text": "实际第二个二级标题"
+        }
+      ],
+      "expectedDisplay": {
+        "ov1": {
+          "prefix": "一、",
+          "text": "摘要"
+        },
+        "ov1-sub": {
+          "prefix": "（一）",
+          "text": "强制编号摘要子节"
+        },
+        "ov2": {
+          "prefix": "",
+          "text": "手动关闭编号的一级标题"
+        },
+        "ov2-sub": {
+          "prefix": "",
+          "text": "其子节随之免编号"
+        },
+        "ov3": {
+          "prefix": "二、",
+          "text": "继续连续编号的二号章"
+        },
+        "ov3-skip": {
+          "prefix": "",
+          "text": "单独跳过的二级标题"
+        },
+        "ov3-sub1": {
+          "prefix": "（一）",
+          "text": "实际第一个二级标题"
+        },
+        "ov3-sub2": {
+          "prefix": "（二）",
+          "text": "实际第二个二级标题"
+        }
+      },
+      "expectedNumbers": {
+        "ov1": "一、",
+        "ov1-sub": "（一）",
+        "ov3": "二、",
+        "ov3-sub1": "（一）",
+        "ov3-sub2": "（二）"
+      }
+    }
+  ]
+}

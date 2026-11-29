@@ -1,0 +1,706 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "modern-report-disabled",
+      "description": "modern-report preset has numbering.enabled=false: computeHeadingDisplay is empty, force renumber applies {n1}. hierarchy",
+      "numbering": {
+        "enabled": false,
+        "schemeId": "none",
+        "h1Pattern": "{n1}. ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "{n1}.{n2}.{n3}.{n4} ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "title",
+          "id": "ttl1",
+          "text": "现代报告样张"
+        },
+        {
+          "type": "heading",
+          "id": "h1",
+          "level": 1,
+          "text": "项目背景"
+        },
+        {
+          "type": "heading",
+          "id": "h2",
+          "level": 2,
+          "text": "现状分析"
+        },
+        {
+          "type": "heading",
+          "id": "h3",
+          "level": 3,
+          "text": "核心痛点"
+        },
+        {
+          "type": "heading",
+          "id": "h4",
+          "level": 4,
+          "text": "细分指标"
+        }
+      ],
+      "expectedDisplay": {},
+      "expectedNumbers": {},
+      "expectedForceRenumberPrefixes": {
+        "h1": "1. ",
+        "h2": "1.1 ",
+        "h3": "1.1.1 ",
+        "h4": "1.1.1.1 "
+      }
+    },
+    {
+      "id": "gov-gbt9704-chinese-1-to-21",
+      "description": "gov-gbt9704 preset covering 一..二十一, 4-level nesting, suffix=none, and sub-counter reset on new H1",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "h1-1",
+          "level": 1,
+          "text": "第1项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h2-1",
+          "level": 2,
+          "text": "子项甲"
+        },
+        {
+          "type": "heading",
+          "id": "h3-1",
+          "level": 3,
+          "text": "细目一"
+        },
+        {
+          "type": "heading",
+          "id": "h4-1",
+          "level": 4,
+          "text": "条款一"
+        },
+        {
+          "type": "heading",
+          "id": "h4-2",
+          "level": 4,
+          "text": "条款二"
+        },
+        {
+          "type": "heading",
+          "id": "h3-2",
+          "level": 3,
+          "text": "细目二"
+        },
+        {
+          "type": "heading",
+          "id": "h2-2",
+          "level": 2,
+          "text": "子项乙"
+        },
+        {
+          "type": "heading",
+          "id": "h1-2",
+          "level": 1,
+          "text": "第2项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h2-reset",
+          "level": 2,
+          "text": "重置后二级标题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-3",
+          "level": 1,
+          "text": "第3项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-4",
+          "level": 1,
+          "text": "第4项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-5",
+          "level": 1,
+          "text": "第5项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-6",
+          "level": 1,
+          "text": "第6项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-7",
+          "level": 1,
+          "text": "第7项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-8",
+          "level": 1,
+          "text": "第8项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-9",
+          "level": 1,
+          "text": "第9项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-10",
+          "level": 1,
+          "text": "第10项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-11",
+          "level": 1,
+          "text": "第11项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-12",
+          "level": 1,
+          "text": "第12项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-13",
+          "level": 1,
+          "text": "第13项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-14",
+          "level": 1,
+          "text": "第14项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-15",
+          "level": 1,
+          "text": "第15项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-16",
+          "level": 1,
+          "text": "第16项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-17",
+          "level": 1,
+          "text": "第17项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-18",
+          "level": 1,
+          "text": "第18项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-19",
+          "level": 1,
+          "text": "第19项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-20",
+          "level": 1,
+          "text": "第20项议题"
+        },
+        {
+          "type": "heading",
+          "id": "h1-21",
+          "level": 1,
+          "text": "第21项议题"
+        }
+      ],
+      "expectedDisplay": {
+        "h1-1": {
+          "prefix": "一、",
+          "text": "第1项议题"
+        },
+        "h2-1": {
+          "prefix": "（一）",
+          "text": "子项甲"
+        },
+        "h3-1": {
+          "prefix": "1.",
+          "text": "细目一"
+        },
+        "h4-1": {
+          "prefix": "（1）",
+          "text": "条款一"
+        },
+        "h4-2": {
+          "prefix": "（2）",
+          "text": "条款二"
+        },
+        "h3-2": {
+          "prefix": "2.",
+          "text": "细目二"
+        },
+        "h2-2": {
+          "prefix": "（二）",
+          "text": "子项乙"
+        },
+        "h1-2": {
+          "prefix": "二、",
+          "text": "第2项议题"
+        },
+        "h2-reset": {
+          "prefix": "（一）",
+          "text": "重置后二级标题"
+        },
+        "h1-3": {
+          "prefix": "三、",
+          "text": "第3项议题"
+        },
+        "h1-4": {
+          "prefix": "四、",
+          "text": "第4项议题"
+        },
+        "h1-5": {
+          "prefix": "五、",
+          "text": "第5项议题"
+        },
+        "h1-6": {
+          "prefix": "六、",
+          "text": "第6项议题"
+        },
+        "h1-7": {
+          "prefix": "七、",
+          "text": "第7项议题"
+        },
+        "h1-8": {
+          "prefix": "八、",
+          "text": "第8项议题"
+        },
+        "h1-9": {
+          "prefix": "九、",
+          "text": "第9项议题"
+        },
+        "h1-10": {
+          "prefix": "十、",
+          "text": "第10项议题"
+        },
+        "h1-11": {
+          "prefix": "十一、",
+          "text": "第11项议题"
+        },
+        "h1-12": {
+          "prefix": "十二、",
+          "text": "第12项议题"
+        },
+        "h1-13": {
+          "prefix": "十三、",
+          "text": "第13项议题"
+        },
+        "h1-14": {
+          "prefix": "十四、",
+          "text": "第14项议题"
+        },
+        "h1-15": {
+          "prefix": "十五、",
+          "text": "第15项议题"
+        },
+        "h1-16": {
+          "prefix": "十六、",
+          "text": "第16项议题"
+        },
+        "h1-17": {
+          "prefix": "十七、",
+          "text": "第17项议题"
+        },
+        "h1-18": {
+          "prefix": "十八、",
+          "text": "第18项议题"
+        },
+        "h1-19": {
+          "prefix": "十九、",
+          "text": "第19项议题"
+        },
+        "h1-20": {
+          "prefix": "二十、",
+          "text": "第20项议题"
+        },
+        "h1-21": {
+          "prefix": "二十一、",
+          "text": "第21项议题"
+        }
+      },
+      "expectedNumbers": {
+        "h1-1": "一、",
+        "h2-1": "（一）",
+        "h3-1": "1.",
+        "h4-1": "（1）",
+        "h4-2": "（2）",
+        "h3-2": "2.",
+        "h2-2": "（二）",
+        "h1-2": "二、",
+        "h2-reset": "（一）",
+        "h1-3": "三、",
+        "h1-4": "四、",
+        "h1-5": "五、",
+        "h1-6": "六、",
+        "h1-7": "七、",
+        "h1-8": "八、",
+        "h1-9": "九、",
+        "h1-10": "十、",
+        "h1-11": "十一、",
+        "h1-12": "十二、",
+        "h1-13": "十三、",
+        "h1-14": "十四、",
+        "h1-15": "十五、",
+        "h1-16": "十六、",
+        "h1-17": "十七、",
+        "h1-18": "十八、",
+        "h1-19": "十九、",
+        "h1-20": "二十、",
+        "h1-21": "二十一、"
+      }
+    },
+    {
+      "id": "academic-thesis-with-unnumbered-sections",
+      "description": "academic-thesis preset with suffix=space, default unnumbered front/back matter, and 4-level hierarchy",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "h-abs",
+          "level": 1,
+          "text": "摘要"
+        },
+        {
+          "type": "heading",
+          "id": "h-abs-sub",
+          "level": 2,
+          "text": "关键词说明"
+        },
+        {
+          "type": "heading",
+          "id": "h-toc",
+          "level": 1,
+          "text": "目录"
+        },
+        {
+          "type": "heading",
+          "id": "h1-1",
+          "level": 1,
+          "text": "绪论"
+        },
+        {
+          "type": "heading",
+          "id": "h2-1",
+          "level": 2,
+          "text": "研究背景"
+        },
+        {
+          "type": "heading",
+          "id": "h3-1",
+          "level": 3,
+          "text": "国内外现状"
+        },
+        {
+          "type": "heading",
+          "id": "h4-1",
+          "level": 4,
+          "text": "核心假设"
+        },
+        {
+          "type": "heading",
+          "id": "h1-2",
+          "level": 1,
+          "text": "实验评估"
+        },
+        {
+          "type": "heading",
+          "id": "h2-2",
+          "level": 2,
+          "text": "对比结果"
+        },
+        {
+          "type": "heading",
+          "id": "h-ref",
+          "level": 1,
+          "text": "参考文献"
+        },
+        {
+          "type": "heading",
+          "id": "h-ack",
+          "level": 1,
+          "text": "致谢"
+        },
+        {
+          "type": "heading",
+          "id": "h-app",
+          "level": 1,
+          "text": "附录 A：原始数据"
+        }
+      ],
+      "expectedDisplay": {
+        "h-abs": {
+          "prefix": "",
+          "text": "摘要"
+        },
+        "h-abs-sub": {
+          "prefix": "",
+          "text": "关键词说明"
+        },
+        "h-toc": {
+          "prefix": "",
+          "text": "目录"
+        },
+        "h1-1": {
+          "prefix": "1 ",
+          "text": "绪论"
+        },
+        "h2-1": {
+          "prefix": "1.1 ",
+          "text": "研究背景"
+        },
+        "h3-1": {
+          "prefix": "1.1.1 ",
+          "text": "国内外现状"
+        },
+        "h4-1": {
+          "prefix": "(1) ",
+          "text": "核心假设"
+        },
+        "h1-2": {
+          "prefix": "2 ",
+          "text": "实验评估"
+        },
+        "h2-2": {
+          "prefix": "2.1 ",
+          "text": "对比结果"
+        },
+        "h-ref": {
+          "prefix": "",
+          "text": "参考文献"
+        },
+        "h-ack": {
+          "prefix": "",
+          "text": "致谢"
+        },
+        "h-app": {
+          "prefix": "",
+          "text": "附录 A：原始数据"
+        }
+      },
+      "expectedNumbers": {
+        "h1-1": "1 ",
+        "h2-1": "1.1 ",
+        "h3-1": "1.1.1 ",
+        "h4-1": "(1) ",
+        "h1-2": "2 ",
+        "h2-2": "2.1 "
+      }
+    },
+    {
+      "id": "bid-proposal-chapter-hierarchy",
+      "description": "bid-proposal preset with 第{zh1}章 / {n1}.{n2} / {n1}.{n2}.{n3} / （{n4}） and counter resets",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "chapter",
+        "h1Pattern": "第{zh1}章 ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "c1",
+          "level": 1,
+          "text": "项目理解与需求分析"
+        },
+        {
+          "type": "heading",
+          "id": "c1-1",
+          "level": 2,
+          "text": "业务背景"
+        },
+        {
+          "type": "heading",
+          "id": "c1-1-1",
+          "level": 3,
+          "text": "痛点梳理"
+        },
+        {
+          "type": "heading",
+          "id": "c1-1-1-1",
+          "level": 4,
+          "text": "合规性要求"
+        },
+        {
+          "type": "heading",
+          "id": "c2",
+          "level": 1,
+          "text": "技术总体方案"
+        },
+        {
+          "type": "heading",
+          "id": "c2-1",
+          "level": 2,
+          "text": "架构设计"
+        }
+      ],
+      "expectedDisplay": {
+        "c1": {
+          "prefix": "第一章 ",
+          "text": "项目理解与需求分析"
+        },
+        "c1-1": {
+          "prefix": "1.1 ",
+          "text": "业务背景"
+        },
+        "c1-1-1": {
+          "prefix": "1.1.1 ",
+          "text": "痛点梳理"
+        },
+        "c1-1-1-1": {
+          "prefix": "（1）",
+          "text": "合规性要求"
+        },
+        "c2": {
+          "prefix": "第二章 ",
+          "text": "技术总体方案"
+        },
+        "c2-1": {
+          "prefix": "2.1 ",
+          "text": "架构设计"
+        }
+      },
+      "expectedNumbers": {
+        "c1": "第一章 ",
+        "c1-1": "1.1 ",
+        "c1-1-1": "1.1.1 ",
+        "c1-1-1-1": "（1）",
+        "c2": "第二章 ",
+        "c2-1": "2.1 "
+      }
+    },
+    {
+      "id": "custom-unmanaged-h3-h4",
+      "description": "Custom template where h3Pattern and h4Pattern are empty: unmanaged levels preserve verbatim text and prefix",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "custom",
+        "h1Pattern": "{n1}. ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "",
+        "h4Pattern": "",
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "h1",
+          "level": 1,
+          "text": "总览"
+        },
+        {
+          "type": "heading",
+          "id": "h2",
+          "level": 2,
+          "text": "细节"
+        },
+        {
+          "type": "heading",
+          "id": "h3",
+          "level": 3,
+          "text": "保留手写 1.1.1 标题",
+          "numPrefix": "★"
+        },
+        {
+          "type": "heading",
+          "id": "h4",
+          "level": 4,
+          "text": "非托管四级标题"
+        }
+      ],
+      "expectedDisplay": {
+        "h1": {
+          "prefix": "1. ",
+          "text": "总览"
+        },
+        "h2": {
+          "prefix": "1.1 ",
+          "text": "细节"
+        },
+        "h3": {
+          "prefix": "",
+          "text": "保留手写 1.1.1 标题"
+        },
+        "h4": {
+          "prefix": "",
+          "text": "非托管四级标题"
+        }
+      },
+      "expectedNumbers": {
+        "h1": "1. ",
+        "h2": "1.1 "
+      }
+    }
+  ]
+}

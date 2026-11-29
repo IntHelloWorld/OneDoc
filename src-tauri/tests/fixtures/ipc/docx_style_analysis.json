@@ -1,0 +1,283 @@
+{
+  "profile": {
+    "id": "gov-gbt9704",
+    "name": "党政机关公文 (GB/T 9704)",
+    "description": "国标公文排版规范",
+    "category": "gov",
+    "schemaVersion": 1,
+    "page": {
+      "size": "A4",
+      "widthMm": 210.0,
+      "heightMm": 297.0,
+      "marginTopMm": 37.0,
+      "marginBottomMm": 35.0,
+      "marginLeftMm": 28.0,
+      "marginRightMm": 26.0
+    },
+    "headerFooter": {
+      "showHeader": false,
+      "headerText": "",
+      "headerBorderBottom": false,
+      "showFooter": true,
+      "footerText": "",
+      "showPageNumber": true,
+      "pageNumberFormat": "dash",
+      "pageNumberAlign": "center",
+      "differentFirstPage": false
+    },
+    "colors": {
+      "primary": "#CC0000",
+      "accent": "#CC0000",
+      "text": "#000000",
+      "muted": "#475569",
+      "border": "#000000",
+      "tableHeaderBg": "transparent",
+      "tableZebraBg": "transparent",
+      "calloutBg": "#FEF2F2"
+    },
+    "typography": {
+      "title": {
+        "fontZh": "方正小标宋简体",
+        "fontEn": "Times New Roman",
+        "sizePt": 22.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 30.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "subtitle": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "h1": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h2": {
+        "fontZh": "楷体_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h3": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h4": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "body": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "justify",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0
+      },
+      "quote": {
+        "fontZh": "楷体_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 14.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "justify",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 24.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0,
+        "backgroundColor": "#FEF2F2"
+      },
+      "caption": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.25,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "tableHeader": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.15,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "tableCell": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.15,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      }
+    },
+    "numbering": {
+      "enabled": true,
+      "h1Pattern": "{zh1}、",
+      "h2Pattern": "（{zh2}）",
+      "h3Pattern": "{n3}.",
+      "h4Pattern": "（{n4}）",
+      "schemeId": "gov",
+      "suffix": "none",
+      "unnumberedTitles": [
+        "摘要",
+        "目录",
+        "参考文献",
+        "致谢",
+        "附录"
+      ],
+      "exportMode": "text"
+    },
+    "table": {
+      "style": "three_line",
+      "borderColor": "#000000",
+      "headerBg": "transparent",
+      "headerTextColor": "#000000",
+      "zebraBg": "transparent",
+      "repeatHeader": true,
+      "cellPaddingPt": 4.0
+    }
+  },
+  "summary": [
+    "纸张：A4 (210×297mm)",
+    "正文：仿宋_GB2312 16pt"
+  ],
+  "clusters": [
+    {
+      "clusterId": "cluster-1",
+      "suggestedRole": "h1",
+      "confidence": 0.95,
+      "paragraphCount": 3,
+      "sampleTexts": [
+        "一、总体要求",
+        "二、重点任务"
+      ],
+      "spec": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "detectedNumberingPattern": "{zh1}、"
+    },
+    {
+      "clusterId": "cluster-2",
+      "suggestedRole": "body",
+      "confidence": 0.92,
+      "paragraphCount": 12,
+      "sampleTexts": [
+        "正文示例段落。"
+      ],
+      "spec": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "justify",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0
+      },
+      "detectedNumberingPattern": null
+    }
+  ],
+  "warnings": []
+}

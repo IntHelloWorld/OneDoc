@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "toChineseNumeral": [
+    {
+      "input": -1,
+      "expected": "零"
+    },
+    {
+      "input": 0,
+      "expected": "零"
+    },
+    {
+      "input": 1,
+      "expected": "一"
+    },
+    {
+      "input": 2,
+      "expected": "二"
+    },
+    {
+      "input": 3,
+      "expected": "三"
+    },
+    {
+      "input": 4,
+      "expected": "四"
+    },
+    {
+      "input": 5,
+      "expected": "五"
+    },
+    {
+      "input": 6,
+      "expected": "六"
+    },
+    {
+      "input": 7,
+      "expected": "七"
+    },
+    {
+      "input": 8,
+      "expected": "八"
+    },
+    {
+      "input": 9,
+      "expected": "九"
+    },
+    {
+      "input": 10,
+      "expected": "十"
+    },
+    {
+      "input": 11,
+      "expected": "十一"
+    },
+    {
+      "input": 12,
+      "expected": "十二"
+    },
+    {
+      "input": 13,
+      "expected": "十三"
+    },
+    {
+      "input": 14,
+      "expected": "十四"
+    },
+    {
+      "input": 15,
+      "expected": "十五"
+    },
+    {
+      "input": 16,
+      "expected": "十六"
+    },
+    {
+      "input": 17,
+      "expected": "十七"
+    },
+    {
+      "input": 18,
+      "expected": "十八"
+    },
+    {
+      "input": 19,
+      "expected": "十九"
+    },
+    {
+      "input": 20,
+      "expected": "二十"
+    },
+    {
+      "input": 21,
+      "expected": "二十一"
+    },
+    {
+      "input": 30,
+      "expected": "三十"
+    },
+    {
+      "input": 99,
+      "expected": "九十九"
+    },
+    {
+      "input": 100,
+      "expected": "一百"
+    },
+    {
+      "input": 101,
+      "expected": "一百零一"
+    },
+    {
+      "input": 110,
+      "expected": "一百一十"
+    },
+    {
+      "input": 115,
+      "expected": "一百一十五"
+    },
+    {
+      "input": 205,
+      "expected": "二百零五"
+    },
+    {
+      "input": 999,
+      "expected": "九百九十九"
+    },
+    {
+      "input": 1000,
+      "expected": "1000"
+    }
+  ],
+  "parseChineseNumeral": [
+    {
+      "input": "一",
+      "expected": 1
+    },
+    {
+      "input": "二",
+      "expected": 2
+    },
+    {
+      "input": "两",
+      "expected": 2
+    },
+    {
+      "input": "三",
+      "expected": 3
+    },
+    {
+      "input": "九",
+      "expected": 9
+    },
+    {
+      "input": "十",
+      "expected": 10
+    },
+    {
+      "input": "十一",
+      "expected": 11
+    },
+    {
+      "input": "十九",
+      "expected": 19
+    },
+    {
+      "input": "二十",
+      "expected": 20
+    },
+    {
+      "input": "二十一",
+      "expected": 21
+    },
+    {
+      "input": "九十九",
+      "expected": 99
+    },
+    {
+      "input": "一百",
+      "expected": 100
+    },
+    {
+      "input": "一百零一",
+      "expected": 101
+    },
+    {
+      "input": "一百零五",
+      "expected": 105
+    },
+    {
+      "input": "一百一十",
+      "expected": 110
+    },
+    {
+      "input": "二百三十四",
+      "expected": 234
+    },
+    {
+      "input": "12",
+      "expected": 12
+    },
+    {
+      "input": "0",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": "百",
+      "expected": null
+    },
+    {
+      "input": "甲",
+      "expected": null
+    }
+  ]
+}

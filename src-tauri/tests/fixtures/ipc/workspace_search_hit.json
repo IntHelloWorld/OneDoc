@@ -1,0 +1,20 @@
+[
+  {
+    "path": "/workspace/demo/01_方案.od",
+    "relativePath": "01_方案.od",
+    "name": "01_方案.od",
+    "kind": "od",
+    "lineNumber": 4,
+    "snippet": "……通过确定性样式编译器保障排版一致……",
+    "matchCount": 2
+  },
+  {
+    "path": "/workspace/demo/notes/meeting.md",
+    "relativePath": "notes/meeting.md",
+    "name": "meeting.md",
+    "kind": "md",
+    "lineNumber": 12,
+    "snippet": "- 确认编译器黄金测试基线",
+    "matchCount": 1
+  }
+]

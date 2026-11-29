@@ -1,0 +1,410 @@
+{
+  "path": "/workspace/demo/report.od",
+  "manifest": {
+    "format": "onedoc-document",
+    "schemaVersion": 1,
+    "docId": "doc-ipc-golden-01",
+    "title": "OneDoc IPC 黄金契约样张",
+    "templateId": "gov-gbt9704",
+    "templateName": "党政机关公文 (GB/T 9704)",
+    "templateHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "updatedAt": "2026-11-28T12:00:00Z"
+  },
+  "document": {
+    "id": "doc-ipc-golden-01",
+    "title": "OneDoc IPC 黄金契约样张",
+    "styleProfileId": "gov-gbt9704",
+    "blocks": [
+      {
+        "type": "title",
+        "id": "ttl1",
+        "text": "OneDoc IPC 黄金契约样张"
+      },
+      {
+        "type": "subtitle",
+        "id": "sub1",
+        "text": "覆盖全 13 种 DocBlock 变体"
+      },
+      {
+        "type": "divider",
+        "id": "hr1",
+        "style": "double_red"
+      },
+      {
+        "type": "toc",
+        "id": "toc1",
+        "title": "目 录",
+        "maxLevel": 3
+      },
+      {
+        "type": "heading",
+        "id": "s1",
+        "level": 1,
+        "text": "总体要求",
+        "numPrefix": "一、",
+        "numbered": true
+      },
+      {
+        "type": "paragraph",
+        "id": "p1",
+        "runs": [
+          {
+            "text": "普通文本与"
+          },
+          {
+            "text": "重点强调",
+            "bold": true,
+            "italic": true,
+            "underline": true,
+            "code": false,
+            "color": "#CC0000"
+          }
+        ],
+        "indent": true,
+        "align": "justify"
+      },
+      {
+        "type": "list",
+        "id": "l1",
+        "ordered": true,
+        "items": [
+          [
+            {
+              "text": "第一项"
+            }
+          ],
+          [
+            {
+              "text": "第二项"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "quote",
+        "id": "q1",
+        "title": "架构提示",
+        "text": "所有跨端契约由黄金 JSON 锁定。",
+        "variant": "note"
+      },
+      {
+        "type": "code_block",
+        "id": "c1",
+        "language": "rust",
+        "code": "fn main() { println!(\"ok\"); }"
+      },
+      {
+        "type": "table",
+        "id": "t1",
+        "caption": "表1 指标对比",
+        "headers": [
+          "指标",
+          "数值"
+        ],
+        "rows": [
+          [
+            "一致性",
+            "100%"
+          ]
+        ],
+        "colWidths": [
+          2.0,
+          1.0
+        ],
+        "colAligns": [
+          "left",
+          "right"
+        ],
+        "headerRuns": [
+          [
+            {
+              "text": "指标",
+              "bold": true
+            }
+          ],
+          [
+            {
+              "text": "数值"
+            }
+          ]
+        ],
+        "rowRuns": [
+          [
+            [
+              {
+                "text": "一致性"
+              }
+            ],
+            [
+              {
+                "text": "100%",
+                "bold": true,
+                "color": "#1D4ED8"
+              }
+            ]
+          ]
+        ]
+      },
+      {
+        "type": "image",
+        "id": "img1",
+        "src": "assets/0123456789abcdef.png",
+        "alt": "系统架构图",
+        "caption": "图1 系统架构",
+        "widthMm": 120.5,
+        "align": "center"
+      },
+      {
+        "type": "page_break",
+        "id": "pb1"
+      },
+      {
+        "type": "section_break",
+        "id": "sb1",
+        "breakType": "nextPage",
+        "orientation": "landscape",
+        "pageNumberStyle": "lowerRoman",
+        "pageNumberStart": 1,
+        "differentFirstPage": true,
+        "headerText": "附录页眉",
+        "footerText": "附录页脚",
+        "label": "横向宽表节"
+      }
+    ],
+    "updatedAt": "2026-11-28T12:00:00Z"
+  },
+  "docXml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <od-title>OneDoc IPC 黄金契约样张</od-title>\n</od-doc>\n",
+  "templateSnapshot": {
+    "id": "gov-gbt9704",
+    "name": "党政机关公文 (GB/T 9704)",
+    "description": "国标公文排版规范",
+    "category": "gov",
+    "schemaVersion": 1,
+    "page": {
+      "size": "A4",
+      "widthMm": 210.0,
+      "heightMm": 297.0,
+      "marginTopMm": 37.0,
+      "marginBottomMm": 35.0,
+      "marginLeftMm": 28.0,
+      "marginRightMm": 26.0
+    },
+    "headerFooter": {
+      "showHeader": false,
+      "headerText": "",
+      "headerBorderBottom": false,
+      "showFooter": true,
+      "footerText": "",
+      "showPageNumber": true,
+      "pageNumberFormat": "dash",
+      "pageNumberAlign": "center",
+      "differentFirstPage": false
+    },
+    "colors": {
+      "primary": "#CC0000",
+      "accent": "#CC0000",
+      "text": "#000000",
+      "muted": "#475569",
+      "border": "#000000",
+      "tableHeaderBg": "transparent",
+      "tableZebraBg": "transparent",
+      "calloutBg": "#FEF2F2"
+    },
+    "typography": {
+      "title": {
+        "fontZh": "方正小标宋简体",
+        "fontEn": "Times New Roman",
+        "sizePt": 22.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 30.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "subtitle": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "h1": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h2": {
+        "fontZh": "楷体_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h3": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "h4": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0,
+        "keepWithNext": true
+      },
+      "body": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 16.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "justify",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 28.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 2.0
+      },
+      "quote": {
+        "fontZh": "楷体_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 14.0,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "justify",
+        "lineSpacingRule": "exact",
+        "lineSpacingValue": 24.0,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0,
+        "backgroundColor": "#FEF2F2"
+      },
+      "caption": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.25,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "tableHeader": {
+        "fontZh": "黑体",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": true,
+        "italic": false,
+        "color": "#000000",
+        "align": "center",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.15,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      },
+      "tableCell": {
+        "fontZh": "仿宋_GB2312",
+        "fontEn": "Times New Roman",
+        "sizePt": 10.5,
+        "bold": false,
+        "italic": false,
+        "color": "#000000",
+        "align": "left",
+        "lineSpacingRule": "multiple",
+        "lineSpacingValue": 1.15,
+        "spaceBeforePt": 0.0,
+        "spaceAfterPt": 0.0,
+        "firstLineIndentChars": 0.0
+      }
+    },
+    "numbering": {
+      "enabled": true,
+      "h1Pattern": "{zh1}、",
+      "h2Pattern": "（{zh2}）",
+      "h3Pattern": "{n3}.",
+      "h4Pattern": "（{n4}）",
+      "schemeId": "gov",
+      "suffix": "none",
+      "unnumberedTitles": [
+        "摘要",
+        "目录",
+        "参考文献",
+        "致谢",
+        "附录"
+      ],
+      "exportMode": "text"
+    },
+    "table": {
+      "style": "three_line",
+      "borderColor": "#000000",
+      "headerBg": "transparent",
+      "headerTextColor": "#000000",
+      "zebraBg": "transparent",
+      "repeatHeader": true,
+      "cellPaddingPt": 4.0
+    }
+  },
+  "docOverrides": {
+    "/headerFooter/headerText": "自定义页眉"
+  },
+  "assets": {
+    "assets/0123456789abcdef.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  },
+  "warnings": [
+    "示例告警：已忽略未知属性"
+  ]
+}

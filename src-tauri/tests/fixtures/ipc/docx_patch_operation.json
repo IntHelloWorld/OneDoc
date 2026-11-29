@@ -1,0 +1,34 @@
+[
+  {
+    "op": "replace_paragraph",
+    "paragraphIndex": 1,
+    "newText": "修订后的段落内容。",
+    "asTrackChange": true
+  },
+  {
+    "op": "find_replace",
+    "find": "甲方",
+    "replace": "采购方",
+    "occurrence": 1,
+    "asTrackChange": null
+  },
+  {
+    "op": "insert_after",
+    "paragraphIndex": 2,
+    "text": "补充条款说明。",
+    "styleId": null,
+    "asTrackChange": true
+  },
+  {
+    "op": "delete_paragraph",
+    "paragraphIndex": 3,
+    "asTrackChange": false
+  },
+  {
+    "op": "add_comment",
+    "paragraphIndex": 0,
+    "targetText": "数字化",
+    "comment": "请核对文号规范",
+    "author": null
+  }
+]

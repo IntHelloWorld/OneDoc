@@ -1,0 +1,580 @@
+{
+  "schemaVersion": 1,
+  "formatHeadingNumberByPattern": [
+    {
+      "id": "suffix-none-strips-trailing-space",
+      "level": 4,
+      "counters": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n1}.{n2}.{n3}",
+        "h4Pattern": "({n4}) ",
+        "suffix": "none"
+      },
+      "expected": "(4)"
+    },
+    {
+      "id": "suffix-space-appends-single-space",
+      "level": 1,
+      "counters": [
+        21,
+        0,
+        0,
+        0
+      ],
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n1}.{n2}.{n3}",
+        "h4Pattern": "({n4}) ",
+        "suffix": "space"
+      },
+      "expected": "二十一、 "
+    },
+    {
+      "id": "suffix-space-dedupes-existing-space",
+      "level": 4,
+      "counters": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n1}.{n2}.{n3}",
+        "h4Pattern": "({n4}) ",
+        "suffix": "space"
+      },
+      "expected": "(5) "
+    },
+    {
+      "id": "suffix-undefined-preserves-pattern",
+      "level": 3,
+      "counters": [
+        2,
+        3,
+        4,
+        0
+      ],
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n1}.{n2}.{n3}",
+        "h4Pattern": "({n4}) "
+      },
+      "expected": "2.3.4"
+    },
+    {
+      "id": "empty-pattern-returns-empty",
+      "level": 4,
+      "counters": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "numbering": {
+        "enabled": true,
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n1}.{n2}.{n3}",
+        "h4Pattern": "   ",
+        "suffix": "space"
+      },
+      "expected": ""
+    }
+  ],
+  "stripAutoNumberingPrefix": [
+    {
+      "id": "disabled-mode-noop",
+      "text": "一、总体要求",
+      "level": 1,
+      "numbering": {
+        "enabled": false,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "一、总体要求"
+      }
+    },
+    {
+      "id": "gov-h1-match",
+      "text": "一、总体要求",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": false,
+      "expected": {
+        "stripped": true,
+        "prefix": "一、",
+        "text": "总体要求"
+      }
+    },
+    {
+      "id": "gov-h2-halfwidth-parens",
+      "text": "(二) 基本原则",
+      "level": 2,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": false,
+      "expected": {
+        "stripped": true,
+        "prefix": "(二) ",
+        "text": "基本原则"
+      }
+    },
+    {
+      "id": "generic-safe-chapter-fallback",
+      "text": "第三章 实施路径",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": true,
+        "prefix": "第三章 ",
+        "text": "实施路径"
+      }
+    },
+    {
+      "id": "guard-year-2024",
+      "text": "2024年工作总结",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "2024年工作总结"
+      }
+    },
+    {
+      "id": "guard-belt-and-road",
+      "text": "一带一路建设",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "一带一路建设"
+      }
+    },
+    {
+      "id": "guard-first-phase",
+      "text": "第一阶段目标",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "chapter",
+        "h1Pattern": "第{zh1}章 ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "第一阶段目标"
+      }
+    },
+    {
+      "id": "guard-decimal-amount",
+      "text": "3.5亿元投资计划",
+      "level": 2,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "3.5亿元投资计划"
+      }
+    },
+    {
+      "id": "guard-bare-space-classifier",
+      "text": "3 大核心优势",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "allowGenericSafe": true,
+      "expected": {
+        "stripped": false,
+        "text": "3 大核心优势"
+      }
+    }
+  ],
+  "splitHeadingNumPrefix": [
+    {
+      "id": "split-gov-h1",
+      "rawText": "十二、保障措施",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "十二、",
+        "text": "保障措施",
+        "matched": true
+      }
+    },
+    {
+      "id": "split-multilevel-arabic",
+      "rawText": "1.2.3 性能指标",
+      "level": 3,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "1.2.3 ",
+        "text": "性能指标",
+        "matched": true
+      }
+    },
+    {
+      "id": "split-ambiguous-zh-space",
+      "rawText": "一 总体思路",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "gov",
+        "suffix": "none",
+        "h1Pattern": "{zh1}、",
+        "h2Pattern": "（{zh2}）",
+        "h3Pattern": "{n3}.",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "",
+        "text": "一 总体思路",
+        "matched": false,
+        "ambiguous": true,
+        "warning": "标题“一 总体思路”开头存在歧义序号格式，已保留为纯文本"
+      }
+    },
+    {
+      "id": "split-ambiguous-decimal-unit",
+      "rawText": "3.5亿元投资",
+      "level": 2,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "",
+        "text": "3.5亿元投资",
+        "matched": false,
+        "ambiguous": true,
+        "warning": "标题“3.5亿元投资”开头疑似小数/版本号，未自动拆分为编号前缀"
+      }
+    },
+    {
+      "id": "split-ambiguous-bare-number-classifier",
+      "rawText": "3 大核心优势",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "",
+        "text": "3 大核心优势",
+        "matched": false,
+        "ambiguous": true,
+        "warning": "标题“3 大核心优势”开头疑似数量词/年份，未自动拆分为编号前缀"
+      }
+    },
+    {
+      "id": "split-year-not-matched",
+      "rawText": "2024 年度计划",
+      "level": 1,
+      "numbering": {
+        "enabled": true,
+        "schemeId": "academic",
+        "suffix": "space",
+        "h1Pattern": "{n1} ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "({n4}) ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "expected": {
+        "numPrefix": "",
+        "text": "2024 年度计划",
+        "matched": false
+      }
+    }
+  ],
+  "residualPrefixDisplayCleanup": {
+    "numbering": {
+      "enabled": true,
+      "schemeId": "gov",
+      "suffix": "none",
+      "h1Pattern": "{zh1}、",
+      "h2Pattern": "（{zh2}）",
+      "h3Pattern": "{n3}.",
+      "h4Pattern": "（{n4}）",
+      "unnumberedTitles": [
+        "摘要",
+        "目录",
+        "参考文献",
+        "致谢",
+        "附录"
+      ],
+      "exportMode": "text"
+    },
+    "blocks": [
+      {
+        "type": "heading",
+        "id": "r1",
+        "level": 1,
+        "text": "一、总则"
+      },
+      {
+        "type": "heading",
+        "id": "r2",
+        "level": 2,
+        "text": "背景说明",
+        "numPrefix": "（九）"
+      },
+      {
+        "type": "heading",
+        "id": "r3",
+        "level": 2,
+        "text": "（二）残留手写二级标题"
+      },
+      {
+        "type": "heading",
+        "id": "r4",
+        "level": 1,
+        "text": "2024年工作总结"
+      }
+    ],
+    "expectedDisplay": {
+      "r1": {
+        "prefix": "一、",
+        "text": "总则"
+      },
+      "r2": {
+        "prefix": "（一）",
+        "text": "背景说明"
+      },
+      "r3": {
+        "prefix": "（二）",
+        "text": "残留手写二级标题"
+      },
+      "r4": {
+        "prefix": "二、",
+        "text": "2024年工作总结"
+      }
+    }
+  }
+}

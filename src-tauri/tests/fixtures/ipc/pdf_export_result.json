@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "outputPath": null,
+  "engine": null,
+  "fallbackPrint": true,
+  "message": "未检测到 LibreOffice / Word / Edge，已切换系统打印导出 PDF"
+}

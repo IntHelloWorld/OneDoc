@@ -1,0 +1,6 @@
+<od-doc version="1">
+  <h1 id="h1" numbered="true">摘要</h1>
+  <h2 id="h2" numbered="true"><num>（一）</num>强制编号二级标题</h2>
+  <h1 id="h3" numbered="false">参考文献</h1>
+  <h3 id="h4">默认继承编号三级标题</h3>
+</od-doc>

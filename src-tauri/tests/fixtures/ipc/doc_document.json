@@ -1,0 +1,163 @@
+{
+  "id": "doc-ipc-golden-01",
+  "title": "OneDoc IPC 黄金契约样张",
+  "styleProfileId": "gov-gbt9704",
+  "blocks": [
+    {
+      "type": "title",
+      "id": "ttl1",
+      "text": "OneDoc IPC 黄金契约样张"
+    },
+    {
+      "type": "subtitle",
+      "id": "sub1",
+      "text": "覆盖全 13 种 DocBlock 变体"
+    },
+    {
+      "type": "divider",
+      "id": "hr1",
+      "style": "double_red"
+    },
+    {
+      "type": "toc",
+      "id": "toc1",
+      "title": "目 录",
+      "maxLevel": 3
+    },
+    {
+      "type": "heading",
+      "id": "s1",
+      "level": 1,
+      "text": "总体要求",
+      "numPrefix": "一、",
+      "numbered": true
+    },
+    {
+      "type": "paragraph",
+      "id": "p1",
+      "runs": [
+        {
+          "text": "普通文本与"
+        },
+        {
+          "text": "重点强调",
+          "bold": true,
+          "italic": true,
+          "underline": true,
+          "code": false,
+          "color": "#CC0000"
+        }
+      ],
+      "indent": true,
+      "align": "justify"
+    },
+    {
+      "type": "list",
+      "id": "l1",
+      "ordered": true,
+      "items": [
+        [
+          {
+            "text": "第一项"
+          }
+        ],
+        [
+          {
+            "text": "第二项"
+          }
+        ]
+      ]
+    },
+    {
+      "type": "quote",
+      "id": "q1",
+      "title": "架构提示",
+      "text": "所有跨端契约由黄金 JSON 锁定。",
+      "variant": "note"
+    },
+    {
+      "type": "code_block",
+      "id": "c1",
+      "language": "rust",
+      "code": "fn main() { println!(\"ok\"); }"
+    },
+    {
+      "type": "table",
+      "id": "t1",
+      "caption": "表1 指标对比",
+      "headers": [
+        "指标",
+        "数值"
+      ],
+      "rows": [
+        [
+          "一致性",
+          "100%"
+        ]
+      ],
+      "colWidths": [
+        2.0,
+        1.0
+      ],
+      "colAligns": [
+        "left",
+        "right"
+      ],
+      "headerRuns": [
+        [
+          {
+            "text": "指标",
+            "bold": true
+          }
+        ],
+        [
+          {
+            "text": "数值"
+          }
+        ]
+      ],
+      "rowRuns": [
+        [
+          [
+            {
+              "text": "一致性"
+            }
+          ],
+          [
+            {
+              "text": "100%",
+              "bold": true,
+              "color": "#1D4ED8"
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "type": "image",
+      "id": "img1",
+      "src": "assets/0123456789abcdef.png",
+      "alt": "系统架构图",
+      "caption": "图1 系统架构",
+      "widthMm": 120.5,
+      "align": "center"
+    },
+    {
+      "type": "page_break",
+      "id": "pb1"
+    },
+    {
+      "type": "section_break",
+      "id": "sb1",
+      "breakType": "nextPage",
+      "orientation": "landscape",
+      "pageNumberStyle": "lowerRoman",
+      "pageNumberStart": 1,
+      "differentFirstPage": true,
+      "headerText": "附录页眉",
+      "footerText": "附录页脚",
+      "label": "横向宽表节"
+    }
+  ],
+  "updatedAt": "2026-11-28T12:00:00Z"
+}

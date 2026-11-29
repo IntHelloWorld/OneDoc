@@ -1,0 +1,357 @@
+{
+  "schemaVersion": 1,
+  "complianceCases": [
+    {
+      "id": "auto-mode-manual-prefix-and-stale-refs",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "chapter",
+        "h1Pattern": "第{zh1}章 ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "h1",
+          "level": 1,
+          "text": "总则"
+        },
+        {
+          "type": "heading",
+          "id": "h1-1",
+          "level": 2,
+          "text": "适用范围"
+        },
+        {
+          "type": "heading",
+          "id": "h2",
+          "level": 1,
+          "text": "一、残留手写前缀标题"
+        },
+        {
+          "type": "paragraph",
+          "id": "p-valid",
+          "runs": [
+            {
+              "text": "具体定义见第一章与详见 1.1 节，亦可见《合同法》第五章及投资额 3.5亿元 与增长 2.5%。See Chapter 1 and refer to Section 1.1."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "id": "p-stale",
+          "runs": [
+            {
+              "text": "请核对参见第三章、第五章所述、详见 2.3 节、参见第四节、See Chapter 5、refer to Section 9.9 与 see Sec. 8。"
+            }
+          ]
+        },
+        {
+          "type": "quote",
+          "id": "q-stale",
+          "title": "引用提醒",
+          "text": "如第6章规定执行。"
+        },
+        {
+          "type": "list",
+          "id": "l-stale",
+          "ordered": false,
+          "items": [
+            [
+              {
+                "text": "参考 3.1 节数据口径"
+              }
+            ]
+          ]
+        },
+        {
+          "type": "table",
+          "id": "t-stale",
+          "caption": "表1 核查表",
+          "headers": [
+            "条款"
+          ],
+          "rows": [
+            [
+              "详见 4.2 小节"
+            ]
+          ]
+        }
+      ],
+      "expectedExpectedPrefixes": {
+        "h1": "第一章 ",
+        "h1-1": "1.1 ",
+        "h2": "第二章 "
+      },
+      "expectedValidHeadingNumbers": [
+        "1.1",
+        "ch:1",
+        "ch:2",
+        "第一章",
+        "第二章"
+      ],
+      "expectedIssues": [
+        {
+          "kind": "heading-manual-prefix",
+          "severity": "warning",
+          "blockId": "h2",
+          "autoFixable": true,
+          "expectedPrefix": "第二章 ",
+          "actualPrefix": "一、"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "参见第三章"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "第五章所述"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "详见 2.3 节"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "参见第四节"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "See Chapter 5"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "refer to Section 9.9"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "p-stale",
+          "autoFixable": false,
+          "referenceText": "see Sec. 8"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "q-stale",
+          "autoFixable": false,
+          "referenceText": "如第6章"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "l-stale",
+          "autoFixable": false,
+          "referenceText": "参考 3.1 节"
+        },
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "t-stale",
+          "autoFixable": false,
+          "referenceText": "详见 4.2 小节"
+        }
+      ]
+    },
+    {
+      "id": "manual-mode-cross-refs",
+      "numbering": {
+        "enabled": false,
+        "schemeId": "none",
+        "h1Pattern": "{n1}. ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "{n1}.{n2}.{n3}.{n4} ",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "blocks": [
+        {
+          "type": "heading",
+          "id": "m1",
+          "level": 1,
+          "text": "总则",
+          "numPrefix": "第一章 "
+        },
+        {
+          "type": "paragraph",
+          "id": "mp1",
+          "runs": [
+            {
+              "text": "见第一章，另有过期引用参见第四章。"
+            }
+          ]
+        }
+      ],
+      "expectedExpectedPrefixes": {},
+      "expectedValidHeadingNumbers": [
+        "ch:1",
+        "第一章"
+      ],
+      "expectedIssues": [
+        {
+          "kind": "stale-cross-reference",
+          "severity": "warning",
+          "blockId": "mp1",
+          "autoFixable": false,
+          "referenceText": "参见第四章"
+        }
+      ]
+    }
+  ],
+  "changedNumberReferenceCases": [
+    {
+      "id": "insert-leading-chapter-shifts-refs",
+      "numbering": {
+        "enabled": true,
+        "schemeId": "chapter",
+        "h1Pattern": "第{zh1}章 ",
+        "h2Pattern": "{n1}.{n2} ",
+        "h3Pattern": "{n1}.{n2}.{n3} ",
+        "h4Pattern": "（{n4}）",
+        "unnumberedTitles": [
+          "摘要",
+          "目录",
+          "参考文献",
+          "致谢",
+          "附录"
+        ],
+        "exportMode": "text"
+      },
+      "beforeBlocks": [
+        {
+          "type": "heading",
+          "id": "h-a",
+          "level": 1,
+          "text": "原第一章"
+        },
+        {
+          "type": "heading",
+          "id": "h-a1",
+          "level": 2,
+          "text": "原第一节"
+        },
+        {
+          "type": "heading",
+          "id": "h-b",
+          "level": 1,
+          "text": "原第二章"
+        }
+      ],
+      "afterBlocks": [
+        {
+          "type": "heading",
+          "id": "h-new",
+          "level": 1,
+          "text": "新插入第一章"
+        },
+        {
+          "type": "heading",
+          "id": "h-a",
+          "level": 1,
+          "text": "原第一章"
+        },
+        {
+          "type": "heading",
+          "id": "h-a1",
+          "level": 2,
+          "text": "原第一节"
+        },
+        {
+          "type": "heading",
+          "id": "h-b",
+          "level": 1,
+          "text": "原第二章"
+        },
+        {
+          "type": "paragraph",
+          "id": "p-ref",
+          "runs": [
+            {
+              "text": "前文见第一章与详见 1.1 节，另见《民法典》第一章及 See Chapter 1 和 refer to Section 1.1。"
+            }
+          ]
+        }
+      ],
+      "expectedPrevNumbers": {
+        "h-a": "第一章 ",
+        "h-a1": "1.1 ",
+        "h-b": "第二章 "
+      },
+      "expectedNextNumbers": {
+        "h-new": "第一章 ",
+        "h-a": "第二章 ",
+        "h-a1": "2.1 ",
+        "h-b": "第三章 "
+      },
+      "expectedHits": [
+        {
+          "blockId": "p-ref",
+          "referenceText": "见第一章",
+          "headingBlockId": "h-a",
+          "headingText": "原第一章",
+          "oldPrefix": "第一章 ",
+          "newPrefix": "第二章 "
+        },
+        {
+          "blockId": "p-ref",
+          "referenceText": "详见 1.1 节",
+          "headingBlockId": "h-a1",
+          "headingText": "原第一节",
+          "oldPrefix": "1.1 ",
+          "newPrefix": "2.1 "
+        },
+        {
+          "blockId": "p-ref",
+          "referenceText": "See Chapter 1",
+          "headingBlockId": "h-a",
+          "headingText": "原第一章",
+          "oldPrefix": "第一章 ",
+          "newPrefix": "第二章 "
+        },
+        {
+          "blockId": "p-ref",
+          "referenceText": "refer to Section 1.1",
+          "headingBlockId": "h-a1",
+          "headingText": "原第一节",
+          "oldPrefix": "1.1 ",
+          "newPrefix": "2.1 "
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <h2>无实前缀标题</h2>
+  <p indent="false">去空对齐属性</p>
+  <p><span color="#1D4ED8">合法蓝</span><span color="red">命名红</span>非法色降级色</p>
+  <blockquote>去空引文属性</blockquote>
+  <pre><code><![CDATA[plain code]]></code></pre>
+  <table>
+    <thead>
+      <tr><th>列1</th><th>列2</th><th>列3</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>只有一格</td><td></td><td></td></tr>
+      <tr><td>甲</td><td>乙</td><td></td></tr>
+    </tbody>
+  </table>
+  <figure><img src="assets/0123456789abcdef.png" /></figure>
+  <od-toc max-level="2" />
+  <od-section-break break-type="nextPage" header-text="" footer-text="" />
+  <hr />
+</od-doc>

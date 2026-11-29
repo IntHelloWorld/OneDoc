@@ -1,0 +1,14 @@
+<od-doc version="1">
+  <figure id="f1"><img src="assets/0123456789abcdef.png" alt="单段资产" /></figure>
+  <figure id="f2"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" /></figure>
+  <figure id="f3"><img src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=" /></figure>
+  <figure id="f4"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" /></figure>
+  <figure id="f5"><img src="data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=" /></figure>
+  <figure id="f6"><img src="data:image/bmp;base64,Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAATCwAAEwsAAAAAAAAAAAAA////AA==" /></figure>
+  <figure id="f7"><img src="https://example.com/chart.png" /></figure>
+  <figure id="f8"><img src="data:image/tiff;base64,SUkqAAgAAA==" /></figure>
+  <figure id="f9"><img src="data:image/tif;base64,SUkqAAgAAA==" /></figure>
+  <figure id="f10"><img src="assets/sub/nested.png" /></figure>
+  <figure id="f11"><img src="assets/.." /></figure>
+  <figure id="f12"><img src="assets/." /></figure>
+</od-doc>

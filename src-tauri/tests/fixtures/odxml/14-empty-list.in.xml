@@ -1,0 +1,7 @@
+<od-doc version="1">
+  <ul id="l1"></ul>
+  <ol id="l2"></ol>
+  <ul id="l3">
+    <li>唯一条目</li>
+  </ul>
+</od-doc>

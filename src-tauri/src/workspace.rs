@@ -1017,4 +1017,103 @@ mod tests {
             "atomic exclusive text create must leave zero temporary staging files"
         );
     }
+
+    #[test]
+    fn test_g7_delete_workspace_file_blocks_outside_and_deletes_inside() {
+        let parent_guard = TempTestDir::new("onedoc_g7_delete_parent");
+        let ws_root = parent_guard.path().join("workspace");
+        let sibling_prefix_trap = parent_guard.path().join("workspace_evil");
+        let outside_guard = TempTestDir::new("onedoc_g7_delete_outside");
+
+        fs::create_dir_all(ws_root.join("nested").join("subdir")).unwrap();
+        fs::create_dir_all(&sibling_prefix_trap).unwrap();
+
+        let inside_file = ws_root.join("nested").join("keep_then_delete.md");
+        let inside_subdir = ws_root.join("nested").join("subdir");
+        let inside_subfile = inside_subdir.join("child.txt");
+        let outside_file = outside_guard.path().join("secret.txt");
+        let trap_file = sibling_prefix_trap.join("trap.txt");
+
+        fs::write(&inside_file, "# inside").unwrap();
+        fs::write(&inside_subfile, "child").unwrap();
+        fs::write(&outside_file, "do not delete").unwrap();
+        fs::write(&trap_file, "sibling prefix trap").unwrap();
+
+        let ws_str = ws_root.to_string_lossy().to_string();
+
+        // 1. Direct outside path rejected
+        let err_out = delete_workspace_file(&ws_str, &outside_file.to_string_lossy())
+            .expect_err("outside file must be blocked");
+        assert!(err_out.contains("安全拦截"), "unexpected err: {err_out}");
+        assert!(outside_file.is_file());
+
+        // 2. Parent traversal (`..`) rejected
+        let traversal = ws_root.join("..").join("workspace_evil").join("trap.txt");
+        let err_trav = delete_workspace_file(&ws_str, &traversal.to_string_lossy())
+            .expect_err("traversal outside workspace must be blocked");
+        assert!(err_trav.contains("安全拦截"), "unexpected err: {err_trav}");
+        assert!(trap_file.is_file());
+
+        // 3. Sibling prefix-trap directory (`workspace_evil` vs `workspace`) rejected
+        let err_trap = delete_workspace_file(&ws_str, &trap_file.to_string_lossy())
+            .expect_err("sibling prefix trap must be blocked");
+        assert!(err_trap.contains("安全拦截"), "unexpected err: {err_trap}");
+        assert!(trap_file.is_file());
+
+        // 4. Missing target file returns error
+        assert!(
+            delete_workspace_file(&ws_str, &ws_root.join("missing.md").to_string_lossy()).is_err()
+        );
+
+        // 5. Legitimate file inside workspace is deleted
+        delete_workspace_file(&ws_str, &inside_file.to_string_lossy())
+            .expect("legitimate inside file delete should succeed");
+        assert!(!inside_file.exists());
+
+        // 6. Legitimate subdirectory inside workspace is deleted recursively
+        delete_workspace_file(&ws_str, &inside_subdir.to_string_lossy())
+            .expect("legitimate inside directory delete should succeed");
+        assert!(!inside_subdir.exists());
+    }
+
+    #[test]
+    fn test_g7_build_tree_truncates_beyond_depth_6() {
+        let tmp_dir = TempTestDir::new("onedoc_g7_depth_test");
+        let root = tmp_dir.path();
+
+        // Build chain: root (depth 0) / d0 (1) / d1 (2) / d2 (3) / d3 (4) / d4 (5) / d5 (6) / d6 (7 -> truncated) / d7 (8)
+        let mut cur = root.to_path_buf();
+        fs::write(cur.join("f0.md"), "# d0").unwrap();
+        for level in 0..8 {
+            cur = cur.join(format!("d{level}"));
+            fs::create_dir_all(&cur).unwrap();
+            fs::write(cur.join(format!("f{}.md", level + 1)), "# file").unwrap();
+        }
+
+        let tree = scan_workspace(&root.to_string_lossy()).expect("scan_workspace failed");
+        let mut nodes = tree.as_slice();
+        for level in 0..7 {
+            let expected_file = format!("f{level}.md");
+            assert!(
+                nodes.iter().any(|n| !n.is_dir && n.name == expected_file),
+                "depth {level} must include {expected_file}"
+            );
+            let dir_name = format!("d{level}");
+            let dir_node = nodes
+                .iter()
+                .find(|n| n.is_dir && n.name == dir_name)
+                .unwrap_or_else(|| panic!("depth {level} must include directory {dir_name}"));
+            nodes = dir_node
+                .children
+                .as_deref()
+                .expect("dir node must have children vec");
+        }
+
+        // At depth 7 (children of d6), build_tree returns Ok(Vec::new()) because depth > 6
+        assert!(
+            nodes.is_empty(),
+            "build_tree must truncate entries beyond depth 6, found: {:?}",
+            nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
+        );
+    }
 }
