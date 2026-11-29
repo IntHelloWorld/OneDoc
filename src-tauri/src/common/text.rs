@@ -1,19 +1,5 @@
 use crate::models::TextRun;
 
-pub const BLOCK_ID_PREFIX_TITLE: &str = "ttl";
-pub const BLOCK_ID_PREFIX_SUBTITLE: &str = "sub";
-pub const BLOCK_ID_PREFIX_HEADING: &str = "s";
-pub const BLOCK_ID_PREFIX_PARAGRAPH: &str = "p";
-pub const BLOCK_ID_PREFIX_LIST: &str = "l";
-pub const BLOCK_ID_PREFIX_QUOTE: &str = "q";
-pub const BLOCK_ID_PREFIX_CODE: &str = "c";
-pub const BLOCK_ID_PREFIX_TABLE: &str = "t";
-pub const BLOCK_ID_PREFIX_IMAGE: &str = "img";
-pub const BLOCK_ID_PREFIX_TOC: &str = "toc";
-pub const BLOCK_ID_PREFIX_SECTION_BREAK: &str = "sb";
-pub const BLOCK_ID_PREFIX_DIVIDER: &str = "hr";
-pub const BLOCK_ID_PREFIX_PAGE_BREAK: &str = "pb";
-
 pub fn contains_cjk(s: &str) -> bool {
     s.chars().any(|c| {
         ('\u{4E00}'..='\u{9FFF}').contains(&c)

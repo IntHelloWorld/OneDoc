@@ -45,7 +45,7 @@ pub fn is_white_hex(hex: &str) -> bool {
     hex.eq_ignore_ascii_case("#FFFFFF")
 }
 
-pub fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let clean = hex.trim().trim_start_matches('#');
     if clean.len() != 6 {
         return None;
@@ -74,7 +74,7 @@ pub fn is_near_black_color(hex: &str) -> bool {
     max_c <= 60 && max_c.saturating_sub(min_c) < 35
 }
 
-pub fn relative_luminance(hex: &str) -> Option<f64> {
+fn relative_luminance(hex: &str) -> Option<f64> {
     let (r, g, b) = parse_hex_rgb(hex)?;
     let lin = |c: u8| -> f64 {
         let v = c as f64 / 255.0;
@@ -102,7 +102,7 @@ pub fn resolve_auto_color_for_bg(bg_hex: Option<&str>) -> String {
     }
 }
 
-pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
     let rf = r as f64 / 255.0;
     let gf = g as f64 / 255.0;
     let bf = b as f64 / 255.0;
@@ -132,7 +132,7 @@ pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
     (h, s, l)
 }
 
-pub fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     if s.abs() < f64::EPSILON {
         let v = (l.clamp(0.0, 1.0) * 255.0).round() as u8;
         return (v, v, v);

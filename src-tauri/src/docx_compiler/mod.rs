@@ -98,25 +98,8 @@ pub fn compile_docx_to_file_with_assets(
     Ok(output_path.to_string())
 }
 
-pub fn compile_docx_bytes_with_base(
-    doc: &DocDocument,
-    style: &StyleProfile,
-    base_dir: Option<&Path>,
-) -> Result<Vec<u8>, String> {
-    compile_docx_bytes_with_assets(doc, style, base_dir, None)
-}
-
-pub fn compile_docx_to_file_with_base(
-    doc: &DocDocument,
-    style: &StyleProfile,
-    output_path: &str,
-    base_dir: Option<&Path>,
-) -> Result<String, String> {
-    compile_docx_to_file_with_assets(doc, style, output_path, base_dir, None)
-}
-
 pub fn compile_docx_bytes(doc: &DocDocument, style: &StyleProfile) -> Result<Vec<u8>, String> {
-    compile_docx_bytes_with_base(doc, style, None)
+    compile_docx_bytes_with_assets(doc, style, None, None)
 }
 
 pub fn compile_docx_to_file(
@@ -124,7 +107,7 @@ pub fn compile_docx_to_file(
     style: &StyleProfile,
     output_path: &str,
 ) -> Result<String, String> {
-    compile_docx_to_file_with_base(doc, style, output_path, None)
+    compile_docx_to_file_with_assets(doc, style, output_path, None, None)
 }
 
 #[cfg(test)]

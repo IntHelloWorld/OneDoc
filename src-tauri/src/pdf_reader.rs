@@ -42,7 +42,7 @@ fn extract_single_page_text(doc: &Document, page_num: u32) -> String {
     }
 }
 
-pub fn extract_pdf_pages(path: &str) -> Result<Vec<(u32, String)>, String> {
+fn extract_pdf_pages(path: &str) -> Result<Vec<(u32, String)>, String> {
     let p = Path::new(path);
     if !p.exists() || !p.is_file() {
         return Err(format!("PDF 文件不存在: {path}"));

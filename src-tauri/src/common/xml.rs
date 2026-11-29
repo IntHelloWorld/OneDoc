@@ -23,7 +23,7 @@ pub fn attr_val(e: &BytesStart<'_>, key: &str) -> Option<String> {
     None
 }
 
-pub fn is_valid_xml_char(ch: char) -> bool {
+fn is_valid_xml_char(ch: char) -> bool {
     matches!(
         ch as u32,
         0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
