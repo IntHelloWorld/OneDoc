@@ -6,7 +6,7 @@
 
 ## 1. `DocBlock` 语义 AST 规范
 
-`DocDocument` 是前端画布、Markdown 编解码器、Agent 工具与 Rust 编译器之间共享的唯一语义表示（分别定义于 [document.ts](../src/types/document.ts) 与 [models.rs](../src-tauri/src/models.rs)）：
+`DocDocument` 是前端画布、Markdown 编解码器、Agent 工具与 Rust 编译器之间共享的唯一语义表示（分别定义于 [document.ts](../src/types/document.ts) 与 [models/mod.rs](../src-tauri/src/models/mod.rs)）：
 
 ```json
 {
@@ -37,7 +37,7 @@
 
 ## 2. `StyleProfile` 样式契约结构
 
-`StyleProfile`（定义于 [style.ts](../src/types/style.ts) 与 [models.rs](../src-tauri/src/models.rs)）由 6 个核心配置段组成：
+`StyleProfile`（定义于 [style.ts](../src/types/style.ts) 与 [models/mod.rs](../src-tauri/src/models/mod.rs)）由 6 个核心配置段组成：
 
 1. **`page` (`PageSetup`)**：`size`（`A4` / `B5` / `Letter`）、`widthMm`、`heightMm` 及 `marginTopMm` / `marginBottomMm` / `marginLeftMm` / `marginRightMm`。
 2. **`headerFooter` (`HeaderFooterConfig`)**：页眉开关 `showHeader`、`headerText`、`headerBorderBottom`；页脚开关 `showFooter`、`footerText`、`showPageNumber`、`pageNumberFormat`（`plain` / `dash` / `of_total`）及 `pageNumberAlign`（`left` / `center` / `right`）。
@@ -106,11 +106,11 @@
 
 ### 新增预置样式
 1. 在 [stylePresets.ts](../src/presets/stylePresets.ts) 的 `BUILTIN_STYLE_PRESETS` 数组中追加新的 `StyleProfile` 对象（可使用现有 `makeSpec` 辅助函数）。
-2. 如需被示例工作区脚手架或 Rust 单元测试直接引用，可在 [workspace.rs](../src-tauri/src/workspace.rs) 同步配置。
+2. 如需被示例工作区脚手架或 Rust 单元测试直接引用，可在 [workspace/mod.rs](../src-tauri/src/workspace/mod.rs) 同步配置。
 
 ### 新增 `DocBlock` 语义块类型
 若要新增诸如 `footnote` 或 `image` 等语义块，需同步更新以下 4 个位置以保证前后端全链路对齐：
-1. 类型定义：[models.rs](../src-tauri/src/models.rs) 与 [document.ts](../src/types/document.ts)。
+1. 类型定义：[models/mod.rs](../src-tauri/src/models/mod.rs) 与 [document.ts](../src/types/document.ts)。
 2. 编解码与预览：[markdownCodec.ts](../src/lib/markdownCodec.ts) 与 [PagedPreview.tsx](../src/components/PagedPreview.tsx)。
 3. OOXML 编译与导入：[docx_compiler.rs](../src-tauri/src/docx_compiler.rs) 与 [docx_inspector.rs](../src-tauri/src/docx_inspector.rs)。
 4. Agent 工具 Schema 与归一化：[agentEngine.ts](../src/lib/agentEngine.ts) 中的 `normalizeBlock`、`summarizeBlock` 与 System Prompt 速查表。

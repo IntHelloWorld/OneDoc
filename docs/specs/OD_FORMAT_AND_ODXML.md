@@ -1,6 +1,6 @@
 # OneDoc `.od` 容器与 ODXML 规范
 
-> 本文档是 OneDoc 语义文档容器格式（`.od`）与受限 XHTML 语义正文（`doc.xml` / ODXML）的**唯一真相源（SSOT）**，核验基线为 [models.rs](../../src-tauri/src/models.rs)、[od_format.rs](../../src-tauri/src/od_format.rs)、[document.ts](../../src/types/document.ts) 与 [odXmlCodec.ts](../../src/lib/odXmlCodec.ts)。样式契约与 OOXML 编译规则请见 [STYLE_AND_OOXML.md](./STYLE_AND_OOXML.md)。
+> 本文档是 OneDoc 语义文档容器格式（`.od`）与受限 XHTML 语义正文（`doc.xml` / ODXML）的**唯一真相源（SSOT）**，核验基线为 [models/document.rs](../../src-tauri/src/models/document.rs)、[od_format/mod.rs](../../src-tauri/src/od_format/mod.rs)、[document.ts](../../src/types/document.ts)、[odxml/index.ts](../../src/lib/odxml/index.ts) 与 [imagePolicy.ts](../../src/lib/imagePolicy.ts)。样式契约与 OOXML 编译规则请见 [STYLE_AND_OOXML.md](./STYLE_AND_OOXML.md)。
 
 ---
 

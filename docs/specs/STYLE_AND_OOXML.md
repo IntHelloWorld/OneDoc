@@ -1,6 +1,6 @@
 # OneDoc 样式契约、多级编号与 OOXML 编译/修订规范
 
-> 本文档是 OneDoc 样式契约（`StyleProfile` / `.ods` / RFC 6901 Overrides）、4 套内置预置、标题多级自动编号状态机以及 Rust OOXML 编译/逆向分析/无损修订引擎红线的**唯一真相源（SSOT）**，核验基线为 [style.ts](../../src/types/style.ts)、[models.rs](../../src-tauri/src/models.rs)、[style_store.rs](../../src-tauri/src/style_store.rs)、[styleOverrides.ts](../../src/lib/styleOverrides.ts)、[stylePresets.ts](../../src/presets/stylePresets.ts)、[headingNumbering.ts](../../src/lib/headingNumbering.ts)、[docx_compiler.rs](../../src-tauri/src/docx_compiler.rs)、[docx_inspector.rs](../../src-tauri/src/docx_inspector.rs) 与 [docx_patcher.rs](../../src-tauri/src/docx_patcher.rs)。`.od` 容器与 ODXML 语法请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
+> 本文档是 OneDoc 样式契约（`StyleProfile` / `.ods` / RFC 6901 Overrides）、4 套内置预置、标题多级自动编号状态机以及 Rust OOXML 编译/逆向分析/无损修订引擎红线的**唯一真相源（SSOT）**，核验基线为 [style.ts](../../src/types/style.ts)、[models/style.rs](../../src-tauri/src/models/style.rs)、[style_store/mod.rs](../../src-tauri/src/style_store/mod.rs)、[style/overrides.ts](../../src/lib/style/overrides.ts)、[stylePresets.ts](../../src/presets/stylePresets.ts)、[numbering/index.ts](../../src/lib/numbering/index.ts)、[numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)、[docx_compiler.rs](../../src-tauri/src/docx_compiler.rs)、[docx_inspector.rs](../../src-tauri/src/docx_inspector.rs) 与 [docx_patcher.rs](../../src-tauri/src/docx_patcher.rs)。`.od` 容器与 ODXML 语法请见 [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md)。
 
 ---
 
@@ -77,10 +77,10 @@
    - 手写前缀剥离（`stripAutoNumberingPrefix` / `splitHeadingNumPrefix`）严格保护 4 位年份（`2024年工作总结`）、小数/量词（`3.5亿元`、`3 大优势`）与无分隔符词组（`一带一路建设`、`第一阶段目标`）；
    - `checkHeadingNumberingCompliance` 与 `findReferencesToChangedNumbers` 扫描段落/引用/列表/表格中的中英文章节引用（忽略书名号 `《...》` 紧邻的外部法条/文献引用），输出 `heading-manual-prefix` 与 `stale-cross-reference` 诊断。
 
-### 4.2 跨端现状与 OD-1 B 演进状态
+### 4.2 跨端现状与 OD-1 B 落地状态
 
-- **Phase 2 落地现状（OD-1 B Rust 原生引擎已就绪）**：Rust L1 已落地原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）并直接接入 `docx_compiler.rs`（`compute_heading_display` + `resolve_heading_display_text_for_export`），旧死代码 `format_heading_number` 已彻底删除，由 5 组共享夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁定跨端语义（`exportMode: "native"` 两端仍保持未实现）。
-- **Phase 3 收尾项**：前端 [documentApi.ts](../../src/lib/tauri/documentApi.ts) 中仍暂留临时前置注入 `prepareDocForCompile()`（Rust 编译器对有无前置注入均幂等）；Phase 3 拆分对齐 TS `src/lib/numbering/` 后彻底移除 `prepareDocForCompile()`。
+- **OD-1 B 前后端原生同构已完成**：Rust L1 原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）已全面接入 `docx_compiler.rs` 与 `docx_patcher::export_docx_redline`（旧死代码 `format_heading_number` 已彻底删除）；TS 侧已拆分至 [src/lib/numbering/index.ts](../../src/lib/numbering/index.ts)（`patterns` / `planner` / `crossReferences`），双端由 5 组共享夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁死语义一致（`exportMode: "native"` 两端仍保持未实现）。
+- **彻底废除前置注入**：前端 [documentApi.ts](../../src/lib/tauri/documentApi.ts) 中的临时 `prepareDocForCompile()` 已于 Phase 3 彻底移除，`exportDocx` / `exportDocxRedline` / `exportPdf` / `compileOdPreviewBase64` 均直接传递原始 `DocDocument` 给 Rust 原生计算编号。
 
 ---
 

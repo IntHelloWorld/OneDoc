@@ -77,7 +77,7 @@ Microsoft Word 的 `w:numbering` 自动多级列表 XML 结构极为脆弱，一
 
 ### 决策
 1. **块级 Diff 审阅（[docDiff.ts](../src/lib/docDiff.ts)）**：Agent 调用 `replace_document` 或 `upsert_blocks` 修改非空文档时，不直接覆盖用户当前正文，而是生成 `PendingDiff` 队列并在 `PagedPreview` 中渲染红删绿增对比块，用户可逐块 `接受/拒绝` 或一键批量应用。
-2. **工作区安全沙箱（[workspace.rs](../src-tauri/src/workspace.rs)）**：`delete_workspace_file` 在执行删除前强制对 `workspace_root` 与 `file_path` 调用 `fs::canonicalize`，确认目标路径前缀严格位于工作区内，防止路径穿越误删系统文件。
+2. **工作区安全沙箱（[workspace/mod.rs](../src-tauri/src/workspace/mod.rs)）**：`delete_workspace_file` 在执行删除前强制对 `workspace_root` 与 `file_path` 调用 `fs::canonicalize`，确认目标路径前缀严格位于工作区内，防止路径穿越误删系统文件。
 3. **LLM 密钥与流式取消（`llm_proxy.rs`）**：桌面端所有模型请求默认通过 Rust 原生代理发出（绕开浏览器 CORS 限制），并通过 `StreamRegistry` 维护 `oneshot::Sender` 实现毫秒级中断生成。
 
 ---

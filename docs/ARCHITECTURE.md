@@ -89,10 +89,10 @@ flowchart TD
 ### 2.3 Rust 原生内核层 (`src-tauri/src/`)
 
 - **[lib.rs](../src-tauri/src/lib.rs)**：注册全部 **21 个** Tauri 命令与退出前子进程清理钩子，并提供带 `http://` / `https://` 白名单校验的 `open_external_url`（Windows 下通过 `$env:ONEDOC_OPEN_URL` 与 `CREATE_NO_WINDOW` 静默唤起 PowerShell `Start-Process` 打开浏览器完成 OAuth 授权，macOS/Linux 分别调用 `open` 与 `xdg-open`）。
-- **[models.rs](../src-tauri/src/models.rs)**：与 TypeScript 严格对称的强类型模型（`#[serde(rename_all = "camelCase")]` 与 `DocBlock` 标签联合体）。
+- **[models/mod.rs](../src-tauri/src/models/mod.rs)**：与 TypeScript 严格对称的强类型模型（`#[serde(rename_all = "camelCase")]` 与 `DocBlock` 标签联合体）。
 - **[docx_compiler.rs](../src-tauri/src/docx_compiler.rs)**：使用 `zip` + `quick-xml` 直接生成内存/磁盘 `.docx`，完全不依赖外部 Office 或 Python。
 - **[docx_inspector.rs](../src-tauri/src/docx_inspector.rs)**：解包分析外部 `.docx` 的 `word/document.xml` 与 `word/styles.xml`（解析 `basedOn` 与 `docDefaults` 继承链）。
-- **[workspace.rs](../src-tauri/src/workspace.rs)**：递归扫描工作区（深度上限 6 层，忽略 `.git` / `node_modules` / `target` 等）、安全路径校验、样式目录读写及示例工程脚手架。
+- **[workspace/mod.rs](../src-tauri/src/workspace/mod.rs)**：递归扫描工作区（深度上限 6 层，忽略 `.git` / `node_modules` / `target` 等）、安全路径校验、样式目录读写及示例工程脚手架。
 - **[pi_sidecar.rs](../src-tauri/src/pi_sidecar.rs)**：异步监管 Node.js Pi Sidecar 子进程（Windows 自动加 `CREATE_NO_WINDOW`），负责 `stdin` JSONL 投递、`stdout` 路由到 `pi-tool-request` / `pi-agent-event` 事件，并在应用退出时清理子进程。
 - **`llm_proxy.rs`**：保留的轻量直连 SSE 代理（与 Sidecar 并存兼容）。
 
