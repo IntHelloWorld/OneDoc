@@ -1,6 +1,7 @@
 use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,7 @@ const DEBOUNCE_DELAY_MS: u64 = 250;
 const DEBOUNCE_MAX_WAIT_MS: u64 = 1000;
 const MAX_TREE_COMPONENTS: usize = 7;
 const ERROR_CHANNEL_CAPACITY: usize = 16;
+const MAX_TERMINATED_WATCH_HISTORY: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,16 @@ pub struct WorkspaceWatchErrorPayload {
     pub watch_id: u64,
     pub kind: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceWatchStatus {
+    pub watch_id: u64,
+    pub active: bool,
+    pub state: String,
+    pub root_path: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +65,7 @@ fn classify_notify_error(err: &notify::Error) -> &'static str {
         notify::ErrorKind::Io(io_err) => match io_err.kind() {
             std::io::ErrorKind::NotFound => "not_found",
             std::io::ErrorKind::PermissionDenied => "permission",
-            _ => "io",
+            _ => "io_error",
         },
         _ => "watcher",
     }
@@ -234,7 +246,14 @@ fn detach_on_emit_failure(
     let mut state = state_ref.lock().unwrap_or_else(|e| e.into_inner());
     if state.active.as_ref().is_some_and(|a| a.id == watch_id) {
         if let Some(active) = state.active.take() {
+            let detached_root = active.root_path.clone();
             drop(active._watcher);
+            state.record_terminated(
+                watch_id,
+                "detached_emit_error",
+                detached_root,
+                Some(format!("监听事件推送失败，后端已自动摘除句柄: {emit_err}")),
+            );
         }
     }
 }
@@ -336,10 +355,16 @@ struct ActiveWatch {
     id: u64,
     #[cfg(test)]
     canonical_root: PathBuf,
-    #[cfg(test)]
     root_path: String,
     _watcher: RecommendedWatcher,
     task: JoinHandle<()>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TerminatedWatchRecord {
+    state: &'static str,
+    root_path: String,
+    reason: Option<String>,
 }
 
 #[derive(Default)]
@@ -347,6 +372,29 @@ struct WatcherState {
     generation: u64,
     pending_id: Option<u64>,
     active: Option<ActiveWatch>,
+    terminated: VecDeque<(u64, TerminatedWatchRecord)>,
+}
+
+impl WatcherState {
+    fn record_terminated(
+        &mut self,
+        watch_id: u64,
+        state: &'static str,
+        root_path: String,
+        reason: Option<String>,
+    ) {
+        if self.terminated.len() >= MAX_TERMINATED_WATCH_HISTORY {
+            self.terminated.pop_front();
+        }
+        self.terminated.push_back((
+            watch_id,
+            TerminatedWatchRecord {
+                state,
+                root_path,
+                reason,
+            },
+        ));
+    }
 }
 
 struct PendingWatchBuild {
@@ -360,7 +408,7 @@ struct PendingWatchBuild {
 fn build_os_watcher(root: PathBuf) -> Result<PendingWatchBuild, String> {
     let meta = fs::metadata(&root).map_err(|e| format_watch_io_error("工作区目录不可访问", &e))?;
     if !meta.is_dir() {
-        return Err("[WORKSPACE_NOT_FOUND] 监听目标不是有效目录".to_string());
+        return Err("[NOT_A_DIRECTORY] 监听目标不是有效目录".to_string());
     }
     let canonical_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
 
@@ -421,8 +469,16 @@ impl WorkspaceWatcherManager {
         let my_id = state.generation;
         state.pending_id = Some(my_id);
         if let Some(prev) = state.active.take() {
+            let prev_id = prev.id;
+            let prev_root = prev.root_path.clone();
             prev.task.abort();
             drop(prev._watcher);
+            state.record_terminated(
+                prev_id,
+                "superseded",
+                prev_root,
+                Some("已被新的工作区监听替代".to_string()),
+            );
         }
         my_id
     }
@@ -465,7 +521,6 @@ impl WorkspaceWatcherManager {
             id: my_id,
             #[cfg(test)]
             canonical_root: built.canonical_root,
-            #[cfg(test)]
             root_path,
             _watcher: built.watcher,
             task,
@@ -494,11 +549,26 @@ impl WorkspaceWatcherManager {
         debounce: Duration,
         max_wait: Duration,
     ) -> Result<u64, String> {
+        self.watch_with_builder(root_path, on_event, debounce, max_wait, build_os_watcher)
+            .await
+    }
+
+    async fn watch_with_builder<F>(
+        &self,
+        root_path: String,
+        on_event: WatchEventSink,
+        debounce: Duration,
+        max_wait: Duration,
+        builder: F,
+    ) -> Result<u64, String>
+    where
+        F: FnOnce(PathBuf) -> Result<PendingWatchBuild, String> + Send + 'static,
+    {
         // Stop any existing watcher BEFORE validating the new path so failed switches never leave zombie handles.
         let my_id = self.reserve_watch_slot();
         let root_for_watch = PathBuf::from(&root_path);
 
-        let build_res = tokio::task::spawn_blocking(move || build_os_watcher(root_for_watch))
+        let build_res = tokio::task::spawn_blocking(move || builder(root_for_watch))
             .await
             .map_err(|e| format!("[WATCHER_ERROR] 启动文件监听任务失败: {e}"));
 
@@ -514,8 +584,9 @@ impl WorkspaceWatcherManager {
             }
         };
 
-        let _committed =
-            self.commit_watch_slot(my_id, root_path, built, debounce, max_wait, on_event);
+        if !self.commit_watch_slot(my_id, root_path, built, debounce, max_wait, on_event) {
+            return Err("[WATCHER_CANCELLED] 文件监听启动已被取消或被新监听替代".to_string());
+        }
         Ok(my_id)
     }
 
@@ -531,13 +602,78 @@ impl WorkspaceWatcherManager {
         self.watch_with_sink(root_path, sink).await
     }
 
+    pub fn get_status(&self, watch_id: u64) -> WorkspaceWatchStatus {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.active.as_ref().is_some_and(|a| a.id == watch_id) {
+            let task_finished = state.active.as_ref().is_some_and(|a| a.task.is_finished());
+            if !task_finished {
+                let root_path = state.active.as_ref().map(|a| a.root_path.clone());
+                return WorkspaceWatchStatus {
+                    watch_id,
+                    active: true,
+                    state: "active".to_string(),
+                    root_path,
+                    reason: None,
+                };
+            }
+            if let Some(active) = state.active.take() {
+                let dead_root = active.root_path.clone();
+                drop(active._watcher);
+                let reason = "监听事件循环已意外退出，后端已摘除句柄".to_string();
+                state.record_terminated(
+                    watch_id,
+                    "detached_task_exited",
+                    dead_root.clone(),
+                    Some(reason.clone()),
+                );
+                return WorkspaceWatchStatus {
+                    watch_id,
+                    active: false,
+                    state: "detached_task_exited".to_string(),
+                    root_path: Some(dead_root),
+                    reason: Some(reason),
+                };
+            }
+        }
+
+        if let Some((_, rec)) = state
+            .terminated
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == watch_id)
+        {
+            return WorkspaceWatchStatus {
+                watch_id,
+                active: false,
+                state: rec.state.to_string(),
+                root_path: Some(rec.root_path.clone()),
+                reason: rec.reason.clone(),
+            };
+        }
+
+        WorkspaceWatchStatus {
+            watch_id,
+            active: false,
+            state: "unknown".to_string(),
+            root_path: None,
+            reason: Some("未找到对应的活跃监听会话".to_string()),
+        }
+    }
+
     pub fn stop_by_id(&self, watch_id: u64) -> bool {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if state.active.as_ref().is_some_and(|a| a.id == watch_id) {
             state.generation += 1;
             if let Some(active) = state.active.take() {
+                let stopped_root = active.root_path.clone();
                 active.task.abort();
                 drop(active._watcher);
+                state.record_terminated(
+                    watch_id,
+                    "stopped",
+                    stopped_root,
+                    Some("监听已停止".to_string()),
+                );
             }
             return true;
         }
@@ -554,8 +690,16 @@ impl WorkspaceWatcherManager {
         state.generation += 1;
         state.pending_id = None;
         if let Some(active) = state.active.take() {
+            let stopped_id = active.id;
+            let stopped_root = active.root_path.clone();
             active.task.abort();
             drop(active._watcher);
+            state.record_terminated(
+                stopped_id,
+                "stopped",
+                stopped_root,
+                Some("监听已停止".to_string()),
+            );
         }
     }
 
@@ -592,32 +736,20 @@ pub async fn unwatch_workspace(
     Ok(manager.stop_by_id(watch_id))
 }
 
+#[tauri::command]
+pub async fn get_workspace_watch_status(
+    manager: State<'_, WorkspaceWatcherManager>,
+    watch_id: u64,
+) -> Result<WorkspaceWatchStatus, String> {
+    Ok(manager.get_status(watch_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempTestDir;
     use notify::event::Flag;
     use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, RemoveKind, RenameMode};
-    use uuid::Uuid;
-
-    struct TempTestDir(PathBuf);
-
-    impl TempTestDir {
-        fn new(prefix: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("{prefix}_{}", Uuid::new_v4()));
-            fs::create_dir_all(&dir).expect("create unique temp test dir");
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempTestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn test_should_trigger_refresh_filters_ignored_and_unsupported() {
@@ -1069,8 +1201,119 @@ mod tests {
             0,
             "watcher must detach after emit failure so handle is not leaked"
         );
+        let detached_status = manager.get_status(watch_id);
+        assert!(!detached_status.active);
+        assert_eq!(detached_status.state, "detached_emit_error");
+        assert_eq!(
+            detached_status.root_path.as_deref(),
+            Some(root_str.as_str())
+        );
+        assert!(detached_status
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("simulated app.emit IPC failure")));
+
         tokio::time::sleep(Duration::from_millis(30)).await;
         fs::remove_dir_all(dir.path())
             .expect("watched directory handle must be released after emit failure detach");
+    }
+
+    #[tokio::test]
+    async fn test_cancelled_or_superseded_watch_returns_err_and_reports_watch_status() {
+        let dir_a = TempTestDir::new("onedoc_watch_cancel_a");
+        let dir_b = TempTestDir::new("onedoc_watch_cancel_b");
+        let file_not_dir = dir_a.path().join("plain.txt");
+        fs::write(&file_not_dir, "hi").unwrap();
+
+        let manager = WorkspaceWatcherManager::default();
+        let noop_sink: WatchEventSink = Arc::new(|_| Ok(()));
+
+        // 1. Watching a plain file returns [NOT_A_DIRECTORY]
+        let non_dir_err = manager
+            .watch_with_sink_and_timing(
+                file_not_dir.to_string_lossy().to_string(),
+                Arc::clone(&noop_sink),
+                Duration::from_millis(30),
+                Duration::from_millis(100),
+            )
+            .await
+            .expect_err("watching a file must return Err");
+        assert!(
+            non_dir_err.starts_with("[NOT_A_DIRECTORY]"),
+            "expected [NOT_A_DIRECTORY], got: {non_dir_err}"
+        );
+
+        // 2. When a newer watch supersedes an in-flight build, the older watch MUST return Err (never Ok(id))
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let manager_bg = manager.clone();
+        let root_a = dir_a.path().to_string_lossy().to_string();
+        let sink_a = Arc::clone(&noop_sink);
+        let root_a_for_task = root_a.clone();
+        let task_a = tokio::spawn(async move {
+            manager_bg
+                .watch_with_builder(
+                    root_a_for_task,
+                    sink_a,
+                    Duration::from_millis(30),
+                    Duration::from_millis(100),
+                    move |p| {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv();
+                        build_os_watcher(p)
+                    },
+                )
+                .await
+        });
+
+        // Wait until watch A is inside blocking build_os_watcher (non-blocking await so tokio drives task_a!)
+        tokio::time::timeout(Duration::from_secs(2), entered_rx)
+            .await
+            .expect("timed out waiting for watch A to enter builder")
+            .expect("entered channel closed");
+
+        // Start watch B while watch A is still building -> supersedes A's pending slot
+        let root_b = dir_b.path().to_string_lossy().to_string();
+        let id_b = manager
+            .watch_with_sink_and_timing(
+                root_b.clone(),
+                Arc::clone(&noop_sink),
+                Duration::from_millis(30),
+                Duration::from_millis(100),
+            )
+            .await
+            .expect("watch B must succeed");
+
+        // Release watch A's builder -> commit_watch_slot returns false -> MUST return Err!
+        release_tx.send(()).unwrap();
+        let res_a = task_a.await.expect("join watch A task");
+        let err_a = res_a.expect_err("superseded watch must return Err, never Ok(watch_id)");
+        assert!(
+            err_a.starts_with("[WATCHER_CANCELLED]"),
+            "expected [WATCHER_CANCELLED], got: {err_a}"
+        );
+
+        // Verify A's directory handle was dropped immediately
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        fs::remove_dir_all(dir_a.path())
+            .expect("superseded watch A must drop dir handle immediately");
+
+        // 3. Verify get_status transitions: active -> stopped -> unknown
+        let status_b = manager.get_status(id_b);
+        assert!(status_b.active);
+        assert_eq!(status_b.state, "active");
+        assert_eq!(status_b.root_path.as_deref(), Some(root_b.as_str()));
+        assert_eq!(status_b.reason, None);
+
+        assert!(manager.stop_by_id(id_b));
+        let status_b_stopped = manager.get_status(id_b);
+        assert!(!status_b_stopped.active);
+        assert_eq!(status_b_stopped.state, "stopped");
+        assert_eq!(status_b_stopped.root_path.as_deref(), Some(root_b.as_str()));
+
+        let unknown_status = manager.get_status(999_999);
+        assert!(!unknown_status.active);
+        assert_eq!(unknown_status.state, "unknown");
+        assert_eq!(unknown_status.root_path, None);
     }
 }

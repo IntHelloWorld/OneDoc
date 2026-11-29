@@ -56,6 +56,18 @@ fn format_scan_io_error(is_root: bool, prefix: &str, err: &std::io::Error) -> St
 }
 
 fn build_tree(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, String> {
+    build_tree_with_metadata(root, dir, depth, &|p: &Path| fs::metadata(p))
+}
+
+fn build_tree_with_metadata<F>(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    read_meta: &F,
+) -> Result<Vec<FileTreeNode>, String>
+where
+    F: Fn(&Path) -> std::io::Result<fs::Metadata>,
+{
     if depth > 6 {
         return Ok(Vec::new());
     }
@@ -81,15 +93,21 @@ fn build_tree(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>
         if should_ignore(&name) {
             continue;
         }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel_raw = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+        #[cfg(target_os = "windows")]
+        let rel = rel_raw.replace('\\', "/");
+        #[cfg(not(target_os = "windows"))]
+        let rel = rel_raw.into_owned();
         let full = path.to_string_lossy().to_string();
 
-        if path.is_dir() {
-            let children = build_tree(root, &path, depth + 1)?;
+        let meta = match read_meta(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format_scan_io_error(false, "读取目录项元数据失败", &e)),
+        };
+
+        if meta.is_dir() {
+            let children = build_tree_with_metadata(root, &path, depth + 1, read_meta)?;
             dirs.push(FileTreeNode {
                 name,
                 path: full,
@@ -100,14 +118,13 @@ fn build_tree(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>
                 children: Some(children),
             });
         } else if let Some(kind) = detect_kind(&path) {
-            let size = fs::metadata(&path).ok().map(|m| m.len());
             files.push(FileTreeNode {
                 name,
                 path: full,
                 relative_path: rel,
                 is_dir: false,
                 kind: kind.to_string(),
-                size,
+                size: Some(meta.len()),
                 children: None,
             });
         }
@@ -124,7 +141,7 @@ pub fn scan_workspace(root_path: &str) -> Result<Vec<FileTreeNode>, String> {
     let meta =
         fs::metadata(root).map_err(|e| format_scan_io_error(true, "工作区目录不可访问", &e))?;
     if !meta.is_dir() {
-        return Err("[WORKSPACE_NOT_FOUND] 工作区路径不是有效目录".to_string());
+        return Err("[NOT_A_DIRECTORY] 工作区路径不是有效目录".to_string());
     }
     build_tree(root, root, 0)
 }
@@ -759,29 +776,9 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempTestDir;
     use std::io::Read;
-    use uuid::Uuid;
     use zip::ZipArchive;
-
-    struct TempTestDir(PathBuf);
-
-    impl TempTestDir {
-        fn new(prefix: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("{prefix}_{}", Uuid::new_v4()));
-            fs::create_dir_all(&dir).expect("create unique temp test dir");
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempTestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn test_sample_workspace_smoke_and_docx_zip() {
@@ -872,7 +869,7 @@ mod tests {
         let missing = tmp_dir.path().join("does_not_exist");
         let missing_err = scan_workspace(&missing.to_string_lossy()).unwrap_err();
         assert!(
-            missing_err.contains("[WORKSPACE_NOT_FOUND]"),
+            missing_err.starts_with("[WORKSPACE_NOT_FOUND]"),
             "expected [WORKSPACE_NOT_FOUND], got: {missing_err}"
         );
 
@@ -880,8 +877,64 @@ mod tests {
         fs::write(&file_path, "hello").unwrap();
         let file_err = scan_workspace(&file_path.to_string_lossy()).unwrap_err();
         assert!(
-            file_err.contains("[WORKSPACE_NOT_FOUND]"),
-            "expected [WORKSPACE_NOT_FOUND] for non-dir, got: {file_err}"
+            file_err.starts_with("[NOT_A_DIRECTORY]"),
+            "expected [NOT_A_DIRECTORY] for non-dir, got: {file_err}"
+        );
+    }
+
+    #[test]
+    fn test_build_tree_propagates_non_not_found_metadata_errors_and_skips_vanished_entries() {
+        let tmp_dir = TempTestDir::new("onedoc_workspace_meta_err_test");
+        let root = tmp_dir.path();
+        let ok_file = root.join("keep.md");
+        let target_file = root.join("trouble.md");
+        fs::write(&ok_file, "# ok").unwrap();
+        fs::write(&target_file, "# trouble").unwrap();
+
+        // 1. Concurrent deletion (NotFound) of a child entry is safely skipped
+        let tree_after_vanish = build_tree_with_metadata(root, root, 0, &|p| {
+            if p == target_file {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "vanished during scan",
+                ))
+            } else {
+                fs::metadata(p)
+            }
+        })
+        .expect("vanished child entry must not fail whole scan");
+        assert_eq!(tree_after_vanish.len(), 1);
+        assert_eq!(tree_after_vanish[0].name, "keep.md");
+
+        // 2. PermissionDenied on child entry MUST fail scan instead of returning partial snapshot
+        let perm_err = build_tree_with_metadata(root, root, 0, &|p| {
+            if p == target_file {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "access denied",
+                ))
+            } else {
+                fs::metadata(p)
+            }
+        })
+        .expect_err("permission denied during metadata read must fail scan");
+        assert!(
+            perm_err.starts_with("[PERMISSION_DENIED]"),
+            "expected [PERMISSION_DENIED], got: {perm_err}"
+        );
+
+        // 3. Generic IO error on child entry MUST fail scan with [IO_ERROR]
+        let io_err = build_tree_with_metadata(root, root, 0, &|p| {
+            if p == target_file {
+                Err(std::io::Error::other("sharing violation (os error 32)"))
+            } else {
+                fs::metadata(p)
+            }
+        })
+        .expect_err("generic IO error during metadata read must fail scan");
+        assert!(
+            io_err.starts_with("[IO_ERROR]"),
+            "expected [IO_ERROR], got: {io_err}"
         );
     }
 }

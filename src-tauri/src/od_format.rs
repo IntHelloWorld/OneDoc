@@ -209,16 +209,50 @@ pub fn validate_zip_entry_path(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn read_archive_entries_safely<R: Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    filter: impl Fn(&str) -> bool,
-) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let count = archive.len();
+fn validate_archive_entry_count(count: usize) -> Result<(), String> {
     if count > MAX_ZIP_ENTRIES {
         return Err(format!(
             "安全拦截：.od 压缩包条目数 ({count}) 超过上限 ({MAX_ZIP_ENTRIES})"
         ));
     }
+    Ok(())
+}
+
+fn validate_archive_entry_size(name: &str, size: u64, label: &str) -> Result<(), String> {
+    if size > MAX_ENTRY_UNCOMPRESSED_BYTES {
+        return Err(format!("安全拦截：.od 条目 {name} {label}超过 20MB 上限"));
+    }
+    Ok(())
+}
+
+fn accumulate_archive_uncompressed_bytes(total: &mut u64, delta: u64) -> Result<(), String> {
+    *total = total.saturating_add(delta);
+    if *total > MAX_TOTAL_UNCOMPRESSED_BYTES {
+        return Err("安全拦截：.od 压缩包总解压大小超过 64MB 上限".to_string());
+    }
+    Ok(())
+}
+
+fn validate_zip_entries_for_write(
+    zip_entries: &BTreeMap<String, (Vec<u8>, CompressionMethod)>,
+) -> Result<(), String> {
+    validate_archive_entry_count(zip_entries.len())?;
+    let mut total_uncompressed: u64 = 0;
+    for (name, (bytes, _)) in zip_entries {
+        validate_zip_entry_path(name)?;
+        let size = bytes.len() as u64;
+        validate_archive_entry_size(name, size, "未压缩大小")?;
+        accumulate_archive_uncompressed_bytes(&mut total_uncompressed, size)?;
+    }
+    Ok(())
+}
+
+fn read_archive_entries_safely<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    filter: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let count = archive.len();
+    validate_archive_entry_count(count)?;
 
     let mut entries = BTreeMap::new();
     let mut total_uncompressed: u64 = 0;
@@ -237,11 +271,7 @@ fn read_archive_entries_safely<R: Read + std::io::Seek>(
         }
 
         // Pre-check declared header size
-        if entry.size() > MAX_ENTRY_UNCOMPRESSED_BYTES {
-            return Err(format!(
-                "安全拦截：.od 条目 {name} 声明解压大小超过 20MB 上限"
-            ));
-        }
+        validate_archive_entry_size(&name, entry.size(), "声明解压大小")?;
 
         if !filter(&name) {
             continue;
@@ -254,16 +284,8 @@ fn read_archive_entries_safely<R: Read + std::io::Seek>(
             .read_to_end(&mut buf)
             .map_err(|e| format!("解压 .od 条目 {name} 失败: {e}"))?;
 
-        if (buf.len() as u64) > MAX_ENTRY_UNCOMPRESSED_BYTES {
-            return Err(format!(
-                "安全拦截：.od 条目 {name} 实际解压大小超过 20MB 上限"
-            ));
-        }
-
-        total_uncompressed = total_uncompressed.saturating_add(buf.len() as u64);
-        if total_uncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES {
-            return Err("安全拦截：.od 压缩包总解压大小超过 64MB 上限".to_string());
-        }
+        validate_archive_entry_size(&name, buf.len() as u64, "实际解压大小")?;
+        accumulate_archive_uncompressed_bytes(&mut total_uncompressed, buf.len() as u64)?;
 
         entries.insert(name, buf);
     }
@@ -2320,6 +2342,10 @@ pub fn write_od_file_with_source(
         (style_json.into_bytes(), CompressionMethod::Stored),
     );
 
+    // Enforce the exact same archive entry count, per-entry 20 MiB, and total 64 MiB limits as read_od_file
+    // BEFORE building the archive or modifying any target file on disk.
+    validate_zip_entries_for_write(&zip_entries)?;
+
     let fixed_time =
         DateTime::from_date_and_time(2026, 1, 1, 0, 0, 0).unwrap_or_else(|_| DateTime::default());
     let mut cursor = Cursor::new(Vec::new());
@@ -2501,7 +2527,7 @@ pub fn compile_od_preview_base64(
 mod tests {
     use super::*;
     use crate::docx_compiler::sample_gbt9704_style;
-    use uuid::Uuid;
+    use crate::test_support::TempTestDir;
 
     const TINY_PNG_B64: &str =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -2738,8 +2764,8 @@ mod tests {
 
     #[test]
     fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_pkg_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_pkg");
+        let dir = tmp_dir.path().to_path_buf();
         let od_path = dir.join("sample.od");
         let style = sample_gbt9704_style();
 
@@ -2877,14 +2903,12 @@ mod tests {
         let lines = extract_od_plain_lines(&od_path).expect("extract_od_plain_lines failed");
         assert!(lines.iter().any(|l| l.contains("一、插图章节")));
         assert!(lines.iter().any(|l| l.contains("图1 架构图")));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_od_zip_slip_and_zip_bomb_protection() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_sec_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_sec");
+        let dir = tmp_dir.path().to_path_buf();
 
         // 1. Zip-slip with ../evil.txt
         let slip_path = dir.join("slip.od");
@@ -2949,14 +2973,12 @@ mod tests {
         for b in &xss_blocks {
             assert!(matches!(b, DocBlock::Image { src, .. } if src.is_empty()));
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_od_save_as_asset_inheritance_and_unclosed_xml_rejection() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_saveas_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_saveas");
+        let dir = tmp_dir.path().to_path_buf();
         let style = sample_gbt9704_style();
 
         let doc = DocDocument {
@@ -3022,8 +3044,6 @@ mod tests {
             }
             _ => panic!("expected table"),
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3091,8 +3111,8 @@ mod tests {
 
     #[test]
     fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_security() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_resilience_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_resilience");
+        let dir = tmp_dir.path().to_path_buf();
 
         // 1. Invalid style/overrides MUST NOT block saving user prose; warnings recorded instead
         let mut bad_style = sample_gbt9704_style();
@@ -3230,14 +3250,12 @@ mod tests {
         let sub_ws = dir.join("subws");
         fs::create_dir_all(&sub_ws).unwrap();
         assert!(read_local_image_data_uri(&secret_png, Some(&sub_ws)).is_err());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_bytes() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_recover_ok_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_recover_ok");
+        let dir = tmp_dir.path();
         let od_path = dir.join("recover_me.od");
         let style = sample_gbt9704_style();
 
@@ -3275,7 +3293,7 @@ mod tests {
             ],
         };
 
-        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(&dir))
+        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(dir))
             .expect("initial write_od_file failed");
         let original_raw_assets = load_od_assets_map(&od_path).expect("load original assets");
         assert_eq!(original_raw_assets.len(), 2);
@@ -3299,7 +3317,7 @@ mod tests {
             &edited_doc,
             &loaded.template_snapshot,
             &loaded.doc_overrides,
-            Some(&dir),
+            Some(dir),
             Some(&od_path),
             Some(&loaded.assets),
         )
@@ -3334,7 +3352,7 @@ mod tests {
             &edited_doc,
             &loaded.template_snapshot,
             &loaded.doc_overrides,
-            Some(&dir),
+            Some(dir),
             Some(&od_path),
             Some(&raw_b64_fallback),
         )
@@ -3342,14 +3360,12 @@ mod tests {
         assert_eq!(raw_b64_save.assets_written, 2);
         let raw_b64_assets = load_od_assets_map(&od_path).expect("load raw b64 recovered assets");
         assert_eq!(raw_b64_assets, original_raw_assets);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_od_recovery_save_rejects_missing_or_invalid_fallback_assets_without_writing() {
-        let dir = std::env::temp_dir().join(format!("onedoc_od_recover_err_{}", Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp_dir = TempTestDir::new("onedoc_od_recover_err");
+        let dir = tmp_dir.path();
         let od_path = dir.join("missing_assets.od");
         let style = sample_gbt9704_style();
 
@@ -3368,7 +3384,7 @@ mod tests {
             }],
         };
 
-        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(&dir))
+        write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(dir))
             .expect("initial write_od_file failed");
         let loaded = read_od_file(&od_path).expect("read_od_file failed");
         let asset_key = loaded
@@ -3388,7 +3404,7 @@ mod tests {
             &loaded.document,
             &loaded.template_snapshot,
             &loaded.doc_overrides,
-            Some(&dir),
+            Some(dir),
             Some(&od_path),
             None,
         )
@@ -3410,7 +3426,7 @@ mod tests {
             &loaded.document,
             &loaded.template_snapshot,
             &loaded.doc_overrides,
-            Some(&dir),
+            Some(dir),
             Some(&od_path),
             Some(&corrupt_fallback),
         )
@@ -3420,7 +3436,205 @@ mod tests {
             !od_path.exists(),
             "corrupt fallback asset must not write a broken .od ZIP to disk"
         );
+    }
 
-        let _ = fs::remove_dir_all(&dir);
+    #[test]
+    fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_modifying_disk()
+    {
+        let tmp_dir = TempTestDir::new("onedoc_od_write_limits");
+        let dir = tmp_dir.path();
+        let style = sample_gbt9704_style();
+
+        // 1. Near-64MiB valid .od package: adding prose pushes total (assets + doc.xml + json) > 64 MiB
+        //    MUST fail write AND leave original disk bytes untouched!
+        let od_total_path = dir.join("near_64m.od");
+        let asset_size = (16 * 1024 * 1024) - (64 * 1024); // 4 * (16 MiB - 64 KiB) = 64 MiB - 256 KiB
+        let mut fallback_near_limit: BTreeMap<String, String> = BTreeMap::new();
+        let mut near_blocks = vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("初始短正文")],
+            indent: None,
+            align: None,
+        }];
+        for idx in 0..4u8 {
+            let mut png_bytes = vec![0u8; asset_size];
+            png_bytes[0..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+            png_bytes[8] = idx;
+            let key = format!("assets/near_{idx}.png");
+            fallback_near_limit.insert(key.clone(), STANDARD.encode(&png_bytes));
+            near_blocks.push(DocBlock::Image {
+                id: format!("img-{idx}"),
+                src: key,
+                alt: None,
+                caption: None,
+                width_mm: Some(50.0),
+                align: None,
+            });
+        }
+        let near_doc = DocDocument {
+            id: "doc-near-64m".to_string(),
+            title: "接近 64MB 上限测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: near_blocks,
+        };
+        write_od_file_with_source(
+            &od_total_path,
+            &near_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+            None,
+            Some(&fallback_near_limit),
+        )
+        .expect("package slightly below 64 MiB total must write cleanly");
+        let _reopened_ok = read_od_file(&od_total_path)
+            .expect("package slightly below 64 MiB must reopen cleanly");
+        let original_total_bytes = fs::read(&od_total_path).unwrap();
+
+        // Add 300 KiB of prose: assets alone stay < 64 MiB, but total zip_entries > 64 MiB
+        let mut overflow_doc = near_doc.clone();
+        if let DocBlock::Paragraph { runs, .. } = &mut overflow_doc.blocks[0] {
+            *runs = vec![TextRun::plain("A".repeat(300 * 1024))];
+        }
+        let err_total = write_od_file_with_source(
+            &od_total_path,
+            &overflow_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+            Some(&od_total_path),
+            None,
+        )
+        .expect_err("write exceeding 64 MiB total uncompressed size must fail");
+        assert!(
+            err_total.contains("64MB"),
+            "expected 64MB limit error, got: {err_total}"
+        );
+        assert_eq!(
+            fs::read(&od_total_path).unwrap(),
+            original_total_bytes,
+            "failed total-size write must leave existing .od bytes untouched"
+        );
+
+        // Also test external-delete + fallback_assets + prose overflow does NOT create an unreadable file
+        fs::remove_file(&od_total_path).unwrap();
+        let err_recover_overflow = write_od_file_with_source(
+            &od_total_path,
+            &overflow_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+            Some(&od_total_path),
+            Some(&fallback_near_limit),
+        )
+        .expect_err("recovery write exceeding 64 MiB total must fail");
+        assert!(err_recover_overflow.contains("64MB"));
+        assert!(
+            !od_total_path.exists(),
+            "failed recovery write must not create unreadable .od on disk"
+        );
+
+        // 2. Single entry > 20 MiB (doc.xml > 20 MiB) -> MUST fail & leave existing file untouched
+        let od_single_path = dir.join("single_20m.od");
+        let small_doc = DocDocument {
+            id: "doc-single-limit".to_string(),
+            title: "单条目限制".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: vec![DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("原始内容")],
+                indent: None,
+                align: None,
+            }],
+        };
+        write_od_file(
+            &od_single_path,
+            &small_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+        )
+        .expect("initial write for single-entry test");
+        let original_single_bytes = fs::read(&od_single_path).unwrap();
+
+        let mut huge_xml_doc = small_doc.clone();
+        huge_xml_doc.blocks = vec![DocBlock::Paragraph {
+            id: "p-huge".to_string(),
+            runs: vec![TextRun::plain("X".repeat((20 * 1024 * 1024) + 1024))],
+            indent: None,
+            align: None,
+        }];
+        let err_single = write_od_file(
+            &od_single_path,
+            &huge_xml_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+        )
+        .expect_err("single doc.xml entry > 20 MiB must be rejected");
+        assert!(
+            err_single.contains("20MB"),
+            "expected 20MB limit error, got: {err_single}"
+        );
+        assert_eq!(
+            fs::read(&od_single_path).unwrap(),
+            original_single_bytes,
+            "failed 20MB write must leave existing .od bytes untouched"
+        );
+
+        // 3. Entry count > 1024 (1021 assets + 4 core entries = 1025) -> MUST fail & leave existing file untouched
+        let od_count_path = dir.join("entries_1024.od");
+        write_od_file(
+            &od_count_path,
+            &small_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+        )
+        .expect("initial write for entry-count test");
+        let original_count_bytes = fs::read(&od_count_path).unwrap();
+
+        let mut many_fallback: BTreeMap<String, String> = BTreeMap::new();
+        let mut many_blocks = Vec::with_capacity(1021);
+        for idx in 0..1021usize {
+            let key = format!("assets/item_{idx:04}.png");
+            many_fallback.insert(key.clone(), TINY_PNG_B64.to_string());
+            many_blocks.push(DocBlock::Image {
+                id: format!("img-{idx}"),
+                src: key,
+                alt: None,
+                caption: None,
+                width_mm: Some(20.0),
+                align: None,
+            });
+        }
+        let many_entries_doc = DocDocument {
+            id: "doc-count-limit".to_string(),
+            title: "条目数量限制".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-29T00:00:00Z".to_string(),
+            blocks: many_blocks,
+        };
+        let err_count = write_od_file_with_source(
+            &od_count_path,
+            &many_entries_doc,
+            &style,
+            &BTreeMap::new(),
+            Some(dir),
+            Some(&od_count_path),
+            Some(&many_fallback),
+        )
+        .expect_err("archive exceeding 1024 entries must be rejected");
+        assert!(
+            err_count.contains("1024"),
+            "expected 1024 entry limit error, got: {err_count}"
+        );
+        assert_eq!(
+            fs::read(&od_count_path).unwrap(),
+            original_count_bytes,
+            "failed entry-count write must leave existing .od bytes untouched"
+        );
     }
 }

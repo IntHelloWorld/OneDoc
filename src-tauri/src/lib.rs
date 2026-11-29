@@ -411,19 +411,6 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_validate_external_url() {
-        assert!(validate_external_url("https://claude.ai/oauth/authorize?a=1&b=2").is_ok());
-        assert!(validate_external_url("http://127.0.0.1:53692/callback").is_ok());
-        assert!(validate_external_url("file:///C:/Windows/System32").is_err());
-        assert!(validate_external_url("javascript:alert(1)").is_err());
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -435,6 +422,7 @@ pub fn run() {
             scan_workspace,
             workspace_watcher::watch_workspace,
             workspace_watcher::unwatch_workspace,
+            workspace_watcher::get_workspace_watch_status,
             read_workspace_file,
             read_text_file,
             write_text_file,
@@ -488,4 +476,51 @@ pub fn run() {
             watcher_mgr.stop_sync();
         }
     });
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use uuid::Uuid;
+
+    pub(crate) struct TempTestDir(PathBuf);
+
+    impl TempTestDir {
+        pub(crate) fn new(prefix: &str) -> Self {
+            let base = std::env::temp_dir();
+            for _ in 0..16 {
+                let dir = base.join(format!("{prefix}_{}", Uuid::new_v4()));
+                match fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("create exclusive temp test dir {dir:?}: {e}"),
+                }
+            }
+            panic!("failed to allocate exclusive temp test dir with prefix {prefix}");
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_external_url() {
+        assert!(validate_external_url("https://claude.ai/oauth/authorize?a=1&b=2").is_ok());
+        assert!(validate_external_url("http://127.0.0.1:53692/callback").is_ok());
+        assert!(validate_external_url("file:///C:/Windows/System32").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+    }
 }
