@@ -1,11 +1,12 @@
 use onedoc_lib::docx_inspector::{DocxStyleAnalysis, InferredRoleCluster};
 use onedoc_lib::docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
+use onedoc_lib::font_checker::FontCheckResult;
 use onedoc_lib::models::{
     ColorPalette, DocBlock, DocDocument, ExtractedStyleResult, FileTreeNode, HeaderFooterConfig,
     HeadingNumbering, OdManifest, OdPackagePayload, OdSaveResult, PageSetup, StyleProfile,
     TableStyleSpec, TextRun, TextStyleSpec, TypographySet, WorkspaceFileContent,
 };
-use onedoc_lib::pdf_exporter::{FontCheckResult, PdfExportResult};
+use onedoc_lib::pdf_exporter::PdfExportResult;
 use onedoc_lib::pi_sidecar::{PiSidecarExitEvent, PiSidecarStatus};
 use onedoc_lib::recovery::RecoveryDraft;
 use onedoc_lib::workspace::search::WorkspaceSearchHit;

@@ -1,0 +1,342 @@
+use crate::common::image::{classify_safe_img_src, ImageSrcKind};
+use crate::common::xml::{
+    escape_cdata_content, escape_xml_attr, escape_xml_text, escape_xml_text_with_br,
+    format_clean_f64, is_safe_color_value,
+};
+use crate::models::{DocBlock, TextRun};
+
+fn serialize_runs_xml(runs: &[TextRun]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        if run.text.is_empty()
+            && run.bold != Some(true)
+            && run.italic != Some(true)
+            && run.underline != Some(true)
+            && run.code != Some(true)
+            && run.color.is_none()
+        {
+            continue;
+        }
+        let mut s = escape_xml_text_with_br(&run.text);
+        if let Some(color) = run
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| is_safe_color_value(c))
+        {
+            s = format!("<span color=\"{}\">{}</span>", escape_xml_attr(color), s);
+        }
+        if run.code == Some(true) {
+            s = format!("<code>{}</code>", s);
+        }
+        if run.underline == Some(true) {
+            s = format!("<u>{}</u>", s);
+        }
+        if run.italic == Some(true) {
+            s = format!("<i>{}</i>", s);
+        }
+        if run.bold == Some(true) {
+            s = format!("<b>{}</b>", s);
+        }
+        out.push_str(&s);
+    }
+    out
+}
+
+pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
+    let mut out = String::with_capacity(blocks.len() * 128 + 64);
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str("<od-doc version=\"1\">\n");
+
+    for block in blocks {
+        match block {
+            DocBlock::Title { text, .. } => {
+                out.push_str(&format!(
+                    "  <od-title>{}</od-title>\n",
+                    escape_xml_text(text)
+                ));
+            }
+            DocBlock::Subtitle { text, .. } => {
+                out.push_str(&format!(
+                    "  <od-subtitle>{}</od-subtitle>\n",
+                    escape_xml_text(text)
+                ));
+            }
+            DocBlock::Heading {
+                level,
+                text,
+                num_prefix,
+                numbered,
+                ..
+            } => {
+                let lvl = (*level).clamp(1, 4);
+                let num_attr = match *numbered {
+                    Some(true) => " numbered=\"true\"",
+                    Some(false) => " numbered=\"false\"",
+                    None => "",
+                };
+                out.push_str(&format!("  <h{}{}>", lvl, num_attr));
+                if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
+                    out.push_str(&format!("<num>{}</num>", escape_xml_text(prefix)));
+                }
+                out.push_str(&escape_xml_text(text));
+                out.push_str(&format!("</h{}>\n", lvl));
+            }
+            DocBlock::Paragraph {
+                runs,
+                indent,
+                align,
+                ..
+            } => {
+                out.push_str("  <p");
+                if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" align=\"{}\"", escape_xml_attr(a)));
+                }
+                if let Some(ind) = indent {
+                    out.push_str(&format!(
+                        " indent=\"{}\"",
+                        if *ind { "true" } else { "false" }
+                    ));
+                }
+                out.push('>');
+                out.push_str(&serialize_runs_xml(runs));
+                out.push_str("</p>\n");
+            }
+            DocBlock::List { ordered, items, .. } => {
+                let tag = if *ordered { "ol" } else { "ul" };
+                out.push_str(&format!("  <{}>\n", tag));
+                for item in items {
+                    out.push_str("    <li>");
+                    out.push_str(&serialize_runs_xml(item));
+                    out.push_str("</li>\n");
+                }
+                out.push_str(&format!("  </{}>\n", tag));
+            }
+            DocBlock::Quote {
+                title,
+                text,
+                variant,
+                ..
+            } => {
+                out.push_str("  <blockquote");
+                if let Some(v) = variant.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" data-variant=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" data-title=\"{}\"", escape_xml_attr(t)));
+                }
+                out.push('>');
+                out.push_str(&escape_xml_text_with_br(text));
+                out.push_str("</blockquote>\n");
+            }
+            DocBlock::CodeBlock { language, code, .. } => {
+                out.push_str("  <pre");
+                if let Some(lang) = language.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" data-lang=\"{}\"", escape_xml_attr(lang)));
+                }
+                out.push_str("><code><![CDATA[");
+                out.push_str(&escape_cdata_content(code));
+                out.push_str("]]></code></pre>\n");
+            }
+            DocBlock::Table {
+                caption,
+                headers,
+                rows,
+                col_widths,
+                col_aligns,
+                header_runs,
+                row_runs,
+                ..
+            } => {
+                out.push_str("  <table");
+                if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
+                    let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();
+                    out.push_str(&format!(
+                        " data-col-widths=\"{}\"",
+                        escape_xml_attr(&s.join(","))
+                    ));
+                }
+                if let Some(aligns) = col_aligns.as_ref().filter(|a| !a.is_empty()) {
+                    out.push_str(&format!(
+                        " data-col-aligns=\"{}\"",
+                        escape_xml_attr(&aligns.join(","))
+                    ));
+                }
+                out.push_str(">\n");
+                if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(
+                        "    <caption>{}</caption>\n",
+                        escape_xml_text(cap)
+                    ));
+                }
+
+                let header_cols = headers
+                    .len()
+                    .max(header_runs.as_ref().map(|h| h.len()).unwrap_or(0));
+                if header_cols > 0 {
+                    out.push_str("    <thead>\n      <tr>");
+                    for c in 0..header_cols {
+                        let cell_xml = header_runs
+                            .as_ref()
+                            .and_then(|hr| hr.get(c))
+                            .filter(|r| !r.is_empty())
+                            .map(|r| serialize_runs_xml(r))
+                            .unwrap_or_else(|| {
+                                escape_xml_text_with_br(
+                                    headers.get(c).map(String::as_str).unwrap_or(""),
+                                )
+                            });
+                        out.push_str(&format!("<th>{}</th>", cell_xml));
+                    }
+                    out.push_str("</tr>\n    </thead>\n");
+                }
+
+                let row_count = rows
+                    .len()
+                    .max(row_runs.as_ref().map(|rr| rr.len()).unwrap_or(0));
+                out.push_str("    <tbody>\n");
+                for r in 0..row_count {
+                    let cols = rows
+                        .get(r)
+                        .map(|row| row.len())
+                        .unwrap_or(0)
+                        .max(
+                            row_runs
+                                .as_ref()
+                                .and_then(|rr| rr.get(r))
+                                .map(|row| row.len())
+                                .unwrap_or(0),
+                        )
+                        .max(header_cols);
+                    out.push_str("      <tr>");
+                    for c in 0..cols {
+                        let cell_xml = row_runs
+                            .as_ref()
+                            .and_then(|rr| rr.get(r))
+                            .and_then(|row| row.get(c))
+                            .filter(|runs| !runs.is_empty())
+                            .map(|runs| serialize_runs_xml(runs))
+                            .unwrap_or_else(|| {
+                                escape_xml_text_with_br(
+                                    rows.get(r)
+                                        .and_then(|row| row.get(c))
+                                        .map(String::as_str)
+                                        .unwrap_or(""),
+                                )
+                            });
+                        out.push_str(&format!("<td>{}</td>", cell_xml));
+                    }
+                    out.push_str("</tr>\n");
+                }
+                out.push_str("    </tbody>\n  </table>\n");
+            }
+            DocBlock::Image {
+                src,
+                alt,
+                caption,
+                width_mm,
+                align,
+                ..
+            } => {
+                out.push_str("  <figure");
+                if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" data-align=\"{}\"", escape_xml_attr(a)));
+                }
+                if let Some(w) = width_mm.filter(|w| w.is_finite() && *w > 0.0) {
+                    out.push_str(&format!(" data-width-mm=\"{}\"", format_clean_f64(w)));
+                }
+                let safe_src = match classify_safe_img_src(src) {
+                    Ok(ImageSrcKind::Asset(s))
+                    | Ok(ImageSrcKind::RasterDataUri(s))
+                    | Ok(ImageSrcKind::HttpUrl(s)) => s,
+                    Ok(ImageSrcKind::Empty) | Ok(ImageSrcKind::LegacyAsset(_)) | Err(_) => {
+                        String::new()
+                    }
+                };
+                out.push_str("><img src=\"");
+                out.push_str(&escape_xml_attr(&safe_src));
+                out.push('"');
+                if let Some(alt_s) = alt.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" alt=\"{}\"", escape_xml_attr(alt_s)));
+                }
+                out.push_str(" />");
+                if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(
+                        "<figcaption>{}</figcaption>",
+                        escape_xml_text(cap)
+                    ));
+                }
+                out.push_str("</figure>\n");
+            }
+            DocBlock::Toc {
+                title, max_level, ..
+            } => {
+                out.push_str("  <od-toc");
+                if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" title=\"{}\"", escape_xml_attr(t)));
+                }
+                if let Some(ml) = max_level {
+                    out.push_str(&format!(" max-level=\"{}\"", (*ml).clamp(1, 4)));
+                }
+                out.push_str(" />\n");
+            }
+            DocBlock::SectionBreak {
+                break_type,
+                orientation,
+                page_number_style,
+                page_number_start,
+                different_first_page,
+                header_text,
+                footer_text,
+                label,
+                ..
+            } => {
+                out.push_str("  <od-section-break");
+                if let Some(v) = break_type.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" break-type=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(v) = orientation.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" orientation=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(v) = page_number_style
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    out.push_str(&format!(" page-number-style=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(v) = page_number_start {
+                    out.push_str(&format!(" page-number-start=\"{}\"", v));
+                }
+                if let Some(v) = different_first_page {
+                    out.push_str(&format!(
+                        " different-first-page=\"{}\"",
+                        if *v { "true" } else { "false" }
+                    ));
+                }
+                if let Some(v) = header_text.as_deref() {
+                    out.push_str(&format!(" header-text=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(v) = footer_text.as_deref() {
+                    out.push_str(&format!(" footer-text=\"{}\"", escape_xml_attr(v)));
+                }
+                if let Some(v) = label.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" label=\"{}\"", escape_xml_attr(v)));
+                }
+                out.push_str(" />\n");
+            }
+            DocBlock::Divider { style, .. } => {
+                out.push_str("  <hr");
+                if let Some(st) = style.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!(" data-style=\"{}\"", escape_xml_attr(st)));
+                }
+                out.push_str(" />\n");
+            }
+            DocBlock::PageBreak { .. } => {
+                out.push_str("  <od-page-break />\n");
+            }
+        }
+    }
+
+    out.push_str("</od-doc>\n");
+    out
+}

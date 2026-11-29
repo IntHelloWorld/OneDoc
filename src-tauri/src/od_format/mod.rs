@@ -1,3 +1,27 @@
+mod assets;
+mod container;
 mod xml_parser;
+mod xml_parser_active;
+mod xml_parser_state;
+mod xml_writer;
 
-pub use xml_parser::*;
+pub use crate::common::image::{
+    asset_bytes_to_data_uri, classify_safe_img_src, is_strict_single_segment_asset_path,
+    read_local_image_data_uri, ImageSrcKind,
+};
+pub use crate::common::xml::is_safe_color_value;
+pub use crate::common::zip_guard::validate_zip_entry_path;
+
+pub const OD_FORMAT: &str = "onedoc-document";
+pub const OD_SCHEMA_VERSION: u32 = 1;
+
+pub use assets::load_od_assets_map;
+pub use container::{
+    extract_od_plain_lines, extract_od_text, read_od_file, write_od_file,
+    write_od_file_with_options, write_od_file_with_source, OdWriteOptions,
+};
+pub use xml_parser::od_xml_to_blocks;
+pub use xml_writer::blocks_to_od_xml;
+
+#[cfg(test)]
+mod tests;
