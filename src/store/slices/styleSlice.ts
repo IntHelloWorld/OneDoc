@@ -1,0 +1,512 @@
+import {
+  BUILTIN_STYLE_PRESETS,
+  cloneStyleProfile,
+} from "../../presets/stylePresets";
+import {
+  computeHeadingNumbers,
+  findReferencesToChangedNumbers,
+} from "../../lib/headingNumbering";
+import {
+  normalizeBlocksAgainstProfile,
+  serializeBlocksWithLineMap,
+} from "../../lib/odXmlCodec";
+import {
+  applyStyleOverrides,
+  diffStyleToOverrides,
+} from "../../lib/styleOverrides";
+import {
+  isTauriRuntime,
+  listInstalledStyles,
+  migrateLegacyStyles,
+} from "../../lib/tauriBridge";
+import type { DocDocument } from "../../types/document";
+import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type {
+  AppState,
+  StoreGet,
+  StoreSet,
+  WorkspaceRuntimeContext,
+} from "../types";
+import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
+import {
+  MAX_UNDO_STEPS,
+  isEditableDocumentKind,
+  isNonSemanticDocument,
+  serializeDocumentToRawText,
+} from "../services/documentHelpers";
+import { createDocxImportActions } from "../services/docxImportService";
+import {
+  IDENTITY_OVERRIDE_POINTERS,
+  STORAGE_LEGACY_MIGRATED_KEY,
+  computeCachedEffectiveStyle,
+  computeTemplateUpgradeBanner,
+  filterDocumentOverrides,
+  loadLocalCustomStyles,
+  markWorkspaceStylesMigrated,
+  normalizeProfileSchema,
+} from "../services/styleHelpers";
+import { createStyleLibraryActions } from "../services/styleLibraryService";
+
+export type StyleSlice = Pick<
+  AppState,
+  | "stylesLoaded"
+  | "activeStyleId"
+  | "customStyles"
+  | "templateSnapshot"
+  | "docOverrides"
+  | "templateUpgradeBanner"
+  | "pendingStyleAnalysis"
+  | "styleVersion"
+  | "getAllStyles"
+  | "getActiveStyle"
+  | "initInstalledStyles"
+  | "switchDocumentTemplate"
+  | "setActiveStyleId"
+  | "applyStyleToCurrentDoc"
+  | "resetStyleOverride"
+  | "syncUpgradedTemplate"
+  | "dismissTemplateUpgradeBanner"
+  | "saveStyleProfile"
+  | "deleteCustomStyle"
+  | "importStyleOdsDialog"
+  | "exportStyleOdsDialog"
+  | "installEmbeddedTemplate"
+  | "extractStyleFromDocxDialog"
+  | "startAnalyzeDocxForStyle"
+  | "startAnalyzeDocxForConvert"
+  | "clearPendingStyleAnalysis"
+  | "confirmExtractStyleWithMapping"
+  | "convertDocxToOd"
+>;
+
+export function createStyleSlice(
+  set: StoreSet,
+  get: StoreGet,
+  ctx: WorkspaceRuntimeContext,
+  initial: { initialStyleId: string; initialTemplateSnapshot: StyleProfile }
+): StyleSlice {
+  return {
+    stylesLoaded: false,
+    activeStyleId: initial.initialStyleId,
+    customStyles: isTauriRuntime() ? [] : loadLocalCustomStyles(),
+    templateSnapshot: initial.initialTemplateSnapshot,
+    docOverrides: {},
+    templateUpgradeBanner: null,
+    pendingStyleAnalysis: null,
+    styleVersion: 1,
+
+  getAllStyles: () => [...BUILTIN_STYLE_PRESETS, ...get().customStyles],
+
+  getActiveStyle: () => {
+    const { templateSnapshot, docOverrides } = get();
+    return computeCachedEffectiveStyle(templateSnapshot, docOverrides);
+  },
+
+  initInstalledStyles: async () => {
+    if (!isTauriRuntime()) {
+      set({
+        customStyles: loadLocalCustomStyles(),
+        stylesLoaded: true,
+      });
+      return;
+    }
+
+    try {
+      let alreadyMigrated = false;
+      try {
+        alreadyMigrated = localStorage.getItem(STORAGE_LEGACY_MIGRATED_KEY) === "true";
+      } catch {
+        alreadyMigrated = false;
+      }
+
+      if (!alreadyMigrated) {
+        const legacyLocal = loadLocalCustomStyles();
+        const ws = get().workspacePath;
+        let migrationOk = true;
+        if (legacyLocal.length > 0 || ws) {
+          try {
+            await migrateLegacyStyles(legacyLocal, ws);
+            if (ws) markWorkspaceStylesMigrated(ws);
+          } catch (err) {
+            migrationOk = false;
+            console.error("[useAppStore] Legacy local style migration failed:", err);
+            get().showToast(
+              "error",
+              `旧版样式迁移失败（将在下次启动时重试）：${String(err)}`
+            );
+          }
+        }
+        if (migrationOk) {
+          try {
+            localStorage.setItem(STORAGE_LEGACY_MIGRATED_KEY, "true");
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const installed = await listInstalledStyles();
+      const allStyles = [...BUILTIN_STYLE_PRESETS, ...installed];
+      const state = get();
+      const banner =
+        state.activeFileKind === "od"
+          ? computeTemplateUpgradeBanner(
+              state.templateSnapshot,
+              state.docOverrides,
+              allStyles
+            )
+          : state.templateUpgradeBanner;
+
+      set({
+        customStyles: installed,
+        stylesLoaded: true,
+        templateUpgradeBanner: banner,
+      });
+    } catch (e) {
+      set({ stylesLoaded: true });
+      get().showToast("error", `加载本机样式模板库失败: ${String(e)}`);
+    }
+  },
+
+  switchDocumentTemplate: (styleId, opts) => {
+    const all = get().getAllStyles();
+    const target = all.find((s) => s.id === styleId);
+    if (!target) {
+      get().showToast("error", `未找到目标样式模板: ${styleId}`);
+      return;
+    }
+
+    const nextSnap = cloneStyleProfile(normalizeProfileSchema(target));
+    const keepOverrides = opts?.keepOverrides ?? true;
+    let nextOverrides: DocStyleOverrides = {};
+    let clearedIncompatible = false;
+
+    if (keepOverrides && Object.keys(get().docOverrides).length > 0) {
+      const candidate = filterDocumentOverrides(get().docOverrides);
+      const probe = applyStyleOverrides(nextSnap, candidate);
+      const cleaned: DocStyleOverrides = {};
+      const orphanSet = new Set(probe.orphanPointers);
+      for (const [k, v] of Object.entries(candidate)) {
+        if (!orphanSet.has(k)) {
+          cleaned[k] = v;
+        }
+      }
+      const recheck = applyStyleOverrides(nextSnap, cleaned);
+      if (recheck.validationError) {
+        nextOverrides = {};
+        clearedIncompatible = true;
+      } else {
+        nextOverrides = cleaned;
+      }
+    }
+
+    const prevStyle = get().getActiveStyle();
+    const effective = computeCachedEffectiveStyle(nextSnap, nextOverrides);
+    const curDoc = get().document;
+    const kind = get().activeFileKind;
+    const skipDocMutation = isNonSemanticDocument(kind, get().activeFileName);
+
+    const norm = skipDocMutation
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc: DocDocument = skipDocMutation
+      ? curDoc
+      : {
+          ...curDoc,
+          styleProfileId: nextSnap.id,
+          blocks: norm.blocks,
+          updatedAt: blocksChanged ? new Date().toISOString() : curDoc.updatedAt,
+        };
+
+    const prevNumbers = skipDocMutation
+      ? new Map<string, string>()
+      : computeHeadingNumbers(curDoc.blocks, prevStyle.numbering);
+    const nextNumbers = skipDocMutation
+      ? new Map<string, string>()
+      : computeHeadingNumbers(norm.blocks, effective.numbering);
+    const refHits =
+      !skipDocMutation &&
+      prevStyle.numbering.enabled &&
+      effective.numbering.enabled
+        ? findReferencesToChangedNumbers(norm.blocks, prevNumbers, nextNumbers)
+        : [];
+
+    const nextOdXml = skipDocMutation
+      ? get().odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: effective }).xml;
+
+    set({
+      activeStyleId: nextSnap.id,
+      templateSnapshot: nextSnap,
+      docOverrides: nextOverrides,
+      templateUpgradeBanner: null,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText: skipDocMutation
+        ? get().rawText
+        : serializeDocumentToRawText(nextDoc, kind),
+      undoStack: blocksChanged
+        ? [...get().undoStack.slice(-(MAX_UNDO_STEPS - 1)), curDoc]
+        : get().undoStack,
+      redoStack: blocksChanged ? [] : get().redoStack,
+      lastRenumberRefHits: refHits,
+      styleVersion: get().styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: get().docContentVersion + 1 }
+        : {}),
+      ...(!skipDocMutation ? { editRevision: get().editRevision + 1 } : {}),
+      isDirty:
+        !skipDocMutation &&
+        (kind === "od" || (blocksChanged && isEditableDocumentKind(kind)))
+          ? true
+          : get().isDirty,
+    });
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
+
+    if (refHits.length > 0) {
+      get().showToast(
+        "info",
+        `已切换模板「${nextSnap.name}」，注意有 ${refHits.length} 处正文交叉引用可能已变化（如“${refHits[0].referenceText}”）`
+      );
+    } else if (clearedIncompatible) {
+      get().showToast(
+        "info",
+        `已切换模板「${nextSnap.name}」（原文档不兼容的局部样式覆写已重置）`
+      );
+    }
+  },
+
+  setActiveStyleId: (styleId) => {
+    get().switchDocumentTemplate(styleId);
+  },
+
+  applyStyleToCurrentDoc: (editedProfile) => {
+    const snap = get().templateSnapshot;
+    const rawOverrides = diffStyleToOverrides(snap, editedProfile);
+    const nextOverrides = filterDocumentOverrides(rawOverrides);
+    const applied = applyStyleOverrides(snap, nextOverrides);
+    if (applied.validationError) {
+      get().showToast("error", `文档样式校验失败：${applied.validationError}`);
+      return false;
+    }
+
+    const state = get();
+    const kind = state.activeFileKind;
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
+    const curDoc = state.document;
+    const norm = skipDocMutation
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, applied.effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = skipDocMutation
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, {
+          profile: applied.effective,
+        }).xml;
+
+    set({
+      docOverrides: nextOverrides,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !skipDocMutation
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
+      isDirty:
+        !skipDocMutation && isEditableDocumentKind(kind)
+          ? true
+          : state.isDirty,
+    });
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
+    return true;
+  },
+
+  resetStyleOverride: (pointer) => {
+    const state = get();
+    const kind = state.activeFileKind;
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
+    const curDoc = state.document;
+
+    let nextOverrides: DocStyleOverrides;
+    let nextEffective: StyleProfile;
+    if (!pointer) {
+      nextOverrides = {};
+      nextEffective = state.templateSnapshot;
+    } else {
+      const candidate = { ...state.docOverrides };
+      if (!(pointer in candidate)) return;
+      delete candidate[pointer];
+      const check = applyStyleOverrides(state.templateSnapshot, candidate);
+      if (check.validationError) {
+        get().showToast(
+          "error",
+          `无法单独撤销该覆写（与其余覆写组合后非法：${check.validationError}），请先撤销关联参数或恢复全部模板默认`
+        );
+        return;
+      }
+      nextOverrides = candidate;
+      nextEffective = check.effective;
+    }
+
+    const norm = skipDocMutation
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = skipDocMutation
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, { profile: nextEffective })
+          .xml;
+
+    set({
+      docOverrides: nextOverrides,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !skipDocMutation
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
+      isDirty:
+        !skipDocMutation && isEditableDocumentKind(kind)
+          ? true
+          : state.isDirty,
+    });
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
+  },
+
+  syncUpgradedTemplate: (resolutions) => {
+    const banner = get().templateUpgradeBanner;
+    if (!banner) return false;
+
+    const latest = get()
+      .getAllStyles()
+      .find((s) => s.id === banner.templateId);
+    if (!latest) {
+      set({ templateUpgradeBanner: null });
+      get().showToast("error", "未在本机模板库中找到对应的升级模板");
+      return false;
+    }
+
+    const nextSnap = cloneStyleProfile(normalizeProfileSchema(latest));
+    const candidateOverrides: DocStyleOverrides = { ...get().docOverrides };
+    for (const conflict of banner.conflicts) {
+      const choice = resolutions?.[conflict.pointer] ?? "override";
+      if (choice === "template") {
+        delete candidateOverrides[conflict.pointer];
+      }
+    }
+
+    // Prune orphan pointers and validate merged profile geometry & typography
+    const probe = applyStyleOverrides(nextSnap, candidateOverrides);
+    const orphanSet = new Set(probe.orphanPointers);
+    const pruned: DocStyleOverrides = {};
+    for (const [k, v] of Object.entries(candidateOverrides)) {
+      if (!orphanSet.has(k) && !IDENTITY_OVERRIDE_POINTERS.has(k)) {
+        pruned[k] = v;
+      }
+    }
+
+    const validated = applyStyleOverrides(nextSnap, pruned);
+    if (validated.validationError) {
+      get().showToast(
+        "error",
+        `模板升级合并校验失败，已拒绝应用：${validated.validationError}`
+      );
+      return false;
+    }
+
+    // Minimize overrides against upgraded template snapshot
+    const minimalOverrides = filterDocumentOverrides(
+      diffStyleToOverrides(nextSnap, validated.effective)
+    );
+    const finalCheck = applyStyleOverrides(nextSnap, minimalOverrides);
+    if (finalCheck.validationError) {
+      get().showToast(
+        "error",
+        `模板升级合并校验失败，已拒绝应用：${finalCheck.validationError}`
+      );
+      return false;
+    }
+
+    const state = get();
+    const kind = state.activeFileKind;
+    const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
+    const curDoc = state.document;
+    const norm = skipDocMutation
+      ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+      : normalizeBlocksAgainstProfile(curDoc.blocks, finalCheck.effective, {
+          migrateLegacyNum: true,
+        });
+    const blocksChanged = norm.blocks !== curDoc.blocks;
+    const nextDoc = blocksChanged
+      ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
+      : curDoc;
+    const nextOdXml = skipDocMutation
+      ? state.odDocXml
+      : serializeBlocksWithLineMap(nextDoc.blocks, {
+          profile: finalCheck.effective,
+        }).xml;
+
+    set({
+      templateSnapshot: nextSnap,
+      docOverrides: minimalOverrides,
+      activeStyleId: nextSnap.id,
+      templateUpgradeBanner: null,
+      document: nextDoc,
+      odDocXml: nextOdXml,
+      rawText:
+        blocksChanged && !skipDocMutation
+          ? serializeDocumentToRawText(nextDoc, kind)
+          : state.rawText,
+      styleVersion: state.styleVersion + 1,
+      ...(blocksChanged
+        ? { docContentVersion: state.docContentVersion + 1 }
+        : {}),
+      ...(!skipDocMutation ? { editRevision: state.editRevision + 1 } : {}),
+      isDirty:
+        !skipDocMutation && isEditableDocumentKind(kind)
+          ? true
+          : state.isDirty,
+    });
+    if (!skipDocMutation) {
+      scheduleAutoSaveIfNeeded(get);
+    }
+    get().showToast("success", `已同步模板「${nextSnap.name}」的最新更新`);
+    return true;
+  },
+
+  dismissTemplateUpgradeBanner: () => set({ templateUpgradeBanner: null }),
+
+
+    ...createStyleLibraryActions(set, get),
+    ...createDocxImportActions(set, get, ctx),
+  };
+}

@@ -1,0 +1,299 @@
+import type {
+  AgentMessage,
+  AttachedContextFile,
+  AuthUiState,
+  PiSidecarStatus,
+  ProviderCatalogItem,
+  ProviderConfig,
+  SessionSummary,
+} from "../types/agent";
+import type {
+  DocBlock,
+  DocDocument,
+  LintReport,
+  OdManifest,
+  OdSaveResult,
+  PdfExportResult,
+  PendingDiff,
+} from "../types/document";
+import type {
+  DocStyleOverrides,
+  DocxStyleAnalysis,
+  StyleOverrideConflict,
+  StyleProfile,
+} from "../types/style";
+import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
+import type { ChangedNumberReferenceHit } from "../lib/headingNumbering";
+import type {
+  FileSaveCoordinator,
+  SaveWriteIntent,
+  WorkspaceScanCoordinator,
+  WorkspaceScanError,
+  WorkspaceWatchDegraded,
+} from "../lib/workspaceSync";
+
+export interface OdRecoveryDraft {
+  path: string | null;
+  docId: string;
+  xml: string;
+  savedAt: string;
+  baseUpdatedAt?: string;
+  editRevision?: number;
+}
+
+export interface ToastNotice {
+  id: number;
+  type: "success" | "error" | "info";
+  text: string;
+}
+
+export interface TemplateUpgradeBanner {
+  templateId: string;
+  templateName: string;
+  conflicts: StyleOverrideConflict[];
+}
+
+export interface PendingStyleAnalysis {
+  sourcePath: string;
+  mode: "extract" | "convert";
+  analysis: DocxStyleAnalysis;
+}
+
+export interface OpenFileNodeOptions {
+  requireCleanSource?: boolean;
+  expectedSource?: {
+    docId: string;
+    path: string | null;
+    editRevision: number;
+  };
+}
+
+export interface AppState {
+  workspacePath: string | null;
+  fileTree: FileTreeNode[];
+  workspaceScanError: WorkspaceScanError | null;
+  workspaceWatchDegraded: WorkspaceWatchDegraded | null;
+  workspaceWatchNonce: number;
+  activeFilePath: string | null;
+  activeFileName: string;
+  activeFileKind: FileKind | "welcome";
+  activeFileDeletedOnDisk: boolean;
+  activeFileSyncUncertain: boolean;
+  editRevision: number;
+  document: DocDocument;
+  rawText: string;
+  isDirty: boolean;
+  viewMode: ViewMode;
+  zoom: number;
+  docContentVersion: number;
+  styleVersion: number;
+
+  stylesLoaded: boolean;
+  activeStyleId: string;
+  customStyles: StyleProfile[];
+  templateSnapshot: StyleProfile;
+  docOverrides: DocStyleOverrides;
+  odManifest: OdManifest | null;
+  odDocXml: string;
+  odAssets: Record<string, string>;
+  odCorruptError: string | null;
+  pendingOdRecoveryDraft: OdRecoveryDraft | null;
+  templateUpgradeBanner: TemplateUpgradeBanner | null;
+  pendingStyleAnalysis: PendingStyleAnalysis | null;
+  lastRenumberRefHits: ChangedNumberReferenceHit[];
+
+  pendingDiff: PendingDiff | null;
+  undoStack: DocDocument[];
+  redoStack: DocDocument[];
+  selectedBlockIds: string[];
+
+  autoSaveEnabled: boolean;
+  lastSavedAt: string | null;
+  pendingSwitchNode: FileTreeNode | null;
+  scrollToBlockId: { id: string; nonce: number } | null;
+
+  findReplaceOpen: boolean;
+  findReplaceMode: "find" | "replace";
+  findQuery: string;
+  replaceQuery: string;
+
+  lintReport: LintReport | null;
+  lintRunning: boolean;
+
+  sidebarTab: "files" | "outline" | "lint";
+  printRequestedNonce: number;
+
+  attachedFiles: AttachedContextFile[];
+  messages: AgentMessage[];
+  sessions: SessionSummary[];
+  activeSessionId: string | null;
+  isAgentRunning: boolean;
+  activeRequestId: string | null;
+  providerConfig: ProviderConfig;
+  piSidecarStatus: PiSidecarStatus;
+  queuedSteerCount: number;
+  providerCatalog: ProviderCatalogItem[];
+  authFilePath: string;
+  authFlow: AuthUiState | null;
+
+  styleStudioOpen: boolean;
+  settingsOpen: boolean;
+  toast: ToastNotice | null;
+
+  showToast: (type: ToastNotice["type"], text: string) => void;
+  clearToast: () => void;
+
+  getAllStyles: () => StyleProfile[];
+  getActiveStyle: () => StyleProfile;
+
+  setViewMode: (mode: ViewMode) => void;
+  setZoom: (zoom: number) => void;
+  setStyleStudioOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setProviderConfig: (cfg: ProviderConfig) => void;
+  setAutoSaveEnabled: (enabled: boolean) => void;
+  setSidebarTab: (tab: "files" | "outline" | "lint") => void;
+  requestScrollToBlock: (blockId: string) => void;
+  triggerPrintFallback: () => void;
+
+  setFindReplaceOpen: (open: boolean, mode?: "find" | "replace") => void;
+  setFindQuery: (query: string) => void;
+  setReplaceQuery: (query: string) => void;
+  replaceAllInDocument: (
+    find: string,
+    replace: string,
+    caseSensitive?: boolean
+  ) => number;
+
+  runDocumentLint: () => Promise<LintReport>;
+  applyLintAutoFix: (issueIds?: string[]) => number;
+  renumberCurrentDocument: () => number;
+
+  initInstalledStyles: () => Promise<void>;
+  setActiveStyleId: (styleId: string) => void;
+  switchDocumentTemplate: (
+    styleId: string,
+    opts?: { keepOverrides?: boolean; autoRenumber?: boolean }
+  ) => void;
+  applyStyleToCurrentDoc: (editedProfile: StyleProfile) => boolean;
+  resetStyleOverride: (pointer?: string) => void;
+  syncUpgradedTemplate: (
+    resolutions?: Record<string, "override" | "template">
+  ) => boolean;
+  dismissTemplateUpgradeBanner: () => void;
+  saveStyleProfile: (profile: StyleProfile) => Promise<StyleProfile | null>;
+  deleteCustomStyle: (styleId: string) => Promise<void>;
+  importStyleOdsDialog: () => Promise<StyleProfile | null>;
+  exportStyleOdsDialog: (profile: StyleProfile) => Promise<string | null>;
+  installEmbeddedTemplate: () => Promise<StyleProfile | null>;
+  extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
+  startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
+  startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;
+  clearPendingStyleAnalysis: () => void;
+  confirmExtractStyleWithMapping: (
+    profileName: string,
+    mapping: Record<string, string>
+  ) => Promise<StyleProfile | null>;
+  convertDocxToOd: (
+    docxPath: string,
+    targetStyle: StyleProfile,
+    roleOverrides?: Record<string, string>,
+    outputName?: string
+  ) => Promise<string | null>;
+
+  toggleBlockSelection: (blockId: string, multi?: boolean) => void;
+  clearSelection: () => void;
+  insertBlockAfterSelected: (block: DocBlock) => void;
+  updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
+  updateRawText: (text: string) => void;
+  updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;
+  flushOdRecoveryDraft: () => void;
+  restoreOdRecoveryDraft: () => void;
+  discardOdRecoveryDraft: () => void;
+  undo: () => void;
+  redo: () => void;
+
+  applyAgentProposal: (
+    summary: string,
+    proposedBlocks: DocBlock[],
+    newTitle?: string
+  ) => void;
+  acceptDiffEntry: (key: string) => void;
+  rejectDiffEntry: (key: string) => void;
+  acceptAllDiffs: () => void;
+  rejectAllDiffs: () => void;
+
+  openWorkspaceDialog: () => Promise<void>;
+  loadWorkspace: (path: string) => Promise<void>;
+  refreshFileTree: () => Promise<void>;
+  setWorkspaceWatchDegraded: (degraded: WorkspaceWatchDegraded | null) => void;
+  retryWorkspaceWatch: () => void;
+  createDemoWorkspace: () => Promise<void>;
+  openFileNode: (
+    node: FileTreeNode,
+    opts?: OpenFileNodeOptions
+  ) => Promise<void>;
+  requestOpenFileNode: (node: FileTreeNode) => Promise<void>;
+  confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
+  createNewDocumentFile: (
+    name: string,
+    kind?: "od" | "md" | "txt"
+  ) => Promise<void>;
+  writeManagedOdFile: (params: {
+    targetPath: string;
+    doc: DocDocument;
+    templateSnapshot: StyleProfile;
+    docOverrides?: DocStyleOverrides | null;
+    workspaceRoot?: string | null;
+    createNew?: boolean;
+  }) => Promise<OdSaveResult>;
+  importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
+  saveActiveFile: (opts?: {
+    silent?: boolean;
+    intent?: SaveWriteIntent;
+  }) => Promise<boolean>;
+  exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
+  exportActivePdf: (explicitPath?: string) => Promise<PdfExportResult | null>;
+  exportActiveRedlineDocx: (explicitPath?: string) => Promise<string | null>;
+
+  attachContextFile: (file: AttachedContextFile) => void;
+  detachContextFile: (path: string) => void;
+  addMessage: (msg: AgentMessage) => void;
+  updateMessage: (id: string, patch: Partial<AgentMessage>) => void;
+  setMessages: (messages: AgentMessage[]) => void;
+  clearMessages: () => void;
+  setSessions: (sessions: SessionSummary[]) => void;
+  setActiveSessionId: (sessionId: string | null) => void;
+  setAgentRunning: (running: boolean, requestId?: string | null) => void;
+  setPiSidecarStatus: (status: PiSidecarStatus) => void;
+  setQueuedSteerCount: (count: number) => void;
+  setProviderCatalog: (
+    catalog: ProviderCatalogItem[],
+    authFilePath: string
+  ) => void;
+  setAuthFlow: (
+    flow: AuthUiState | null | ((prev: AuthUiState | null) => AuthUiState | null)
+  ) => void;
+}
+
+export type StoreSet = (
+  partial:
+    | AppState
+    | Partial<AppState>
+    | ((state: AppState) => AppState | Partial<AppState>)
+) => void;
+
+export type StoreGet = () => AppState;
+
+export interface CommittedSaveMarker {
+  docId: string;
+  path: string;
+  revision: number;
+}
+
+export interface WorkspaceRuntimeContext {
+  fileSaveCoordinator: FileSaveCoordinator;
+  workspaceScanCoordinator: WorkspaceScanCoordinator;
+  openSwitchSeq: number;
+  lastCommittedSave: CommittedSaveMarker | null;
+}

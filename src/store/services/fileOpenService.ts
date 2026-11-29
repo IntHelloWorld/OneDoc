@@ -1,0 +1,416 @@
+import { astToMarkdown, markdownToAst } from "../../lib/markdownCodec";
+import {
+  normalizeBlocksAgainstProfile,
+  odXmlToBlocks,
+  reconcileBlockIds,
+  serializeBlocksWithLineMap,
+} from "../../lib/odXmlCodec";
+import { pathsEqual } from "../../lib/pathUtils";
+import {
+  isTauriRuntime,
+  readOdFile,
+  readWorkspaceFile,
+} from "../../lib/tauriBridge";
+import type { DocBlock, DocDocument } from "../../types/document";
+import type {
+  AppState,
+  OdRecoveryDraft,
+  StoreGet,
+  StoreSet,
+  WorkspaceRuntimeContext,
+} from "../types";
+import { cancelAutoSaveTimer } from "./autoSaveController";
+import {
+  createEmptyExternalDoc,
+  createUniqueDocId,
+} from "./documentHelpers";
+import {
+  cancelOdRecoveryTimer,
+  clearOdRecoveryDraft,
+  readOdRecoveryDraft,
+} from "./odRecoveryStorage";
+import { storeEvents } from "./storeEvents";
+import {
+  computeCachedEffectiveStyle,
+  computeTemplateUpgradeBanner,
+  filterDocumentOverrides,
+  normalizeProfileSchema,
+} from "./styleHelpers";
+
+export type FileOpenActions = Pick<AppState, "openFileNode">;
+
+export function createFileOpenActions(
+  set: StoreSet,
+  get: StoreGet,
+  ctx: WorkspaceRuntimeContext
+): FileOpenActions {
+  return {
+  openFileNode: async (node, opts) => {
+    if (node.isDir || !isTauriRuntime()) return;
+    const mySeq = ++ctx.openSwitchSeq;
+    const startState = get();
+    const expectedSource = opts?.expectedSource ?? {
+      docId: startState.document.id,
+      path: startState.activeFilePath,
+      editRevision: startState.editRevision,
+    };
+    const requireCleanSource = Boolean(opts?.requireCleanSource);
+
+    const verifyReadyToCommit = (): boolean => {
+      if (mySeq !== ctx.openSwitchSeq) {
+        return false;
+      }
+      const latest = get();
+      const sameDoc = latest.document.id === expectedSource.docId;
+      const samePath =
+        expectedSource.path === null
+          ? latest.activeFilePath === null
+          : pathsEqual(latest.activeFilePath, expectedSource.path);
+      const sameRev = latest.editRevision === expectedSource.editRevision;
+      const cleanSatisfied =
+        !requireCleanSource ||
+        (!latest.isDirty &&
+          !latest.odCorruptError &&
+          !ctx.fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath));
+      if (!sameDoc || !samePath || !sameRev || !cleanSatisfied) {
+        get().showToast(
+          "info",
+          "当前文档在切换期间产生了新的未保存编辑，已中止切换以保留修改"
+        );
+        return false;
+      }
+      cancelAutoSaveTimer();
+      cancelOdRecoveryTimer();
+      ctx.lastCommittedSave = null;
+      return true;
+    };
+
+    try {
+      // Pure-source OneDoc .od container
+      if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
+        const payload = await readOdFile(node.path);
+        const templateSnapshot = normalizeProfileSchema(payload.templateSnapshot);
+        const docOverrides = filterDocumentOverrides(payload.docOverrides ?? {});
+        const effectiveStyle = computeCachedEffectiveStyle(
+          templateSnapshot,
+          docOverrides
+        );
+
+        let loadedDoc = payload.document;
+        let loadedXml = payload.docXml;
+        const corruptError: string | null = payload.error ?? null;
+        let legacyNumMismatches = 0;
+
+        if (!corruptError) {
+          const existingIds = new Set(payload.document.blocks.map((b) => b.id));
+          const parsed = odXmlToBlocks(payload.docXml, {
+            numbering: effectiveStyle.numbering,
+            profile: effectiveStyle,
+            existingIds,
+          });
+          if (!parsed.error) {
+            const norm = normalizeBlocksAgainstProfile(
+              parsed.blocks,
+              effectiveStyle,
+              { migrateLegacyNum: true }
+            );
+            const reconciled = reconcileBlockIds(
+              payload.document.blocks,
+              norm.blocks
+            );
+            legacyNumMismatches = norm.legacyNumMismatches;
+            loadedDoc = {
+              ...payload.document,
+              blocks: reconciled,
+            };
+            loadedXml = serializeBlocksWithLineMap(reconciled, {
+              profile: effectiveStyle,
+            }).xml;
+          } else {
+            const norm = normalizeBlocksAgainstProfile(
+              payload.document.blocks,
+              effectiveStyle,
+              { migrateLegacyNum: true }
+            );
+            legacyNumMismatches = norm.legacyNumMismatches;
+            loadedDoc = {
+              ...payload.document,
+              blocks: norm.blocks,
+            };
+            loadedXml = serializeBlocksWithLineMap(norm.blocks, {
+              profile: effectiveStyle,
+            }).xml;
+          }
+        }
+
+        if (!verifyReadyToCommit()) {
+          return;
+        }
+
+        // Check whether a newer unsaved source-mode recovery draft exists for this .od file
+        const existingDraft = readOdRecoveryDraft(
+          payload.path,
+          payload.manifest.docId
+        );
+        let pendingDraft: OdRecoveryDraft | null = null;
+        if (existingDraft) {
+          const diskTs = Date.parse(payload.manifest.updatedAt || "");
+          const draftTs = Date.parse(existingDraft.savedAt || "");
+          const isNewer =
+            existingDraft.xml !== payload.docXml &&
+            (Number.isNaN(diskTs) || (!Number.isNaN(draftTs) && draftTs > diskTs));
+          if (isNewer) {
+            pendingDraft = existingDraft;
+          } else {
+            clearOdRecoveryDraft(payload.path, payload.manifest.docId);
+          }
+        }
+
+        const banner = computeTemplateUpgradeBanner(
+          templateSnapshot,
+          docOverrides,
+          get().getAllStyles()
+        );
+
+        set((state) => ({
+          activeFilePath: payload.path,
+          activeFileName: node.name,
+          activeFileKind: "od",
+          activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
+          document: loadedDoc,
+          rawText: astToMarkdown(loadedDoc),
+          activeStyleId: templateSnapshot.id,
+          templateSnapshot,
+          docOverrides,
+          odManifest: payload.manifest,
+          odDocXml: loadedXml,
+          odAssets: payload.assets ?? {},
+          odCorruptError: corruptError,
+          pendingOdRecoveryDraft: pendingDraft,
+          templateUpgradeBanner: banner,
+          lastRenumberRefHits: [],
+          viewMode: corruptError ? "source" : state.viewMode,
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          styleVersion: state.styleVersion + 1,
+          editRevision: state.editRevision + 1,
+          isDirty: false,
+        }));
+        storeEvents.emit("document:switched", { docKey: payload.path });
+
+        if (pendingDraft) {
+          get().showToast(
+            "info",
+            corruptError
+              ? "检测到上次未修复完成的 doc.xml 源码恢复草稿（比磁盘文件更新），可选择恢复草稿继续修复"
+              : "检测到更新的 doc.xml 本地恢复草稿，可选择恢复草稿或丢弃"
+          );
+        } else if (corruptError) {
+          get().showToast(
+            "error",
+            `doc.xml 存在语法错误，已自动切换至源码模式供修复：${corruptError}`
+          );
+        } else if (legacyNumMismatches > 0) {
+          get().showToast(
+            "info",
+            `已打开 ${node.name}，并按当前自动编号规则统一 ${legacyNumMismatches} 处旧版标题编号`
+          );
+        } else if (payload.warnings.length > 0) {
+          get().showToast(
+            "info",
+            `打开 ${node.name} 存在 ${payload.warnings.length} 条提示：${payload.warnings[0]}`
+          );
+        }
+        return;
+      }
+
+      const res = await readWorkspaceFile(node.path);
+      if (res.kind === "docx") {
+        if (!verifyReadyToCommit()) {
+          return;
+        }
+        set((state) => ({
+          activeFilePath: res.path,
+          activeFileName: res.name,
+          activeFileKind: "docx",
+          activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
+          document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
+          rawText: "",
+          docOverrides: {},
+          odManifest: null,
+          odDocXml: "",
+          odAssets: {},
+          odCorruptError: null,
+          pendingOdRecoveryDraft: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
+          isDirty: false,
+        }));
+        storeEvents.emit("document:switched", { docKey: res.path });
+        return;
+      }
+
+      if (res.kind === "pdf") {
+        if (!verifyReadyToCommit()) {
+          return;
+        }
+        set((state) => ({
+          activeFilePath: res.path,
+          activeFileName: res.name,
+          activeFileKind: "pdf",
+          activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
+          document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
+          rawText: res.content,
+          docOverrides: {},
+          odManifest: null,
+          odDocXml: "",
+          odAssets: {},
+          odCorruptError: null,
+          pendingOdRecoveryDraft: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
+          isDirty: false,
+        }));
+        storeEvents.emit("document:switched", { docKey: res.path });
+        return;
+      }
+
+      if (res.kind === "txt") {
+        const isJson = res.name.toLowerCase().endsWith(".json");
+        const activeStyle = get().getActiveStyle();
+        let doc: DocDocument;
+        let nextOdXml = "";
+        if (isJson) {
+          doc = createEmptyExternalDoc("json", res.name, get().activeStyleId);
+        } else {
+          const lines = res.content.replace(/\r\n/g, "\n").split("\n");
+          const rawBlocks: DocBlock[] = lines
+            .filter((l) => l.trim().length > 0)
+            .map((l, idx) => ({
+              type: "paragraph",
+              id: `txt-${idx}`,
+              runs: [{ text: l }],
+              indent: false,
+            }));
+          const norm = normalizeBlocksAgainstProfile(rawBlocks, activeStyle, {
+            migrateLegacyNum: true,
+          });
+          doc = {
+            id: createUniqueDocId("txt"),
+            title: res.name.replace(/\.txt$/i, ""),
+            styleProfileId: get().activeStyleId,
+            updatedAt: new Date().toISOString(),
+            blocks: norm.blocks,
+          };
+          nextOdXml = serializeBlocksWithLineMap(doc.blocks, {
+            profile: activeStyle,
+          }).xml;
+        }
+        if (!verifyReadyToCommit()) {
+          return;
+        }
+        set((state) => ({
+          activeFilePath: res.path,
+          activeFileName: res.name,
+          activeFileKind: "txt",
+          activeFileDeletedOnDisk: false,
+          activeFileSyncUncertain: false,
+          document: doc,
+          rawText: res.content,
+          viewMode: "source",
+          odManifest: null,
+          odDocXml: nextOdXml,
+          odAssets: {},
+          odCorruptError: null,
+          pendingOdRecoveryDraft: null,
+          templateUpgradeBanner: null,
+          lastRenumberRefHits: [],
+          pendingDiff: null,
+          pendingSwitchNode: null,
+          selectedBlockIds: [],
+          undoStack: [],
+          redoStack: [],
+          lintReport: null,
+          docContentVersion: state.docContentVersion + 1,
+          editRevision: state.editRevision + 1,
+          isDirty: false,
+        }));
+        storeEvents.emit("document:switched", { docKey: res.path });
+        return;
+      }
+
+      // Markdown
+      const activeStyle = get().getActiveStyle();
+      const parsedMd = markdownToAst(
+        res.content,
+        res.name.replace(/\.(md|markdown)$/i, ""),
+        get().activeStyleId
+      );
+      const normMd = normalizeBlocksAgainstProfile(parsedMd.blocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
+      const doc: DocDocument = { ...parsedMd, blocks: normMd.blocks };
+      if (!verifyReadyToCommit()) {
+        return;
+      }
+      set((state) => ({
+        activeFilePath: res.path,
+        activeFileName: res.name,
+        activeFileKind: "md",
+        activeFileDeletedOnDisk: false,
+        activeFileSyncUncertain: false,
+        document: doc,
+        rawText: res.content,
+        odManifest: null,
+        odDocXml: serializeBlocksWithLineMap(doc.blocks, {
+          profile: activeStyle,
+        }).xml,
+        odAssets: {},
+        odCorruptError: null,
+        pendingOdRecoveryDraft: null,
+        templateUpgradeBanner: null,
+        lastRenumberRefHits: [],
+        pendingDiff: null,
+        pendingSwitchNode: null,
+        selectedBlockIds: [],
+        undoStack: [],
+        redoStack: [],
+        lintReport: null,
+        docContentVersion: state.docContentVersion + 1,
+        editRevision: state.editRevision + 1,
+        isDirty: false,
+      }));
+      storeEvents.emit("document:switched", { docKey: res.path });
+    } catch (e) {
+      if (mySeq === ctx.openSwitchSeq) {
+        get().showToast("error", `读取文件失败: ${String(e)}`);
+        void get().refreshFileTree();
+      }
+    }
+  },
+  };
+}
