@@ -1,0 +1,290 @@
+use crate::models::{DocDocument, OdPackagePayload, OdSaveResult, StyleProfile};
+use crate::recovery::{self, RecoveryDraft};
+use crate::{docx_compiler, od_format};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use tauri::Manager;
+
+#[tauri::command]
+pub async fn read_od_file(path: String) -> Result<OdPackagePayload, String> {
+    tokio::task::spawn_blocking(move || od_format::read_od_file(Path::new(&path)))
+        .await
+        .map_err(|e| format!("读取 .od 文档任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn write_od_file(
+    path: String,
+    doc: DocDocument,
+    template_snapshot: StyleProfile,
+    doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
+    workspace_root: Option<String>,
+    source_od_path: Option<String>,
+    fallback_assets: Option<BTreeMap<String, String>>,
+) -> Result<OdSaveResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let overrides = doc_overrides.unwrap_or_default();
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let src_od = source_od_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::write_od_file_with_source(
+            Path::new(&path),
+            &doc,
+            &template_snapshot,
+            &overrides,
+            ws.as_deref(),
+            src_od.as_deref(),
+            fallback_assets.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("写入 .od 文档任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn create_od_file(
+    path: String,
+    doc: DocDocument,
+    template_snapshot: StyleProfile,
+    doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
+    workspace_root: Option<String>,
+) -> Result<OdSaveResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let overrides = doc_overrides.unwrap_or_default();
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let opts = od_format::OdWriteOptions {
+            existing_or_workspace_root: ws.as_deref(),
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: true,
+        };
+        od_format::write_od_file_with_options(
+            Path::new(&path),
+            &doc,
+            &template_snapshot,
+            &overrides,
+            &opts,
+        )
+    })
+    .await
+    .map_err(|e| format!("新建 .od 文档任务失败: {e}"))?
+}
+
+fn compile_od_preview_base64_inner(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    od_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> Result<String, String> {
+    let assets_map = match od_path {
+        Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
+        _ => None,
+    };
+    let docx_bytes = docx_compiler::compile_docx_bytes_with_assets_with_compression(
+        doc,
+        style,
+        workspace_root,
+        assets_map.as_ref(),
+        zip::CompressionMethod::Stored,
+    )?;
+    Ok(STANDARD.encode(docx_bytes))
+}
+
+#[tauri::command]
+pub async fn compile_od_preview_base64(
+    doc: DocDocument,
+    style: StyleProfile,
+    od_path: Option<String>,
+    workspace_root: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let od = od_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        compile_od_preview_base64_inner(&doc, &style, od.as_deref(), ws.as_deref())
+    })
+    .await
+    .map_err(|e| format!("编译 .od 预览任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn extract_od_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || od_format::extract_od_text(Path::new(&path)))
+        .await
+        .map_err(|e| format!("提取 .od 文本任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn read_local_image_data_uri(
+    image_path: String,
+    workspace_root: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let ws = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取本地图片任务失败: {e}"))?
+}
+
+fn app_recovery_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+    Ok(base.join("recovery"))
+}
+
+#[tauri::command]
+pub async fn save_recovery_draft(
+    app: tauri::AppHandle,
+    draft: RecoveryDraft,
+) -> Result<RecoveryDraft, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || recovery::save_recovery_draft_in_dir(&dir, &draft))
+        .await
+        .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn load_recovery_draft(
+    app: tauri::AppHandle,
+    file_path: Option<String>,
+    doc_id: Option<String>,
+) -> Result<Option<RecoveryDraft>, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        recovery::load_recovery_draft_in_dir(&dir, file_path.as_deref(), doc_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取恢复草稿任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn clear_recovery_draft(
+    app: tauri::AppHandle,
+    file_path: Option<String>,
+    doc_id: Option<String>,
+) -> Result<bool, String> {
+    let dir = app_recovery_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        recovery::clear_recovery_draft_in_dir(&dir, file_path.as_deref(), doc_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("清理恢复草稿任务失败: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::DocBlock;
+    use crate::style_store::presets::preset_gov_gbt9704;
+    use crate::test_support::TempTestDir;
+    use std::io::{Cursor, Read};
+    use zip::{CompressionMethod, ZipArchive};
+
+    #[test]
+    fn test_compile_od_preview_base64_in_memory_docx_with_embedded_assets() {
+        const TINY_PNG_B64: &str =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        const TINY_GIF_B64: &str = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+        let tmp_dir = TempTestDir::new("onedoc_preview_compile");
+        let dir = tmp_dir.path();
+        let od_path = dir.join("sample.od");
+        let style = preset_gov_gbt9704();
+
+        let png_uri = format!("data:image/png;base64,{TINY_PNG_B64}");
+        let gif_uri = format!("data:image/gif;base64,{TINY_GIF_B64}");
+        let doc = DocDocument {
+            id: "doc-od-preview".to_string(),
+            title: "内嵌资源预览编译".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-28T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "插图章节".to_string(),
+                    num_prefix: Some("一、".to_string()),
+                    numbered: None,
+                },
+                DocBlock::Image {
+                    id: "i1".to_string(),
+                    src: png_uri.clone(),
+                    alt: Some("图A".to_string()),
+                    caption: Some("图1 架构图".to_string()),
+                    width_mm: Some(80.0),
+                    align: Some("center".to_string()),
+                },
+                DocBlock::Image {
+                    id: "i2".to_string(),
+                    src: png_uri,
+                    alt: Some("图A副本".to_string()),
+                    caption: None,
+                    width_mm: Some(80.0),
+                    align: Some("center".to_string()),
+                },
+                DocBlock::Image {
+                    id: "i3".to_string(),
+                    src: gif_uri,
+                    alt: Some("图B".to_string()),
+                    caption: None,
+                    width_mm: Some(60.0),
+                    align: Some("left".to_string()),
+                },
+            ],
+        };
+
+        od_format::write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(dir))
+            .expect("write_od_file failed");
+        let loaded = od_format::read_od_file(&od_path).expect("read_od_file failed");
+
+        let b64_docx = compile_od_preview_base64_inner(
+            &loaded.document,
+            &loaded.template_snapshot,
+            Some(&od_path),
+            Some(dir),
+        )
+        .expect("compile_od_preview_base64_inner failed");
+        let docx_bytes = STANDARD.decode(&b64_docx).unwrap();
+        let mut docx_zip = ZipArchive::new(Cursor::new(docx_bytes)).unwrap();
+        for i in 0..docx_zip.len() {
+            let entry = docx_zip.by_index(i).unwrap();
+            assert_eq!(
+                entry.compression(),
+                CompressionMethod::Stored,
+                "preview DOCX ZIP entry {} must use Stored compression",
+                entry.name()
+            );
+        }
+        assert!(docx_zip.by_name("word/media/image1.png").is_ok());
+        assert!(docx_zip.by_name("word/media/image2.png").is_ok());
+        assert!(docx_zip.by_name("word/media/image3.gif").is_ok());
+        let mut docx_doc_xml = String::new();
+        docx_zip
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut docx_doc_xml)
+            .unwrap();
+        assert!(docx_doc_xml.contains("一、插图章节"));
+    }
+}

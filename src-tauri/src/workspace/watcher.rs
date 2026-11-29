@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 use tokio::task::JoinHandle;
 
 pub const WORKSPACE_CHANGED_EVENT: &str = "workspace-changed";
@@ -359,31 +359,6 @@ impl WorkspaceWatcherManager {
             .as_ref()
             .map(|a| (a.id, a.canonical_root.clone(), a.root_path.clone()))
     }
-}
-
-#[tauri::command]
-pub async fn watch_workspace(
-    app: AppHandle,
-    manager: State<'_, WorkspaceWatcherManager>,
-    root_path: String,
-) -> Result<u64, String> {
-    manager.watch(app, root_path).await
-}
-
-#[tauri::command]
-pub async fn unwatch_workspace(
-    manager: State<'_, WorkspaceWatcherManager>,
-    watch_id: u64,
-) -> Result<bool, String> {
-    Ok(manager.stop_by_id(watch_id))
-}
-
-#[tauri::command]
-pub async fn get_workspace_watch_status(
-    manager: State<'_, WorkspaceWatcherManager>,
-    watch_id: u64,
-) -> Result<WorkspaceWatchStatus, String> {
-    Ok(manager.get_status(watch_id))
 }
 
 #[cfg(test)]
