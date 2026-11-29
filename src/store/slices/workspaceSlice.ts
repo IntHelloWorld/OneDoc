@@ -52,6 +52,7 @@ export type WorkspaceSlice = Pick<
   | "createNewDocumentFile"
   | "writeManagedOdFile"
   | "importDocxAsActiveDocument"
+  | "importPdfAsEditableOd"
   | "saveActiveFile"
 >;
 

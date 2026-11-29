@@ -54,6 +54,11 @@ export interface PendingStyleAnalysis {
   analysis: DocxStyleAnalysis;
 }
 
+export interface PendingConvertOutputHint {
+  sourcePath: string;
+  outputName: string;
+}
+
 export interface OpenFileNodeOptions {
   requireCleanSource?: boolean;
   expectedSource?: {
@@ -97,6 +102,7 @@ export interface AppState {
   pendingOdRecoveryDraft: OdRecoveryDraft | null;
   templateUpgradeBanner: TemplateUpgradeBanner | null;
   pendingStyleAnalysis: PendingStyleAnalysis | null;
+  pendingConvertOutputHint: PendingConvertOutputHint | null;
   lastRenumberRefHits: ChangedNumberReferenceHit[];
 
   pendingDiff: PendingDiff | null;
@@ -187,6 +193,11 @@ export interface AppState {
   startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
   startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;
   clearPendingStyleAnalysis: () => void;
+  setPendingConvertOutputHint: (
+    sourcePath: string,
+    outputName: string | null
+  ) => void;
+  consumePendingConvertOutputHint: (sourcePath: string) => string | null;
   confirmExtractStyleWithMapping: (
     profileName: string,
     mapping: Record<string, string>
@@ -245,6 +256,11 @@ export interface AppState {
     createNew?: boolean;
   }) => Promise<OdSaveResult>;
   importDocxAsActiveDocument: (docxPath: string) => Promise<void>;
+  importPdfAsEditableOd: (opts: {
+    filePath: string;
+    fileName: string;
+    rawText: string;
+  }) => Promise<boolean>;
   saveActiveFile: (opts?: {
     silent?: boolean;
     intent?: SaveWriteIntent;

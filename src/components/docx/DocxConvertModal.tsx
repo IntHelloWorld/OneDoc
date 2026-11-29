@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
-import { setPendingConvertOutputName } from "./StyleRoleMappingModal";
+import { ModalDialog } from "../common/ModalDialog";
 
 interface DocxConvertModalProps {
   open: boolean;
@@ -38,6 +38,9 @@ export function DocxConvertModal({
   const startAnalyzeDocxForConvert = useAppStore(
     (s) => s.startAnalyzeDocxForConvert
   );
+  const setPendingConvertOutputHint = useAppStore(
+    (s) => s.setPendingConvertOutputHint
+  );
   const showToast = useAppStore((s) => s.showToast);
 
   const [outputName, setOutputName] = useState(() =>
@@ -65,17 +68,6 @@ export function DocxConvertModal({
     const matched = styles.find((s) => s.id === state.activeStyleId);
     setSelectedStyleId(matched?.id ?? styles[0]?.id ?? BUILTIN_STYLE_PRESETS[0].id);
   }, [open, filePath, fileName]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, busy, onClose]);
 
   const selectedStyle = useMemo(
     () => allStyles.find((s) => s.id === selectedStyleId) ?? allStyles[0],
@@ -116,30 +108,32 @@ export function DocxConvertModal({
 
   const handleStartAnalyzeAndMap = async () => {
     setBusy(true);
-    setPendingConvertOutputName(filePath, outputName.trim() || null);
+    setPendingConvertOutputHint(filePath, outputName.trim() || null);
     try {
       const analysis = await startAnalyzeDocxForConvert(filePath);
       if (analysis) {
         onClose();
       } else {
-        setPendingConvertOutputName(filePath, null);
+        setPendingConvertOutputHint(filePath, null);
       }
     } catch {
-      setPendingConvertOutputName(filePath, null);
+      setPendingConvertOutputHint(filePath, null);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div
-      onClick={() => !busy && onClose()}
-      className="no-print fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closeDisabled={busy}
+      size="lg"
+      layer="base"
+      ariaLabel="转为 OneDoc (.od) 文档"
+      backdropClassName="no-print bg-zinc-950/40 backdrop-blur-[2px]"
+      panelClassName="max-w-xl flex flex-col border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.24)]"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-white rounded-2xl border border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.24)] flex flex-col overflow-hidden"
-      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200/80 bg-[#FAFAFB] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -365,7 +359,6 @@ export function DocxConvertModal({
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

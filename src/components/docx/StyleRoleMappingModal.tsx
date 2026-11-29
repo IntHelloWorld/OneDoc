@@ -17,6 +17,7 @@ import { validateStyleProfile } from "../../lib/styleOverrides";
 import { applyRoleMappingToProfile } from "../../lib/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import type { InferredRole, StyleProfile } from "../../types/style";
+import { ModalDialog } from "../common/ModalDialog";
 
 const ROLE_OPTIONS: { value: InferredRole; label: string }[] = [
   { value: "title", label: "主标题 (title)" },
@@ -32,29 +33,6 @@ const ROLE_OPTIONS: { value: InferredRole; label: string }[] = [
 ];
 
 const ROLE_VALUE_SET = new Set<string>(ROLE_OPTIONS.map((o) => o.value));
-
-let pendingConvertOutputHint: { sourcePath: string; outputName: string } | null =
-  null;
-
-export function setPendingConvertOutputName(
-  sourcePath: string,
-  outputName: string | null
-): void {
-  const clean = outputName?.trim() ?? "";
-  pendingConvertOutputHint = clean ? { sourcePath, outputName: clean } : null;
-}
-
-function consumePendingConvertOutputName(sourcePath: string): string | null {
-  if (
-    pendingConvertOutputHint &&
-    pendingConvertOutputHint.sourcePath === sourcePath
-  ) {
-    const value = pendingConvertOutputHint.outputName;
-    pendingConvertOutputHint = null;
-    return value;
-  }
-  return null;
-}
 
 function getBaseName(filePath: string): string {
   const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
@@ -76,6 +54,9 @@ export function StyleRoleMappingModal() {
   const pending = useAppStore((s) => s.pendingStyleAnalysis);
   const clearPendingStyleAnalysis = useAppStore(
     (s) => s.clearPendingStyleAnalysis
+  );
+  const consumePendingConvertOutputHint = useAppStore(
+    (s) => s.consumePendingConvertOutputHint
   );
   const confirmExtractStyleWithMapping = useAppStore(
     (s) => s.confirmExtractStyleWithMapping
@@ -103,7 +84,7 @@ export function StyleRoleMappingModal() {
     const stem = baseName.replace(/\.docx$/i, "") || "转换文档";
     const hintedOutput =
       pending.mode === "convert"
-        ? consumePendingConvertOutputName(pending.sourcePath)
+        ? consumePendingConvertOutputHint(pending.sourcePath)
         : null;
 
     setRoleSelections(initialMap);
@@ -112,18 +93,7 @@ export function StyleRoleMappingModal() {
     setAlsoInstallTemplate(true);
     setSubmitting(false);
     setSubmitError(null);
-  }, [pending]);
-
-  useEffect(() => {
-    if (!pending) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) {
-        clearPendingStyleAnalysis();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pending, submitting, clearPendingStyleAnalysis]);
+  }, [pending, consumePendingConvertOutputHint]);
 
   const modifiedCount = useMemo(() => {
     if (!pending) return 0;
@@ -245,14 +215,16 @@ export function StyleRoleMappingModal() {
   };
 
   return (
-    <div
-      onClick={() => !submitting && clearPendingStyleAnalysis()}
-      className="no-print fixed inset-0 z-[55] bg-zinc-950/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+    <ModalDialog
+      open={Boolean(pending)}
+      onClose={clearPendingStyleAnalysis}
+      closeDisabled={submitting}
+      size="xl"
+      layer="stacked"
+      ariaLabel="范文样式角色映射确认"
+      backdropClassName="no-print bg-zinc-950/45 backdrop-blur-[2px]"
+      panelClassName="max-h-[88vh] flex flex-col border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)]"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[88vh] bg-white rounded-2xl border border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden"
-      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200/80 bg-[#FAFAFB] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -602,7 +574,6 @@ export function StyleRoleMappingModal() {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

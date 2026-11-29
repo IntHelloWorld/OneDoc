@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { FileText, ZoomIn, ZoomOut } from "lucide-react";
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { isTauriRuntime } from "../../lib/tauriBridge";
-import { useAppStore } from "../../store/useAppStore";
+import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
@@ -34,7 +35,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const pendingOdRecoveryDraft = useAppStore((s) => s.pendingOdRecoveryDraft);
   const templateUpgradeBanner = useAppStore((s) => s.templateUpgradeBanner);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
-  const docOverrides = useAppStore((s) => s.docOverrides);
   const stylesLoaded = useAppStore((s) => s.stylesLoaded);
   const doc = useAppStore((s) => s.document);
   const isDirty = useAppStore((s) => s.isDirty);
@@ -50,9 +50,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   );
   const installEmbeddedTemplate = useAppStore((s) => s.installEmbeddedTemplate);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
-  const getActiveStyle = useAppStore((s) => s.getActiveStyle);
-  const getAllStyles = useAppStore((s) => s.getAllStyles);
-  const activeStyleId = useAppStore((s) => s.activeStyleId);
+  const activeStyle = useActiveStyle();
   const customStyles = useAppStore((s) => s.customStyles);
 
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
@@ -64,9 +62,10 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     string | null
   >(null);
 
-  void activeStyleId;
-  void customStyles;
-  void docOverrides;
+  const allStyles = useMemo(
+    () => [...BUILTIN_STYLE_PRESETS, ...customStyles],
+    [customStyles]
+  );
 
   if (activeFileKind === "docx" && activeFilePath) {
     return (
@@ -81,8 +80,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   }
 
   const desktopRuntime = isTauriRuntime();
-  const activeStyle = getActiveStyle();
-  const allStyles = getAllStyles();
   const isRichSemanticDoc =
     activeFileKind === "od" || activeFileKind === "welcome";
   const isPlainTextJson =

@@ -9,14 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import {
-  normalizeBlocksAgainstProfile,
-  serializeBlocksWithLineMap,
-} from "../../lib/odXmlCodec";
-import { getBaseName, getParentDir, joinFsPath } from "../../lib/pathUtils";
-import { isTauriRuntime } from "../../lib/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
-import type { DocBlock, DocDocument } from "../../types/document";
 
 interface PdfPreviewPaneProps {
   filePath: string;
@@ -71,72 +64,12 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function pdfTextToDocument(
-  rawText: string,
-  fileName: string,
-  styleProfileId: string
-): DocDocument {
-  const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
-  const pages = parsePdfPages(rawText);
-  const blocks: DocBlock[] = [
-    {
-      type: "title",
-      id: `pdf-title-${Date.now().toString(36)}`,
-      text: baseName,
-    },
-  ];
-
-  let pSeq = 0;
-  for (const page of pages) {
-    const rawParas = page.text
-      .split(/\n{2,}/)
-      .map((chunk) => chunk.replace(/\s*\n\s*/g, " ").trim())
-      .filter((chunk) => chunk.length > 0);
-
-    const paragraphs =
-      rawParas.length > 0
-        ? rawParas
-        : page.text
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(Boolean);
-
-    for (const para of paragraphs) {
-      pSeq += 1;
-      blocks.push({
-        type: "paragraph",
-        id: `pdf-p-${pSeq}`,
-        runs: [{ text: para }],
-      });
-    }
-  }
-
-  if (blocks.length === 1) {
-    blocks.push({
-      type: "paragraph",
-      id: "pdf-p-empty",
-      runs: [{ text: rawText.trim() || "（未能从 PDF 提取到文本段落）" }],
-    });
-  }
-
-  return {
-    id: `doc-pdf-${Date.now().toString(36)}`,
-    title: baseName,
-    styleProfileId,
-    updatedAt: new Date().toISOString(),
-    blocks,
-  };
-}
-
 export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const rawText = useAppStore((s) => s.rawText);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const attachContextFile = useAppStore((s) => s.attachContextFile);
   const detachContextFile = useAppStore((s) => s.detachContextFile);
-  const workspacePath = useAppStore((s) => s.workspacePath);
-  const updateDocument = useAppStore((s) => s.updateDocument);
-  const refreshFileTree = useAppStore((s) => s.refreshFileTree);
-  const openFileNode = useAppStore((s) => s.openFileNode);
+  const importPdfAsEditableOd = useAppStore((s) => s.importPdfAsEditableOd);
   const showToast = useAppStore((s) => s.showToast);
 
   const [query, setQuery] = useState("");
@@ -226,61 +159,7 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const handleImportEditable = async () => {
     setImporting(true);
     try {
-      const store = useAppStore.getState();
-      const activeStyle = store.getActiveStyle();
-      const rawDoc = pdfTextToDocument(rawText, fileName, activeStyle.id);
-      const norm = normalizeBlocksAgainstProfile(rawDoc.blocks, activeStyle, {
-        migrateLegacyNum: true,
-      });
-      const nextDoc: DocDocument = {
-        ...rawDoc,
-        blocks: norm.blocks,
-      };
-      const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
-      const targetName = `${baseName}_导入.od`;
-
-      const parentDir = getParentDir(filePath);
-      const baseDir = workspacePath || parentDir;
-
-      if (baseDir && isTauriRuntime()) {
-        const targetPath = joinFsPath(baseDir, targetName);
-        const saved = await store.writeManagedOdFile({
-          targetPath,
-          doc: nextDoc,
-          templateSnapshot: store.templateSnapshot,
-          docOverrides: store.docOverrides,
-          workspaceRoot: workspacePath,
-        });
-        await refreshFileTree();
-        const outName = getBaseName(saved.path) || targetName;
-        await openFileNode({
-          name: outName,
-          path: saved.path,
-          relativePath: outName,
-          isDir: false,
-          kind: "od",
-        });
-        showToast("success", `已导入 PDF 为可编辑文档 ${outName}`);
-      } else {
-        const canonicalXml = serializeBlocksWithLineMap(nextDoc.blocks, {
-          profile: activeStyle,
-        }).xml;
-        useAppStore.setState({
-          activeFilePath: null,
-          activeFileName: targetName,
-          activeFileKind: "od",
-          activeFileDeletedOnDisk: false,
-          odManifest: null,
-          odDocXml: canonicalXml,
-          odAssets: {},
-          odCorruptError: null,
-          pendingDiff: null,
-        });
-        updateDocument(nextDoc, true);
-        showToast("success", "已将 PDF 文本转换为可编辑文档");
-      }
-    } catch (e) {
-      showToast("error", `导入 PDF 失败: ${String(e)}`);
+      await importPdfAsEditableOd({ filePath, fileName, rawText });
     } finally {
       setImporting(false);
     }

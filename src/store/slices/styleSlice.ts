@@ -53,6 +53,7 @@ export type StyleSlice = Pick<
   | "effectiveStyle"
   | "templateUpgradeBanner"
   | "pendingStyleAnalysis"
+  | "pendingConvertOutputHint"
   | "styleVersion"
   | "getAllStyles"
   | "getActiveStyle"
@@ -72,6 +73,8 @@ export type StyleSlice = Pick<
   | "startAnalyzeDocxForStyle"
   | "startAnalyzeDocxForConvert"
   | "clearPendingStyleAnalysis"
+  | "setPendingConvertOutputHint"
+  | "consumePendingConvertOutputHint"
   | "confirmExtractStyleWithMapping"
   | "convertDocxToOd"
 >;
@@ -91,7 +94,26 @@ export function createStyleSlice(
     effectiveStyle: initial.initialTemplateSnapshot,
     templateUpgradeBanner: null,
     pendingStyleAnalysis: null,
+    pendingConvertOutputHint: null,
     styleVersion: 1,
+
+  setPendingConvertOutputHint: (sourcePath, outputName) => {
+    const clean = outputName?.trim() ?? "";
+    set({
+      pendingConvertOutputHint: clean
+        ? { sourcePath, outputName: clean }
+        : null,
+    });
+  },
+
+  consumePendingConvertOutputHint: (sourcePath) => {
+    const hint = get().pendingConvertOutputHint;
+    if (hint && hint.sourcePath === sourcePath) {
+      set({ pendingConvertOutputHint: null });
+      return hint.outputName;
+    }
+    return null;
+  },
 
   getAllStyles: () => [...BUILTIN_STYLE_PRESETS, ...get().customStyles],
 

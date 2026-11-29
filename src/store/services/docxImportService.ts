@@ -125,7 +125,8 @@ export function createDocxImportActions(
     }
   },
 
-  clearPendingStyleAnalysis: () => set({ pendingStyleAnalysis: null }),
+  clearPendingStyleAnalysis: () =>
+    set({ pendingStyleAnalysis: null, pendingConvertOutputHint: null }),
 
   confirmExtractStyleWithMapping: async (profileName, mapping) => {
     if (!isTauriRuntime()) {

@@ -22,6 +22,7 @@ import type {
   DocxPatchOperation,
   DocxPatchResult,
 } from "../../types/document";
+import { ModalDialog } from "../common/ModalDialog";
 import {
   DocxParagraphList,
   type DocxPatchOpKind as OpKind,
@@ -137,17 +138,6 @@ export function DocxPatchModal({
       cancelled = true;
     };
   }, [open, filePath]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !executing) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, executing, onClose]);
 
   const filteredParagraphs = useMemo(() => {
     const q = paraSearch.trim().toLowerCase();
@@ -292,14 +282,16 @@ export function DocxPatchModal({
   };
 
   return (
-    <div
-      className="no-print fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
-      onClick={() => !executing && onClose()}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closeDisabled={executing}
+      size="2xl"
+      layer="base"
+      ariaLabel={`无损 DOCX 修订与批注 · ${fileName}`}
+      backdropClassName="no-print bg-zinc-950/40 backdrop-blur-[2px]"
+      panelClassName="h-[84vh] flex flex-col border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)]"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl h-[84vh] bg-white rounded-2xl border border-zinc-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden"
-      >
         {/* Header */}
         <div className="h-13 shrink-0 px-5 border-b border-zinc-200/80 flex items-center justify-between gap-3 bg-[#FAFAFB]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -693,7 +685,6 @@ export function DocxPatchModal({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

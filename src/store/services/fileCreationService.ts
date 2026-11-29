@@ -8,13 +8,13 @@ import {
   reconcileBlockIds,
   serializeBlocksWithLineMap,
 } from "../../lib/odXmlCodec";
-import { joinFsPath, pathsEqual } from "../../lib/pathUtils";
+import { getBaseName, getParentDir, joinFsPath, pathsEqual } from "../../lib/pathUtils";
 import {
   isTauriRuntime,
   writeOdFile,
   writeTextFile,
 } from "../../lib/tauriBridge";
-import type { DocDocument, OdSaveResult } from "../../types/document";
+import type { DocBlock, DocDocument, OdSaveResult } from "../../types/document";
 import type {
   AppState,
   StoreGet,
@@ -33,8 +33,86 @@ import { normalizeProfileSchema } from "./styleHelpers";
 
 export type FileCreationActions = Pick<
   AppState,
-  "createNewDocumentFile" | "writeManagedOdFile"
+  "createNewDocumentFile" | "writeManagedOdFile" | "importPdfAsEditableOd"
 >;
+
+const PDF_PAGE_MARKER_RE = /^---\s*第\s*(\d+)\s*页\s*---\s*$/;
+
+function pdfTextToDocument(
+  rawText: string,
+  fileName: string,
+  styleProfileId: string
+): DocDocument {
+  const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
+  const normalized = rawText.replace(/\r\n/g, "\n");
+  const pages: string[] = [];
+  if (normalized.trim()) {
+    const lines = normalized.split("\n");
+    let buffer: string[] = [];
+    let sawMarker = false;
+    for (const line of lines) {
+      if (PDF_PAGE_MARKER_RE.test(line.trim())) {
+        if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
+          pages.push(buffer.join("\n").trim());
+        }
+        sawMarker = true;
+        buffer = [];
+      } else {
+        buffer.push(line);
+      }
+    }
+    if (sawMarker || buffer.some((l) => l.trim().length > 0)) {
+      pages.push(buffer.join("\n").trim());
+    }
+  }
+
+  const blocks: DocBlock[] = [
+    {
+      type: "title",
+      id: `pdf-title-${Date.now().toString(36)}`,
+      text: baseName,
+    },
+  ];
+
+  let pSeq = 0;
+  for (const pageText of pages) {
+    const rawParas = pageText
+      .split(/\n{2,}/)
+      .map((chunk) => chunk.replace(/\s*\n\s*/g, " ").trim())
+      .filter((chunk) => chunk.length > 0);
+    const paragraphs =
+      rawParas.length > 0
+        ? rawParas
+        : pageText
+            .split("\n")
+            .map((l) => l.trim())
+            .filter(Boolean);
+    for (const para of paragraphs) {
+      pSeq += 1;
+      blocks.push({
+        type: "paragraph",
+        id: `pdf-p-${pSeq}`,
+        runs: [{ text: para }],
+      });
+    }
+  }
+
+  if (blocks.length === 1) {
+    blocks.push({
+      type: "paragraph",
+      id: "pdf-p-empty",
+      runs: [{ text: rawText.trim() || "（未能从 PDF 提取到文本段落）" }],
+    });
+  }
+
+  return {
+    id: createUniqueDocId("doc-pdf"),
+    title: baseName,
+    styleProfileId,
+    updatedAt: new Date().toISOString(),
+    blocks,
+  };
+}
 
 export function createFileCreationActions(
   set: StoreSet,
@@ -391,6 +469,80 @@ export function createFileCreationActions(
           createNew ? { createNew: true } : undefined
         ),
     });
+  },
+
+  importPdfAsEditableOd: async ({ filePath, fileName, rawText }) => {
+    try {
+      const state = get();
+      const activeStyle = state.effectiveStyle;
+      const rawDoc = pdfTextToDocument(rawText, fileName, activeStyle.id);
+      const norm = normalizeBlocksAgainstProfile(rawDoc.blocks, activeStyle, {
+        migrateLegacyNum: true,
+      });
+      const nextDoc: DocDocument = {
+        ...rawDoc,
+        blocks: norm.blocks,
+      };
+      const baseName = fileName.replace(/\.pdf$/i, "") || "导入PDF文档";
+      const targetName = `${baseName}_导入.od`;
+
+      const parentDir = getParentDir(filePath);
+      const baseDir = state.workspacePath || parentDir;
+
+      if (baseDir && isTauriRuntime()) {
+        const targetPath = joinFsPath(baseDir, targetName);
+        const saved = await get().writeManagedOdFile({
+          targetPath,
+          doc: nextDoc,
+          templateSnapshot: state.templateSnapshot,
+          docOverrides: state.docOverrides,
+          workspaceRoot: state.workspacePath,
+        });
+        await get().refreshFileTree();
+        const outName = getBaseName(saved.path) || targetName;
+        await get().openFileNode({
+          name: outName,
+          path: saved.path,
+          relativePath: outName,
+          isDir: false,
+          kind: "od",
+        });
+        get().showToast("success", `已导入 PDF 为可编辑文档 ${outName}`);
+        return true;
+      }
+
+      cancelAutoSaveTimer();
+      cancelOdRecoveryTimer();
+      const canonicalXml = serializeBlocksWithLineMap(nextDoc.blocks, {
+        profile: activeStyle,
+      }).xml;
+      const historyPatch = ctx.historyManager.clear();
+      set((prev) => ({
+        activeFilePath: null,
+        activeFileName: targetName,
+        activeFileKind: "od",
+        activeFileDeletedOnDisk: false,
+        activeFileSyncUncertain: false,
+        document: nextDoc,
+        rawText: "",
+        odManifest: null,
+        odDocXml: canonicalXml,
+        odAssets: transitionOdAssets(prev.odAssets, null),
+        odCorruptError: null,
+        pendingOdRecoveryDraft: null,
+        pendingDiff: null,
+        undoStack: historyPatch.undoStack,
+        redoStack: historyPatch.redoStack,
+        docContentVersion: prev.docContentVersion + 1,
+        editRevision: prev.editRevision + 1,
+        isDirty: true,
+      }));
+      get().showToast("success", "已将 PDF 文本转换为可编辑文档");
+      return true;
+    } catch (e) {
+      get().showToast("error", `导入 PDF 失败: ${String(e)}`);
+      return false;
+    }
   },
   };
 }
