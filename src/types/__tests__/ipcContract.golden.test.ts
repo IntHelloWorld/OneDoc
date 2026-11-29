@@ -7,6 +7,7 @@ import type {
   FontCheckResult,
   OdPackagePayload,
   PdfExportResult,
+  RecoveryDraft,
 } from "../document";
 import type { DocxStyleAnalysis, StyleProfile } from "../style";
 import type { WorkspaceSearchHit } from "../workspace";
@@ -99,7 +100,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 40 == 40 after OD-2 A)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 43 == 43 after OD-4 B)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -111,7 +112,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(40);
+    expect(rustCommands).toHaveLength(43);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -462,15 +463,45 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     if ("rootPath" in rec) expect(typeof dto.rootPath).toBe("string");
     if ("reason" in rec) expect(typeof dto.reason).toBe("string");
   },
+
+  "recovery_draft.json": (raw) => {
+    expect(Array.isArray(raw), "recovery_draft.json must be array").toBe(true);
+    const items = raw as unknown[];
+    expect(items).toHaveLength(2);
+    for (let i = 0; i < items.length; i += 1) {
+      const rec = assertRecord(items[i], `recovery_draft[${i}]`);
+      assertAllowedKeys(
+        rec,
+        ["docId", "xml", "savedAt"],
+        ["path", "baseUpdatedAt", "editRevision"],
+        `recovery_draft[${i}]`
+      );
+      const dto = rec as unknown as RecoveryDraft satisfies RecoveryDraft;
+      expect(typeof dto.docId).toBe("string");
+      expect(typeof dto.xml).toBe("string");
+      expect(typeof dto.savedAt).toBe("string");
+      if ("path" in rec) expect(typeof dto.path).toBe("string");
+      if ("baseUpdatedAt" in rec) expect(typeof dto.baseUpdatedAt).toBe("string");
+      if ("editRevision" in rec) expect(typeof dto.editRevision).toBe("number");
+    }
+    const first = assertRecord(items[0], "recovery_draft[0]");
+    const second = assertRecord(items[1], "recovery_draft[1]");
+    expect("path" in first).toBe(true);
+    expect("baseUpdatedAt" in first).toBe(true);
+    expect("editRevision" in first).toBe(true);
+    expect("path" in second).toBe(false);
+    expect("baseUpdatedAt" in second).toBe(false);
+    expect("editRevision" in second).toBe(false);
+  },
 };
 
-describe("IPC contract: G1 Rust-serialized JSON fixtures (all 12 DTOs)", () => {
+describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
   const files = listRepoDir(...IPC_FIXTURE_PARTS).filter((f) =>
     f.endsWith(".json")
   );
 
-  it("registers an explicit validator for every G1 fixture file (exact 12 == 12, zero fallbacks)", () => {
-    expect(files).toHaveLength(12);
+  it("registers an explicit validator for every G1 fixture file (exact 13 == 13, zero fallbacks)", () => {
+    expect(files).toHaveLength(13);
     expect(files).toEqual(Object.keys(G1_FIXTURE_VALIDATORS).sort());
   });
 

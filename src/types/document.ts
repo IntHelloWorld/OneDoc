@@ -284,3 +284,12 @@ export interface FontCheckResult {
   installed: boolean;
   matchedFile?: string;
 }
+
+export interface RecoveryDraft {
+  path?: string;
+  docId: string;
+  xml: string;
+  savedAt: string;
+  baseUpdatedAt?: string;
+  editRevision?: number;
+}
