@@ -467,3 +467,84 @@ fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
     assert!(html.contains(">（一）子项一</h2>"));
     assert!(html.contains(">免编号说明</h1>"));
 }
+
+#[test]
+fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_prefix() {
+    let mut style = sample_gbt9704_style();
+    style.numbering.enabled = true;
+    style.numbering.h4_pattern = String::new(); // leave h4 unmanaged
+
+    let mut assets = std::collections::HashMap::new();
+    // 1x1 PNG header bytes
+    assets.insert(
+        "assets/demo1234.png".to_string(),
+        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+    );
+
+    let doc = DocDocument {
+        id: "doc-html-bounds".to_string(),
+        title: "HTML 边界校验".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-30T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "旧编号残余章节".to_string(),
+                num_prefix: Some("九、".to_string()),
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "h4".to_string(),
+                level: 4,
+                text: "未托管四级标题".to_string(),
+                num_prefix: Some("（1）".to_string()),
+                numbered: None,
+            },
+            DocBlock::Paragraph {
+                id: "p-empty".to_string(),
+                runs: Vec::new(),
+                indent: Some(true),
+                align: Some("center;position:fixed".to_string()),
+            },
+            DocBlock::Image {
+                id: "img-bad-width".to_string(),
+                src: "assets/demo1234.png".to_string(),
+                alt: Some("嵌入式图标".to_string()),
+                caption: None,
+                width_mm: Some(-20.0),
+                align: Some("right;background:red".to_string()),
+            },
+            DocBlock::Image {
+                id: "img-nan-width".to_string(),
+                src: "assets/missing.png".to_string(),
+                alt: None,
+                caption: None,
+                width_mm: Some(f64::NAN),
+                align: Some("left".to_string()),
+            },
+            DocBlock::Toc {
+                id: "toc-blank".to_string(),
+                title: Some("   ".to_string()),
+                max_level: Some(3),
+            },
+        ],
+    };
+
+    let html = render_document_html_with_assets(&doc, &style, None, Some(&assets));
+    // Managed H1 overrides stale num_prefix "九、" with computed "一、"
+    assert!(html.contains(">一、旧编号残余章节</h1>"));
+    assert!(!html.contains("九、"));
+    // Unmanaged H4 preserves explicit num_prefix
+    assert!(html.contains(">（1）未托管四级标题</h4>"));
+    // Empty paragraph emits &nbsp; and rejects injected CSS align
+    assert!(html.contains(">&nbsp;</p>"));
+    assert!(!html.contains("position:fixed"));
+    assert!(!html.contains("background:red"));
+    // Embedded assets/* resolves to data:image/png;base64,... and ignores non-positive/NaN width_mm
+    assert!(html.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));
+    assert!(!html.contains("width:-20mm"));
+    assert!(!html.contains("width:NaNmm"));
+    // Whitespace-only Toc title falls back to "目录"
+    assert!(html.contains(">目录</div>"));
+}

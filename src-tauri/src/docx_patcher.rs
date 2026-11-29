@@ -7,12 +7,15 @@ use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, SafeZipEntry as SafeDocxEntry, ZipLimits,
 };
 use crate::docx_compiler::compile_docx_bytes_with_assets;
-use crate::models::{DocBlock, DocDocument, StyleProfile};
+use crate::models::{DocBlock, DocDocument, HeadingNumbering, StyleProfile};
+use crate::numbering::{
+    compute_heading_display, resolve_heading_display_text_for_export, ComputedHeadingDisplay,
+};
 use crate::ooxml::spec::{CT_COMMENTS, REL_COMMENTS, W_NS};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
@@ -1650,17 +1653,23 @@ struct BlockSummary {
     kind: String,
     level: u8,
     text: String,
+    display_text: String,
     list_items: Vec<String>,
     has_caption: bool,
 }
 
-fn summarize_block(block: &DocBlock) -> BlockSummary {
+fn summarize_block(
+    block: &DocBlock,
+    numbering: &HeadingNumbering,
+    heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
+) -> BlockSummary {
     match block {
         DocBlock::Title { id, text } => BlockSummary {
             id: id.clone(),
             kind: "title".to_string(),
             level: 1,
             text: text.clone(),
+            display_text: text.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
@@ -1669,27 +1678,52 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
             kind: "subtitle".to_string(),
             level: 1,
             text: text.clone(),
+            display_text: text.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::Heading {
-            id, level, text, ..
-        } => BlockSummary {
-            id: id.clone(),
-            kind: "heading".to_string(),
-            level: *level,
-            text: text.clone(),
-            list_items: Vec::new(),
-            has_caption: false,
-        },
-        DocBlock::Paragraph { id, runs, .. } => BlockSummary {
-            id: id.clone(),
-            kind: "paragraph".to_string(),
-            level: 1,
-            text: runs_plain_text(runs),
-            list_items: Vec::new(),
-            has_caption: false,
-        },
+            id,
+            level,
+            text,
+            num_prefix,
+            ..
+        } => {
+            let lvl = (*level).clamp(1, 4);
+            let display_text = resolve_heading_display_text_for_export(
+                id,
+                lvl,
+                text,
+                num_prefix.as_deref(),
+                numbering,
+                heading_display,
+            );
+            let clean_text = heading_display
+                .and_then(|map| map.get(id))
+                .map(|entry| entry.text.clone())
+                .unwrap_or_else(|| text.clone());
+            BlockSummary {
+                id: id.clone(),
+                kind: "heading".to_string(),
+                level: *level,
+                text: clean_text,
+                display_text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::Paragraph { id, runs, .. } => {
+            let text = runs_plain_text(runs);
+            BlockSummary {
+                id: id.clone(),
+                kind: "paragraph".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
         DocBlock::Quote {
             id, title, text, ..
         } => {
@@ -1703,6 +1737,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
                 id: id.clone(),
                 kind: "quote".to_string(),
                 level: 1,
+                display_text: combined.clone(),
                 text: combined,
                 list_items: Vec::new(),
                 has_caption: false,
@@ -1713,6 +1748,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
             kind: "code_block".to_string(),
             level: 1,
             text: code.clone(),
+            display_text: code.clone(),
             list_items: Vec::new(),
             has_caption: false,
         },
@@ -1723,6 +1759,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
                 id: id.clone(),
                 kind: "list".to_string(),
                 level: 1,
+                display_text: text.clone(),
                 text,
                 list_items,
                 has_caption: false,
@@ -1752,6 +1789,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
                 id: id.clone(),
                 kind: "table".to_string(),
                 level: 1,
+                display_text: flat.clone(),
                 text: flat,
                 list_items: Vec::new(),
                 has_caption,
@@ -1768,6 +1806,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
                 id: id.clone(),
                 kind: "image".to_string(),
                 level: 1,
+                display_text: text.clone(),
                 text,
                 list_items: Vec::new(),
                 has_caption: cap.is_some(),
@@ -1778,6 +1817,7 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
             kind: "divider".to_string(),
             level: 1,
             text: String::new(),
+            display_text: String::new(),
             list_items: Vec::new(),
             has_caption: false,
         },
@@ -1786,25 +1826,34 @@ fn summarize_block(block: &DocBlock) -> BlockSummary {
             kind: "page_break".to_string(),
             level: 1,
             text: String::new(),
+            display_text: String::new(),
             list_items: Vec::new(),
             has_caption: false,
         },
-        DocBlock::SectionBreak { id, label, .. } => BlockSummary {
-            id: id.clone(),
-            kind: "section_break".to_string(),
-            level: 1,
-            text: label.clone().unwrap_or_default(),
-            list_items: Vec::new(),
-            has_caption: false,
-        },
-        DocBlock::Toc { id, title, .. } => BlockSummary {
-            id: id.clone(),
-            kind: "toc".to_string(),
-            level: 1,
-            text: title.clone().unwrap_or_default(),
-            list_items: Vec::new(),
-            has_caption: false,
-        },
+        DocBlock::SectionBreak { id, label, .. } => {
+            let text = label.clone().unwrap_or_default();
+            BlockSummary {
+                id: id.clone(),
+                kind: "section_break".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
+        DocBlock::Toc { id, title, .. } => {
+            let text = title.clone().unwrap_or_default();
+            BlockSummary {
+                id: id.clone(),
+                kind: "toc".to_string(),
+                level: 1,
+                display_text: text.clone(),
+                text,
+                list_items: Vec::new(),
+                has_caption: false,
+            }
+        }
     }
 }
 
@@ -1925,7 +1974,10 @@ fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<AlignedBloc
             };
             let cur = dp[i * cols + j];
             if sim > 0.0 && (diag - cur).abs() < 1e-6 {
-                if b_slice[i].text == p_slice[j].text && b_slice[i].kind == p_slice[j].kind {
+                if b_slice[i].display_text == p_slice[j].display_text
+                    && b_slice[i].kind == p_slice[j].kind
+                    && b_slice[i].level == p_slice[j].level
+                {
                     out.push(AlignedBlock::Unchanged(b_off + i));
                 } else {
                     out.push(AlignedBlock::Modified(b_off + i, p_off + j));
@@ -1952,7 +2004,7 @@ fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<AlignedBloc
 
     for (ai, aj) in anchors {
         align_gap(&base[bi..ai], &prop[pj..aj], bi, pj, &mut out);
-        if base[ai].text == prop[aj].text
+        if base[ai].display_text == prop[aj].display_text
             && base[ai].kind == prop[aj].kind
             && base[ai].level == prop[aj].level
         {
@@ -2505,9 +2557,29 @@ pub fn export_docx_redline(
     let (body_prefix, base_elements, body_suffix) = extract_body_elements(&base_xml)?;
     let (_, prop_elements, _) = extract_body_elements(&prop_xml)?;
 
-    let base_summaries: Vec<BlockSummary> = base_doc.blocks.iter().map(summarize_block).collect();
-    let prop_summaries: Vec<BlockSummary> =
-        proposed_doc.blocks.iter().map(summarize_block).collect();
+    let base_heading_display = if style.numbering.enabled {
+        Some(compute_heading_display(&base_doc.blocks, &style.numbering))
+    } else {
+        None
+    };
+    let prop_heading_display = if style.numbering.enabled {
+        Some(compute_heading_display(
+            &proposed_doc.blocks,
+            &style.numbering,
+        ))
+    } else {
+        None
+    };
+    let base_summaries: Vec<BlockSummary> = base_doc
+        .blocks
+        .iter()
+        .map(|b| summarize_block(b, &style.numbering, base_heading_display.as_ref()))
+        .collect();
+    let prop_summaries: Vec<BlockSummary> = proposed_doc
+        .blocks
+        .iter()
+        .map(|b| summarize_block(b, &style.numbering, prop_heading_display.as_ref()))
+        .collect();
 
     let base_map = map_blocks_to_body_slices(&base_summaries, &base_elements);
     let prop_map = map_blocks_to_body_slices(&prop_summaries, &prop_elements);
@@ -3417,5 +3489,154 @@ mod tests {
         .expect("export_docx_redline without od_path failed");
         let mut zip_without = ZipArchive::new(File::open(&redline_without_od).unwrap()).unwrap();
         assert!(zip_without.by_name("word/media/image1.png").is_err());
+    }
+
+    #[test]
+    fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered_toggle() {
+        let tmp_dir = TempTestDir::new("onedoc_od1_redline_numbering");
+        let out_path = tmp_dir.path().join("redline_od1_numbering.docx");
+
+        let mut style = sample_gbt9704_style();
+        style.numbering.enabled = true;
+
+        // Pure OD-1 B ASTs (no TS prepareDocForCompile, all num_prefix = None)
+        let base_doc = DocDocument {
+            id: "doc-od1-rl".to_string(),
+            title: "原生编号红线修订测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-30T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h-abs".to_string(),
+                    level: 1,
+                    text: "摘要".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-goal".to_string(),
+                    level: 1,
+                    text: "总体目标".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-sub".to_string(),
+                    level: 2,
+                    text: "实施步骤".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-appendix".to_string(),
+                    level: 1,
+                    text: "附则".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+            ],
+        };
+
+        // Insert a new H1 before "总体目标" (shifting "总体目标" from 一、 -> 二、)
+        // and toggle "附则" to numbered = Some(false) (removing 二、 prefix).
+        let proposed_doc = DocDocument {
+            id: "doc-od1-rl".to_string(),
+            title: "原生编号红线修订测试".to_string(),
+            style_profile_id: style.id.clone(),
+            updated_at: "2026-11-30T00:01:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "h-abs".to_string(),
+                    level: 1,
+                    text: "摘要".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-bg".to_string(),
+                    level: 1,
+                    text: "编制背景".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-goal".to_string(),
+                    level: 1,
+                    text: "总体目标".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-sub".to_string(),
+                    level: 2,
+                    text: "实施步骤".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h-appendix".to_string(),
+                    level: 1,
+                    text: "附则".to_string(),
+                    num_prefix: None,
+                    numbered: Some(false),
+                },
+            ],
+        };
+
+        export_docx_redline(
+            &base_doc,
+            &proposed_doc,
+            &style,
+            &out_path.to_string_lossy(),
+            Some("编号审校".to_string()),
+            None,
+        )
+        .expect("export_docx_redline with OD-1 B native numbering failed");
+
+        let mut zip = ZipArchive::new(File::open(&out_path).unwrap()).unwrap();
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert_valid_xml(&doc_xml, "od1 redline document.xml");
+
+        let (_, elements, _) = extract_body_elements(&doc_xml).unwrap();
+        let paras: Vec<&str> = elements
+            .iter()
+            .filter_map(|e| match e {
+                BodyEl::Para { xml, .. } => Some(xml.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paras.len(), 5, "expected 5 heading paragraphs in redline");
+
+        // 0. Unnumbered "摘要": stays completely unchanged (no <w:del> or <w:ins>)
+        assert!(paras[0].contains("摘要"));
+        assert!(!paras[0].contains("一、"));
+        assert!(!paras[0].contains("<w:ins"));
+        assert!(!paras[0].contains("<w:del"));
+
+        // 1. Inserted H1 "编制背景": wrapped in <w:ins> with native "一、"
+        assert!(paras[1].contains("<w:ins"));
+        assert!(paras[1].contains("一、编制背景"));
+
+        // 2. Shifted H1 "总体目标": tracks deletion of "一" and insertion of "二"
+        assert!(paras[2].contains("<w:del"));
+        assert!(paras[2].contains("<w:delText xml:space=\"preserve\">一</w:delText>"));
+        assert!(paras[2].contains("<w:ins"));
+        assert!(paras[2].contains("<w:t xml:space=\"preserve\">二</w:t>"));
+        assert!(paras[2].contains("、总体目标"));
+
+        // 3. Nested H2 "实施步骤": still "（一）实施步骤" under new parent -> unchanged!
+        assert!(paras[3].contains("（一）实施步骤"));
+        assert!(!paras[3].contains("<w:ins"));
+        assert!(!paras[3].contains("<w:del"));
+
+        // 4. "附则" toggled to numbered=false: tracks deletion of "二、" while preserving "附则"
+        assert!(paras[4].contains("<w:del"));
+        assert!(paras[4].contains("<w:delText xml:space=\"preserve\">二、</w:delText>"));
+        assert!(paras[4].contains("附则"));
+        assert!(!paras[4].contains("<w:ins"));
     }
 }

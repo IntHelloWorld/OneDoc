@@ -3,6 +3,16 @@ use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::models::{DocBlock, DocDocument, StyleProfile, TextRun, TextStyleSpec};
 use std::collections::HashMap;
 
+fn sanitize_css_align(raw: &str, default: &'static str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "left" => "left",
+        "center" => "center",
+        "right" => "right",
+        "justify" => "justify",
+        _ => default,
+    }
+}
+
 pub(super) fn spec_css(
     spec: &TextStyleSpec,
     indent_override: Option<bool>,
@@ -24,7 +34,7 @@ pub(super) fn spec_css(
     } else {
         format!("{}", spec.line_spacing_value)
     };
-    let align = align_override.unwrap_or(&spec.align);
+    let align = sanitize_css_align(align_override.unwrap_or(&spec.align), "left");
     let mut css = format!(
         "font-family:\"{}\",\"{}\",\"Microsoft YaHei\",serif;font-size:{}pt;font-weight:{};font-style:{};color:{};text-align:{};line-height:{};margin-top:{}pt;margin-bottom:{}pt;text-indent:{}em;",
         escape_html(&spec.font_en),
@@ -33,7 +43,7 @@ pub(super) fn spec_css(
         if spec.bold { 700 } else { 400 },
         if spec.italic { "italic" } else { "normal" },
         escape_html(&spec.color),
-        escape_html(align),
+        align,
         line_height,
         spec.space_before_pt,
         spec.space_after_pt,
@@ -327,7 +337,7 @@ pub fn render_document_html_with_assets(
             } => {
                 let alt_str = alt.as_deref().unwrap_or("");
                 let cap_str = caption.as_deref().unwrap_or("");
-                let align_str = align.as_deref().unwrap_or("center");
+                let align_str = sanitize_css_align(align.as_deref().unwrap_or("center"), "center");
                 let resolved_src = match classify_safe_img_src(src) {
                     Ok(ImageSrcKind::RasterDataUri(u)) | Ok(ImageSrcKind::HttpUrl(u)) => u,
                     Ok(ImageSrcKind::Asset(key)) | Ok(ImageSrcKind::LegacyAsset(key)) => od_assets
@@ -337,11 +347,12 @@ pub fn render_document_html_with_assets(
                     Ok(ImageSrcKind::Empty) | Err(_) => String::new(),
                 };
                 let width_css = width_mm
+                    .filter(|w| w.is_finite() && *w > 0.0)
                     .map(|w| format!("max-width:100%;width:{w}mm;"))
                     .unwrap_or_else(|| "max-width:100%;".to_string());
                 body.push_str(&format!(
                     "<figure style=\"text-align:{};margin:8pt 0;\"><img src=\"{}\" alt=\"{}\" style=\"{}\"/>",
-                    escape_html(align_str),
+                    align_str,
                     escape_html(&resolved_src),
                     escape_html(alt_str),
                     width_css
@@ -356,7 +367,10 @@ pub fn render_document_html_with_assets(
                 body.push_str("</figure>\n");
             }
             DocBlock::Toc { title, .. } => {
-                let title_str = title.as_deref().unwrap_or("目录");
+                let title_str = title
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("目录");
                 body.push_str(&format!(
                     "<div style=\"margin:8pt 0 12pt 0;\"><div style=\"{}\">{}</div></div>\n",
                     spec_css(&style.typography.h2, Some(false), None),
