@@ -1,5 +1,7 @@
 use crate::models::{DocBlock, HeadingNumbering};
-use crate::numbering::numerals::{format_heading_number_by_pattern, get_pattern_for_level};
+use crate::numbering::numerals::{
+    format_heading_number_by_pattern, get_pattern_for_level, is_heading_level_managed,
+};
 use crate::numbering::parser::{
     matches_configured_unnumbered_title, split_heading_num_prefix, strip_auto_numbering_prefix,
 };
@@ -326,24 +328,28 @@ pub fn diff_heading_numbers(
 
 /// Unified heading display resolver for DOCX compilation and PDF HTML export (OD-1 B):
 /// - When `display_map` is `Some` (`style.numbering.enabled == true`):
-///   - If the heading already carries an explicit non-empty `num_prefix` (transitional frontend
-///     callers or unmanaged levels with custom prefixes), honors it idempotently against the
-///     cleaned heading text (preventing double prefixes).
-///   - Otherwise natively injects the Rust-computed `entry.prefix` + cleaned `entry.text`.
+///   - For **managed** levels (`is_heading_level_managed(level, numbering) == true`), always uses
+///     the deterministically computed `entry.prefix` + cleaned `entry.text`. This matches TS
+///     `prepareDocForCompile` / `PagedPreview` identically (replacing stale/imported prefixes,
+///     suppressing leftover prefixes on `numbered: Some(false)` or unnumbered titles, and staying
+///     100% idempotent for transitional callers that already ran `prepareDocForCompile`).
+///   - For **unmanaged** levels (empty pattern in `numbering`, e.g. `h4_pattern == ""`), preserves
+///     explicit `num_prefix` + verbatim `text`.
 /// - When `display_map` is `None` (`style.numbering.enabled == false`):
 ///   - Renders explicit `num_prefix` (if any) + verbatim `text`.
 pub fn resolve_heading_display_text_for_export(
     id: &str,
+    level: u8,
     text: &str,
     num_prefix: Option<&str>,
+    numbering: &HeadingNumbering,
     display_map: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
 ) -> String {
     if let Some(map) = display_map {
-        if let Some(entry) = map.get(id) {
-            return match num_prefix {
-                Some(p) if !p.is_empty() => format!("{p}{}", entry.text),
-                _ => format!("{}{}", entry.prefix, entry.text),
-            };
+        if is_heading_level_managed(level, numbering) {
+            if let Some(entry) = map.get(id) {
+                return format!("{}{}", entry.prefix, entry.text);
+            }
         }
     }
     match num_prefix {

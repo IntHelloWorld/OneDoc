@@ -264,8 +264,10 @@ pub fn render_document_html_with_assets(
                 let lvl = (*level).clamp(1, 4);
                 let display = crate::numbering::resolve_heading_display_text_for_export(
                     id,
+                    lvl,
                     text,
                     num_prefix.as_deref(),
+                    &style.numbering,
                     heading_display.as_ref(),
                 );
                 let spec = match lvl {

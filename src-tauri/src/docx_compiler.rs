@@ -1253,6 +1253,7 @@ struct HeadingPreview {
 
 fn scan_document_outline(
     doc: &DocDocument,
+    numbering: &crate::models::HeadingNumbering,
     heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
 ) -> (Vec<HeadingPreview>, usize, bool) {
     let mut previews = Vec::new();
@@ -1273,8 +1274,10 @@ fn scan_document_outline(
                 let lvl = (*level).clamp(1, 4);
                 let display_text = resolve_heading_display_text_for_export(
                     id,
+                    lvl,
                     text,
                     num_prefix.as_deref(),
+                    numbering,
                     heading_display,
                 );
                 previews.push(HeadingPreview {
@@ -2091,7 +2094,7 @@ fn build_document_xml_and_manifest(
         None
     };
     let (heading_previews, ordered_list_count, has_toc) =
-        scan_document_outline(doc, heading_display.as_ref());
+        scan_document_outline(doc, &style.numbering, heading_display.as_ref());
     let sections = split_into_sections(&doc.blocks);
     let mut manifest = PackageManifest::new();
 
@@ -2173,8 +2176,10 @@ fn build_document_xml_and_manifest(
                     let lvl = (*level).clamp(1, 4);
                     let display_text = resolve_heading_display_text_for_export(
                         id,
+                        lvl,
                         text,
                         num_prefix.as_deref(),
+                        &style.numbering,
                         heading_display.as_ref(),
                     );
 

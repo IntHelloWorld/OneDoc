@@ -28,8 +28,59 @@ fn trim_non_empty(raw: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// Detect Windows-style paths (drive letters, UNC/verbatim prefixes, or Windows host excluding POSIX `/...`),
+/// aligned with `src/lib/pathUtils.ts` `isWindowsStylePath`.
+fn is_windows_style_path(p: &str) -> bool {
+    if p.starts_with('/') && !p.starts_with("//") {
+        return false;
+    }
+    let bytes = p.as_bytes();
+    let has_drive = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'));
+    has_drive || p.starts_with(r"\\") || p.starts_with("//") || cfg!(target_os = "windows")
+}
+
+/// Normalize a file path exclusively for deterministic SHA-256 recovery-key derivation,
+/// aligned with `src/lib/pathUtils.ts` `normalizeFsPath`.
+fn normalize_recovery_path_key(raw: &str) -> String {
+    let p = raw.trim();
+    if is_windows_style_path(p) {
+        let mut clean = p.replace('\\', "/");
+        if clean.len() >= 8 && clean[..8].eq_ignore_ascii_case("//?/unc/") {
+            clean = format!("//{}", &clean[8..]);
+        } else if let Some(rest) = clean.strip_prefix("//?/") {
+            clean = rest.to_string();
+        }
+        let is_drive_root =
+            clean.len() == 3 && clean.as_bytes()[0].is_ascii_alphabetic() && &clean[1..] == ":/";
+        if clean.len() > 1 && !is_drive_root && clean != "//" {
+            let trimmed = clean.trim_end_matches('/');
+            if !trimmed.is_empty() {
+                clean = trimmed.to_string();
+            }
+        }
+        clean.to_lowercase()
+    } else if p.len() > 1 {
+        let stripped = p.trim_end_matches('/');
+        if stripped.is_empty() {
+            "/".to_string()
+        } else {
+            stripped.to_string()
+        }
+    } else {
+        p.to_string()
+    }
+}
+
 fn draft_file_for_key(recovery_dir: &Path, kind: &str, raw_key: &str) -> PathBuf {
-    let digest = sha256_hex(raw_key.as_bytes());
+    let key_material = if kind == "path" {
+        normalize_recovery_path_key(raw_key)
+    } else {
+        raw_key.to_string()
+    };
+    let digest = sha256_hex(key_material.as_bytes());
     recovery_dir.join(format!("{kind}_{}.json", &digest[..32]))
 }
 
@@ -305,5 +356,58 @@ mod tests {
         assert!(!raw.contains("path"));
         assert!(!raw.contains("baseUpdatedAt"));
         assert!(!raw.contains("editRevision"));
+    }
+
+    #[test]
+    fn test_od4_windows_path_variants_share_same_hash_key_across_save_load_clear() {
+        let dir = TempTestDir::new("onedoc_recovery_win_norm");
+        let rec_dir = dir.path().join("recovery");
+
+        // Save under Windows verbatim path
+        let draft = sample_draft(
+            Some(r"\\?\C:\Workspace\Report.od"),
+            "doc-win-norm",
+            "<od-doc version=\"1\"><p>win-norm</p></od-doc>",
+        );
+        save_recovery_draft_in_dir(&rec_dir, &draft).unwrap();
+
+        // Load under lowercase forward-slash path -> MUST hit the exact same file
+        let loaded = load_recovery_draft_in_dir(&rec_dir, Some("c:/workspace/report.od"), None)
+            .unwrap()
+            .expect("expected draft via normalized lowercase slash path");
+        assert_eq!(loaded.xml, draft.xml);
+
+        // Overwrite under uppercase backslash path -> MUST overwrite same file (still 1 file on disk)
+        let draft_v2 = sample_draft(
+            Some(r"C:\WORKSPACE\REPORT.OD"),
+            "doc-win-norm",
+            "<od-doc version=\"1\"><p>win-norm-v2</p></od-doc>",
+        );
+        save_recovery_draft_in_dir(&rec_dir, &draft_v2).unwrap();
+        let file_count = fs::read_dir(&rec_dir).unwrap().count();
+        assert_eq!(
+            file_count, 1,
+            "all Windows path variants must map to 1 file"
+        );
+
+        // Clear under mixed-case backslash path -> MUST remove the single draft cleanly
+        let removed =
+            clear_recovery_draft_in_dir(&rec_dir, Some(r"C:\WORKSPACE\report.od"), None).unwrap();
+        assert!(removed);
+        assert!(
+            load_recovery_draft_in_dir(&rec_dir, Some(r"\\?\C:\Workspace\Report.od"), None)
+                .unwrap()
+                .is_none()
+        );
+
+        // UNC verbatim equivalence & POSIX case-sensitivity check
+        assert_eq!(
+            normalize_recovery_path_key(r"\\?\UNC\Server\Share\Doc.od"),
+            normalize_recovery_path_key("//server/share/doc.od")
+        );
+        assert_ne!(
+            normalize_recovery_path_key("/tmp/Report.od"),
+            normalize_recovery_path_key("/tmp/report.od")
+        );
     }
 }
