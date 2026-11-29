@@ -1,290 +1,23 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  FileCode2,
   FilePlus,
-  FileText,
-  FileType2,
-  Folder,
   FolderOpen,
   FolderPlus,
-  FolderTree,
-  ListTree,
   PanelLeftClose,
-  PanelLeftOpen,
   Paperclip,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Wand2,
   X,
 } from "lucide-react";
-import { pathsEqual } from "../../lib/pathUtils";
-import {
-  buildDisplayFileTree,
-  type DisplayFileTreeNode,
-} from "../../lib/workspaceSync";
+import { buildDisplayFileTree } from "../../lib/workspaceSync";
 import { useAppStore } from "../../store/useAppStore";
+import { CollapsedSidebarRail } from "./CollapsedSidebarRail";
+import { FileTreeRow, nodeMatchesFilter } from "./FileTreeRow";
 import { LintPanel } from "./LintPanel";
 import { OutlinePanel } from "./OutlinePanel";
-
-function KindBadge({
-  kind,
-  active,
-  deleted,
-}: {
-  kind: string;
-  active?: boolean;
-  deleted?: boolean;
-}) {
-  const map: Record<string, { label: string; cls: string }> = {
-    od: {
-      label: "OD",
-      cls: active
-        ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
-        : "bg-indigo-50 text-indigo-700 border-indigo-200/80",
-    },
-    docx: {
-      label: "DOCX",
-      cls: "bg-zinc-100 text-zinc-600 border-zinc-200/75",
-    },
-    md: {
-      label: "MD",
-      cls: "bg-zinc-100 text-zinc-600 border-zinc-200/75",
-    },
-    txt: {
-      label: "TXT",
-      cls: "bg-zinc-100 text-zinc-500 border-zinc-200/70",
-    },
-    pdf: {
-      label: "PDF",
-      cls: active
-        ? "bg-rose-100/90 text-rose-700 border-rose-200/80"
-        : "bg-rose-50/80 text-rose-600/90 border-rose-200/60",
-    },
-  };
-  const info = map[kind] ?? {
-    label: "FILE",
-    cls: "bg-zinc-100 text-zinc-500 border-zinc-200/70",
-  };
-  const cls = deleted
-    ? "bg-rose-100/80 text-rose-600 border-rose-200/80"
-    : info.cls;
-  return (
-    <span
-      className={`text-[9px] font-medium tracking-wide px-1.5 py-[2px] rounded-md border leading-none shrink-0 ${cls}`}
-    >
-      {info.label}
-    </span>
-  );
-}
-
-function nodeMatchesFilter(n: DisplayFileTreeNode, filter: string): boolean {
-  if (!filter.trim()) return true;
-  const f = filter.trim().toLowerCase();
-  if (n.name.toLowerCase().includes(f)) return true;
-  return Boolean(n.children?.some((child) => nodeMatchesFilter(child, f)));
-}
-
-function TreeRow({
-  node,
-  depth,
-  filter,
-}: {
-  node: DisplayFileTreeNode;
-  depth: number;
-  filter: string;
-}) {
-  const [expanded, setExpanded] = useState(true);
-  const activeFilePath = useAppStore((s) => s.activeFilePath);
-  const attachedFiles = useAppStore((s) => s.attachedFiles);
-  const requestOpenFileNode = useAppStore((s) => s.requestOpenFileNode);
-  const attachContextFile = useAppStore((s) => s.attachContextFile);
-  const detachContextFile = useAppStore((s) => s.detachContextFile);
-
-  if (!nodeMatchesFilter(node, filter)) return null;
-
-  const isDeleted = Boolean(node.deletedOnDisk);
-
-  if (node.isDir) {
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          title={
-            isDeleted
-              ? `${node.path}（目录已在磁盘上被外部删除或移动）`
-              : node.path
-          }
-          className={`group w-full flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg transition-colors cursor-pointer ${
-            isDeleted
-              ? "text-rose-600 hover:bg-rose-50/70"
-              : "text-zinc-700 hover:bg-zinc-200/50 hover:text-zinc-900"
-          }`}
-        >
-          {expanded ? (
-            <ChevronDown
-              className={`w-3.5 h-3.5 shrink-0 ${
-                isDeleted ? "text-rose-400" : "text-zinc-400"
-              }`}
-            />
-          ) : (
-            <ChevronRight
-              className={`w-3.5 h-3.5 shrink-0 ${
-                isDeleted ? "text-rose-400" : "text-zinc-400"
-              }`}
-            />
-          )}
-          {expanded ? (
-            <FolderOpen
-              className={`w-3.5 h-3.5 transition-colors shrink-0 ${
-                isDeleted
-                  ? "text-rose-400"
-                  : "text-zinc-400 group-hover:text-zinc-600"
-              }`}
-            />
-          ) : (
-            <Folder
-              className={`w-3.5 h-3.5 transition-colors shrink-0 ${
-                isDeleted
-                  ? "text-rose-400"
-                  : "text-zinc-400 group-hover:text-zinc-600"
-              }`}
-            />
-          )}
-          <span
-            className={`truncate font-medium ${
-              isDeleted ? "line-through text-rose-600 decoration-rose-500/80" : ""
-            }`}
-          >
-            {node.name}
-          </span>
-        </button>
-
-        {expanded && node.children && node.children.length > 0 && (
-          <div className="ml-3.5 pl-2 border-l border-zinc-200/80 space-y-0.5 mt-0.5">
-            {node.children.map((child) => (
-              <TreeRow
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                filter={filter}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const isActive =
-    activeFilePath !== null && pathsEqual(activeFilePath, node.path);
-  const isAttached = attachedFiles.some((f) => pathsEqual(f.path, node.path));
-
-  return (
-    <div
-      className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
-        isDeleted
-          ? "bg-rose-50/85 text-rose-600 font-medium hover:bg-rose-100/70"
-          : isActive
-          ? "bg-zinc-200/65 text-zinc-900 font-medium"
-          : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
-      }`}
-      onClick={() => void requestOpenFileNode(node)}
-      title={
-        isDeleted ? `${node.path}（已在磁盘上被外部删除或移动）` : node.path
-      }
-    >
-      <div className="flex items-center gap-2 min-w-0">
-        {node.kind === "od" ? (
-          <FileCode2
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isDeleted
-                ? "text-rose-500"
-                : isActive
-                ? "text-indigo-600"
-                : "text-indigo-500/85 group-hover:text-indigo-600"
-            }`}
-          />
-        ) : node.kind === "docx" ? (
-          <FileType2
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isDeleted
-                ? "text-rose-500"
-                : isActive
-                ? "text-zinc-800"
-                : "text-zinc-400 group-hover:text-zinc-600"
-            }`}
-          />
-        ) : node.kind === "pdf" ? (
-          <FileText
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isDeleted
-                ? "text-rose-500"
-                : isActive
-                ? "text-rose-600"
-                : "text-rose-400 group-hover:text-rose-600"
-            }`}
-          />
-        ) : (
-          <FileText
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isDeleted
-                ? "text-rose-500"
-                : isActive
-                ? "text-zinc-800"
-                : "text-zinc-400 group-hover:text-zinc-600"
-            }`}
-          />
-        )}
-        <span
-          className={`truncate ${
-            isDeleted ? "line-through text-rose-600 decoration-rose-500/80" : ""
-          }`}
-        >
-          {node.name}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-1 shrink-0">
-        {!isDeleted && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isAttached) {
-                detachContextFile(node.path);
-              } else {
-                attachContextFile({
-                  path: node.path,
-                  name: node.name,
-                  kind: node.kind,
-                });
-              }
-            }}
-            title={
-              isAttached
-                ? "已引用到 Agent 上下文（点击取消引用）"
-                : "附加为 Agent 参考资料 (@引用)"
-            }
-            className={`p-1 rounded-md transition-all cursor-pointer ${
-              isAttached
-                ? "opacity-100 text-indigo-600 bg-indigo-50/90 border border-indigo-200/70"
-                : "opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-indigo-600 hover:bg-white"
-            }`}
-          >
-            <Paperclip className="w-3 h-3" />
-          </button>
-        )}
-        <KindBadge kind={node.kind} active={isActive} deleted={isDeleted} />
-      </div>
-    </div>
-  );
-}
 
 export function FileTreeSidebar() {
   const [collapsed, setCollapsed] = useState(false);
@@ -346,106 +79,23 @@ export function FileTreeSidebar() {
 
   if (collapsed) {
     return (
-      <aside className="w-[46px] shrink-0 bg-[#FAFAFB] border-r border-zinc-200/75 flex flex-col items-center py-2.5 gap-1.5 h-full select-none">
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          title="展开工作区侧边栏"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
-        >
-          <PanelLeftOpen className="w-4 h-4" />
-        </button>
-
-        <div className="w-5 h-px bg-zinc-200/80 my-0.5" />
-
-        <button
-          type="button"
-          onClick={() => {
-            setSidebarTab("files");
-            setCollapsed(false);
-          }}
-          title="工作区文件"
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-            sidebarTab === "files"
-              ? "bg-white text-zinc-900 shadow-2xs ring-1 ring-zinc-200"
-              : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
-          }`}
-        >
-          <FolderTree className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSidebarTab("outline");
-            setCollapsed(false);
-          }}
-          title="文档大纲"
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-            sidebarTab === "outline"
-              ? "bg-white text-indigo-600 shadow-2xs ring-1 ring-zinc-200"
-              : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
-          }`}
-        >
-          <ListTree className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSidebarTab("lint");
-            setCollapsed(false);
-          }}
-          title="合规定检"
-          className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
-            sidebarTab === "lint"
-              ? "bg-white text-indigo-600 shadow-2xs ring-1 ring-zinc-200"
-              : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          {lintIssueCount > 0 && (
-            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500" />
-          )}
-        </button>
-
-        <div className="w-5 h-px bg-zinc-200/80 my-0.5" />
-
-        <button
-          type="button"
-          onClick={() => {
-            setSidebarTab("files");
-            setCollapsed(false);
-            setCreating(true);
-          }}
-          title="新建文档"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
-        >
-          <FilePlus className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => void openWorkspaceDialog()}
-          title="打开本地工作区"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
-        >
-          <FolderOpen className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => void startAnalyzeDocxForStyle()}
-          title="从 .docx 范文提取样式"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50/70 transition-colors cursor-pointer"
-        >
-          <Wand2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => void refreshFileTree()}
-          title="刷新文件列表"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
-        >
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </aside>
+      <CollapsedSidebarRail
+        sidebarTab={sidebarTab}
+        lintIssueCount={lintIssueCount}
+        onExpand={() => setCollapsed(false)}
+        onSelectTab={(tab) => {
+          setSidebarTab(tab);
+          setCollapsed(false);
+        }}
+        onCreateNew={() => {
+          setSidebarTab("files");
+          setCollapsed(false);
+          setCreating(true);
+        }}
+        onOpenWorkspace={() => void openWorkspaceDialog()}
+        onAnalyzeDocxStyle={() => void startAnalyzeDocxForStyle()}
+        onRefresh={() => void refreshFileTree()}
+      />
     );
   }
 
@@ -761,7 +411,7 @@ export function FileTreeSidebar() {
               </div>
             ) : (
               displayFileTree.map((node) => (
-                <TreeRow key={node.path} node={node} depth={0} filter={filter} />
+                <FileTreeRow key={node.path} node={node} depth={0} filter={filter} />
               ))
             )}
           </div>

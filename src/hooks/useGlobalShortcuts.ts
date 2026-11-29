@@ -1,0 +1,63 @@
+import { useEffect } from "react";
+import { useAppStore } from "../store/useAppStore";
+
+/**
+ * Registers global keyboard shortcuts: Ctrl/Cmd+S (save), Ctrl/Cmd+F/H (find/replace),
+ * and Ctrl/Cmd+Z / Ctrl/Cmd+Y / Ctrl/Cmd+Shift+Z (undo/redo outside editable inputs).
+ */
+export function useGlobalShortcuts(): void {
+  const activeFileKind = useAppStore((s) => s.activeFileKind);
+  const saveActiveFile = useAppStore((s) => s.saveActiveFile);
+  const undo = useAppStore((s) => s.undo);
+  const redo = useAppStore((s) => s.redo);
+  const setFindReplaceOpen = useAppStore((s) => s.setFindReplaceOpen);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "s") {
+        e.preventDefault();
+        void saveActiveFile();
+        return;
+      }
+
+      if (key === "f" && !e.shiftKey) {
+        if (activeFileKind !== "docx" && activeFileKind !== "pdf") {
+          e.preventDefault();
+          setFindReplaceOpen(true, "find");
+        }
+        return;
+      }
+
+      if (key === "h" && !e.shiftKey) {
+        if (activeFileKind !== "docx" && activeFileKind !== "pdf") {
+          e.preventDefault();
+          setFindReplaceOpen(true, "replace");
+        }
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const isEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        Boolean(targetEl?.isContentEditable) ||
+        Boolean(targetEl?.closest?.(".cm-editor"));
+
+      if (isEditable) return;
+
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeFileKind, saveActiveFile, undo, redo, setFindReplaceOpen]);
+}

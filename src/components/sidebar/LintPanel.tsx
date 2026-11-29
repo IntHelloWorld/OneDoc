@@ -9,9 +9,11 @@ import {
   Sparkles,
   Wand2,
 } from "lucide-react";
+import { useJumpToBlock } from "../../hooks/useJumpToBlock";
 import { sendAgentPrompt } from "../../lib/agentEngine";
 import { useAppStore } from "../../store/useAppStore";
 import type { LintIssue } from "../../types/document";
+import { ReadOnlyExternalNotice } from "../common/ReadOnlyExternalNotice";
 
 function ScoreRing({ score }: { score: number }) {
   const radius = 19;
@@ -153,35 +155,23 @@ export function LintPanel() {
 
   const runDocumentLint = useAppStore((s) => s.runDocumentLint);
   const applyLintAutoFix = useAppStore((s) => s.applyLintAutoFix);
-  const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
-  const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
+  const handleJump = useJumpToBlock();
 
   if (activeFileKind === "docx" || activeFileKind === "pdf") {
     const extLabel = activeFileKind === "pdf" ? "PDF" : "DOCX";
     return (
-      <div className="flex-1 flex flex-col items-center justify-center px-4 text-center space-y-2.5">
-        <div className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/75 flex items-center justify-center text-zinc-400">
-          <ShieldCheck className="w-4 h-4" />
-        </div>
-        <p className="text-xs font-medium text-zinc-700">
-          外部 {extLabel} 只读预览模式
-        </p>
-        <p className="text-[11px] text-zinc-400 leading-relaxed">
-          点击文档顶部的「导入为可编辑文档」后，即可执行标题层级、编号、图注与公文合规定检。
-        </p>
+      <div className="flex-1 flex flex-col items-center justify-center">
+        <ReadOnlyExternalNotice
+          title={`外部 ${extLabel} 只读预览模式`}
+          description="点击文档顶部的「导入为可编辑文档」后，即可执行标题层级、编号、图注与公文合规定检。"
+          icon={<ShieldCheck className="w-4 h-4" />}
+        />
       </div>
     );
   }
 
   const autoFixableCount =
     lintReport?.issues.filter((i) => i.autoFixable).length ?? 0;
-
-  const handleJump = (blockId: string) => {
-    if (!(selectedBlockIds.length === 1 && selectedBlockIds[0] === blockId)) {
-      toggleBlockSelection(blockId, false);
-    }
-    requestScrollToBlock(blockId);
-  };
 
   const handleAiFix = () => {
     if (!lintReport || lintReport.issues.length === 0 || isAgentRunning) return;

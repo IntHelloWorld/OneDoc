@@ -6,12 +6,14 @@ import {
   SeparatorHorizontal,
   Sparkles,
 } from "lucide-react";
+import { useJumpToBlock } from "../../hooks/useJumpToBlock";
 import { computeHeadingDisplay } from "../../lib/headingNumbering";
 import {
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
 } from "../../lib/styleCssMapper";
 import { useAppStore } from "../../store/useAppStore";
+import { ReadOnlyExternalNotice } from "../common/ReadOnlyExternalNotice";
 
 type OutlineEntry =
   | { kind: "title"; id: string; text: string }
@@ -65,8 +67,7 @@ export function OutlinePanel() {
   const doc = useAppStore((s) => s.document);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
-  const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
-  const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
+  const handleJump = useJumpToBlock();
   const activeStyleId = useAppStore((s) => s.activeStyleId);
   const customStyles = useAppStore((s) => s.customStyles);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
@@ -159,18 +160,16 @@ export function OutlinePanel() {
   if (activeFileKind === "docx" || activeFileKind === "pdf") {
     const extLabel = activeFileKind === "pdf" ? "PDF" : "DOCX";
     return (
-      <div className="flex-1 flex flex-col items-center justify-center px-4 text-center space-y-2.5">
-        <div className="w-9 h-9 rounded-xl bg-zinc-100 border border-zinc-200/75 flex items-center justify-center text-zinc-400">
-          <ListTree className="w-4 h-4" />
-        </div>
-        <p className="text-xs font-medium text-zinc-700">
-          外部 {extLabel} 只读预览模式
-        </p>
-        <p className="text-[11px] text-zinc-400 leading-relaxed">
-          {activeFileKind === "docx"
-            ? "点击顶部的「转为 .od 文档」后即可查看完整章节大纲。"
-            : "当前为外部 PDF 只读预览模式，不支持直接编辑与章节大纲跳转。"}
-        </p>
+      <div className="flex-1 flex flex-col items-center justify-center">
+        <ReadOnlyExternalNotice
+          title={`外部 ${extLabel} 只读预览模式`}
+          description={
+            activeFileKind === "docx"
+              ? "点击顶部的「转为 .od 文档」后即可查看完整章节大纲。"
+              : "当前为外部 PDF 只读预览模式，不支持直接编辑与章节大纲跳转。"
+          }
+          icon={<ListTree className="w-4 h-4" />}
+        />
       </div>
     );
   }
@@ -178,13 +177,6 @@ export function OutlinePanel() {
   const headingCount = entries.filter((e) => e.kind === "heading").length;
   const sectionCount =
     entries.filter((e) => e.kind === "section_break").length + 1;
-
-  const handleJump = (id: string) => {
-    if (!(selectedBlockIds.length === 1 && selectedBlockIds[0] === id)) {
-      toggleBlockSelection(id, false);
-    }
-    requestScrollToBlock(id);
-  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
