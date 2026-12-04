@@ -79,7 +79,7 @@ npm run tauri build
 
 ## 文档导航
 
-全仓文档遵循 **单一真相源（SSOT）** 原则并由 `npm run check:docs` 自动校验防漂移，按需从以下入口查阅：
+全仓工程文档（`AGENTS.md` 与 `docs/**`）统一以**英文**作为唯一真相源（SSOT）维护，并由 `npm run check:docs` 自动校验防漂移；本文件为中文版产品概览与快速上手入口：
 
 - **[文档总地图（docs/INDEX.md）](./docs/INDEX.md)**：按角色与场景快速定位全仓文档与自动化校验说明。
 - **[工程宪章与 AI Agent 协作指南（AGENTS.md）](./AGENTS.md)**：核心工程铁律、无环依赖规则、门禁命令与全仓唯一 Code-to-Doc 归属表。

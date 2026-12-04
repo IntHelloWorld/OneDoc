@@ -11,13 +11,14 @@
  *   <!-- AUTO-GEN:<ID> --> ... <!-- /AUTO-GEN:<ID> -->
  *   <!-- AUTO-GEN:<ID>:START --> ... <!-- AUTO-GEN:<ID>:END -->
  *
- * Active Invariants (All 6 active — Wave D0–D3 complete):
+ * Active Invariants (All 7 active):
  *   INV-1  Tauri commands sync (src-tauri/src/{commands/mod.rs,lib.rs} <-> docs/specs/IPC_AND_SIDECAR_RPC.md)
  *   INV-2  Agent tools sync (agent-sidecar/src/{protocol/toolSchemas.ts,tools.ts} <-> docs/specs/AGENT_TOOLS_AND_LINTER.md)
  *   INV-3  DocBlock variants three-way equality (TS == Rust == docs/specs/OD_FORMAT_AND_ODXML.md)
  *   INV-4  All repository Markdown relative links exist with exact case sensitivity
  *   INV-5  Stale Fact Guard across AGENTS.md, docs/INDEX.md, and docs/{architecture,specs,guides}/
  *   INV-6  Rust top-level modules & localStorage keys sync (<-> docs/architecture/OVERVIEW.md)
+ *   INV-7  English-only documentation policy (all .md files except README.zh-CN.md must be in English)
  */
 
 import fs from "node:fs";
@@ -552,7 +553,7 @@ export function extractSpecDocBlockVariants(markdown) {
 
 function renderDocBlockIndex(variants) {
   const items = variants.map((v) => `\`${v}\``).join(" · ");
-  return `> **自动校验索引（${variants.length} 种变体，按字母序）**：${items}`;
+  return `> **Auto-verified index (${variants.length} variants, alphabetical):** ${items}`;
 }
 
 export function checkInv3DocBlock(repoRoot, { write = false } = {}) {
@@ -933,45 +934,46 @@ export const STALE_FACT_RULES = [
   {
     id: "stale-command-count-21",
     pattern:
-      /(?:^|[^\d])21\s*(?:个\s*)?(?:Tauri\s*|IPC\s*)?(?:后端)?(?:命令|Commands?\b)/i,
+      /(?:^|[^\d])21\s*(?:个\s*)?(?:Tauri\s*|IPC\s*)?(?:后端|backend\s+)?(?:命令|Commands?\b)/i,
     reason: "Tauri command count is no longer 21 (check src-tauri/src/lib.rs)",
   },
   {
     id: "stale-tool-count-9",
     pattern:
-      /(?:注册|暴露|内置|提供|共)\s*9\s*个\s*(?:文档语义|语义|结构化|Agent\s*)?工具|\b9\s+(?:structured\s+|semantic\s+|document\s+)?tools\b/i,
+      /(?:注册|暴露|内置|提供|共)\s*9\s*个\s*(?:文档语义|语义|结构化|Agent\s*)?工具|\b9\s+(?:structured\s+|semantic\s+|document\s+|agent\s+)?tools\b/i,
     reason:
       "Agent tool count is 15, not 9 (check agent-sidecar/src/protocol/toolSchemas.ts)",
   },
   {
     id: "stale-docblock-count-10",
     pattern:
-      /(?:支持|共|仅)\s*10\s*种\s*(?:块级节点|语义块|DocBlock|块类型)|\b10\s+DocBlock\b/i,
+      /(?:支持|共|仅)\s*10\s*种\s*(?:块级节点|语义块|DocBlock|块类型)|\b10\s+(?:DocBlock(?:\s+variants?)?|semantic\s+block\s+(?:types?|variants?)|block\s+(?:types?|variants?))\b/i,
     reason: "DocBlock has 13 variants, not 10 (check src/types/document.ts)",
   },
   {
     id: "stale-undo-steps-20",
     pattern:
-      /(?:^|[^\d])20\s*步\s*`?undoStack`?|`?undoStack`?\s*(?:为|上限)\s*20\s*步/i,
+      /(?:^|[^\d])20\s*步\s*`?undoStack`?|`?undoStack`?\s*(?:为|上限)\s*20\s*步|(?:^|[^\d])20[\s-]+steps?\s+(?:of\s+)?`?undoStack`?|`?undoStack`?[^\n.]{0,24}\b20\s*steps?\b|\bMAX_UNDO_STEPS\s*(?:=|is)\s*20\b/i,
     reason: "MAX_UNDO_STEPS is 50, not 20",
   },
   {
     id: "stale-styles-primary-storage",
     pattern:
-      /(?:自定义样式|样式模板|主存储|存储于|保存在|写入)[^\n。]{0,24}\.onedoc\/styles\//i,
+      /(?:自定义样式|样式模板|主存储|存储于|保存在|写入)[^\n。]{0,24}\.onedoc\/styles\/|(?:custom\s+styles?|style\s+templates?|primary\s+storage|stored\s+in|saved\s+(?:in|to)|written\s+to)[^\n.]{0,28}\.onedoc\/styles\//i,
     reason:
       "Primary style storage moved to <app_data_dir>/styles/*.ods (not .onedoc/styles/)",
   },
   {
     id: "stale-phase2-planned-shipped",
     pattern:
-      /(?:docx_patcher|patch_docx|workspace_search|export_docx_redline|无损增量\s*Patch|修订红线|工作区本地全文索引)[^\n。]{0,36}(?:规划在\s*Phase\s*2|列为\s*Phase\s*2|Phase\s*2\s*[（(]?\s*(?:规划中|Planned))/i,
+      /(?:docx_patcher|patch_docx|workspace_search|export_docx_redline|无损增量\s*Patch|修订红线|工作区本地全文索引|lossless\s+incremental\s+patch|redline\s+export|workspace\s+full-text\s+search)[^\n。.]{0,36}(?:规划在\s*Phase\s*2|列为\s*Phase\s*2|planned\s+(?:for|in)\s+Phase\s*2|Phase\s*2\s*[（(]?\s*(?:规划中|Planned))/i,
     reason:
       "docx_patcher / redline export / workspace_search are already shipped, not Phase 2 Planned",
   },
   {
     id: "stale-modern-report-numbering",
-    pattern: /modern-report[^\n]{0,60}(?:编号为|默认编号)[^\n]{0,20}1\.1\.1/i,
+    pattern:
+      /modern-report[^\n]{0,60}(?:编号为|默认编号|defaults?\s+to|default\s+numbering[^\n]{0,16}(?:is|of|:))[^\n]{0,20}1\.1\.1/i,
     reason:
       'modern-report defaults to numbering.enabled = false (schemeId: "none"), not 1.1.1',
   },
@@ -1123,7 +1125,7 @@ export function extractLocalStorageKeys(repoRoot) {
 
 function renderInlineIndexBlock(title, items) {
   const formatted = items.map((item) => `\`${item}\``).join(" · ");
-  return `> **${title}（共 ${items.length} 项，按字母序）**：${formatted}`;
+  return `> **${title} (${items.length} total, alphabetical):** ${formatted}`;
 }
 
 export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
@@ -1186,7 +1188,7 @@ export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
     return {
       id: "INV-1",
       status: "pending",
-      detail: `${commands.length} Tauri commands discovered in ${rustFile.rel}; awaiting docs/specs/IPC_AND_SIDECAR_RPC.md (Wave D1)`,
+      detail: `${commands.length} Tauri commands discovered in ${rustFile.rel}; awaiting docs/specs/IPC_AND_SIDECAR_RPC.md`,
       errors: [],
       notes: [],
     };
@@ -1198,7 +1200,7 @@ export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
   const syncRes = syncAutoGenBlock(
     md,
     "IPC-COMMANDS",
-    renderInlineIndexBlock("自动校验 Tauri Commands 索引", commands),
+    renderInlineIndexBlock("Auto-verified Tauri Commands Index", commands),
     { write, required: true }
   );
   if (syncRes.error) {
@@ -1284,7 +1286,7 @@ export function checkInv2AgentTools(repoRoot, { write = false } = {}) {
     return {
       id: "INV-2",
       status: "pending",
-      detail: `${tools.length} Agent tools discovered in ${toolsFile.rel}; awaiting docs/specs/AGENT_TOOLS_AND_LINTER.md (Wave D1)`,
+      detail: `${tools.length} Agent tools discovered in ${toolsFile.rel}; awaiting docs/specs/AGENT_TOOLS_AND_LINTER.md`,
       errors: [],
       notes: [],
     };
@@ -1296,7 +1298,7 @@ export function checkInv2AgentTools(repoRoot, { write = false } = {}) {
   const syncRes = syncAutoGenBlock(
     md,
     "AGENT-TOOLS",
-    renderInlineIndexBlock("自动校验 Agent Tools 索引", tools),
+    renderInlineIndexBlock("Auto-verified Agent Tools Index", tools),
     { write, required: true }
   );
   if (syncRes.error) {
@@ -1342,7 +1344,7 @@ export function checkInv6OverviewInventory(repoRoot) {
     return {
       id: "INV-6",
       status: "pending",
-      detail: `${mods.length} Rust pub mods & ${keys.length} localStorage keys discovered; awaiting docs/architecture/OVERVIEW.md (Wave D2)`,
+      detail: `${mods.length} Rust pub mods & ${keys.length} localStorage keys discovered; awaiting docs/architecture/OVERVIEW.md`,
       errors: [],
       notes: [],
     };
@@ -1369,6 +1371,198 @@ export function checkInv6OverviewInventory(repoRoot) {
     id: "INV-6",
     status: errors.length === 0 ? "pass" : "fail",
     detail: `${mods.length} Rust mods & ${keys.length} localStorage keys verified against ${targetDoc.rel}`,
+    errors,
+    notes: [],
+  };
+}
+
+// ============================================================================
+// INV-7: English-Only Documentation Policy (All .md except README.zh-CN.md)
+// ============================================================================
+
+const CJK_OR_FULLWIDTH_RE =
+  /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF5E]/;
+
+function isReadmeZhCnLinkTarget(rawDest, mdDir, readmeZhCmp) {
+  if (!rawDest || rawDest.startsWith("#") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawDest)) {
+    return false;
+  }
+  const pathPart = rawDest.split("#")[0].split("?")[0];
+  if (!pathPart) return false;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathPart);
+  } catch {
+    return false;
+  }
+  const resolvedAbs = path.resolve(mdDir, decoded);
+  return normalizeComparePath(resolvedAbs) === readmeZhCmp;
+}
+
+function stripNonCodeCommentAndCode(line, state) {
+  let out = "";
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    if (state.inHtmlComment) {
+      const closeIdx = line.indexOf("-->", i);
+      if (closeIdx === -1) {
+        return out;
+      }
+      out += " ".repeat(closeIdx + 3 - i);
+      i = closeIdx + 3;
+      state.inHtmlComment = false;
+      continue;
+    }
+
+    if (line[i] === "`") {
+      let tickCount = 0;
+      while (i + tickCount < n && line[i + tickCount] === "`") tickCount += 1;
+      const closer = "`".repeat(tickCount);
+      const closeIdx = line.indexOf(closer, i + tickCount);
+      if (closeIdx !== -1) {
+        out += " ".repeat(closeIdx + tickCount - i);
+        i = closeIdx + tickCount;
+        continue;
+      }
+    }
+
+    if (line.startsWith("<!--", i)) {
+      state.inHtmlComment = true;
+      out += "    ";
+      i += 4;
+      continue;
+    }
+
+    out += line[i];
+    i += 1;
+  }
+  return out;
+}
+
+function findMatchingOpenBracket(line, closeBracketIdx) {
+  let depth = 1;
+  let i = closeBracketIdx - 1;
+  while (i >= 0) {
+    const ch = line[i];
+    const isEscaped = i > 0 && line[i - 1] === "\\";
+    if (!isEscaped) {
+      if (ch === "]") depth += 1;
+      else if (ch === "[") {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    i -= 1;
+  }
+  return -1;
+}
+
+function stripReadmeZhCnLinks(line, mdDir, readmeZhCmp) {
+  let out = line;
+  let pos = 0;
+  while (pos < out.length) {
+    const boundary = out.indexOf("](", pos);
+    if (boundary === -1) break;
+    if (boundary > 0 && out[boundary - 1] === "\\") {
+      pos = boundary + 2;
+      continue;
+    }
+
+    let p = boundary + 2;
+    let parenDepth = 1;
+    while (p < out.length && parenDepth > 0) {
+      if (out[p] === "\\" && p + 1 < out.length) {
+        p += 2;
+        continue;
+      }
+      if (out[p] === "(") parenDepth += 1;
+      else if (out[p] === ")") parenDepth -= 1;
+      p += 1;
+    }
+    if (parenDepth !== 0) {
+      pos = boundary + 2;
+      continue;
+    }
+
+    const inner = out.slice(boundary + 2, p - 1);
+    const dest = parseLinkDestination(inner);
+    if (isReadmeZhCnLinkTarget(dest, mdDir, readmeZhCmp)) {
+      const openBracket = findMatchingOpenBracket(out, boundary);
+      if (openBracket !== -1) {
+        out =
+          out.slice(0, openBracket) +
+          " ".repeat(p - openBracket) +
+          out.slice(p);
+      }
+    }
+    pos = p;
+  }
+  return out;
+}
+
+export function checkInv7EnglishDocsPolicy(repoRoot) {
+  const errors = [];
+  const mdFiles = walkMarkdownFiles(repoRoot);
+  const readmeZhCmp = normalizeComparePath(
+    path.resolve(repoRoot, "README.zh-CN.md")
+  );
+  let checkedFiles = 0;
+
+  for (const mdAbs of mdFiles) {
+    const mdRel = toPosixRel(repoRoot, mdAbs);
+    if (mdRel === "README.zh-CN.md") continue;
+
+    checkedFiles += 1;
+    const mdDir = path.dirname(mdAbs);
+    const lines = readUtf8Lf(mdAbs).split("\n");
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    const commentState = { inHtmlComment: false };
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const rawLine = lines[idx];
+      const lineNum = idx + 1;
+
+      if (!inFence) {
+        if (!commentState.inHtmlComment) {
+          const openFence = /^ {0,3}(`{3,}|~{3,})/.exec(rawLine);
+          if (openFence) {
+            inFence = true;
+            fenceChar = openFence[1][0];
+            fenceLen = openFence[1].length;
+            continue;
+          }
+        }
+      } else {
+        const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}\\s*$`);
+        if (closeRe.test(rawLine)) {
+          inFence = false;
+          fenceChar = "";
+          fenceLen = 0;
+        }
+        continue;
+      }
+
+      const stripped = stripNonCodeCommentAndCode(rawLine, commentState);
+      const prose = stripReadmeZhCnLinks(stripped, mdDir, readmeZhCmp);
+      const match = CJK_OR_FULLWIDTH_RE.exec(prose);
+      if (match) {
+        const start = Math.max(0, match.index - 12);
+        const end = Math.min(prose.length, match.index + 24);
+        const snippet = prose.slice(start, end).trim();
+        errors.push(
+          `INV-7: ${mdRel}:${lineNum} non-English/CJK text found outside code spans ("${snippet}") — all docs except README.zh-CN.md must be in English`
+        );
+      }
+    }
+  }
+
+  return {
+    id: "INV-7",
+    status: errors.length === 0 ? "pass" : "fail",
+    detail: `verified English-only prose across ${checkedFiles} markdown file(s) (README.zh-CN.md exempt)`,
     errors,
     notes: [],
   };
@@ -1412,6 +1606,7 @@ export function runVerifyDocs({
     checkInv4MarkdownLinks(repoRoot),
     checkInv5StaleFacts(repoRoot),
     checkInv6OverviewInventory(repoRoot),
+    checkInv7EnglishDocsPolicy(repoRoot),
   ];
 
   // If --write modified any AUTO-GEN block, re-verify read-only to guarantee post-write consistency
@@ -1424,6 +1619,7 @@ export function runVerifyDocs({
       checkInv4MarkdownLinks(repoRoot),
       checkInv5StaleFacts(repoRoot),
       checkInv6OverviewInventory(repoRoot),
+      checkInv7EnglishDocsPolicy(repoRoot),
     ];
     for (let i = 0; i < postResults.length; i += 1) {
       postResults[i].notes = results[i].notes;

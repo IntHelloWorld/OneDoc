@@ -1,27 +1,30 @@
-# ADR-0004：前后端同构的确定性多级标题编号
+# ADR-0004: Isomorphic Deterministic Multi-Level Heading Numbering
 
-- **Status**: Accepted（Amended — 2026-11 · 执行方向 **OD-1 B**）
-- **历史编号**：原 `docs/DESIGN_DECISIONS.md` ADR-004
-
----
-
-### 背景
-Microsoft Word 的 `w:numbering` 自动多级列表 XML 结构极为脆弱，一旦在不同机器的 Word / WPS 之间打开，或与中文“一、 / （一） / 第X章”混用时，极易出现编号丢失、缩进错位或编号重启异常。
-
-### 决策
-- 在 `StyleProfile.numbering` 中显式声明四级编号模板（支持 `{zh1}` 中文数字与 `{n1}` 阿拉伯数字占位符）。
-- 前端 [style/cssMapper.ts](../../src/lib/style/cssMapper.ts) 与后端 [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) 实现**完全一致的计数状态机与防重复前缀守卫**（若标题文本已带相同前缀则不再重复拼接），在编译阶段将真实编号文字写入标题段落，同时保留 `<w:outlineLvl>` 以确保 Word 导航窗格与自动目录（TOC）完全可用。
-- 在 System Prompt（[agent/index.ts](../../src/lib/agent/index.ts)）中明确要求 Agent 在 `heading.text` 中仅输出纯标题文字。
-
-### 权衡与后果
-- **优点**：OneDoc 预览与 Word / WPS 打开的标题编号 100% 一致，彻底消除中式公文/标书编号错乱；切换样式模板时，所有标题瞬间在“1.1 / 一、（一） / 第一章”之间无损重构。
-- **局限**：如果用户导出后在 Word 内手动拖拽章节顺序，需在 Word 中手动调整文本编号（或重新导回 OneDoc 编译）。
+- **Status:** Accepted (Amended — 2026-11)
+- **Legacy ID:** Originally `docs/DESIGN_DECISIONS.md` ADR-004
 
 ---
 
-## 修订记录（Amendment）
+## Context
 
-- **2026-11（OD-1 B Rust 原生编号引擎落地）**：
-  1. 编号状态机在原有 4 级计数基础上新增了 `schemeId`、`suffix`（`"none" | "space"`）、免编号标题名单 `unnumberedTitles`、H1 免编号子树传播（`inUnnumberedH1`）、4 位年份/小数/词组防误拆剥离以及正文过期交叉引用检测（完整规格见 [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)）。
-  2. **按已拍板方向 OD-1 B**，Rust L1 原生编号引擎 [src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs)（`numerals` / `parser` / `plan` / `cross_ref`）已直接接入 `docx_compiler/` 并删除旧死代码 `format_heading_number`，由 5 组共享黄金夹具 `src-tauri/tests/fixtures/numbering/*.json`（[numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)）锁死跨端等价性。
-  3. 前端 `src/lib/tauri/documentApi.ts` 中的临时前置注入 `prepareDocForCompile` 已随 TS [src/lib/numbering/index.ts](../../src/lib/numbering/index.ts) 对齐彻底移除，实现真正的前后端原生同构。
+Microsoft Word's native `w:numbering` multi-level list XML is notoriously fragile across different versions of Word and WPS—especially when mixed with Chinese official/proposal conventions such as `一、`, `（一）`, or `第X章`—frequently leading to lost prefixes, misaligned indents, or corrupted restart state.
+
+## Decision
+
+- Declare 4-level numbering templates explicitly inside `StyleProfile.numbering` (supporting both `{zh1}` Chinese numerals and `{n1}` Arabic placeholders).
+- Implement an **identical counter state machine and duplicate-prefix guard** in both frontend ([style/cssMapper.ts](../../src/lib/style/cssMapper.ts)) and backend ([docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs)) so headings with matching prefixes are never double-prefixed, emit computed numbering text directly into heading runs at compile time, and preserve `<w:outlineLvl>` so Word's Navigation Pane and automatic TOC remain fully functional.
+- Instruct the Agent via its system prompt ([agent/index.ts](../../src/lib/agent/index.ts)) to emit clean, unprefixed titles in `heading.text`.
+
+## Consequences
+
+- **Benefits:** Heading numbering matches 100% between OneDoc preview and Microsoft Word / WPS across Chinese official documents and bid proposals; switching style templates instantly rewrites all headings cleanly across styles such as `1.1`, `一、（一）`, or `第一章`.
+- **Limitations:** If a user manually drags and reorders headings inside Word after export, text-baked numbers must be updated in Word (or re-compiled from OneDoc).
+
+---
+
+## Amendments
+
+- **2026-11 (Native Rust & TS Isomorphic Engine):**
+  1. Extended the state machine with `schemeId`, `suffix` (`"none" | "space"`), `unnumberedTitles`, H1 unnumbered subtree propagation (`inUnnumberedH1`), anti-false-strip protection for 4-digit years/decimals/phrases, and stale cross-reference detection (full spec in [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)).
+  2. Extracted a native Rust L1 numbering engine ([src-tauri/src/numbering/mod.rs](../../src-tauri/src/numbering/mod.rs): `numerals`, `parser`, `plan`, `cross_ref`) consumed directly by `docx_compiler/` and `docx_patcher::export_docx_redline` (removing legacy `format_heading_number`), locked to [src/lib/numbering/index.ts](../../src/lib/numbering/index.ts) via 5 shared Golden fixtures in `src-tauri/tests/fixtures/numbering/*.json` ([numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs)).
+  3. Removed the temporary frontend pre-compile injector `prepareDocForCompile` from `src/lib/tauri/documentApi.ts`, achieving true end-to-end native isomorphism.
