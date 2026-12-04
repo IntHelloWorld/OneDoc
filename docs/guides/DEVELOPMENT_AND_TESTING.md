@@ -9,7 +9,7 @@
 Per [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md), OneDoc's Rust backend enforces **zero C/C++/CMake crate dependencies**, so no OpenSSL, SQLite C, or Python toolchain setup is required.
 
 ### 1.1 Prerequisites
-- **Node.js `>= 20`** (22 or 24 LTS recommended, with `npm`)
+- **Node.js `>= 22.15`** (24 LTS recommended, with `npm`; required by `module.registerHooks` and native TypeScript stripping in `tests/integration/workspace-sync.test.mjs`)
 - **Rust toolchain** (`rustup` / `rustc` / `cargo` with `rustfmt` and `clippy` components installed)
 - **Windows MSVC toolchain:** Visual Studio Build Tools (Desktop development with C++ workload for Rust executable linking and Windows SDK)
 - **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 10/11)
@@ -49,10 +49,11 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 | Script | Scope & Pass Criteria |
 | :--- | :--- |
 | `npm run verify` | **Authoritative full-stack gate:** runs `verify:fe` → `test:rust` → `check:rust` → `check:docs` sequentially; all stages MUST exit `0` |
-| `npm run verify:fe` | Combined frontend & Sidecar gate: `typecheck` → `test:fe` → `test:sidecar` → `check:cycles` → `vite build` |
-| `npm run typecheck` | Frontend `tsc --noEmit` + Sidecar `tsc --noEmit -p tsconfig.json` (including `@onedoc/agent-protocol` alias resolution) |
-| `npm run test:fe` | Full `vitest run` suite (frontend, cross-boundary contracts, Store, UI, tooling) + `node --test tests/workspace-sync.test.mjs` |
-| `npm run test:sidecar` | `npm run build:sidecar` + all 8 `agent-sidecar/test/` `node:test` unit suites + `rpc-smoke.mjs` end-to-end process smoke test |
+| `npm run verify:fe` | Combined frontend, Sidecar & integration gate: `typecheck` → `test:fe` → `test:sidecar` → `test:integration` → `check:cycles` → `vite build` |
+| `npm run typecheck` | Frontend `tsc --noEmit` (covering `src/`, `tests/contracts/`, `tests/setup/`) + Sidecar `tsc --noEmit -p tsconfig.json` (including `@onedoc/agent-protocol` alias resolution) |
+| `npm run test:fe` | Full `vitest run` suite (`src/**/__tests__/`, `tests/contracts/`, `tests/scripts/`) |
+| `npm run test:sidecar` | `npm run build:sidecar` + glob-discovered `agent-sidecar/test/{unit,integration}/**/*.test.mjs` (`node:test`) + `test/smoke/rpc-smoke.mjs` |
+| `npm run test:integration` | `npm run build:sidecar` + cross-subsystem `node:test` integration suites under `tests/integration/**/*.test.mjs` |
 | `npm run test:rust` | `cargo test --manifest-path src-tauri/Cargo.toml` (all co-located module unit tests + `src-tauri/tests/` black-box & Golden suites) |
 | `npm run check:rust` | `cargo fmt --check` (zero formatting diffs) + `cargo clippy --all-targets -- -D warnings` (zero warnings across all targets) |
 | `npm run check:cycles` | [scripts/check-cycles.mjs](../../scripts/check-cycles.mjs): asserts **0 circular dependencies and 0 DAG violations** in `src/` |
@@ -62,31 +63,73 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 
 ---
 
-## 3. Automated Test Matrix
+## 3. Test Directory Layout, Constraints & Automated Matrix
 
-### 3.1 Frontend Vitest, Happy-DOM & Node Tests ([vitest.config.ts](../../vitest.config.ts))
+### 3.1 Test Directory Layout & Engineering Constraints
+
+OneDoc partitions automated tests across **four strictly separated zones** enforced automatically on every run by [tests/contracts/testLayout.test.ts](../../tests/contracts/testLayout.test.ts):
+
+```text
+OneDoc/
+├── src/**/__tests__/*.test.ts(x)     # Co-located frontend unit, Store & React component tests (Vitest)
+├── tests/                            # Repository-level tests (ONLY 4 subdirs; 0 loose root files)
+│   ├── setup/                        #   Shared test setup & fixture helpers (no *.test.* files)
+│   ├── contracts/                    #   Cross-language Golden & cross-boundary contracts (Vitest, type-checked)
+│   ├── integration/                  #   Cross-subsystem / cross-runtime Node suites (node:test)
+│   └── scripts/                      #   Repository verification script tests (Vitest)
+├── agent-sidecar/test/               # Pure Sidecar tests ONLY (ONLY 3 subdirs; 0 loose root files)
+│   ├── unit/                         #   Sidecar unit tests (*.test.mjs)
+│   ├── integration/                  #   Sidecar credential/auth/tools integration tests (*.test.mjs)
+│   └── smoke/                        #   Child-process JSONL RPC smoke test (rpc-smoke.mjs)
+└── src-tauri/                        # Rust backend tests
+    ├── src/**/tests.rs (*_tests.rs)  #   Co-located white-box module unit suites (#[cfg(test)] mod tests)
+    └── tests/                        #   Black-box integration/Golden suites (*.rs, common/, fixtures/)
+```
+
+#### Placement Decision Matrix
+
+| Test Scope | Target Directory | Required Filename Pattern | Runner & Type-Check |
+| :--- | :--- | :--- | :--- |
+| Top-level `src/lib/*.ts` single-file module | `src/lib/__tests__/` | `<module>.test.ts` | Vitest + `tsc --noEmit` |
+| Frontend subsystem (`src/lib/<subsys>/`, `src/store/`, `src/components/`) | `<moduleDir>/__tests__/` | `<feature>.test.ts` / `<feature>.test.tsx` | Vitest + `tsc --noEmit` |
+| Cross-language Golden / IPC / layout / protocol contract | `tests/contracts/` | `<domain>.test.ts` or `<domain>.golden.test.ts` | Vitest + `tsconfig.json` `include` |
+| Cross-subsystem or frontend-to-Sidecar Node integration harness | `tests/integration/` | `<suite>.test.mjs` (or `.test.ts`) | `npm run test:integration` (`node --test`) |
+| Verification script tests (`scripts/*.mjs`) | `tests/scripts/` | `<script>.test.ts` | Vitest |
+| Shared Vitest setup & fixture loaders | `tests/setup/` | `*.ts`, `*.mjs`, `*.d.mts` (no `*.test.*`) | `tsconfig.json` `include` |
+| Pure Sidecar unit / integration / RPC smoke | `agent-sidecar/test/{unit,integration,smoke}/` | `*.test.mjs` (`unit`/`integration`), `*.mjs` (`smoke`) | `npm run test:sidecar` (glob discovery) |
+| Rust private/module unit vs black-box Golden | `src-tauri/src/**/` vs `src-tauri/tests/` | `tests.rs` / `*_tests.rs` vs `*.rs` | `cargo test` |
+
+#### Mandatory Layout & Isolation Rules
+1. **Frontend `src/` rules:** Every test file in `src/` MUST sit directly inside a `__tests__/` folder and end with `.test.ts` or `.test.tsx` (`.spec.*`, `.test.mjs`, and nested subdirectories inside `__tests__/` are forbidden). Cross-language `.golden.test.*` suites and `src/types/__tests__/` are forbidden inside `src/` (use `tests/contracts/`). Subsystem tests MUST live inside `src/lib/<subsystem>/__tests__/` rather than `src/lib/__tests__/`. Transient milestone names (`wave*`, `pr*`) are forbidden.
+2. **Root `tests/` rules:** Only `contracts/`, `integration/`, `scripts/`, and `setup/` are permitted at `tests/` root; loose files are forbidden. [tsconfig.json](../../tsconfig.json) MUST include `"src"`, `"tests/contracts"`, and `"tests/setup"` so all contract tests remain strictly type-checked.
+3. **Pure Sidecar isolation:** `agent-sidecar/test/` permits only `unit/`, `integration/`, and `smoke/` (zero loose root files), discovered automatically via globs in [agent-sidecar/package.json](../../agent-sidecar/package.json). Sidecar tests **MUST NOT** import frontend `src/` paths or `"esbuild"` (cross-boundary frontend-to-Sidecar harnesses belong in `tests/integration/`).
+4. **Rust layout rules:** `src-tauri/tests/` permits only `*.rs` test targets plus `common/` and `fixtures/{ipc,numbering,odxml}/`; standalone unit-test files under `src-tauri/src/` MUST be named `tests.rs` or `*_tests.rs`.
+
+### 3.2 Frontend Vitest & Node Integration Matrix ([vitest.config.ts](../../vitest.config.ts))
 
 The default Vitest environment is lightweight `node` backed by deterministic in-memory `localStorage` ([tests/setup/memoryStorage.ts](../../tests/setup/memoryStorage.ts)). Only paginator and React component suites opt into `// @vitest-environment happy-dom` with `@testing-library/react`:
 
 | Domain | Test File(s) | Guarded Invariants |
 | :--- | :--- | :--- |
-| **Cross-boundary IPC & command parity** | [ipcContract.golden.test.ts](../../src/types/__tests__/ipcContract.golden.test.ts) | Validates all 13 `src-tauri/tests/fixtures/ipc/*.json` files against TS types with zero `null`s and asserts bidirectional `43 == 43` equality between Rust `generate_handler!` and TS `invoke()` |
-| **16 ODXML Golden fixtures** | [odxmlFixtures.golden.test.ts](../../src/lib/__tests__/odxmlFixtures.golden.test.ts) | Validates `src-tauri/tests/fixtures/odxml/*.{in,out}.xml` in profile-less mode, asserting byte-for-byte parity with Rust |
-| **Exhaustiveness & heading numbering** | [assertNeverAndOd1b.test.ts](../../src/lib/__tests__/assertNeverAndOd1b.test.ts) · [headingNumbering.test.ts](../../src/lib/__tests__/headingNumbering.test.ts) · [migration.test.ts](../../src/lib/numbering/__tests__/migration.test.ts) | `assertNever` fail-fast coverage, multi-level numbering state machine, unnumbered subtree propagation, cross-references, and Style Studio numbering migration |
-| **Style fingerprints & overrides** | [styleOverrides.golden.test.ts](../../src/lib/__tests__/styleOverrides.golden.test.ts) | FIPS 180-4 SHA-256 / Canonical JSON vector parity with Rust and RFC 6901 override validation |
-| **Pure algorithms & paginator** | [reconcileAndMultiEdit.test.ts](../../src/lib/odxml/__tests__/reconcileAndMultiEdit.test.ts) · [docDiff.test.ts](../../src/lib/__tests__/docDiff.test.ts) · [pureUtils.test.ts](../../src/lib/__tests__/pureUtils.test.ts) · [docxPaginator.test.ts](../../src/lib/paginator/__tests__/docxPaginator.test.ts) | Atomic MultiEdit, block ID reconciliation, Diff, search/image policy, and Happy-DOM pagination measurement |
-| **Agent protocol & registry** | [agentProtocolAndTools.test.ts](../../src/lib/__tests__/agentProtocolAndTools.test.ts) · [toolRegistryAndLifecycle.test.ts](../../src/lib/agent/__tests__/toolRegistryAndLifecycle.test.ts) | Exhaustive 15-tool schema & `TOOL_EXECUTORS` binding, boolean `isError`, instance fencing, and IoC lifecycle |
+| **Cross-boundary IPC & layout contracts** | [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) · [testLayout.test.ts](../../tests/contracts/testLayout.test.ts) | Validates all 13 `src-tauri/tests/fixtures/ipc/*.json` files against TS types with zero `null`s, asserts bidirectional `43 == 43` equality between Rust `generate_handler!` and TS `invoke()`, and enforces 4-zone test layout & Sidecar isolation |
+| **16 ODXML Golden fixtures** | [odxmlFixtures.golden.test.ts](../../tests/contracts/odxmlFixtures.golden.test.ts) | Validates `src-tauri/tests/fixtures/odxml/*.{in,out}.xml` in profile-less mode, asserting byte-for-byte parity with Rust |
+| **Exhaustiveness & heading numbering** | [assertNeverAndOd1b.test.ts](../../tests/contracts/assertNeverAndOd1b.test.ts) · [headingNumbering.golden.test.ts](../../tests/contracts/headingNumbering.golden.test.ts) · [migration.test.ts](../../src/lib/numbering/__tests__/migration.test.ts) | `assertNever` fail-fast coverage, multi-level numbering state machine, unnumbered subtree propagation, cross-references, and Style Studio numbering migration |
+| **Style fingerprints & overrides** | [styleOverrides.golden.test.ts](../../tests/contracts/styleOverrides.golden.test.ts) | FIPS 180-4 SHA-256 / Canonical JSON vector parity with Rust and RFC 6901 override validation |
+| **Agent protocol & tool registry** | [agentProtocolAndTools.test.ts](../../tests/contracts/agentProtocolAndTools.test.ts) · [toolRegistryAndLifecycle.test.ts](../../src/lib/agent/__tests__/toolRegistryAndLifecycle.test.ts) | Exhaustive 15-tool schema & `TOOL_EXECUTORS` binding, boolean `isError`, instance fencing, and IoC lifecycle |
+| **Frontend pure algorithms & paginator** | [reconcileAndMultiEdit.test.ts](../../src/lib/odxml/__tests__/reconcileAndMultiEdit.test.ts) · [docDiff.test.ts](../../src/lib/__tests__/docDiff.test.ts) · [providerUtils.test.ts](../../src/lib/__tests__/providerUtils.test.ts) · [pureUtils.test.ts](../../src/lib/__tests__/pureUtils.test.ts) · [docxPaginator.test.ts](../../src/lib/paginator/__tests__/docxPaginator.test.ts) | Atomic MultiEdit, block ID reconciliation, Diff, provider config migration & URL validation, search/image policy, and Happy-DOM pagination measurement |
 | **Store & concurrency queues** | [useAppStore.characterization.test.ts](../../src/store/__tests__/useAppStore.characterization.test.ts) · [effectiveStyleAtomic.test.ts](../../src/store/__tests__/effectiveStyleAtomic.test.ts) · [historyLazySyncAndAssets.test.ts](../../src/store/__tests__/historyLazySyncAndAssets.test.ts) · [odRecoveryQueue.test.ts](../../src/store/__tests__/odRecoveryQueue.test.ts) | `.od` open/save loop, atomic `effectiveStyle`, 800ms history coalescing & lazy serialization, `odAssets` undo retention, and serialized FIFO native recovery queue |
-| **UI components & modal stack** | [commonFoundation.test.ts](../../src/components/common/__tests__/commonFoundation.test.ts) · [wave5aComponents.test.tsx](../../src/components/__tests__/wave5aComponents.test.tsx) · [wave5bComponents.test.tsx](../../src/components/__tests__/wave5bComponents.test.tsx) | `ModalDialog` nested `Escape` stack, mount-gated shells, outline refresh, Agent panel, and canvas interactions |
-| **Workspace sync, DAG & docs checks** | [tests/workspace-sync.test.mjs](../../tests/workspace-sync.test.mjs) · [tests/check-cycles.test.ts](../../tests/check-cycles.test.ts) · [tests/verify-docs.test.ts](../../tests/verify-docs.test.ts) | File watcher state machine, debounce/retry, acyclic DAG verifier unit suite, and documentation verifier unit suite (`INV-1`–`INV-7`) |
+| **UI components & modal stack** | [commonFoundation.test.ts](../../src/components/common/__tests__/commonFoundation.test.ts) · [workbenchComponents.test.tsx](../../src/components/__tests__/workbenchComponents.test.tsx) · [previewAndStyleStudio.test.tsx](../../src/components/__tests__/previewAndStyleStudio.test.tsx) | `ModalDialog` nested `Escape` stack, mount-gated shells, outline refresh, Agent panel, and preview/Style Studio isolation |
+| **Cross-subsystem integration (`node:test`)** | [workspace-sync.test.mjs](../../tests/integration/workspace-sync.test.mjs) · [agent-engine-sidecar.test.mjs](../../tests/integration/agent-engine-sidecar.test.mjs) | File watcher state machine, save/switch races, and real frontend `src/lib/agent` + `useAppStore` ↔ Sidecar runtime concurrency tests |
+| **Repo scripts (`tests/scripts/`)** | [check-cycles.test.ts](../../tests/scripts/check-cycles.test.ts) · [verify-docs.test.ts](../../tests/scripts/verify-docs.test.ts) | Acyclic DAG verifier unit suite and documentation verifier unit suite (`INV-1`–`INV-7`) |
 
-### 3.2 Pi Agent Sidecar Tests (`agent-sidecar/test/`)
+### 3.3 Pi Agent Sidecar Tests (`agent-sidecar/test/`)
 
-Built on Node's native `node:test` + `node:assert/strict` (zero external test runner dependencies), executed by `npm run test:sidecar`:
-- **Unit suites:** `credential-store.test.mjs`, `auth-channels.test.mjs`, `provider-utils.test.mjs`, `tools-and-compaction.test.mjs`, `unit/protocol.test.mjs`, `unit/runtime.test.mjs`, `unit/transport.test.mjs`, and `agent-engine.test.mjs`.
-- **End-to-end process smoke:** `rpc-smoke.mjs` spawns `dist/server.js` as a real child process and exercises JSONL RPC handshake, configuration, tool callback round-trips, and clean shutdown.
+Built on Node's native `node:test` + `node:assert/strict` (zero external test runner dependencies and strictly isolated from frontend `src/`), executed via glob discovery by `npm run test:sidecar`:
+- **Unit suites (`unit/`):** [protocol.test.mjs](../../agent-sidecar/test/unit/protocol.test.mjs), [runtime.test.mjs](../../agent-sidecar/test/unit/runtime.test.mjs), and [transport.test.mjs](../../agent-sidecar/test/unit/transport.test.mjs).
+- **Integration suites (`integration/`):** [credential-store.test.mjs](../../agent-sidecar/test/integration/credential-store.test.mjs), [auth-channels.test.mjs](../../agent-sidecar/test/integration/auth-channels.test.mjs), and [tools-and-compaction.test.mjs](../../agent-sidecar/test/integration/tools-and-compaction.test.mjs).
+- **End-to-end process smoke (`smoke/`):** [rpc-smoke.mjs](../../agent-sidecar/test/smoke/rpc-smoke.mjs) spawns `dist/server.js` as a real child process and exercises JSONL RPC handshake, configuration, tool callback round-trips, and clean shutdown.
 
-### 3.3 Rust Cargo Tests (`src-tauri/`)
+### 3.4 Rust Cargo Tests (`src-tauri/`)
 
 - **Black-box integration & cross-language Golden suites (`src-tauri/tests/`):**
   - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 13 `fixtures/ipc/*.json` zero-`null` wire contracts)

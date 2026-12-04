@@ -123,7 +123,7 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 
 ## 5. Cross-Language Golden Fixtures (16 Fixtures)
 
-All shared fixtures reside in [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml) and are verified bidirectionally by Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) and TypeScript [odxmlFixtures.golden.test.ts](../../src/lib/__tests__/odxmlFixtures.golden.test.ts) in profile-less mode (`parse -> canonical serialize -> idempotent re-parse with 0 warnings`):
+All shared fixtures reside in [src-tauri/tests/fixtures/odxml](../../src-tauri/tests/fixtures/odxml) and are verified bidirectionally by Rust [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) and TypeScript [odxmlFixtures.golden.test.ts](../../tests/contracts/odxmlFixtures.golden.test.ts) in profile-less mode (`parse -> canonical serialize -> idempotent re-parse with 0 warnings`):
 
 | # | Fixture Basename | Invariant Verified | Canonical Resolution & Status |
 | :---: | :--- | :--- | :--- |

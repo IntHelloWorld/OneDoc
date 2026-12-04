@@ -35,6 +35,14 @@
 - **Module size & hotspot coordination**: Target **150–480 lines** for business modules and React components; avoid over-fragmenting into <80-line micro-files; leave cohesive modules ≤620 lines intact; preserve cohesive data tables (style presets and tool schemas) whole; serialize changes touching shared hotspot files (`package.json`, `vitest.config.ts`, `src-tauri/src/lib.rs`, `src/store/useAppStore.ts`, `agent-sidecar/src/protocol/*`).
 - **Co-located Rust unit tests**: Place inline `#[test]` suites in sibling `tests.rs` (`#[cfg(test)] mod tests;`) using `use super::*` rather than widening visibility to `pub(crate)`. Reserve `src-tauri/tests/` for black-box integration and cross-language Golden suites.
 
+### Test Directory Layout & Isolation Constraints
+- **Four-zone canonical test taxonomy** (detailed in [DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md)):
+  - `src/**/__tests__/*.test.ts(x)`: Co-located frontend unit and React component tests (Vitest). `src/lib/__tests__/` is reserved exclusively for top-level `src/lib/*.ts` single-file modules; subsystem tests belong in `src/lib/<subsystem>/__tests__/`. Forbidden inside `src/`: `.spec.*` extensions, `.golden.test.*` suites, `src/types/__tests__/`, loose test files outside `__tests__/`, and transient `wave*`/`pr*` milestone filenames.
+  - `tests/{setup,contracts,integration,scripts}/`: Repository-level suites with zero loose files at `tests/` root (`setup/` non-test helpers & fixture I/O; `contracts/` Vitest cross-boundary/Golden contracts type-checked by `tsconfig.json`; `integration/` cross-subsystem `node:test` suites; `scripts/` repo script Vitest suites).
+  - `agent-sidecar/test/{unit,integration,smoke}/`: Pure Sidecar tests only (`unit/**/*.test.mjs`, `integration/**/*.test.mjs` via glob discovery, plus `smoke/rpc-smoke.mjs`), with zero loose files at `agent-sidecar/test/` root. Sidecar tests **MUST NOT** import frontend `src/` or `esbuild`.
+  - `src-tauri/`: Co-located `tests.rs` / `*_tests.rs` (or inline `#[cfg(test)]`) inside `src-tauri/src/`, and black-box Golden integration suites + `fixtures/{ipc,numbering,odxml}/` inside `src-tauri/tests/`.
+- **Automated layout guard**: [tests/contracts/testLayout.test.ts](./tests/contracts/testLayout.test.ts) mechanically verifies placement, naming, Sidecar isolation, and runner/`tsconfig.json` parity on every `npm run test:fe` and `npm run verify` run.
+
 ### Cross-Boundary Red Lines, LF Line Endings & Known Limitations
 - **Untouchable cross-boundary invariants**: Never alter `compute_style_hash` (Canonical JSON + SHA-256), `.od` ZIP security limits and the 16 profile-less ODXML Golden fixtures, `docx_compiler` `w:body` element emission order consumed by `docx_patcher::export_docx_redline`, or bidirectional equality between Rust `generate_handler!` and TypeScript `invoke()` command names.
 - **Windows LF line endings**: [.gitattributes](./.gitattributes) enforces `LF` across all source and documentation files (only `*.bat` / `*.cmd` use `CRLF`). All created or edited scripts and Markdown files MUST use UTF-8 without BOM and `LF` endings. Configure `git config blame.ignoreRevsFile .git-blame-ignore-revs` locally.
@@ -62,6 +70,7 @@
 | **Tauri Commands & IPC DTOs** | [IPC_AND_SIDECAR_RPC.md](./docs/specs/IPC_AND_SIDECAR_RPC.md) + `src-tauri/tests/fixtures/ipc/*.json` | 13 zero-`null` G1 fixtures + Rust `generate_handler!` == TS `invoke()` (43 == 43) + `verify-docs` `INV-1` |
 | **Style Fingerprints & RFC 6901 Overrides** | [STYLE_AND_OOXML.md](./docs/specs/STYLE_AND_OOXML.md) + `style_store/` / `src/lib/style/` | Shared FIPS 180-4 SHA-256 / Canonical JSON vectors & override validation tests |
 | **Multi-Level Heading Numbering** | `src-tauri/src/numbering/` + `src/lib/numbering/` | `src-tauri/tests/fixtures/numbering/*.json` (5 shared fixtures) |
+| **Test Directory Layout & Isolation** | [DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md) | [tests/contracts/testLayout.test.ts](./tests/contracts/testLayout.test.ts) (4-zone taxonomy, naming & Sidecar isolation) |
 
 ### Shared Hotspot File Coordination
 - `package.json` / `vitest.config.ts`: Merge changes serially; never modify scripts or dependencies concurrently across branches.
@@ -76,12 +85,13 @@
 ```powershell
 # Authoritative full-stack gate (defined in root package.json)
 npm run verify                                           # Full stack: verify:fe + test:rust + check:rust + check:docs
-npm run verify:fe                                        # Frontend & Sidecar: typecheck + test:fe + test:sidecar + check:cycles + vite build
+npm run verify:fe                                        # Frontend & Sidecar: typecheck + test:fe + test:sidecar + test:integration + check:cycles + vite build
 
 # Targeted gates
 npm run typecheck                                        # Frontend tsc + Sidecar tsc type checks
-npm run test:fe                                          # Vitest suite + tests/workspace-sync.test.mjs
-npm run test:sidecar                                     # Sidecar build + all Sidecar unit & RPC smoke tests
+npm run test:fe                                          # Vitest suite (src/**/__tests__/, tests/contracts/, tests/scripts/)
+npm run test:sidecar                                     # Sidecar build + pure Sidecar unit/integration suites + RPC smoke
+npm run test:integration                                 # Sidecar build + cross-subsystem Node integration suites (tests/integration/)
 npm run test:rust                                        # cargo test (unit tests + G1-G4, ODXML, numbering fixtures)
 npm run check:rust                                       # cargo fmt --check + cargo clippy --all-targets -- -D warnings (zero warnings)
 npm run check:cycles                                     # Frontend acyclic DAG check (0 cycles / 0 violations)
@@ -103,7 +113,7 @@ npm run check:docs                                       # node scripts/verify-d
 | `src-tauri/src/lib.rs`, `src-tauri/src/commands/**`, `src-tauri/src/recovery.rs`, `src-tauri/src/pi_sidecar/**`, `src-tauri/src/workspace/watcher*.rs`, `src/lib/tauri/**`, `agent-sidecar/src/protocol/**`, `runtime*.ts`, `streamRouter.ts`, `authManager.ts`, `credentials/**`, `src/lib/providerUtils.ts` | [docs/specs/IPC_AND_SIDECAR_RPC.md](./docs/specs/IPC_AND_SIDECAR_RPC.md) | 43 Tauri commands (`--write` sync) & 5 events, zero-`null` wire DTOs, crash recovery persistence, Sidecar JSONL RPC, three-channel auth, and credential locks |
 | `agent-sidecar/src/tools.ts`, `agent-sidecar/src/protocol/toolSchemas.ts`, `src/lib/agent/**`, `src/lib/docLinter.ts` | [docs/specs/AGENT_TOOLS_AND_LINTER.md](./docs/specs/AGENT_TOOLS_AND_LINTER.md) | 15 Agent tool contracts (`--write` sync), boolean `isError`, `.od` five-tool optimistic locking/MultiEdit semantics, and `docLinter` rules |
 | `src/store/**`, `src/components/**`, `src/hooks/**` | [docs/architecture/FRONTEND_AND_STATE.md](./docs/architecture/FRONTEND_AND_STATE.md) | Update when Slice boundaries, component topology, render isolation, or `ModalDialog` modal stack contracts change |
-| `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs` (`pub mod`), `package.json`, `localStorage` keys, or disk persistence paths | [docs/architecture/OVERVIEW.md](./docs/architecture/OVERVIEW.md), [docs/guides/DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md) | Crate constraints, 16 Rust modules & 8 `localStorage` keys (`INV-6`), Known Limitations, verification gates, and persistence paths |
+| `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs` (`pub mod`), `package.json`, `tsconfig.json`, `vitest.config.ts`, `tests/**`, `agent-sidecar/test/**`, `localStorage` keys, or disk persistence paths | [docs/architecture/OVERVIEW.md](./docs/architecture/OVERVIEW.md), [docs/guides/DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md) | Crate constraints, 16 Rust modules & 8 `localStorage` keys (`INV-6`), Known Limitations, verification gates, test layout rules, and persistence paths |
 | Major architecture, format, or security trade-offs, or superseding prior decisions | [docs/adr/README.md](./docs/adr/README.md) (`docs/adr/`) | Add a new numbered ADR file; when superseding an older ADR, preserve original text and prepend `Superseded by ADR-XXXX` |
 
 ---
