@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createSidecarRuntime } from "../dist/server.js";
+import { createSidecarRuntime } from "../../dist/server.js";
 import {
   appendSessionMessages,
   loadSession,
   replaceSessionMessages,
   saveSessionMeta,
-} from "../dist/sessionStore.js";
-import { createOneDocTools, HostToolBridge } from "../dist/tools.js";
+} from "../../dist/sessionStore.js";
+import { createOneDocTools, HostToolBridge } from "../../dist/tools.js";
 
 function makeFakeSummaryStreamFn(summaryText) {
   return () => ({

@@ -5,16 +5,16 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
-import { FileCredentialStore } from "../dist/credentials/index.js";
-import { createSidecarRuntime } from "../dist/server.js";
+import { FileCredentialStore } from "../../agent-sidecar/dist/credentials/index.js";
+import { createSidecarRuntime } from "../../agent-sidecar/dist/server.js";
 import {
   appendSessionMessages,
   listSessions,
   loadSession,
   saveSessionMeta,
-} from "../dist/sessionStore.js";
-import { createChannelRegistries } from "../dist/channelRegistries.js";
-import { validateAndResolveActiveModel } from "../dist/streamRouter.js";
+} from "../../agent-sidecar/dist/sessionStore.js";
+import { createChannelRegistries } from "../../agent-sidecar/dist/channelRegistries.js";
+import { validateAndResolveActiveModel } from "../../agent-sidecar/dist/streamRouter.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..");

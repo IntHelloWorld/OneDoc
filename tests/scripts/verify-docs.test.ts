@@ -9,7 +9,7 @@ import {
   checkInv5StaleFacts,
   checkInv7EnglishDocsPolicy,
   syncAutoGenBlock,
-} from "../scripts/verify-docs.mjs";
+} from "../../scripts/verify-docs.mjs";
 
 function withTempRepo(files, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-verify-docs-"));

@@ -6,13 +6,13 @@ import {
   odXmlToBlocks,
   readOdXmlSlice,
   reconcileBlockIds,
-} from "../odxml";
-import type { DocBlock } from "../../types/document";
+} from "../../src/lib/odxml";
+import type { DocBlock } from "../../src/types/document";
 import {
   listRepoDir,
   readRepoTextFile,
   repoPathExists,
-} from "../../../tests/setup/fixtureIo.mjs";
+} from "../setup/fixtureIo.mjs";
 
 function normalizeLf(s: string): string {
   return s.replace(/\r\n/g, "\n");

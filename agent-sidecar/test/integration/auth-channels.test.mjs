@@ -7,25 +7,25 @@ import test from "node:test";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createProvider } from "@earendil-works/pi-ai";
 import * as openAICompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
-import { PiAuthManager } from "../dist/authManager.js";
-import { FileCredentialStore } from "../dist/credentials/index.js";
-import { createSidecarRuntime } from "../dist/server.js";
+import { PiAuthManager } from "../../dist/authManager.js";
+import { FileCredentialStore } from "../../dist/credentials/index.js";
+import { createSidecarRuntime } from "../../dist/server.js";
 import {
   appendSessionMessages,
   saveSessionMeta,
-} from "../dist/sessionStore.js";
-import { createChannelRegistries } from "../dist/channelRegistries.js";
+} from "../../dist/sessionStore.js";
+import { createChannelRegistries } from "../../dist/channelRegistries.js";
 import {
   classifyNonStoredApiAuth,
   listProvidersCatalog,
-} from "../dist/providerCatalog.js";
+} from "../../dist/providerCatalog.js";
 import {
   createPiStreamFn,
   getBoundExecutionChannel,
   resolveActiveModel,
   testPiConnection,
   validateAndResolveActiveModel,
-} from "../dist/streamRouter.js";
+} from "../../dist/streamRouter.js";
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

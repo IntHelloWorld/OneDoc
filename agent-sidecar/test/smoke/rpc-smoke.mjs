@@ -12,8 +12,8 @@ import {
   listSessions,
   loadSession,
   saveSessionMeta,
-} from "../dist/sessionStore.js";
-import { createOneDocTools, HostToolBridge } from "../dist/tools.js";
+} from "../../dist/sessionStore.js";
+import { createOneDocTools, HostToolBridge } from "../../dist/tools.js";
 
 const EXPECTED_TOOLS = [
   "od_tree",
@@ -34,7 +34,7 @@ const EXPECTED_TOOLS = [
 ];
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const serverEntry = path.resolve(__dirname, "..", "dist", "server.js");
+const serverEntry = path.resolve(__dirname, "..", "..", "dist", "server.js");
 
 // Use an isolated temporary auth directory and temp workspace so tests never mutate user files
 const tmpPiDir = fs.mkdtempSync(path.join(os.tmpdir(), "onedoc-pi-auth-"));

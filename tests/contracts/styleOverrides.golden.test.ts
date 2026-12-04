@@ -18,9 +18,9 @@ import {
   sha256HexUtf8,
   unescapePointerToken,
   validateStyleProfile,
-} from "../style";
-import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
-import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+} from "../../src/lib/style";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../src/presets/stylePresets";
+import type { DocStyleOverrides, StyleProfile } from "../../src/types/style";
 
 function getGovPreset(): StyleProfile {
   const found = BUILTIN_STYLE_PRESETS.find((p) => p.id === "gov-gbt9704");

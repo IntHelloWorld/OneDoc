@@ -15,7 +15,7 @@ import {
   joinFsPath,
   normalizeFsPath,
   pathsEqual,
-} from "../src/lib/pathUtils.ts";
+} from "../../src/lib/pathUtils.ts";
 import {
   WorkspaceScanCoordinator,
   areFileTreesEqual,
@@ -28,10 +28,10 @@ import {
   computeWorkspaceScanSuccess,
   evaluateSaveCommit,
   startWorkspaceWatchSession,
-} from "../src/lib/workspace/index.ts";
+} from "../../src/lib/workspace/index.ts";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(TEST_DIR, "..");
+const REPO_ROOT = path.resolve(TEST_DIR, "..", "..");
 const TAURI_DIR_URL = `${pathToFileURL(
   path.join(REPO_ROOT, "src", "lib", "tauri")
 ).href}/`;
@@ -214,8 +214,8 @@ registerHooks({
   },
 });
 
-const { useAppStore } = await import("../src/store/useAppStore.ts");
-const { storeEvents } = await import("../src/store/services/storeEvents.ts");
+const { useAppStore } = await import("../../src/store/useAppStore.ts");
+const { storeEvents } = await import("../../src/store/services/storeEvents.ts");
 storeEvents.on("workspace:loaded", ({ onError }) => {
   void bridgeState.refreshAgentSessions().catch((err) => onError?.(err));
 });
@@ -223,10 +223,10 @@ storeEvents.on("document:switched", ({ docKey }) => {
   bridgeState.switchDocumentSessionCalls.push(docKey);
 });
 const { BUILTIN_STYLE_PRESETS, cloneStyleProfile } = await import(
-  "../src/presets/stylePresets.ts"
+  "../../src/presets/stylePresets.ts"
 );
 const { serializeBlocksWithLineMap } = await import(
-  "../src/lib/odxml/index.ts"
+  "../../src/lib/odxml/index.ts"
 );
 
 function deferred() {

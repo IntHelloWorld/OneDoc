@@ -11,15 +11,15 @@ import {
   splitHeadingNumPrefix,
   stripAutoNumberingPrefix,
   toChineseNumeral,
-} from "../numbering";
-import { blocksToOdXml, normalizeBlocksAgainstProfile } from "../odxml";
-import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
-import type { DocBlock } from "../../types/document";
-import type { HeadingNumbering, StyleProfile } from "../../types/style";
+} from "../../src/lib/numbering";
+import { blocksToOdXml, normalizeBlocksAgainstProfile } from "../../src/lib/odxml";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../src/presets/stylePresets";
+import type { DocBlock } from "../../src/types/document";
+import type { HeadingNumbering, StyleProfile } from "../../src/types/style";
 import {
   listRepoDir,
   readRepoJsonFile,
-} from "../../../tests/setup/fixtureIo.mjs";
+} from "../setup/fixtureIo.mjs";
 
 function getPreset(id: string): StyleProfile {
   const found = BUILTIN_STYLE_PRESETS.find((p) => p.id === id);

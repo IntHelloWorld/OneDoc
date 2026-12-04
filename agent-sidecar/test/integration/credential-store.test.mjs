@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import lockfile from "proper-lockfile";
-import { PiAuthManager } from "../dist/authManager.js";
+import { PiAuthManager } from "../../dist/authManager.js";
 import {
   atomicReplacePosix,
   atomicReplaceWindows,
@@ -15,10 +15,10 @@ import {
   readAuthMapSync,
   resolveRealAuthFilePath,
   writeBufferFullSync,
-} from "../dist/credentials/index.js";
+} from "../../dist/credentials/index.js";
 
 const credentialStoreDistUrl = new URL(
-  "../dist/credentials/index.js",
+  "../../dist/credentials/index.js",
   import.meta.url
 ).href;
 

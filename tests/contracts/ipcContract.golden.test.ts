@@ -8,15 +8,15 @@ import type {
   OdPackagePayload,
   PdfExportResult,
   RecoveryDraft,
-} from "../document";
-import type { DocxStyleAnalysis, StyleProfile } from "../style";
-import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../workspace";
-import type { PiSidecarStatus } from "../agent";
+} from "../../src/types/document";
+import type { DocxStyleAnalysis, StyleProfile } from "../../src/types/style";
+import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../../src/types/workspace";
+import type { PiSidecarStatus } from "../../src/types/agent";
 import {
   listRepoDir,
   readRepoJsonFile,
   readRepoTextFile,
-} from "../../../tests/setup/fixtureIo.mjs";
+} from "../setup/fixtureIo.mjs";
 
 function extractRustRegisteredCommands(libRsSource: string): string[] {
   const match = libRsSource.match(

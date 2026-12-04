@@ -7,7 +7,7 @@ import {
   detectLocalStorageAccess,
   extractImports,
   findCycles,
-} from "../scripts/check-cycles.mjs";
+} from "../../scripts/check-cycles.mjs";
 
 describe("scripts/check-cycles.mjs", () => {
   it("extracts static, multiline, type-only, re-export, side-effect, and dynamic imports accurately", () => {

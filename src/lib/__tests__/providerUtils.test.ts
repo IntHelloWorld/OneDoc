@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
+import type { ProviderCatalogItem } from "../../types/agent";
 import {
   completeLegacyBuiltinMigration,
+  type CustomEndpointDraft,
   DEFAULT_PROVIDER_CONFIG,
   describeActiveProvider,
   loadSavedCustomEndpointDraft,
@@ -9,26 +11,29 @@ import {
   saveCustomEndpointDraft,
   scrubLegacyCustomDraftApiKey,
   STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY,
+  type StorageLike,
   validateHttpBaseUrl,
   validateProviderExecution,
-} from "../../src/lib/providerUtils.ts";
+} from "../providerUtils";
 
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
+function createMemoryStorage(
+  initial: Record<string, string> = {}
+): StorageLike & { dump(): Record<string, string> } {
+  const map = new Map<string, string>(Object.entries(initial));
   return {
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
+    getItem(key: string): string | null {
+      return map.get(key) ?? null;
     },
-    setItem(key, value) {
+    setItem(key: string, value: string): void {
       map.set(key, String(value));
     },
-    dump() {
+    dump(): Record<string, string> {
       return Object.fromEntries(map.entries());
     },
   };
 }
 
-const SAMPLE_CATALOG = [
+const SAMPLE_CATALOG: ProviderCatalogItem[] = [
   {
     id: "anthropic",
     name: "Anthropic",
@@ -253,7 +258,7 @@ test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-sl
   }
 
   // Desktop-only OAuth & API key channels rejected in browser
-  for (const mode of ["oauth", "apikey"]) {
+  for (const mode of ["oauth", "apikey"] as const) {
     const res = validateProviderExecution(
       {
         ...DEFAULT_PROVIDER_CONFIG,
@@ -274,7 +279,7 @@ test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-sl
     "anthropic-messages",
     "google-generative-ai",
     "openai-responses",
-  ]) {
+  ] as const) {
     const res = validateProviderExecution(
       {
         ...DEFAULT_PROVIDER_CONFIG,
@@ -342,6 +347,7 @@ test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-sl
     doubleSlashPath.normalized,
     "https://api.example.com//evil.com/v1"
   );
+  assert.ok(doubleSlashPath.chatCompletionsUrl);
   assert.equal(
     doubleSlashPath.chatCompletionsUrl,
     "https://api.example.com//evil.com/v1/chat/completions"
@@ -358,6 +364,7 @@ test("B03 + P1-11: strict HTTP(S) authority validation rejects scheme-without-sl
   const doubleSlashOnly = validateHttpBaseUrl("https://api.example.com//");
   assert.equal(doubleSlashOnly.ok, true);
   assert.equal(doubleSlashOnly.origin, "https://api.example.com");
+  assert.ok(doubleSlashOnly.chatCompletionsUrl);
   assert.equal(
     doubleSlashOnly.chatCompletionsUrl,
     "https://api.example.com/chat/completions"
@@ -404,7 +411,9 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
   assert.equal(loaded.baseUrl, "https://gw.corp.example/v1");
   assert.equal(loaded.model, "qwen-max");
 
-  const rewritten = JSON.parse(storage.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY));
+  const rewritten = JSON.parse(
+    storage.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY) ?? "null"
+  );
   assert.equal("apiKey" in rewritten, false);
 
   const saveRes = saveCustomEndpointDraft(
@@ -416,11 +425,13 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
       model: "claude-sonnet-4-5",
       temperature: 0.5,
       thinkingLevel: "off",
-    },
+    } as unknown as CustomEndpointDraft,
     storage
   );
   assert.equal(saveRes.ok, true);
-  const persisted = JSON.parse(storage.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY));
+  const persisted = JSON.parse(
+    storage.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY) ?? "null"
+  );
   assert.equal("apiKey" in persisted, false);
   assert.equal(persisted.api, "anthropic-messages");
 
@@ -437,7 +448,8 @@ test("P1-12: CustomEndpointDraft excludes apiKey and actively scrubs historical 
   });
   assert.equal(scrubLegacyCustomDraftApiKey(storage2), true);
   assert.equal(
-    "apiKey" in JSON.parse(storage2.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY)),
+    "apiKey" in
+      JSON.parse(storage2.getItem(STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY) ?? "null"),
     false
   );
   assert.equal(scrubLegacyCustomDraftApiKey(storage2), false);

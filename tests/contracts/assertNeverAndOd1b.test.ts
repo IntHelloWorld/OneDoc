@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
-import type { DocBlock, DocDocument } from "../../types/document";
-import { assertNever } from "../assertNever";
-import { computeBlockDiff } from "../docDiff";
-import { lintDocument } from "../docLinter";
-import { collectDocumentMatches } from "../docSearch";
-import { astToMarkdown } from "../markdown/index";
-import { checkHeadingNumberingCompliance } from "../numbering/index";
+import { BUILTIN_STYLE_PRESETS } from "../../src/presets/stylePresets";
+import type { DocBlock, DocDocument } from "../../src/types/document";
+import { assertNever } from "../../src/lib/assertNever";
+import { computeBlockDiff } from "../../src/lib/docDiff";
+import { lintDocument } from "../../src/lib/docLinter";
+import { collectDocumentMatches } from "../../src/lib/docSearch";
+import { astToMarkdown } from "../../src/lib/markdown/index";
+import { checkHeadingNumberingCompliance } from "../../src/lib/numbering/index";
 import {
   blocksToOdXml,
   getBlockTextForSimilarity,
   normalizeBlocksAgainstProfile,
   searchCurrentDocument,
-} from "../odxml/index";
+} from "../../src/lib/odxml/index";
 
 const invokeMock = vi.fn();
 
@@ -25,7 +25,7 @@ import {
   exportDocx,
   exportDocxRedline,
   exportPdf,
-} from "../tauri/documentApi";
+} from "../../src/lib/tauri/documentApi";
 
 const GOV_STYLE = BUILTIN_STYLE_PRESETS[1];
 
