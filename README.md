@@ -16,9 +16,8 @@
   - **Fast Channel**: Millimeter-scaled AST-to-CSS paper canvas with 60fps live style tuning, inline block editing, and red/green Diff review.
   - **Live True-DOCX Channel**: On-demand in-memory `.docx` compilation in Rust rendered via double-buffered `docx-preview` for exact pagination and Word field-code verification.
   - **Multi-Engine Export**: Deterministic `.docx` compilation, Word-native `<w:ins>`/`<w:del>` Track Changes redline `.docx` export, and 4-tier fallback PDF export (LibreOffice → Word COM → Edge/Chrome Headless → System Print).
-- **External `.docx` Reverse Analysis & Byte-Preserving Surgical Patching**:
-  - Inspect external Word templates across theme colors, inheritance chains, and statistical role clustering to extract a reusable `StyleProfile` or import into `.od`.
-  - Apply surgical revisions and comments (`patch_docx`) to third-party `.docx` files while copying untouched parts (themes, SmartArt, media, headers/footers) byte-for-byte.
+- **External `.docx` Reverse Style Analysis & `.od` Import**:
+  - Inspect external Word templates across theme colors, inheritance chains, and statistical role clustering to extract a reusable `StyleProfile` or convert `.docx` / `.pdf` documents into editable `.od` files without modifying the original files.
 - **Pi Agent Sidecar & Three-Channel Authentication**:
   - Isolated Node.js JSONL RPC Sidecar built on `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai` with strictly isolated authentication channels (`oauth` subscription login, `apikey` built-in API providers, and `custom` private endpoints / local Ollama) sharing `~/.pi/agent/auth.json` safely with `pi` CLI via cross-process file locking.
   - Supports streamed reasoning (`thinking`), mid-run `steer` / `follow_up` guidance, automatic session compaction and persistence, `.od` semantic editing tools (optimistic locking + atomic MultiEdit), built-in `docLinter` quality checks, and canvas-level Diff review.
@@ -30,7 +29,7 @@
 | Layer | Core Technology | Responsibilities |
 | :--- | :--- | :--- |
 | **Desktop Shell** | Tauri v2 | Native file dialogs, desktop window lifecycle, and IPC host bridge |
-| **Pure-Rust Document Core** | Rust (`zip`, `quick-xml`, `lopdf`, `notify`, `tokio`, etc.) | **Zero C/C++/CMake crate dependencies**; 5-layer acyclic DAG for OOXML compilation/inspection/patching, `.od` packaging, native heading numbering, crash recovery, and process supervision |
+| **Pure-Rust Document Core** | Rust (`zip`, `quick-xml`, `lopdf`, `notify`, `tokio`, etc.) | **Zero C/C++/CMake crate dependencies**; 5-layer acyclic DAG for OOXML compilation/inspection/redline export, `.od` packaging, native heading numbering, crash recovery, and process supervision |
 | **Pi Agent Sidecar** | Node.js ESM + `@earendil-works/pi-agent-core` / `pi-ai` | JSONL stdio RPC, three-channel model routing, cross-process `proper-lockfile` credential locking, session persistence, and compaction |
 | **Frontend Workbench** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6-layer acyclic DAG (zero cycles), 7 Zustand slices + domain services, CodeMirror 6, AST paper canvas, and `docx-preview` |
 

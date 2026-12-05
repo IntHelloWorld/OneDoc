@@ -962,7 +962,7 @@ export const STALE_FACT_RULES = [
     pattern:
       /(?:注册|暴露|内置|提供|共)\s*9\s*个\s*(?:文档语义|语义|结构化|Agent\s*)?工具|\b9\s+(?:structured\s+|semantic\s+|document\s+|agent\s+)?tools\b/i,
     reason:
-      "Agent tool count is 15, not 9 (check agent-sidecar/src/protocol/toolSchemas.ts)",
+      "Agent tool count is 13, not 9 (check agent-sidecar/src/protocol/toolSchemas.ts)",
   },
   {
     id: "stale-docblock-count-10",
@@ -986,7 +986,7 @@ export const STALE_FACT_RULES = [
   {
     id: "stale-phase2-planned-shipped",
     pattern:
-      /(?:docx_patcher|patch_docx|workspace_search|export_docx_redline|无损增量\s*Patch|修订红线|工作区本地全文索引|lossless\s+incremental\s+patch|redline\s+export|workspace\s+full-text\s+search)[^\n。.]{0,36}(?:规划在\s*Phase\s*2|列为\s*Phase\s*2|planned\s+(?:for|in)\s+Phase\s*2|Phase\s*2\s*[（(]?\s*(?:规划中|Planned))/i,
+      /(?:docx_patcher|workspace_search|export_docx_redline|无损增量\s*Patch|修订红线|工作区本地全文索引|lossless\s+incremental\s+patch|redline\s+export|workspace\s+full-text\s+search)[^\n。.]{0,36}(?:规划在\s*Phase\s*2|列为\s*Phase\s*2|planned\s+(?:for|in)\s+Phase\s*2|Phase\s*2\s*[（(]?\s*(?:规划中|Planned))/i,
     reason:
       "docx_patcher / redline export / workspace_search are already shipped, not Phase 2 Planned",
   },

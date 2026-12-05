@@ -61,7 +61,7 @@ describe("scripts/verify-docs.mjs", () => {
   it("INV-5 allows accurate live English descriptions without false positives", () => {
     withTempRepo(
       {
-        "AGENTS.md": "# Charter\n43 Tauri commands and 15 Agent tools.\n",
+        "AGENTS.md": "# Charter\n50 Tauri commands and 13 Agent tools.\n",
         "docs/specs/STYLE_AND_OOXML.md": [
           "Primary style storage lives in `<app_data_dir>/styles/*.ods`.",
           "Legacy workspace style folders are read once during migration.",

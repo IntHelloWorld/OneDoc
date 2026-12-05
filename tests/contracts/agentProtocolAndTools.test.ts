@@ -244,7 +244,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     globalThis.fetch = originalFetch;
   });
 
-  it("locks all 15 unified tool schemas and API protocol SSOT (incl. openai-codex-responses)", () => {
+  it("locks all 13 unified tool schemas and API protocol SSOT (incl. openai-codex-responses)", () => {
     const _exhaustiveKnownApi: AssertKnownApiExhaustive = true;
     expect(_exhaustiveKnownApi).toBe(true);
 
@@ -269,11 +269,11 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
       "Record<OneDocToolName, ToolExecutor>"
     );
 
-    // 2. Exact 15 tool contract snapshot (names, labels, parameter keys, required keys)
+    // 2. Exact 13 tool contract snapshot (names, labels, parameter keys, required keys)
     const openAiTools = toOpenAiToolSchemas();
-    expect(ONEDOC_TOOL_DEFINITIONS).toHaveLength(15);
-    expect(ONEDOC_TOOL_NAMES).toHaveLength(15);
-    expect(openAiTools).toHaveLength(15);
+    expect(ONEDOC_TOOL_DEFINITIONS).toHaveLength(13);
+    expect(ONEDOC_TOOL_NAMES).toHaveLength(13);
+    expect(openAiTools).toHaveLength(13);
 
     const expectedContract: Record<
       OneDocToolName,
@@ -329,16 +329,6 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
         label: "文档排版质检",
         props: ["autoFix", "checkFonts"],
         required: [],
-      },
-      inspect_docx_structure: {
-        label: "检查 DOCX 段落结构",
-        props: ["path", "startIndex", "limit"],
-        required: ["path"],
-      },
-      patch_existing_docx: {
-        label: "无损修订已有 DOCX",
-        props: ["sourcePath", "outputPath", "author", "operations"],
-        required: ["sourcePath", "operations"],
       },
       export_docx: {
         label: "编译导出 DOCX",

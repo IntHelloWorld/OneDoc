@@ -1,6 +1,7 @@
 use super::diff::{format_text_body_runs, render_diff_runs_xml, TrackChangeMeta};
 use super::xml_helpers::{
-    extract_plain_text_from_p_xml, inject_ppr_track_marker, scan_paragraphs, split_paragraph_outer,
+    extract_plain_text_from_p_xml, inject_ppr_track_marker, scan_paragraph_spans,
+    split_paragraph_outer,
 };
 use crate::common::xml::{escape_xml_attr, local_name_bytes as local_name};
 use quick_xml::events::Event;
@@ -196,19 +197,18 @@ pub(super) fn mark_table_xml_as_track(
     date: &str,
     next_id: &mut u64,
 ) -> String {
-    let Ok((paras, _, _)) = scan_paragraphs(tbl_xml) else {
+    let Ok(spans) = scan_paragraph_spans(tbl_xml) else {
         return tbl_xml.to_string();
     };
     let mut out = String::with_capacity(tbl_xml.len() + 512);
     let mut cursor = 0usize;
-    for p in paras {
-        if p.start > cursor {
-            out.push_str(&tbl_xml[cursor..p.start]);
+    for (start, end) in spans {
+        if start > cursor {
+            out.push_str(&tbl_xml[cursor..start]);
         }
-        let marked =
-            mark_para_xml_as_track(&tbl_xml[p.start..p.end], is_del, author, date, next_id);
+        let marked = mark_para_xml_as_track(&tbl_xml[start..end], is_del, author, date, next_id);
         out.push_str(&marked);
-        cursor = p.end;
+        cursor = end;
     }
     if cursor < tbl_xml.len() {
         out.push_str(&tbl_xml[cursor..]);
@@ -280,18 +280,18 @@ pub(super) fn diff_table_xml(
             out.push_str(&b_tr[cursor..b_cells[c].0]);
             let b_tc = &b_tr[b_cells[c].0..b_cells[c].1];
             let p_tc = &p_tr[p_cells[c].0..p_cells[c].1];
-            if let (Ok((bp, _, _)), Ok((pp, _, _))) = (scan_paragraphs(b_tc), scan_paragraphs(p_tc))
-            {
-                if let (Some(b0), Some(p0)) = (bp.first(), pp.first()) {
-                    out.push_str(&b_tc[..b0.start]);
+            if let (Ok(bp), Ok(pp)) = (scan_paragraph_spans(b_tc), scan_paragraph_spans(p_tc)) {
+                if let (Some(&(b_start, b_end)), Some(&(p_start, p_end))) = (bp.first(), pp.first())
+                {
+                    out.push_str(&b_tc[..b_start]);
                     out.push_str(&diff_para_xml(
-                        &b_tc[b0.start..b0.end],
-                        &p_tc[p0.start..p0.end],
+                        &b_tc[b_start..b_end],
+                        &p_tc[p_start..p_end],
                         author,
                         date,
                         next_id,
                     ));
-                    out.push_str(&b_tc[b0.end..]);
+                    out.push_str(&b_tc[b_end..]);
                 } else {
                     out.push_str(b_tc);
                 }

@@ -28,7 +28,6 @@ import {
   type PdfZoomMode,
 } from "../pdf/PdfJsSurface";
 import { DocxConvertModal } from "./DocxConvertModal";
-import { DocxPatchModal } from "./DocxPatchModal";
 import { DocxPreviewChrome } from "./DocxPreviewChrome";
 import { MAX_DOCX_ZOOM, MIN_DOCX_ZOOM } from "./useDocxViewport";
 import { useExternalApproxDocx } from "./useExternalApproxDocx";
@@ -88,7 +87,6 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     error: null,
   });
 
-  const [patchModalOpen, setPatchModalOpen] = useState(false);
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [analyzingStyle, setAnalyzingStyle] = useState(false);
   const [openingSystemWord, setOpeningSystemWord] = useState(false);
@@ -166,7 +164,6 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
       }
       renderedDocKeyRef.current = null;
       setConvertModalOpen(false);
-      setPatchModalOpen(false);
       setTruthPdf(null);
       setTruthError(null);
       setStageLabel(null);
@@ -495,7 +492,6 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         onOpenExternal={(app) => void handleOpenExternal(app)}
         onExtractStyle={() => void handleExtractStyle()}
         onOpenConvertModal={() => setConvertModalOpen(true)}
-        onOpenPatchModal={() => setPatchModalOpen(true)}
       />
 
       <DocxConvertModal
@@ -503,18 +499,6 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         filePath={filePath}
         fileName={fileName}
         onClose={() => setConvertModalOpen(false)}
-      />
-
-      <DocxPatchModal
-        open={patchModalOpen}
-        filePath={filePath}
-        fileName={fileName}
-        onClose={() => setPatchModalOpen(false)}
-        onPatched={(outPath) => {
-          if (outPath === filePath) {
-            handleReload();
-          }
-        }}
       />
 
       <div className="flex-1 min-h-0 relative overflow-hidden">

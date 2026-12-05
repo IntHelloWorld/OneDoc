@@ -1,30 +1,9 @@
 use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::docx_inspector::{self, DocxStyleAnalysis};
-use crate::docx_patcher::{self, DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
+use crate::docx_patcher;
 use crate::models::{DocDocument, ExtractedStyleResult, StyleProfile};
 use std::collections::HashMap;
 use std::path::Path;
-
-#[tauri::command]
-pub async fn inspect_docx_paragraphs(path: String) -> Result<Vec<DocxParagraphInfo>, String> {
-    tokio::task::spawn_blocking(move || docx_patcher::inspect_docx_paragraphs(&path))
-        .await
-        .map_err(|e| format!("解析 DOCX 段落任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn patch_docx(
-    source_path: String,
-    output_path: String,
-    operations: Vec<DocxPatchOperation>,
-    author: Option<String>,
-) -> Result<DocxPatchResult, String> {
-    tokio::task::spawn_blocking(move || {
-        docx_patcher::patch_docx(&source_path, &output_path, operations, author)
-    })
-    .await
-    .map_err(|e| format!("DOCX 修订任务失败: {e}"))?
-}
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]

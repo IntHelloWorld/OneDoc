@@ -10,7 +10,7 @@ test("SidecarRuntime: injectable emit decouples ready, get_state, reset, and inv
     catalogLoader: async () => ({ providers: [], authFilePath: "/mock/auth.json" }),
   });
 
-  // 1. Initial ready announces all 15 tools and catalog loads cleanly
+  // 1. Initial ready announces all 13 tools and catalog loads cleanly
   runtime.emitInitialReadyAndCatalog();
   await Promise.resolve();
   const readyEv = events.find((e) => e.type === "ready");
@@ -42,7 +42,7 @@ test("SidecarRuntime: injectable emit decouples ready, get_state, reset, and inv
   );
   assert.equal(stateAck?.ok, true);
   assert.equal(stateAck?.data?.isStreaming, false);
-  assert.equal(stateAck?.data?.tools?.length, 15);
+  assert.equal(stateAck?.data?.tools?.length, 13);
   assert.equal(stateAck?.data?.configRevision, 0);
 
   // 5. reset updates sessionId and docKey cleanly

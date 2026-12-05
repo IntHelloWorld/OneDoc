@@ -1,9 +1,0 @@
-{
-  "outputPath": "/workspace/demo/patched.docx",
-  "appliedCount": 5,
-  "trackChangesCount": 3,
-  "commentsAdded": 1,
-  "warnings": [
-    "find_replace: 仅替换第 1 处匹配"
-  ]
-}

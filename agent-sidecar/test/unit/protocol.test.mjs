@@ -27,15 +27,15 @@ test("Protocol SSOT: BUILTIN_API_PROTOCOLS includes openai-codex-responses and a
   assert.equal(isModelApiProtocol("nonexistent-api"), false);
 });
 
-test("Protocol SSOT: createOneDocTools & toOpenAiToolSchemas match all 15 ONEDOC_TOOL_DEFINITIONS 1-to-1", () => {
+test("Protocol SSOT: createOneDocTools & toOpenAiToolSchemas match all 13 ONEDOC_TOOL_DEFINITIONS 1-to-1", () => {
   const bridge = new HostToolBridge(() => {});
   const sidecarTools = createOneDocTools(bridge);
   const openAiTools = toOpenAiToolSchemas();
 
-  assert.equal(ONEDOC_TOOL_DEFINITIONS.length, 15);
-  assert.equal(ONEDOC_TOOL_NAMES.length, 15);
-  assert.equal(sidecarTools.length, 15);
-  assert.equal(openAiTools.length, 15);
+  assert.equal(ONEDOC_TOOL_DEFINITIONS.length, 13);
+  assert.equal(ONEDOC_TOOL_NAMES.length, 13);
+  assert.equal(sidecarTools.length, 13);
+  assert.equal(openAiTools.length, 13);
 
   for (let i = 0; i < ONEDOC_TOOL_DEFINITIONS.length; i += 1) {
     const def = ONEDOC_TOOL_DEFINITIONS[i];

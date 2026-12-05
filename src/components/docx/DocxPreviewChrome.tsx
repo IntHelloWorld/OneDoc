@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   FileOutput,
-  FilePenLine,
   Layers,
   Loader2,
   Lock,
@@ -54,7 +53,6 @@ export interface DocxPreviewToolbarProps {
   onOpenExternal: (app?: RenderEngineKind) => void;
   onExtractStyle: () => void;
   onOpenConvertModal: () => void;
-  onOpenPatchModal: () => void;
 }
 
 export function DocxPreviewChrome({
@@ -86,7 +84,6 @@ export function DocxPreviewChrome({
   onOpenExternal,
   onExtractStyle,
   onOpenConvertModal,
-  onOpenPatchModal,
 }: DocxPreviewToolbarProps) {
   const isTruth = mode === "truth";
   const installedEngines = enginesStatus?.engines ?? [];
@@ -250,17 +247,6 @@ export function DocxPreviewChrome({
             <FileOutput className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden @min-[920px]:inline">转为 .od 文档</span>
             <span className="@min-[920px]:hidden">转 .od</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenPatchModal}
-            title="保留原 .docx 格式，以 Word 修订痕迹或批注方式输出新副本"
-            className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200/85 transition-colors cursor-pointer"
-          >
-            <FilePenLine className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
-            <span className="hidden @min-[960px]:inline">无损修订 / 批注</span>
-            <span className="@min-[960px]:hidden">修订批注</span>
           </button>
         </div>
       </div>

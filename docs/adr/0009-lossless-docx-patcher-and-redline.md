@@ -1,6 +1,6 @@
 # ADR-0009: Byte-Preserving Lossless `.docx` Patching & AST Redline Export
 
-- **Status:** Accepted (2026-11)
+- **Status:** Accepted (2026-11; Amended 2026-12)
 - **Related Specifications:** [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) · [AGENT_TOOLS_AND_LINTER.md](../specs/AGENT_TOOLS_AND_LINTER.md)
 
 ---
@@ -25,3 +25,7 @@ At the same time, when reviewing AI edits inside native OneDoc `.od` manuscripts
 
 - **Benefits:** Enables genuinely lossless review and commenting on complex third-party `.docx` files alongside Word/WPS-ready redline deliverables for native `.od` manuscripts.
 - **Costs & Red Lines:** `export_docx_redline` depends directly on `docx_compiler`'s deterministic `w:body` element emission order (including post-table spacer paragraphs and leading section fusion), making emission order an untouchable invariant locked by G2 + G4 Golden tests.
+
+## Amendments
+
+- **2026-12 (External `.docx` surgical patching retired):** Removed decision item 1 (`inspect_docx_paragraphs`, `patch_docx`, `docx_patcher/{patch.rs,comments.rs}`, `DocxPatchModal`, and the `inspect_docx_structure` / `patch_existing_docx` Agent tools) so OneDoc stays strictly focused on `.od` authoring, editing, and `.od` AST Track Changes redline export (`export_docx_redline`). External `.docx` files remain strictly read-only inputs for truth/approximate viewing, external app opening (`open_local_file`), reverse style extraction, and conversion into `.od`.

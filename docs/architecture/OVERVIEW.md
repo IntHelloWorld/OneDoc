@@ -6,7 +6,7 @@
 
 ## 1. Full-Stack Layered Architecture
 
-OneDoc separates **semantic document content** (`.od` / `DocBlock[]`) from **declarative layout contracts** (`StyleProfile` / `.ods` + RFC 6901 overrides) across a layered desktop architecture: a React + Zustand workbench handles interactive editing and orchestration, an isolated Node.js Pi Agent Sidecar executes multi-provider reasoning and three-channel auth over JSONL stdio, and a pure-Rust zero-C-dependency core performs deterministic OOXML compilation, reverse style analysis, lossless `.docx` patching, `.od` container persistence, and filesystem watching.
+OneDoc separates **semantic document content** (`.od` / `DocBlock[]`) from **declarative layout contracts** (`StyleProfile` / `.ods` + RFC 6901 overrides) across a layered desktop architecture: a React + Zustand workbench handles interactive editing and orchestration, an isolated Node.js Pi Agent Sidecar executes multi-provider reasoning and three-channel auth over JSONL stdio, and a pure-Rust zero-C-dependency core performs deterministic OOXML compilation, reverse style analysis, AST Track Changes redline export, `.od` container persistence, and filesystem watching.
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (133L) & commands/* (7 Domain Modules)"]
+    R_L4["lib.rs (131L) & commands/* (7 Domain Modules)"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (133 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (131 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
@@ -85,7 +85,7 @@ flowchart TD
 | **L3** | `render_service` | [render_service/mod.rs](../../src-tauri/src/render_service/mod.rs) | Pool-1 truth-preview scheduler (`onedoc.exe --render-worker` pure-Rust Windows COM `Word`/`WPS` + `LibreOffice` fallback), Windows `UserChoice` default `.docx` host detection + explicit engine override, per-`docKey` queue coalescing, watchdog timeout + per-engine circuit breaker, and bounded `<app_data_dir>/render-cache/` LRU disk cache |
 | **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `styles_patch`, `ooxml_patch`, `native_shell`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
 | **L2** | `docx_inspector` | [docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) | Reverse parsing of external `.docx`/`.dotx` themes, style inheritance chains, numbering, headers/footers, and double-numbering detection (`dotx_inspect`, `dotx_recover`, `double_numbering`); statistical role clustering (`role_cluster` / `role_assign` / `style_analysis`) and AST import (`ast_import`) |
-| **L2** | `docx_patcher` | [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs) | Byte-preserving surgical patching of existing `.docx` archives (`patch` / `comments` / `xml_helpers`) and AST Track Changes redline export (`redline` / `redline_xml` / `alignment` / `diff`; sole L2 module allowed to call `docx_compiler`) |
+| **L2** | `docx_patcher` | [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs) | AST Track Changes redline export for `.od` (`redline` / `redline_pkg` / `redline_xml` / `alignment` / `diff` / `xml_helpers`; sole L2 module allowed to call `docx_compiler`) |
 | **L2** | `od_format` | [od_format/mod.rs](../../src-tauri/src/od_format/mod.rs) | `.od` ZIP packaging and unpacking (`container`), embedded image ingestion and GC (`assets`), authoritative ODXML writing (`xml_writer`), and lenient parsing (`xml_parser*`); **zero dependency on `docx_compiler`** |
 | **L1** | `ooxml` | [ooxml/mod.rs](../../src-tauri/src/ooxml/mod.rs) | Shared OOXML primitives: unit conversion constants (`spec`), HSL/hex color utilities (`color`), XML writer helpers (`xml_writer`), and guarded ZIP archive helpers (`package`) |
 | **L1** | `style_store` | [style_store/mod.rs](../../src-tauri/src/style_store/mod.rs) | Global `.ods` codec (`ods_codec`), ID & geometry validation (`validation`), RFC 6901 overrides (`overrides`), directory store (`store`), and built-in presets (`presets`); **zero `tauri` dependency** |
@@ -138,7 +138,7 @@ flowchart LR
 
 1. **Fast Channel (Interactive AST → CSS Paper Canvas):** [PagedPreview.tsx](../../src/components/preview/PagedPreview.tsx) + [cssMapper.ts](../../src/lib/style/cssMapper.ts) project `DocBlock[]` and atomically derived `effectiveStyle` into millimeter-proportioned paper sheets for 60fps style tuning, inline editing (`BlockInlineEditor`), block-level Agent Diff review (`DiffReviewBlock`), and `@media print` browser print fallback.
 2. **Truth-First Page Preview Channel (`.od` High-Fidelity Preview):** [LiveOdDocxPreview.tsx](../../src/components/canvas/LiveOdDocxPreview.tsx) coalesces updates by content/style/asset key ([odPreviewController.ts](../../src/lib/odPreviewController.ts)), defers background renders while Agent streams (`1500ms` idle debounce when hidden, `400ms` when visible, `0ms` on open/reload), calls `render_docx_pdf` (`render_service` COM/LibreOffice worker honoring `renderEnginePreference` + LRU PDF cache), and presents the PDF via double-buffered offline [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) (`pdfjs-dist` worker bundled with Vite `?url` + Tauri Asset Protocol `convertFileSrc`). When no truth engine is available or circuit-broken, [useApproxDocxFallback.ts](../../src/components/canvas/useApproxDocxFallback.ts) smoothly degrades to `compile_od_preview_base64` + `docx-preview` + [src/lib/paginator/](../../src/lib/paginator/index.ts).
-3. **External Read-Only & Source Channels:** External `.docx` files render in [DocxPreviewPane.tsx](../../src/components/docx/DocxPreviewPane.tsx) via truth-first `render_docx_pdf` (`fields: "none"`, user-selectable `Word`/`WPS`/`LibreOffice` or system default) + [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) with smooth `docx-preview` approximate fallback, `open_local_file` multi-app external launch (System Default / Word / WPS / LibreOffice), `DocxPatchModal`, style extraction, and `.od` conversion; external `.pdf` files render natively in [PdfPreviewPane.tsx](../../src/components/docx/PdfPreviewPane.tsx) via [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) (`PDFFindController` search, zoom/page tracking, `@`-reference, and `.od` import); [CodeEditor.tsx](../../src/components/CodeEditor.tsx) (CodeMirror 6) powers ODXML, Markdown, and plain-text source/split editing.
+3. **External Read-Only & Source Channels:** External `.docx` files render in [DocxPreviewPane.tsx](../../src/components/docx/DocxPreviewPane.tsx) via truth-first `render_docx_pdf` (`fields: "none"`, user-selectable `Word`/`WPS`/`LibreOffice` or system default) + [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) with smooth `docx-preview` approximate fallback, `open_local_file` multi-app external launch (System Default / Word / WPS / LibreOffice), style extraction, and `.od` conversion; external `.pdf` files render natively in [PdfPreviewPane.tsx](../../src/components/docx/PdfPreviewPane.tsx) via [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) (`PDFFindController` search, zoom/page tracking, `@`-reference, and `.od` import); [CodeEditor.tsx](../../src/components/CodeEditor.tsx) (CodeMirror 6) powers ODXML, Markdown, and plain-text source/split editing.
 
 ---
 

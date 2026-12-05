@@ -1,9 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   DocDocument,
-  DocxParagraphInfo,
-  DocxPatchOperation,
-  DocxPatchResult,
   FontCheckResult,
   OdPackagePayload,
   OdSaveResult,
@@ -187,24 +184,4 @@ export async function extractDocxText(path: string): Promise<string> {
 
 export async function extractPdfText(path: string): Promise<string> {
   return invoke<string>("extract_pdf_text", { path });
-}
-
-export async function inspectDocxParagraphs(
-  path: string
-): Promise<DocxParagraphInfo[]> {
-  return invoke<DocxParagraphInfo[]>("inspect_docx_paragraphs", { path });
-}
-
-export async function patchDocx(
-  sourcePath: string,
-  outputPath: string,
-  operations: DocxPatchOperation[],
-  author?: string
-): Promise<DocxPatchResult> {
-  return invoke<DocxPatchResult>("patch_docx", {
-    sourcePath,
-    outputPath,
-    operations,
-    author: author ?? null,
-  });
 }

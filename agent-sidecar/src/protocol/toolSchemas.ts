@@ -1,5 +1,5 @@
 /**
- * Single Source of Truth for all 15 OneDoc Agent tool contracts.
+ * Single Source of Truth for all 13 OneDoc Agent tool contracts.
  * Consumed by both `agent-sidecar/src/tools.ts` and the frontend via `@onedoc/agent-protocol`.
  */
 export const ONEDOC_TOOL_DEFINITIONS = [
@@ -234,111 +234,6 @@ export const ONEDOC_TOOL_DEFINITIONS = [
           description: "是否检查当前样式中英文字体在系统中的安装状态（可选）",
         },
       },
-    },
-  },
-  {
-    name: "inspect_docx_structure",
-    label: "检查 DOCX 段落结构",
-    description:
-      "读取外部只读 .docx 文件的段落索引、文本内容、样式 ID、是否在表格中及是否包含绘图对象，用于后续无损修订或批注。",
-    parameters: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: ".docx 文件绝对路径或工作区相对路径" },
-        startIndex: { type: "number", description: "起始段落索引（可选，默认 0）" },
-        limit: { type: "number", description: "最多返回的段落条数（可选，默认 80）" },
-      },
-      required: ["path"],
-    },
-  },
-  {
-    name: "patch_existing_docx",
-    label: "无损修订已有 DOCX",
-    description:
-      "在不破坏原 .docx 样式、页眉页脚、主题与嵌入图片的前提下，按段落索引生成独立修订副本（支持 Track Changes 修订痕迹、查找替换、插入、删除段落及添加 Word 批注）。",
-    parameters: {
-      type: "object",
-      properties: {
-        sourcePath: {
-          type: "string",
-          description: "源 .docx 文件绝对路径或工作区相对路径",
-        },
-        outputPath: {
-          type: "string",
-          description: "输出 .docx 路径（可选，默认生成 _patched.docx）",
-        },
-        author: {
-          type: "string",
-          description: "修订或批注作者名称（可选，默认 OneDoc AI）",
-        },
-        operations: {
-          type: "array",
-          description: "修订与批注操作列表",
-          items: {
-            type: "object",
-            properties: {
-              op: {
-                type: "string",
-                enum: [
-                  "replace_paragraph",
-                  "find_replace",
-                  "insert_after",
-                  "delete_paragraph",
-                  "add_comment",
-                ],
-                description: "修订操作类型",
-              },
-              paragraphIndex: {
-                type: "number",
-                description:
-                  "目标段落索引（replace_paragraph / insert_after / delete_paragraph / add_comment 使用）",
-              },
-              newText: {
-                type: "string",
-                description: "替换后的新段落文本（replace_paragraph 时使用）",
-              },
-              find: {
-                type: "string",
-                description: "要查找的文本（find_replace 时使用）",
-              },
-              replace: {
-                type: "string",
-                description: "替换后的文本（find_replace 时使用）",
-              },
-              occurrence: {
-                type: "number",
-                description: "仅替换第 N 次匹配（1-based，find_replace 可选）",
-              },
-              text: {
-                type: "string",
-                description: "要插入的新段落文本（insert_after 时使用）",
-              },
-              styleId: {
-                type: "string",
-                description: "插入段落沿用的样式 ID（insert_after 可选）",
-              },
-              targetText: {
-                type: "string",
-                description: "批注锚定片段文本（add_comment 可选）",
-              },
-              comment: {
-                type: "string",
-                description: "批注正文（add_comment 时使用）",
-              },
-              author: {
-                type: "string",
-                description: "单条批注作者（add_comment 可选）",
-              },
-              asTrackChange: {
-                type: "boolean",
-                description: "是否以 Word 修订痕迹写入（默认 true）",
-              },
-            },
-            required: ["op"],
-          },
-        },
-      },
-      required: ["sourcePath", "operations"],
     },
   },
   {

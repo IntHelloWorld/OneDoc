@@ -226,56 +226,6 @@ export interface LintReport {
   };
 }
 
-export interface DocxParagraphInfo {
-  index: number;
-  text: string;
-  styleId?: string;
-  inTable: boolean;
-  hasDrawing: boolean;
-}
-
-export type DocxPatchOperation =
-  | {
-      op: "replace_paragraph";
-      paragraphIndex: number;
-      newText: string;
-      asTrackChange?: boolean;
-    }
-  | {
-      op: "find_replace";
-      find: string;
-      replace: string;
-      occurrence?: number;
-      asTrackChange?: boolean;
-    }
-  | {
-      op: "insert_after";
-      paragraphIndex: number;
-      text: string;
-      styleId?: string;
-      asTrackChange?: boolean;
-    }
-  | {
-      op: "delete_paragraph";
-      paragraphIndex: number;
-      asTrackChange?: boolean;
-    }
-  | {
-      op: "add_comment";
-      paragraphIndex: number;
-      targetText?: string;
-      comment: string;
-      author?: string;
-    };
-
-export interface DocxPatchResult {
-  outputPath: string;
-  appliedCount: number;
-  trackChangesCount: number;
-  commentsAdded: number;
-  warnings: string[];
-}
-
 export interface PdfExportResult {
   ok: boolean;
   outputPath?: string;

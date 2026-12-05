@@ -1,10 +1,6 @@
 import type { OneDocToolName } from "@onedoc/agent-protocol";
 import { useAppStore } from "../../store/useAppStore";
 import {
-  executeInspectDocxStructure,
-  executePatchExistingDocx,
-} from "./executors/docxTools";
-import {
   executeOdEdit,
   executeOdRead,
   executeOdSearch,
@@ -47,8 +43,6 @@ export const TOOL_EXECUTORS: Record<OneDocToolName, ToolExecutor> = {
   search_workspace: executeSearchWorkspace,
   update_style_profile: executeUpdateStyleProfile,
   lint_document: executeLintDocument,
-  inspect_docx_structure: executeInspectDocxStructure,
-  patch_existing_docx: executePatchExistingDocx,
   export_docx: executeExportDocx,
   export_pdf: executeExportPdf,
 };

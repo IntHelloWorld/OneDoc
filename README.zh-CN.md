@@ -16,9 +16,8 @@
   - **快通道**：AST-to-CSS 毫米比例纸张画布，60fps 实时响应样式调节、块级行内编辑与红/绿 Diff 审阅；
   - **Word 实景通道**：按需在 Rust 内存编译真实 `.docx` 并经 `docx-preview` 双缓冲渲染，所见即 Word 终稿；
   - **多引擎导出**：纯 Rust 确定性 `.docx` 编译、带 Word 原生 `<w:ins>`/`<w:del>` 的修订红线导出，以及四级回退 PDF 导出（LibreOffice → Word COM → Edge/Chrome Headless → 系统打印）。
-- **存量 `.docx` 逆向分析与字节保留无损修订**：
-  - 导入外部 Word 范文，经主题色/继承链解析与角色聚类映射生成可复用 `StyleProfile` 或转为可编辑 `.od`；
-  - 支持对第三方 `.docx` 执行字节切片式外科修订与批注（`patch_docx`），非修改部件（主题、SmartArt、媒体、页眉页脚）逐字节原样保留。
+- **存量 `.docx` 逆向分析与 `.od` 导入转换**：
+  - 导入外部 Word 范文，经主题色/继承链解析与角色聚类映射生成可复用 `StyleProfile` 或转为可编辑 `.od` 文档（原外部文档保持只读不修改）。
 - **Pi Agent Sidecar 后端与三通道鉴权**：
   - 基于 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 运行独立 Node.js JSONL RPC Sidecar，提供严格隔离的 **三通道鉴权**（`oauth` 订阅登录、`apikey` 内置 API 服务商、`custom` 自定义端点/本地 Ollama），通过跨进程文件锁与原生 `pi` CLI 安全共享 `~/.pi/agent/auth.json`；
   - 支持 Thinking 思考流、运行中引导纠偏（`steer` / `follow_up`）、自动会话压缩与持久化、`.od` 语义编辑工具套件（乐观锁 + 原子 MultiEdit）、内置 `docLinter` 排版质检及画布级 Diff 审阅。
@@ -30,7 +29,7 @@
 | 层次 | 核心技术 | 职责 |
 | :--- | :--- | :--- |
 | **桌面外壳** | Tauri v2 | 原生本地文件访问、对话框与轻量桌面容器 |
-| **纯 Rust 文档内核** | Rust（`zip`, `quick-xml`, `lopdf`, `notify`, `tokio` 等） | **零 C/C++/CMake 原生构建依赖**；5 层严格无环 DAG，承接 OOXML 编译/解析/无损修订、`.od` 容器、原生编号、原生崩溃恢复与进程监管 |
+| **纯 Rust 文档内核** | Rust（`zip`, `quick-xml`, `lopdf`, `notify`, `tokio` 等） | **零 C/C++/CMake 原生构建依赖**；5 层严格无环 DAG，承接 OOXML 编译/解析/修订红线导出、`.od` 容器、原生编号、原生崩溃恢复与进程监管 |
 | **Pi Agent Sidecar** | Node.js ESM + `@earendil-works/pi-agent-core` / `pi-ai` | JSONL stdio RPC、三通道模型路由、跨进程 `proper-lockfile` 凭据锁、会话存储与压缩 |
 | **前端工作台** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6 层严格无环 DAG（0 循环依赖）、7 个状态 Slice + 领域服务、CodeMirror 6、自研 AST 预览与 `docx-preview` |
 

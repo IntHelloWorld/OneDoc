@@ -27,8 +27,6 @@ const EXPECTED_TOOLS = [
   "search_workspace",
   "update_style_profile",
   "lint_document",
-  "inspect_docx_structure",
-  "patch_existing_docx",
   "export_docx",
   "export_pdf",
 ];
@@ -97,9 +95,9 @@ function send(cmd) {
 }
 
 try {
-  // Verify all 15 tool definitions compile cleanly against pi-schema and exclude Excel/CSV & legacy JSON tools
+  // Verify all 13 tool definitions compile cleanly against pi-schema and exclude Excel/CSV & legacy JSON tools
   const builtTools = createOneDocTools(new HostToolBridge());
-  assert.equal(builtTools.length, 15);
+  assert.equal(builtTools.length, 13);
   assert.deepEqual(
     builtTools.map((t) => t.name),
     EXPECTED_TOOLS
@@ -130,20 +128,10 @@ try {
       ],
     },
   });
-  const patchTool = builtTools.find((t) => t.name === "patch_existing_docx");
-  validateToolArguments(patchTool, {
-    type: "toolCall",
-    id: "tc-val-1",
-    name: "patch_existing_docx",
-    arguments: {
-      sourcePath: "a.docx",
-      operations: [{ op: "replace_paragraph", paragraphIndex: 0, newText: "hi" }],
-    },
-  });
 
   const ready = await waitForEvent((e) => e.type === "ready", "ready");
   assert.equal(ready.version, "1.6.0");
-  assert.equal(ready.tools.length, 15);
+  assert.equal(ready.tools.length, 13);
   assert.deepEqual(ready.tools, EXPECTED_TOOLS);
 
   // Initial providers catalog
@@ -409,7 +397,7 @@ try {
     ]);
     assert.equal(cfgAck.ok, true);
     assert.equal(st.config.mode, cfg.mode);
-    assert.equal(st.tools.length, 15);
+    assert.equal(st.tools.length, 13);
     assert.deepEqual(st.tools, EXPECTED_TOOLS);
   }
 
@@ -916,7 +904,7 @@ try {
   const exitCode = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(exitCode, 0);
   console.log(
-    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 15 tools, session CRUD, OAuth/API-key store, all protocols).`
+    `Pi Agent sidecar RPC smoke test PASSED (${catalog.providers.length} built-in providers, 13 tools, session CRUD, OAuth/API-key store, all protocols).`
   );
 } catch (err) {
   child.kill();

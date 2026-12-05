@@ -1,18 +1,18 @@
 # OneDoc Agent Tools & `docLinter` Specification
 
-> This document is the **Single Source of Truth (SSOT)** for OneDoc's 15 Agent tool contracts, boolean `isError` host-bridge semantics, `.od` five-tool optimistic locking and atomic MultiEdit rules, and the `docLinter` quality ruleset. Verified against [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts), [tools.ts](../../agent-sidecar/src/tools.ts), [toolRegistry.ts](../../src/lib/agent/toolRegistry.ts), and [docLinter.ts](../../src/lib/docLinter.ts). Sidecar JSONL framing, instance fencing, and three-channel auth live in [IPC_AND_SIDECAR_RPC.md](./IPC_AND_SIDECAR_RPC.md); ODXML and `DocBlock` specs live in [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md).
+> This document is the **Single Source of Truth (SSOT)** for OneDoc's 13 Agent tool contracts, boolean `isError` host-bridge semantics, `.od` five-tool optimistic locking and atomic MultiEdit rules, and the `docLinter` quality ruleset. Verified against [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts), [tools.ts](../../agent-sidecar/src/tools.ts), [toolRegistry.ts](../../src/lib/agent/toolRegistry.ts), and [docLinter.ts](../../src/lib/docLinter.ts). Sidecar JSONL framing, instance fencing, and three-channel auth live in [IPC_AND_SIDECAR_RPC.md](./IPC_AND_SIDECAR_RPC.md); ODXML and `DocBlock` specs live in [OD_FORMAT_AND_ODXML.md](./OD_FORMAT_AND_ODXML.md).
 
 ---
 
-## 1. Agent Tool Contracts (15 Tools)
+## 1. Agent Tool Contracts (13 Tools)
 
 ### 1.1 Auto-Verified Tool Index
 
 <!-- AUTO-GEN:AGENT-TOOLS -->
-> **Auto-verified Agent Tools Index (15 total, alphabetical):** `export_docx` · `export_pdf` · `inspect_docx_structure` · `inspect_style_profile` · `lint_document` · `list_workspace_files` · `od_edit` · `od_read` · `od_search` · `od_tree` · `od_write` · `patch_existing_docx` · `read_workspace_file` · `search_workspace` · `update_style_profile`
+> **Auto-verified Agent Tools Index (13 total, alphabetical):** `export_docx` · `export_pdf` · `inspect_style_profile` · `lint_document` · `list_workspace_files` · `od_edit` · `od_read` · `od_search` · `od_tree` · `od_write` · `read_workspace_file` · `search_workspace` · `update_style_profile`
 <!-- /AUTO-GEN:AGENT-TOOLS -->
 
-- **Single source of truth & compile-time lock:** All 15 tools are declared once in `ONEDOC_TOOL_DEFINITIONS as const` inside [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts), deriving `OneDocToolName`, `ONEDOC_TOOL_NAMES`, and `toOpenAiToolSchemas()` (alongside localized desktop UI labels). Both Sidecar ([tools.ts](../../agent-sidecar/src/tools.ts)) and frontend consume `@onedoc/agent-protocol`, where [toolRegistry.ts](../../src/lib/agent/toolRegistry.ts) enforces `TOOL_EXECUTORS: Record<OneDocToolName, ToolExecutor>` at compile time and `node scripts/verify-docs.mjs` (`INV-2`) locks parity with this specification.
+- **Single source of truth & compile-time lock:** All 13 tools are declared once in `ONEDOC_TOOL_DEFINITIONS as const` inside [toolSchemas.ts](../../agent-sidecar/src/protocol/toolSchemas.ts), deriving `OneDocToolName`, `ONEDOC_TOOL_NAMES`, and `toOpenAiToolSchemas()` (alongside localized desktop UI labels). Both Sidecar ([tools.ts](../../agent-sidecar/src/tools.ts)) and frontend consume `@onedoc/agent-protocol`, where [toolRegistry.ts](../../src/lib/agent/toolRegistry.ts) enforces `TOOL_EXECUTORS: Record<OneDocToolName, ToolExecutor>` at compile time and `node scripts/verify-docs.mjs` (`INV-2`) locks parity with this specification.
 - **Security isolation boundary:** `read_local_image_data_uri` is reserved strictly for interactive UI file pickers and **MUST NOT** be registered as an Agent tool. `od_tree` exposes `assets/*` filenames only and **MUST NOT** leak Base64 image payloads into model context.
 
 ### 1.2 Tool Specification Matrix
@@ -30,8 +30,6 @@
 | **Workspace Reference Files** | `list_workspace_files` | None | Flattens current workspace tree and lists all supported files (`.od`/`.docx`/`.md`/`.txt`/`.json`/`.pdf`) with paths and kinds |
 | | `read_workspace_file` | `path*`, `offset?` (default `0`), `limit?` (default `12000`, clamped `[100, 50000]`) | Desktop-only; dispatches by extension to `extract_od_text` / `extract_docx_text` / `extract_pdf_text` / `read_text_file`, returning paged slice plus `hasMore`/`truncated` |
 | | `search_workspace` | `query*`, `maxResults?` (default `30`) | Desktop-only with open workspace; invokes Rust `search_workspace` for cross-format full-text search |
-| **External `.docx` Lossless Patching** | `inspect_docx_structure` | `path*`, `startIndex?` (default `0`), `limit?` (default `80`, clamped `[1, 200]`) | Desktop-only; calls `inspect_docx_paragraphs` and returns paginated paragraph index, text, `styleId`, `inTable`, and `hasDrawing` |
-| | `patch_existing_docx` | `sourcePath*`, `operations*`, `outputPath?` (default `_patched.docx`), `author?` (default `"OneDoc AI"`) | Desktop-only; normalizes 5 `DocxPatchOperation` variants, invokes `patch_docx` to emit a patched copy preserving untouched parts, and refreshes the workspace tree |
 | **Export** | `export_docx` | `filename?` | Calls `store.exportActiveDocx`; opens native save dialog if `filename` is omitted; user cancel returns `isError: true` |
 | | `export_pdf` | `filename?` | Calls `store.exportActivePdf`; `res.ok || res.fallbackPrint` succeeds, while cancel or engine failure returns `isError: true` |
 
@@ -55,7 +53,7 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 ### 3.1 File Ownership Guard & Working Snapshot
 
-- **Read-only & JSON ownership guard (`checkEditableDocumentOwnership`):** When the active tab is an external `.docx`, `.pdf`, or `.json` file (`activeFileKind === "txt"` ending in `.json`), all `od_*` tools and `lint_document` immediately fail with `isError: true` and direct the model to `read_workspace_file` or `inspect_docx_structure` + `patch_existing_docx` (open `.od`, `.md`, and `.txt` documents remain editable via `od_*`).
+- **Read-only & JSON ownership guard (`checkEditableDocumentOwnership`):** When the active tab is an external `.docx`, `.pdf`, or `.json` file (`activeFileKind === "txt"` ending in `.json`), all `od_*` tools and `lint_document` immediately fail with `isError: true` and direct the model to `read_workspace_file` (or converting external `.docx`/`.pdf` files into `.od` in the UI; open `.od`, `.md`, and `.txt` documents remain editable via `od_*`).
 - **Working snapshot resolution (`getCanonicalCurrentOdXml`):**
   - If `pendingDiff` exists on the canvas, canonical XML and `lineMap` serialize from `pendingDiff.proposedBlocks` so multi-step edits build cumulatively instead of overwriting earlier proposals.
   - If the document is in `odCorruptError` state with no `pendingDiff`, raw `odDocXml` serves as the snapshot so the Agent can inspect and repair XML syntax errors.

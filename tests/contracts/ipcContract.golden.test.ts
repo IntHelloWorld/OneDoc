@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import type {
   CancelRenderResult,
   DocDocument,
-  DocxParagraphInfo,
-  DocxPatchOperation,
-  DocxPatchResult,
   FontCheckResult,
   OdPackagePayload,
   PdfExportResult,
@@ -103,7 +100,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 52 == 52)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 50 == 50)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -115,7 +112,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(52);
+    expect(rustCommands).toHaveLength(50);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -246,125 +243,6 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     }
     expect("detectedNumberingPattern" in dto.clusters[0]).toBe(true);
     expect("detectedNumberingPattern" in dto.clusters[1]).toBe(false);
-  },
-
-  "docx_paragraph_info.json": (raw) => {
-    expect(Array.isArray(raw), "docx_paragraph_info.json must be array").toBe(
-      true
-    );
-    const items = raw as unknown[];
-    expect(items.length).toBeGreaterThanOrEqual(2);
-    for (let i = 0; i < items.length; i += 1) {
-      const rec = assertRecord(items[i], `docx_paragraph_info[${i}]`);
-      assertAllowedKeys(
-        rec,
-        ["index", "text", "inTable", "hasDrawing"],
-        ["styleId"],
-        `docx_paragraph_info[${i}]`
-      );
-      const dto =
-        rec as unknown as DocxParagraphInfo satisfies DocxParagraphInfo;
-      expect(typeof dto.index).toBe("number");
-      expect(typeof dto.text).toBe("string");
-      if ("styleId" in rec) {
-        expect(typeof dto.styleId).toBe("string");
-      }
-      expect(typeof dto.inTable).toBe("boolean");
-      expect(typeof dto.hasDrawing).toBe("boolean");
-    }
-  },
-
-  "docx_patch_operation.json": (raw) => {
-    expect(Array.isArray(raw), "docx_patch_operation.json must be array").toBe(
-      true
-    );
-    const items = raw as unknown[];
-    expect(items).toHaveLength(5);
-    const seenOps: string[] = [];
-
-    for (let i = 0; i < items.length; i += 1) {
-      const rec = assertRecord(items[i], `docx_patch_operation[${i}]`);
-      expect(typeof rec.op).toBe("string");
-      seenOps.push(String(rec.op));
-
-      switch (rec.op) {
-        case "replace_paragraph":
-          assertAllowedKeys(
-            rec,
-            ["op", "paragraphIndex", "newText"],
-            ["asTrackChange"],
-            `docx_patch_operation[${i}]`
-          );
-          break;
-        case "find_replace":
-          assertAllowedKeys(
-            rec,
-            ["op", "find", "replace"],
-            ["occurrence", "asTrackChange"],
-            `docx_patch_operation[${i}]`
-          );
-          break;
-        case "insert_after":
-          assertAllowedKeys(
-            rec,
-            ["op", "paragraphIndex", "text"],
-            ["styleId", "asTrackChange"],
-            `docx_patch_operation[${i}]`
-          );
-          break;
-        case "delete_paragraph":
-          assertAllowedKeys(
-            rec,
-            ["op", "paragraphIndex"],
-            ["asTrackChange"],
-            `docx_patch_operation[${i}]`
-          );
-          break;
-        case "add_comment":
-          assertAllowedKeys(
-            rec,
-            ["op", "paragraphIndex", "comment"],
-            ["targetText", "author"],
-            `docx_patch_operation[${i}]`
-          );
-          break;
-        default:
-          throw new Error(`Unexpected DocxPatchOperation op: ${String(rec.op)}`);
-      }
-
-      const dto =
-        rec as unknown as DocxPatchOperation satisfies DocxPatchOperation;
-      expect(dto.op).toBe(rec.op);
-    }
-
-    expect(seenOps.sort()).toEqual([
-      "add_comment",
-      "delete_paragraph",
-      "find_replace",
-      "insert_after",
-      "replace_paragraph",
-    ]);
-  },
-
-  "docx_patch_result.json": (raw) => {
-    const rec = assertRecord(raw, "docx_patch_result.json");
-    assertExactKeys(
-      rec,
-      [
-        "outputPath",
-        "appliedCount",
-        "trackChangesCount",
-        "commentsAdded",
-        "warnings",
-      ],
-      "docx_patch_result.json"
-    );
-    const dto = rec as unknown as DocxPatchResult satisfies DocxPatchResult;
-    expect(typeof dto.outputPath).toBe("string");
-    expect(typeof dto.appliedCount).toBe("number");
-    expect(typeof dto.trackChangesCount).toBe("number");
-    expect(typeof dto.commentsAdded).toBe("number");
-    expect(Array.isArray(dto.warnings)).toBe(true);
   },
 
   "pdf_export_result.json": (raw) => {
@@ -513,13 +391,13 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
   },
 };
 
-describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
+describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
   const files = listRepoDir(...IPC_FIXTURE_PARTS).filter((f) =>
     f.endsWith(".json")
   );
 
-  it("registers an explicit validator for every G1 fixture file (exact 13 == 13, zero fallbacks)", () => {
-    expect(files).toHaveLength(13);
+  it("registers an explicit validator for every G1 fixture file (exact 10 == 10, zero fallbacks)", () => {
+    expect(files).toHaveLength(10);
     expect(files).toEqual(Object.keys(G1_FIXTURE_VALIDATORS).sort());
   });
 
@@ -544,10 +422,6 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
       ...IPC_FIXTURE_PARTS,
       "font_check_result.json"
     );
-    const paras = readRepoJsonFile<Record<string, unknown>[]>(
-      ...IPC_FIXTURE_PARTS,
-      "docx_paragraph_info.json"
-    );
     const sidecar = readRepoJsonFile<Record<string, unknown>>(
       ...IPC_FIXTURE_PARTS,
       "pi_sidecar_status.json"
@@ -560,7 +434,6 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
     expect("engine" in pdf).toBe(false);
     expect("resolvedFamily" in fonts[1]).toBe(false);
     expect("matchedFile" in fonts[1]).toBe(false);
-    expect("styleId" in paras[1]).toBe(false);
     expect("lastError" in sidecar).toBe(false);
     expect("reason" in watch).toBe(false);
   });

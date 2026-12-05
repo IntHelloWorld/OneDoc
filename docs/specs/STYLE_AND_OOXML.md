@@ -128,21 +128,10 @@ The 4 built-in presets are defined in [stylePresets.ts](../../src/presets/styleP
 - **Bounded read limits & media classification:** Single XML `<= 16 MiB`, total XML `<= 64 MiB`, single image `<= 24 MiB`, total media `<= 256 MiB`. Sniffs PNG/JPEG/GIF/WebP/BMP by magic bytes and emits warnings while skipping unsupported `EMF` / `WMF` / `SVG` assets.
 - **Determinism invariant:** `cluster-N` ordering and IDs **MUST** remain deterministic (guarded by G3 Golden tests).
 
-### 5.3 Lossless Surgical Patching & AST Redline Export (`docx_patcher/`)
+### 5.3 AST Redline Export (`docx_patcher/`)
 
-#### Byte-Preserving Patching (`inspect_docx_paragraphs` + `patch_docx`)
-- Scans byte start/end offsets of `<w:p>` elements inside `word/document.xml`, rewrites only targeted paragraph slices, and splices them back into the original XML byte stream. Untouched ZIP entries (themes, SmartArt, macros, media, headers/footers, relationships) are **copied byte-for-byte verbatim**.
-- Supports 5 `DocxPatchOperation` variants (`asTrackChange` defaults to `true`, computing CJK-aware token LCS diffs bounded by DP limit `n * m <= 400_000`):
-  1. `replace_paragraph`: Preserves original `<w:pPr>`, leading `<w:rPr>`, and non-text drawing/field runs while writing diffs into `<w:ins>` / `<w:del>`.
-  2. `find_replace`: Supports replacing all matches or a 1-based `occurrence`.
-  3. `insert_after`: Clones source `<w:pPr>` while **stripping `<w:sectPr>`** (preventing accidental section splits); accepts optional `styleId`.
-  4. `delete_paragraph`: Track Changes mode marks `<w:pPr><w:rPr><w:del.../></w:rPr></w:pPr>` and `<w:delText>`. Hard-delete mode **MUST preserve an empty `<w:p>`** and emit a warning when deleting the **sole remaining paragraph inside a `<w:tc>` table cell**, preventing Word corruption errors.
-  5. `add_comment`: Prefers splitting `<w:r>` runs around `targetText` to attach `<w:commentRangeStart/End>` + `<w:commentReference>`, falling back to whole-paragraph anchoring with a warning when exact split is impossible, and atomically updates `word/comments.xml`, `word/_rels/document.xml.rels`, and `[Content_Types].xml`.
-- **Security invariant:** Both `inspect_docx_paragraphs` and `patch_docx` MUST validate archives through [common/zip_guard.rs](../../src-tauri/src/common/zip_guard.rs) for Zip-Slip and decompression bounds.
-
-#### AST Track Changes Redline Export (`export_docx_redline`)
-- Compiles `base_doc` and `proposed_doc` via `docx_compiler::compile_docx_with_ledger` (or `compile_docx_with_native_shell_and_ledger` when a native `.dotx` shell is bound/embedded, producing deterministic `EmissionLedger` block-to-element spans rather than heuristic `w:body` slicing), merges `base ∪ proposed` non-`document.xml` OPC parts via `redline_pkg` with collision-safe target deduplication and single-pass `rId` remapping, aligns blocks via block ID + CJK Bigram Dice similarity, and emits native Word `<w:ins>` / `<w:del>` revisions (across paragraphs, headings, list items, and table rows).
-- Supports optional `od_path: Option<String>` to resolve `.od` embedded `assets/*` and `template.dotx` (matching `export_docx` and `export_pdf`), and summarizes blocks via exhaustive `match DocBlock` in `docx_patcher/alignment.rs::summarize_block`.
+- Compiles `base_doc` and `proposed_doc` via `docx_compiler::compile_docx_with_ledger` (or `compile_docx_with_native_shell_and_ledger` when a native `.dotx` shell is bound/embedded, producing deterministic `EmissionLedger` block-to-element spans rather than heuristic `w:body` slicing), merges `base ∪ proposed` non-`document.xml` OPC parts via `redline_pkg` with collision-safe target deduplication and single-pass `rId` remapping, aligns blocks via block ID + CJK Bigram Dice similarity using CJK-aware token LCS diffs (bounded by DP limit `n * m <= 400_000`), and emits native Word `<w:ins>` / `<w:del>` revisions (across paragraphs, headings, list items, and table rows).
+- Validates source archives through [common/zip_guard.rs](../../src-tauri/src/common/zip_guard.rs) (`read_docx_entries_safely`) for Zip-Slip and decompression bounds, supports optional `od_path: Option<String>` to resolve `.od` embedded `assets/*` and `template.dotx` (matching `export_docx` and `export_pdf`), and summarizes blocks via exhaustive `match DocBlock` in `docx_patcher/alignment.rs::summarize_block`.
 
 ---
 

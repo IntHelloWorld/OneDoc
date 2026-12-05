@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CornerDownRight,
   FileCode2,
-  FileDiff,
   FileDown,
   FileOutput,
   FileSearch,
@@ -43,8 +42,6 @@ export const TOOL_META: Record<
   search_workspace: { label: "全文检索工作区", icon: Search },
   update_style_profile: { label: "调整文档样式", icon: Palette },
   lint_document: { label: "执行合规定检", icon: ShieldCheck },
-  inspect_docx_structure: { label: "解析 DOCX 结构", icon: FileCode2 },
-  patch_existing_docx: { label: "无损修订 DOCX", icon: FileDiff },
   export_docx: { label: "编译导出 DOCX", icon: FileOutput },
   export_pdf: { label: "导出 PDF 文档", icon: FileDown },
 };

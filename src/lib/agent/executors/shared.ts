@@ -40,7 +40,7 @@ export function checkEditableDocumentOwnership(): string | null {
   const { activeFileKind, activeFileName, activeFilePath } = useAppStore.getState();
   const pathHint = activeFilePath ? `（路径: ${activeFilePath}）` : "";
   if (activeFileKind === "docx") {
-    return `当前打开的「${activeFileName}」${pathHint}是外部只读 .docx 文件，严禁通过 od_tree / od_read / od_search / od_edit / od_write 读取或改写其内容。如需查看或无损修订原 .docx，请调用 inspect_docx_structure + patch_existing_docx（或 read_workspace_file）；如需使用 OneDoc 模板深度重编，请提示用户先在界面中将其转换为 .od 文档。`;
+    return `当前打开的「${activeFileName}」${pathHint}是外部只读 .docx 文件，严禁通过 od_tree / od_read / od_search / od_edit / od_write 读取或改写其内容。如需阅读参考其文本，请调用 read_workspace_file；如需编辑或修订该文档，请提示用户先在界面中将其转换为 .od 文档。`;
   }
   if (activeFileKind === "pdf") {
     return `当前打开的「${activeFileName}」${pathHint}是只读 .pdf 文件，不支持通过 od_* 工具读取或编辑改写；请调用 read_workspace_file 读取其提取文本，或提示用户先在界面中将其导入为 .od 文档。`;

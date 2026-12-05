@@ -15,9 +15,7 @@ vi.mock("../../tauri", () => ({
   extractDocxText: vi.fn(async () => ""),
   extractOdText: vi.fn(async () => ""),
   extractPdfText: vi.fn(async () => ""),
-  inspectDocxParagraphs: vi.fn(async () => []),
   openExternalUrl: vi.fn(async () => {}),
-  patchDocx: vi.fn(async () => ({})),
   readTextFile: vi.fn(async () => ""),
   searchWorkspace: vi.fn(async () => []),
 }));
@@ -29,12 +27,12 @@ describe("src/lib/agent toolRegistry and storeEvents lifecycle (PR-4c)", () => {
     sendCommandMock.mockClear();
   });
 
-  it("locks TOOL_EXECUTORS 1:1 to ONEDOC_TOOL_NAMES (15 tools) and rejects unknown/malformed calls", async () => {
+  it("locks TOOL_EXECUTORS 1:1 to ONEDOC_TOOL_NAMES (13 tools) and rejects unknown/malformed calls", async () => {
     const { TOOL_EXECUTORS, executeTool } = await import("../toolRegistry");
 
     const registeredNames = Object.keys(TOOL_EXECUTORS).sort();
     const expectedNames = [...ONEDOC_TOOL_NAMES].sort();
-    expect(registeredNames).toHaveLength(15);
+    expect(registeredNames).toHaveLength(13);
     expect(registeredNames).toEqual(expectedNames);
 
     const badJson = await executeTool("od_tree", "{not-json");

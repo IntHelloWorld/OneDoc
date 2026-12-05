@@ -70,8 +70,6 @@ pub fn run() {
             commands::od::save_recovery_draft,
             commands::od::load_recovery_draft,
             commands::od::clear_recovery_draft,
-            commands::docx::inspect_docx_paragraphs,
-            commands::docx::patch_docx,
             commands::docx::export_docx_redline,
             commands::docx::extract_docx_style_profile,
             commands::docx::analyze_docx_styles,

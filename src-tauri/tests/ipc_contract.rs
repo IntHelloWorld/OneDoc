@@ -1,5 +1,4 @@
 use onedoc_lib::docx_inspector::{DocxStyleAnalysis, InferredRoleCluster};
-use onedoc_lib::docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use onedoc_lib::font_checker::{FontCheckResult, FontMatchStatus};
 use onedoc_lib::models::{
     ColorPalette, DocBlock, DocDocument, ExtractedStyleResult, FileTreeNode, HeaderFooterConfig,
@@ -386,67 +385,6 @@ fn golden_docx_style_analysis() -> DocxStyleAnalysis {
     }
 }
 
-fn golden_docx_paragraph_infos() -> Vec<DocxParagraphInfo> {
-    vec![
-        DocxParagraphInfo {
-            index: 0,
-            text: "关于开展数字化专项工作的通知".to_string(),
-            style_id: Some("OneDocTitle".to_string()),
-            in_table: false,
-            has_drawing: false,
-        },
-        DocxParagraphInfo {
-            index: 1,
-            text: "单元格内带图段落".to_string(),
-            style_id: None,
-            in_table: true,
-            has_drawing: true,
-        },
-    ]
-}
-
-fn golden_docx_patch_operations() -> Vec<DocxPatchOperation> {
-    vec![
-        DocxPatchOperation::ReplaceParagraph {
-            paragraph_index: 1,
-            new_text: "修订后的段落内容。".to_string(),
-            as_track_change: Some(true),
-        },
-        DocxPatchOperation::FindReplace {
-            find: "甲方".to_string(),
-            replace: "采购方".to_string(),
-            occurrence: Some(1),
-            as_track_change: None,
-        },
-        DocxPatchOperation::InsertAfter {
-            paragraph_index: 2,
-            text: "补充条款说明。".to_string(),
-            style_id: None,
-            as_track_change: Some(true),
-        },
-        DocxPatchOperation::DeleteParagraph {
-            paragraph_index: 3,
-            as_track_change: Some(false),
-        },
-        DocxPatchOperation::AddComment {
-            paragraph_index: 0,
-            target_text: Some("数字化".to_string()),
-            comment: "请核对文号规范".to_string(),
-            author: None,
-        },
-    ]
-}
-
-fn golden_docx_patch_result() -> DocxPatchResult {
-    DocxPatchResult {
-        output_path: "/workspace/demo/patched.docx".to_string(),
-        applied_count: 5,
-        track_changes_count: 3,
-        comments_added: 1,
-        warnings: vec!["find_replace: 仅替换第 1 处匹配".to_string()],
-    }
-}
-
 fn golden_pdf_export_result() -> PdfExportResult {
     PdfExportResult {
         ok: false,
@@ -641,38 +579,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
         "InferredRoleCluster.detectedNumberingPattern must be omitted when None"
     );
 
-    // 5. DocxParagraphInfo (OD-3 B: styleId omitted when None)
-    let para_val = assert_golden_serialize_and_roundtrip(
-        "docx_paragraph_info.json",
-        &golden_docx_paragraph_infos(),
-    );
-    assert_eq!(
-        para_val[0]["styleId"],
-        Value::String("OneDocTitle".to_string())
-    );
-    assert!(
-        para_val[1].get("styleId").is_none(),
-        "DocxParagraphInfo.styleId must be omitted when None"
-    );
-
-    // 6. DocxPatchOperation (all 5 variants; OD-3 B: None optional fields omitted)
-    let ops_val = assert_golden_serialize_and_roundtrip(
-        "docx_patch_operation.json",
-        &golden_docx_patch_operations(),
-    );
-    assert_eq!(ops_val.as_array().unwrap().len(), 5);
-    assert!(ops_val[1].get("asTrackChange").is_none());
-    assert!(ops_val[2].get("styleId").is_none());
-    assert!(ops_val[4].get("author").is_none());
-
-    // 7. DocxPatchResult
-    let patch_res_val = assert_golden_serialize_and_roundtrip(
-        "docx_patch_result.json",
-        &golden_docx_patch_result(),
-    );
-    assert_eq!(patch_res_val["appliedCount"], 5);
-
-    // 8. PdfExportResult (OD-3 B: outputPath & engine omitted when None)
+    // 5. PdfExportResult (OD-3 B: outputPath & engine omitted when None)
     let pdf_val = assert_golden_serialize_and_roundtrip(
         "pdf_export_result.json",
         &golden_pdf_export_result(),
@@ -681,7 +588,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     assert!(pdf_val.get("engine").is_none());
     assert_eq!(pdf_val["fallbackPrint"], Value::Bool(true));
 
-    // 9. FontCheckResult (OD-3 B: resolvedFamily & matchedFile omitted when None)
+    // 6. FontCheckResult (OD-3 B: resolvedFamily & matchedFile omitted when None)
     let font_val = assert_golden_serialize_and_roundtrip(
         "font_check_result.json",
         &golden_font_check_results(),
@@ -694,20 +601,20 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     assert_eq!(font_val[2]["status"], "exact");
     assert_eq!(font_val[2]["resolvedFamily"], "Arial");
 
-    // 10. WorkspaceSearchHit
+    // 7. WorkspaceSearchHit
     let search_val = assert_golden_serialize_and_roundtrip(
         "workspace_search_hit.json",
         &golden_workspace_search_hits(),
     );
     assert_eq!(search_val.as_array().unwrap().len(), 2);
 
-    // 11. PiSidecarStatus (Serialize-only; OD-3 B: lastError omitted when None)
+    // 8. PiSidecarStatus (Serialize-only; OD-3 B: lastError omitted when None)
     let sidecar_val =
         assert_golden_serialize_only("pi_sidecar_status.json", &golden_pi_sidecar_status());
     assert_eq!(sidecar_val["instanceId"], 2);
     assert!(sidecar_val.get("lastError").is_none());
 
-    // 12. WorkspaceWatchStatus (Serialize-only; OD-3 B: reason omitted when None)
+    // 9. WorkspaceWatchStatus (Serialize-only; OD-3 B: reason omitted when None)
     let watch_val = assert_golden_serialize_only(
         "workspace_watch_status.json",
         &golden_workspace_watch_status(),
@@ -715,7 +622,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     assert_eq!(watch_val["watchId"], 1);
     assert!(watch_val.get("reason").is_none());
 
-    // 13. RecoveryDraft (OD-4 B + OD-3 B: None optional fields omitted, zero null)
+    // 10. RecoveryDraft (OD-4 B + OD-3 B: None optional fields omitted, zero null)
     let recovery_drafts = vec![
         RecoveryDraft {
             path: Some("/workspace/demo/report.od".to_string()),
@@ -744,23 +651,6 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
 
 #[test]
 fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
-    // DocxPatchOperation accepts BOTH snake_case (LLM) and camelCase (TS) for all 5 variants
-    let snake_ops_json = r#"[
-        {"op":"replace_paragraph","paragraph_index":0,"new_text":"改写后","as_track_change":true},
-        {"op":"find_replace","find":"旧词","replace":"新词","occurrence":2,"as_track_change":false},
-        {"op":"insert_after","paragraph_index":1,"text":"新段","style_id":"Normal","as_track_change":true},
-        {"op":"delete_paragraph","paragraph_index":2,"as_track_change":false},
-        {"op":"add_comment","paragraph_index":0,"target_text":"锚点","comment":"批注内容","author":"审校"}
-    ]"#;
-    let snake_ops: Vec<DocxPatchOperation> =
-        serde_json::from_str(snake_ops_json).expect("snake_case DocxPatchOperation parse");
-    let re_ser = serde_json::to_string(&snake_ops).unwrap();
-    assert!(re_ser.contains("\"paragraphIndex\":0"));
-    assert!(re_ser.contains("\"newText\":\"改写后\""));
-    assert!(re_ser.contains("\"asTrackChange\":true"));
-    assert!(re_ser.contains("\"styleId\":\"Normal\""));
-    assert!(re_ser.contains("\"targetText\":\"锚点\""));
-
     // DocBlock dual-case deserialization for all multi-word fields
     let snake_blocks_json = r#"[
         {"type":"heading","id":"h1","level":1,"text":"总则","num_prefix":"一、","numbered":true},
