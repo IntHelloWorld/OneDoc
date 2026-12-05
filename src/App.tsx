@@ -13,6 +13,7 @@ import { useWorkspaceSync } from "./hooks/useWorkspaceSync";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
+  const [agentPanelOpen, setAgentPanelOpen] = useState(true);
   const [promptSignal, setPromptSignal] = useState<{
     nonce: number;
     blockId: string;
@@ -25,17 +26,21 @@ export default function App() {
   useGlobalShortcuts();
 
   const handleFocusPromptForBlock = useCallback((blockId: string) => {
+    setAgentPanelOpen(true);
     setPromptSignal({ nonce: Date.now(), blockId });
   }, []);
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#FAFAFB] text-zinc-900 antialiased">
-      <TitleBar />
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--surface-canvas)] text-[#0F172A] antialiased">
+      <TitleBar
+        agentPanelOpen={agentPanelOpen}
+        onToggleAgentPanel={() => setAgentPanelOpen((prev) => !prev)}
+      />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <FileTreeSidebar />
         <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />
-        <AgentPanel externalPromptSignal={promptSignal} />
+        {agentPanelOpen && <AgentPanel externalPromptSignal={promptSignal} />}
       </div>
 
       <StyleStudioModal />

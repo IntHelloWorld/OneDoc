@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { FileText, ZoomIn, ZoomOut } from "lucide-react";
+import { FileText, Minus, Plus } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { isTauriRuntime } from "../../lib/tauri";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";
+import { UI_BTN_SOFT_COBALT_CLS } from "../common/FormControls";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { PagedPreview } from "../preview/PagedPreview";
@@ -114,6 +115,10 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const sectionBreakCount = doc.blocks.filter(
     (b) => b.type === "section_break"
   ).length;
+  const pageBreakCount = doc.blocks.filter(
+    (b) => b.type === "page_break"
+  ).length;
+  const estimatedPages = Math.max(1, pageBreakCount + 1);
   const charCount = isPlainTextJson
     ? rawText.length
     : doc.blocks.reduce((acc, b) => {
@@ -123,11 +128,21 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         return acc;
       }, 0);
 
-  const saveIndicator = isDirty
-    ? "未保存更改"
-    : lastSavedAt
-    ? "已自动保存"
-    : "";
+  const saveLabel = isDirty ? "未保存" : "已保存";
+  const telemetrySummary = [
+    `版式 ${activeStyle.page.size} (${activeStyle.page.widthMm}×${activeStyle.page.heightMm}mm)`,
+    `正文 ${activeStyle.typography.body.fontZh} ${activeStyle.typography.body.sizePt}pt`,
+    `${doc.blocks.length} 区块`,
+    sectionBreakCount > 0 ? `${sectionBreakCount} 分节符` : null,
+    `${charCount} 字`,
+    lastSavedAt
+      ? `最近保存 ${new Date(lastSavedAt).toLocaleTimeString("zh-CN", {
+          hour12: false,
+        })}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const handleInstallEmbeddedTemplate = async () => {
     if (installingEmbedded) return;
@@ -146,7 +161,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     activeFileKind === "od" && desktopRuntime;
 
   return (
-    <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#F2F3F5]">
+    <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--surface-canvas)]">
       <CanvasBanners
         odCorruptError={odCorruptError}
         viewMode={viewMode}
@@ -193,16 +208,16 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         {effectiveViewMode === "docx_preview" ? (
           !keepBackgroundDocxPreviewMounted &&
           (!desktopRuntime ? (
-            <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F2F3F5]">
-              <div className="max-w-md w-full p-5 rounded-xl bg-white border border-zinc-200/85 shadow-xs text-center space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center mx-auto text-indigo-600">
-                  <FileText className="w-5 h-5" />
+            <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[var(--surface-canvas)]">
+              <div className="max-w-md w-full p-5 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] onedoc-sheet-shadow text-center space-y-3">
+                <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] flex items-center justify-center mx-auto text-[#2563EB]">
+                  <FileText className="w-5 h-5" strokeWidth={1.5} />
                 </div>
                 <div className="space-y-1">
-                  <h3 className="text-sm font-semibold text-zinc-900">
+                  <h3 className="text-sm font-semibold text-[#0F172A]">
                     实时真 DOCX 预览需要桌面端引擎
                   </h3>
-                  <p className="text-xs text-zinc-500 leading-relaxed">
+                  <p className="text-xs text-[#475569] leading-relaxed">
                     当前处于浏览器预览环境，无法调用本地排版引擎渲染真实
                     页面预览。请在 Tauri 桌面端中使用此视图，或切回「编辑」。
                   </p>
@@ -210,7 +225,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                 <button
                   type="button"
                   onClick={() => setViewMode("preview")}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+                  className={UI_BTN_SOFT_COBALT_CLS}
                 >
                   <span>返回编辑</span>
                 </button>
@@ -241,7 +256,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
               <div
                 className={`no-print ${
                   effectiveViewMode === "split"
-                    ? "w-1/2 border-r border-zinc-200/75"
+                    ? "w-1/2 border-r border-[var(--border-hairline)]"
                     : "w-full"
                 } h-full min-w-0`}
               >
@@ -289,119 +304,104 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
               )}
           </>
         )}
+
+        {/* Quiet 28px Floating Bottom-Right Corner Status Pill */}
+        {effectiveViewMode !== "docx_preview" && (
+          <div
+            role="status"
+            aria-label="文档状态栏"
+            title={telemetrySummary}
+            className="no-print absolute bottom-4 right-4 z-20 h-7 px-3 rounded-full bg-white/95 onedoc-lens-elevation flex items-center gap-1.5 text-[11.5px] font-mono text-[#475569] tabular-nums select-none"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                isDirty
+                  ? "bg-[#D97706]"
+                  : lastSavedAt
+                  ? "bg-[#0E7A5F]"
+                  : "bg-[#2563EB]"
+              }`}
+              aria-hidden="true"
+            />
+
+            {effectiveViewMode === "split" ? (
+              <span>分屏</span>
+            ) : effectiveViewMode === "source" ? (
+              <span>源码</span>
+            ) : (
+              <span className="text-[#0F172A] font-medium">
+                {activeStyle.page.size}
+              </span>
+            )}
+
+            {effectiveViewMode === "preview" && (
+              <>
+                <span className="text-[#94A3B8]" aria-hidden="true">
+                  ·
+                </span>
+                <div className="inline-flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setZoom(zoom - 0.1)}
+                    aria-label="缩小预览"
+                    title="缩小预览"
+                    className="p-0.5 rounded-full text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
+                  >
+                    <Minus className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom(1)}
+                    aria-label="重置缩放"
+                    title="点击重置缩放为 100%"
+                    className="px-1 rounded text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom(zoom + 0.1)}
+                    aria-label="放大预览"
+                    title="放大预览"
+                    className="p-0.5 rounded-full text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                </div>
+              </>
+            )}
+
+            {effectiveViewMode === "split" && (
+              <>
+                <span className="text-[#94A3B8]" aria-hidden="true">
+                  ·
+                </span>
+                <span>{activeStyle.page.size}</span>
+              </>
+            )}
+
+            <span className="text-[#94A3B8]" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              {effectiveViewMode === "source"
+                ? `${charCount}字`
+                : `${estimatedPages}页 · ${charCount}字`}
+            </span>
+
+            <span className="text-[#94A3B8]" aria-hidden="true">
+              ·
+            </span>
+            <span
+              className={`font-medium ${
+                isDirty ? "text-[#B45309]" : "text-[#0F172A]"
+              }`}
+            >
+              {saveLabel}
+            </span>
+          </div>
+        )}
       </div>
-
-      <footer className="no-print h-8 shrink-0 bg-white/95 backdrop-blur-xs border-t border-zinc-200/75 px-3.5 flex items-center justify-between gap-3 text-[11px] text-zinc-500">
-        <div className="flex items-center gap-3 min-w-0 overflow-hidden tabular-nums">
-          <span className="truncate">
-            版式{" "}
-            <strong className="font-medium text-zinc-800">
-              {activeStyle.page.size}
-            </strong>{" "}
-            <span className="text-zinc-400">
-              ({activeStyle.page.widthMm}×{activeStyle.page.heightMm}mm)
-            </span>
-          </span>
-          <span className="w-px h-3 bg-zinc-200/80 shrink-0" />
-          <span className="truncate">
-            正文{" "}
-            <strong className="font-medium text-zinc-800">
-              {activeStyle.typography.body.fontZh}
-            </strong>{" "}
-            <span className="text-zinc-600">
-              {activeStyle.typography.body.sizePt}pt
-            </span>
-          </span>
-          <span className="w-px h-3 bg-zinc-200/80 shrink-0 hidden sm:inline-block" />
-          <span className="shrink-0 hidden sm:inline">
-            区块{" "}
-            <strong className="font-medium text-zinc-800">
-              {doc.blocks.length}
-            </strong>
-          </span>
-          {sectionBreakCount > 0 && (
-            <span className="shrink-0 hidden md:inline">
-              分节符{" "}
-              <strong className="font-medium text-indigo-700">
-                {sectionBreakCount}
-              </strong>
-            </span>
-          )}
-          <span className="shrink-0">
-            字数 <strong className="font-medium text-zinc-800">{charCount}</strong>
-          </span>
-          {saveIndicator && (
-            <>
-              <span className="w-px h-3 bg-zinc-200/80 shrink-0 hidden md:inline-block" />
-              <span
-                className={`shrink-0 hidden md:inline-flex items-center gap-1.5 ${
-                  isDirty ? "text-amber-600" : "text-emerald-600"
-                }`}
-                title={
-                  lastSavedAt
-                    ? `最近保存: ${new Date(lastSavedAt).toLocaleTimeString()}`
-                    : undefined
-                }
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isDirty ? "bg-amber-500" : "bg-emerald-500"
-                  }`}
-                />
-                <span>{saveIndicator}</span>
-              </span>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {effectiveViewMode === "docx_preview" ? (
-            <span className="hidden lg:inline text-zinc-400">
-              真值页面预览 · 与系统 Word / WPS 导出一致
-            </span>
-          ) : effectiveViewMode === "split" ? (
-            <span className="hidden lg:inline text-zinc-400">
-              分屏自适应排版 · 单击选中 / 双击微调文字
-            </span>
-          ) : effectiveViewMode === "source" ? (
-            <span className="hidden lg:inline text-zinc-400">
-              源码编辑 · Ctrl+S 保存
-            </span>
-          ) : (
-            <>
-              <span className="hidden lg:inline text-zinc-400">
-                单击区块选中 · 双击直接微调文字
-              </span>
-              <div className="flex items-center gap-0.5 bg-zinc-100/80 border border-zinc-200/60 rounded-lg p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setZoom(zoom - 0.1)}
-                  className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
-                  title="缩小预览"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom(1)}
-                  className="min-w-[40px] px-1 text-center font-medium text-zinc-700 hover:text-zinc-900 hover:bg-white/80 rounded-md tabular-nums transition-colors cursor-pointer"
-                  title="重置缩放为 100%"
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom(zoom + 0.1)}
-                  className="p-0.5 rounded-md text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-colors cursor-pointer"
-                  title="放大预览"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </footer>
     </main>
   );
 }

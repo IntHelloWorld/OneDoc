@@ -1,7 +1,7 @@
 import {
   FilePlus,
+  Folder,
   FolderOpen,
-  FolderTree,
   ListTree,
   PanelLeftOpen,
   RefreshCw,
@@ -31,91 +31,91 @@ export function CollapsedSidebarRail({
   onRefresh,
 }: CollapsedSidebarRailProps) {
   return (
-    <aside className="w-[46px] shrink-0 bg-[#FAFAFB] border-r border-zinc-200/75 flex flex-col items-center py-2.5 gap-1.5 h-full select-none">
+    <aside className="w-[46px] shrink-0 bg-[var(--surface-shell)] border-r border-[var(--border-hairline)] flex flex-col items-center py-2.5 gap-1.5 h-full select-none">
       <button
         type="button"
         onClick={onExpand}
         title="展开工作区侧边栏"
-        className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+        className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
       >
-        <PanelLeftOpen className="w-4 h-4" />
+        <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
       </button>
 
-      <div className="w-5 h-px bg-zinc-200/80 my-0.5" />
+      <div className="w-5 h-px bg-[var(--border-hairline)] my-0.5" />
 
       <button
         type="button"
         onClick={() => onSelectTab("files")}
         title="工作区文件"
-        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+        className={`p-1.5 rounded-lg transition-colors duration-150 cursor-pointer ${
           sidebarTab === "files"
-            ? "bg-white text-zinc-900 shadow-2xs ring-1 ring-zinc-200"
-            : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
+            ? "bg-[#EEF1F5] text-[#0F172A]"
+            : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
         }`}
       >
-        <FolderTree className="w-4 h-4" />
+        <Folder className="w-4 h-4" strokeWidth={1.5} />
       </button>
       <button
         type="button"
         onClick={() => onSelectTab("outline")}
         title="文档大纲"
-        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+        className={`p-1.5 rounded-lg transition-colors duration-150 cursor-pointer ${
           sidebarTab === "outline"
-            ? "bg-white text-indigo-600 shadow-2xs ring-1 ring-zinc-200"
-            : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
+            ? "bg-[#EEF1F5] text-[#0F172A]"
+            : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
         }`}
       >
-        <ListTree className="w-4 h-4" />
+        <ListTree className="w-4 h-4" strokeWidth={1.5} />
       </button>
       <button
         type="button"
         onClick={() => onSelectTab("lint")}
         title="合规定检"
-        className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+        className={`relative p-1.5 rounded-lg transition-colors duration-150 cursor-pointer ${
           sidebarTab === "lint"
-            ? "bg-white text-indigo-600 shadow-2xs ring-1 ring-zinc-200"
-            : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
+            ? "bg-[#EEF1F5] text-[#0F172A]"
+            : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
         }`}
       >
-        <ShieldCheck className="w-4 h-4" />
+        <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />
         {lintIssueCount > 0 && (
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-500" />
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#D97706]" />
         )}
       </button>
 
-      <div className="w-5 h-px bg-zinc-200/80 my-0.5" />
+      <div className="w-5 h-px bg-[var(--border-hairline)] my-0.5" />
 
       <button
         type="button"
         onClick={onCreateNew}
         title="新建文档"
-        className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+        className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
       >
-        <FilePlus className="w-4 h-4" />
+        <FilePlus className="w-4 h-4" strokeWidth={1.5} />
       </button>
       <button
         type="button"
         onClick={onOpenWorkspace}
         title="打开本地工作区"
-        className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+        className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
       >
-        <FolderOpen className="w-4 h-4" />
+        <FolderOpen className="w-4 h-4" strokeWidth={1.5} />
       </button>
       <button
         type="button"
         onClick={onAnalyzeDocxStyle}
         title="从 .docx 范文提取样式"
-        className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50/70 transition-colors cursor-pointer"
+        className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors duration-150 cursor-pointer"
       >
-        <Wand2 className="w-4 h-4" />
+        <Wand2 className="w-4 h-4" strokeWidth={1.5} />
       </button>
       <button
         type="button"
         onClick={onRefresh}
         title="刷新文件列表"
-        className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+        className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
       >
-        <RefreshCw className="w-4 h-4" />
+        <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
       </button>
     </aside>
   );

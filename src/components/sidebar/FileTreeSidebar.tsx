@@ -2,13 +2,15 @@ import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   FilePlus,
+  Folder,
   FolderOpen,
   FolderPlus,
+  ListTree,
   PanelLeftClose,
   Paperclip,
   RefreshCw,
   Search,
-  Sparkles,
+  ShieldCheck,
   Wand2,
   X,
 } from "lucide-react";
@@ -16,6 +18,7 @@ import { normalizeFsPath } from "../../lib/pathUtils";
 import { buildDisplayFileTree } from "../../lib/workspace";
 import { useAppStore } from "../../store/useAppStore";
 import type { FileTreeNode } from "../../types/workspace";
+import { UI_BTN_COBALT_CLS, UI_BTN_SOFT_COBALT_CLS } from "../common/FormControls";
 import { CollapsedSidebarRail } from "./CollapsedSidebarRail";
 import { FileTreeRow, nodeMatchesFilter } from "./FileTreeRow";
 import { LintPanel } from "./LintPanel";
@@ -50,14 +53,7 @@ export function FileTreeSidebar() {
         activeFileKind,
         activeFileDeletedOnDisk
       ),
-    [
-      fileTree,
-      workspacePath,
-      activeFilePath,
-      activeFileName,
-      activeFileKind,
-      activeFileDeletedOnDisk,
-    ]
+    [fileTree, workspacePath, activeFilePath, activeFileName, activeFileKind, activeFileDeletedOnDisk]
   );
 
   const setSidebarTab = useAppStore((s) => s.setSidebarTab);
@@ -93,6 +89,7 @@ export function FileTreeSidebar() {
   };
 
   const lintIssueCount = lintReport?.issues.length ?? 0;
+  const lintErrors = lintReport?.summary.errors ?? 0;
 
   if (collapsed) {
     return (
@@ -117,22 +114,23 @@ export function FileTreeSidebar() {
   }
 
   return (
-    <aside className="w-[252px] shrink-0 bg-[#FAFAFB] border-r border-zinc-200/75 flex flex-col h-full select-none">
-      {/* Top 3-tab Segmented Switcher + Collapse Button */}
-      <div className="h-10 px-2 border-b border-zinc-200/75 flex items-center justify-between gap-1.5 shrink-0">
+    <aside className="w-[252px] shrink-0 bg-[var(--surface-shell)] border-r border-[var(--border-hairline)] flex flex-col h-full select-none">
+      {/* Borderless Top 3-tab Switcher + Collapse Button */}
+      <div className="px-2.5 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 shrink-0">
         <div
           role="tablist"
           aria-label="左侧导航视图"
-          className="flex-1 grid grid-cols-3 bg-zinc-200/60 p-0.5 rounded-lg border border-zinc-200/60"
+          className="flex-1 grid grid-cols-3 gap-0.5 bg-[#EEF1F5]/90 p-0.5 rounded-lg"
         >
           {(
             [
-              { id: "files", label: "文件" },
-              { id: "outline", label: "大纲" },
-              { id: "lint", label: "合规" },
+              { id: "files", label: "文件", icon: Folder },
+              { id: "outline", label: "大纲", icon: ListTree },
+              { id: "lint", label: "合规", icon: ShieldCheck },
             ] as const
           ).map((tab) => {
             const active = sidebarTab === tab.id;
+            const Icon = tab.icon;
             return (
               <button
                 key={tab.id}
@@ -140,15 +138,27 @@ export function FileTreeSidebar() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSidebarTab(tab.id)}
-                className={`relative py-1 px-1.5 rounded-[6px] text-[11.5px] font-medium transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                className={`relative py-1.5 px-1 rounded-[6px] text-xs transition-all duration-150 cursor-pointer flex items-center justify-center gap-1 ${
                   active
-                    ? "bg-white text-zinc-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-zinc-900/[0.04]"
-                    : "text-zinc-500 hover:text-zinc-800"
+                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.05)]"
+                    : "text-[#475569] hover:text-[#0F172A] font-medium"
                 }`}
               >
+                <Icon
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    active ? "text-[#0F172A]" : "text-[#64748B]"
+                  }`}
+                  strokeWidth={1.5}
+                />
                 <span>{tab.label}</span>
                 {tab.id === "lint" && lintIssueCount > 0 && (
-                  <span className="text-[9.5px] font-semibold px-1 rounded-full bg-amber-100 text-amber-700 tabular-nums leading-tight">
+                  <span
+                    className={`text-[10px] font-mono font-semibold px-1.5 py-px rounded-full tabular-nums leading-tight ${
+                      lintErrors > 0
+                        ? "bg-[#FDECEE] text-[#C2253A]"
+                        : "bg-[#FEF3C7] text-[#B45309]"
+                    }`}
+                  >
                     {lintIssueCount}
                   </span>
                 )}
@@ -161,9 +171,9 @@ export function FileTreeSidebar() {
           type="button"
           onClick={() => setCollapsed(true)}
           title="折叠侧边栏"
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer shrink-0"
+          className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer shrink-0"
         >
-          <PanelLeftClose className="w-3.5 h-3.5" />
+          <PanelLeftClose className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
       </div>
 
@@ -174,8 +184,8 @@ export function FileTreeSidebar() {
       ) : (
         <>
           {/* Workspace Files Action Header */}
-          <div className="h-9 px-3 border-b border-zinc-200/60 flex items-center justify-between gap-2 shrink-0">
-            <span className="text-[11px] font-semibold tracking-wide text-zinc-500">
+          <div className="h-8 px-3 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold text-[#475569] tracking-tight">
               工作区
             </span>
             <div className="flex items-center gap-0.5">
@@ -183,44 +193,44 @@ export function FileTreeSidebar() {
                 type="button"
                 onClick={() => setCreating((v) => !v)}
                 title="新建文档"
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-lg transition-colors duration-150 cursor-pointer ${
                   creating
-                    ? "bg-zinc-200/75 text-zinc-900"
-                    : "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60"
+                    ? "bg-[#EEF1F5] text-[#0F172A]"
+                    : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
                 }`}
               >
-                <FilePlus className="w-3.5 h-3.5" />
+                <FilePlus className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
               <button
                 type="button"
                 onClick={() => void startAnalyzeDocxForStyle()}
                 title="从 .docx 范文提取样式模板"
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-indigo-600 hover:bg-indigo-50/70 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors duration-150 cursor-pointer"
               >
-                <Wand2 className="w-3.5 h-3.5" />
+                <Wand2 className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
               <button
                 type="button"
                 onClick={() => void openWorkspaceDialog()}
                 title="打开或切换本地文件夹"
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
               >
-                <FolderOpen className="w-3.5 h-3.5" />
+                <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
               <button
                 type="button"
                 onClick={() => void refreshFileTree()}
                 title="刷新文件列表"
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
             </div>
           </div>
 
           {/* Inline New Document Popover */}
           {creating && (
-            <div className="mx-2.5 mt-2.5 p-2.5 rounded-xl bg-white border border-zinc-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] space-y-2 animate-float-in">
+            <div className="mx-2.5 mt-1.5 mb-1 p-2.5 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation space-y-2 animate-float-in">
               <input
                 type="text"
                 value={newName}
@@ -231,7 +241,7 @@ export function FileTreeSidebar() {
                 }}
                 placeholder="输入文档名称..."
                 autoFocus
-                className="w-full px-2.5 py-1.5 text-xs text-zinc-900 bg-[#FAFAFB] border border-zinc-200/90 rounded-lg outline-none focus:bg-white focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/10 placeholder:text-zinc-400 transition-all"
+                className="w-full px-2.5 py-1.5 text-xs text-[#0F172A] bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 placeholder:text-[#94A3B8] transition-all"
               />
               <div className="flex items-center justify-between gap-1.5">
                 <select
@@ -239,7 +249,7 @@ export function FileTreeSidebar() {
                   onChange={(e) =>
                     setNewKind(e.target.value as "od" | "md" | "txt")
                   }
-                  className="text-[11px] font-medium text-zinc-700 border border-zinc-200/80 rounded-lg px-2 py-1 bg-[#FAFAFB] outline-none cursor-pointer"
+                  className="text-[11px] font-medium text-[#0F172A] border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 bg-[#FAFBFC] outline-none cursor-pointer focus:border-[#2563EB]"
                 >
                   <option value="od">.od (OneDoc)</option>
                   <option value="md">.md</option>
@@ -249,14 +259,14 @@ export function FileTreeSidebar() {
                   <button
                     type="button"
                     onClick={() => setCreating(false)}
-                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-zinc-500 hover:text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
                   >
                     取消
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreate()}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                    className="onedoc-cobalt-cta px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
                   >
                     创建
                   </button>
@@ -266,24 +276,27 @@ export function FileTreeSidebar() {
           )}
 
           {/* Search filter */}
-          <div className="px-2.5 py-2 shrink-0">
+          <div className="px-2.5 py-1.5 shrink-0">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search
+                className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.5}
+              />
               <input
                 type="text"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="搜索工作区文件..."
-                className="w-full pl-7 pr-7 py-1.5 text-xs text-zinc-800 bg-white/85 hover:bg-white border border-zinc-200/80 rounded-lg outline-none focus:bg-white focus:border-indigo-400/80 focus:ring-2 focus:ring-indigo-500/10 placeholder:text-zinc-400 transition-all"
+                className="w-full pl-8 pr-7 py-1.5 text-xs text-[#0F172A] bg-white border border-[rgba(15,23,42,0.08)] rounded-lg outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 placeholder:text-[#94A3B8] transition-all duration-150"
               />
               {filter && (
                 <button
                   type="button"
                   onClick={() => setFilter("")}
                   aria-label="清除搜索"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#94A3B8] hover:text-[#0F172A] cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3" strokeWidth={1.5} />
                 </button>
               )}
             </div>
@@ -293,11 +306,11 @@ export function FileTreeSidebar() {
           {workspacePath && workspaceScanError ? (
             <div
               role="alert"
-              className="mx-2.5 mb-2 p-2 rounded-xl bg-rose-50/90 border border-rose-200/85 text-rose-700 text-[11px] space-y-1.5 shrink-0"
+              className="mx-2.5 mb-2 p-2.5 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-[#C2253A] text-[11px] space-y-1.5 shrink-0"
               title={workspaceScanError.message}
             >
               <div className="flex items-start gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-3.5 h-3.5 text-[#C2253A] shrink-0 mt-0.5" strokeWidth={1.5} />
                 <div className="min-w-0 flex-1 leading-snug">
                   <div className="font-medium">
                     {workspaceScanError.kind === "not_found"
@@ -308,7 +321,7 @@ export function FileTreeSidebar() {
                       ? "工作区目录无访问权限"
                       : "工作区目录扫描异常"}
                   </div>
-                  <div className="text-[10.5px] text-rose-600/90 mt-0.5">
+                  <div className="text-[10.5px] opacity-90 mt-0.5">
                     已暂停自动保存，编辑缓冲已保留
                   </div>
                 </div>
@@ -317,7 +330,7 @@ export function FileTreeSidebar() {
                 <button
                   type="button"
                   onClick={() => void refreshFileTree()}
-                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white/90 hover:bg-white text-rose-700 border border-rose-200 transition-colors cursor-pointer"
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white hover:bg-[#FAFBFC] text-[#C2253A] border border-[#F5C2C8] transition-colors cursor-pointer"
                 >
                   重新扫描
                 </button>
@@ -326,14 +339,14 @@ export function FileTreeSidebar() {
           ) : workspacePath && workspaceWatchDegraded ? (
             <div
               role="status"
-              className="mx-2.5 mb-2 p-2 rounded-xl bg-amber-50/90 border border-amber-200/85 text-amber-800 text-[11px] space-y-1.5 shrink-0"
+              className="mx-2.5 mb-2 p-2.5 rounded-xl bg-[#FEF3C7]/80 border border-[#FDE68A] text-[#B45309] text-[11px] space-y-1.5 shrink-0"
               title={workspaceWatchDegraded.message}
             >
               <div className="flex items-start gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-3.5 h-3.5 text-[#B45309] shrink-0 mt-0.5" strokeWidth={1.5} />
                 <div className="min-w-0 flex-1 leading-snug">
                   <div className="font-medium">文件监听已降级为定时轮询</div>
-                  <div className="text-[10.5px] text-amber-700/90 mt-0.5 line-clamp-2">
+                  <div className="text-[10.5px] opacity-90 mt-0.5 line-clamp-2">
                     {workspaceWatchDegraded.message}
                   </div>
                 </div>
@@ -342,7 +355,7 @@ export function FileTreeSidebar() {
                 <button
                   type="button"
                   onClick={() => retryWorkspaceWatch()}
-                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white/90 hover:bg-white text-amber-800 border border-amber-200 transition-colors cursor-pointer"
+                  className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-white hover:bg-[#FAFBFC] text-[#B45309] border border-[#FDE68A] transition-colors cursor-pointer"
                 >
                   重试监听
                 </button>
@@ -353,29 +366,29 @@ export function FileTreeSidebar() {
           {/* Tree / Empty states */}
           <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
             {!workspacePath ? (
-              <div className="mx-0.5 my-2 p-4 rounded-xl bg-white border border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-center space-y-3">
-                <div className="w-9 h-9 rounded-xl bg-zinc-100/90 border border-zinc-200/70 flex items-center justify-center mx-auto text-zinc-500">
-                  <FolderOpen className="w-4 h-4" />
+              <div className="mx-0.5 my-2 p-4 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-center space-y-3">
+                <div className="w-9 h-9 rounded-xl bg-[#EEF1F5] flex items-center justify-center mx-auto text-[#64748B]">
+                  <FolderOpen className="w-4 h-4" strokeWidth={1.5} />
                 </div>
                 <div className="space-y-1">
-                  <p className="text-xs font-semibold text-zinc-800">
+                  <p className="text-xs font-semibold text-[#0F172A]">
                     挂载本地工作区
                   </p>
-                  <p className="text-[11.5px] text-zinc-500 leading-relaxed">
+                  <p className="text-[11.5px] text-[#475569] leading-relaxed">
                     统一管理{" "}
-                    <code className="text-[10.5px] font-mono bg-indigo-50 text-indigo-700 px-1 py-0.5 rounded">
+                    <code className="text-[10px] font-mono bg-[#EFF6FF] text-[#2563EB] px-1 py-0.5 rounded">
                       .od
                     </code>{" "}
-                    <code className="text-[10.5px] font-mono bg-zinc-100 text-zinc-700 px-1 py-0.5 rounded">
+                    <code className="text-[10px] font-mono bg-[#F1F5F9] text-[#334155] px-1 py-0.5 rounded">
                       .docx
                     </code>{" "}
-                    <code className="text-[10.5px] font-mono bg-zinc-100 text-zinc-700 px-1 py-0.5 rounded">
+                    <code className="text-[10px] font-mono bg-[#F8FAFC] text-[#475569] px-1 py-0.5 rounded">
                       .md
                     </code>{" "}
-                    <code className="text-[10.5px] font-mono bg-zinc-100 text-zinc-700 px-1 py-0.5 rounded">
+                    <code className="text-[10px] font-mono bg-[#F8FAFC] text-[#475569] px-1 py-0.5 rounded">
                       .txt
                     </code>{" "}
-                    <code className="text-[10.5px] font-mono bg-zinc-100 text-zinc-700 px-1 py-0.5 rounded">
+                    <code className="text-[10px] font-mono bg-[#FFF1F2] text-[#E11D48] px-1 py-0.5 rounded">
                       .pdf
                     </code>
                     ，随时引用供 AI 撰写。
@@ -385,30 +398,30 @@ export function FileTreeSidebar() {
                   <button
                     type="button"
                     onClick={() => void openWorkspaceDialog()}
-                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors shadow-2xs cursor-pointer"
+                    className={`w-full ${UI_BTN_COBALT_CLS}`}
                   >
-                    <FolderOpen className="w-3.5 h-3.5" />
+                    <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>打开本地文件夹</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void createDemoWorkspace()}
-                    className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-medium bg-indigo-50/75 hover:bg-indigo-100/75 text-indigo-700 border border-indigo-200/65 transition-colors cursor-pointer"
+                    className={`w-full ${UI_BTN_SOFT_COBALT_CLS}`}
                   >
-                    <FolderPlus className="w-3.5 h-3.5" />
+                    <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>一键生成示例工作区</span>
                   </button>
                 </div>
               </div>
             ) : displayFileTree.length === 0 ? (
-              <div className="mx-1 my-4 p-4 rounded-xl border border-dashed border-zinc-200/90 text-center space-y-2">
-                <p className="text-xs text-zinc-400">暂无支持的文档文件</p>
+              <div className="mx-1 my-4 p-4 rounded-xl border border-dashed border-[rgba(15,23,42,0.10)] text-center space-y-2">
+                <p className="text-xs text-[#94A3B8]">暂无支持的文档文件</p>
                 <button
                   type="button"
                   onClick={() => setCreating(true)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
                 >
-                  <FilePlus className="w-3.5 h-3.5" />
+                  <FilePlus className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>新建第一篇文档</span>
                 </button>
               </div>
@@ -416,12 +429,12 @@ export function FileTreeSidebar() {
               !displayFileTree.some((node) =>
                 nodeMatchesFilter(node, filter)
               ) ? (
-              <div className="px-3 py-8 text-center text-xs text-zinc-400 space-y-1.5">
+              <div className="px-3 py-8 text-center text-xs text-[#94A3B8] space-y-1.5">
                 <p>未找到匹配 “{filter.trim()}” 的文档</p>
                 <button
                   type="button"
                   onClick={() => setFilter("")}
-                  className="text-indigo-600 hover:text-indigo-700 font-medium cursor-pointer"
+                  className="text-[#2563EB] hover:text-[#1D4ED8] font-medium cursor-pointer"
                 >
                   清除过滤
                 </button>
@@ -443,18 +456,22 @@ export function FileTreeSidebar() {
             )}
           </div>
 
-          {/* Subtle Footer */}
-          <div className="px-3 py-2 border-t border-zinc-200/75 text-[11px] text-zinc-400 flex items-center justify-between gap-2 shrink-0">
-            <span className="truncate flex items-center gap-1">
-              <Paperclip className="w-3 h-3 shrink-0" />
-              <span>悬停点击可 @引用资料</span>
-            </span>
-            {attachedFiles.length > 0 && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/60 text-[10px] font-medium tabular-nums shrink-0">
-                <Sparkles className="w-2.5 h-2.5" />
-                {attachedFiles.length}
+          {/* Quiet Bottom Sidebar Footer */}
+          <div className="px-3 py-2 border-t border-[var(--border-hairline)] text-[11px] text-[#64748B] flex items-center justify-between gap-2 shrink-0">
+            {attachedFiles.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5 text-[#475569]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+                <span>{attachedFiles.length} 个已引用资料</span>
+              </span>
+            ) : (
+              <span className="truncate flex items-center gap-1 text-[#94A3B8]">
+                <Paperclip className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                <span>悬停点击可 @引用资料</span>
               </span>
             )}
+            <span className="font-mono text-[11px] text-[#94A3B8] tabular-nums shrink-0">
+              {displayFileTree.length} 项
+            </span>
           </div>
         </>
       )}

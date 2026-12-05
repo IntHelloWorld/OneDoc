@@ -414,6 +414,9 @@ describe("Wave 5A RTL component & hook verification", () => {
     expect(screen.getByText("alpha.od")).toBeTruthy();
     expect(screen.getByText("beta.md")).toBeTruthy();
     expect(screen.getByText("gamma.od")).toBeTruthy();
+    // Soft-tinted Porcelain Azure format badges
+    expect(screen.getAllByText(".od").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(".md")).toBeTruthy();
 
     // Filter narrows visible tree
     const searchInput = screen.getByPlaceholderText("搜索工作区文件...");
