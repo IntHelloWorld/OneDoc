@@ -1,4 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { renderAsync } from "docx-preview";
+import {
+  paginateDocxContainer,
+  type PaginationResult,
+  waitForDocxResources,
+} from "../../lib/paginator";
+
+export const APPROX_DOCX_RENDER_OPTIONS = {
+  inWrapper: true,
+  ignoreWidth: false,
+  ignoreHeight: false,
+  breakPages: true,
+  renderHeaders: true,
+  renderFooters: true,
+  useBase64URL: true,
+} as const;
+
+export async function renderApproxDocxIntoTarget(
+  bytes: Uint8Array,
+  target: HTMLElement,
+  isCancelled?: () => boolean
+): Promise<PaginationResult | null> {
+  target.innerHTML = "";
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  await renderAsync(copy.buffer, target, undefined, {
+    ...APPROX_DOCX_RENDER_OPTIONS,
+  });
+  if (isCancelled?.()) {
+    target.innerHTML = "";
+    return null;
+  }
+  await waitForDocxResources(target);
+  if (isCancelled?.()) {
+    target.innerHTML = "";
+    return null;
+  }
+  const result = paginateDocxContainer(target);
+  if (isCancelled?.()) {
+    target.innerHTML = "";
+    return null;
+  }
+  return result;
+}
 
 export const MIN_DOCX_ZOOM = 0.5;
 export const MAX_DOCX_ZOOM = 1.5;

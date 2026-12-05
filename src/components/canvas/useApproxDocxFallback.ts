@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { renderAsync } from "docx-preview";
-import {
-  paginateDocxContainer,
-  waitForDocxResources,
-} from "../../lib/paginator";
 import { odPreviewController } from "../../lib/odPreviewController";
 import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
-import { useDocxViewport } from "./useDocxViewport";
+import {
+  renderApproxDocxIntoTarget,
+  useDocxViewport,
+} from "../docx/useDocxViewport";
 
 export interface UseApproxDocxFallbackParams {
   active: boolean;
@@ -127,34 +125,12 @@ export function useApproxDocxFallback({
       setError(null);
 
       try {
-        renderTarget.innerHTML = "";
-        const buf = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength
+        const result = await renderApproxDocxIntoTarget(
+          bytes,
+          renderTarget,
+          () => renderGenRef.current !== gen || !hostRef.current
         );
-        await renderAsync(buf, renderTarget, undefined, {
-          inWrapper: true,
-          ignoreWidth: false,
-          ignoreHeight: false,
-          breakPages: true,
-          renderHeaders: true,
-          renderFooters: true,
-          useBase64URL: true,
-        });
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
-        await waitForDocxResources(renderTarget);
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
-        const result = paginateDocxContainer(renderTarget);
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
+        if (!result) return;
         if (isSameDocUpdate) {
           host.replaceChildren(...staging.childNodes);
           staging.innerHTML = "";

@@ -684,4 +684,170 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
     fireEvent.click(screen.getByText("页面"));
     expect(setViewMode).toHaveBeenCalledWith("docx_preview");
   });
+
+  it("LiveOdDocxPreview clears stale truthError on switch back and gates surface reloads via pdfVisualNonce", async () => {
+    const doc: DocDocument = {
+      id: "doc-err",
+      title: "容错测试",
+      styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
+      updatedAt: "2026-12-05T00:00:00Z",
+      blocks: [
+        {
+          id: "p_1",
+          type: "paragraph",
+          runs: [{ text: "测试段落" }],
+        },
+      ],
+    };
+
+    const failingPromise = Promise.reject(new Error("Corrupt PDF cache"));
+    failingPromise.catch(() => {});
+    mocks.docLoadQueue.push({ promise: failingPromise });
+
+    render(
+      <LiveOdDocxPreview
+        visible={true}
+        doc={doc}
+        odDocXml="<document><p id='p_1'>测试段落</p></document>"
+        activeStyle={BUILTIN_STYLE_PRESETS[0]}
+        odPath={"C:\\ws\\retry.od"}
+        workspacePath={"C:\\ws"}
+        fileName="retry.od"
+        docContentVersion={1}
+        styleVersion={1}
+        odAssets={{}}
+        isAgentRunning={false}
+        corruptError={null}
+        onSwitchToSource={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("近似预览")).toBeTruthy();
+      expect(screen.getByText(/Corrupt PDF cache/)).toBeTruthy();
+    });
+    expect(mocks.getDocumentCalls).toHaveLength(1);
+
+    // Clicking "真值" clears stale error and reloads cleanly once after renderDocxPdf resolves.
+    fireEvent.click(screen.getByText("真值"));
+    await waitFor(() => {
+      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+    });
+    expect(screen.queryByText(/Corrupt PDF cache/)).toBeNull();
+    expect(mocks.getDocumentCalls).toHaveLength(2);
+
+    // Triggering Refresh must NOT reload the old PDF before renderDocxPdf resolves.
+    let resolveSlowRefresh!: (val: {
+      ok: boolean;
+      pdfPath: string;
+      cached: boolean;
+      engine: string;
+      engineVersion: string;
+      pages: number;
+      durationMs: number;
+    }) => void;
+    mocks.tauriMocks.renderDocxPdf.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveSlowRefresh = res as typeof resolveSlowRefresh;
+        })
+    );
+
+    fireEvent.click(screen.getByTitle("立即重新渲染页面预览"));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.getDocumentCalls).toHaveLength(2);
+
+    await act(async () => {
+      resolveSlowRefresh({
+        ok: true,
+        pdfPath: "C:\\temp\\truth-render.pdf",
+        cached: false,
+        engine: "word",
+        engineVersion: "16.0.1",
+        pages: 3,
+        durationMs: 900,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(mocks.getDocumentCalls).toHaveLength(3);
+    });
+  });
+
+  it("DocxPreviewPane falls back to approx on PdfJsSurface error, recovers on toggle, and hides toggle when engines unavailable", async () => {
+    const failingPromise = Promise.reject(new Error("Asset protocol blocked"));
+    failingPromise.catch(() => {});
+    mocks.docLoadQueue.push({ promise: failingPromise });
+
+    render(
+      <DocxPreviewPane
+        filePath={"C:\\ws\\broken.docx"}
+        fileName="broken.docx"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("近似预览")).toBeTruthy();
+      expect(screen.getByText(/Asset protocol blocked/)).toBeTruthy();
+      expect(mocks.approxMocks.renderAsync).toHaveBeenCalledTimes(1);
+    });
+
+    // Engines are available, so user can retry returning to truth mode cleanly.
+    fireEvent.click(screen.getByText("真值"));
+    await waitFor(() => {
+      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+    });
+    expect(screen.queryByText(/Asset protocol blocked/)).toBeNull();
+
+    // When no truth engines are available, the truth/approx toggle must be hidden.
+    cleanup();
+    mocks.tauriMocks.getRenderEngines.mockResolvedValue({
+      available: false,
+      engines: [],
+      truthPreviewSupported: false,
+      circuitBroken: false,
+      fallbackHint: "未检测到本地 Office 引擎",
+    } as never);
+
+    try {
+      render(
+        <DocxPreviewPane
+          filePath={"C:\\ws\\no-engine.docx"}
+          fileName="no-engine.docx"
+        />
+      );
+      await waitFor(() => {
+        expect(screen.getByText("近似预览")).toBeTruthy();
+      });
+      expect(screen.queryByText("真值")).toBeNull();
+      expect(screen.queryByText("近似")).toBeNull();
+    } finally {
+      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
+        available: true,
+        activeEngine: {
+          kind: "word",
+          displayName: "Microsoft Word",
+          version: "16.0.1",
+          isTruthGrade: true,
+          isDefaultDocxHost: true,
+        },
+        engines: [
+          {
+            kind: "word",
+            displayName: "Microsoft Word",
+            version: "16.0.1",
+            isTruthGrade: true,
+            isDefaultDocxHost: true,
+          },
+        ],
+        truthPreviewSupported: true,
+        circuitBroken: false,
+      });
+    }
+  });
 });
