@@ -23,3 +23,6 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
 notify = "8"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

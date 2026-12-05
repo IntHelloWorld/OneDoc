@@ -81,7 +81,7 @@ flowchart TD
 | :---: | :--- | :--- | :--- |
 | **L4** | `commands` | [commands/mod.rs](../../src-tauri/src/commands/mod.rs) | Tauri IPC boundary across 6 domains (`workspace`, `document`, `style`, `od`, `docx`, `agent`); runs heavy I/O via `async` + `spawn_blocking` and coordinates `compile_od_preview_base64` (see [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)) |
 | **L3** | `workspace` | [workspace/mod.rs](../../src-tauri/src/workspace/mod.rs) | Workspace rules (`rules`), tree scanning and safe deletion (`fs_ops`), sample workspace generation (`sample`), cross-format full-text search (`search`), and `notify` v8 directory watching (`watcher` / `watcher_loop`) |
-| **L3** | `pdf_exporter` | [pdf_exporter/mod.rs](../../src-tauri/src/pdf_exporter/mod.rs) | Exhaustive `DocBlock` HTML rendering (`html_renderer`) and 4-tier PDF export fallback orchestration (`engines`: LibreOffice → Word COM → Edge/Chrome Headless → frontend print) |
+| **L3** | `pdf_exporter` | [pdf_exporter/mod.rs](../../src-tauri/src/pdf_exporter/mod.rs) | Exhaustive `DocBlock` HTML rendering (`html_renderer`) and 4-tier PDF export fallback orchestration (`engines`: Word COM → LibreOffice → Edge/Chrome Headless → frontend print) |
 | **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
 | **L2** | `docx_inspector` | [docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) | Reverse parsing of external `.docx` themes, style inheritance chains, numbering, and headers/footers; statistical role clustering (`role_cluster` / `role_assign` / `style_analysis`) and AST import (`ast_import`) |
 | **L2** | `docx_patcher` | [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs) | Byte-preserving surgical patching of existing `.docx` archives (`patch` / `comments` / `xml_helpers`) and AST Track Changes redline export (`redline` / `redline_xml` / `alignment` / `diff`; sole L2 module allowed to call `docx_compiler`) |
@@ -96,7 +96,7 @@ flowchart TD
 | **L0** | `models` | [models/mod.rs](../../src-tauri/src/models/mod.rs) | Domain and IPC DTO models (`document`, `style`, `ipc`) enforcing zero-`null` `Option<T>` wire serialization |
 | **L0** | `common` | [common/mod.rs](../../src-tauri/src/common/mod.rs) | Domain-agnostic utilities: pure-Rust FIPS 180-4 SHA-256 (`crypto`), atomic writes (`fs_io`), unified image policy & BMP/raster magic-byte sniffing (`image`), ZIP security guard (`zip_guard`), and XML/text helpers (`xml` / `text`) |
 
-> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, and `notify` v8 — zero C, C++, or CMake build dependencies.
+> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, and `winreg` (Windows target only) — zero C, C++, or CMake build dependencies.
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 

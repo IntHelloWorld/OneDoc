@@ -2,13 +2,380 @@ use super::html_renderer::render_document_html_with_assets;
 use super::PdfExportResult;
 #[cfg(target_os = "windows")]
 use crate::common::fs_io::hidden_program;
-use crate::common::fs_io::{hidden_command, to_abs_no_verbatim};
+use crate::common::fs_io::{hidden_command, strip_verbatim_prefix, to_abs_no_verbatim};
 use crate::docx_compiler::compile_docx_to_file_with_assets;
 use crate::models::{DocDocument, StyleProfile};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Child, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+#[cfg(target_os = "windows")]
+const WORD_COM_TIMEOUT: Duration = Duration::from_secs(30);
+const LIBREOFFICE_TIMEOUT: Duration = Duration::from_secs(45);
+const HEADLESS_BROWSER_TIMEOUT: Duration = Duration::from_secs(30);
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+const FALLBACK_PRINT_MESSAGE: &str = "未检测到 LibreOffice / Word / Edge，已切换系统打印导出 PDF";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PdfEngineKind {
+    WordCom,
+    LibreOffice,
+    HeadlessBrowser,
+}
+
+pub(super) const ENGINE_PRIORITY: [PdfEngineKind; 3] = [
+    PdfEngineKind::WordCom,
+    PdfEngineKind::LibreOffice,
+    PdfEngineKind::HeadlessBrowser,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChildWaitOutcome {
+    Exited(ExitStatus),
+    TimedOut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DocxProgIdKind {
+    Word,
+    Wps,
+    Other,
+    Unset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WordRegistryProbe {
+    pub(super) has_word_application: bool,
+    pub(super) docx_default_progid: Option<String>,
+}
+
+impl WordRegistryProbe {
+    pub(super) fn from_parts(
+        has_word_application: bool,
+        docx_default_progid: Option<String>,
+    ) -> Self {
+        let normalized = docx_default_progid
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            has_word_application,
+            docx_default_progid: normalized,
+        }
+    }
+
+    pub(super) fn docx_progid_kind(&self) -> DocxProgIdKind {
+        classify_docx_progid(self.docx_default_progid.as_deref())
+    }
+
+    pub(super) fn supports_word_com(&self) -> bool {
+        self.has_word_application || self.docx_progid_kind() == DocxProgIdKind::Word
+    }
+}
+
+pub(super) fn classify_docx_progid(progid: Option<&str>) -> DocxProgIdKind {
+    let Some(raw) = progid.map(str::trim).filter(|s| !s.is_empty()) else {
+        return DocxProgIdKind::Unset;
+    };
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("word.document") || lower.starts_with("word.application") {
+        DocxProgIdKind::Word
+    } else if lower.starts_with("wps.docx") || lower.starts_with("kwps.") {
+        DocxProgIdKind::Wps
+    } else {
+        DocxProgIdKind::Other
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn normalize_registry_exe_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
+}
+
+#[cfg(target_os = "windows")]
+fn read_hkcr_default_value(subkey: &str) -> Option<String> {
+    use winreg::enums::HKEY_CLASSES_ROOT;
+    use winreg::RegKey;
+
+    let key = RegKey::predef(HKEY_CLASSES_ROOT).open_subkey(subkey).ok()?;
+    let val: String = key.get_value("").ok()?;
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn has_hkcr_subkey(subkey: &str) -> bool {
+    use winreg::enums::HKEY_CLASSES_ROOT;
+    use winreg::RegKey;
+
+    RegKey::predef(HKEY_CLASSES_ROOT)
+        .open_subkey(subkey)
+        .is_ok()
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn probe_word_registry() -> WordRegistryProbe {
+    let has_word_application = has_hkcr_subkey("Word.Application");
+    let docx_default_progid = read_hkcr_default_value(".docx");
+    WordRegistryProbe::from_parts(has_word_application, docx_default_progid)
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_app_path_exe(exe_name: &str) -> Option<PathBuf> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let subkey = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}");
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Ok(key) = RegKey::predef(root).open_subkey(&subkey) {
+            if let Ok(raw) = key.get_value::<String, _>("") {
+                if let Some(path) = normalize_registry_exe_path(&raw).filter(|p| p.is_file()) {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) const WORD_COM_PS_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$word = $null
+$doc = $null
+$ownsWord = $false
+$prePids = @{}
+Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $prePids[$_.Id] = $true }
+try {
+  $word = New-Object -ComObject Word.Application
+  $postPids = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+  $newPids = @($postPids | Where-Object { -not $prePids.ContainsKey($_) })
+  if ($newPids.Count -eq 0) {
+    throw "Aborted Word COM export: existing Word instance reused."
+  }
+  if ($word.Documents.Count -gt 0) {
+    throw "Aborted Word COM export: Word instance already has open documents."
+  }
+  $targetPid = $null
+  if ($newPids.Count -eq 1) {
+    $targetPid = $newPids[0]
+  } else {
+    $embedded = @(
+      Get-CimInstance Win32_Process -Filter "Name='WINWORD.EXE'" -ErrorAction SilentlyContinue |
+        Where-Object { ($newPids -contains [int]$_.ProcessId) -and ($_.CommandLine -match '(?i)[-/]Embedding') } |
+        Select-Object -ExpandProperty ProcessId
+    )
+    if ($embedded.Count -eq 1) {
+      $targetPid = [int]$embedded[0]
+    } else {
+      throw "Aborted Word COM export: ambiguous concurrent WINWORD.EXE processes."
+    }
+  }
+  $ownsWord = $true
+  if ($env:ONEDOC_WORD_PID_FILE -and $targetPid) {
+    Set-Content -LiteralPath $env:ONEDOC_WORD_PID_FILE -Value ([string]$targetPid) -Encoding Ascii -NoNewline
+  }
+  $word.AutomationSecurity = 3
+  $word.DisplayAlerts = 0
+  $word.Visible = $false
+  $doc = $word.Documents.Open($env:ONEDOC_DOCX, $false, $true, $false, "", "")
+  $doc.ExportAsFixedFormat($env:ONEDOC_PDF, 17)
+} finally {
+  if ($doc -ne $null) {
+    try { $doc.Close($false) } catch {}
+  }
+  if ($ownsWord -and ($word -ne $null)) {
+    try { $word.Quit($false) } catch {}
+  }
+  if ($doc -ne $null) {
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } catch {}
+  }
+  if ($word -ne $null) {
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch {}
+  }
+}
+"#;
+
+pub(super) fn wait_child_with_timeout(
+    child: &mut Child,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> io::Result<ChildWaitOutcome> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(ChildWaitOutcome::Exited(status));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(ChildWaitOutcome::TimedOut);
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        std::thread::sleep(poll_interval.min(remaining));
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn parse_tasklist_pids(output: &str, expected_image: &str) -> HashSet<u32> {
+    let mut pids = HashSet::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('"') {
+            continue;
+        }
+        let mut fields = trimmed.split("\",\"");
+        let (Some(first), Some(second)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let image = first.trim_start_matches('"').trim();
+        if !image.eq_ignore_ascii_case(expected_image) {
+            continue;
+        }
+        let pid_str = second.trim_end_matches('"').trim();
+        if let Ok(pid) = pid_str.parse::<u32>() {
+            if pid > 0 {
+                pids.insert(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn select_newly_spawned_pids(
+    pre_pids: Option<&HashSet<u32>>,
+    reported_pid: Option<u32>,
+    post_pids: Option<&HashSet<u32>>,
+) -> Vec<u32> {
+    if let Some(pid) = reported_pid.filter(|&p| p > 0) {
+        let is_preexisting = pre_pids.is_some_and(|pre| pre.contains(&pid));
+        if !is_preexisting {
+            return vec![pid];
+        }
+    }
+    if let (Some(pre), Some(post)) = (pre_pids, post_pids) {
+        let mut diff: Vec<u32> = post.difference(pre).copied().collect();
+        diff.sort_unstable();
+        return diff;
+    }
+    Vec::new()
+}
+
+#[cfg(target_os = "windows")]
+fn snapshot_process_pids(image_name: &str) -> Result<HashSet<u32>, String> {
+    let filter = format!("IMAGENAME eq {image_name}");
+    let output = hidden_program("tasklist")
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run tasklist for {image_name}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "tasklist exited with status {:?} for {image_name}",
+            output.status.code()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_tasklist_pids(&text, image_name))
+}
+
+#[cfg(target_os = "windows")]
+fn read_pid_file(path: &Path) -> Option<u32> {
+    let raw = fs::read_to_string(path).ok()?;
+    raw.trim().parse::<u32>().ok().filter(|&pid| pid > 0)
+}
+
+#[cfg(target_os = "windows")]
+fn kill_pids(pids: &[u32]) {
+    for &pid in pids {
+        let _ = hidden_program("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cleanup_newly_spawned_word_pids(pid_file: &Path, pre_word_pids: Option<&HashSet<u32>>) {
+    let reported_pid = read_pid_file(pid_file);
+    let post_word_pids = if reported_pid.is_none() && pre_word_pids.is_some() {
+        snapshot_process_pids("WINWORD.EXE").ok()
+    } else {
+        None
+    };
+    let to_kill = select_newly_spawned_pids(pre_word_pids, reported_pid, post_word_pids.as_ref());
+    kill_pids(&to_kill);
+}
+
+fn run_command_with_timeout(cmd: &mut std::process::Command, timeout: Duration) -> bool {
+    let Ok(mut child) = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    matches!(
+        wait_child_with_timeout(&mut child, timeout, PROCESS_POLL_INTERVAL),
+        Ok(ChildWaitOutcome::Exited(status)) if status.success()
+    )
+}
+
+fn compile_temp_docx(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    tmp_docx: &Path,
+    workspace_root: Option<&str>,
+    od_assets: Option<&HashMap<String, Vec<u8>>>,
+) -> bool {
+    let base_dir = workspace_root
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+    compile_docx_to_file_with_assets(doc, style, &tmp_docx.to_string_lossy(), base_dir, od_assets)
+        .is_ok()
+}
+
+pub(super) fn path_to_file_url(path: &Path) -> String {
+    let clean = strip_verbatim_prefix(path);
+    format!(
+        "file:///{}",
+        clean
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+    )
+}
+
+pub(super) fn libreoffice_profile_dir() -> PathBuf {
+    std::env::temp_dir().join("onedoc_lo_profile")
+}
+
+fn is_nonempty_file(path: &Path) -> bool {
+    path.is_file() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+}
+
+fn ensure_parent_dir(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+}
 
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
@@ -56,8 +423,12 @@ fn find_libreoffice() -> Option<PathBuf> {
 fn find_headless_browser() -> Option<(&'static str, PathBuf)> {
     let mut candidates: Vec<(&'static str, PathBuf)> = Vec::new();
 
-    if cfg!(target_os = "windows") {
+    #[cfg(target_os = "windows")]
+    {
         if let Some(p) = find_in_path(&["msedge.exe", "msedge"]) {
+            candidates.push(("edge", p));
+        }
+        if let Some(p) = read_windows_app_path_exe("msedge.exe") {
             candidates.push(("edge", p));
         }
         candidates.push((
@@ -81,6 +452,9 @@ fn find_headless_browser() -> Option<(&'static str, PathBuf)> {
         if let Some(p) = find_in_path(&["chrome.exe", "chrome"]) {
             candidates.push(("chrome", p));
         }
+        if let Some(p) = read_windows_app_path_exe("chrome.exe") {
+            candidates.push(("chrome", p));
+        }
         candidates.push((
             "chrome",
             PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
@@ -89,7 +463,10 @@ fn find_headless_browser() -> Option<(&'static str, PathBuf)> {
             "chrome",
             PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
         ));
-    } else if cfg!(target_os = "macos") {
+    }
+
+    #[cfg(target_os = "macos")]
+    {
         candidates.push((
             "edge",
             PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
@@ -101,7 +478,10 @@ fn find_headless_browser() -> Option<(&'static str, PathBuf)> {
         if let Some(p) = find_in_path(&["msedge", "google-chrome", "chromium"]) {
             candidates.push(("chrome", p));
         }
-    } else {
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
         for name in ["msedge", "microsoft-edge"] {
             if let Some(p) = find_in_path(&[name]) {
                 candidates.push(("edge", p));
@@ -140,63 +520,40 @@ fn try_libreoffice_pdf(
     od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
     let soffice = find_libreoffice()?;
-    let tmp_dir = std::env::temp_dir().join(format!("onedoc_lo_{}", Uuid::new_v4()));
-    let profile_dir = tmp_dir.join("profile");
+    let profile_dir = libreoffice_profile_dir();
     if fs::create_dir_all(&profile_dir).is_err() {
         return None;
     }
 
+    let tmp_dir = std::env::temp_dir().join(format!("onedoc_lo_{}", Uuid::new_v4()));
+    if fs::create_dir_all(&tmp_dir).is_err() {
+        return None;
+    }
+
     let tmp_docx = tmp_dir.join("export_source.docx");
-    let base_dir = workspace_root
-        .filter(|s| !s.trim().is_empty())
-        .map(Path::new);
-    if compile_docx_to_file_with_assets(
-        doc,
-        style,
-        &tmp_docx.to_string_lossy(),
-        base_dir,
-        od_assets,
-    )
-    .is_err()
-    {
+    if !compile_temp_docx(doc, style, &tmp_docx, workspace_root, od_assets) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
 
-    let profile_url = format!(
-        "file:///{}",
-        profile_dir
-            .to_string_lossy()
-            .replace('\\', "/")
-            .trim_start_matches('/')
-    );
-    let user_inst = format!("-env:UserInstallation={profile_url}");
-
-    let status = hidden_command(&soffice)
-        .args([
-            "--headless",
-            "--norestore",
-            "--nofirststartwizard",
-            &user_inst,
-            "--convert-to",
-            "pdf",
-            "--outdir",
-        ])
-        .arg(&tmp_dir)
-        .arg(&tmp_docx)
-        .status();
+    let user_inst = format!("-env:UserInstallation={}", path_to_file_url(&profile_dir));
+    let mut cmd = hidden_command(&soffice);
+    cmd.args([
+        "--headless",
+        "--norestore",
+        "--nofirststartwizard",
+        &user_inst,
+        "--convert-to",
+        "pdf",
+        "--outdir",
+    ])
+    .arg(&tmp_dir)
+    .arg(&tmp_docx);
+    let ok_status = run_command_with_timeout(&mut cmd, LIBREOFFICE_TIMEOUT);
 
     let generated = tmp_dir.join("export_source.pdf");
-    let ok = status.map(|s| s.success()).unwrap_or(false)
-        && generated.is_file()
-        && fs::metadata(&generated)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false);
-
-    if ok {
-        if let Some(parent) = abs_pdf_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
+    if ok_status && is_nonempty_file(&generated) {
+        ensure_parent_dir(abs_pdf_path);
         if fs::copy(&generated, abs_pdf_path).is_ok() {
             let _ = fs::remove_dir_all(&tmp_dir);
             return Some(PdfExportResult {
@@ -221,13 +578,7 @@ fn try_word_com_pdf(
     workspace_root: Option<&str>,
     od_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Option<PdfExportResult> {
-    // Fast check if Word COM ProgID is registered before spawning PowerShell
-    let has_word = hidden_program("reg")
-        .args(["query", r"HKCR\Word.Application"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !has_word {
+    if !probe_word_registry().supports_word_com() {
         return None;
     }
 
@@ -236,59 +587,51 @@ fn try_word_com_pdf(
         return None;
     }
     let tmp_docx = tmp_dir.join("source.docx");
-    let base_dir = workspace_root
-        .filter(|s| !s.trim().is_empty())
-        .map(Path::new);
-    if compile_docx_to_file_with_assets(
-        doc,
-        style,
-        &tmp_docx.to_string_lossy(),
-        base_dir,
-        od_assets,
-    )
-    .is_err()
-    {
+    let pid_file = tmp_dir.join("word.pid");
+    if !compile_temp_docx(doc, style, &tmp_docx, workspace_root, od_assets) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
-    if let Some(parent) = abs_pdf_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+    ensure_parent_dir(abs_pdf_path);
 
-    let ps_script = r#"
-$ErrorActionPreference = 'Stop'
-$word = $null
-$doc = $null
-try {
-  $word = New-Object -ComObject Word.Application
-  $word.Visible = $false
-  $word.DisplayAlerts = 0
-  $doc = $word.Documents.Open($env:ONEDOC_DOCX, $false, $true)
-  $doc.ExportAsFixedFormat($env:ONEDOC_PDF, 17)
-} finally {
-  if ($doc -ne $null) { try { $doc.Close($false) } catch {} }
-  if ($word -ne $null) { try { $word.Quit($false) } catch {} }
-}
-"#;
-
-    let status = hidden_program("powershell")
+    let pre_word_pids = snapshot_process_pids("WINWORD.EXE").ok();
+    let spawn_res = hidden_program("powershell")
         .args([
             "-NoProfile",
+            "-NonInteractive",
             "-WindowStyle",
             "Hidden",
             "-Command",
-            ps_script,
+            WORD_COM_PS_SCRIPT,
         ])
         .env("ONEDOC_DOCX", &tmp_docx)
         .env("ONEDOC_PDF", abs_pdf_path)
-        .status();
+        .env("ONEDOC_WORD_PID_FILE", &pid_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 
-    let ok = status.map(|s| s.success()).unwrap_or(false)
-        && abs_pdf_path.is_file()
-        && fs::metadata(abs_pdf_path)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false);
+    let ok_status = match spawn_res {
+        Ok(mut child) => {
+            match wait_child_with_timeout(&mut child, WORD_COM_TIMEOUT, PROCESS_POLL_INTERVAL) {
+                Ok(ChildWaitOutcome::Exited(status)) => status.success(),
+                Ok(ChildWaitOutcome::TimedOut) => {
+                    cleanup_newly_spawned_word_pids(&pid_file, pre_word_pids.as_ref());
+                    false
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    cleanup_newly_spawned_word_pids(&pid_file, pre_word_pids.as_ref());
+                    false
+                }
+            }
+        }
+        Err(_) => false,
+    };
 
+    let ok = ok_status && is_nonempty_file(abs_pdf_path);
     let _ = fs::remove_dir_all(&tmp_dir);
 
     if ok {
@@ -340,37 +683,24 @@ fn try_headless_browser_pdf(
         return None;
     }
 
-    if let Some(parent) = abs_pdf_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+    ensure_parent_dir(abs_pdf_path);
 
     let print_arg = format!("--print-to-pdf={}", abs_pdf_path.to_string_lossy());
     let data_dir_arg = format!("--user-data-dir={}", user_data_dir.to_string_lossy());
-    let html_url = format!(
-        "file:///{}",
-        tmp_html
-            .to_string_lossy()
-            .replace('\\', "/")
-            .trim_start_matches('/')
-    );
+    let html_url = path_to_file_url(&tmp_html);
 
-    let status = hidden_command(&browser_path)
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-pdf-header-footer",
-            &print_arg,
-            &data_dir_arg,
-            &html_url,
-        ])
-        .status();
+    let mut cmd = hidden_command(&browser_path);
+    cmd.args([
+        "--headless",
+        "--disable-gpu",
+        "--no-pdf-header-footer",
+        &print_arg,
+        &data_dir_arg,
+        &html_url,
+    ]);
+    let ok_status = run_command_with_timeout(&mut cmd, HEADLESS_BROWSER_TIMEOUT);
 
-    let ok = status.map(|s| s.success()).unwrap_or(false)
-        && abs_pdf_path.is_file()
-        && fs::metadata(abs_pdf_path)
-            .map(|m| m.len() > 0)
-            .unwrap_or(false);
-
+    let ok = ok_status && is_nonempty_file(abs_pdf_path);
     let _ = fs::remove_dir_all(&tmp_dir);
 
     if ok {
@@ -386,6 +716,28 @@ fn try_headless_browser_pdf(
     }
 }
 
+pub(super) fn run_pdf_engines_in_order<F>(mut run_engine: F) -> Option<PdfExportResult>
+where
+    F: FnMut(PdfEngineKind) -> Option<PdfExportResult>,
+{
+    for engine in ENGINE_PRIORITY {
+        if let Some(res) = run_engine(engine) {
+            return Some(res);
+        }
+    }
+    None
+}
+
+pub(super) fn fallback_print_result() -> PdfExportResult {
+    PdfExportResult {
+        ok: false,
+        output_path: None,
+        engine: None,
+        fallback_print: Some(true),
+        message: FALLBACK_PRINT_MESSAGE.to_string(),
+    }
+}
+
 pub fn export_pdf(
     doc: &DocDocument,
     style: &StyleProfile,
@@ -396,55 +748,37 @@ pub fn export_pdf(
 ) -> Result<PdfExportResult, String> {
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
         Ok(p) => p,
-        Err(_) => {
-            return Ok(PdfExportResult {
-                ok: false,
-                output_path: None,
-                engine: None,
-                fallback_print: Some(true),
-                message: "未检测到 LibreOffice / Word / Edge，已切换系统打印导出 PDF".to_string(),
-            });
-        }
+        Err(_) => return Ok(fallback_print_result()),
     };
 
     let od_assets = load_optional_od_assets(od_path.as_deref())?;
 
-    if let Some(res) = try_libreoffice_pdf(
-        doc,
-        style,
-        &abs_pdf,
-        workspace_root.as_deref(),
-        od_assets.as_ref(),
-    ) {
+    if let Some(res) = run_pdf_engines_in_order(|engine| match engine {
+        PdfEngineKind::WordCom => try_word_com_pdf(
+            doc,
+            style,
+            &abs_pdf,
+            workspace_root.as_deref(),
+            od_assets.as_ref(),
+        ),
+        PdfEngineKind::LibreOffice => try_libreoffice_pdf(
+            doc,
+            style,
+            &abs_pdf,
+            workspace_root.as_deref(),
+            od_assets.as_ref(),
+        ),
+        PdfEngineKind::HeadlessBrowser => try_headless_browser_pdf(
+            doc,
+            style,
+            &abs_pdf,
+            workspace_root.as_deref(),
+            html_content.as_deref(),
+            od_assets.as_ref(),
+        ),
+    }) {
         return Ok(res);
     }
 
-    if let Some(res) = try_word_com_pdf(
-        doc,
-        style,
-        &abs_pdf,
-        workspace_root.as_deref(),
-        od_assets.as_ref(),
-    ) {
-        return Ok(res);
-    }
-
-    if let Some(res) = try_headless_browser_pdf(
-        doc,
-        style,
-        &abs_pdf,
-        workspace_root.as_deref(),
-        html_content.as_deref(),
-        od_assets.as_ref(),
-    ) {
-        return Ok(res);
-    }
-
-    Ok(PdfExportResult {
-        ok: false,
-        output_path: None,
-        engine: None,
-        fallback_print: Some(true),
-        message: "未检测到 LibreOffice / Word / Edge，已切换系统打印导出 PDF".to_string(),
-    })
+    Ok(fallback_print_result())
 }
