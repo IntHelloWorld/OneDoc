@@ -45,9 +45,9 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `body_emitter` / `builtin_shell` / `assembler` 清晰成层，无任何未使用符号或 dead code 警告。
-- [ ] 既有 G2、G4 与 `docx_compiler::tests` 零断言改动全数通过（对比 4 套内置预设输出字节 SHA-256 与重构前完全一致）。
-- [ ] 运行以下命令全绿：
+- [x] `body_emitter` / `builtin_shell` / `assembler` 清晰成层，无任何未使用符号或 dead code 警告。
+- [x] 既有 G2、G4 与 `docx_compiler::tests` 零断言改动全数通过（对比 4 套内置预设输出字节 SHA-256 与重构前完全一致）。
+- [x] 运行以下命令全绿：
   - `npm run test:rust`
   - `npm run check:rust`
   - `npm run check:docs`
@@ -56,15 +56,16 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:compiler-ir` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:compiler-ir`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:16:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e02-t01-refactor-compiler-shell-ir` / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-compiler-ir-8ab94a46`
-- **Modified / Uncommitted**：Worker executing in isolated share worktree
-- **Last Green Command**：-
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e02-t01-refactor-compiler-shell-ir`, landed `3269611`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `3269611` (`typecheck`, `test:fe` 24/189, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles`, `vite build`, `test:rust` 110+17, `check:rust`, `check:docs` all PASS)
 - **Blocker**：-
-- **Next First Action**：先记录 4 套预设编译字节 SHA-256 基线，再纯结构拆分 `docx_compiler`
-- **Decisions**：将 `EmissionLedger` 延后至 `E02-T02` 与 `redline.rs` 消费方同 PR 引入，保持 `T01` 纯重构无死代码
+- **Next First Action**：None (`E02-T01` DONE; unlocks `E02-T02`, `E02-T04`, and contributes to `E02-T06`)
+- **Decisions**：将 `EmissionLedger` 延后至 `E02-T02` 与 `redline.rs` 消费方同 PR 引入，保持 `T01` 纯重构无死代码；重构前后 4 套预设编译字节 SHA-256 逐字节一致。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建并校准 PR 纯度（状态以 `BOARD.md` 为唯一 SSOT）。
+- `2026-12-05`：完成 `E02-T01` 纯结构拆分并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`3269611 [refactor] split docx_compiler into body_emitter, builtin_shell, and assembler`。

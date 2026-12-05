@@ -73,10 +73,10 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:inspector-fix` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:50:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e01-t04-feat-render-worker-service` / `7820188` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-inspector-fix-bb728747`
+- **Modified / Uncommitted**：Worker executing `E01-T04` in isolated share worktree
 - **Last Green Command**：-
 - **Blocker**：-（前置依赖 `E01-T01`、`E01-T03` 已全部完成，已解锁可认领）
 - **Next First Action**：按 `T03-spike-com-worker.md`（#29）GO 结论以纯 Rust `windows 0.62` 实现 `--render-worker` 与 `render_service/`

@@ -64,14 +64,14 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:engines-fix` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:56:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e02-t04-feat-baseline-ooxml` / `3269611` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-engines-fix-81c6394b`
+- **Modified / Uncommitted**：Worker executing `E02-T04` in isolated share worktree
 - **Last Green Command**：-
-- **Blocker**：等待前置依赖 `E02-T01` 完成
-- **Next First Action**：同步扩展 `PageSetup`/`HeaderFooterConfig` 可选字段与白名单，再完善 `builtin_shell.rs` 与 `sections.rs`
-- **Decisions**：由原 `E02-T03` 重编号为 `E02-T04`
+- **Blocker**：-（前置依赖 `E02-T01` 已于 `3269611` 完成）
+- **Next First Action**：同步扩展 `PageSetup`/`HeaderFooterConfig` 可选字段与白名单，完善 `builtin_shell.rs`/`sections.rs`/`style_builder.rs`（含 `atLeast` 行距编译与 HTML 渲染对齐）
+- **Decisions**：由原 `E02-T03` 重编号为 `E02-T04`；结合 `E02-T03` 审查备注（board `#26`），同步修正 `style_builder.rs` 与 `html_renderer.rs` 的 `"atLeast"` 行距处理
 
 ## 7. 进度日志（追加写）
 
