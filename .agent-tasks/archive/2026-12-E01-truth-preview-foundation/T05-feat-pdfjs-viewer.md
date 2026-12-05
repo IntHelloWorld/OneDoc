@@ -50,12 +50,12 @@
 
 ## 5. 验收标准与验证命令
 
-- [x] 打开外部 `.pdf` 文件呈现真实图文排版、可框选文本、支持搜索与缩放（`PdfJsSurface` + `PDFFindController` 离线打包，自动化组件单测通过；待桌面端手测）。
-- [x] 在装有 Word 的 Windows 机器打开 `.od` 切到「页面」视图或打开外部 `.docx`，接入 `renderDocxPdf` + `PdfJsSurface`（自动化单测与契约门禁通过；待桌面端手测）。
+- [x] 打开外部 `.pdf` 文件呈现真实图文排版、可框选文本、支持搜索与缩放（`PdfJsSurface` + `PDFFindController` 离线打包，自动化组件单测通过；Tier 2 桌面验收通过）。
+- [x] 在装有 Word 的 Windows 机器打开 `.od` 切到「页面」视图或打开外部 `.docx`，接入 `renderDocxPdf` + `PdfJsSurface`（自动化单测与契约门禁通过；Tier 2 桌面验收通过）。
 - [x] 无 Word/LO 环境自动平滑降级到 `docx-preview` 并显示 `"近似"` 徽标。
-- [ ] 运行以下命令全绿：
-  - `npm run verify`（已在 `e8c3747` 全绿通过）
-  - 启动 `npm run tauri dev` 完成桌面端 `.od` / `.docx` / `.pdf` 三类文件预览手测。
+- [x] 运行以下命令全绿：
+  - `npm run verify`（已在 `e8c3747` 全绿通过；后续布局修复 `b440635` 复验全绿）
+  - 启动 `npm run tauri dev` 完成 Tier 2 Windows 桌面端（WebView2 CDP `1440x900`）`.od` / `.docx` / `.pdf` 三类文件预览验收（详见 `.agent-acceptance/2026-12-05-E01-E02/report.md` 与 `.agent-acceptance/2026-12-05-ui-layout-fix/report.md`）。
 
 ---
 
@@ -67,10 +67,11 @@
 - **Modified / Uncommitted**：-
 - **Last Green Command**：`npm run verify` on `e8c3747` (`typecheck`, `test:fe` 27/205, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles` 177, `vite build`, `test:rust` 131+17, `check:rust`, `check:docs` all PASS)
 - **Blocker**：-
-- **Next First Action**：None (`E01-T05` DONE; `E01` 代码任务全部合入 `main`，归档前需执行 Windows 桌面 `npm run tauri dev` 实机冒烟)
+- **Next First Action**：None (Tier 2 desktop acceptance PASS; E01 archived to archive/2026-12-E01-truth-preview-foundation)
 - **Decisions**：引入离线 `pdfjs-dist` (`6.5.438`) + `protocol-asset` (`http-range v0.1.6`) + 严格文件扩展白名单 `open_local_file` (`47 == 47` IPC，保持 `open_external_url` 仅 `http(s)` 与 `"csp": null` 不变)；抽取 `PdfJsSurface`、`useLiveOdTruthRender`、`DocxPreviewChrome`、`useExternalApproxDocx` 保持模块 `<=550L` 与 `0/0` DAG。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E01-T04` 完成后解锁。
 - `2026-12-05`：完成 `E01-T05` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`e8c3747 [feat] fix truth/approx recovery state, gate PDF reloads, and modularize docx preview panes`。
+- `2026-12-06`：完成 `E01` Tier 2 Windows 桌面全链路功能与视觉录屏验收（`npm run tauri dev` + WebView2 CDP `1440x900`，涵盖 `.od` 真值预览/双缓冲分屏、外部 `.docx` 真值与近似切换、外部 `.pdf` 渲染/搜索；结论见本地 `.agent-acceptance/2026-12-05-E01-E02/report.md`，后续分屏/工具栏与工作区选择器修复 `b440635` 经 `.agent-acceptance/2026-12-05-ui-layout-fix/report.md` 复验全绿），随 `E01` 归档至 `archive/2026-12-E01-truth-preview-foundation`。
