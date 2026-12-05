@@ -51,10 +51,10 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 空正文 `.dotx` 样本可稳定解析出标准角色样式投影。
-- [ ] 规范化 `w:name` 优先匹配工作正常，`outline` 误判 `"1"` 用例修复通过。
-- [ ] `tblStylePr` 与 `atLeast` vs `exact` 回归单测全部通过。
-- [ ] 运行以下命令全绿：
+- [x] 空正文 `.dotx` 样本可稳定解析出标准角色样式投影。
+- [x] 规范化 `w:name` 优先匹配工作正常，`outline` 误判 `"1"` 用例修复通过。
+- [x] `tblStylePr` 与 `atLeast` vs `exact` 回归单测全部通过。
+- [x] 运行以下命令全绿：
   - `npm run test:rust`
   - `npm run check:rust`
   - `npm run verify`（若改动跨边界类型或文档）
@@ -63,15 +63,16 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:inspector-fix` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:inspector-fix`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:16:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e02-t03-fix-inspector-style-bugs` / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-inspector-fix-bb728747`
-- **Modified / Uncommitted**：Worker executing in isolated share worktree
-- **Last Green Command**：-
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e02-t03-fix-inspector-style-bugs`, landed `406a882`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `406a882` (`typecheck`, `test:fe` 24/189, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles`, `vite build`, `test:rust` 110+17, `check:rust`, `check:docs` all PASS)
 - **Blocker**：-
-- **Next First Action**：先在 `docx_inspector/tests.rs` 复现空 `.dotx`、`tblStylePr`、`atLeast` 与 `"1"` 大纲 4 类 Bug
-- **Decisions**：独立拆分自原 `NativeShell MVP`，保证 `[fix]` PR 粒度小且可独立回归验证
+- **Next First Action**：None (`E02-T03` DONE; unblocks `E02-T06` once `E02-T01` and `E02-T04` complete; follow-up `"atLeast"` compiler/HTML handling noted for `E02-T04`)
+- **Decisions**：独立拆分自原 `NativeShell MVP`，保证 `[fix]` PR 粒度小且可独立回归验证；已落地 `styles.xml` 先验回退、规范化 `w:name` 优先级、收紧 `"1"` 大纲匹配、`<w:tblStylePr>` 条件表格样式与 `"atLeast"` 行距保留（`docx_compiler/style_builder.rs` 与 `pdf_exporter/html_renderer.rs` 的 `"atLeast"` 映射随 `E02-T04` 补齐）。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：从原 `NativeShell MVP` 中拆分为独立 `[fix]` 任务。
+- `2026-12-05`：完成 `E02-T03` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`406a882 [fix] fix empty .dotx priors, outline level 1 matching, tblStylePr, and atLeast rule in docx_inspector`。
