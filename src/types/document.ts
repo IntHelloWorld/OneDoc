@@ -279,9 +279,13 @@ export interface PdfExportResult {
   message: string;
 }
 
+export type FontMatchStatus = "exact" | "alias" | "missing";
+
 export interface FontCheckResult {
   font: string;
   installed: boolean;
+  status: FontMatchStatus;
+  resolvedFamily?: string;
   matchedFile?: string;
 }
 

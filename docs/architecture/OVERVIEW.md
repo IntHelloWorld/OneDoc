@@ -90,13 +90,13 @@ flowchart TD
 | **L1** | `style_store` | [style_store/mod.rs](../../src-tauri/src/style_store/mod.rs) | Global `.ods` codec (`ods_codec`), ID & geometry validation (`validation`), RFC 6901 overrides (`overrides`), directory store (`store`), and built-in presets (`presets`); **zero `tauri` dependency** |
 | **L1** | `numbering` | [numbering/mod.rs](../../src-tauri/src/numbering/mod.rs) | Isomorphic multi-level heading numbering engine (`numerals`, `parser`, `pattern_matcher`, `plan`, `unnumbered`) and cross-reference scanner (`cross_ref*`), aligned with TS via 5 shared fixtures |
 | **L1** | `recovery` | [recovery.rs](../../src-tauri/src/recovery.rs) | Native crash-recovery draft persistence (`<app_data_dir>/recovery/`) using SHA-256 derived filenames, cross-platform path normalization, and atomic replacement |
-| **L1** | `font_checker` | [font_checker.rs](../../src-tauri/src/font_checker.rs) | Local system font directory scanning and CJK/English font alias normalization |
+| **L1** | `font_checker` | [font_checker.rs](../../src-tauri/src/font_checker.rs) | Pure-Rust `fontdb` OpenType family scanning (including localized `zh-CN` `name` tables), CJK/English alias equivalence matching, and 3-state (`exact` / `alias` / `missing`) reporting |
 | **L1** | `pdf_reader` | [pdf_reader.rs](../../src-tauri/src/pdf_reader.rs) | Pure-Rust `lopdf` PDF text extraction |
 | **L1** | `pi_sidecar` | [pi_sidecar/mod.rs](../../src-tauri/src/pi_sidecar/mod.rs) | Node.js Pi Sidecar process supervision (`process`), monotonic `instanceId` tagging and deduplicated event forwarding (`events`), and protocol guards (`protocol`) |
 | **L0** | `models` | [models/mod.rs](../../src-tauri/src/models/mod.rs) | Domain and IPC DTO models (`document`, `style`, `ipc`) enforcing zero-`null` `Option<T>` wire serialization |
 | **L0** | `common` | [common/mod.rs](../../src-tauri/src/common/mod.rs) | Domain-agnostic utilities: pure-Rust FIPS 180-4 SHA-256 (`crypto`), atomic writes (`fs_io`), unified image policy & BMP/raster magic-byte sniffing (`image`), ZIP security guard (`zip_guard`), and XML/text helpers (`xml` / `text`) |
 
-> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, and `winreg` (Windows target only) — zero C, C++, or CMake build dependencies.
+> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, and `winreg` (Windows target only) — zero C, C++, or CMake build dependencies.
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 

@@ -400,14 +400,14 @@ export function lintDocument(
     }
   }
 
-  // 8. missing-font
+  // 8. missing-font & alias-font
   if (opts?.fontChecks && opts.fontChecks.length > 0) {
     const seenFonts = new Set<string>();
     for (const fc of opts.fontChecks) {
       const key = fc.font.trim();
       if (!key || seenFonts.has(key)) continue;
       seenFonts.add(key);
-      if (!fc.installed) {
+      if (fc.status === "missing" || !fc.installed) {
         issues.push({
           id: `missing-font-${key}`,
           severity: "warning",
@@ -415,6 +415,20 @@ export function lintDocument(
           autoFixable: false,
           message: `样式引用的字体“${key}”未在当前操作系统安装，导出或渲染时可能发生字体回退`,
           suggestion: "安装对应字体文件或在样式工作室更换为系统已安装字体",
+        });
+      } else if (fc.status === "alias") {
+        const resolved = fc.resolvedFamily?.trim();
+        issues.push({
+          id: `alias-font-${key}`,
+          severity: "info",
+          rule: "alias-font",
+          autoFixable: false,
+          message: resolved
+            ? `样式引用的字体“${key}”未精确安装，当前仅匹配到系统别名字体“${resolved}”，导出或渲染时可能存在版式微小漂移风险`
+            : `样式引用的字体“${key}”未精确安装，当前仅匹配到系统别名字体，导出或渲染时可能存在版式微小漂移风险`,
+          suggestion: resolved
+            ? `如需严格一致版式，请安装“${key}”原字库或在样式工作室切换为“${resolved}”`
+            : `如需严格一致版式，请安装“${key}”原字库或在样式工作室更换为精确安装字体`,
         });
       }
     }

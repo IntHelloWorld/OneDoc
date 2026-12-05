@@ -105,7 +105,7 @@ $$\text{score} = \max\bigl(0,\;\min(100,\;100 - 15 \times \text{errors} - 6 \tim
 
 - `autoFixLintIssues(doc, style, issueIds?)` fixes either specified `issueIds` or all `autoFixable: true` issues, refreshing `doc.updatedAt` when changes occur and returning `{ doc, fixedCount }`.
 
-### 4.2 Complete Ruleset (10 Rules)
+### 4.2 Complete Ruleset (11 Rules)
 
 | Rule ID (`rule`) | Detection Scope & Trigger | Severity | Auto-Fixable | Auto-Fix Behavior (`autoFixLintIssues`) |
 | :--- | :--- | :---: | :---: | :--- |
@@ -118,4 +118,5 @@ $$\text{score} = \max\bigl(0,\;\min(100,\;100 - 15 \times \text{errors} - 6 \tim
 | `stale-cross-reference` | Paragraph, quote, list, or table references a non-existent section number (ignores external citations adjacent to `《...》`) | `warning` | No | Flags target block & matched reference text for update |
 | `toc-recommended` | Document has `>= 6` section headings and no `toc` block | `info` | **Yes** | Inserts `{ type: "toc", title: "目 录", maxLevel: 3 }` before the first `heading` |
 | `gov-compliance` | When `style.category === "gov"`, checks GB/T 9704 margins (`37/35/28/26 mm` ± `1 mm`), body Chinese font containing `"仿宋"`, `16pt` size (± `0.5pt`), exact `28pt` spacing (± `1pt`), indent `>= 2` chars, presence of `title` (`warning`), and double-red `divider(double_red)` (`info`) | `warning` / `info` | No | Prompts adjustment in Style Studio or inserting double-red divider |
-| `missing-font` | When `opts.fontChecks` (from `check_installed_fonts`) is supplied, reports deduplicated style-referenced fonts with `installed === false` | `warning` | No | Prompts installing missing fonts or switching to installed fonts |
+| `missing-font` | When `opts.fontChecks` (from `check_installed_fonts`) is supplied, reports deduplicated style-referenced fonts with `status === "missing"` or `installed === false` | `warning` | No | Prompts installing missing fonts or switching to installed fonts |
+| `alias-font` | When `opts.fontChecks` (from `check_installed_fonts`) is supplied, reports deduplicated style-referenced fonts with `status === "alias"`, naming `resolvedFamily` and warning of subtle layout drift | `info` | No | Prompts installing the exact font or switching Style Studio to `resolvedFamily` |

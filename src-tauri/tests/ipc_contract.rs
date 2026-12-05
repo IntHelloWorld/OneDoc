@@ -1,6 +1,6 @@
 use onedoc_lib::docx_inspector::{DocxStyleAnalysis, InferredRoleCluster};
 use onedoc_lib::docx_patcher::{DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
-use onedoc_lib::font_checker::FontCheckResult;
+use onedoc_lib::font_checker::{FontCheckResult, FontMatchStatus};
 use onedoc_lib::models::{
     ColorPalette, DocBlock, DocDocument, ExtractedStyleResult, FileTreeNode, HeaderFooterConfig,
     HeadingNumbering, OdManifest, OdPackagePayload, OdSaveResult, PageSetup, StyleProfile,
@@ -447,12 +447,23 @@ fn golden_font_check_results() -> Vec<FontCheckResult> {
         FontCheckResult {
             font: "仿宋_GB2312".to_string(),
             installed: true,
+            status: FontMatchStatus::Alias,
+            resolved_family: Some("仿宋".to_string()),
             matched_file: Some("C:\\Windows\\Fonts\\simfang.ttf".to_string()),
         },
         FontCheckResult {
             font: "NonExistentFontXYZ".to_string(),
             installed: false,
+            status: FontMatchStatus::Missing,
+            resolved_family: None,
             matched_file: None,
+        },
+        FontCheckResult {
+            font: "Arial".to_string(),
+            installed: true,
+            status: FontMatchStatus::Exact,
+            resolved_family: Some("Arial".to_string()),
+            matched_file: Some("C:\\Windows\\Fonts\\arial.ttf".to_string()),
         },
     ]
 }
@@ -655,12 +666,18 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     assert!(pdf_val.get("engine").is_none());
     assert_eq!(pdf_val["fallbackPrint"], Value::Bool(true));
 
-    // 9. FontCheckResult (OD-3 B: matchedFile omitted when None)
+    // 9. FontCheckResult (OD-3 B: resolvedFamily & matchedFile omitted when None)
     let font_val = assert_golden_serialize_and_roundtrip(
         "font_check_result.json",
         &golden_font_check_results(),
     );
+    assert_eq!(font_val[0]["status"], "alias");
+    assert_eq!(font_val[0]["resolvedFamily"], "仿宋");
+    assert_eq!(font_val[1]["status"], "missing");
+    assert!(font_val[1].get("resolvedFamily").is_none());
     assert!(font_val[1].get("matchedFile").is_none());
+    assert_eq!(font_val[2]["status"], "exact");
+    assert_eq!(font_val[2]["resolvedFamily"], "Arial");
 
     // 10. WorkspaceSearchHit
     let search_val = assert_golden_serialize_and_roundtrip(

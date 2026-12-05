@@ -56,6 +56,7 @@ import { AgentPanel } from "../agent/AgentPanel";
 import { AgentMessageItem } from "../agent/AgentMessageItem";
 import { FileTreeSidebar } from "../sidebar/FileTreeSidebar";
 import { FileTreeRow } from "../sidebar/FileTreeRow";
+import { LintPanel } from "../sidebar/LintPanel";
 import { OutlinePanel } from "../sidebar/OutlinePanel";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { UnsavedChangesModal } from "../UnsavedChangesModal";
@@ -656,5 +657,40 @@ describe("Wave 5A RTL component & hook verification", () => {
     });
     expect(screen.getByText("一、")).toBeTruthy();
     expect(screen.getByText("（一）")).toBeTruthy();
+  });
+
+  it("LintPanel distinguishes missing-font warnings from alias-font info notices", () => {
+    useAppStore.setState({
+      activeFileKind: "od",
+      lintReport: {
+        score: 92,
+        checkedAt: "2026-12-05T00:00:00Z",
+        summary: { errors: 0, warnings: 1, infos: 1 },
+        issues: [
+          {
+            id: "missing-font-CustomFont",
+            severity: "warning",
+            rule: "missing-font",
+            autoFixable: false,
+            message: "样式引用的字体“CustomFont”未在当前操作系统安装，导出或渲染时可能发生字体回退",
+            suggestion: "安装对应字体文件或在样式工作室更换为系统已安装字体",
+          },
+          {
+            id: "alias-font-仿宋_GB2312",
+            severity: "info",
+            rule: "alias-font",
+            autoFixable: false,
+            message: "样式引用的字体“仿宋_GB2312”未精确安装，当前仅匹配到系统别名字体“仿宋”，导出或渲染时可能存在版式微小漂移风险",
+            suggestion: "如需严格一致版式，请安装“仿宋_GB2312”原字库或在样式工作室切换为“仿宋”",
+          },
+        ],
+      },
+    });
+
+    render(<LintPanel />);
+    expect(screen.getByText("missing-font")).toBeTruthy();
+    expect(screen.getByText("alias-font")).toBeTruthy();
+    expect(screen.getByText(/CustomFont/)).toBeTruthy();
+    expect(screen.getByText(/当前仅匹配到系统别名字体“仿宋”/)).toBeTruthy();
   });
 });

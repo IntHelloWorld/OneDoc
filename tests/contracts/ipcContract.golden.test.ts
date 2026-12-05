@@ -384,22 +384,37 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
       true
     );
     const items = raw as unknown[];
-    expect(items.length).toBeGreaterThanOrEqual(2);
+    expect(items.length).toBeGreaterThanOrEqual(3);
     for (let i = 0; i < items.length; i += 1) {
       const rec = assertRecord(items[i], `font_check_result[${i}]`);
       assertAllowedKeys(
         rec,
-        ["font", "installed"],
-        ["matchedFile"],
+        ["font", "installed", "status"],
+        ["resolvedFamily", "matchedFile"],
         `font_check_result[${i}]`
       );
       const dto = rec as unknown as FontCheckResult satisfies FontCheckResult;
       expect(typeof dto.font).toBe("string");
       expect(typeof dto.installed).toBe("boolean");
+      expect(["exact", "alias", "missing"]).toContain(dto.status);
+      if ("resolvedFamily" in rec) {
+        expect(typeof dto.resolvedFamily).toBe("string");
+      }
       if ("matchedFile" in rec) {
         expect(typeof dto.matchedFile).toBe("string");
       }
     }
+    const aliasItem = assertRecord(items[0], "font_check_result[0]");
+    const missingItem = assertRecord(items[1], "font_check_result[1]");
+    const exactItem = assertRecord(items[2], "font_check_result[2]");
+    expect(aliasItem.status).toBe("alias");
+    expect(aliasItem.installed).toBe(true);
+    expect(typeof aliasItem.resolvedFamily).toBe("string");
+    expect(missingItem.status).toBe("missing");
+    expect(missingItem.installed).toBe(false);
+    expect(exactItem.status).toBe("exact");
+    expect(exactItem.installed).toBe(true);
+    expect(typeof exactItem.resolvedFamily).toBe("string");
   },
 
   "workspace_search_hit.json": (raw) => {
@@ -539,6 +554,7 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
     );
     expect("outputPath" in pdf).toBe(false);
     expect("engine" in pdf).toBe(false);
+    expect("resolvedFamily" in fonts[1]).toBe(false);
     expect("matchedFile" in fonts[1]).toBe(false);
     expect("styleId" in paras[1]).toBe(false);
     expect("lastError" in sidecar).toBe(false);

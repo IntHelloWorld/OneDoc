@@ -194,7 +194,12 @@ vi.mock("../../src/lib/tauri", async (importOriginal) => {
     ),
     openExternalUrl: vi.fn(async () => {}),
     checkInstalledFonts: vi.fn(async (fonts: string[]) =>
-      fonts.map((font) => ({ font, installed: true }))
+      fonts.map((font) => ({
+        font,
+        installed: true,
+        status: "exact" as const,
+        resolvedFamily: font,
+      }))
     ),
     readWorkspaceFile: vi.fn(async (path: string) => ({
       path,

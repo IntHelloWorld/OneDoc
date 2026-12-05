@@ -1,5 +1,8 @@
 import { autoFixLintIssues, lintDocument } from "../../lib/docLinter";
-import { extractHeadingRenumberChanges } from "../../lib/docUtils";
+import {
+  collectStyleFontList,
+  extractHeadingRenumberChanges,
+} from "../../lib/docUtils";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
 import {
   checkInstalledFonts,
@@ -45,17 +48,7 @@ export function createLintAndExportSlice(
       let fontChecks: FontCheckResult[] | undefined;
 
       if (isTauriRuntime()) {
-        const seen = new Set<string>();
-        const fonts: string[] = [];
-        for (const spec of Object.values(style.typography)) {
-          for (const f of [spec.fontZh, spec.fontEn]) {
-            const clean = f?.trim();
-            if (clean && !seen.has(clean)) {
-              seen.add(clean);
-              fonts.push(clean);
-            }
-          }
-        }
+        const fonts = collectStyleFontList(style);
         try {
           fontChecks = await checkInstalledFonts(fonts);
         } catch {
