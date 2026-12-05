@@ -75,13 +75,13 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:compiler-ir` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T13:31:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e02-t06-feat-dotx-native-shell-mvp` / `e160d20` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-compiler-ir-8ab94a46`
+- **Modified / Uncommitted**：Worker executing `E02-T06` in isolated share worktree
 - **Last Green Command**：-
-- **Blocker**：等待前置依赖 `E02-T01`、`E02-T03`、`E02-T04` 与 `E02-T05` 完成
-- **Next First Action**：读取 `T05-spike-dotx-customxml.md` 实测结论后设计 `template_pkg/` L1 模块与 `sanitizer.rs` 边界测试
+- **Blocker**：-（前置依赖 `E02-T01`、`E02-T03`、`E02-T04`、`E02-T05` 全部完成）
+- **Next First Action**：读取 `T05-spike-dotx-customxml.md`（#18）与 `T06-feat-dotx-native-shell-mvp.md` §3.4 实测约束后实现 L1 `template_pkg/`、`.dotx` 模板库、`NativeShell` 与 `StyleRef` 发射
 - **Decisions**：由原 `E02-T05` 重编号为 `E02-T06`（已剥离 3 处 `docx_inspector` 既有修复至 `E02-T03`）；已于 `2026-12-05` 回填 `E02-T05` 实测双保险编码/恢复与 `wpsCustomData`/导出隔离规范。
 
 ## 7. 进度日志（追加写）

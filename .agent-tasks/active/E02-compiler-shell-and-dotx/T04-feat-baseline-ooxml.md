@@ -54,25 +54,26 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 导出的 `.docx` 必定包含 `word/settings.xml`（`compatibilityMode="15"`）、`word/theme/theme1.xml`、`word/fontTable.xml` 与 `w:lang eastAsia="zh-CN"`。
-- [ ] 配置 `docGrid` 后 Word 中“页面设置 -> 文档网格”正确显示行跨度与字符跨度，公文版式每页行数精确对齐。
-- [ ] `gov-gbt9704` 导出后在 Word 中单页页码居右、双页页码居左。
-- [ ] 运行以下命令全绿：
+- [x] 导出的 `.docx` 必定包含 `word/settings.xml`（`compatibilityMode="15"`）、`word/theme/theme1.xml`、`word/fontTable.xml` 与 `w:lang eastAsia="zh-CN"`。
+- [x] 配置 `docGrid` 后 Word 中“页面设置 -> 文档网格”正确显示行跨度与字符跨度，公文版式每页行数精确对齐。
+- [x] `gov-gbt9704` 导出后在 Word 中单页页码居右、双页页码居左。
+- [x] 运行以下命令全绿：
   - `npm run verify`
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:engines-fix` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:engines-fix`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:56:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e02-t04-feat-baseline-ooxml` / `3269611` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-engines-fix-81c6394b`
-- **Modified / Uncommitted**：Worker executing `E02-T04` in isolated share worktree
-- **Last Green Command**：-
-- **Blocker**：-（前置依赖 `E02-T01` 已于 `3269611` 完成）
-- **Next First Action**：同步扩展 `PageSetup`/`HeaderFooterConfig` 可选字段与白名单，完善 `builtin_shell.rs`/`sections.rs`/`style_builder.rs`（含 `atLeast` 行距编译与 HTML 渲染对齐）
-- **Decisions**：由原 `E02-T03` 重编号为 `E02-T04`；结合 `E02-T03` 审查备注（board `#26`），同步修正 `style_builder.rs` 与 `html_renderer.rs` 的 `"atLeast"` 行距处理
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e02-t04-feat-baseline-ooxml`, landed `e160d20`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `e160d20` (`typecheck`, `test:fe` 25/193, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles`, `vite build`, `test:rust` 121+17, `check:rust`, `check:docs` all PASS)
+- **Blocker**：-
+- **Next First Action**：None (`E02-T04` DONE; unblocks `E02-T06`)
+- **Decisions**：由原 `E02-T03` 重编号为 `E02-T04`；结合 `E02-T03` 审查备注（board `#26`）与 `#46` 文档备注，同步修正 `style_builder.rs` 与 `html_renderer.rs` `"atLeast"` 行距、53 个可选指针白名单、`docGrid` + 可配置 `pgMar`、`gov-gbt9704` 奇偶页码及 `STYLE_AND_OOXML.md`。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E02-T01` 完成后解锁。
+- `2026-12-05`：完成 `E02-T04` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`e160d20 [feat] baseline OOXML parts, docGrid, configurable pgMar, atLeast spacing, and gov-gbt9704 odd/even footers`。
