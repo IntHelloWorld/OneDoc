@@ -46,10 +46,10 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `EmissionLedger` 精准覆盖全部 13 类 `DocBlock` 发射片段，并被 `redline.rs` 直接消费。
-- [ ] 移除 `map_blocks_to_body_slices` 硬编码 `"OneDocCaption"` 启发式，完全基于 `EmissionLedger` 对齐。
-- [ ] 新增回归测试：`proposed_doc` 含新增带页眉/页脚的 `SectionBreak` 时，导出红线 `.docx` 关系表与部件引用 100% 完整闭环。
-- [ ] 运行以下命令全绿：
+- [x] `EmissionLedger` 精准覆盖全部 13 类 `DocBlock` 发射片段，并被 `redline.rs` 直接消费。
+- [x] 移除 `map_blocks_to_body_slices` 硬编码 `"OneDocCaption"` 启发式，完全基于 `EmissionLedger` 对齐。
+- [x] 新增回归测试：`proposed_doc` 含新增带页眉/页脚的 `SectionBreak` 时，导出红线 `.docx` 关系表与部件引用 100% 完整闭环。
+- [x] 运行以下命令全绿：
   - `npm run test:rust`
   - `npm run check:rust`
   - `npm run check:docs`
@@ -58,15 +58,16 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:compiler-ir` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:compiler-ir`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:56:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e02-t02-fix-redline-ledger` / `3269611` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-compiler-ir-8ab94a46`
-- **Modified / Uncommitted**：Worker executing `E02-T02` in isolated share worktree
-- **Last Green Command**：-
-- **Blocker**：-（前置依赖 `E02-T01` 已于 `3269611` 完成）
-- **Next First Action**：先在 `docx_patcher/tests.rs` 复现新增带 `headerText`/`footerText` 的 `SectionBreak` 导致的孤立 `rId` 回归用例，再实现 `EmissionLedger` 与并集合并
-- **Decisions**：`EmissionLedger` 从 `T01` 移入本任务引入，保证生产者与消费者同 PR 落地
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e02-t02-fix-redline-ledger`, landed `55c1e61`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `55c1e61` (`typecheck`, `test:fe` 25/192, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles`, `vite build`, `test:rust` 115+17, `check:rust`, `check:docs` all PASS)
+- **Blocker**：-
+- **Next First Action**：None (`E02-T02` DONE)
+- **Decisions**：`EmissionLedger` 从 `T01` 移入本任务引入，保证生产者与消费者同 PR 落地；`redline_pkg.rs` 以确定性并集与单遍 `remap_rids_in_xml` 消除孤立 `rId` 与双重写风险；待 `E02-T04` 同步 `docs/specs/STYLE_AND_OOXML.md` 行 140（`#46`）。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E02-T01` 完成后解锁。
+- `2026-12-05`：完成 `E02-T02` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`55c1e61 [fix] add EmissionLedger and union base/proposed redline parts`。
