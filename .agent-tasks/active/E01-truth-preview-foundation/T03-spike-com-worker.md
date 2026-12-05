@@ -48,31 +48,39 @@
 
 ## 4. 验收标准
 
-- [ ] 在 Windows 真机完成上述 5 项实测，结论完整记录于本文件下方 `实测结论与裁决`。
-- [ ] 明确给出 `E01-T04` 采用「纯 Rust `windows` crate」还是「Plan B `OfficeToPDF` fork」的拍板结论，并完成下游规格回填。
-- [ ] 本次 Spike 结束前清理所有临时实验代码（或仅留经确认的实验结论），确保受追踪仓库保持干净且 `npm run verify` 正常。
+- [x] 在 Windows 真机完成上述 5 项实测，结论完整记录于本文件下方 `实测结论与裁决`。
+- [x] 明确给出 `E01-T04` 采用「纯 Rust `windows` crate」还是「Plan B `OfficeToPDF` fork」的拍板结论，并完成下游规格回填。
+- [x] 本次 Spike 结束前清理所有临时实验代码（或仅留经确认的实验结论），确保受追踪仓库保持干净且 `npm run verify` 正常。
 
 ---
 
 ## 5. 实测结论与裁决（Spike 完成后填写）
 
-- **结论状态**：待实测
-- **最终方案裁决**：待定（纯 Rust `windows` crate / Plan B `OfficeToPDF` fork）
-- **Word / WPS 实测摘要**：-
+- **结论状态**：已完成（2026-12-05 Windows 真机实测，board `#29`）
+- **最终方案裁决**：**GO — 纯 Rust `windows` crate (`0.62.2`) 自重启 `onedoc.exe --render-worker`**（拒绝 Plan B `OfficeToPDF` C#/.NET fork，并拒绝 `wincom 0.3.0`）
+- **Word / WPS 实测摘要**：
+  1. **Crate 与 ADR-0002 验证**：`windows = "0.62.2"` + `windows-core` + `windows-implement`（三者均已存在于 `src-tauri/Cargo.lock`）仅依赖 `windows-link v0.2.1`（`raw-dylib`），`cargo tree -e normal,build` 确认 **0 个 C/C++/CMake/`*-sys` 编译依赖**。手写 ~260 行 `ComVariant` + `DispObj` + `StaGuard` 优于 `wincom 0.3.0`（后者会引入旧版 `winreg 0.52`/`windows-sys 0.48`、丢弃 `pExcepInfo` 错误描述、缺 `DISP_E_PARAMNOTFOUND` 且无 `IMessageFilter`）。
+  2. **STA + `CoRegisterMessageFilter`**：`CoInitializeEx(COINIT_APARTMENTTHREADED)` + `PeekMessageW` 消息泵 + `#[implement(IMessageFilter)]`（位于 `windows::Win32::Media::Audio::CoRegisterMessageFilter`，`HTASK` 位于 `Win32::Media`）在跨 STA 忙时测试中成功捕获 2 次 `SERVERCALL_RETRYLATER` 并退避重试（`150ms`）后成功返回。
+  3. **进程归属与用户实例隔离**：在桌面存在未保存用户文档（`Docs=1, Saved=False`）的条件下，`CoCreateInstance(CLSCTX_LOCAL_SERVER)` 均成功拉起独立服务进程，未触碰用户文档。Word 16.0 可通过 `Caption="onedoc-..."` → `FindWindowW("OpusApp", caption)` → `GetWindowThreadProcessId` 100% 精确拿回新建 `WINWORD.EXE` PID（`Quit(byref 0)` 到进程退出耗时 `2.39–3.29s`）；**WPS 12.1 (`KWps.Application`) 窗体标题固定为 `"WPS Office"`（忽略 `Caption`）** 且派生 `/prometheus` + `/from_prome` 进程树，必须通过启动前后 `Toolhelp32Snapshot` 进程树差分跟踪新建 WPS PID（禁止误杀用户已有 `wps.exe`）。
+  4. **弹窗抑制与密码陷阱（重大修正）**：**原规格传入空 `PasswordDocument=""` 会在 Word 16.0 上弹出可见模态 `"密码"` 对话框并挂死（2,263ms 即弹窗阻塞）！** 必须改为传入非空哨兵串 `"__onedoc_reject_pw__"`（`PasswordDocument` 与 `WritePasswordDocument`），配合前置 8 字节 OLE2 加密头校验（`D0 CF 11 E0 A1 B1 1A E1` vs ZIP `50 4B 03 04`），实测在 **38ms（Word `0x800A1520`）/ 45ms（WPS `0x80004004`）** 内无 UI 快速报错。此外，Word 强杀崩溃后会对崩溃路径触发 `Resiliency` `NUIDialog` 绕过 `DisplayAlerts=0`，Worker 打开文件必须总是复制为全新 UUID 临时文件。14 参 `ExportAsFixedFormat` 在 Word 与 WPS 下对 `final (Item=0)` 与 `all (Item=7)` 均稳定产出合法 `%PDF-1.7`。
+  5. **性能基准（Release `--render-worker` JSONL 子进程，5 份 `.docx` 含短文/插图/7 页长表/3 页目录）**：
+     - **Microsoft Word 16.0 (`WINWORD.EXE`)**：冷启+初始化 `1,244ms`（首渲染总耗时 `1,517ms`），热态 5 篇平均 **`468.2 ms`**（单页 `104–182ms`，7 页长表 `1,577ms`，目录 `347ms`），峰值 RSS `262.7 MiB`。
+     - **WPS 12.1.0.29690 (`KWps.Application`)**：冷启+初始化 `971ms`（首渲染总耗时 `1,430ms`），热态 5 篇平均 **`232.4 ms`**（单页 `92–98ms`，7 页长表 `647ms`，目录 `227ms`），进程树峰值 RSS 合计 `224.8 MiB`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:office-spikes` (coordinator `56623ebb`)
+- **Claimant / Session**：- (`swarm:office-spikes`, non-PR spike completed)
 - **Claimed At**：`2026-12-05T12:35:49+08:00`
-- **Branch / Base SHA / Worktree**：spike (non-PR) / `0eb7426` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-office-spikes-bcf8b92e`
-- **Modified / Uncommitted**：Worker executing pure-Rust `windows` crate COM spike in `%TEMP%`
-- **Last Green Command**：-
+- **Branch / Base SHA / Worktree**：spike (non-PR, `%TEMP%\onedoc_com_spike` cleaned, `git status` clean)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：Release `--render-worker` live COM benchmarks against Word 16.0 & WPS 12.1 (`#29`)
 - **Blocker**：-
-- **Next First Action**：在独立临时 Cargo 工程验证 `windows` crate + STA + `CoRegisterMessageFilter` COM 调用及 Word/WPS 导出基准
-- **Decisions**：-
+- **Next First Action**：None (`E01-T03` DONE; conclusions backfilled into `T04-feat-render-worker-service.md`, unlocking `E01-T04`)
+- **Decisions**：GO on pure-Rust `windows = "0.62.2"` custom ~260L `IDispatch`/STA/`IMessageFilter` worker; reject Plan B and `wincom 0.3.0`; replace empty `PasswordDocument=""` with sentinel `"__onedoc_reject_pw__"` + OLE2 magic-byte preflight; always open fresh UUID temp `.docx` copy to evade Word Resiliency crash dialog; track WPS PIDs via pre/post `Toolhelp32Snapshot` diff.
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建（非 PR Spike，结论将直接写入本文件）。
+- `2026-12-05`：完成纯 Rust `windows 0.62.2` COM Worker 全 5 项真机验证（board `#29`），拍板 GO 方案并修正密码哨兵、Resiliency 临时副本与 WPS 进程树追踪约束，同步回填 `T04-feat-render-worker-service.md`。

@@ -17,7 +17,7 @@
 ## 2. 涉及文件与符号
 
 - `src-tauri/src/main.rs`：在 `onedoc_lib::run()` 之前优先检查命令行参数 `--render-worker`，命中时直接进入 worker JSONL stdio 事件循环（不初始化 Tauri/WebView2）。
-- `src-tauri/Cargo.toml`：按 `E01-T03` 结论添加 `windows` crate（与可选 `wincom`）。
+- `src-tauri/Cargo.toml`：按 `E01-T03` 结论添加纯 Rust `windows = "0.62"`（`windows-core` + `windows-implement`，手写 `com.rs` `ComVariant`/`DispObj`/`StaGuard` 包装，拒绝 `wincom` 与 Plan B）。
 - `src-tauri/src/render_service/`（新建 L3/L1 模块，在 `src-tauri/src/lib.rs` 声明并纳入 `RunEvent::Exit` 同步停机清理）：
   - `mod.rs` / `manager.rs`：单池（pool size = 1）常驻 worker 生命周期管理、任务优先级队列（**同一 `docKey` 仅保留最新任务，丢弃未开始旧任务**）、超时看门狗（超时强杀 worker 与对应 `wordPid` 并自动拉起一次；连续失败熔断并标记“需要用户在 Word 中打开一次/降级近似”）。
   - `worker.rs`（或 `com_worker.rs`）：实现 JSONL stdio 协议（参照 `pi_sidecar/` 模式）：
@@ -45,6 +45,10 @@
    - 若 Tauri 退出（`RunEvent::Exit`），必须在退出回调中同步关闭 worker 并确认孤儿 `WINWORD.EXE`（按跟踪的 PID）已回收。
    - 缓存读写全部走 `common::fs_io::atomic_write`，防止并发渲染读到半截 PDF。
 3. **缓存键统一**：复用 `common::crypto` 纯 Rust SHA-256。
+4. **`E01-T03` 实测回填安全护栏（必选实现）**：
+   - **禁止传入空 `PasswordDocument=""`**：对 `PasswordDocument` 与 `WritePasswordDocument` 传入非空哨兵串 `"__onedoc_reject_pw__"`，并在调用 COM `Open` 前先检查文件前 8 字节是否为 OLE2 加密头（`D0 CF 11 E0 A1 B1 1A E1`），防止触发 Word 模态密码弹框挂死。
+   - **规避 Word `Resiliency` 崩溃弹窗**：强杀 `WINWORD.EXE` 后 Word 会记住上次崩溃路径并在下次打开时弹 `NUIDialog`，因此Worker 每次渲染都必须复制为全新 UUID 临时 `.docx` 路径再 `Open`。
+   - **双引擎 PID 隔离与优雅退出**：Word 通过 `Caption` + `FindWindowW("OpusApp", caption)` + `GetWindowThreadProcessId` 定位 PID；WPS 忽略 `Caption` 且派生 `/prometheus` + `/from_prome` 进程树，必须通过启动前后 `Toolhelp32Snapshot` 差分精准追踪本次拉起的 WPS PID（绝不触碰用户已有 `wps.exe`）。调用 `Quit(wdDoNotSaveChanges=0)` 后预留 `3.5–4.0s` 优雅退出等待再执行看门狗强杀；`CoRegisterMessageFilter` 位于 `windows::Win32::Media::Audio`（`HTASK` 位于 `Win32::Media`）。
 
 ---
 
@@ -74,10 +78,11 @@
 - **Branch / Base SHA / Worktree**：-
 - **Modified / Uncommitted**：-
 - **Last Green Command**：-
-- **Blocker**：等待前置依赖 `E01-T01` 与 `E01-T03`（`T03-spike-com-worker.md` 实测裁决）完成
-- **Next First Action**：读取 `T03-spike-com-worker.md` 实测结论确定最终 Worker 后端后实现 `render_service/`
-- **Decisions**：-
+- **Blocker**：-（前置依赖 `E01-T01`、`E01-T03` 已全部完成，已解锁可认领）
+- **Next First Action**：按 `T03-spike-com-worker.md`（#29）GO 结论以纯 Rust `windows 0.62` 实现 `--render-worker` 与 `render_service/`
+- **Decisions**：采用纯 Rust `windows 0.62.2` 自研 `IDispatch` 包装（拒绝 `wincom` 与 Plan B）；已回填密码哨兵、OLE2 预检、UUID 临时副本避开 Resiliency 与 WPS 进程树差分追踪约束。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E01-T01`、`E01-T03` 完成后解锁。
+- `2026-12-05`：按 `E01-T03` 实测 GO 结论（board `#29`）解锁并回填 COM 安全护栏约束。
