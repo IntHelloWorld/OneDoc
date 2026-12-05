@@ -1,24 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { renderAsync } from "docx-preview";
 import { Loader2 } from "lucide-react";
-import {
-  paginateDocxContainer,
-  waitForDocxResources,
-} from "../../lib/paginator";
 import {
   buildAssetsCacheKey,
   buildOdPreviewCacheKey,
-  odPreviewController,
 } from "../../lib/odPreviewController";
 import { computeOdXmlRevision } from "../../lib/odxml";
+import {
+  clampPdfZoom,
+  formatRenderStageLabel,
+  formatTruthRenderBadge,
+  PDF_ZOOM_STEP,
+} from "../../lib/renderDisplay";
 import { computeStyleFingerprint } from "../../lib/style";
-import type { DocDocument } from "../../types/document";
+import {
+  cancelRender,
+  getRenderEngines,
+  isTauriRuntime,
+  renderDocxPdf,
+  subscribeRenderProgress,
+} from "../../lib/tauri";
+import type {
+  DocDocument,
+  RenderEngineKind,
+  RenderEnginesStatus,
+} from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { PdfJsSurface, type PdfZoomMode } from "../pdf/PdfJsSurface";
 import {
   LiveOdDocxCorruptFallback,
   LiveOdDocxToolbar,
 } from "./LiveOdDocxChrome";
-import { useDocxViewport } from "./useDocxViewport";
+import { useApproxDocxFallback } from "./useApproxDocxFallback";
 import "../docx-preview.css";
 
 export interface LiveOdDocxPreviewProps {
@@ -37,6 +49,18 @@ export interface LiveOdDocxPreviewProps {
   onSwitchToSource: () => void;
 }
 
+interface TruthPdfState {
+  cacheKey: string;
+  pdfPath: string;
+  engine?: RenderEngineKind;
+  engineVersion?: string;
+  cached: boolean;
+  durationMs: number;
+}
+
+const TRUTH_IDLE_DEBOUNCE_MS = 1500;
+const TRUTH_VISIBLE_DEBOUNCE_MS = 400;
+
 export function LiveOdDocxPreview({
   visible,
   doc,
@@ -52,49 +76,35 @@ export function LiveOdDocxPreview({
   corruptError,
   onSwitchToSource,
 }: LiveOdDocxPreviewProps) {
-  const stagingRef = useRef<HTMLDivElement | null>(null);
-
   const renderGenRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  const activeRequestIdRef = useRef<number | null>(null);
   const prevDocIdentityRef = useRef<string | null>(null);
   const prevReloadNonceRef = useRef(0);
   const prevVisibleRef = useRef(visible);
-
-  const renderedKeyRef = useRef<string | null>(null);
-  const inProgressKeyRef = useRef<string | null>(null);
-  const pendingBytesRef = useRef<{
-    cacheKey: string;
-    bytes: Uint8Array;
-  } | null>(null);
+  const renderedTruthKeyRef = useRef<string | null>(null);
+  const inProgressTruthKeyRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
-  const idleHandleRef = useRef<{
-    kind: "raf" | "idle" | "timeout";
-    id: number;
-  } | null>(null);
-  const pageCountRef = useRef(0);
 
-  const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pageCount, setPageCount] = useState(0);
+  const [enginesStatus, setEnginesStatus] = useState<RenderEnginesStatus | null>(null);
+  const [renderMode, setRenderMode] = useState<"truth" | "approx">(
+    isTauriRuntime() ? "truth" : "approx"
+  );
+  const [forceApprox, setForceApprox] = useState(false);
+  const [truthPdf, setTruthPdf] = useState<TruthPdfState | null>(null);
+  const [degradedReason, setDegradedReason] = useState<string | null>(null);
+  const [truthLoading, setTruthLoading] = useState(false);
+  const [truthUpdating, setTruthUpdating] = useState(false);
+  const [surfaceLoading, setSurfaceLoading] = useState(false);
+  const [surfaceUpdating, setSurfaceUpdating] = useState(false);
+  const [truthError, setTruthError] = useState<string | null>(null);
+  const [stageLabel, setStageLabel] = useState<string | null>(null);
+  const [truthPagesCount, setTruthPagesCount] = useState(0);
+  const [truthCurrentPage, setTruthCurrentPage] = useState(1);
+  const [truthScaleMode, setTruthScaleMode] = useState<PdfZoomMode>("auto");
+  const [truthMeasuredScale, setTruthMeasuredScale] = useState(1);
+  const [fitWidthNonce, setFitWidthNonce] = useState(0);
   const [reloadNonce, setReloadNonce] = useState(0);
-
-  const {
-    scrollRef,
-    hostRef,
-    userAdjustedZoomRef,
-    zoom,
-    currentPage,
-    setCurrentPage,
-    naturalSize,
-    measureNaturalSize,
-    fitToWidth,
-    initializeZoomIfNeeded,
-    resetViewportForDocSwitch,
-    zoomOut,
-    zoomReset,
-    zoomIn,
-    fitWidthAction,
-  } = useDocxViewport({ visible, pageCount });
 
   const assetsKey = useMemo(() => buildAssetsCacheKey(odAssets), [odAssets]);
   const contentFingerprint = useMemo(
@@ -112,6 +122,7 @@ export function LiveOdDocxPreview({
     assetsKey,
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
+  const docKey = `od:${odPath ?? doc.id}`;
 
   const latestRef = useRef({
     visible,
@@ -119,15 +130,12 @@ export function LiveOdDocxPreview({
     activeStyle,
     odPath,
     workspacePath,
-    docContentVersion,
-    styleVersion,
-    contentFingerprint,
-    styleFingerprint,
-    assetsKey,
     isAgentRunning,
     corruptError,
     targetCacheKey,
-    docIdentityKey,
+    docKey,
+    enginesStatus,
+    forceApprox,
   });
   latestRef.current = {
     visible,
@@ -135,263 +143,199 @@ export function LiveOdDocxPreview({
     activeStyle,
     odPath,
     workspacePath,
-    docContentVersion,
-    styleVersion,
-    contentFingerprint,
-    styleFingerprint,
-    assetsKey,
     isAgentRunning,
     corruptError,
     targetCacheKey,
-    docIdentityKey,
+    docKey,
+    enginesStatus,
+    forceApprox,
   };
 
-  const clearDebounceTimer = useCallback(() => {
+  const effectiveMode: "truth" | "approx" =
+    forceApprox || !isTauriRuntime() ? "approx" : renderMode;
+
+  const approx = useApproxDocxFallback({
+    active: effectiveMode === "approx",
+    visible,
+    doc,
+    activeStyle,
+    odPath,
+    workspacePath,
+    contentFingerprint,
+    styleFingerprint,
+    assetsKey,
+    targetCacheKey,
+    docIdentityKey,
+    isAgentRunning,
+    corruptError,
+    reloadNonce,
+  });
+
+  const clearDebounce = useCallback(() => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
   }, []);
 
-  const clearIdleSchedule = useCallback(() => {
-    const handle = idleHandleRef.current;
-    if (!handle) return;
-    idleHandleRef.current = null;
-    if (handle.kind === "raf") {
-      cancelAnimationFrame(handle.id);
-    } else if (handle.kind === "idle") {
-      const win = window as Window & {
-        cancelIdleCallback?: (id: number) => void;
-      };
-      win.cancelIdleCallback?.(handle.id);
-    } else {
-      window.clearTimeout(handle.id);
-    }
+  // Probe available engines once on mount and subscribe to render-progress events.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void getRenderEngines()
+      .then((status) => {
+        if (!active) return;
+        setEnginesStatus(status);
+        if (!status.available) {
+          setRenderMode("approx");
+          setDegradedReason(
+            status.fallbackHint ??
+              "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
+          );
+        } else if (status.circuitBroken) {
+          setRenderMode("approx");
+          setDegradedReason(
+            status.circuitReason ?? "真值渲染已熔断降级，已切换近似预览"
+          );
+        }
+      })
+      .catch(() => {});
+
+    let unlisten: (() => void) | undefined;
+    void subscribeRenderProgress((ev) => {
+      if (!active) return;
+      if (ev.docKey !== latestRef.current.docKey) return;
+      if (
+        ev.requestId !== undefined &&
+        activeRequestIdRef.current !== null &&
+        ev.requestId !== activeRequestIdRef.current
+      ) {
+        return;
+      }
+      setStageLabel(formatRenderStageLabel(ev.stage, ev.engine));
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
-  const applyBytesToDom = useCallback(
-    async (cacheKey: string, bytes: Uint8Array, gen: number) => {
-      const host = hostRef.current;
-      const staging = stagingRef.current;
-      if (!host || !staging) return;
-      if (renderGenRef.current !== gen) return;
-
-      const isSameDocUpdate =
-        pageCountRef.current > 0 && host.childNodes.length > 0;
-      const renderTarget = isSameDocUpdate ? staging : host;
-
-      inProgressKeyRef.current = cacheKey;
-      if (!isSameDocUpdate) {
-        setLoading(true);
-      } else {
-        setUpdating(true);
-      }
-      setError(null);
-
-      try {
-        renderTarget.innerHTML = "";
-        const buf = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength
-        );
-
-        await renderAsync(buf, renderTarget, undefined, {
-          inWrapper: true,
-          ignoreWidth: false,
-          ignoreHeight: false,
-          breakPages: true,
-          renderHeaders: true,
-          renderFooters: true,
-          useBase64URL: true,
-        });
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
-
-        await waitForDocxResources(renderTarget);
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
-
-        const result = paginateDocxContainer(renderTarget);
-        if (renderGenRef.current !== gen || !hostRef.current) {
-          renderTarget.innerHTML = "";
-          return;
-        }
-
-        if (isSameDocUpdate) {
-          host.replaceChildren(...staging.childNodes);
-          staging.innerHTML = "";
-        }
-
-        renderedKeyRef.current = cacheKey;
-        pageCountRef.current = result.pageCount;
-        setPageCount(result.pageCount);
-        setCurrentPage((prev) =>
-          result.pageCount > 0
-            ? Math.min(Math.max(1, prev), result.pageCount)
-            : 0
-        );
-
-        const measured = measureNaturalSize();
-        const docWidth = measured.width || result.pageWidthPx;
-        initializeZoomIfNeeded(docWidth);
-      } catch (e) {
-        if (isSameDocUpdate && stagingRef.current) {
-          stagingRef.current.innerHTML = "";
-        }
-        if (renderGenRef.current === gen) {
-          setError(`实时编译 DOCX 预览失败: ${String(e)}`);
-        }
-      } finally {
-        if (inProgressKeyRef.current === cacheKey) {
-          inProgressKeyRef.current = null;
-        }
-        if (renderGenRef.current === gen) {
-          setLoading(false);
-          setUpdating(false);
-        }
-      }
-    },
-    [hostRef, initializeZoomIfNeeded, measureNaturalSize, setCurrentPage]
-  );
-
-  const scheduleBackgroundDomRender = useCallback(
-    (cacheKey: string, bytes: Uint8Array, gen: number) => {
-      clearIdleSchedule();
-      pendingBytesRef.current = { cacheKey, bytes };
-
-      const runIfReady = () => {
-        idleHandleRef.current = null;
-        if (renderGenRef.current !== gen) return;
-        const latest = latestRef.current;
-        if (latest.targetCacheKey !== cacheKey || latest.corruptError) return;
-        if (!latest.visible && latest.isAgentRunning) return;
-        pendingBytesRef.current = null;
-        void applyBytesToDom(cacheKey, bytes, gen);
-      };
-
-      if (latestRef.current.visible) {
-        runIfReady();
-        return;
-      }
-
-      if (latestRef.current.isAgentRunning) {
-        setLoading(false);
-        setUpdating(false);
-        return;
-      }
-
-      const rafId = requestAnimationFrame(() => {
-        if (renderGenRef.current !== gen) return;
-        const win = window as Window & {
-          requestIdleCallback?: (
-            cb: () => void,
-            opts?: { timeout?: number }
-          ) => number;
-        };
-        if (typeof win.requestIdleCallback === "function") {
-          const idleId = win.requestIdleCallback(
-            () => {
-              runIfReady();
-            },
-            { timeout: 600 }
-          );
-          idleHandleRef.current = { kind: "idle", id: idleId };
-        } else {
-          const timerId = window.setTimeout(() => {
-            runIfReady();
-          }, 80);
-          idleHandleRef.current = { kind: "timeout", id: timerId };
-        }
-      });
-      idleHandleRef.current = { kind: "raf", id: rafId };
-    },
-    [applyBytesToDom, clearIdleSchedule]
-  );
-
-  const executeCompileAndRender = useCallback(
-    async (cacheKey: string, gen: number) => {
-      if (renderGenRef.current !== gen) return;
+  const executeTruthRender = useCallback(
+    async (cacheKey: string, gen: number, forceEngineProbe = false) => {
+      if (!isTauriRuntime() || renderGenRef.current !== gen) return;
       const latest = latestRef.current;
-      if (latest.corruptError || latest.targetCacheKey !== cacheKey) return;
-      if (renderedKeyRef.current === cacheKey) return;
-
-      const cached = odPreviewController.peek({
-        odPath: latest.odPath,
-        docContentVersion: latest.contentFingerprint,
-        styleVersion: latest.styleFingerprint,
-        assetsKey: latest.assetsKey,
-      });
-      if (cached) {
-        if (latest.visible) {
-          pendingBytesRef.current = null;
-          await applyBytesToDom(cacheKey, cached, gen);
-        } else {
-          scheduleBackgroundDomRender(cacheKey, cached, gen);
-        }
+      if (
+        latest.corruptError ||
+        latest.isAgentRunning ||
+        latest.forceApprox ||
+        latest.targetCacheKey !== cacheKey
+      ) {
         return;
       }
+      if (renderedTruthKeyRef.current === cacheKey) return;
 
-      inProgressKeyRef.current = cacheKey;
-      if (pageCountRef.current === 0) {
-        setLoading(true);
+      const hasExistingPdf = Boolean(truthPdf?.pdfPath);
+      inProgressTruthKeyRef.current = cacheKey;
+      setTruthError(null);
+      if (hasExistingPdf) {
+        setTruthUpdating(true);
       } else {
-        setUpdating(true);
+        setTruthLoading(true);
       }
-      setError(null);
 
-      let bytes: Uint8Array;
       try {
-        bytes = await odPreviewController.getOrCompile({
-          odPath: latest.odPath,
-          docContentVersion: latest.contentFingerprint,
-          styleVersion: latest.styleFingerprint,
-          assetsKey: latest.assetsKey,
+        let status = latest.enginesStatus;
+        if (!status || forceEngineProbe) {
+          status = await getRenderEngines();
+          if (renderGenRef.current !== gen) return;
+          setEnginesStatus(status);
+        }
+
+        if (!status.available) {
+          setRenderMode("approx");
+          setDegradedReason(
+            status.fallbackHint ??
+              "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
+          );
+          return;
+        }
+        if (status.circuitBroken && !forceEngineProbe) {
+          setRenderMode("approx");
+          setDegradedReason(
+            status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
+          );
+          return;
+        }
+
+        const requestId = ++requestSeqRef.current;
+        activeRequestIdRef.current = requestId;
+        const hasToc = latest.doc.blocks.some((b) => b.type === "toc");
+
+        const res = await renderDocxPdf({
+          docKey: latest.docKey,
+          requestId,
           doc: latest.doc,
           style: latest.activeStyle,
-          workspaceRoot: latest.workspacePath,
+          workspaceRoot: latest.workspacePath ?? undefined,
+          odPath: latest.odPath ?? undefined,
+          markup: "final",
+          fields: hasToc ? "toc" : "none",
+        });
+
+        if (renderGenRef.current !== gen) return;
+        const after = latestRef.current;
+        if (after.corruptError || after.targetCacheKey !== cacheKey) return;
+        if (res.cancelled || res.superseded) return;
+
+        if (!res.ok || !res.pdfPath || res.degradedToApprox) {
+          setRenderMode("approx");
+          setDegradedReason(
+            res.needsUserOpenInWord
+              ? res.error ??
+                  "Word 连续渲染异常，建议在系统 Word 中打开一次并切回近似预览"
+              : res.error ?? "真值渲染失败，已平滑回落到近似预览"
+          );
+          return;
+        }
+
+        renderedTruthKeyRef.current = cacheKey;
+        setRenderMode("truth");
+        setDegradedReason(null);
+        setTruthPdf({
+          cacheKey,
+          pdfPath: res.pdfPath,
+          engine: res.engine,
+          engineVersion: res.engineVersion,
+          cached: res.cached,
+          durationMs: res.durationMs,
         });
       } catch (e) {
-        if (inProgressKeyRef.current === cacheKey) {
-          inProgressKeyRef.current = null;
+        if (renderGenRef.current === gen) {
+          setRenderMode("approx");
+          setDegradedReason(`真值渲染调用异常，已回落近似预览: ${String(e)}`);
+        }
+      } finally {
+        if (inProgressTruthKeyRef.current === cacheKey) {
+          inProgressTruthKeyRef.current = null;
         }
         if (renderGenRef.current === gen) {
-          setError(`实时编译 DOCX 预览失败: ${String(e)}`);
-          setLoading(false);
-          setUpdating(false);
+          setTruthLoading(false);
+          setTruthUpdating(false);
+          setStageLabel(null);
         }
-        return;
-      }
-
-      if (inProgressKeyRef.current === cacheKey) {
-        inProgressKeyRef.current = null;
-      }
-      if (renderGenRef.current !== gen) {
-        return;
-      }
-      const after = latestRef.current;
-      if (after.corruptError || after.targetCacheKey !== cacheKey) {
-        if (inProgressKeyRef.current === null) {
-          setLoading(false);
-          setUpdating(false);
-        }
-        return;
-      }
-
-      if (after.visible) {
-        pendingBytesRef.current = null;
-        await applyBytesToDom(cacheKey, bytes, gen);
-      } else {
-        scheduleBackgroundDomRender(cacheKey, bytes, gen);
       }
     },
-    [applyBytesToDom, scheduleBackgroundDomRender]
+    [truthPdf?.pdfPath]
   );
 
-  // Effect 1: React to document identity switch, content/style/asset version changes, corruptError, or manual reload
+  // Effect 1: Schedule truth-grade renders on doc switch, edits (1.5s idle), or manual reload.
   useEffect(() => {
     const isCrossDocSwitch = prevDocIdentityRef.current !== docIdentityKey;
     const isManualReload = prevReloadNonceRef.current !== reloadNonce;
@@ -400,150 +344,134 @@ export function LiveOdDocxPreview({
 
     if (isCrossDocSwitch) {
       renderGenRef.current += 1;
-      clearDebounceTimer();
-      clearIdleSchedule();
-      renderedKeyRef.current = null;
-      inProgressKeyRef.current = null;
-      pendingBytesRef.current = null;
-      pageCountRef.current = 0;
-      setPageCount(0);
-      setError(null);
-      setUpdating(false);
-      resetViewportForDocSwitch();
-      if (hostRef.current) hostRef.current.innerHTML = "";
-      if (stagingRef.current) stagingRef.current.innerHTML = "";
+      clearDebounce();
+      if (isTauriRuntime()) {
+        void cancelRender(docKey).catch(() => {});
+      }
+      renderedTruthKeyRef.current = null;
+      inProgressTruthKeyRef.current = null;
+      activeRequestIdRef.current = null;
+      setTruthPdf(null);
+      setTruthPagesCount(0);
+      setTruthCurrentPage(1);
+      setTruthScaleMode("auto");
+      setTruthError(null);
+      setDegradedReason(null);
+      setStageLabel(null);
+      setTruthLoading(false);
+      setTruthUpdating(false);
+      setForceApprox(false);
+      setRenderMode(isTauriRuntime() ? "truth" : "approx");
     } else if (isManualReload) {
       renderGenRef.current += 1;
-      clearDebounceTimer();
-      clearIdleSchedule();
-      renderedKeyRef.current = null;
-      inProgressKeyRef.current = null;
-      pendingBytesRef.current = null;
-      odPreviewController.invalidatePath(latestRef.current.odPath);
+      clearDebounce();
+      renderedTruthKeyRef.current = null;
+      inProgressTruthKeyRef.current = null;
+      setForceApprox(false);
+      setDegradedReason(null);
+      setTruthError(null);
+      setRenderMode(isTauriRuntime() ? "truth" : "approx");
     }
 
-    if (corruptError) {
-      clearDebounceTimer();
-      clearIdleSchedule();
-      inProgressKeyRef.current = null;
-      pendingBytesRef.current = null;
-      setLoading(false);
-      setUpdating(false);
-      setError(null);
+    if (!isTauriRuntime() || corruptError) {
+      clearDebounce();
+      if (corruptError && isTauriRuntime()) {
+        void cancelRender(docKey).catch(() => {});
+      }
       return;
     }
 
-    if (renderedKeyRef.current === targetCacheKey) {
+    if (forceApprox) {
+      clearDebounce();
       return;
     }
 
-    clearDebounceTimer();
-    clearIdleSchedule();
+    if (isAgentRunning) {
+      clearDebounce();
+      return;
+    }
 
+    if (renderedTruthKeyRef.current === targetCacheKey && !isManualReload) {
+      return;
+    }
+
+    clearDebounce();
     const gen = renderGenRef.current;
     const delayMs =
       isCrossDocSwitch || isManualReload
         ? 0
-        : latestRef.current.visible
-        ? 220
-        : 1000;
+        : visible
+        ? TRUTH_VISIBLE_DEBOUNCE_MS
+        : TRUTH_IDLE_DEBOUNCE_MS;
 
     if (delayMs === 0) {
-      void executeCompileAndRender(targetCacheKey, gen);
+      void executeTruthRender(targetCacheKey, gen, isManualReload);
     } else {
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
-        void executeCompileAndRender(targetCacheKey, gen);
+        void executeTruthRender(targetCacheKey, gen, false);
       }, delayMs);
     }
   }, [
     docIdentityKey,
+    docKey,
     targetCacheKey,
     corruptError,
     reloadNonce,
-    clearDebounceTimer,
-    clearIdleSchedule,
-    executeCompileAndRender,
-    hostRef,
-    resetViewportForDocSwitch,
+    isAgentRunning,
+    forceApprox,
+    visible,
+    clearDebounce,
+    executeTruthRender,
   ]);
 
-  // Effect 2: Handle visibility transitions (0ms flush / 0ms instant open) and agent pause release
+  // Effect 2: Flush pending truth render immediately when user switches to "页面" tab.
   useEffect(() => {
     const wasVisible = prevVisibleRef.current;
     prevVisibleRef.current = visible;
-
-    if (corruptError) return;
-
-    if (visible) {
-      if (debounceTimerRef.current !== null) {
-        clearDebounceTimer();
-        void executeCompileAndRender(targetCacheKey, renderGenRef.current);
-        return;
-      }
-
-      if (pendingBytesRef.current?.cacheKey === targetCacheKey) {
-        clearIdleSchedule();
-        const { bytes } = pendingBytesRef.current;
-        pendingBytesRef.current = null;
-        void applyBytesToDom(targetCacheKey, bytes, renderGenRef.current);
-        return;
-      }
-
-      if (renderedKeyRef.current === targetCacheKey) {
-        if (!wasVisible && pageCountRef.current > 0) {
-          requestAnimationFrame(() => {
-            const measured = measureNaturalSize();
-            if (!userAdjustedZoomRef.current) {
-              fitToWidth(measured.width || undefined);
-            }
-          });
-        }
-        return;
-      }
-
-      if (inProgressKeyRef.current !== targetCacheKey) {
-        void executeCompileAndRender(targetCacheKey, renderGenRef.current);
-      }
-      return;
-    }
+    if (!isTauriRuntime() || corruptError || forceApprox || isAgentRunning) return;
 
     if (
-      !isAgentRunning &&
-      pendingBytesRef.current?.cacheKey === targetCacheKey &&
-      idleHandleRef.current === null &&
-      inProgressKeyRef.current !== targetCacheKey
+      visible &&
+      !wasVisible &&
+      renderedTruthKeyRef.current !== targetCacheKey &&
+      inProgressTruthKeyRef.current !== targetCacheKey
     ) {
-      const { bytes } = pendingBytesRef.current;
-      scheduleBackgroundDomRender(
-        targetCacheKey,
-        bytes,
-        renderGenRef.current
-      );
+      clearDebounce();
+      void executeTruthRender(targetCacheKey, renderGenRef.current, false);
     }
   }, [
     visible,
+    corruptError,
+    forceApprox,
     isAgentRunning,
     targetCacheKey,
-    corruptError,
-    clearDebounceTimer,
-    clearIdleSchedule,
-    executeCompileAndRender,
-    applyBytesToDom,
-    scheduleBackgroundDomRender,
-    measureNaturalSize,
-    fitToWidth,
-    userAdjustedZoomRef,
+    clearDebounce,
+    executeTruthRender,
   ]);
 
-  // Effect 3: Unmount cleanup
   useEffect(() => {
     return () => {
       renderGenRef.current += 1;
-      clearDebounceTimer();
-      clearIdleSchedule();
+      clearDebounce();
+      if (isTauriRuntime()) {
+        void cancelRender(latestRef.current.docKey).catch(() => {});
+      }
     };
-  }, [clearDebounceTimer, clearIdleSchedule]);
+  }, [clearDebounce]);
+
+  const handleLoadStateChange = useCallback(
+    (s: { loading: boolean; updating: boolean; error: string | null }) => {
+      setSurfaceLoading(s.loading);
+      setSurfaceUpdating(s.updating);
+      if (s.error) {
+        setTruthError(s.error);
+        setRenderMode("approx");
+        setDegradedReason(s.error);
+      }
+    },
+    []
+  );
 
   const hiddenContainerProps = !visible
     ? ({
@@ -560,10 +488,37 @@ export function LiveOdDocxPreview({
       } as const)
     : {};
 
-  const scaledWidth =
-    naturalSize.width > 0 ? Math.ceil(naturalSize.width * zoom) : undefined;
-  const scaledHeight =
-    naturalSize.height > 0 ? Math.ceil(naturalSize.height * zoom) : undefined;
+  const isTruth = effectiveMode === "truth";
+  const engineBadgeLabel = isTruth
+    ? formatTruthRenderBadge({
+        engine: truthPdf?.engine ?? enginesStatus?.activeEngine?.kind,
+        engineVersion: truthPdf?.engineVersion ?? enginesStatus?.activeEngine?.version,
+        cached: truthPdf?.cached,
+        durationMs: truthPdf?.durationMs,
+      })
+    : "近似预览";
+
+  const activeLoading = isTruth
+    ? truthLoading || surfaceLoading
+    : approx.loading;
+  const activeUpdating = isTruth
+    ? truthUpdating || surfaceUpdating
+    : approx.updating;
+  const activePagesCount = isTruth ? truthPagesCount : approx.pageCount;
+  const activeCurrentPage = isTruth
+    ? truthCurrentPage
+    : approx.viewport.currentPage;
+  const activeZoom = isTruth ? truthMeasuredScale : approx.viewport.zoom;
+  const activeError = isTruth ? truthError : approx.error;
+
+  const approxScaledWidth =
+    approx.viewport.naturalSize.width > 0
+      ? Math.ceil(approx.viewport.naturalSize.width * approx.viewport.zoom)
+      : undefined;
+  const approxScaledHeight =
+    approx.viewport.naturalSize.height > 0
+      ? Math.ceil(approx.viewport.naturalSize.height * approx.viewport.zoom)
+      : undefined;
 
   return (
     <div
@@ -584,74 +539,146 @@ export function LiveOdDocxPreview({
           <LiveOdDocxToolbar
             fileName={fileName}
             activeStyleName={activeStyle.name}
-            error={error}
-            pageCount={pageCount}
-            currentPage={currentPage}
-            loading={loading}
-            updating={updating}
-            zoom={zoom}
-            naturalWidth={naturalSize.width}
-            onZoomOut={zoomOut}
-            onZoomReset={zoomReset}
-            onZoomIn={zoomIn}
-            onFitWidth={fitWidthAction}
+            mode={effectiveMode}
+            engineBadgeLabel={engineBadgeLabel}
+            degradedReason={degradedReason}
+            error={activeError}
+            pageCount={activePagesCount}
+            currentPage={activeCurrentPage}
+            loading={activeLoading}
+            updating={activeUpdating}
+            statusLabel={isTruth ? stageLabel : null}
+            zoom={activeZoom}
+            canFitWidth={
+              isTruth
+                ? activePagesCount > 0
+                : approx.viewport.naturalSize.width > 0
+            }
+            canSwitchToTruth={Boolean(isTauriRuntime() && enginesStatus?.available)}
+            onToggleMode={() => {
+              if (effectiveMode === "truth") {
+                setForceApprox(true);
+              } else {
+                setForceApprox(false);
+                if (renderedTruthKeyRef.current === targetCacheKey && truthPdf) {
+                  setRenderMode("truth");
+                } else {
+                  setReloadNonce((n) => n + 1);
+                }
+              }
+            }}
+            onZoomOut={() => {
+              if (isTruth) {
+                setTruthScaleMode(clampPdfZoom(truthMeasuredScale - PDF_ZOOM_STEP));
+              } else {
+                approx.viewport.zoomOut();
+              }
+            }}
+            onZoomReset={() => {
+              if (isTruth) {
+                setTruthScaleMode(1);
+              } else {
+                approx.viewport.zoomReset();
+              }
+            }}
+            onZoomIn={() => {
+              if (isTruth) {
+                setTruthScaleMode(clampPdfZoom(truthMeasuredScale + PDF_ZOOM_STEP));
+              } else {
+                approx.viewport.zoomIn();
+              }
+            }}
+            onFitWidth={() => {
+              if (isTruth) {
+                setTruthScaleMode("page-width");
+                setFitWidthNonce((n) => n + 1);
+              } else {
+                approx.viewport.fitWidthAction();
+              }
+            }}
             onReload={() => setReloadNonce((n) => n + 1)}
           />
 
           <div className="flex-1 min-h-0 relative overflow-hidden">
-            {visible && loading && pageCount === 0 && (
+            {visible && activeLoading && activePagesCount === 0 && (
               <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
                 <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                <span>正在调用 Rust 引擎编译并分页渲染 Word 文档...</span>
+                <span>
+                  {isTruth
+                    ? stageLabel ?? "正在调用本机引擎生成真值页面预览..."
+                    : "正在渲染近似 DOCX 预览..."}
+                </span>
               </div>
             )}
 
-            <div ref={scrollRef} className="h-full w-full overflow-auto py-8 px-6">
-              {error && (
-                <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
-                  {error}
-                </div>
-              )}
-
+            {isTruth ? (
+              <PdfJsSurface
+                pdfPath={truthPdf?.pdfPath ?? null}
+                resetKey={docIdentityKey}
+                reloadNonce={reloadNonce}
+                visible={visible}
+                scaleMode={truthScaleMode}
+                fitWidthNonce={fitWidthNonce}
+                onScaleChange={setTruthMeasuredScale}
+                onPagesCountChange={setTruthPagesCount}
+                onCurrentPageChange={setTruthCurrentPage}
+                onLoadStateChange={handleLoadStateChange}
+              />
+            ) : (
               <div
-                style={{
-                  width: scaledWidth ? `${scaledWidth}px` : undefined,
-                  height: scaledHeight ? `${scaledHeight}px` : undefined,
-                  margin: "0 auto",
-                  position: "relative",
-                  display: error ? "none" : undefined,
-                }}
+                ref={approx.viewport.scrollRef}
+                className="h-full w-full overflow-auto py-8 px-6"
               >
+                {approx.error && (
+                  <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
+                    {approx.error}
+                  </div>
+                )}
                 <div
                   style={{
-                    width:
-                      naturalSize.width > 0
-                        ? `${naturalSize.width}px`
-                        : undefined,
-                    transform: `scale(${zoom})`,
-                    transformOrigin: "top left",
-                    opacity: loading && pageCount === 0 ? 0 : 1,
+                    width: approxScaledWidth ? `${approxScaledWidth}px` : undefined,
+                    height: approxScaledHeight
+                      ? `${approxScaledHeight}px`
+                      : undefined,
+                    margin: "0 auto",
                     position: "relative",
+                    display: approx.error ? "none" : undefined,
                   }}
-                  className="transition-opacity duration-150"
                 >
-                  <div ref={hostRef} className="onedoc-docx-host select-text" />
                   <div
-                    ref={stagingRef}
-                    aria-hidden="true"
-                    className="onedoc-docx-host"
                     style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      visibility: "hidden",
-                      pointerEvents: "none",
-                      zIndex: -1,
+                      width:
+                        approx.viewport.naturalSize.width > 0
+                          ? `${approx.viewport.naturalSize.width}px`
+                          : undefined,
+                      transform: `scale(${approx.viewport.zoom})`,
+                      transformOrigin: "top left",
+                      opacity: approx.loading && approx.pageCount === 0 ? 0 : 1,
+                      position: "relative",
                     }}
-                  />
+                    className="transition-opacity duration-150"
+                  >
+                    <div
+                      ref={approx.viewport.hostRef}
+                      className="onedoc-docx-host select-text"
+                    />
+                    <div
+                      ref={approx.stagingRef}
+                      aria-hidden="true"
+                      className="onedoc-docx-host"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        visibility: "hidden",
+                        pointerEvents: "none",
+                        zIndex: -1,
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </>
       )}

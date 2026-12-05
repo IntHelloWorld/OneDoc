@@ -1,25 +1,43 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   ChevronDown,
   ChevronUp,
   FileOutput,
   FileText,
+  Loader2,
+  Maximize2,
   Paperclip,
   Search,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import { parsePdfPages } from "../../lib/docUtils";
+import {
+  clampPdfZoom,
+  MAX_PDF_ZOOM,
+  MIN_PDF_ZOOM,
+  PDF_ZOOM_STEP,
+} from "../../lib/renderDisplay";
 import { useAppStore } from "../../store/useAppStore";
+import {
+  PdfJsSurface,
+  type PdfFindSummary,
+  type PdfSurfaceLoadState,
+  type PdfZoomMode,
+} from "../pdf/PdfJsSurface";
 
 interface PdfPreviewPaneProps {
   filePath: string;
   fileName: string;
 }
 
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+const EMPTY_FIND_SUMMARY: PdfFindSummary = {
+  current: 0,
+  total: 0,
+  pending: false,
+  notFound: false,
+};
 
 export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const rawText = useAppStore((s) => s.rawText);
@@ -30,77 +48,42 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
   const showToast = useAppStore((s) => s.showToast);
 
   const [query, setQuery] = useState("");
-  const [onlyMatchedPages, setOnlyMatchedPages] = useState(false);
-  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [searchNonce, setSearchNonce] = useState(0);
+  const [searchBackward, setSearchBackward] = useState(false);
+  const [findSummary, setFindSummary] =
+    useState<PdfFindSummary>(EMPTY_FIND_SUMMARY);
+
+  const [zoomMode, setZoomMode] = useState<PdfZoomMode>("page-width");
+  const [measuredScale, setMeasuredScale] = useState(1);
+  const [fitWidthNonce, setFitWidthNonce] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [loadState, setLoadState] = useState<PdfSurfaceLoadState>({
+    loading: true,
+    updating: false,
+    error: null,
+  });
   const [importing, setImporting] = useState(false);
 
-  const pageCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
-
-  const pages = useMemo(() => parsePdfPages(rawText), [rawText]);
   const isAttached = attachedFiles.some((f) => f.path === filePath);
-
   const trimmedQuery = query.trim();
-  const pageMatches = useMemo(() => {
-    if (!trimmedQuery) return new Map<number, number>();
-    const re = new RegExp(escapeRegExp(trimmedQuery), "gi");
-    const map = new Map<number, number>();
-    for (const p of pages) {
-      const hits = p.text.match(re);
-      if (hits && hits.length > 0) {
-        map.set(p.pageNum, hits.length);
-      }
-    }
-    return map;
-  }, [pages, trimmedQuery]);
-
-  const matchedPageNums = useMemo(
-    () => pages.filter((p) => pageMatches.has(p.pageNum)).map((p) => p.pageNum),
-    [pages, pageMatches]
-  );
-
-  const totalMatchHits = useMemo(() => {
-    let sum = 0;
-    pageMatches.forEach((v) => {
-      sum += v;
-    });
-    return sum;
-  }, [pageMatches]);
 
   useEffect(() => {
     setQuery("");
-    setOnlyMatchedPages(false);
-    setActiveMatchIdx(0);
+    setSearchNonce(0);
+    setSearchBackward(false);
+    setFindSummary(EMPTY_FIND_SUMMARY);
+    setZoomMode("page-width");
+    setMeasuredScale(1);
+    setPageCount(0);
+    setCurrentPage(1);
+    setLoadState({ loading: true, updating: false, error: null });
   }, [filePath]);
 
-  useEffect(() => {
-    setActiveMatchIdx(0);
-  }, [trimmedQuery]);
-
-  const visiblePages = useMemo(() => {
-    if (!trimmedQuery || !onlyMatchedPages) return pages;
-    return pages.filter((p) => pageMatches.has(p.pageNum));
-  }, [pages, trimmedQuery, onlyMatchedPages, pageMatches]);
-
-  const activeMatchedPageNum =
-    matchedPageNums.length > 0
-      ? matchedPageNums[
-          ((activeMatchIdx % matchedPageNums.length) + matchedPageNums.length) %
-            matchedPageNums.length
-        ]
-      : null;
-
-  const jumpMatchedPage = (delta: number) => {
-    if (matchedPageNums.length === 0) return;
-    const nextIdx =
-      (((activeMatchIdx + delta) % matchedPageNums.length) +
-        matchedPageNums.length) %
-      matchedPageNums.length;
-    setActiveMatchIdx(nextIdx);
-    const targetPage = matchedPageNums[nextIdx];
-    pageCardRefs.current[targetPage]?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+  const stepSearch = (backward: boolean) => {
+    if (!trimmedQuery) return;
+    setSearchBackward(backward);
+    setSearchNonce((n) => n + 1);
   };
 
   const handleToggleAttach = () => {
@@ -122,29 +105,17 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
     }
   };
 
-  const renderHighlightedParagraph = (text: string) => {
-    if (!trimmedQuery) return text;
-    const splitRe = new RegExp(`(${escapeRegExp(trimmedQuery)})`, "gi");
-    const exactRe = new RegExp(`^${escapeRegExp(trimmedQuery)}$`, "i");
-    const parts = text.split(splitRe);
-    return parts.map((part, idx) =>
-      exactRe.test(part) ? (
-        <mark
-          key={idx}
-          className="bg-amber-200/85 text-zinc-900 rounded-[2px] px-0.5"
-        >
-          {part}
-        </mark>
-      ) : (
-        <span key={idx}>{part}</span>
-      )
-    );
-  };
+  const findCounterText = !trimmedQuery
+    ? ""
+    : findSummary.pending
+    ? "..."
+    : findSummary.notFound || findSummary.total === 0
+    ? "0/0"
+    : `${findSummary.current}/${findSummary.total}`;
 
   return (
     <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F3F5]">
-      {/* Top toolbar */}
-      <div className="no-print @container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
+      <div className="no-print @container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-50/80 text-rose-700 border border-rose-200/70 shrink-0">
             <FileText className="w-3 h-3" />
@@ -158,14 +129,59 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
           >
             {fileName}
           </span>
-          <span className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0">
-            共 {pages.length} 页
-          </span>
+          {pageCount > 0 && (
+            <span className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0">
+              {currentPage > 0 ? `${currentPage} / ${pageCount}` : `共 ${pageCount} 页`}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Quick search inside PDF */}
-          <div className="flex items-center gap-1 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg px-2 py-1 focus-within:bg-white focus-within:border-indigo-400 transition-all w-44 @min-[820px]:w-56">
+          <div className="hidden @min-[700px]:flex items-center gap-0.5 bg-[#FAFAFB] border border-zinc-200/80 rounded-lg px-1 py-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setZoomMode(clampPdfZoom(measuredScale - PDF_ZOOM_STEP))
+              }
+              disabled={measuredScale <= MIN_PDF_ZOOM + 0.01}
+              title="缩小"
+              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white disabled:opacity-35 cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomMode(1)}
+              title="恢复 100% 缩放"
+              className="px-1.5 text-[11px] font-medium text-zinc-600 hover:text-zinc-900 tabular-nums cursor-pointer"
+            >
+              {Math.round(measuredScale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setZoomMode(clampPdfZoom(measuredScale + PDF_ZOOM_STEP))
+              }
+              disabled={measuredScale >= MAX_PDF_ZOOM - 0.01}
+              title="放大"
+              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white disabled:opacity-35 cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoomMode("page-width");
+                setFitWidthNonce((n) => n + 1);
+              }}
+              title="适应宽度"
+              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white cursor-pointer"
+            >
+              <Maximize2 className="w-3 h-3" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg px-2 py-1 focus-within:bg-white focus-within:border-indigo-400 transition-all w-44 @min-[880px]:w-56">
             <Search className="w-3 h-3 text-zinc-400 shrink-0" />
             <input
               type="text"
@@ -174,7 +190,7 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  jumpMatchedPage(e.shiftKey ? -1 : 1);
+                  stepSearch(e.shiftKey);
                 } else if (e.key === "Escape") {
                   setQuery("");
                 }
@@ -185,22 +201,22 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             {trimmedQuery && (
               <>
                 <span className="text-[10px] text-zinc-500 tabular-nums shrink-0">
-                  {totalMatchHits} 处
+                  {findCounterText}
                 </span>
                 <button
                   type="button"
-                  onClick={() => jumpMatchedPage(-1)}
-                  disabled={matchedPageNums.length === 0}
-                  title="上一匹配页"
+                  onClick={() => stepSearch(true)}
+                  disabled={findSummary.total === 0}
+                  title="上一匹配"
                   className="p-0.5 text-zinc-400 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
                 >
                   <ChevronUp className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => jumpMatchedPage(1)}
-                  disabled={matchedPageNums.length === 0}
-                  title="下一匹配页"
+                  onClick={() => stepSearch(false)}
+                  disabled={findSummary.total === 0}
+                  title="下一匹配"
                   className="p-0.5 text-zinc-400 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
                 >
                   <ChevronDown className="w-3 h-3" />
@@ -217,20 +233,6 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             )}
           </div>
 
-          {trimmedQuery && (
-            <button
-              type="button"
-              onClick={() => setOnlyMatchedPages((v) => !v)}
-              className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
-                onlyMatchedPages
-                  ? "bg-indigo-50 border-indigo-200 text-indigo-700"
-                  : "bg-white border-zinc-200/80 text-zinc-600 hover:text-zinc-900"
-              }`}
-            >
-              仅匹配页
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleToggleAttach}
@@ -246,10 +248,10 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             ) : (
               <Paperclip className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="hidden @min-[780px]:inline">
+            <span className="hidden @min-[820px]:inline">
               {isAttached ? "已引用为参考资料" : "@引用为参考资料"}
             </span>
-            <span className="@min-[780px]:hidden">
+            <span className="@min-[820px]:hidden">
               {isAttached ? "已引用" : "@引用"}
             </span>
           </button>
@@ -259,75 +261,47 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             disabled={importing}
             onClick={() => void handleImportEditable()}
             title="将 PDF 提取文本导入为可编辑的 OneDoc 文档"
-            className="flex items-center gap-1.5 px-2.5 @min-[740px]:px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer shrink-0"
+            className="flex items-center gap-1.5 px-2.5 @min-[760px]:px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer shrink-0"
           >
             <FileOutput className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @min-[740px]:inline">导入为可编辑文档</span>
-            <span className="@min-[740px]:hidden">导入编辑</span>
+            <span className="hidden @min-[760px]:inline">导入为可编辑文档</span>
+            <span className="@min-[760px]:hidden">导入编辑</span>
           </button>
         </div>
       </div>
 
-      {/* Scrollable PDF page cards */}
-      <div className="flex-1 min-h-0 overflow-auto py-8 px-6">
-        <div className="max-w-[780px] mx-auto space-y-6">
-          {visiblePages.length === 0 ? (
-            <div className="bg-white rounded-[2px] shadow-[0_1px_3px_rgba(15,23,42,0.06),0_12px_32px_-8px_rgba(15,23,42,0.08)] ring-1 ring-zinc-900/[0.04] p-12 text-center text-sm text-zinc-400">
-              {trimmedQuery
-                ? `未在「${fileName}」中找到“${trimmedQuery}”`
-                : "未从该 PDF 文件中提取到可读文本内容。"}
+      <div className="flex-1 min-h-0 relative overflow-hidden">
+        {(loadState.loading || loadState.updating) &&
+          pageCount === 0 &&
+          !loadState.error && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              <span>正在加载 PDF 页面...</span>
             </div>
-          ) : (
-            visiblePages.map((page) => {
-              const hitCount = pageMatches.get(page.pageNum) ?? 0;
-              const isFocusedMatch = activeMatchedPageNum === page.pageNum;
-              const paragraphs = page.text
-                .split(/\n{2,}/)
-                .map((p) => p.trim())
-                .filter(Boolean);
-
-              return (
-                <article
-                  key={page.pageNum}
-                  ref={(el) => {
-                    pageCardRefs.current[page.pageNum] = el as HTMLDivElement | null;
-                  }}
-                  className={`bg-white rounded-[2px] shadow-[0_1px_3px_rgba(15,23,42,0.06),0_12px_32px_-8px_rgba(15,23,42,0.08)] ring-1 transition-all px-10 py-8 sm:px-14 sm:py-11 select-text ${
-                    isFocusedMatch
-                      ? "ring-indigo-400/80 shadow-[0_0_0_3px_rgba(99,102,241,0.09)]"
-                      : "ring-zinc-900/[0.04]"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 pb-3 mb-5 border-b border-zinc-100 select-none">
-                    <span className="text-[11px] font-medium text-zinc-400 tabular-nums">
-                      第 {page.pageNum} 页
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {hitCount > 0 && (
-                        <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70 tabular-nums">
-                          {hitCount} 处匹配
-                        </span>
-                      )}
-                      <span className="text-[11px] text-zinc-300 tabular-nums">
-                        {page.text.length} 字
-                      </span>
-                    </div>
-                  </div>
-
-                  {paragraphs.length > 0 ? (
-                    <div className="space-y-3 text-[13.5px] leading-[1.8] text-zinc-800 whitespace-pre-wrap break-words">
-                      {paragraphs.map((para, idx) => (
-                        <p key={idx}>{renderHighlightedParagraph(para)}</p>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs italic text-zinc-400">（空白页）</p>
-                  )}
-                </article>
-              );
-            })
           )}
-        </div>
+
+        {loadState.error && (
+          <div className="absolute inset-x-0 top-6 z-20 px-6 pointer-events-none">
+            <div className="max-w-lg mx-auto p-4 rounded-xl bg-rose-50/95 border border-rose-200/80 text-xs text-rose-700 leading-relaxed pointer-events-auto">
+              {loadState.error}
+            </div>
+          </div>
+        )}
+
+        <PdfJsSurface
+          pdfPath={filePath}
+          resetKey={filePath}
+          scaleMode={zoomMode}
+          fitWidthNonce={fitWidthNonce}
+          searchQuery={query}
+          searchNonce={searchNonce}
+          searchBackward={searchBackward}
+          onScaleChange={setMeasuredScale}
+          onPagesCountChange={setPageCount}
+          onCurrentPageChange={setCurrentPage}
+          onFindStateChange={setFindSummary}
+          onLoadStateChange={setLoadState}
+        />
       </div>
     </main>
   );

@@ -96,8 +96,8 @@ export function TitleBar() {
     ? [{ id: "source", label: "源码" }]
     : isRichSemanticDoc
     ? [
-        { id: "preview", label: "语义编辑" },
-        { id: "docx_preview", label: "DOCX 预览" },
+        { id: "preview", label: "编辑" },
+        { id: "docx_preview", label: "页面" },
         { id: "split", label: "分屏" },
         { id: "source", label: "源码" },
       ]

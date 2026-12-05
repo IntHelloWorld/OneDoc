@@ -45,6 +45,7 @@ pub fn run() {
             commands::document::check_installed_fonts,
             commands::document::extract_pdf_text,
             commands::document::open_external_url,
+            commands::document::open_local_file,
             commands::render::render_docx_pdf,
             commands::render::cancel_render,
             commands::render::get_render_engines,

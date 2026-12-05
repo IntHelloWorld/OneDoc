@@ -118,6 +118,67 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_local_open_path(path: &str) -> Result<&Path, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("文件路径不能为空".to_string());
+    }
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("安全限制：禁止通过系统默认程序打开 UNC 网络共享路径".to_string());
+    }
+    let p = Path::new(trimmed);
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "docx" | "dotx" | "pdf" | "od") {
+        return Err("仅支持通过系统关联程序打开 .docx / .dotx / .pdf / .od 文档文件".to_string());
+    }
+    if !p.is_file() {
+        return Err(format!("目标文件不存在或不是常规文件: {trimmed}"));
+    }
+    Ok(p)
+}
+
+#[tauri::command]
+pub fn open_local_file(path: String) -> Result<(), String> {
+    let clean = validate_local_open_path(&path)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        common::fs_io::hidden_program("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:ONEDOC_OPEN_PATH",
+            ])
+            .env("ONEDOC_OPEN_PATH", clean.as_os_str())
+            .spawn()
+            .map_err(|e| format!("无法调用系统关联程序打开文件: {e}"))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(clean)
+            .spawn()
+            .map_err(|e| format!("无法调用系统关联程序打开文件: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(clean)
+            .spawn()
+            .map_err(|e| format!("无法调用系统关联程序打开文件: {e}"))?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +192,30 @@ mod tests {
         assert!(validate_external_url("http://127.0.0.1:53692/callback").is_ok());
         assert!(validate_external_url("file:///C:/Windows/System32").is_err());
         assert!(validate_external_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn test_validate_local_open_path() {
+        let tmp = TempTestDir::new("onedoc_cmd_open_local_file");
+        let docx_path = tmp.path().join("sample.DOCX");
+        let pdf_path = tmp.path().join("sample.pdf");
+        let exe_path = tmp.path().join("payload.exe");
+        let ps1_path = tmp.path().join("script.ps1");
+        std::fs::write(&docx_path, b"PK\x03\x04").unwrap();
+        std::fs::write(&pdf_path, b"%PDF-1.7").unwrap();
+        std::fs::write(&exe_path, b"MZ").unwrap();
+        std::fs::write(&ps1_path, b"echo hi").unwrap();
+
+        assert!(validate_local_open_path("").is_err());
+        assert!(validate_local_open_path(r"\\fileserver\share\doc.docx").is_err());
+        assert!(validate_local_open_path("//fileserver/share/doc.docx").is_err());
+        assert!(
+            validate_local_open_path(&tmp.path().join("missing.docx").to_string_lossy()).is_err()
+        );
+        assert!(validate_local_open_path(&exe_path.to_string_lossy()).is_err());
+        assert!(validate_local_open_path(&ps1_path.to_string_lossy()).is_err());
+        assert!(validate_local_open_path(&docx_path.to_string_lossy()).is_ok());
+        assert!(validate_local_open_path(&pdf_path.to_string_lossy()).is_ok());
     }
 
     #[tokio::test]

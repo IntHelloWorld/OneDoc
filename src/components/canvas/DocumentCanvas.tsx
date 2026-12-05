@@ -189,8 +189,8 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                     实时真 DOCX 预览需要桌面端引擎
                   </h3>
                   <p className="text-xs text-zinc-500 leading-relaxed">
-                    当前处于浏览器预览环境，无法调用本地 Rust OOXML 引擎实时编译
-                    Word 文档。请在 Tauri 桌面端中使用此视图，或切回「语义编辑」。
+                    当前处于浏览器预览环境，无法调用本地排版引擎渲染真实
+                    页面预览。请在 Tauri 桌面端中使用此视图，或切回「编辑」。
                   </p>
                 </div>
                 <button
@@ -198,7 +198,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                   onClick={() => setViewMode("preview")}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
                 >
-                  <span>返回语义编辑</span>
+                  <span>返回编辑</span>
                 </button>
               </div>
             </div>
@@ -341,7 +341,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         <div className="flex items-center gap-2.5 shrink-0">
           {effectiveViewMode === "docx_preview" ? (
             <span className="hidden lg:inline text-zinc-400">
-              本地 Rust 引擎实时编译预览 · 与导出 .docx 一致
+              真值页面预览 · 与系统 Word / WPS 导出一致
             </span>
           ) : (
             <>

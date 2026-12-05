@@ -4,15 +4,15 @@
 
 ---
 
-## 1. Tauri Commands Contract (46 Active Commands)
+## 1. Tauri Commands Contract (47 Active Commands)
 
 ### 1.1 Auto-Verified Command Index
 
 <!-- AUTO-GEN:IPC-COMMANDS -->
-> **Auto-verified Tauri Commands Index (46 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_style_ods` · `inspect_docx_paragraphs` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `render_docx_pdf` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `watch_workspace` · `write_od_file` · `write_text_file`
+> **Auto-verified Tauri Commands Index (47 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_style_ods` · `inspect_docx_paragraphs` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `open_local_file` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `render_docx_pdf` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `watch_workspace` · `write_od_file` · `write_text_file`
 <!-- /AUTO-GEN:IPC-COMMANDS -->
 
-> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **46 == 46** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
+> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **47 == 47** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
 
 ### 1.2 Commands by Domain
 
@@ -79,7 +79,7 @@
 | `extract_docx_text` | `async` (`spawn_blocking`) | `path` | `string` | Safely extracts plain text from an external `.docx` |
 | `extract_pdf_text` | `async` (`spawn_blocking`) | `path` | `string` | Extracts readable text from `.pdf` via pure-Rust `lopdf` |
 
-#### F. Pi Sidecar Supervision & External Browser Launch (5 Commands · [sidecarApi.ts](../../src/lib/tauri/sidecarApi.ts) & [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
+#### F. Pi Sidecar Supervision & External Launch (6 Commands · [sidecarApi.ts](../../src/lib/tauri/sidecarApi.ts) & [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -88,12 +88,13 @@
 | `pi_send_command` | `async` | `commandJson`, `expectedInstanceId?` | `number` (`deliveredInstanceId`) | Writes one JSONL line to Sidecar stdin; when `expectedInstanceId` is given, rejects mismatches with `[SIDECAR_INSTANCE_MISMATCH]` and **MUST NOT auto-restart** |
 | `pi_stop_sidecar` | `async` | None | `void` | Stops child process with a 3s bounded wait; if kill or wait times out while alive, retains handle and returns `[SIDECAR_STOP_FAILED]` |
 | `open_external_url` | Sync | `url` | `void` | Permits `http://` and `https://` only; on Windows, passes URL via `$env:ONEDOC_OPEN_URL` to hidden PowerShell `Start-Process` to eliminate shell injection and `&` truncation |
+| `open_local_file` | Sync | `path` | `void` | Rejects empty and UNC (`\\`/`//`) paths, verifies an existing regular file (`is_file()`), and allowlists `.docx`/`.dotx`/`.pdf`/`.od` extensions; on Windows passes path via `$env:ONEDOC_OPEN_PATH` to hidden PowerShell `Start-Process` (`open` on macOS, `xdg-open` on Linux) |
 
 #### G. Truth Preview Worker & Render Cache (3 Commands · [renderApi.ts](../../src/lib/tauri/renderApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
-| `render_docx_pdf` | `async` | `request: RenderDocxPdfRequest` | `RenderDocxPdfResult` | Coalesces per `docKey` (retaining only latest unstarted job), compiles `.od` via `docx_compiler` (`One DOCX`) or validates external `.docx` (rejecting OLE2 encrypted headers and forcing `fields: "none"`), checks bounded LRU `<app_data_dir>/render-cache/`, and renders via pool-1 `onedoc.exe --render-worker` (`Word`/`WPS` COM or `LibreOffice`); returns local `pdfPath` without Base64 |
+| `render_docx_pdf` | `async` | `request: RenderDocxPdfRequest` | `RenderDocxPdfResult` | Coalesces per `docKey` (retaining only latest unstarted job), compiles `.od` via `docx_compiler` (`One DOCX`) or validates external `.docx` (rejecting OLE2 encrypted headers and forcing `fields: "none"`), checks bounded LRU `<app_data_dir>/render-cache/`, and renders via pool-1 `onedoc.exe --render-worker` (`Word`/`WPS` COM or `LibreOffice`); returns local `pdfPath` consumed via Tauri Asset Protocol `convertFileSrc` without Base64 |
 | `cancel_render` | `async` | `docKey`, `requestId?` | `CancelRenderResult` | Drops queued job for `docKey` if pending and kills active worker + tracked Office PIDs if matching in-flight job without tripping circuit breaker |
 | `get_render_engines` | `async` (`spawn_blocking`) | None | `RenderEnginesStatus` | Probes Windows `HKCR\.docx` default host (`Word` vs `WPS`) via `winreg`, `LibreOffice` fallback, and active circuit-breaker state |
 

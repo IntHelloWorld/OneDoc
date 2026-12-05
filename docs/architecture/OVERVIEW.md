@@ -14,7 +14,7 @@ flowchart TD
     APP["App.tsx (56L Thin Shell)"]
     HOOKS["src/hooks/* (useWorkspaceSync / useGlobalShortcuts / useJumpToBlock)"]
     UI_COMMON["components/common/* (ModalDialog / FormControls / ColorPickerField)"]
-    UI_FEAT["Feature Modules (titlebar / sidebar / canvas / preview / docx / style-studio / settings / agent)"]
+    UI_FEAT["Feature Modules (titlebar / sidebar / canvas / preview / docx / pdf / style-studio / settings / agent)"]
   end
 
   subgraph FE_STATE["Frontend State & Agent Orchestration"]
@@ -97,7 +97,7 @@ flowchart TD
 | **L0** | `models` | [models/mod.rs](../../src-tauri/src/models/mod.rs) | Domain and IPC DTO models (`document`, `style`, `ipc`) enforcing zero-`null` `Option<T>` wire serialization |
 | **L0** | `common` | [common/mod.rs](../../src-tauri/src/common/mod.rs) | Domain-agnostic utilities: pure-Rust FIPS 180-4 SHA-256 (`crypto`), atomic writes (`fs_io`), unified image policy & BMP/raster magic-byte sniffing (`image`), ZIP security guard (`zip_guard`), and XML/text helpers (`xml` / `text`) |
 
-> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, plus Windows-target-only `winreg`, `windows` (`0.62`), `windows-core`, and `windows-implement` — zero C, C++, or CMake build dependencies.
+> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2 (`protocol-asset`), `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, plus Windows-target-only `winreg`, `windows` (`0.62`), `windows-core`, and `windows-implement` — zero C, C++, or CMake build dependencies.
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 
@@ -107,7 +107,7 @@ flowchart TD
 - **Subsystem roles:**
   - `src/types/`: TypeScript contracts aligned with Rust `models` and `@onedoc/agent-protocol`.
   - `src/presets/`: 4 built-in style presets (`stylePresets.ts`), color palette (`colorPalette.ts`), and welcome document (`welcomeDocument.ts`).
-  - `src/lib/`: Pure subsystems (`odxml/`, `numbering/`, `markdown/`, `style/`, `paginator/`, `workspace/`, `crypto/canonicalHash.ts`, `imagePolicy.ts`, `assertNever.ts`, `docDiff.ts`, `docLinter.ts`, `docSearch.ts`, `docUtils.ts`, `pathUtils.ts`), IPC bridges (`tauri/*`), live preview controller (`odPreviewController.ts`), provider helpers (`providerUtils.ts`), and Agent client/tool executors (`agent/*`).
+  - `src/lib/`: Pure subsystems (`odxml/`, `numbering/`, `markdown/`, `style/`, `paginator/`, `workspace/`, `crypto/canonicalHash.ts`, `imagePolicy.ts`, `assertNever.ts`, `docDiff.ts`, `docLinter.ts`, `docSearch.ts`, `docUtils.ts`, `pathUtils.ts`, `renderDisplay.ts`), IPC bridges (`tauri/*`), live preview controller (`odPreviewController.ts`), provider helpers (`providerUtils.ts`), and Agent client/tool executors (`agent/*`).
   - `src/store/`, `src/hooks/`, `src/components/`: See [FRONTEND_AND_STATE.md](./FRONTEND_AND_STATE.md).
 
 ### 2.3 Pi Agent Sidecar Architecture (`agent-sidecar/`)
@@ -128,16 +128,16 @@ An isolated Node.js ESM service (built artifact `agent-sidecar/dist/server.js`, 
 ```mermaid
 flowchart LR
   AST["Active DocDocument + effectiveStyle + odAssets"] --> FAST["Channel 1: Fast AST-to-CSS\nPagedPreview + style/cssMapper"]
-  AST --> LIVE["Channel 2: Live True DOCX\nLiveOdDocxPreview -> compile_od_preview_base64\n-> docx-preview + lib/paginator"]
+  AST --> LIVE["Channel 2: Truth-First Page Preview\nLiveOdDocxPreview -> render_docx_pdf -> PdfJsSurface\n(fallback: useApproxDocxFallback -> docx-preview + paginator)"]
   SRC["ODXML / Markdown / Text Source"] <-->|"Bidirectional Sync"| AST
   SRC --> CM["CodeMirror 6 (CodeEditor)\nsource / split ViewMode"]
-  EXT_DOCX["External .docx (Read-Only)"] --> DOCX_PANE["Channel 3a: DocxPreviewPane\nread_file_base64 -> docx-preview"]
-  EXT_PDF["External .pdf (Read-Only)"] --> PDF_PANE["Channel 3b: PdfPreviewPane\nNative PDF View + Import to .od"]
+  EXT_DOCX["External .docx (Read-Only)"] --> DOCX_PANE["Channel 3a: DocxPreviewPane\nrender_docx_pdf (fields='none') -> PdfJsSurface\n(+ Approx Fallback & open_local_file)"]
+  EXT_PDF["External .pdf (Read-Only)"] --> PDF_PANE["Channel 3b: PdfPreviewPane\nPdfJsSurface (convertFileSrc + Search) + Import to .od"]
 ```
 
 1. **Fast Channel (Interactive AST → CSS Paper Canvas):** [PagedPreview.tsx](../../src/components/preview/PagedPreview.tsx) + [cssMapper.ts](../../src/lib/style/cssMapper.ts) project `DocBlock[]` and atomically derived `effectiveStyle` into millimeter-proportioned paper sheets for 60fps style tuning, inline editing (`BlockInlineEditor`), block-level Agent Diff review (`DiffReviewBlock`), and `@media print` browser print fallback.
-2. **Live True-DOCX Channel (`.od` High-Fidelity Word Preview):** [LiveOdDocxPreview.tsx](../../src/components/canvas/LiveOdDocxPreview.tsx) computes a composite content/style/asset cache key via [odPreviewController.ts](../../src/lib/odPreviewController.ts), invokes `compile_od_preview_base64` in Rust memory, and renders via double-buffered staging DOM + `docx-preview` + [src/lib/paginator/](../../src/lib/paginator/index.ts) for exact pagination and Word field-code fidelity, supporting background pre-mounting on desktop to avoid view-switch flicker.
-3. **External Read-Only & Source Channels:** External `.docx` files render in [DocxPreviewPane.tsx](../../src/components/docx/DocxPreviewPane.tsx) via `read_file_base64` + `docx-preview` + [useDocxViewport.ts](../../src/components/canvas/useDocxViewport.ts) (with actions for `DocxPatchModal`, style extraction, or `.od` conversion); external `.pdf` files preview in [PdfPreviewPane.tsx](../../src/components/docx/PdfPreviewPane.tsx) with `.od` import; [CodeEditor.tsx](../../src/components/CodeEditor.tsx) (CodeMirror 6) powers ODXML, Markdown, and plain-text source/split editing.
+2. **Truth-First Page Preview Channel (`.od` High-Fidelity Preview):** [LiveOdDocxPreview.tsx](../../src/components/canvas/LiveOdDocxPreview.tsx) coalesces updates by content/style/asset key ([odPreviewController.ts](../../src/lib/odPreviewController.ts)), defers background renders while Agent streams (`1500ms` idle debounce when hidden, `400ms` when visible, `0ms` on open/reload), calls `render_docx_pdf` (`render_service` COM/LibreOffice worker + LRU PDF cache), and presents the PDF via double-buffered offline [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) (`pdfjs-dist` worker bundled with Vite `?url` + Tauri Asset Protocol `convertFileSrc`). When no truth engine is available or circuit-broken, [useApproxDocxFallback.ts](../../src/components/canvas/useApproxDocxFallback.ts) smoothly degrades to `compile_od_preview_base64` + `docx-preview` + [src/lib/paginator/](../../src/lib/paginator/index.ts).
+3. **External Read-Only & Source Channels:** External `.docx` files render in [DocxPreviewPane.tsx](../../src/components/docx/DocxPreviewPane.tsx) via truth-first `render_docx_pdf` (`fields: "none"`) + [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) with smooth `docx-preview` approximate fallback, `open_local_file` system-app launch, `DocxPatchModal`, style extraction, and `.od` conversion; external `.pdf` files render natively in [PdfPreviewPane.tsx](../../src/components/docx/PdfPreviewPane.tsx) via [PdfJsSurface.tsx](../../src/components/pdf/PdfJsSurface.tsx) (`PDFFindController` search, zoom/page tracking, `@`-reference, and `.od` import); [CodeEditor.tsx](../../src/components/CodeEditor.tsx) (CodeMirror 6) powers ODXML, Markdown, and plain-text source/split editing.
 
 ---
 

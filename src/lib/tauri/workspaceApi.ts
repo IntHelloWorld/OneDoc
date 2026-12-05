@@ -111,3 +111,7 @@ export async function createSampleWorkspace(
 export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
 }
+
+export async function openLocalFile(path: string): Promise<void> {
+  return invoke<void>("open_local_file", { path });
+}
