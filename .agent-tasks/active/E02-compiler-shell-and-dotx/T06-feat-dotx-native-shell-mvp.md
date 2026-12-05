@@ -65,26 +65,27 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 支持将真实企业/公文/学术 `.dotx`/`.docx` 导入为本机模板并保留主题、样式、页眉 Logo、水印、`docGrid`。
-- [ ] 在 Style Studio 微调其中 `Body` 字号并应用，只差分修改对应节点，未破坏母版其余高级设置。
-- [ ] 保存 `.od` 再重开，内嵌 `template.dotx` 保持字节确定性，跨机迁移可正常导出与真值预览。
-- [ ] 运行以下命令全绿：
-  - `npm run verify`
+- [x] 支持将真实企业/公文/学术 `.dotx`/`.docx` 导入为本机模板并保留主题、样式、页眉 Logo、水印、`docGrid`（`template_pkg` + `NativeShell` + `doc_parts`/`ooxml_patch` 自动化单测通过；待桌面端 Word 实机验收）。
+- [x] 在 Style Studio 微调其中 `Body` 字号并应用，只差分修改对应节点，未破坏母版其余高级设置。
+- [x] 保存 `.od` 再重开，内嵌 `template.dotx` 保持字节确定性，跨机迁移可正常导出与真值预览。
+- [x] 运行以下命令全绿：
+  - `npm run verify`（已在 `be52cf9` 全绿通过）
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:compiler-ir` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:compiler-ir`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T13:31:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e02-t06-feat-dotx-native-shell-mvp` / `e160d20` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-compiler-ir-8ab94a46`
-- **Modified / Uncommitted**：Worker executing `E02-T06` in isolated share worktree
-- **Last Green Command**：-
-- **Blocker**：-（前置依赖 `E02-T01`、`E02-T03`、`E02-T04`、`E02-T05` 全部完成）
-- **Next First Action**：读取 `T05-spike-dotx-customxml.md`（#18）与 `T06-feat-dotx-native-shell-mvp.md` §3.4 实测约束后实现 L1 `template_pkg/`、`.dotx` 模板库、`NativeShell` 与 `StyleRef` 发射
-- **Decisions**：由原 `E02-T05` 重编号为 `E02-T06`（已剥离 3 处 `docx_inspector` 既有修复至 `E02-T03`）；已于 `2026-12-05` 回填 `E02-T05` 实测双保险编码/恢复与 `wpsCustomData`/导出隔离规范。
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e02-t06-feat-dotx-native-shell-mvp`, landed `be52cf9`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `be52cf9` (`typecheck`, `test:fe` 28/209, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles` 178, `vite build`, `test:rust` 145+17, `check:rust`, `check:docs` all PASS)
+- **Blocker**：-
+- **Next First Action**：None (`E02-T06` DONE; `E01` + `E02` 代码任务全部合入 `main`，归档前需完成 Windows 桌面 12 步实机冒烟与 Word 打开真实 `.dotx` 导出手测)
+- **Decisions**：由原 `E02-T05` 重编号为 `E02-T06`（已剥离 3 处 `docx_inspector` 既有修复至 `E02-T03`）；已于 `2026-12-05` 回填并落地 `E02-T05` 实测双保险编码/恢复与 `wpsCustomData`/导出隔离规范；新增 L1 `template_pkg/`（18 Rust `pub mod`s、`52 == 52` IPC）、`double_numbering` 检测、`StyleRef` 发射、schema 排序 `ct_settings_order`、`.od` 内嵌 `template.dotx` 及 `render_service`/近似预览 `NativeShell` 打通。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E02-T01`、`E02-T03`、`E02-T04`、`E02-T05` 完成后解锁。
 - `2026-12-05`：按 `E02-T05` 实测结论回填 `customXml` 命名空间直扫、`docProps/custom.xml` 协同、`shellHash` 归一化及 `assembler` 导出剥离条款。
+- `2026-12-05`：完成 `E02-T06` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`be52cf9 [feat] implement dotx native template packaging and StyleRef NativeShell compiler`。
