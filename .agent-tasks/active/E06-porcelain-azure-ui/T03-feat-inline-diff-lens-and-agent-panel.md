@@ -48,23 +48,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 纸面 AI 修订段落呈现晴空蓝细边 + 悬浮 Lens + 翠绿/绯红 Diff；`AgentPanel` 与 `FindReplaceBar` 全面去框去紫。
-- [ ] 运行 `npm run verify` 全绿。
-- [ ] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（覆盖 Diff 接受/拒绝/对比切换、流式回复折叠工具胶囊、分屏态查找替换条交互），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T03/`。
+- [x] 纸面 AI 修订段落呈现晴空蓝细边 + 悬浮 Lens + 翠绿/绯红 Diff；`AgentPanel` 与 `FindReplaceBar` 全面去框去紫。
+- [x] 运行 `npm run verify` 全绿。
+- [x] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（覆盖 Diff 接受/拒绝/对比切换、流式回复折叠工具胶囊、分屏态查找替换条交互），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T03/`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
-- **Blocker**：-
-- **Next First Action**：待 `E06-T01` 与 `E06-T02` 合入 `main` 后切出 `task/e06-t03-inline-diff-agent-panel` 开展改造。
+- **Claimant / Session**：`DONE (b6be9fa)`
+- **Claimed At**：`2026-12-06T01:59:45+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`b6be9fa` from `e158486`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 WebView2 CDP（PASS，证据存 `.agent-acceptance/2026-12-06-E06-T03/`）
+- **Blocker**：无
+- **Next First Action**：`E06-T03` 已落地 `main`；待同波次 `E06-T04` 修复重审并合入 `main` 后启动 `E06` Tier 2 全链路验收与归档。
 - **Decisions**：纸面直接托管内联审阅浮窗与翠绿/绯红 Diff，右侧 AI 面板保持轻量修订摘要与开放式对话流。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E06-porcelain-azure-ui` 展开）。
+- `2026-12-06`：完成纸面内联 AI Diff Lens（晴空蓝发光细边、右上角白底悬浮 `接受 ⏎ / 拒绝 Esc / 对比 ↗` 浮窗、翠绿/绯红行内标记及编辑态/模态栈安全按键门控）、开放式无边框 `AgentPanel`（`OneDocAiPrismIcon`、`#EEF1F5` 气泡、`24px` 淡蓝推理胶囊、精简 `PendingDiffStrip` 与 `AgentComposer` 流光输入卡）及浮动右上角 `FindReplaceBar` 并落地 `main`（`b6be9fa [feat] add inline AI diff lens, borderless AgentPanel, and floating find bar`）。`npm run verify` 全绿（34 Vitest 文件 / 236 测试、33 Sidecar + RPC smoke、53 集成测试、179 模块 `check:cycles` 0 环/0 违规、144 Rust 单元 + 16 契约套件、clippy 0 警告、`check:docs` `INV-1`–`INV-8` 全通）；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`1440x900`）全部通过、0 JS/React/IPC 错误，证据存 `.agent-acceptance/2026-12-06-E06-T03/`。

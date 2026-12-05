@@ -54,13 +54,13 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Claimant / Session**：`swarm:t04-modals`（Coordinator `bffaf1d3`）
+- **Claimed At**：`2026-12-06T01:35:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e06-t04-modals-and-docx-chrome` / `e158486` / `swarm share`
+- **Modified / Uncommitted**：主仓库仅挂起看板认领状态；业务代码在 `t04-modals` share worktree 并行实施中
+- **Last Green Command**：`npm run verify` on `main` (`e158486`)
 - **Blocker**：-
-- **Next First Action**：待 `E06-T01` 与 `E06-T02` 合入 `main` 后切出 `task/e06-t04-modals-and-docx-chrome` 开展改造。
+- **Next First Action**：`t04-modals` 完成 `StyleStudioModal`、`SettingsModal` 与外部 `.docx`/`.pdf` 工具栏/弹窗焕新及测试后，交 `verifier` 执行全量 `npm run verify` 与 Tier 1 CDP 验收。
 - **Decisions**：`T04` 可与 `T03` 在各自独立 worktree 并行推进，互不修改同一文件；合并 `T04` 后即可安排 `E06` 的 Tier 2 全链路视觉验收与归档。
 
 ## 7. 进度日志（追加写）
