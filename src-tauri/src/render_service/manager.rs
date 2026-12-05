@@ -152,8 +152,10 @@ impl RenderServiceManager {
 
     pub fn get_render_engines(&self) -> RenderEnginesStatus {
         let engines = self.inner.prober.probe();
-        let circuit = self.inner.circuit.lock().unwrap_or_else(|e| e.into_inner());
-        build_engines_status(engines, circuit.broken, circuit.reason.clone())
+        let (broken, reason) = self
+            .inner
+            .circuit_state_for(engines.first().map(|e| e.kind));
+        build_engines_status(engines, broken, reason)
     }
 
     pub fn cancel_render(&self, doc_key: &str, request_id: Option<u64>) -> CancelRenderResult {
@@ -217,6 +219,7 @@ impl RenderServiceManager {
             doc_key: spec.doc_key,
             request_id: spec.request_id,
             source: spec.source,
+            preferred_engine: spec.preferred_engine,
             markup: spec.markup,
             fields: spec.fields,
             timeout_ms: spec.timeout_ms,

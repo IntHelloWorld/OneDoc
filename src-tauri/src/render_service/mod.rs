@@ -134,6 +134,8 @@ pub struct RenderDocxPdfRequest {
     #[serde(default)]
     pub fields: Option<RenderFieldsMode>,
     #[serde(default)]
+    pub engine: Option<RenderEngineKind>,
+    #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
 
@@ -205,5 +207,6 @@ pub struct RenderProgressEvent {
     pub message: Option<String>,
 }
 
+pub use engines::resolve_engine_executable;
 pub use manager::RenderServiceManager;
 pub use worker::run_render_worker_from_stdio;

@@ -302,6 +302,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
             }
 
             if engine == RenderEngineKind::LibreOffice {
+                com_session.shutdown();
                 let pages = render_with_libreoffice(src_docx, dst_pdf, timeout_ms)?;
                 return Ok(WorkerRenderOutcome {
                     pages,

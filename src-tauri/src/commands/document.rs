@@ -213,9 +213,58 @@ fn validate_local_open_path(path: &str) -> Result<&Path, String> {
     Ok(p)
 }
 
+fn launch_local_file_with_app(
+    clean: &Path,
+    engine: crate::render_service::RenderEngineKind,
+) -> Result<(), String> {
+    let clean_path = common::fs_io::strip_verbatim_prefix(clean);
+
+    #[cfg(target_os = "windows")]
+    {
+        let exe = crate::render_service::resolve_engine_executable(engine)
+            .ok_or_else(|| format!("未找到已安装的 {} 可执行文件", engine.display_name()))?;
+        std::process::Command::new(&exe)
+            .arg(&clean_path)
+            .spawn()
+            .map_err(|e| format!("无法使用 {} 打开文件: {e}", engine.display_name()))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_name = match engine {
+            crate::render_service::RenderEngineKind::Word => "Microsoft Word",
+            crate::render_service::RenderEngineKind::Wps => "wpsoffice",
+            crate::render_service::RenderEngineKind::LibreOffice => "LibreOffice",
+        };
+        std::process::Command::new("open")
+            .args(["-a", app_name])
+            .arg(&clean_path)
+            .spawn()
+            .map_err(|e| format!("无法使用 {} 打开文件: {e}", engine.display_name()))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let exe = crate::render_service::resolve_engine_executable(engine)
+            .ok_or_else(|| format!("未找到已安装的 {} 可执行文件", engine.display_name()))?;
+        std::process::Command::new(&exe)
+            .arg(&clean_path)
+            .spawn()
+            .map_err(|e| format!("无法使用 {} 打开文件: {e}", engine.display_name()))?;
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
-pub fn open_local_file(path: String) -> Result<(), String> {
+pub fn open_local_file(
+    path: String,
+    app: Option<crate::render_service::RenderEngineKind>,
+) -> Result<(), String> {
     let clean = validate_local_open_path(&path)?;
+    if let Some(engine) = app {
+        return launch_local_file_with_app(clean, engine);
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -288,6 +337,22 @@ mod tests {
         assert!(validate_local_open_path(&ps1_path.to_string_lossy()).is_err());
         assert!(validate_local_open_path(&docx_path.to_string_lossy()).is_ok());
         assert!(validate_local_open_path(&pdf_path.to_string_lossy()).is_ok());
+
+        assert!(open_local_file(
+            "".to_string(),
+            Some(crate::render_service::RenderEngineKind::Word)
+        )
+        .is_err());
+        assert!(open_local_file(
+            r"\\fileserver\share\doc.docx".to_string(),
+            Some(crate::render_service::RenderEngineKind::Wps)
+        )
+        .is_err());
+        assert!(open_local_file(
+            exe_path.to_string_lossy().to_string(),
+            Some(crate::render_service::RenderEngineKind::LibreOffice)
+        )
+        .is_err());
     }
 
     #[tokio::test]

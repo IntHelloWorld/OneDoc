@@ -22,7 +22,10 @@ impl RenderServiceInner {
     ) -> Result<RenderDocxPdfResult, String> {
         let started = Instant::now();
         let engines = self.prober.probe();
-        let active_engine = engines.first().cloned();
+        let active_engine = match job.preferred_engine {
+            Some(req_kind) => engines.iter().find(|e| e.kind == req_kind).cloned(),
+            None => engines.first().cloned(),
+        };
 
         if self.is_active_cancelled(&job.doc_key, job.request_id) {
             self.emit_terminal_cancelled(
@@ -71,6 +74,27 @@ impl RenderServiceInner {
 
         let Some(engine_info) = active_engine else {
             let elapsed = started.elapsed().as_millis() as u64;
+            if let Some(req_kind) = job.preferred_engine {
+                let msg = format!(
+                    "未检测到已选择的渲染引擎（{}），请切换为「跟随系统默认」或其他可用引擎",
+                    req_kind.display_name()
+                );
+                self.emit_terminal_failed(
+                    &job.doc_key,
+                    job.request_id,
+                    Some(req_kind),
+                    elapsed,
+                    msg.clone(),
+                );
+                return Ok(degraded_result(
+                    Some(req_kind),
+                    None,
+                    elapsed,
+                    false,
+                    job.request_id,
+                    msg,
+                ));
+            }
             let msg =
                 "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览".to_string();
             self.emit_terminal_failed(&job.doc_key, job.request_id, None, elapsed, msg.clone());
@@ -139,7 +163,7 @@ impl RenderServiceInner {
             });
         }
 
-        if let Some(reason) = self.check_circuit_broken() {
+        if let Some(reason) = self.check_circuit_broken(engine_info.kind) {
             let elapsed = started.elapsed().as_millis() as u64;
             self.emit_terminal_failed(
                 &job.doc_key,
@@ -289,6 +313,13 @@ impl RenderServiceInner {
                 Ok(self.fail_and_maybe_trip(job, resp.engine, ver, started, err))
             }
             WorkerExecOutcome::Done(resp) => {
+                if resp.word_pid.is_none() {
+                    self.procs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .office_pids
+                        .clear();
+                }
                 let (pdf_bytes, parsed_pages) = match read_and_validate_pdf(&staging_pdf) {
                     Ok(v) => v,
                     Err(err) => {
@@ -312,7 +343,7 @@ impl RenderServiceInner {
                             return Err(err);
                         }
                     };
-                self.reset_failures();
+                self.reset_failures(resp.engine);
                 let elapsed = started.elapsed().as_millis() as u64;
                 self.emit_stage(
                     &job.doc_key,
@@ -361,7 +392,7 @@ impl RenderServiceInner {
         started: Instant,
         msg: String,
     ) -> RenderDocxPdfResult {
-        let circuit_now = self.record_failure(&msg);
+        let circuit_now = self.record_failure(engine, &msg);
         let elapsed = started.elapsed().as_millis() as u64;
         self.emit_terminal_failed(
             &job.doc_key,

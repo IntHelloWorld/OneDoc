@@ -4,8 +4,8 @@ use super::protocol::{
     WorkerOutboundFrame, WorkerPidsEvent, WorkerRequest, WorkerResponse,
 };
 use super::{
-    DetectedRenderEngine, RenderDocxPdfRequest, RenderFieldsMode, RenderMarkupMode,
-    RenderProgressEvent,
+    DetectedRenderEngine, RenderDocxPdfRequest, RenderEngineKind, RenderFieldsMode,
+    RenderMarkupMode, RenderProgressEvent,
 };
 use crate::common::crypto::sha256_hex;
 use crate::common::fs_io::CREATE_NO_WINDOW;
@@ -269,6 +269,7 @@ pub(super) struct ValidatedRenderSpec {
     pub(super) doc_key: String,
     pub(super) request_id: Option<u64>,
     pub(super) source: RenderSourceInput,
+    pub(super) preferred_engine: Option<RenderEngineKind>,
     pub(super) markup: RenderMarkupMode,
     pub(super) fields: RenderFieldsMode,
     pub(super) timeout_ms: u64,
@@ -329,6 +330,7 @@ pub(super) fn validate_render_request(
         doc_key,
         request_id: req.request_id,
         source,
+        preferred_engine: req.engine,
         markup,
         fields,
         timeout_ms,

@@ -23,6 +23,7 @@ pub(super) struct QueuedJob {
     pub(super) doc_key: String,
     pub(super) request_id: Option<u64>,
     pub(super) source: RenderSourceInput,
+    pub(super) preferred_engine: Option<RenderEngineKind>,
     pub(super) markup: RenderMarkupMode,
     pub(super) fields: RenderFieldsMode,
     pub(super) timeout_ms: u64,
@@ -53,11 +54,16 @@ pub(super) struct TrackedWorkerProcs {
     pub(super) shutting_down: bool,
 }
 
-#[derive(Default)]
-pub(super) struct CircuitBreakerState {
+#[derive(Default, Clone)]
+pub(super) struct EngineCircuitState {
     pub(super) consecutive_failures: u32,
     pub(super) broken: bool,
     pub(super) reason: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct CircuitBreakerState {
+    pub(super) by_engine: HashMap<RenderEngineKind, EngineCircuitState>,
 }
 
 pub(super) struct TempFileCleanup(pub(super) PathBuf);
@@ -246,33 +252,52 @@ impl RenderServiceInner {
         }
     }
 
-    pub(super) fn check_circuit_broken(&self) -> Option<String> {
+    pub(super) fn check_circuit_broken(&self, engine: RenderEngineKind) -> Option<String> {
         let c = self.circuit.lock().unwrap_or_else(|e| e.into_inner());
-        c.broken.then(|| {
-            c.reason.clone().unwrap_or_else(|| {
-                "真值渲染连续失败已触发熔断，请在 Word 中打开一次文档或使用近似预览".to_string()
+        c.by_engine.get(&engine).and_then(|entry| {
+            entry.broken.then(|| {
+                entry.reason.clone().unwrap_or_else(|| {
+                    format!(
+                        "{} 真值渲染连续失败已触发熔断，建议在外部应用中打开一次文档或使用近似预览",
+                        engine.display_name()
+                    )
+                })
             })
         })
     }
 
-    pub(super) fn record_failure(&self, err: &str) -> bool {
+    pub(super) fn record_failure(&self, engine: RenderEngineKind, err: &str) -> bool {
         let mut c = self.circuit.lock().unwrap_or_else(|e| e.into_inner());
-        c.consecutive_failures = c.consecutive_failures.saturating_add(1);
-        if c.consecutive_failures >= self.config.max_consecutive_failures {
-            c.broken = true;
-            c.reason = Some(format!(
-                "连续 {} 次真值渲染失败（{err}），建议在 Word 中打开一次文档或降级为近似预览",
-                c.consecutive_failures
+        let entry = c.by_engine.entry(engine).or_default();
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        if entry.consecutive_failures >= self.config.max_consecutive_failures {
+            entry.broken = true;
+            entry.reason = Some(format!(
+                "连续 {} 次 {} 真值渲染失败（{err}），建议在外部应用中打开一次文档或降级为近似预览",
+                entry.consecutive_failures,
+                engine.display_name()
             ));
         }
-        c.broken
+        entry.broken
     }
 
-    pub(super) fn reset_failures(&self) {
+    pub(super) fn reset_failures(&self, engine: RenderEngineKind) {
         let mut c = self.circuit.lock().unwrap_or_else(|e| e.into_inner());
-        c.consecutive_failures = 0;
-        c.broken = false;
-        c.reason = None;
+        c.by_engine.remove(&engine);
+    }
+
+    pub(super) fn circuit_state_for(
+        &self,
+        engine: Option<RenderEngineKind>,
+    ) -> (bool, Option<String>) {
+        let Some(kind) = engine else {
+            return (false, None);
+        };
+        let c = self.circuit.lock().unwrap_or_else(|e| e.into_inner());
+        match c.by_engine.get(&kind) {
+            Some(entry) => (entry.broken, entry.reason.clone()),
+            None => (false, None),
+        }
     }
 
     pub(super) fn require_cache(&self) -> Result<Arc<RenderCache>, String> {

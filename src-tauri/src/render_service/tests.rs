@@ -1,5 +1,9 @@
 use super::cache::{build_cache_key_material, hash_cache_key, RenderCache};
-use super::engines::{build_detected_engines_list, build_engines_status, EngineProbeInputs};
+use super::engines::{
+    build_detected_engines_list, build_engines_status, classify_docx_progid,
+    extract_exe_path_from_command_line, resolve_effective_docx_progid, DocxHostPreference,
+    EngineProbeInputs,
+};
 use super::protocol::{
     inspect_docx_magic_bytes, parse_worker_outbound_line, WorkerOutboundFrame, WorkerPidsEvent,
     WorkerRequest, WorkerResponse, OLE2_MAGIC, REJECT_PASSWORD_SENTINEL, ZIP_LOCAL_MAGIC,
@@ -280,6 +284,7 @@ async fn test_queue_coalescing_renders_only_first_and_last_of_ten_rapid_requests
                 heading_numbering_mode: None,
                 markup: Some(RenderMarkupMode::Final),
                 fields: Some(RenderFieldsMode::None),
+                engine: None,
                 timeout_ms: Some(2_000),
             })
             .await
@@ -364,6 +369,7 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(80),
         })
         .await
@@ -389,6 +395,7 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(500),
         })
         .await
@@ -412,6 +419,7 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(80),
             })
             .await
@@ -443,6 +451,7 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(500),
         })
         .await
@@ -491,6 +500,7 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
         heading_numbering_mode: None,
         markup: Some(RenderMarkupMode::Final),
         fields: Some(RenderFieldsMode::Toc),
+        engine: None,
         timeout_ms: Some(1_000),
     };
     let first = mgr.render_docx_pdf(req.clone()).await.unwrap();
@@ -519,6 +529,7 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
             heading_numbering_mode: None,
             markup: Some(RenderMarkupMode::All),
             fields: Some(RenderFieldsMode::Toc),
+            engine: None,
             timeout_ms: Some(1_000),
         })
         .await
@@ -550,6 +561,7 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(1_000),
         })
         .await
@@ -596,6 +608,7 @@ async fn test_cancel_render_cancels_active_job_without_tripping_circuit() {
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(5_000),
         })
         .await
@@ -641,6 +654,7 @@ async fn test_worker_explicit_failure_degrades_gracefully_and_emits_failed_stage
             heading_numbering_mode: None,
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(1_000),
         })
         .await
@@ -749,6 +763,70 @@ fn test_engine_priority_hkcr_progid_protocol_guards_and_wps_pid_safety() {
     assert!(wps_pref[0].is_truth_grade);
     assert!(!wps_pref[2].is_truth_grade);
 
+    let lo_pref = build_detected_engines_list(&EngineProbeInputs {
+        docx_progid: Some("LibreOffice.Docx".to_string()),
+        word_installed: true,
+        word_version: Some("16".to_string()),
+        wps_installed: true,
+        wps_version: Some("12.1".to_string()),
+        libreoffice_path: Some(Path::new("/usr/bin/soffice").to_path_buf()),
+        libreoffice_version: Some("24.8".to_string()),
+    });
+    assert_eq!(lo_pref[0].kind, RenderEngineKind::LibreOffice);
+    assert!(lo_pref[0].is_default_docx_host);
+    assert!(!lo_pref[0].is_truth_grade);
+
+    assert_eq!(
+        resolve_effective_docx_progid(None, Some("Word.Document.12"), Some("WPS.Docx.6"))
+            .as_deref(),
+        Some("Word.Document.12")
+    );
+    assert_eq!(
+        resolve_effective_docx_progid(
+            Some("KWps.Document.12"),
+            Some("Word.Document.12"),
+            Some("WPS.Docx.6")
+        )
+        .as_deref(),
+        Some("KWps.Document.12")
+    );
+    assert_eq!(
+        resolve_effective_docx_progid(Some("  "), Some(""), Some("Word.Document.12")).as_deref(),
+        Some("Word.Document.12")
+    );
+    assert_eq!(
+        classify_docx_progid(Some("Applications\\WINWORD.EXE")),
+        DocxHostPreference::Word
+    );
+    assert_eq!(
+        classify_docx_progid(Some("soffice.StarWriterDocument.6")),
+        DocxHostPreference::LibreOffice
+    );
+
+    assert_eq!(
+        extract_exe_path_from_command_line(
+            r#""C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE" /n "%1""#
+        )
+        .as_deref(),
+        Some(Path::new(
+            r"C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE"
+        ))
+    );
+    assert_eq!(
+        extract_exe_path_from_command_line(
+            r"C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE /Automation"
+        )
+        .as_deref(),
+        Some(Path::new(
+            r"C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE"
+        ))
+    );
+    assert_eq!(
+        extract_exe_path_from_command_line(r"C:\wps\wps.exe").as_deref(),
+        Some(Path::new(r"C:\wps\wps.exe"))
+    );
+    assert_eq!(extract_exe_path_from_command_line("   "), None);
+
     let none_status = build_engines_status(Vec::new(), false, None);
     assert!(!none_status.available);
     assert!(!none_status.truth_preview_supported);
@@ -838,6 +916,7 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -858,6 +937,7 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -909,6 +989,7 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -976,6 +1057,7 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -1023,6 +1105,7 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -1063,6 +1146,7 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 heading_numbering_mode: None,
                 markup: None,
                 fields: None,
+                engine: None,
                 timeout_ms: Some(1_000),
             })
             .await
@@ -1233,6 +1317,7 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
             heading_numbering_mode: Some("native".to_string()),
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(2_000),
         })
         .await
@@ -1253,6 +1338,7 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
             heading_numbering_mode: Some("suppress".to_string()),
             markup: None,
             fields: None,
+            engine: None,
             timeout_ms: Some(2_000),
         })
         .await
@@ -1265,4 +1351,247 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
     assert!(!snaps[0].0.contains("一、总则"));
     assert!(snaps[1].1.contains("CORP-DOTX-HEADER"));
     assert!(snaps[1].0.contains("一、总则"));
+}
+
+#[tokio::test]
+async fn test_explicit_engine_override_and_per_engine_circuit_isolation() {
+    let all_engines_prober: Arc<dyn EngineProber> = Arc::new(FakeProber {
+        engines: vec![
+            DetectedRenderEngine {
+                kind: RenderEngineKind::Word,
+                display_name: "Microsoft Word".to_string(),
+                version: Some("16.0".to_string()),
+                is_truth_grade: true,
+                is_default_docx_host: true,
+            },
+            DetectedRenderEngine {
+                kind: RenderEngineKind::Wps,
+                display_name: "WPS Office".to_string(),
+                version: Some("12.1".to_string()),
+                is_truth_grade: true,
+                is_default_docx_host: false,
+            },
+            DetectedRenderEngine {
+                kind: RenderEngineKind::LibreOffice,
+                display_name: "LibreOffice".to_string(),
+                version: Some("24.8".to_string()),
+                is_truth_grade: false,
+                is_default_docx_host: false,
+            },
+        ],
+    });
+
+    // 1. Explicit engine override selects Wps & LibreOffice and isolates cache keys + office_pids.
+    {
+        let tmp = TempTestDir::new("onedoc_rs_engine_override");
+        let (spawner, stats) = ScriptedSpawner::new(vec![
+            Behavior::Success {
+                delay_ms: 5,
+                pages: 1,
+                office_pids: vec![71_001],
+            },
+            Behavior::Success {
+                delay_ms: 5,
+                pages: 2,
+                office_pids: vec![71_002],
+            },
+            Behavior::Success {
+                delay_ms: 5,
+                pages: 3,
+                office_pids: Vec::new(),
+            },
+        ]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+            Arc::new(SharedScriptedSpawner(spawner)),
+            all_engines_prober.clone(),
+            None,
+            RenderServiceConfig::default(),
+        );
+        let style = preset_modern_report();
+        let doc = sample_doc("d-eng", "override");
+
+        let r_default = mgr
+            .render_docx_pdf(RenderDocxPdfRequest {
+                doc_key: "od:eng".to_string(),
+                request_id: Some(1),
+                docx_path: None,
+                doc: Some(doc.clone()),
+                style: Some(style.clone()),
+                workspace_root: None,
+                od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
+                markup: None,
+                fields: None,
+                engine: None,
+                timeout_ms: Some(1_000),
+            })
+            .await
+            .unwrap();
+        assert!(r_default.ok && !r_default.cached);
+        assert_eq!(r_default.engine, Some(RenderEngineKind::Word));
+        assert_eq!(mgr.tracked_office_pids(), vec![71_001]);
+
+        let r_wps = mgr
+            .render_docx_pdf(RenderDocxPdfRequest {
+                doc_key: "od:eng".to_string(),
+                request_id: Some(2),
+                docx_path: None,
+                doc: Some(doc.clone()),
+                style: Some(style.clone()),
+                workspace_root: None,
+                od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
+                markup: None,
+                fields: None,
+                engine: Some(RenderEngineKind::Wps),
+                timeout_ms: Some(1_000),
+            })
+            .await
+            .unwrap();
+        assert!(r_wps.ok && !r_wps.cached);
+        assert_eq!(r_wps.engine, Some(RenderEngineKind::Wps));
+        assert_ne!(r_default.pdf_path, r_wps.pdf_path);
+        assert_eq!(mgr.tracked_office_pids(), vec![71_002]);
+
+        let r_lo = mgr
+            .render_docx_pdf(RenderDocxPdfRequest {
+                doc_key: "od:eng".to_string(),
+                request_id: Some(3),
+                docx_path: None,
+                doc: Some(doc),
+                style: Some(style),
+                workspace_root: None,
+                od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
+                markup: None,
+                fields: None,
+                engine: Some(RenderEngineKind::LibreOffice),
+                timeout_ms: Some(1_000),
+            })
+            .await
+            .unwrap();
+        assert!(r_lo.ok && !r_lo.cached);
+        assert_eq!(r_lo.engine, Some(RenderEngineKind::LibreOffice));
+        assert!(
+            mgr.tracked_office_pids().is_empty(),
+            "switching to LibreOffice should clear stale COM office_pids"
+        );
+
+        let execs = stats.executed_requests.lock().unwrap();
+        assert_eq!(execs.len(), 3);
+        assert_eq!(execs[0].engine, Some(RenderEngineKind::Word));
+        assert_eq!(execs[1].engine, Some(RenderEngineKind::Wps));
+        assert_eq!(execs[2].engine, Some(RenderEngineKind::LibreOffice));
+    }
+
+    // 2. Unavailable explicit engine fails cleanly without silently falling back to Word.
+    {
+        let tmp = TempTestDir::new("onedoc_rs_missing_explicit");
+        let (spawner, stats) = ScriptedSpawner::new(vec![]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+            Arc::new(SharedScriptedSpawner(spawner)),
+            word_prober(),
+            None,
+            RenderServiceConfig::default(),
+        );
+        let res = mgr
+            .render_docx_pdf(RenderDocxPdfRequest {
+                doc_key: "od:missing-wps".to_string(),
+                request_id: Some(1),
+                docx_path: None,
+                doc: Some(sample_doc("d-mw", "missing-wps")),
+                style: Some(preset_modern_report()),
+                workspace_root: None,
+                od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
+                markup: None,
+                fields: None,
+                engine: Some(RenderEngineKind::Wps),
+                timeout_ms: Some(1_000),
+            })
+            .await
+            .unwrap();
+        assert!(!res.ok);
+        assert_eq!(res.degraded_to_approx, Some(true));
+        assert_eq!(res.engine, Some(RenderEngineKind::Wps));
+        assert!(res.error.as_deref().unwrap().contains("WPS Office"));
+        assert!(stats.executed_requests.lock().unwrap().is_empty());
+    }
+
+    // 3. Per-engine circuit breaker isolation: tripping Wps never blocks Word.
+    {
+        let tmp = TempTestDir::new("onedoc_rs_circuit_isolation");
+        let (spawner, _stats) = ScriptedSpawner::new(vec![
+            Behavior::Fail("wps err 1".to_string()),
+            Behavior::Fail("wps err 2".to_string()),
+            Behavior::Success {
+                delay_ms: 5,
+                pages: 2,
+                office_pids: vec![72_001],
+            },
+        ]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+            Arc::new(SharedScriptedSpawner(spawner)),
+            all_engines_prober,
+            None,
+            RenderServiceConfig {
+                max_consecutive_failures: 2,
+            },
+        );
+        let style = preset_modern_report();
+        for idx in 1..=2u64 {
+            let r = mgr
+                .render_docx_pdf(RenderDocxPdfRequest {
+                    doc_key: format!("od:wps-fail-{idx}"),
+                    request_id: Some(idx),
+                    docx_path: None,
+                    doc: Some(sample_doc("d-wf", &format!("wf-{idx}"))),
+                    style: Some(style.clone()),
+                    workspace_root: None,
+                    od_path: None,
+                    native_template_id: None,
+                    heading_numbering_mode: None,
+                    markup: None,
+                    fields: None,
+                    engine: Some(RenderEngineKind::Wps),
+                    timeout_ms: Some(1_000),
+                })
+                .await
+                .unwrap();
+            assert!(!r.ok);
+            if idx == 2 {
+                assert_eq!(r.needs_user_open_in_word, Some(true));
+            }
+        }
+
+        // Default Word engine must still report available & render cleanly.
+        assert!(!mgr.get_render_engines().circuit_broken);
+        let r_word = mgr
+            .render_docx_pdf(RenderDocxPdfRequest {
+                doc_key: "od:word-healthy".to_string(),
+                request_id: Some(3),
+                docx_path: None,
+                doc: Some(sample_doc("d-wh", "wh")),
+                style: Some(style),
+                workspace_root: None,
+                od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
+                markup: None,
+                fields: None,
+                engine: Some(RenderEngineKind::Word),
+                timeout_ms: Some(1_000),
+            })
+            .await
+            .unwrap();
+        assert!(r_word.ok);
+        assert_eq!(r_word.engine, Some(RenderEngineKind::Word));
+    }
 }

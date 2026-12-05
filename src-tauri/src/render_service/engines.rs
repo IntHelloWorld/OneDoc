@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 pub(super) enum DocxHostPreference {
     Word,
     Wps,
+    LibreOffice,
     Other,
     Unset,
 }
@@ -23,19 +24,42 @@ pub(super) struct EngineProbeInputs {
     pub(super) libreoffice_version: Option<String>,
 }
 
+pub(super) fn resolve_effective_docx_progid(
+    user_choice_latest: Option<&str>,
+    user_choice: Option<&str>,
+    hkcr_default: Option<&str>,
+) -> Option<String> {
+    [user_choice_latest, user_choice, hkcr_default]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 pub(super) fn classify_docx_progid(progid: Option<&str>) -> DocxHostPreference {
     let Some(raw) = progid.map(str::trim).filter(|s| !s.is_empty()) else {
         return DocxHostPreference::Unset;
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("word.document") || lower.starts_with("word.application") {
+    if lower.starts_with("word.document")
+        || lower.starts_with("word.application")
+        || lower.contains("winword.exe")
+    {
         DocxHostPreference::Word
     } else if lower.starts_with("wps.docx")
         || lower.starts_with("wps.document")
         || lower.starts_with("kwps.")
         || lower.starts_with("kingsoft.wps")
+        || lower.contains("wps.exe")
     {
         DocxHostPreference::Wps
+    } else if lower.starts_with("libreoffice.")
+        || lower.starts_with("soffice.")
+        || lower.contains("soffice.exe")
+        || lower.contains("swriter.exe")
+    {
+        DocxHostPreference::LibreOffice
     } else {
         DocxHostPreference::Other
     }
@@ -61,30 +85,51 @@ pub(super) fn build_detected_engines_list(inputs: &EngineProbeInputs) -> Vec<Det
         is_default_docx_host: pref == DocxHostPreference::Wps,
     });
 
-    if pref == DocxHostPreference::Wps {
-        if let Some(wps) = wps_entry {
-            engines.push(wps);
-        }
-        if let Some(word) = word_entry {
-            engines.push(word);
-        }
-    } else {
-        if let Some(word) = word_entry {
-            engines.push(word);
-        }
-        if let Some(wps) = wps_entry {
-            engines.push(wps);
-        }
-    }
-
-    if inputs.libreoffice_path.is_some() {
-        engines.push(DetectedRenderEngine {
+    let lo_entry = inputs
+        .libreoffice_path
+        .is_some()
+        .then(|| DetectedRenderEngine {
             kind: RenderEngineKind::LibreOffice,
             display_name: RenderEngineKind::LibreOffice.display_name().to_string(),
             version: inputs.libreoffice_version.clone(),
             is_truth_grade: false,
-            is_default_docx_host: false,
+            is_default_docx_host: pref == DocxHostPreference::LibreOffice,
         });
+
+    match pref {
+        DocxHostPreference::Wps => {
+            if let Some(wps) = wps_entry {
+                engines.push(wps);
+            }
+            if let Some(word) = word_entry {
+                engines.push(word);
+            }
+            if let Some(lo) = lo_entry {
+                engines.push(lo);
+            }
+        }
+        DocxHostPreference::LibreOffice => {
+            if let Some(lo) = lo_entry {
+                engines.push(lo);
+            }
+            if let Some(word) = word_entry {
+                engines.push(word);
+            }
+            if let Some(wps) = wps_entry {
+                engines.push(wps);
+            }
+        }
+        DocxHostPreference::Word | DocxHostPreference::Other | DocxHostPreference::Unset => {
+            if let Some(word) = word_entry {
+                engines.push(word);
+            }
+            if let Some(wps) = wps_entry {
+                engines.push(wps);
+            }
+            if let Some(lo) = lo_entry {
+                engines.push(lo);
+            }
+        }
     }
 
     engines
@@ -127,6 +172,31 @@ pub(super) fn build_engines_status(
         circuit_reason,
         fallback_hint,
     }
+}
+
+#[cfg(target_os = "windows")]
+fn read_hkcu_string_value(subkey: &str, value_name: &str) -> Option<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(subkey).ok()?;
+    let val: String = key.get_value(value_name).ok()?;
+    let trimmed = val.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn read_default_docx_progid() -> Option<String> {
+    let latest = read_hkcu_string_value(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.docx\UserChoiceLatest\ProgId",
+        "ProgId",
+    );
+    let user_choice = read_hkcu_string_value(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.docx\UserChoice",
+        "ProgId",
+    );
+    let hkcr = read_hkcr_default_value(".docx");
+    resolve_effective_docx_progid(latest.as_deref(), user_choice.as_deref(), hkcr.as_deref())
 }
 
 #[cfg(target_os = "windows")]
@@ -184,9 +254,36 @@ fn read_wps_version_signature() -> Option<String> {
     read_app_path_meta_version("wps.exe")
 }
 
+pub(super) fn extract_exe_path_from_command_line(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(end_quote) = rest.find('"') {
+            let inner = rest[..end_quote].trim();
+            return (!inner.is_empty()).then(|| PathBuf::from(inner));
+        }
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(rel_idx) = lower[search_from..].find(".exe") {
+        let exe_end = search_from + rel_idx + 4;
+        let next_byte = trimmed.as_bytes().get(exe_end).copied();
+        if next_byte.is_none() || next_byte.is_some_and(|b| b.is_ascii_whitespace()) {
+            let candidate = trimmed[..exe_end].trim();
+            if !candidate.is_empty() {
+                return Some(PathBuf::from(candidate));
+            }
+        }
+        search_from = exe_end;
+    }
+    let first_tok = trimmed.split_whitespace().next()?;
+    (!first_tok.is_empty()).then(|| PathBuf::from(first_tok))
+}
+
 #[cfg(target_os = "windows")]
-fn read_app_path_meta_version(exe_name: &str) -> Option<String> {
-    use std::time::UNIX_EPOCH;
+fn read_app_path_exe(exe_name: &str) -> Option<PathBuf> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
@@ -195,19 +292,87 @@ fn read_app_path_meta_version(exe_name: &str) -> Option<String> {
         if let Ok(key) = RegKey::predef(root).open_subkey(&subkey) {
             if let Ok(raw) = key.get_value::<String, _>("") {
                 let p = PathBuf::from(raw.trim().trim_matches('"').trim());
-                if let Ok(meta) = std::fs::metadata(&p) {
-                    let secs = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0);
-                    return Some(format!("bin-{}-{secs}", meta.len()));
+                if p.is_file() {
+                    return Some(p);
                 }
             }
         }
     }
     None
+}
+
+#[cfg(target_os = "windows")]
+fn read_shell_open_exe(prog_id: &str) -> Option<PathBuf> {
+    for sub in [r"shell\Open\command", r"shell\open\command"] {
+        if let Some(raw_cmd) = read_hkcr_default_value(&format!(r"{prog_id}\{sub}")) {
+            if let Some(p) = extract_exe_path_from_command_line(&raw_cmd).filter(|p| p.is_file()) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn read_com_local_server_exe(prog_id: &str) -> Option<PathBuf> {
+    let clsid = read_hkcr_default_value(&format!(r"{prog_id}\CLSID"))?;
+    let raw_cmd = read_hkcr_default_value(&format!(r"CLSID\{clsid}\LocalServer32"))?;
+    extract_exe_path_from_command_line(&raw_cmd).filter(|p| p.is_file())
+}
+
+pub fn resolve_engine_executable(engine: RenderEngineKind) -> Option<PathBuf> {
+    match engine {
+        RenderEngineKind::LibreOffice => find_libreoffice_binary(),
+        RenderEngineKind::Word => {
+            #[cfg(target_os = "windows")]
+            {
+                read_app_path_exe("winword.exe")
+                    .or_else(|| read_shell_open_exe("Word.Document.12"))
+                    .or_else(|| read_com_local_server_exe("Word.Application"))
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let p = PathBuf::from("/Applications/Microsoft Word.app");
+                p.exists().then_some(p)
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                None
+            }
+        }
+        RenderEngineKind::Wps => {
+            #[cfg(target_os = "windows")]
+            {
+                read_app_path_exe("wps.exe")
+                    .or_else(|| read_shell_open_exe("WPS.Docx.6"))
+                    .or_else(|| read_com_local_server_exe("KWps.Application"))
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let p = PathBuf::from("/Applications/wpsoffice.app");
+                p.exists().then_some(p)
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                find_in_path(&["wps"])
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_app_path_meta_version(exe_name: &str) -> Option<String> {
+    use std::time::UNIX_EPOCH;
+
+    let p = read_app_path_exe(exe_name)?;
+    let meta = std::fs::metadata(&p).ok()?;
+    let secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some(format!("bin-{}-{secs}", meta.len()))
 }
 
 fn find_in_path(names: &[&str]) -> Option<PathBuf> {
@@ -285,7 +450,7 @@ pub(super) fn probe_live_inputs() -> EngineProbeInputs {
     #[cfg(target_os = "windows")]
     {
         EngineProbeInputs {
-            docx_progid: read_hkcr_default_value(".docx"),
+            docx_progid: read_default_docx_progid(),
             word_installed: has_hkcr_subkey("Word.Application"),
             word_version: read_word_version_signature(),
             wps_installed: has_hkcr_subkey("KWps.Application"),
