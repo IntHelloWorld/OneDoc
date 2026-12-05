@@ -62,10 +62,10 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 冷启与热态连续队列测试：快速连续提交 10 次变更，仅渲染首尾有效版本，不产生僵尸 `WINWORD.EXE`。
-- [ ] 超时看门狗测试：模拟挂起后在超时窗口内自动强杀并可降级或恢复。
-- [ ] 磁盘缓存命中测试：相同输入第二次秒级返回（`cached: true`）。
-- [ ] 执行全栈验证全部通过：
+- [x] 冷启与热态连续队列测试：快速连续提交 10 次变更，仅渲染首尾有效版本，不产生僵尸 `WINWORD.EXE`。
+- [x] 超时看门狗测试：模拟挂起后在超时窗口内自动强杀并可降级或恢复。
+- [x] 磁盘缓存命中测试：相同输入第二次秒级返回（`cached: true`）。
+- [x] 执行全栈验证全部通过：
   - `node scripts/verify-docs.mjs --write`
   - `npm run verify`
 
@@ -73,16 +73,17 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:inspector-fix` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:inspector-fix`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:50:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e01-t04-feat-render-worker-service` / `7820188` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-inspector-fix-bb728747`
-- **Modified / Uncommitted**：Worker executing `E01-T04` in isolated share worktree
-- **Last Green Command**：-
-- **Blocker**：-（前置依赖 `E01-T01`、`E01-T03` 已全部完成，已解锁可认领）
-- **Next First Action**：按 `T03-spike-com-worker.md`（#29）GO 结论以纯 Rust `windows 0.62` 实现 `--render-worker` 与 `render_service/`
-- **Decisions**：采用纯 Rust `windows 0.62.2` 自研 `IDispatch` 包装（拒绝 `wincom` 与 Plan B）；已回填密码哨兵、OLE2 预检、UUID 临时副本避开 Resiliency 与 WPS 进程树差分追踪约束。
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e01-t04-feat-render-worker-service`, landed `bb5ad21`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `bb5ad21` (`typecheck`, `test:fe` 25/194, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles` 171, `vite build`, `test:rust` 130+17, `check:rust`, `check:docs` all PASS)
+- **Blocker**：-
+- **Next First Action**：None (`E01-T04` DONE; unblocks `E01-T05`)
+- **Decisions**：采用纯 Rust `windows 0.62.2` 自研 `IDispatch`/STA/`IMessageFilter` 包装（拒绝 `wincom` 与 Plan B）；落地密码哨兵 `"__onedoc_reject_pw__"`、OLE2 预检、UUID 临时副本避开 Resiliency、WPS `Toolhelp32Snapshot` 进程树差分、暖态 `office_pids` 跨渲染保留与 `RunEvent::Exit` 优雅关闭/兜底回收、`46 == 46` IPC 契约及 `<app_data_dir>/render-cache/` 磁盘缓存。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E01-T01`、`E01-T03` 完成后解锁。
 - `2026-12-05`：按 `E01-T03` 实测 GO 结论（board `#29`）解锁并回填 COM 安全护栏约束。
+- `2026-12-05`：完成 `E01-T04` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`bb5ad21 [feat] add --render-worker COM daemon, render_service queue/cache, and 3 render IPCs`。

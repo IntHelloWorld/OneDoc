@@ -61,13 +61,13 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:fontdb-feat` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T13:38:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e01-t05-feat-pdfjs-viewer` / `bb5ad21` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-fontdb-feat-8df69f2f`
+- **Modified / Uncommitted**：Worker executing `E01-T05` in isolated share worktree
 - **Last Green Command**：-
-- **Blocker**：等待前置依赖 `E01-T04`
-- **Next First Action**：引入 `pdfjs-dist` 并构建 `src/components/pdf/PdfJsSurface.tsx`
+- **Blocker**：-（前置依赖 `E01-T04` 已于 `bb5ad21` 完成）
+- **Next First Action**：引入 `pdfjs-dist` 与 Tauri `protocol-asset`，构建 `src/components/pdf/PdfJsSurface.tsx` 并升级真值/PDF 预览组件
 - **Decisions**：-
 
 ## 7. 进度日志（追加写）
