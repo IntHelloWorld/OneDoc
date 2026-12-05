@@ -4,15 +4,15 @@
 
 ---
 
-## 1. Tauri Commands Contract (47 Active Commands)
+## 1. Tauri Commands Contract (52 Active Commands)
 
 ### 1.1 Auto-Verified Command Index
 
 <!-- AUTO-GEN:IPC-COMMANDS -->
-> **Auto-verified Tauri Commands Index (47 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_style_ods` · `inspect_docx_paragraphs` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `open_local_file` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `render_docx_pdf` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `watch_workspace` · `write_od_file` · `write_text_file`
+> **Auto-verified Tauri Commands Index (52 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_dotx_template` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_dotx_template` · `import_style_ods` · `inspect_docx_paragraphs` · `install_embedded_dotx_from_od` · `list_dotx_templates` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `open_local_file` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `render_docx_pdf` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `update_dotx_heading_numbering_mode` · `watch_workspace` · `write_od_file` · `write_text_file`
 <!-- /AUTO-GEN:IPC-COMMANDS -->
 
-> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **47 == 47** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
+> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **52 == 52** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
 
 ### 1.2 Commands by Domain
 
@@ -36,10 +36,10 @@
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
-| `read_od_file` | `async` (`spawn_blocking`) | `path` | `OdPackagePayload` | Unpacks and validates `.od` ZIP (`<= 20 MiB`/entry, `<= 64 MiB` total, `<= 1024` entries, Zip-Slip guard); parses `manifest.json` / `doc.xml` / `style.json` / `overrides.json` / `assets/*` |
-| `write_od_file` | `async` (`spawn_blocking`) | `path`, `doc`, `templateSnapshot`, `docOverrides?`, `workspaceRoot?`, `sourceOdPath?`, `fallbackAssets?` | `OdSaveResult` | Normalizes `doc.xml` via authoritative Rust writer, deduplicates `assets/*`, garbage-collects unreferenced assets, and atomically replaces file |
-| `create_od_file` | `async` (`spawn_blocking`) | `path`, `doc`, `templateSnapshot`, `docOverrides?`, `workspaceRoot?` | `OdSaveResult` | Exclusive creation (`create_new: true`); fails if target exists to prevent overwrite races |
-| `compile_od_preview_base64` | `async` (`spawn_blocking`) | `doc`, `style`, `odPath?`, `workspaceRoot?` | `string` | Compiles high-fidelity `.docx` bytes in memory and returns Base64 for the Live True-DOCX Preview channel |
+| `read_od_file` | `async` (`spawn_blocking`) | `path` | `OdPackagePayload` | Unpacks and validates `.od` ZIP (`<= 20 MiB`/entry, `<= 64 MiB` total, `<= 1024` entries, Zip-Slip guard); parses `manifest.json` / `doc.xml` / `style.json` / `overrides.json` / `assets/*` and optional `template.dotx` metadata |
+| `write_od_file` | `async` (`spawn_blocking`) | `path`, `doc`, `templateSnapshot`, `docOverrides?`, `workspaceRoot?`, `sourceOdPath?`, `fallbackAssets?`, `nativeTemplateId?` | `OdSaveResult` | Normalizes `doc.xml` via authoritative Rust writer, deduplicates `assets/*`, preserves/embeds optional `template.dotx`, garbage-collects unreferenced assets, and atomically replaces file |
+| `create_od_file` | `async` (`spawn_blocking`) | `path`, `doc`, `templateSnapshot`, `docOverrides?`, `workspaceRoot?`, `nativeTemplateId?` | `OdSaveResult` | Exclusive creation (`create_new: true`); embeds optional `.dotx` shell when bound and fails if target exists |
+| `compile_od_preview_base64` | `async` (`spawn_blocking`) | `doc`, `style`, `odPath?`, `workspaceRoot?`, `nativeTemplateId?`, `headingNumberingMode?` | `string` | Compiles high-fidelity `.docx` bytes in memory (automatically using `NativeShell` when bound/embedded) and returns Base64 for the Live True-DOCX Preview channel |
 | `extract_od_text` | `async` (`spawn_blocking`) | `path` | `string` | Extracts plain text from an `.od` archive for reference file reading and workspace search |
 | `read_local_image_data_uri` | `async` (`spawn_blocking`) | `imagePath`, `workspaceRoot?` | `string` | **UI file picker only; MUST NOT be exposed to Agent tools.** Rejects UNC paths, enforces workspace containment (`canonicalize`), caps at `20 MiB`, and validates PNG/JPEG/GIF/WebP/BMP magic bytes |
 
@@ -51,7 +51,7 @@
 | `load_recovery_draft` | `async` (`spawn_blocking`) | `filePath?`, `docId?` | `RecoveryDraft \| null` | Requires at least one lookup key; prefers `filePath` then `docId`; `24 MiB` read cap; malformed JSON returns an explicit error instead of failing silently |
 | `clear_recovery_draft` | `async` (`spawn_blocking`) | `filePath?`, `docId?` | `boolean` | Removes candidate drafts for `filePath` and/or `docId`; returns `true` if at least one file was deleted, `false` when idempotently absent |
 
-#### D. Global Machine Style Library `.ods` (6 Commands · [styleApi.ts](../../src/lib/tauri/styleApi.ts))
+#### D. Global Machine Style & `.dotx` Native Template Library (11 Commands · [styleApi.ts](../../src/lib/tauri/styleApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -61,14 +61,19 @@
 | `export_style_ods` | `async` (`spawn_blocking`) | `profile`, `targetPath` | `string` | Atomically exports a `StyleProfile` as a `onedoc-style` v1 `.ods` file |
 | `import_style_ods` | `async` (`spawn_blocking`) | `sourcePath` | `StyleProfile` | Rejects LibreOffice ZIP `.ods` (`PK` magic / NUL / `> 5 MiB`); renames ID automatically when colliding with any of the 4 built-in presets |
 | `migrate_legacy_styles` | `async` (`spawn_blocking`) | `legacyProfiles`, `workspaceRoot?` | `StyleProfile[]` | One-time read-only import of legacy `localStorage` and workspace styles into `<app_data_dir>/styles/*.ods`; never overwrites existing `.ods` files |
+| `list_dotx_templates` | `async` (`spawn_blocking`) | None | `DotxTemplateEntry[]` | Runs non-destructive one-shot `.ods` -> `.dotx` migration, scans `<app_data_dir>/templates/*.dotx`, and runs Step B/C recovery on `shellHash` drift |
+| `import_dotx_template` | `async` (`spawn_blocking`) | `sourcePath`, `nameOverride?` | `DotxTemplateEntry` | Sanitizes external `.dotx` (`<= 8 MiB`, `<= 64` entries, macro/OLE/field blocking), inspects styles/double-numbering, and writes `<app_data_dir>/templates/<id>.dotx` |
+| `delete_dotx_template` | `async` (`spawn_blocking`) | `templateId` | `boolean` | Validates `templateId` and deletes `<app_data_dir>/templates/<templateId>.dotx` |
+| `install_embedded_dotx_from_od` | `async` (`spawn_blocking`) | `odPath`, `overwrite?` | `DotxTemplateEntry` | Extracts optional `template.dotx` embedded inside an `.od` archive and installs it into `<app_data_dir>/templates/` |
+| `update_dotx_heading_numbering_mode` | `async` (`spawn_blocking`) | `templateId`, `mode` | `DotxTemplateEntry` | Persists `"native" \| "suppress" \| "none"` heading numbering strategy into the `.dotx` dual-channel metadata |
 
 #### E. DOCX / PDF Compilation, Import, Surgical Patching & Font Checks (12 Commands · [documentApi.ts](../../src/lib/tauri/documentApi.ts) & [styleApi.ts](../../src/lib/tauri/styleApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
-| `export_docx` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `odPath?` | `string` | Deterministic `.docx` compilation; resolves embedded `.od` `assets/*` when `odPath` is supplied |
-| `export_docx_redline` | `async` (`spawn_blocking`) | `baseDoc`, `proposedDoc`, `style`, `outputPath`, `author?`, `odPath?` | `string` | Compiles base and proposed docs and generates `.docx` with native Word `<w:ins>`/`<w:del>` revisions; supports `odPath` for `.od` embedded images |
-| `export_pdf` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `htmlContent?`, `odPath?` | `PdfExportResult` | Supports `odPath` for `.od` embedded images; fallback chain: `Word COM (Windows)` → `LibreOffice` → `Edge/Chrome Headless` → `{ ok: false, fallbackPrint: true }` |
+| `export_docx` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `odPath?`, `nativeTemplateId?`, `headingNumberingMode?` | `string` | Deterministic `.docx` compilation (dispatches to `NativeShell` when external `.dotx` or `.od`-embedded `template.dotx` is bound); resolves embedded `.od` `assets/*` when `odPath` is supplied |
+| `export_docx_redline` | `async` (`spawn_blocking`) | `baseDoc`, `proposedDoc`, `style`, `outputPath`, `author?`, `odPath?`, `nativeTemplateId?`, `headingNumberingMode?` | `string` | Compiles base and proposed docs (preserving bound `NativeShell` when applicable) and generates `.docx` with native Word `<w:ins>`/`<w:del>` revisions |
+| `export_pdf` | `async` (`spawn_blocking`) | `doc`, `style`, `outputPath`, `workspaceRoot?`, `htmlContent?`, `odPath?`, `nativeTemplateId?`, `headingNumberingMode?` | `PdfExportResult` | Resolves `.od` embedded `assets/*` and bound `NativeShell`; fallback chain: `Word COM (Windows)` → `LibreOffice` → `Edge/Chrome Headless` → `{ ok: false, fallbackPrint: true }` |
 | `check_installed_fonts` | `async` (`spawn_blocking`) | `fonts: string[]` | `FontCheckResult[]` | Inspects system OpenType `name` tables (including localized `zh-CN` families) via pure-Rust `fontdb` with CJK/English alias equivalence groups and reports 3-state `status` (`"exact" \| "alias" \| "missing"`), `installed`, optional `resolvedFamily?`, and optional `matchedFile?` |
 | `inspect_docx_paragraphs` | `async` (`spawn_blocking`) | `path` | `DocxParagraphInfo[]` | Unpacks `.docx` via `common::zip_guard` and scans paragraph indices, text, `styleId`, `inTable`, and `hasDrawing` flags |
 | `patch_docx` | `async` (`spawn_blocking`) | `sourcePath`, `outputPath`, `operations`, `author?` | `DocxPatchResult` | Byte-preserving surgical patching of external `.docx` (5 `DocxPatchOperation` types, Track Changes & comments; untouched entries copied verbatim) |
@@ -94,7 +99,7 @@
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
-| `render_docx_pdf` | `async` | `request: RenderDocxPdfRequest` | `RenderDocxPdfResult` | Coalesces per `docKey` (retaining only latest unstarted job), compiles `.od` via `docx_compiler` (`One DOCX`) or validates external `.docx` (rejecting OLE2 encrypted headers and forcing `fields: "none"`), checks bounded LRU `<app_data_dir>/render-cache/`, and renders via pool-1 `onedoc.exe --render-worker` (`Word`/`WPS` COM or `LibreOffice`); returns local `pdfPath` consumed via Tauri Asset Protocol `convertFileSrc` without Base64 |
+| `render_docx_pdf` | `async` | `request: RenderDocxPdfRequest` | `RenderDocxPdfResult` | Coalesces per `docKey` (retaining only latest unstarted job), compiles `.od` via `docx_compiler` (resolving bound/embedded `.dotx` `NativeShell` and `headingNumberingMode` when active) or validates external `.docx` (rejecting OLE2 encrypted headers and forcing `fields: "none"`), checks bounded LRU `<app_data_dir>/render-cache/`, and renders via pool-1 `onedoc.exe --render-worker` (`Word`/`WPS` COM or `LibreOffice`); returns local `pdfPath` consumed via Tauri Asset Protocol `convertFileSrc` without Base64 |
 | `cancel_render` | `async` | `docKey`, `requestId?` | `CancelRenderResult` | Drops queued job for `docKey` if pending and kills active worker + tracked Office PIDs if matching in-flight job without tripping circuit breaker |
 | `get_render_engines` | `async` (`spawn_blocking`) | None | `RenderEnginesStatus` | Probes Windows `HKCR\.docx` default host (`Word` vs `WPS`) via `winreg`, `LibreOffice` fallback, and active circuit-breaker state |
 

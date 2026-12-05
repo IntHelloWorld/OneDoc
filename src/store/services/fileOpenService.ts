@@ -170,10 +170,17 @@ export function createFileOpenActions(
           }
         }
 
+        const matchedLocalDotx =
+          get().dotxTemplates.find(
+            (d) => d.id === templateSnapshot.id && d.sourceKind === "external_dotx"
+          ) ?? null;
+        const effectiveNative = payload.nativeTemplate ?? matchedLocalDotx;
         const banner = computeTemplateUpgradeBanner(
           templateSnapshot,
           docOverrides,
-          get().getAllStyles()
+          get().getAllStyles(),
+          get().dotxTemplates,
+          effectiveNative
         );
 
         const historyPatch = ctx.historyManager.clear();
@@ -187,6 +194,7 @@ export function createFileOpenActions(
           rawText: "",
           activeStyleId: templateSnapshot.id,
           templateSnapshot,
+          activeNativeTemplate: effectiveNative,
           docOverrides,
           effectiveStyle,
           odManifest: payload.manifest,

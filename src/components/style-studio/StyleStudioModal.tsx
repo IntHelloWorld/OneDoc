@@ -2,6 +2,7 @@ import { AlertTriangle, Check, Loader2, RotateCcw, Save } from "lucide-react";
 import { UI_INPUT_CLS } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 import { useAppStore } from "../../store/useAppStore";
+import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
@@ -40,9 +41,11 @@ function StyleStudioModalBody() {
           overrideTooltip={studio.overrideTooltip}
           isPreviewingDifferentTemplate={studio.isPreviewingDifferentTemplate}
           importingOds={studio.importingOds}
+          importingDotx={studio.importingDotx}
           exportingOds={studio.exportingOds}
           analyzingDocx={studio.analyzingDocx}
           onImportOds={() => void studio.handleImportOds()}
+          onImportDotx={() => void studio.handleImportDotx()}
           onExportOds={() => void studio.handleExportOds()}
           onAnalyzeDocx={() => void studio.handleAnalyzeDocxForStyle()}
           onCreateBlankCustom={studio.handleCreateBlankCustom}
@@ -58,12 +61,14 @@ function StyleStudioModalBody() {
             hasEmbeddedSnapshotOnly={studio.hasEmbeddedSnapshotOnly}
             templateSnapshot={studio.templateSnapshot}
             customStyles={studio.customStyles}
+            dotxTemplates={studio.dotxTemplates}
             baseTemplate={studio.baseTemplate}
             isNewDraft={studio.isNewDraft}
             switchedTemplateId={studio.switchedTemplateId}
             deletingId={studio.deletingId}
             onSelectProfile={studio.handleSelectProfile}
             onDeleteCustomStyle={(id) => void studio.handleDeleteCustomStyle(id)}
+            onDeleteDotxTemplate={(id) => void studio.handleDeleteDotxTemplate(id)}
           />
 
           {/* Right Property Inspector */}
@@ -237,6 +242,12 @@ function StyleStudioModalBody() {
         meta={studio.migrationPromptMeta}
         onCancel={studio.closeConfirmModal}
         onDecide={studio.handleConfirmDialogDecision}
+      />
+
+      <DotxDoubleNumberingDialog
+        entry={studio.pendingDoubleNumbering}
+        onCancel={studio.clearPendingDoubleNumbering}
+        onChoose={(id, mode) => void studio.resolveDoubleNumberingChoice(id, mode)}
       />
     </>
   );

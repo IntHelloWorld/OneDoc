@@ -1,6 +1,6 @@
 import { FileText, Hash, Loader2, Trash2, Type } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
-import type { StyleProfile } from "../../types/style";
+import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import type { StudioTab } from "./styleStudioHelpers";
 
 export interface StyleTemplateSidebarProps {
@@ -10,12 +10,14 @@ export interface StyleTemplateSidebarProps {
   hasEmbeddedSnapshotOnly: boolean;
   templateSnapshot: StyleProfile;
   customStyles: StyleProfile[];
+  dotxTemplates: DotxTemplateEntry[];
   baseTemplate: StyleProfile;
   isNewDraft: boolean;
   switchedTemplateId: string | null;
   deletingId: string | null;
   onSelectProfile: (p: StyleProfile, isLibraryTemplate: boolean) => void;
   onDeleteCustomStyle: (styleId: string) => void;
+  onDeleteDotxTemplate: (templateId: string) => void;
 }
 
 const STUDIO_TABS = [
@@ -31,19 +33,25 @@ export function StyleTemplateSidebar({
   hasEmbeddedSnapshotOnly,
   templateSnapshot,
   customStyles,
+  dotxTemplates,
   baseTemplate,
   isNewDraft,
   switchedTemplateId,
   deletingId,
   onSelectProfile,
   onDeleteCustomStyle,
+  onDeleteDotxTemplate,
 }: StyleTemplateSidebarProps) {
+  const nativeDotxTemplates = dotxTemplates.filter(
+    (d) => d.sourceKind === "external_dotx"
+  );
   const renderStyleItem = (
     st: StyleProfile,
     opts: {
       custom: boolean;
       isLibraryTemplate: boolean;
       subtitleOverride?: string;
+      onDeleteOverride?: (id: string) => void;
     }
   ) => {
     const selected =
@@ -94,9 +102,13 @@ export function StyleTemplateSidebar({
             disabled={isDeleting}
             onClick={(e) => {
               e.stopPropagation();
-              onDeleteCustomStyle(st.id);
+              (opts.onDeleteOverride ?? onDeleteCustomStyle)(st.id);
             }}
-            title="从本机模板库删除 (.ods)"
+            title={
+              opts.onDeleteOverride
+                ? "从本机删除该 .dotx 原生母版"
+                : "从本机模板库删除 (.ods)"
+            }
             className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-all cursor-pointer shrink-0"
           >
             {isDeleting ? (
@@ -185,6 +197,26 @@ export function StyleTemplateSidebar({
           ) : (
             <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-zinc-200/90 text-[11px] text-zinc-400 leading-relaxed">
               暂无已安装的 .ods 模板，可点击顶部「导入 .ods」或「从 .docx 范文提取」添加。
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-2 text-[10.5px] font-medium text-zinc-400">
+            Word 原生母版 (.dotx) ({nativeDotxTemplates.length})
+          </div>
+          {nativeDotxTemplates.length > 0 ? (
+            nativeDotxTemplates.map((d) =>
+              renderStyleItem(d.profile, {
+                custom: true,
+                isLibraryTemplate: true,
+                subtitleOverride: `Word 原生母版 · ${d.profile.typography.body.fontZh} ${d.profile.typography.body.sizePt}pt`,
+                onDeleteOverride: onDeleteDotxTemplate,
+              })
+            )
+          ) : (
+            <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-zinc-200/90 text-[11px] text-zinc-400 leading-relaxed">
+              暂未导入外部 .dotx 母版；点击顶部「导入 .dotx 母版」可完整保留单位公文红头、Logo 页眉与原生多级编号。
             </div>
           )}
         </div>

@@ -3,7 +3,9 @@ use super::PdfExportResult;
 #[cfg(target_os = "windows")]
 use crate::common::fs_io::hidden_program;
 use crate::common::fs_io::{hidden_command, strip_verbatim_prefix, to_abs_no_verbatim};
-use crate::docx_compiler::compile_docx_to_file_with_assets;
+use crate::docx_compiler::{
+    compile_docx_to_file_with_assets, compile_docx_to_file_with_native_shell,
+};
 use crate::models::{DocDocument, StyleProfile};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -344,12 +346,32 @@ fn compile_temp_docx(
     tmp_docx: &Path,
     workspace_root: Option<&str>,
     od_assets: Option<&HashMap<String, Vec<u8>>>,
+    native_shell: Option<(&[u8], Option<&str>)>,
 ) -> bool {
     let base_dir = workspace_root
         .filter(|s| !s.trim().is_empty())
         .map(Path::new);
-    compile_docx_to_file_with_assets(doc, style, &tmp_docx.to_string_lossy(), base_dir, od_assets)
+    if let Some((dotx_bytes, hn_mode)) = native_shell {
+        compile_docx_to_file_with_native_shell(
+            doc,
+            style,
+            &tmp_docx.to_string_lossy(),
+            dotx_bytes,
+            hn_mode,
+            base_dir,
+            od_assets,
+        )
         .is_ok()
+    } else {
+        compile_docx_to_file_with_assets(
+            doc,
+            style,
+            &tmp_docx.to_string_lossy(),
+            base_dir,
+            od_assets,
+        )
+        .is_ok()
+    }
 }
 
 pub(super) fn path_to_file_url(path: &Path) -> String {
@@ -518,6 +540,7 @@ fn try_libreoffice_pdf(
     abs_pdf_path: &Path,
     workspace_root: Option<&str>,
     od_assets: Option<&HashMap<String, Vec<u8>>>,
+    native_shell: Option<(&[u8], Option<&str>)>,
 ) -> Option<PdfExportResult> {
     let soffice = find_libreoffice()?;
     let profile_dir = libreoffice_profile_dir();
@@ -531,7 +554,14 @@ fn try_libreoffice_pdf(
     }
 
     let tmp_docx = tmp_dir.join("export_source.docx");
-    if !compile_temp_docx(doc, style, &tmp_docx, workspace_root, od_assets) {
+    if !compile_temp_docx(
+        doc,
+        style,
+        &tmp_docx,
+        workspace_root,
+        od_assets,
+        native_shell,
+    ) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -577,6 +607,7 @@ fn try_word_com_pdf(
     abs_pdf_path: &Path,
     workspace_root: Option<&str>,
     od_assets: Option<&HashMap<String, Vec<u8>>>,
+    native_shell: Option<(&[u8], Option<&str>)>,
 ) -> Option<PdfExportResult> {
     if !probe_word_registry().supports_word_com() {
         return None;
@@ -588,7 +619,14 @@ fn try_word_com_pdf(
     }
     let tmp_docx = tmp_dir.join("source.docx");
     let pid_file = tmp_dir.join("word.pid");
-    if !compile_temp_docx(doc, style, &tmp_docx, workspace_root, od_assets) {
+    if !compile_temp_docx(
+        doc,
+        style,
+        &tmp_docx,
+        workspace_root,
+        od_assets,
+        native_shell,
+    ) {
         let _ = fs::remove_dir_all(&tmp_dir);
         return None;
     }
@@ -654,6 +692,7 @@ fn try_word_com_pdf(
     _abs_pdf_path: &Path,
     _workspace_root: Option<&str>,
     _od_assets: Option<&HashMap<String, Vec<u8>>>,
+    _native_shell: Option<(&[u8], Option<&str>)>,
 ) -> Option<PdfExportResult> {
     None
 }
@@ -746,12 +785,48 @@ pub fn export_pdf(
     html_content: Option<String>,
     od_path: Option<String>,
 ) -> Result<PdfExportResult, String> {
+    let embedded_dotx = od_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Path::new)
+        .filter(|p| p.is_file())
+        .and_then(|p| crate::od_format::load_od_template_dotx(p).ok().flatten())
+        .filter(|bytes| {
+            crate::template_pkg::read_dotx_entry_from_bytes(bytes)
+                .map(|e| e.id == style.id)
+                .unwrap_or(false)
+        });
+    export_pdf_with_shell(
+        doc,
+        style,
+        output_path,
+        workspace_root,
+        html_content,
+        od_path,
+        embedded_dotx.as_deref(),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_pdf_with_shell(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    output_path: String,
+    workspace_root: Option<String>,
+    html_content: Option<String>,
+    od_path: Option<String>,
+    native_dotx: Option<&[u8]>,
+    heading_numbering_mode: Option<&str>,
+) -> Result<PdfExportResult, String> {
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
         Ok(p) => p,
         Err(_) => return Ok(fallback_print_result()),
     };
 
     let od_assets = load_optional_od_assets(od_path.as_deref())?;
+    let native_shell = native_dotx.map(|b| (b, heading_numbering_mode));
 
     if let Some(res) = run_pdf_engines_in_order(|engine| match engine {
         PdfEngineKind::WordCom => try_word_com_pdf(
@@ -760,6 +835,7 @@ pub fn export_pdf(
             &abs_pdf,
             workspace_root.as_deref(),
             od_assets.as_ref(),
+            native_shell,
         ),
         PdfEngineKind::LibreOffice => try_libreoffice_pdf(
             doc,
@@ -767,6 +843,7 @@ pub fn export_pdf(
             &abs_pdf,
             workspace_root.as_deref(),
             od_assets.as_ref(),
+            native_shell,
         ),
         PdfEngineKind::HeadlessBrowser => try_headless_browser_pdf(
             doc,

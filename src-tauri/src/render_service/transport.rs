@@ -9,9 +9,12 @@ use super::{
 };
 use crate::common::crypto::sha256_hex;
 use crate::common::fs_io::CREATE_NO_WINDOW;
-use crate::docx_compiler::compile_docx_bytes_with_assets;
+use crate::docx_compiler::{
+    compile_docx_bytes_with_assets, compile_docx_with_native_shell_and_ledger,
+};
 use crate::models::{DocDocument, StyleProfile};
 use crate::od_format;
+use crate::template_pkg;
 use std::fs;
 use std::future::Future;
 use std::io::{BufRead, BufReader, Write};
@@ -253,6 +256,8 @@ pub(super) struct OdCompileSource {
     pub(super) style: StyleProfile,
     pub(super) workspace_root: Option<String>,
     pub(super) od_path: Option<String>,
+    pub(super) native_template_id: Option<String>,
+    pub(super) heading_numbering_mode: Option<String>,
 }
 
 pub(super) enum RenderSourceInput {
@@ -313,6 +318,8 @@ pub(super) fn validate_render_request(
                 style,
                 workspace_root: req.workspace_root,
                 od_path: req.od_path,
+                native_template_id: req.native_template_id,
+                heading_numbering_mode: req.heading_numbering_mode,
             })),
             req.fields.unwrap_or(RenderFieldsMode::None),
         )
@@ -330,6 +337,7 @@ pub(super) fn validate_render_request(
 
 pub(super) async fn prepare_docx_bytes_offloaded(
     source: &RenderSourceInput,
+    templates_dir: Option<PathBuf>,
 ) -> Result<PreparedDocx, String> {
     match source {
         RenderSourceInput::ExternalDocx { path } => {
@@ -368,23 +376,47 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             let style_c = inner.style.clone();
             let ws_c = inner.workspace_root.clone();
             let od_c = inner.od_path.clone();
+            let native_id_c = inner.native_template_id.clone();
+            let heading_mode_c = inner.heading_numbering_mode.clone();
             tokio::task::spawn_blocking(move || {
-                let assets_map = match od_c.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(p) if Path::new(p).is_file() => {
-                        Some(od_format::load_od_assets_map(Path::new(p))?)
-                    }
+                let od_file = od_c
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from);
+                let assets_map = match od_file.as_deref() {
+                    Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
                     _ => None,
                 };
+                let native_dotx = template_pkg::resolve_native_shell_bytes(
+                    templates_dir.as_deref(),
+                    &style_c.id,
+                    native_id_c.as_deref(),
+                    || {
+                        od_file
+                            .as_deref()
+                            .filter(|p| p.is_file())
+                            .and_then(|p| od_format::load_od_template_dotx(p).ok().flatten())
+                    },
+                )?;
                 let base_dir = ws_c
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .map(Path::new);
-                let bytes = compile_docx_bytes_with_assets(
-                    &doc_c,
-                    &style_c,
-                    base_dir,
-                    assets_map.as_ref(),
-                )?;
+                let bytes = if let Some(dotx_bytes) = native_dotx {
+                    let (compiled, _) = compile_docx_with_native_shell_and_ledger(
+                        &doc_c,
+                        &style_c,
+                        &dotx_bytes,
+                        heading_mode_c.as_deref(),
+                        base_dir,
+                        assets_map.as_ref(),
+                        zip::CompressionMethod::Deflated,
+                    )?;
+                    compiled
+                } else {
+                    compile_docx_bytes_with_assets(&doc_c, &style_c, base_dir, assets_map.as_ref())?
+                };
                 let sha256 = sha256_hex(&bytes);
                 Ok(PreparedDocx {
                     bytes: Some(bytes),

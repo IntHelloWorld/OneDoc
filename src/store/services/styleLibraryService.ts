@@ -13,17 +13,23 @@ import {
   validateStyleProfile,
 } from "../../lib/style";
 import {
+  deleteDotxTemplate,
   deleteInstalledStyle,
   exportStyleOds,
+  importDotxTemplate,
   importStyleOds,
+  installEmbeddedDotxFromOd,
   isTauriRuntime,
+  listDotxTemplates,
   listInstalledStyles,
   pickExportOdsPath,
+  pickImportDotxFile,
   pickImportOdsFile,
   saveInstalledStyle,
+  updateDotxHeadingNumberingMode,
 } from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
+import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import type { AppState, StoreGet, StoreSet } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
 import { deriveDocumentRepresentations } from "./documentHelpers";
@@ -40,6 +46,10 @@ export type StyleLibraryActions = Pick<
   | "importStyleOdsDialog"
   | "exportStyleOdsDialog"
   | "installEmbeddedTemplate"
+  | "importDotxTemplateDialog"
+  | "deleteDotxTemplateItem"
+  | "resolveDoubleNumberingChoice"
+  | "clearPendingDoubleNumbering"
 >;
 
 export function createStyleLibraryActions(
@@ -306,7 +316,63 @@ export function createStyleLibraryActions(
   },
 
   installEmbeddedTemplate: async () => {
-    const snap = normalizeProfileSchema(cloneStyleProfile(get().templateSnapshot));
+    const initialState = get();
+    const isEmbeddedNativeDotx =
+      isTauriRuntime() &&
+      initialState.activeFileKind === "od" &&
+      Boolean(initialState.activeFilePath) &&
+      initialState.activeNativeTemplate?.id === initialState.templateSnapshot.id;
+
+    if (isEmbeddedNativeDotx && initialState.activeFilePath) {
+      let installedNative: DotxTemplateEntry;
+      try {
+        installedNative = await installEmbeddedDotxFromOd(
+          initialState.activeFilePath,
+          true
+        );
+      } catch (e) {
+        get().showToast("error", `安装内嵌模板失败: ${String(e)}`);
+        return null;
+      }
+      let refreshedDotxList = get().dotxTemplates;
+      try {
+        refreshedDotxList = await listDotxTemplates();
+      } catch {
+        refreshedDotxList = [
+          ...refreshedDotxList.filter((d) => d.id !== installedNative.id),
+          installedNative,
+        ];
+      }
+      const curState = get();
+      const baseAll = [...BUILTIN_STYLE_PRESETS, ...curState.customStyles];
+      const seenIds = new Set(baseAll.map((s) => s.id));
+      for (const d of refreshedDotxList) {
+        if (!seenIds.has(d.id)) {
+          seenIds.add(d.id);
+          baseAll.push(d.profile);
+        }
+      }
+      const banner = computeTemplateUpgradeBanner(
+        curState.templateSnapshot,
+        curState.docOverrides,
+        baseAll,
+        refreshedDotxList,
+        installedNative
+      );
+      set({
+        dotxTemplates: refreshedDotxList,
+        activeNativeTemplate: installedNative,
+        templateUpgradeBanner: banner,
+        styleVersion: curState.styleVersion + 1,
+      });
+      get().showToast(
+        "success",
+        `已将文档内嵌母版「${installedNative.name}」(.dotx) 安装到本机模板库`
+      );
+      return installedNative.profile;
+    }
+
+    const snap = normalizeProfileSchema(cloneStyleProfile(initialState.templateSnapshot));
     const validationErr = validateStyleProfile(snap);
     if (validationErr) {
       get().showToast("error", `内嵌模板校验失败：${validationErr}`);
@@ -362,7 +428,9 @@ export function createStyleLibraryActions(
         ? computeTemplateUpgradeBanner(
             get().templateSnapshot,
             get().docOverrides,
-            allStyles
+            allStyles,
+            get().dotxTemplates,
+            get().activeNativeTemplate
           )
         : null;
 
@@ -373,5 +441,126 @@ export function createStyleLibraryActions(
     get().showToast("success", `已将文档内嵌模板「${saved.name}」安装到本机模板库`);
     return saved;
   },
+
+  importDotxTemplateDialog: async (explicitPath) => {
+    if (!isTauriRuntime()) {
+      get().showToast("info", "请在 Tauri 桌面端中导入 .dotx 原生 Word 母版");
+      return null;
+    }
+    const sourcePath = explicitPath ?? (await pickImportDotxFile());
+    if (!sourcePath) return null;
+    try {
+      const entry = await importDotxTemplate(sourcePath);
+      let list: DotxTemplateEntry[] = [];
+      try {
+        list = await listDotxTemplates();
+      } catch {
+        list = [
+          ...get().dotxTemplates.filter((d) => d.id !== entry.id),
+          entry,
+        ];
+      }
+      const state = get();
+      const allStyles = state.getAllStyles();
+      const banner =
+        state.activeFileKind === "od"
+          ? computeTemplateUpgradeBanner(
+              state.templateSnapshot,
+              state.docOverrides,
+              allStyles,
+              list,
+              state.activeNativeTemplate
+            )
+          : state.templateUpgradeBanner;
+      set({
+        dotxTemplates: list,
+        templateUpgradeBanner: banner,
+        ...(state.activeNativeTemplate?.id === entry.id
+          ? {
+              activeNativeTemplate: entry,
+              styleVersion: state.styleVersion + 1,
+            }
+          : {}),
+        ...(entry.doubleNumbering?.hasNativeHeadingNumbering
+          ? { pendingDoubleNumbering: entry }
+          : {}),
+      });
+      get().showToast("success", `已导入原生 Word 母版「${entry.name}」(.dotx)`);
+      return entry;
+    } catch (e) {
+      get().showToast("error", `导入 .dotx 母版失败: ${String(e)}`);
+      return null;
+    }
+  },
+
+  deleteDotxTemplateItem: async (templateId) => {
+    if (isTauriRuntime()) {
+      try {
+        await deleteDotxTemplate(templateId);
+      } catch (e) {
+        get().showToast("error", `删除 .dotx 母版失败: ${String(e)}`);
+        return;
+      }
+    }
+    const state = get();
+    const nextDotx = state.dotxTemplates.filter((d) => d.id !== templateId);
+    const clearBanner = state.templateUpgradeBanner?.templateId === templateId;
+    set({
+      dotxTemplates: nextDotx,
+      ...(clearBanner ? { templateUpgradeBanner: null } : {}),
+    });
+    get().showToast(
+      "success",
+      state.templateSnapshot.id === templateId
+        ? "已从本机删除该 .dotx 母版（当前文档仍保留内嵌母版，排版与导出不受影响）"
+        : "已从本机删除该 .dotx 母版"
+    );
+  },
+
+  resolveDoubleNumberingChoice: async (templateId, mode) => {
+    let updated: DotxTemplateEntry | null = null;
+    if (isTauriRuntime()) {
+      try {
+        updated = await updateDotxHeadingNumberingMode(templateId, mode);
+      } catch (e) {
+        get().showToast("error", `更新母版编号策略失败: ${String(e)}`);
+        return;
+      }
+    } else {
+      const existing = get().dotxTemplates.find((d) => d.id === templateId);
+      if (existing?.doubleNumbering) {
+        updated = {
+          ...existing,
+          doubleNumbering: {
+            ...existing.doubleNumbering,
+            recommendedChoice: mode,
+          },
+        };
+      }
+    }
+    if (updated) {
+      set((state) => ({
+        dotxTemplates: state.dotxTemplates.map((d) =>
+          d.id === templateId ? updated! : d
+        ),
+        activeNativeTemplate:
+          state.activeNativeTemplate?.id === templateId
+            ? updated
+            : state.activeNativeTemplate,
+        pendingDoubleNumbering: null,
+        styleVersion: state.styleVersion + 1,
+      }));
+      get().showToast(
+        "success",
+        mode === "native"
+          ? "已设置为「采用母版原生编号」，导出将保留 Word 多级编号"
+          : "已设置为「抑制母版编号」，将统一使用 OneDoc 标题编号方案"
+      );
+    } else {
+      set({ pendingDoubleNumbering: null });
+    }
+  },
+
+  clearPendingDoubleNumbering: () => set({ pendingDoubleNumbering: null }),
   };
 }

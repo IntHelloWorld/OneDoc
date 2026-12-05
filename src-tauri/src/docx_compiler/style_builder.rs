@@ -201,6 +201,17 @@ pub(super) fn write_ppr_from_spec(
     end_el(w, "w:pPr")
 }
 
+fn write_run_text_fragments(w: &mut Writer<Cursor<Vec<u8>>>, text: &str) -> Result<(), String> {
+    let parts: Vec<&str> = text.split('\n').collect();
+    for (idx, part) in parts.iter().enumerate() {
+        if idx > 0 {
+            write_empty(w, "w:br", &[])?;
+        }
+        write_text_el(w, "w:t", &[("xml:space", "preserve")], part)?;
+    }
+    Ok(())
+}
+
 pub(super) fn write_run(
     w: &mut Writer<Cursor<Vec<u8>>>,
     spec: &TextStyleSpec,
@@ -216,14 +227,124 @@ pub(super) fn write_run(
         run.color.as_deref(),
         run.code.unwrap_or(false),
     )?;
-    // Handle embedded newlines cleanly as <w:br/>
-    let parts: Vec<&str> = run.text.split('\n').collect();
-    for (idx, part) in parts.iter().enumerate() {
-        if idx > 0 {
-            write_empty(w, "w:br", &[])?;
-        }
-        write_text_el(w, "w:t", &[("xml:space", "preserve")], part)?;
+    write_run_text_fragments(w, &run.text)?;
+    end_el(w, "w:r")
+}
+
+/// Sparse `<w:pPr>` writer for `StyleRef` mode: only references `w:pStyle` plus explicit AST overrides.
+pub(super) fn write_styleref_ppr(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style_id: Option<&str>,
+    suppress_num_pr: bool,
+    sparse_indent: Option<bool>,
+    sparse_align: Option<&str>,
+    body_size_pt: f64,
+) -> Result<(), String> {
+    start_el(w, "w:pPr", &[])?;
+    if let Some(sid) = style_id {
+        write_empty(w, "w:pStyle", &[("w:val", sid)])?;
     }
+    if suppress_num_pr {
+        start_el(w, "w:numPr", &[])?;
+        write_empty(w, "w:numId", &[("w:val", "0")])?;
+        end_el(w, "w:numPr")?;
+    }
+    if let Some(indent) = sparse_indent {
+        if indent {
+            let twips_s = pt_to_twips(2.0 * body_size_pt).to_string();
+            write_empty(
+                w,
+                "w:ind",
+                &[("w:firstLineChars", "200"), ("w:firstLine", &twips_s)],
+            )?;
+        } else {
+            write_empty(
+                w,
+                "w:ind",
+                &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
+            )?;
+        }
+    }
+    if let Some(align) = sparse_align {
+        let jc = map_align(align);
+        write_empty(w, "w:jc", &[("w:val", jc)])?;
+    }
+    end_el(w, "w:pPr")
+}
+
+/// Sparse `<w:r>` writer for `StyleRef` mode: emits `<w:rPr>` only when inline deltas are present.
+pub(super) fn write_styleref_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    run: &TextRun,
+    code_size_pt: f64,
+) -> Result<(), String> {
+    let is_code = run.code.unwrap_or(false);
+    let has_delta = run.bold.is_some()
+        || run.italic.is_some()
+        || run.underline == Some(true)
+        || run.color.as_deref().map(has_visible_color).unwrap_or(false)
+        || is_code;
+
+    start_el(w, "w:r", &[])?;
+    if has_delta {
+        start_el(w, "w:rPr", &[])?;
+        if is_code {
+            write_empty(
+                w,
+                "w:rFonts",
+                &[
+                    ("w:ascii", "Consolas"),
+                    ("w:hAnsi", "Consolas"),
+                    ("w:cs", "Consolas"),
+                ],
+            )?;
+        }
+        match run.bold {
+            Some(true) => {
+                write_empty(w, "w:b", &[])?;
+                write_empty(w, "w:bCs", &[])?;
+            }
+            Some(false) => {
+                write_empty(w, "w:b", &[("w:val", "0")])?;
+            }
+            None => {}
+        }
+        match run.italic {
+            Some(true) => {
+                write_empty(w, "w:i", &[])?;
+                write_empty(w, "w:iCs", &[])?;
+            }
+            Some(false) => {
+                write_empty(w, "w:i", &[("w:val", "0")])?;
+            }
+            None => {}
+        }
+        if let Some(c) = run.color.as_deref().filter(|c| has_visible_color(c)) {
+            let color_hex = clean_hex(c, "1E293B");
+            write_empty(w, "w:color", &[("w:val", &color_hex)])?;
+        }
+        if is_code {
+            let half_pt = pt_to_half_pt(code_size_pt.max(8.5)).to_string();
+            write_empty(w, "w:sz", &[("w:val", &half_pt)])?;
+            write_empty(w, "w:szCs", &[("w:val", &half_pt)])?;
+        }
+        if run.underline == Some(true) {
+            write_empty(w, "w:u", &[("w:val", "single")])?;
+        }
+        if is_code {
+            write_empty(
+                w,
+                "w:shd",
+                &[
+                    ("w:val", "clear"),
+                    ("w:color", "auto"),
+                    ("w:fill", "F1F5F9"),
+                ],
+            )?;
+        }
+        end_el(w, "w:rPr")?;
+    }
+    write_run_text_fragments(w, &run.text)?;
     end_el(w, "w:r")
 }
 

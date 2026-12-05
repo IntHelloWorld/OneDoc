@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   DocxStyleAnalysis,
+  DotxTemplateEntry,
   ExtractedStyleResult,
   StyleProfile,
 } from "../../types/style";
@@ -69,5 +70,45 @@ export async function applyRoleMappingToProfile(
   return invoke<StyleProfile>("apply_role_mapping_to_profile", {
     analysis,
     mapping,
+  });
+}
+
+export async function listDotxTemplates(): Promise<DotxTemplateEntry[]> {
+  return invoke<DotxTemplateEntry[]>("list_dotx_templates");
+}
+
+export async function importDotxTemplate(
+  sourcePath: string,
+  nameOverride?: string | null
+): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("import_dotx_template", {
+    sourcePath,
+    nameOverride: nameOverride ?? null,
+  });
+}
+
+export async function deleteDotxTemplate(
+  templateId: string
+): Promise<boolean> {
+  return invoke<boolean>("delete_dotx_template", { templateId });
+}
+
+export async function installEmbeddedDotxFromOd(
+  odPath: string,
+  overwrite?: boolean
+): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("install_embedded_dotx_from_od", {
+    odPath,
+    overwrite: overwrite ?? null,
+  });
+}
+
+export async function updateDotxHeadingNumberingMode(
+  templateId: string,
+  mode: "native" | "suppress" | "none"
+): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("update_dotx_heading_numbering_mode", {
+    templateId,
+    mode,
   });
 }

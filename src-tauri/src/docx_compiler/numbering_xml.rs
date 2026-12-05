@@ -1,10 +1,13 @@
+use super::ooxml_patch::split_direct_children;
+use crate::common::xml::{attr_val, escape_xml_attr, local_name_str};
 use crate::models::{StyleProfile, TextStyleSpec};
 use crate::ooxml::color::clean_hex;
 use crate::ooxml::spec::{map_align, pt_to_half_pt, W_NS};
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_text_el, write_xml_decl,
 };
-use quick_xml::Writer;
+use quick_xml::events::Event;
+use quick_xml::{Reader, Writer};
 use std::io::Cursor;
 
 pub(super) fn build_numbering_xml(
@@ -344,4 +347,149 @@ pub(super) fn build_footer_xml_with_opts(
 
     end_el(&mut w, "w:ftr")?;
     finish_writer(w)
+}
+
+pub(super) struct MergedNumberingResult {
+    pub(super) xml: Vec<u8>,
+    pub(super) bullet_num_id: String,
+    pub(super) ordered_start_num_id: usize,
+}
+
+/// Appends OneDoc list numbering definitions cleanly at `max + 1` into `word/numbering.xml`,
+/// placing all `<w:abstractNum>` declarations strictly before the first `<w:num>`.
+pub(super) fn merge_numbering_xml(
+    existing_xml: Option<&str>,
+    body: &TextStyleSpec,
+    ordered_list_count: usize,
+) -> Result<MergedNumberingResult, String> {
+    let Some(raw) = existing_xml.map(str::trim).filter(|s| !s.is_empty()) else {
+        let xml = build_numbering_xml(body, ordered_list_count)?;
+        return Ok(MergedNumberingResult {
+            xml,
+            bullet_num_id: "1".to_string(),
+            ordered_start_num_id: 2,
+        });
+    };
+
+    let mut max_abs_id = 0usize;
+    let mut max_num_id = 0usize;
+    let mut reader = Reader::from_str(raw);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let local = local_name_str(e.name().as_ref());
+                if local == "abstractNum" {
+                    if let Some(id) =
+                        attr_val(e, "w:abstractNumId").and_then(|s| s.parse::<usize>().ok())
+                    {
+                        max_abs_id = max_abs_id.max(id);
+                    }
+                } else if local == "num" {
+                    if let Some(id) = attr_val(e, "w:numId").and_then(|s| s.parse::<usize>().ok()) {
+                        max_num_id = max_num_id.max(id);
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let bullet_abs_id = max_abs_id + 1;
+    let ordered_abs_id = max_abs_id + 2;
+    let bullet_num_id = max_num_id + 1;
+    let ordered_start_num_id = max_num_id + 2;
+
+    let mut split = split_direct_children(raw)?;
+    let mut abs_nodes = Vec::new();
+    let mut other_or_num_nodes = Vec::new();
+    let mut first_num_idx: Option<usize> = None;
+    for (name, xml) in split.children {
+        if name == "abstractNum" {
+            abs_nodes.push((name, xml));
+        } else {
+            if name == "num" && first_num_idx.is_none() {
+                first_num_idx = Some(other_or_num_nodes.len());
+            }
+            other_or_num_nodes.push((name, xml));
+        }
+    }
+
+    let fe = escape_xml_attr(&body.font_en);
+    let fz = escape_xml_attr(&body.font_zh);
+    let bullet_abs_xml = format!(
+        "<w:abstractNum w:abstractNumId=\"{bullet_abs_id}\">\
+         <w:multiLevelType w:val=\"singleLevel\"/>\
+         <w:lvl w:ilvl=\"0\">\
+           <w:start w:val=\"1\"/>\
+           <w:numFmt w:val=\"bullet\"/>\
+           <w:lvlText w:val=\"•\"/>\
+           <w:lvlJc w:val=\"left\"/>\
+           <w:pPr><w:ind w:left=\"420\" w:hanging=\"260\"/></w:pPr>\
+           <w:rPr><w:rFonts w:ascii=\"{fe}\" w:hAnsi=\"{fe}\" w:eastAsia=\"{fz}\" w:hint=\"default\"/></w:rPr>\
+         </w:lvl>\
+         </w:abstractNum>"
+    );
+    let ordered_abs_xml = format!(
+        "<w:abstractNum w:abstractNumId=\"{ordered_abs_id}\">\
+         <w:multiLevelType w:val=\"singleLevel\"/>\
+         <w:lvl w:ilvl=\"0\">\
+           <w:start w:val=\"1\"/>\
+           <w:numFmt w:val=\"decimal\"/>\
+           <w:lvlText w:val=\"%1.\"/>\
+           <w:lvlJc w:val=\"left\"/>\
+           <w:pPr><w:ind w:left=\"420\" w:hanging=\"280\"/></w:pPr>\
+         </w:lvl>\
+         </w:abstractNum>"
+    );
+    abs_nodes.push(("abstractNum".to_string(), bullet_abs_xml));
+    abs_nodes.push(("abstractNum".to_string(), ordered_abs_xml));
+
+    let mut new_nums = vec![(
+        "num".to_string(),
+        format!(
+            "<w:num w:numId=\"{bullet_num_id}\"><w:abstractNumId w:val=\"{bullet_abs_id}\"/></w:num>"
+        ),
+    )];
+    let ordered_instances = ordered_list_count.max(1);
+    for idx in 0..ordered_instances {
+        let nid = ordered_start_num_id + idx;
+        new_nums.push((
+            "num".to_string(),
+            format!(
+                "<w:num w:numId=\"{nid}\">\
+                 <w:abstractNumId w:val=\"{ordered_abs_id}\"/>\
+                 <w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride>\
+                 </w:num>"
+            ),
+        ));
+    }
+
+    let mut rebuilt = String::new();
+    rebuilt.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+    if split.open_tag.contains("xmlns:w=") {
+        rebuilt.push_str(&split.open_tag);
+    } else {
+        rebuilt.push_str(&format!("<w:numbering xmlns:w=\"{W_NS}\">"));
+    }
+    for (_, x) in &abs_nodes {
+        rebuilt.push_str(x);
+    }
+    let _ = first_num_idx;
+    for (_, x) in &other_or_num_nodes {
+        rebuilt.push_str(x);
+    }
+    for (_, x) in &new_nums {
+        rebuilt.push_str(x);
+    }
+    split.close_tag = "</w:numbering>".to_string();
+    rebuilt.push_str(&split.close_tag);
+
+    Ok(MergedNumberingResult {
+        xml: rebuilt.into_bytes(),
+        bullet_num_id: bullet_num_id.to_string(),
+        ordered_start_num_id,
+    })
 }

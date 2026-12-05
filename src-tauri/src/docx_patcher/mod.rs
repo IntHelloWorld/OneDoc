@@ -15,7 +15,7 @@ use std::io::Read;
 use zip::ZipArchive;
 
 pub use patch::patch_docx;
-pub use redline::export_docx_redline;
+pub use redline::{export_docx_redline, export_docx_redline_with_shell};
 pub use xml_helpers::inspect_docx_paragraphs;
 fn read_docx_entries_safely<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,

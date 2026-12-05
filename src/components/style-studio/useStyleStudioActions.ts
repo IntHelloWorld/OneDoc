@@ -75,6 +75,8 @@ export function useStyleStudioActions({
   const saveStyleProfile = useAppStore((s) => s.saveStyleProfile);
   const deleteCustomStyle = useAppStore((s) => s.deleteCustomStyle);
   const importStyleOdsDialog = useAppStore((s) => s.importStyleOdsDialog);
+  const importDotxTemplateDialog = useAppStore((s) => s.importDotxTemplateDialog);
+  const deleteDotxTemplateItem = useAppStore((s) => s.deleteDotxTemplateItem);
   const exportStyleOdsDialog = useAppStore((s) => s.exportStyleOdsDialog);
   const startAnalyzeDocxForStyle = useAppStore(
     (s) => s.startAnalyzeDocxForStyle
@@ -84,6 +86,7 @@ export function useStyleStudioActions({
 
   const [analyzingDocx, setAnalyzingDocx] = useState(false);
   const [importingOds, setImportingOds] = useState(false);
+  const [importingDotx, setImportingDotx] = useState(false);
   const [exportingOds, setExportingOds] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -133,6 +136,33 @@ export function useStyleStudioActions({
       }
     } finally {
       setImportingOds(false);
+    }
+  };
+
+  const handleImportDotx = async () => {
+    setImportingDotx(true);
+    try {
+      const imported = await importDotxTemplateDialog();
+      if (imported) {
+        syncModalDraftSelection(imported.profile, imported.profile, {
+          isNew: false,
+          switchedId: imported.id,
+        });
+      }
+    } finally {
+      setImportingDotx(false);
+    }
+  };
+
+  const handleDeleteDotxTemplate = async (templateId: string) => {
+    setDeletingId(templateId);
+    try {
+      await deleteDotxTemplateItem(templateId);
+      if (switchedTemplateId === templateId) {
+        setSwitchedTemplateId(null);
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -331,13 +361,16 @@ export function useStyleStudioActions({
   return {
     analyzingDocx,
     importingOds,
+    importingDotx,
     exportingOds,
     savingTemplate,
     deletingId,
     handleImportOds,
+    handleImportDotx,
     handleExportOds,
     handleAnalyzeDocxForStyle,
     handleDeleteCustomStyle,
+    handleDeleteDotxTemplate,
     requestSubmitAction,
     handleConfirmDialogDecision,
     closeConfirmModal,

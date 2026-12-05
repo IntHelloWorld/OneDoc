@@ -11,6 +11,8 @@ export interface OdPreviewKeyParams {
   styleVersion: number | string;
   assets?: Record<string, string>;
   assetsKey?: string;
+  nativeTemplateId?: string | null;
+  headingNumberingMode?: string | null;
 }
 
 export interface OdPreviewCompileRequest extends OdPreviewKeyParams {
@@ -69,22 +71,36 @@ export function buildAssetsCacheKey(
 
 /**
  * Build canonical preview cache key:
- * `${odPath}|${docContentVersion}|${styleVersion}|${assetsKey}`
+ * `${odPath}|${docContentVersion}|${styleVersion}|${assetsKey}[|${nativeTemplateId}|${headingNumberingMode}]`
  */
 export function buildOdPreviewCacheKey(params: OdPreviewKeyParams): string {
   const pathPart = normalizePathKey(params.odPath);
   const assetsPart = params.assetsKey ?? buildAssetsCacheKey(params.assets);
-  return `${pathPart}|${params.docContentVersion}|${params.styleVersion}|${assetsPart}`;
+  const baseKey = `${pathPart}|${params.docContentVersion}|${params.styleVersion}|${assetsPart}`;
+  const nativePart = params.nativeTemplateId?.trim() || "";
+  const modePart = params.headingNumberingMode?.trim() || "";
+  if (!nativePart && !modePart) return baseKey;
+  return `${baseKey}|${nativePart}|${modePart}`;
 }
 
 async function defaultCompilePreviewBytes(
   req: OdPreviewCompileRequest
 ): Promise<Uint8Array> {
+  const nativeTemplateId = req.nativeTemplateId?.trim() || undefined;
+  const headingNumberingMode = req.headingNumberingMode?.trim() || undefined;
+  const opts =
+    nativeTemplateId !== undefined || headingNumberingMode !== undefined
+      ? {
+          ...(nativeTemplateId ? { nativeTemplateId } : {}),
+          ...(headingNumberingMode ? { headingNumberingMode } : {}),
+        }
+      : undefined;
   const b64 = await compileOdPreviewBase64(
     req.doc,
     req.style,
     req.odPath,
-    req.workspaceRoot
+    req.workspaceRoot,
+    ...(opts ? [opts] : [])
   );
   return base64ToUint8Array(b64);
 }

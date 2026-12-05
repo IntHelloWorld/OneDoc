@@ -164,6 +164,13 @@ pub fn canonical_json_string(value: &serde_json::Value) -> String {
     out
 }
 
+/// Computes the deterministic SHA-256 fingerprint of a `StyleProfile` via Canonical JSON.
+pub fn compute_style_hash(profile: &crate::models::StyleProfile) -> String {
+    let val = serde_json::to_value(profile).unwrap_or(serde_json::Value::Null);
+    let canonical = canonical_json_string(&val);
+    sha256_hex(canonical.as_bytes())
+}
+
 // ============================================================================
 // UTC ISO-8601 Timestamp (Howard Hinnant civil-from-days algorithm)
 // ============================================================================

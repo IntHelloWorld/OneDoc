@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub(super) struct ParsedNumberingDef {
     abstract_levels: HashMap<(String, u8), (String, String)>,
     num_to_abstract: HashMap<String, String>,
+    style_to_abstract: HashMap<String, (String, u8)>,
 }
 
 impl ParsedNumberingDef {
@@ -14,6 +15,25 @@ impl ParsedNumberingDef {
         let abs = self.num_to_abstract.get(num_id)?;
         let (fmt, text) = self.abstract_levels.get(&(abs.clone(), ilvl))?;
         Some((fmt.as_str(), text.as_str()))
+    }
+
+    pub(super) fn resolve_by_style_id(
+        &self,
+        style_id: &str,
+    ) -> Option<(Option<String>, u8, String, String)> {
+        let (abs, ilvl) = self.style_to_abstract.get(style_id)?;
+        let num_id = self
+            .num_to_abstract
+            .iter()
+            .filter(|(_, a)| *a == abs)
+            .map(|(nid, _)| nid.clone())
+            .min();
+        let (fmt, text) = self
+            .abstract_levels
+            .get(&(abs.clone(), *ilvl))
+            .cloned()
+            .unwrap_or_default();
+        Some((num_id, *ilvl, fmt, text))
     }
 }
 
@@ -25,6 +45,7 @@ pub(super) fn parse_numbering_xml(xml: &str) -> ParsedNumberingDef {
     let mut cur_ilvl: Option<u8> = None;
     let mut cur_fmt: Option<String> = None;
     let mut cur_lvl_text: Option<String> = None;
+    let mut cur_pstyle: Option<String> = None;
     let mut cur_num: Option<String> = None;
 
     loop {
@@ -40,12 +61,16 @@ pub(super) fn parse_numbering_xml(xml: &str) -> ParsedNumberingDef {
                         cur_ilvl = attr_val(e, "w:ilvl").and_then(|v| v.parse::<u8>().ok());
                         cur_fmt = None;
                         cur_lvl_text = None;
+                        cur_pstyle = None;
                     }
                     "numFmt" if cur_ilvl.is_some() => {
                         cur_fmt = attr_val(e, "w:val");
                     }
                     "lvlText" if cur_ilvl.is_some() => {
                         cur_lvl_text = attr_val(e, "w:val");
+                    }
+                    "pStyle" if cur_ilvl.is_some() => {
+                        cur_pstyle = attr_val(e, "w:val");
                     }
                     "num" if is_start => {
                         cur_num = attr_val(e, "w:numId");
@@ -65,6 +90,9 @@ pub(super) fn parse_numbering_xml(xml: &str) -> ParsedNumberingDef {
                         if let (Some(ref abs), Some(ilvl)) = (&cur_abs, cur_ilvl.take()) {
                             let fmt = cur_fmt.take().unwrap_or_default();
                             let txt = cur_lvl_text.take().unwrap_or_default();
+                            if let Some(ps) = cur_pstyle.take() {
+                                def.style_to_abstract.insert(ps, (abs.clone(), ilvl));
+                            }
                             def.abstract_levels.insert((abs.clone(), ilvl), (fmt, txt));
                         }
                     }

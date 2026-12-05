@@ -73,6 +73,7 @@ impl RenderServiceManager {
                 procs: Mutex::new(TrackedWorkerProcs::default()),
                 circuit: Mutex::new(CircuitBreakerState::default()),
                 cache: Mutex::new(cache),
+                templates_dir: Mutex::new(None),
                 progress_sink: Mutex::new(progress_sink),
                 instance_seq: AtomicU64::new(0),
                 worker_req_seq: AtomicU64::new(1),
@@ -108,6 +109,31 @@ impl RenderServiceManager {
             )));
         }
         Ok(())
+    }
+
+    pub fn bind_app_templates_dir_if_unset(&self, app: &AppHandle) -> Result<(), String> {
+        let mut guard = self
+            .inner
+            .templates_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            let base = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+            *guard = Some(base.join("templates"));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_templates_dir(&self, dir: PathBuf) {
+        *self
+            .inner
+            .templates_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir);
     }
 
     pub fn bind_app_progress_emitter(&self, app: &AppHandle) {

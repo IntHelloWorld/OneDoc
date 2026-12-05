@@ -850,4 +850,89 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       });
     }
   });
+
+  it("LiveOdDocxPreview forwards activeNativeTemplate + headingNumberingMode and invalidates truth cache on switch", async () => {
+    const corpProfile = {
+      ...BUILTIN_STYLE_PRESETS[0],
+      id: "tpl-corp-preview",
+      name: "企业模板",
+    };
+    const nativeEntry = {
+      id: "tpl-corp-preview",
+      name: "企业模板",
+      description: "Corp dotx",
+      category: "custom" as const,
+      shellHash: "hash-corp-1",
+      sourceKind: "external_dotx" as const,
+      profile: corpProfile,
+      roleMap: { body: "Normal", h1: "Heading1" },
+      fonts: ["仿宋"],
+      warnings: [],
+      doubleNumbering: {
+        hasNativeHeadingNumbering: true,
+        affectedRoles: [],
+        recommendedChoice: "native" as const,
+        summary: "h1 native",
+      },
+    };
+    const baseProps = {
+      visible: true,
+      doc: {
+        id: "doc-dotx-preview",
+        title: "Dotx Preview",
+        styleProfileId: corpProfile.id,
+        updatedAt: "2026-12-05T00:00:00Z",
+        blocks: [
+          { id: "h1", type: "heading" as const, level: 1 as const, text: "章节", numbered: true },
+        ],
+      },
+      odDocXml: "<document><heading level=\"1\">章节</heading></document>",
+      activeStyle: corpProfile,
+      activeNativeTemplate: nativeEntry,
+      odPath: "C:\\ws\\corp.od",
+      workspacePath: "C:\\ws",
+      fileName: "corp.od",
+      docContentVersion: 1,
+      styleVersion: 1,
+      odAssets: {},
+      isAgentRunning: false,
+      corruptError: null,
+      onSwitchToSource: vi.fn(),
+    };
+
+    const { rerender } = render(<LiveOdDocxPreview {...baseProps} />);
+    await waitFor(() => {
+      expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        nativeTemplateId: "tpl-corp-preview",
+        headingNumberingMode: "native",
+      })
+    );
+
+    const updatedEntry = {
+      ...nativeEntry,
+      doubleNumbering: {
+        ...nativeEntry.doubleNumbering,
+        recommendedChoice: "suppress" as const,
+      },
+    };
+    rerender(
+      <LiveOdDocxPreview
+        {...baseProps}
+        activeNativeTemplate={updatedEntry}
+        styleVersion={2}
+      />
+    );
+    await waitFor(() => {
+      expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        nativeTemplateId: "tpl-corp-preview",
+        headingNumberingMode: "suppress",
+      })
+    );
+  });
 });

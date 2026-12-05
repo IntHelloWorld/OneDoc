@@ -38,6 +38,7 @@ pub(super) struct ParsedStyleProps {
     pub(super) background_color: Option<String>,
     pub(super) num_id: Option<String>,
     pub(super) ilvl: Option<u8>,
+    pub(super) num_suppressed: bool,
 }
 
 pub(super) struct ParsedStylesSheet {
@@ -304,8 +305,12 @@ pub(super) fn parse_styles_xml(
                     "numId" if in_numpr => {
                         if let Some(ref mut s) = cur_para {
                             if let Some(v) = attr_val(e, "w:val") {
-                                if v != "0" {
+                                if v == "0" {
+                                    s.num_id = None;
+                                    s.num_suppressed = true;
+                                } else {
                                     s.num_id = Some(v);
+                                    s.num_suppressed = false;
                                 }
                             }
                         }

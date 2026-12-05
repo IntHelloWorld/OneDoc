@@ -3,7 +3,7 @@ use super::media_renderer::{scan_document_outline, HeadingPreview};
 use super::sections::{
     compute_section_geometry, split_into_sections, SectionConfig, SectionGeometry,
 };
-use crate::models::{DocBlock, DocDocument, StyleProfile};
+use crate::models::{DocBlock, DocDocument, DotxRoleMap, StyleProfile};
 use crate::numbering::compute_heading_display;
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use quick_xml::Writer;
@@ -11,6 +11,58 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::ops::Range;
 use std::path::Path;
+
+/// Context controlling `StyleRef` emission against an existing OOXML shell.
+#[derive(Debug, Clone)]
+pub(super) struct StyleRefContext {
+    pub(super) role_map: DotxRoleMap,
+    pub(super) heading_numbering_mode: String,
+    pub(super) suppress_heading_roles: bool,
+    pub(super) base_doc_pr_id: usize,
+    pub(super) list_bullet_num_id: String,
+    pub(super) list_ordered_start_num_id: usize,
+}
+
+impl StyleRefContext {
+    pub(super) fn role_style_id<'a>(&'a self, role: &str, fallback: &'a str) -> &'a str {
+        let mapped = match role {
+            "title" => self.role_map.title.as_deref(),
+            "subtitle" => self.role_map.subtitle.as_deref(),
+            "h1" => self.role_map.h1.as_deref(),
+            "h2" => self.role_map.h2.as_deref(),
+            "h3" => self.role_map.h3.as_deref(),
+            "h4" => self.role_map.h4.as_deref(),
+            "body" => self.role_map.body.as_deref(),
+            "quote" => self.role_map.quote.as_deref(),
+            "caption" => self.role_map.caption.as_deref(),
+            "table" => self.role_map.table.as_deref(),
+            _ => None,
+        };
+        mapped.filter(|s| !s.trim().is_empty()).unwrap_or(fallback)
+    }
+}
+
+/// Switches body emission between legacy inline formatting and shell `StyleRef` mode.
+#[derive(Debug, Clone)]
+pub(super) enum EmissionMode {
+    InlineFull,
+    StyleRef(Box<StyleRefContext>),
+}
+
+impl EmissionMode {
+    pub(super) fn style_ref_ctx(&self) -> Option<&StyleRefContext> {
+        match self {
+            EmissionMode::InlineFull => None,
+            EmissionMode::StyleRef(ctx) => Some(ctx),
+        }
+    }
+
+    pub(super) fn body_style_id(&self) -> &str {
+        self.style_ref_ctx()
+            .map(|c| c.role_style_id("body", "Normal"))
+            .unwrap_or("Normal")
+    }
+}
 
 /// Raw image asset emitted during body traversal, awaiting ZIP and rId binding in `assembler`.
 pub(super) struct EmittedImage {
@@ -27,6 +79,7 @@ pub(super) struct PreparedImage {
     pub(super) align_val: &'static str,
     pub(super) cx: i64,
     pub(super) cy: i64,
+    pub(super) body_style_id: String,
 }
 
 /// One top-level `<w:body>` child element (`<w:p>` or `<w:tbl>`).
@@ -97,12 +150,14 @@ where
     Ok(())
 }
 
-/// Emits the shell-agnostic `BodyFragment` alongside its authoritative `EmissionLedger`.
-pub(super) fn emit_body_fragment_with_ledger(
+/// Emits the shell-agnostic `BodyFragment` alongside its authoritative `EmissionLedger`
+/// using the specified `EmissionMode`.
+pub(super) fn emit_body_fragment_with_mode(
     doc: &DocDocument,
     style: &StyleProfile,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    mode: &EmissionMode,
 ) -> Result<(BodyFragment, EmissionLedger), String> {
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
@@ -115,8 +170,11 @@ pub(super) fn emit_body_fragment_with_ledger(
 
     let mut sections = Vec::with_capacity(section_plans.len());
     let mut images = Vec::new();
-    let mut next_ordered_num_id = 2usize;
-    let mut next_doc_pr_id = 1usize;
+    let mut next_ordered_num_id = mode
+        .style_ref_ctx()
+        .map(|c| c.list_ordered_start_num_id)
+        .unwrap_or(2);
+    let mut next_doc_pr_id = mode.style_ref_ctx().map(|c| c.base_doc_pr_id).unwrap_or(1);
     let mut emitted_counts: Vec<usize> = Vec::with_capacity(doc.blocks.len());
 
     for sec in section_plans {
@@ -137,6 +195,7 @@ pub(super) fn emit_body_fragment_with_ledger(
                 &mut next_doc_pr_id,
                 base_dir,
                 extra_assets,
+                mode,
             )?;
             emitted_counts.push(elements.len() - before);
         }
@@ -204,6 +263,22 @@ pub(super) fn emit_body_fragment_with_ledger(
         },
         EmissionLedger { spans },
     ))
+}
+
+/// Emits the shell-agnostic `BodyFragment` alongside its authoritative `EmissionLedger`.
+pub(super) fn emit_body_fragment_with_ledger(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+) -> Result<(BodyFragment, EmissionLedger), String> {
+    emit_body_fragment_with_mode(
+        doc,
+        style,
+        base_dir,
+        extra_assets,
+        &EmissionMode::InlineFull,
+    )
 }
 
 /// Emits the shell-agnostic `BodyFragment` (section geometries, body elements, images, and counts).

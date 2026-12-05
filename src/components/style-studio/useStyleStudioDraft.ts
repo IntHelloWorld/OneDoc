@@ -50,6 +50,14 @@ export function useStyleStudioDraft() {
   const setOpen = useAppStore((s) => s.setStyleStudioOpen);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const customStyles = useAppStore((s) => s.customStyles);
+  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
+  const pendingDoubleNumbering = useAppStore((s) => s.pendingDoubleNumbering);
+  const resolveDoubleNumberingChoice = useAppStore(
+    (s) => s.resolveDoubleNumberingChoice
+  );
+  const clearPendingDoubleNumbering = useAppStore(
+    (s) => s.clearPendingDoubleNumbering
+  );
   const pendingStyleAnalysis = useAppStore((s) => s.pendingStyleAnalysis);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
   const activeDoc = useAppStore((s) => s.document);
@@ -416,6 +424,10 @@ export function useStyleStudioDraft() {
     setOpen,
     templateSnapshot,
     customStyles,
+    dotxTemplates,
+    pendingDoubleNumbering,
+    resolveDoubleNumberingChoice,
+    clearPendingDoubleNumbering,
     pendingStyleAnalysis,
     baseTemplate,
     draft,

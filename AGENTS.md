@@ -17,7 +17,7 @@
 - **Compile-time lock on Agent tools**: All 15 tool contracts live in [agent-sidecar/src/protocol/toolSchemas.ts](./agent-sidecar/src/protocol/toolSchemas.ts) (`ONEDOC_TOOL_DEFINITIONS as const`, shared via `@onedoc/agent-protocol`), and the frontend registry [toolRegistry.ts](./src/lib/agent/toolRegistry.ts) enforces `Record<OneDocToolName, ToolExecutor>`.
 
 ### Zero Dead Code & No Permanent Transitional Shims
-- Unreferenced legacy IPC commands, `llm_proxy.rs` (including `reqwest`), dead dependencies such as `marked`, and transitional re-export shims are forbidden; [lib.rs](./src-tauri/src/lib.rs) enforces exact parity (**47 commands**: Rust `generate_handler!` == TypeScript `src/lib/tauri/*.ts` `invoke()`).
+- Unreferenced legacy IPC commands, `llm_proxy.rs` (including `reqwest`), dead dependencies such as `marked`, and transitional re-export shims are forbidden; [lib.rs](./src-tauri/src/lib.rs) enforces exact parity (**52 commands**: Rust `generate_handler!` == TypeScript `src/lib/tauri/*.ts` `invoke()`).
 - If a refactor temporarily introduces a re-export facade, it MUST be removed within the same milestone; permanent shims are strictly prohibited.
 
 ### Core Architectural Guarantees
@@ -52,8 +52,8 @@
 
 ## Acyclic Dependency Graph & Cross-Boundary Contracts
 
-### Rust 5-Layer DAG (`src-tauri/src/`, 17 `pub mod`s, 126-line [lib.rs](./src-tauri/src/lib.rs))
-- **Strict downward layers**: `L4 (lib / commands)` → `L3 (workspace / pdf_exporter / render_service)` → `L2 (docx_* / od_format)` → `L1 (ooxml / style_store / numbering / recovery / font_checker / pdf_reader / pi_sidecar)` → `L0 (models / common)`.
+### Rust 5-Layer DAG (`src-tauri/src/`, 18 `pub mod`s, 133-line [lib.rs](./src-tauri/src/lib.rs))
+- **Strict downward layers**: `L4 (lib / commands)` → `L3 (workspace / pdf_exporter / render_service)` → `L2 (docx_* / od_format)` → `L1 (ooxml / style_store / template_pkg / numbering / recovery / font_checker / pdf_reader / pi_sidecar)` → `L0 (models / common)`.
 - **Forbidden edges**: No `od_format ↔ docx_compiler` dependency; outside `lib.rs`, `commands/*`, and event emitters (`workspace::watcher` / `pi_sidecar`), document core modules and `style_store` MUST have zero `tauri` dependency.
 - **Intra-layer allowlist**: Production allows only `docx_patcher::redline → docx_compiler` and `common → models`; `#[cfg(test)]` allows only same-layer `docx_inspector`/`docx_patcher → docx_compiler`. Lower-layer tests MUST NOT depend upward.
 
@@ -67,14 +67,14 @@
 | :--- | :--- | :--- |
 | **Agent RPC & 15 Tools** | [IPC_AND_SIDECAR_RPC.md](./docs/specs/IPC_AND_SIDECAR_RPC.md) · [AGENT_TOOLS_AND_LINTER.md](./docs/specs/AGENT_TOOLS_AND_LINTER.md) · `agent-sidecar/src/protocol/` | `ONEDOC_TOOL_DEFINITIONS as const` + `Record<OneDocToolName, ToolExecutor>` + `verify-docs` `INV-2` |
 | **ODXML & 13 `DocBlock`s** | [OD_FORMAT_AND_ODXML.md](./docs/specs/OD_FORMAT_AND_ODXML.md) + `src-tauri/tests/fixtures/odxml/` | 16 profile-less cross-language fixtures + Rust exhaustive `match` + TS `assertNever` + `verify-docs` `INV-3` |
-| **Tauri Commands & IPC DTOs** | [IPC_AND_SIDECAR_RPC.md](./docs/specs/IPC_AND_SIDECAR_RPC.md) + `src-tauri/tests/fixtures/ipc/*.json` | 13 zero-`null` G1 fixtures + Rust `generate_handler!` == TS `invoke()` (47 == 47) + `verify-docs` `INV-1` |
+| **Tauri Commands & IPC DTOs** | [IPC_AND_SIDECAR_RPC.md](./docs/specs/IPC_AND_SIDECAR_RPC.md) + `src-tauri/tests/fixtures/ipc/*.json` | 13 zero-`null` G1 fixtures + Rust `generate_handler!` == TS `invoke()` (52 == 52) + `verify-docs` `INV-1` |
 | **Style Fingerprints & RFC 6901 Overrides** | [STYLE_AND_OOXML.md](./docs/specs/STYLE_AND_OOXML.md) + `style_store/` / `src/lib/style/` | Shared FIPS 180-4 SHA-256 / Canonical JSON vectors & override validation tests |
 | **Multi-Level Heading Numbering** | `src-tauri/src/numbering/` + `src/lib/numbering/` | `src-tauri/tests/fixtures/numbering/*.json` (5 shared fixtures) |
 | **Test Directory Layout & Isolation** | [DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md) | [tests/contracts/testLayout.test.ts](./tests/contracts/testLayout.test.ts) (4-zone taxonomy, naming & Sidecar isolation) |
 
 ### Shared Hotspot File Coordination
 - `package.json` / `vitest.config.ts`: Merge changes serially; never modify scripts or dependencies concurrently across branches.
-- `src-tauri/src/lib.rs` (118-line thin launcher): Edit only when adding/removing top-level `pub mod` declarations or registering `commands/*` handlers using full module paths.
+- `src-tauri/src/lib.rs` (133-line thin launcher): Edit only when adding/removing top-level `pub mod` declarations or registering `commands/*` handlers using full module paths.
 - `src/store/useAppStore.ts` (59-line slice composition shell): Keep as a thin composition entrypoint; place domain logic inside `src/store/slices/*` and `src/store/services/*`.
 - `agent-sidecar/src/protocol/*` (`@onedoc/agent-protocol`): Shared between Sidecar and frontend; any edit MUST pass frontend `tsc`, Sidecar `tsc`, and `vite build`.
 

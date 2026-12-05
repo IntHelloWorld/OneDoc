@@ -4,7 +4,11 @@ import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
 } from "../../lib/style";
-import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type {
+  DocStyleOverrides,
+  DotxTemplateEntry,
+  StyleProfile,
+} from "../../types/style";
 import type { TemplateUpgradeBanner } from "../types";
 
 export const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
@@ -95,17 +99,33 @@ export function filterDocumentOverrides(overrides: DocStyleOverrides): DocStyleO
 export function computeTemplateUpgradeBanner(
   snapshot: StyleProfile,
   overrides: DocStyleOverrides,
-  allStyles: StyleProfile[]
+  allStyles: StyleProfile[],
+  dotxTemplates?: DotxTemplateEntry[],
+  currentNativeTemplate?: DotxTemplateEntry | null
 ): TemplateUpgradeBanner | null {
-  const installed = allStyles.find((s) => s.id === snapshot.id);
+  const matchedDotx = dotxTemplates?.find((d) => d.id === snapshot.id);
+  const installed = allStyles.find((s) => s.id === snapshot.id) ?? matchedDotx?.profile;
   if (!installed) return null;
+
   const snapFp = computeStyleFingerprint(normalizeProfileSchema(snapshot));
   const instFp = computeStyleFingerprint(normalizeProfileSchema(installed));
-  if (snapFp === instFp) return null;
-  const conflicts = detectTemplateUpgradeConflicts(snapshot, installed, overrides);
+  const fpChanged = snapFp !== instFp;
+  const shellChanged = Boolean(
+    matchedDotx &&
+      currentNativeTemplate &&
+      matchedDotx.id === currentNativeTemplate.id &&
+      matchedDotx.shellHash !== currentNativeTemplate.shellHash
+  );
+  if (!fpChanged && !shellChanged) return null;
+
+  const conflicts = fpChanged
+    ? detectTemplateUpgradeConflicts(snapshot, installed, overrides)
+    : [];
   return {
     templateId: installed.id,
     templateName: installed.name,
     conflicts,
+    ...(shellChanged ? { shellHashChanged: true } : {}),
+    ...(matchedDotx ? { dotxEntry: matchedDotx } : {}),
   };
 }

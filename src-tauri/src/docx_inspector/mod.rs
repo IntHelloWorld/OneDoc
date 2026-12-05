@@ -2,6 +2,9 @@ mod ast_import;
 mod doc_parser;
 mod doc_parser_para;
 mod doc_parser_table;
+mod dotx_inspect;
+mod dotx_recover;
+mod double_numbering;
 mod header_footer;
 mod image_import;
 mod numbering_parse;
@@ -39,6 +42,8 @@ pub struct DocxStyleAnalysis {
     pub warnings: Vec<String>,
 }
 pub use ast_import::{extract_docx_text, import_docx_to_ast_with_mapping};
+pub use dotx_inspect::inspect_sanitized_dotx_shell;
+pub use dotx_recover::import_or_refresh_dotx_package;
 pub use style_analysis::analyze_docx_styles;
 pub use style_profile::{apply_role_mapping_to_profile, extract_docx_style_profile};
 

@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (126L) & commands/* (7 Domain Modules)"]
+    R_L4["lib.rs (133L) & commands/* (7 Domain Modules)"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -47,7 +47,7 @@ flowchart TD
   end
 
   subgraph RUST_L10["Rust Foundations & Contracts (src-tauri/src/ L1-L0)"]
-    R_L1["ooxml/* · style_store/* · numbering/* · recovery · font_checker · pdf_reader · pi_sidecar/*"]
+    R_L1["ooxml/* · style_store/* · template_pkg/* · numbering/* · recovery · font_checker · pdf_reader · pi_sidecar/*"]
     R_L0["models/* & common/*"]
   end
 
@@ -73,9 +73,9 @@ flowchart TD
 
 ## 2. Module Map & Acyclic Boundaries
 
-### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 17 Top-Level Modules)
+### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (126 lines) serves purely as the desktop launcher: it declares the **17 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (133 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
@@ -83,12 +83,13 @@ flowchart TD
 | **L3** | `workspace` | [workspace/mod.rs](../../src-tauri/src/workspace/mod.rs) | Workspace rules (`rules`), tree scanning and safe deletion (`fs_ops`), sample workspace generation (`sample`), cross-format full-text search (`search`), and `notify` v8 directory watching (`watcher` / `watcher_loop`) |
 | **L3** | `pdf_exporter` | [pdf_exporter/mod.rs](../../src-tauri/src/pdf_exporter/mod.rs) | Exhaustive `DocBlock` HTML rendering (`html_renderer`) and 4-tier PDF export fallback orchestration (`engines`: Word COM → LibreOffice → Edge/Chrome Headless → frontend print) |
 | **L3** | `render_service` | [render_service/mod.rs](../../src-tauri/src/render_service/mod.rs) | Pool-1 truth-preview scheduler (`onedoc.exe --render-worker` pure-Rust Windows COM `Word`/`WPS` + `LibreOffice` fallback), per-`docKey` queue coalescing, watchdog timeout + circuit breaker, and bounded `<app_data_dir>/render-cache/` LRU disk cache |
-| **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
-| **L2** | `docx_inspector` | [docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) | Reverse parsing of external `.docx` themes, style inheritance chains, numbering, and headers/footers; statistical role clustering (`role_cluster` / `role_assign` / `style_analysis`) and AST import (`ast_import`) |
+| **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `styles_patch`, `ooxml_patch`, `native_shell`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
+| **L2** | `docx_inspector` | [docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) | Reverse parsing of external `.docx`/`.dotx` themes, style inheritance chains, numbering, headers/footers, and double-numbering detection (`dotx_inspect`, `dotx_recover`, `double_numbering`); statistical role clustering (`role_cluster` / `role_assign` / `style_analysis`) and AST import (`ast_import`) |
 | **L2** | `docx_patcher` | [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs) | Byte-preserving surgical patching of existing `.docx` archives (`patch` / `comments` / `xml_helpers`) and AST Track Changes redline export (`redline` / `redline_xml` / `alignment` / `diff`; sole L2 module allowed to call `docx_compiler`) |
 | **L2** | `od_format` | [od_format/mod.rs](../../src-tauri/src/od_format/mod.rs) | `.od` ZIP packaging and unpacking (`container`), embedded image ingestion and GC (`assets`), authoritative ODXML writing (`xml_writer`), and lenient parsing (`xml_parser*`); **zero dependency on `docx_compiler`** |
 | **L1** | `ooxml` | [ooxml/mod.rs](../../src-tauri/src/ooxml/mod.rs) | Shared OOXML primitives: unit conversion constants (`spec`), HSL/hex color utilities (`color`), XML writer helpers (`xml_writer`), and guarded ZIP archive helpers (`package`) |
 | **L1** | `style_store` | [style_store/mod.rs](../../src-tauri/src/style_store/mod.rs) | Global `.ods` codec (`ods_codec`), ID & geometry validation (`validation`), RFC 6901 overrides (`overrides`), directory store (`store`), and built-in presets (`presets`); **zero `tauri` dependency** |
+| **L1** | `template_pkg` | [template_pkg/mod.rs](../../src-tauri/src/template_pkg/mod.rs) | `.dotx` whitelist archive sanitizer (`xml_sanitize` / `xml_doc_parts`: `<= 8 MiB`, `<= 64` entries, macro/OLE/external-link/field blocking), dual-channel metadata (`customXml` namespace scan + `docProps/custom.xml`), canonical `shellHash`, atomic `templates/*.dotx` I/O, and non-destructive `.ods` migration; **zero `tauri` dependency** |
 | **L1** | `numbering` | [numbering/mod.rs](../../src-tauri/src/numbering/mod.rs) | Isomorphic multi-level heading numbering engine (`numerals`, `parser`, `pattern_matcher`, `plan`, `unnumbered`) and cross-reference scanner (`cross_ref*`), aligned with TS via 5 shared fixtures |
 | **L1** | `recovery` | [recovery.rs](../../src-tauri/src/recovery.rs) | Native crash-recovery draft persistence (`<app_data_dir>/recovery/`) using SHA-256 derived filenames, cross-platform path normalization, and atomic replacement |
 | **L1** | `font_checker` | [font_checker.rs](../../src-tauri/src/font_checker.rs) | Pure-Rust `fontdb` OpenType family scanning (including localized `zh-CN` `name` tables), CJK/English alias equivalence matching, and 3-state (`exact` / `alias` / `missing`) reporting |
@@ -147,8 +148,9 @@ flowchart LR
 
 | Location / Pattern | Owner Module | Format & Write Semantics | Purpose |
 | :--- | :--- | :--- | :--- |
-| `<workspace>/**/*.od` | `od_format` / `commands/od` | Bounded ZIP (`manifest.json` + `doc.xml` + `style.json` + `overrides.json` + `assets/*`), atomic replacement | Primary semantic document package (see [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md)) |
+| `<workspace>/**/*.od` | `od_format` / `commands/od` | Bounded ZIP (`manifest.json` + `doc.xml` + `style.json` + `overrides.json` + `assets/*` + optional `template.dotx`), atomic replacement | Primary semantic document package and optional self-contained native `.dotx` shell (see [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md)) |
 | `<app_data_dir>/styles/*.ods` | `style_store` / `commands/style` | `onedoc-style` v1 JSON, ID validation + atomic replacement | Machine-global custom style template library (see [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)) |
+| `<app_data_dir>/templates/*.dotx` | `template_pkg` / `commands/style` | Sanitized OPC `.dotx` (`customXml` + `docProps/custom.xml`), ID validation + atomic replacement | Native Word `.dotx` template library and one-time non-destructive `.ods` migration target (see [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)) |
 | `<app_data_dir>/recovery/{path\|doc}_<sha256_32hex>.json` | `recovery` / `commands/od` | JSON (`RecoveryDraft`), SHA-256 filename + `atomic_write` | Native `.od` crash-recovery drafts serialized through a frontend FIFO IPC queue (no `localStorage` draft fallback) |
 | `<app_data_dir>/render-cache/<sha256>.{pdf,meta.json}` | `render_service` / `commands/render` | `atomic_write` PDF + LRU metadata (`256 MiB` / `200` entries max) | Bounded truth-preview PDF disk cache keyed by DOCX SHA-256, engine/version, font fingerprint, markup, and fields |
 | `<workspace>/.onedoc/sessions/*.jsonl` & `*.meta.json` | `agent-sidecar/src/sessionStore.ts` | JSONL message stream + metadata JSON (atomic rewrite on `compact`) | Workspace-scoped multi-turn Pi Agent session history and compaction snapshots |

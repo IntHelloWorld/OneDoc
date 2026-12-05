@@ -1323,3 +1323,79 @@ fn test_b1_b6_b9_read_wide_write_strict_and_legacy_asset_migration() {
     assert_eq!(reopened.assets.len(), 1);
     assert!(reopened.assets.contains_key(&migrated_src));
 }
+
+#[test]
+fn test_e02_t06_od_template_dotx_roundtrip_inherit_clear_and_unembedded_parity() {
+    use crate::style_store::presets::preset_gov_gbt9704;
+    let tmp_dir = TempTestDir::new("onedoc_od_dotx");
+    let dir = tmp_dir.path();
+    let style = preset_gov_gbt9704();
+    let doc = DocDocument {
+        id: "doc-dotx-rt".to_string(),
+        title: "母版打包往返测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("跨机器母版测试段落")],
+            indent: None,
+            align: None,
+        }],
+    };
+
+    // 1. Writing without template.dotx creates classic .od cleanly with native_template = None
+    let plain_path = dir.join("plain.od");
+    write_od_file(&plain_path, &doc, &style, &BTreeMap::new(), None).unwrap();
+    let plain_read = read_od_file(&plain_path).unwrap();
+    assert!(plain_read.native_template.is_none());
+    assert!(load_od_template_dotx(&plain_path).unwrap().is_none());
+
+    // 2. Build a real .dotx for `style` via docx_compiler::compile_builtin_dotx_bytes
+    let dotx_bytes =
+        crate::docx_compiler::compile_builtin_dotx_bytes(&style, "external_dotx").unwrap();
+    let emb_path = dir.join("embedded.od");
+    let opts = OdWriteOptions::default();
+    write_od_file_with_template(
+        &emb_path,
+        &doc,
+        &style,
+        &BTreeMap::new(),
+        &opts,
+        OdTemplateDotxWrite::Embed(&dotx_bytes),
+    )
+    .unwrap();
+
+    let first_bytes = fs::read(&emb_path).unwrap();
+    let opened = read_od_file(&emb_path).unwrap();
+    let native = opened
+        .native_template
+        .expect("read_od_file should decode embedded template.dotx metadata");
+    assert_eq!(native.id, style.id);
+    assert_eq!(native.source_kind, "external_dotx");
+    assert_eq!(
+        load_od_template_dotx(&emb_path).unwrap().as_deref(),
+        Some(dotx_bytes.as_slice())
+    );
+
+    // 3. Re-saving via plain write_od_file (InheritExisting) preserves template.dotx bytes deterministically!
+    write_od_file(&emb_path, &doc, &style, &BTreeMap::new(), None).unwrap();
+    let second_bytes = fs::read(&emb_path).unwrap();
+    assert_eq!(
+        first_bytes, second_bytes,
+        "resave via InheritExisting must preserve identical .od + template.dotx bytes"
+    );
+
+    // 4. Switching style or explicit Clear drops template.dotx cleanly
+    write_od_file_with_template(
+        &emb_path,
+        &doc,
+        &style,
+        &BTreeMap::new(),
+        &opts,
+        OdTemplateDotxWrite::Clear,
+    )
+    .unwrap();
+    let cleared = read_od_file(&emb_path).unwrap();
+    assert!(cleared.native_template.is_none());
+    assert!(load_od_template_dotx(&emb_path).unwrap().is_none());
+}

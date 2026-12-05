@@ -1,5 +1,7 @@
-use super::body_emitter::{push_raw_element, BodyElement};
-use super::style_builder::{write_ppr_from_spec, write_run};
+use super::body_emitter::{push_raw_element, BodyElement, EmissionMode};
+use super::style_builder::{
+    write_ppr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
+};
 use crate::models::{StyleProfile, TextRun};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_twips;
@@ -182,19 +184,40 @@ pub(super) fn emit_table_block(
     col_aligns: Option<&[String]>,
     header_runs: Option<&[Vec<TextRun>]>,
     row_runs: Option<&[Vec<Vec<TextRun>>]>,
+    mode_emit: &EmissionMode,
 ) -> Result<(), String> {
+    let style_ref = mode_emit.style_ref_ctx();
+    let mapped_tbl_style = style_ref.and_then(|c| c.role_map.table.as_deref());
+    let body_size_pt = style.typography.body.size_pt;
+
     if let Some(cap) = caption {
         if !cap.trim().is_empty() {
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(
-                    w,
-                    &style.typography.caption,
-                    Some("OneDocCaption"),
-                    None,
-                    None,
-                )?;
-                write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
+                if let Some(ctx) = style_ref {
+                    write_styleref_ppr(
+                        w,
+                        Some(ctx.role_style_id("caption", "OneDocCaption")),
+                        false,
+                        None,
+                        None,
+                        body_size_pt,
+                    )?;
+                    write_styleref_run(
+                        w,
+                        &TextRun::plain(cap),
+                        (style.typography.caption.size_pt - 1.0).max(8.5),
+                    )?;
+                } else {
+                    write_ppr_from_spec(
+                        w,
+                        &style.typography.caption,
+                        Some("OneDocCaption"),
+                        None,
+                        None,
+                    )?;
+                    write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
+                }
                 end_el(w, "w:p")
             })?;
         }
@@ -218,85 +241,68 @@ pub(super) fn emit_table_block(
     push_raw_element(elements, |w| {
         start_el(w, "w:tbl", &[])?;
         start_el(w, "w:tblPr", &[])?;
+        if let Some(tid) = mapped_tbl_style {
+            write_empty(w, "w:tblStyle", &[("w:val", tid)])?;
+        }
         write_empty(w, "w:tblW", &[("w:w", &total_w_str), ("w:type", "dxa")])?;
         write_empty(w, "w:jc", &[("w:val", "center")])?;
 
-        // Table borders
-        start_el(w, "w:tblBorders", &[])?;
-        match mode {
-            "three_line" => {
-                write_empty(
-                    w,
-                    "w:top",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "12"),
-                        ("w:space", "0"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                write_empty(w, "w:left", &[("w:val", "none")])?;
-                write_empty(
-                    w,
-                    "w:bottom",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "12"),
-                        ("w:space", "0"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                write_empty(w, "w:right", &[("w:val", "none")])?;
-                write_empty(w, "w:insideH", &[("w:val", "none")])?;
-                write_empty(w, "w:insideV", &[("w:val", "none")])?;
-            }
-            "zebra" => {
-                write_empty(
-                    w,
-                    "w:top",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "6"),
-                        ("w:space", "0"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                write_empty(w, "w:left", &[("w:val", "none")])?;
-                write_empty(
-                    w,
-                    "w:bottom",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "6"),
-                        ("w:space", "0"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                write_empty(w, "w:right", &[("w:val", "none")])?;
-                write_empty(
-                    w,
-                    "w:insideH",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "4"),
-                        ("w:space", "0"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                write_empty(w, "w:insideV", &[("w:val", "none")])?;
-            }
-            _ => {
-                for edge in [
-                    "w:top",
-                    "w:left",
-                    "w:bottom",
-                    "w:right",
-                    "w:insideH",
-                    "w:insideV",
-                ] {
+        if mapped_tbl_style.is_none() {
+            // Table borders
+            start_el(w, "w:tblBorders", &[])?;
+            match mode {
+                "three_line" => {
                     write_empty(
                         w,
-                        edge,
+                        "w:top",
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", "12"),
+                            ("w:space", "0"),
+                            ("w:color", &border_hex),
+                        ],
+                    )?;
+                    write_empty(w, "w:left", &[("w:val", "none")])?;
+                    write_empty(
+                        w,
+                        "w:bottom",
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", "12"),
+                            ("w:space", "0"),
+                            ("w:color", &border_hex),
+                        ],
+                    )?;
+                    write_empty(w, "w:right", &[("w:val", "none")])?;
+                    write_empty(w, "w:insideH", &[("w:val", "none")])?;
+                    write_empty(w, "w:insideV", &[("w:val", "none")])?;
+                }
+                "zebra" => {
+                    write_empty(
+                        w,
+                        "w:top",
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", "6"),
+                            ("w:space", "0"),
+                            ("w:color", &border_hex),
+                        ],
+                    )?;
+                    write_empty(w, "w:left", &[("w:val", "none")])?;
+                    write_empty(
+                        w,
+                        "w:bottom",
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", "6"),
+                            ("w:space", "0"),
+                            ("w:color", &border_hex),
+                        ],
+                    )?;
+                    write_empty(w, "w:right", &[("w:val", "none")])?;
+                    write_empty(
+                        w,
+                        "w:insideH",
                         &[
                             ("w:val", "single"),
                             ("w:sz", "4"),
@@ -304,20 +310,56 @@ pub(super) fn emit_table_block(
                             ("w:color", &border_hex),
                         ],
                     )?;
+                    write_empty(w, "w:insideV", &[("w:val", "none")])?;
+                }
+                _ => {
+                    for edge in [
+                        "w:top",
+                        "w:left",
+                        "w:bottom",
+                        "w:right",
+                        "w:insideH",
+                        "w:insideV",
+                    ] {
+                        write_empty(
+                            w,
+                            edge,
+                            &[
+                                ("w:val", "single"),
+                                ("w:sz", "4"),
+                                ("w:space", "0"),
+                                ("w:color", &border_hex),
+                            ],
+                        )?;
+                    }
                 }
             }
-        }
-        end_el(w, "w:tblBorders")?;
+            end_el(w, "w:tblBorders")?;
 
-        // Cell padding
-        let pad_v = pt_to_twips(tbl_spec.cell_padding_pt.max(2.0)).to_string();
-        let pad_h = pt_to_twips((tbl_spec.cell_padding_pt * 1.4).max(5.0)).to_string();
-        start_el(w, "w:tblCellMar", &[])?;
-        write_empty(w, "w:top", &[("w:w", &pad_v), ("w:type", "dxa")])?;
-        write_empty(w, "w:left", &[("w:w", &pad_h), ("w:type", "dxa")])?;
-        write_empty(w, "w:bottom", &[("w:w", &pad_v), ("w:type", "dxa")])?;
-        write_empty(w, "w:right", &[("w:w", &pad_h), ("w:type", "dxa")])?;
-        end_el(w, "w:tblCellMar")?;
+            // Cell padding
+            let pad_v = pt_to_twips(tbl_spec.cell_padding_pt.max(2.0)).to_string();
+            let pad_h = pt_to_twips((tbl_spec.cell_padding_pt * 1.4).max(5.0)).to_string();
+            start_el(w, "w:tblCellMar", &[])?;
+            write_empty(w, "w:top", &[("w:w", &pad_v), ("w:type", "dxa")])?;
+            write_empty(w, "w:left", &[("w:w", &pad_h), ("w:type", "dxa")])?;
+            write_empty(w, "w:bottom", &[("w:w", &pad_v), ("w:type", "dxa")])?;
+            write_empty(w, "w:right", &[("w:w", &pad_h), ("w:type", "dxa")])?;
+            end_el(w, "w:tblCellMar")?;
+        } else {
+            write_empty(
+                w,
+                "w:tblLook",
+                &[
+                    ("w:val", "04A0"),
+                    ("w:firstRow", "1"),
+                    ("w:lastRow", "0"),
+                    ("w:firstColumn", "1"),
+                    ("w:lastColumn", "0"),
+                    ("w:noHBand", "0"),
+                    ("w:noVBand", "1"),
+                ],
+            )?;
+        }
         end_el(w, "w:tblPr")?;
 
         // tblGrid
@@ -351,33 +393,39 @@ pub(super) fn emit_table_block(
                 start_el(w, "w:tc", &[])?;
                 start_el(w, "w:tcPr", &[])?;
                 write_empty(w, "w:tcW", &[("w:w", &cw_str), ("w:type", "dxa")])?;
-                if mode == "three_line" {
-                    start_el(w, "w:tcBorders", &[])?;
-                    write_empty(
-                        w,
-                        "w:bottom",
-                        &[
-                            ("w:val", "single"),
-                            ("w:sz", "6"),
-                            ("w:space", "0"),
-                            ("w:color", &border_hex),
-                        ],
-                    )?;
-                    end_el(w, "w:tcBorders")?;
-                }
-                if has_visible_color(&tbl_spec.header_bg) && mode != "three_line" {
-                    let fill = clean_hex(&tbl_spec.header_bg, "1E3A8A");
-                    write_empty(
-                        w,
-                        "w:shd",
-                        &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
-                    )?;
+                if mapped_tbl_style.is_none() {
+                    if mode == "three_line" {
+                        start_el(w, "w:tcBorders", &[])?;
+                        write_empty(
+                            w,
+                            "w:bottom",
+                            &[
+                                ("w:val", "single"),
+                                ("w:sz", "6"),
+                                ("w:space", "0"),
+                                ("w:color", &border_hex),
+                            ],
+                        )?;
+                        end_el(w, "w:tcBorders")?;
+                    }
+                    if has_visible_color(&tbl_spec.header_bg) && mode != "three_line" {
+                        let fill = clean_hex(&tbl_spec.header_bg, "1E3A8A");
+                        write_empty(
+                            w,
+                            "w:shd",
+                            &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
+                        )?;
+                    }
                 }
                 write_empty(w, "w:vAlign", &[("w:val", "center")])?;
                 end_el(w, "w:tcPr")?;
 
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(w, header_spec, None, Some(false), col_align)?;
+                if style_ref.is_some() {
+                    write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
+                } else {
+                    write_ppr_from_spec(w, header_spec, None, Some(false), col_align)?;
+                }
                 let runs: Vec<TextRun> = header_runs
                     .and_then(|hr| hr.get(c))
                     .filter(|r| !r.is_empty())
@@ -387,13 +435,17 @@ pub(super) fn emit_table_block(
                         parse_inline_markdown_runs(cell_text)
                     });
                 for mut run in runs {
-                    if mode != "three_line"
-                        && has_visible_color(&tbl_spec.header_text_color)
-                        && run.color.is_none()
-                    {
-                        run.color = Some(tbl_spec.header_text_color.clone());
+                    if style_ref.is_some() {
+                        write_styleref_run(w, &run, (header_spec.size_pt - 1.0).max(8.5))?;
+                    } else {
+                        if mode != "three_line"
+                            && has_visible_color(&tbl_spec.header_text_color)
+                            && run.color.is_none()
+                        {
+                            run.color = Some(tbl_spec.header_text_color.clone());
+                        }
+                        write_run(w, header_spec, &run)?;
                     }
-                    write_run(w, header_spec, &run)?;
                 }
                 end_el(w, "w:p")?;
                 end_el(w, "w:tc")?;
@@ -410,8 +462,10 @@ pub(super) fn emit_table_block(
             write_empty(w, "w:cantSplit", &[])?;
             end_el(w, "w:trPr")?;
 
-            let apply_zebra =
-                mode == "zebra" && row_idx % 2 == 1 && has_visible_color(&tbl_spec.zebra_bg);
+            let apply_zebra = mapped_tbl_style.is_none()
+                && mode == "zebra"
+                && row_idx % 2 == 1
+                && has_visible_color(&tbl_spec.zebra_bg);
             for (c, cw) in col_twips.iter().enumerate() {
                 let cw_str = cw.to_string();
                 let col_align = col_aligns
@@ -434,7 +488,11 @@ pub(super) fn emit_table_block(
                 end_el(w, "w:tcPr")?;
 
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(w, cell_spec, None, Some(false), col_align)?;
+                if style_ref.is_some() {
+                    write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
+                } else {
+                    write_ppr_from_spec(w, cell_spec, None, Some(false), col_align)?;
+                }
                 let runs: Vec<TextRun> = row_runs
                     .and_then(|rr| rr.get(row_idx))
                     .and_then(|r| r.get(c))
@@ -449,7 +507,11 @@ pub(super) fn emit_table_block(
                         parse_inline_markdown_runs(cell_text)
                     });
                 for run in runs {
-                    write_run(w, cell_spec, &run)?;
+                    if style_ref.is_some() {
+                        write_styleref_run(w, &run, (cell_spec.size_pt - 1.0).max(8.5))?;
+                    } else {
+                        write_run(w, cell_spec, &run)?;
+                    }
                 }
                 end_el(w, "w:p")?;
                 end_el(w, "w:tc")?;

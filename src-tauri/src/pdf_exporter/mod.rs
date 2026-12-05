@@ -16,7 +16,7 @@ pub struct PdfExportResult {
     pub message: String,
 }
 
-pub use engines::export_pdf;
+pub use engines::{export_pdf, export_pdf_with_shell};
 pub use html_renderer::{render_document_html, render_document_html_with_assets};
 
 #[cfg(test)]

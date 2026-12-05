@@ -17,11 +17,12 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 | `manifest.json` | **Required** | `Stored` | Pretty-printed JSON with trailing newline; `OdManifest` metadata & template fingerprint |
 | `overrides.json` | Optional read / Always written | `Stored` | Pretty-printed JSON with trailing newline; flat document-scoped RFC 6901 style overrides (`{}` when empty) |
 | `style.json` | **Required** | `Stored` | Pretty-printed JSON with trailing newline; complete snapshot of the bound `StyleProfile` |
+| `template.dotx` | Conditional | `Stored` | Optional self-contained `.dotx` native Word shell sanitized via `template_pkg` for portable machine-to-machine `NativeShell` compilation (omitted for classic presets/styles so unembedded `.od` output stays byte-identical) |
 
 ### 1.2 Container Metadata & IPC Payloads
 
 - **`OdManifest` (`manifest.json`):** `format` (`"onedoc-document"`), `schemaVersion` (`1`), `docId`, `title`, `templateId`, `templateName`, `templateHash` (64 lowercase hex chars from `compute_style_hash`), and `updatedAt` (ISO-8601 UTC).
-- **`OdPackagePayload` (returned by `read_od_file`):** `path`, `manifest`, `document`, `docXml`, `templateSnapshot`, `docOverrides`, `assets` (`Record<string, dataUri>`), `warnings`, and `error?`. If `doc.xml` has syntax errors, `read_od_file` MUST preserve the file and return `document.blocks = []`, `error = Some(err)`, and the raw `docXml` so the frontend can switch to XML source mode for recovery.
+- **`OdPackagePayload` (returned by `read_od_file`):** `path`, `manifest`, `document`, `docXml`, `templateSnapshot`, `docOverrides`, `assets` (`Record<string, dataUri>`), optional `nativeTemplate?: DotxTemplateEntry` (parsed metadata when `template.dotx` is embedded; raw `.dotx` bytes stay on disk), `warnings`, and `error?`. If `doc.xml` has syntax errors, `read_od_file` MUST preserve the file and return `document.blocks = []`, `error = Some(err)`, and the raw `docXml` so the frontend can switch to XML source mode for recovery.
 - **`OdSaveResult` (returned by `write_od_file` / `create_od_file`):** `path`, `manifest`, `docXml`, `document`, `assets`, `assetsWritten`, `assetsRemoved`, and `warnings`.
 
 ### 1.3 Security Limits & Zip-Slip / Zip-Bomb Guards (Symmetric Read & Write)

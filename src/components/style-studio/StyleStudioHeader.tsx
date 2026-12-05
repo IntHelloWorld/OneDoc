@@ -15,9 +15,11 @@ export interface StyleStudioHeaderProps {
   overrideTooltip: string;
   isPreviewingDifferentTemplate: boolean;
   importingOds: boolean;
+  importingDotx: boolean;
   exportingOds: boolean;
   analyzingDocx: boolean;
   onImportOds: () => void;
+  onImportDotx: () => void;
   onExportOds: () => void;
   onAnalyzeDocx: () => void;
   onCreateBlankCustom: () => void;
@@ -30,9 +32,11 @@ export function StyleStudioHeader({
   overrideTooltip,
   isPreviewingDifferentTemplate,
   importingOds,
+  importingDotx,
   exportingOds,
   analyzingDocx,
   onImportOds,
+  onImportDotx,
   onExportOds,
   onAnalyzeDocx,
   onCreateBlankCustom,
@@ -91,6 +95,20 @@ export function StyleStudioHeader({
             <FolderInput className="w-3.5 h-3.5 text-zinc-500" />
           )}
           <span>导入 .ods</span>
+        </button>
+        <button
+          type="button"
+          disabled={importingDotx}
+          onClick={onImportDotx}
+          title="导入 Word 原生模板 (.dotx) 作为原生出版母版壳体"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 disabled:opacity-60 transition-colors cursor-pointer"
+        >
+          {importingDotx ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+          ) : (
+            <FolderInput className="w-3.5 h-3.5 text-indigo-500" />
+          )}
+          <span>导入 .dotx 母版</span>
         </button>
         <button
           type="button"

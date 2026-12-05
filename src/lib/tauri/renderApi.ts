@@ -24,6 +24,12 @@ function stripUndefinedFields(
     clean.workspaceRoot = request.workspaceRoot;
   }
   if (request.odPath !== undefined) clean.odPath = request.odPath;
+  if (request.nativeTemplateId !== undefined) {
+    clean.nativeTemplateId = request.nativeTemplateId;
+  }
+  if (request.headingNumberingMode !== undefined) {
+    clean.headingNumberingMode = request.headingNumberingMode;
+  }
   if (request.markup !== undefined) clean.markup = request.markup;
   if (request.fields !== undefined) clean.fields = request.fields;
   if (request.timeoutMs !== undefined) clean.timeoutMs = request.timeoutMs;

@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 fn write_synthetic_docx(path: &Path, entries: &[(&str, &str)]) {
     if let Some(parent) = path.parent() {
@@ -1979,4 +1979,196 @@ fn test_tbl_style_pr_parsing_and_atleast_line_spacing_preservation() {
         .expect("analyze three_line tblStylePr failed");
     assert_eq!(tl_analysis.profile.table.style, "three_line");
     assert_eq!(tl_analysis.profile.table.border_color, "#111111");
+}
+
+fn write_synthetic_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn test_e02_t06_double_numbering_basedon_suppression_and_lvl_pstyle() {
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="BaseNum">
+    <w:name w:val="BaseNum"/>
+    <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="CustomH1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="BaseNum"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="CustomH2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="BaseNum"/>
+    <w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="CustomH3">
+    <w:name w:val="heading 3"/>
+  </w:style>
+</w:styles>"#;
+    let numbering_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="77">
+    <w:lvl w:ilvl="2"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2.%3"/><w:pStyle w:val="CustomH3"/></w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="88"><w:abstractNumId w:val="77"/></w:num>
+</w:numbering>"#;
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t/></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body>
+</w:document>"#;
+    let dotx_bytes = write_synthetic_zip_bytes(&[
+        ("word/document.xml", doc_xml.as_bytes()),
+        ("word/styles.xml", styles_xml.as_bytes()),
+        ("word/numbering.xml", numbering_xml.as_bytes()),
+    ]);
+    let shell = crate::template_pkg::sanitize_dotx_bytes(&dotx_bytes).unwrap();
+    let inspected =
+        inspect_sanitized_dotx_shell(&shell, &sample_gbt9704_style(), "DoubleNum").unwrap();
+    let role_map = inspected.role_map;
+    let dn = inspected.double_numbering;
+
+    assert_eq!(role_map.h1.as_deref(), Some("CustomH1"));
+    assert_eq!(role_map.h2.as_deref(), Some("CustomH2"));
+    assert_eq!(role_map.h3.as_deref(), Some("CustomH3"));
+    assert!(dn.has_native_heading_numbering);
+    assert_eq!(dn.recommended_choice, "native");
+    let roles: Vec<&str> = dn.affected_roles.iter().map(|h| h.role.as_str()).collect();
+    assert!(roles.contains(&"h1"), "h1 inherits via basedOn=BaseNum");
+    assert!(roles.contains(&"h3"), "h3 linked via w:lvl/w:pStyle");
+    assert!(
+        !roles.contains(&"h2"),
+        "h2 has numId=0 explicit suppression so must not flag conflict"
+    );
+    assert_eq!(
+        dn.affected_roles
+            .iter()
+            .find(|h| h.role == "h1")
+            .unwrap()
+            .via_based_on
+            .as_deref(),
+        Some("BaseNum")
+    );
+}
+
+#[test]
+fn test_e02_t06_import_or_refresh_dotx_steps_a_b_c_d() {
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="LocBody" w:default="1">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:sz w:val="22"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="LocH1">
+    <w:name w:val="heading 1"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body>
+</w:document>"#;
+    let raw_dotx = write_synthetic_zip_bytes(&[
+        ("word/document.xml", doc_xml.as_bytes()),
+        ("word/styles.xml", styles_xml.as_bytes()),
+    ]);
+
+    let tmp = TempTestDir::new("onedoc_dotx_abcd");
+    let tpl_dir = tmp.path();
+
+    // Step D: brand-new external dotx import
+    let (clean_d, entry_d) = import_or_refresh_dotx_package(
+        &raw_dotx,
+        &sample_gbt9704_style(),
+        "企标母版",
+        Some(tpl_dir),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(entry_d.id.starts_with("tpl-"));
+    assert_eq!(entry_d.role_map.body.as_deref(), Some("LocBody"));
+    assert_eq!(entry_d.role_map.h1.as_deref(), Some("LocH1"));
+    assert_eq!(entry_d.profile.typography.body.font_zh, "微软雅黑");
+    assert_eq!(entry_d.shell_refreshed, None);
+    crate::template_pkg::save_dotx_template(tpl_dir, &entry_d.id, &clean_d).unwrap();
+
+    // Step A: unchanged re-import hits fast path
+    let (_, entry_a) = import_or_refresh_dotx_package(
+        &clean_d,
+        &sample_gbt9704_style(),
+        "ignored",
+        Some(tpl_dir),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(entry_a.id, entry_d.id);
+    assert_eq!(entry_a.shell_hash, entry_d.shell_hash);
+    assert_eq!(entry_a.shell_refreshed, None);
+
+    // Step B: simulate external Word/WPS edit changing styles.xml -> shell_refreshed = Some(true)
+    let mut arc_b = ZipArchive::new(std::io::Cursor::new(&clean_d)).unwrap();
+    let mut mutated_entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for i in 0..arc_b.len() {
+        let mut f = arc_b.by_index(i).unwrap();
+        let name = f.name().to_string();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut buf).unwrap();
+        if name == "word/styles.xml" {
+            let updated = String::from_utf8(buf)
+                .unwrap()
+                .replace("微软雅黑", "华文楷体");
+            buf = updated.into_bytes();
+        }
+        mutated_entries.push((name, buf));
+    }
+    let mutated_refs: Vec<(&str, &[u8])> = mutated_entries
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let dirty_b = write_synthetic_zip_bytes(&mutated_refs);
+    let (_, entry_b) = import_or_refresh_dotx_package(
+        &dirty_b,
+        &sample_gbt9704_style(),
+        "ignored",
+        Some(tpl_dir),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(entry_b.id, entry_d.id);
+    assert_ne!(entry_b.shell_hash, entry_d.shell_hash);
+    assert_eq!(entry_b.shell_refreshed, Some(true));
+    assert_eq!(entry_b.profile.typography.body.font_zh, "华文楷体");
+
+    // Step C: customXml stripped, docProps/custom.xml retained -> recover templateId from library
+    let no_cxml_refs: Vec<(&str, &[u8])> = mutated_entries
+        .iter()
+        .filter(|(k, _)| !k.starts_with("customXml/"))
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let dirty_c = write_synthetic_zip_bytes(&no_cxml_refs);
+    let (_, entry_c) = import_or_refresh_dotx_package(
+        &dirty_c,
+        &sample_gbt9704_style(),
+        "ignored",
+        Some(tpl_dir),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(entry_c.id, entry_d.id);
+    assert_eq!(entry_c.shell_refreshed, Some(true));
 }

@@ -14,6 +14,7 @@ pub mod pi_sidecar;
 pub mod recovery;
 pub mod render_service;
 pub mod style_store;
+pub mod template_pkg;
 pub mod workspace;
 
 use pi_sidecar::PiSidecarManager;
@@ -55,6 +56,11 @@ pub fn run() {
             commands::style::export_style_ods,
             commands::style::import_style_ods,
             commands::style::migrate_legacy_styles,
+            commands::style::list_dotx_templates,
+            commands::style::import_dotx_template,
+            commands::style::delete_dotx_template,
+            commands::style::install_embedded_dotx_from_od,
+            commands::style::update_dotx_heading_numbering_mode,
             commands::od::read_od_file,
             commands::od::write_od_file,
             commands::od::create_od_file,

@@ -1,5 +1,9 @@
-use super::body_emitter::{push_raw_element, BodyElement, EmittedImage, PreparedImage};
-use super::style_builder::{write_ppr_from_spec, write_rpr_from_spec, write_run};
+use super::body_emitter::{
+    push_raw_element, BodyElement, EmissionMode, EmittedImage, PreparedImage,
+};
+use super::style_builder::{
+    write_ppr_from_spec, write_rpr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
+};
 use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
     ImageSrcKind,
@@ -48,7 +52,7 @@ pub(super) fn write_prepared_image_xml(
 
     start_el(w, "w:p", &[])?;
     start_el(w, "w:pPr", &[])?;
-    write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+    write_empty(w, "w:pStyle", &[("w:val", &img.body_style_id)])?;
     write_empty(
         w,
         "w:spacing",
@@ -166,7 +170,10 @@ pub(super) fn emit_image_block(
     caption: Option<&str>,
     width_mm: Option<f64>,
     align: Option<&str>,
+    mode: &EmissionMode,
 ) -> Result<(), String> {
+    let style_ref = mode.style_ref_ctx();
+    let body_style_id = mode.body_style_id().to_string();
     let align_val = map_align(align.unwrap_or("center"));
 
     match resolve_image_source(src, base_dir, extra_assets) {
@@ -200,22 +207,38 @@ pub(super) fn emit_image_block(
                 align_val,
                 cx,
                 cy,
+                body_style_id: body_style_id.clone(),
             }));
         }
         Err(reason) => {
             let label = alt.filter(|s| !s.trim().is_empty()).unwrap_or(src);
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(
-                    w,
-                    &style.typography.caption,
-                    Some("Normal"),
-                    Some(false),
-                    Some(align_val),
-                )?;
+                if style_ref.is_some() {
+                    write_styleref_ppr(
+                        w,
+                        Some(&body_style_id),
+                        false,
+                        Some(false),
+                        Some(align_val),
+                        style.typography.body.size_pt,
+                    )?;
+                } else {
+                    write_ppr_from_spec(
+                        w,
+                        &style.typography.caption,
+                        Some("Normal"),
+                        Some(false),
+                        Some(align_val),
+                    )?;
+                }
                 let mut run = TextRun::plain(format!("[图片未加载: {} ({})]", label, reason));
                 run.color = Some(style.colors.muted.clone());
-                write_run(w, &style.typography.caption, &run)?;
+                if style_ref.is_some() {
+                    write_styleref_run(w, &run, (style.typography.caption.size_pt - 1.0).max(8.5))?;
+                } else {
+                    write_run(w, &style.typography.caption, &run)?;
+                }
                 end_el(w, "w:p")
             })?;
         }
@@ -225,14 +248,30 @@ pub(super) fn emit_image_block(
         if !cap.trim().is_empty() {
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(
-                    w,
-                    &style.typography.caption,
-                    Some("OneDocCaption"),
-                    Some(false),
-                    None,
-                )?;
-                write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
+                if let Some(ctx) = style_ref {
+                    write_styleref_ppr(
+                        w,
+                        Some(ctx.role_style_id("caption", "OneDocCaption")),
+                        false,
+                        None,
+                        None,
+                        style.typography.body.size_pt,
+                    )?;
+                    write_styleref_run(
+                        w,
+                        &TextRun::plain(cap),
+                        (style.typography.caption.size_pt - 1.0).max(8.5),
+                    )?;
+                } else {
+                    write_ppr_from_spec(
+                        w,
+                        &style.typography.caption,
+                        Some("OneDocCaption"),
+                        Some(false),
+                        None,
+                    )?;
+                    write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
+                }
                 end_el(w, "w:p")
             })?;
         }
@@ -333,7 +372,10 @@ pub(super) fn emit_toc_block(
     title: Option<&str>,
     max_level: Option<u8>,
     heading_previews: &[HeadingPreview],
+    mode: &EmissionMode,
 ) -> Result<(), String> {
+    let style_ref = mode.style_ref_ctx();
+    let body_style_id = mode.body_style_id();
     let max_lvl = max_level.unwrap_or(3).clamp(1, 4);
     let toc_title = title
         .map(str::trim)
@@ -347,8 +389,24 @@ pub(super) fn emit_toc_block(
     title_spec.space_after_pt = 8.0;
     push_raw_element(elements, |w| {
         start_el(w, "w:p", &[])?;
-        write_ppr_from_spec(w, &title_spec, Some("Normal"), Some(false), None)?;
-        write_run(w, &title_spec, &TextRun::plain(toc_title))?;
+        if style_ref.is_some() {
+            write_styleref_ppr(
+                w,
+                Some(body_style_id),
+                false,
+                Some(false),
+                None,
+                style.typography.body.size_pt,
+            )?;
+            write_styleref_run(
+                w,
+                &TextRun::plain(toc_title),
+                (title_spec.size_pt - 1.0).max(8.5),
+            )?;
+        } else {
+            write_ppr_from_spec(w, &title_spec, Some("Normal"), Some(false), None)?;
+            write_run(w, &title_spec, &TextRun::plain(toc_title))?;
+        }
         end_el(w, "w:p")
     })?;
 
@@ -357,7 +415,7 @@ pub(super) fn emit_toc_block(
     push_raw_element(elements, |w| {
         start_el(w, "w:p", &[])?;
         start_el(w, "w:pPr", &[])?;
-        write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+        write_empty(w, "w:pStyle", &[("w:val", body_style_id)])?;
         write_empty(
             w,
             "w:ind",
@@ -406,10 +464,25 @@ pub(super) fn emit_toc_block(
     if filtered.is_empty() {
         push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(w, &toc_item_spec, Some("Normal"), Some(false), Some("left"))?;
+            if style_ref.is_some() {
+                write_styleref_ppr(
+                    w,
+                    Some(body_style_id),
+                    false,
+                    Some(false),
+                    Some("left"),
+                    style.typography.body.size_pt,
+                )?;
+            } else {
+                write_ppr_from_spec(w, &toc_item_spec, Some("Normal"), Some(false), Some("left"))?;
+            }
             let mut r = TextRun::plain("（在 Word 中更新域即可刷新目录页码）");
             r.color = Some(style.colors.muted.clone());
-            write_run(w, &toc_item_spec, &r)?;
+            if style_ref.is_some() {
+                write_styleref_run(w, &r, (toc_item_spec.size_pt - 1.0).max(8.5))?;
+            } else {
+                write_run(w, &toc_item_spec, &r)?;
+            }
             end_el(w, "w:p")
         })?;
     } else {
@@ -418,7 +491,7 @@ pub(super) fn emit_toc_block(
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
                 start_el(w, "w:pPr", &[])?;
-                write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+                write_empty(w, "w:pStyle", &[("w:val", body_style_id)])?;
                 start_el(w, "w:tabs", &[])?;
                 write_empty(
                     w,
@@ -452,15 +525,28 @@ pub(super) fn emit_toc_block(
                 if h.level == 1 {
                     title_run.bold = Some(true);
                 }
-                write_run(w, &toc_item_spec, &title_run)?;
+                if style_ref.is_some() {
+                    write_styleref_run(w, &title_run, (toc_item_spec.size_pt - 1.0).max(8.5))?;
+                    start_el(w, "w:r", &[])?;
+                    write_empty(w, "w:tab", &[])?;
+                    end_el(w, "w:r")?;
+                    let page_str = h.approx_page.to_string();
+                    write_styleref_run(
+                        w,
+                        &TextRun::plain(&page_str),
+                        (toc_item_spec.size_pt - 1.0).max(8.5),
+                    )?;
+                } else {
+                    write_run(w, &toc_item_spec, &title_run)?;
 
-                start_el(w, "w:r", &[])?;
-                write_rpr_from_spec(w, &toc_item_spec, None, None, None, None, false)?;
-                write_empty(w, "w:tab", &[])?;
-                end_el(w, "w:r")?;
+                    start_el(w, "w:r", &[])?;
+                    write_rpr_from_spec(w, &toc_item_spec, None, None, None, None, false)?;
+                    write_empty(w, "w:tab", &[])?;
+                    end_el(w, "w:r")?;
 
-                let page_str = h.approx_page.to_string();
-                write_run(w, &toc_item_spec, &TextRun::plain(&page_str))?;
+                    let page_str = h.approx_page.to_string();
+                    write_run(w, &toc_item_spec, &TextRun::plain(&page_str))?;
+                }
                 end_el(w, "w:p")
             })?;
         }

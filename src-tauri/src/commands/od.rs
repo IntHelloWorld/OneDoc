@@ -1,3 +1,6 @@
+use super::style::{
+    app_templates_dir, resolve_native_shell_for_export, resolve_od_dotx_write_mode,
+};
 use crate::models::{DocDocument, OdPackagePayload, OdSaveResult, StyleProfile};
 use crate::recovery::{self, RecoveryDraft};
 use crate::{docx_compiler, od_format};
@@ -14,8 +17,10 @@ pub async fn read_od_file(path: String) -> Result<OdPackagePayload, String> {
         .map_err(|e| format!("读取 .od 文档任务失败: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn write_od_file(
+    app: tauri::AppHandle,
     path: String,
     doc: DocDocument,
     template_snapshot: StyleProfile,
@@ -23,7 +28,9 @@ pub async fn write_od_file(
     workspace_root: Option<String>,
     source_od_path: Option<String>,
     fallback_assets: Option<BTreeMap<String, String>>,
+    native_template_id: Option<String>,
 ) -> Result<OdSaveResult, String> {
+    let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
         let overrides = doc_overrides.unwrap_or_default();
         let ws = workspace_root
@@ -34,28 +41,42 @@ pub async fn write_od_file(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
-        od_format::write_od_file_with_source(
+        let opts = od_format::OdWriteOptions {
+            existing_or_workspace_root: ws.as_deref(),
+            source_od_path: src_od.as_deref(),
+            fallback_assets: fallback_assets.as_ref(),
+            create_new: false,
+        };
+        let dotx_mode = resolve_od_dotx_write_mode(
+            templates_dir.as_deref(),
+            &template_snapshot.id,
+            native_template_id.as_deref(),
+        );
+        od_format::write_od_file_with_template(
             Path::new(&path),
             &doc,
             &template_snapshot,
             &overrides,
-            ws.as_deref(),
-            src_od.as_deref(),
-            fallback_assets.as_ref(),
+            &opts,
+            dotx_mode.as_borrow(),
         )
     })
     .await
     .map_err(|e| format!("写入 .od 文档任务失败: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn create_od_file(
+    app: tauri::AppHandle,
     path: String,
     doc: DocDocument,
     template_snapshot: StyleProfile,
     doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
     workspace_root: Option<String>,
+    native_template_id: Option<String>,
 ) -> Result<OdSaveResult, String> {
+    let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
         let overrides = doc_overrides.unwrap_or_default();
         let ws = workspace_root
@@ -68,12 +89,18 @@ pub async fn create_od_file(
             fallback_assets: None,
             create_new: true,
         };
-        od_format::write_od_file_with_options(
+        let dotx_mode = resolve_od_dotx_write_mode(
+            templates_dir.as_deref(),
+            &template_snapshot.id,
+            native_template_id.as_deref(),
+        );
+        od_format::write_od_file_with_template(
             Path::new(&path),
             &doc,
             &template_snapshot,
             &overrides,
             &opts,
+            dotx_mode.as_borrow(),
         )
     })
     .await
@@ -81,32 +108,54 @@ pub async fn create_od_file(
 }
 
 fn compile_od_preview_base64_inner(
+    templates_dir: Option<&Path>,
     doc: &DocDocument,
     style: &StyleProfile,
     od_path: Option<&Path>,
     workspace_root: Option<&Path>,
+    native_template_id: Option<&str>,
+    heading_numbering_mode: Option<&str>,
 ) -> Result<String, String> {
     let assets_map = match od_path {
         Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
         _ => None,
     };
-    let docx_bytes = docx_compiler::compile_docx_bytes_with_assets_with_compression(
-        doc,
-        style,
-        workspace_root,
-        assets_map.as_ref(),
-        zip::CompressionMethod::Stored,
-    )?;
+    let native_dotx =
+        resolve_native_shell_for_export(templates_dir, &style.id, native_template_id, od_path)?;
+    let docx_bytes = if let Some(dotx_bytes) = native_dotx {
+        let (bytes, _) = docx_compiler::compile_docx_with_native_shell_and_ledger(
+            doc,
+            style,
+            &dotx_bytes,
+            heading_numbering_mode,
+            workspace_root,
+            assets_map.as_ref(),
+            zip::CompressionMethod::Stored,
+        )?;
+        bytes
+    } else {
+        docx_compiler::compile_docx_bytes_with_assets_with_compression(
+            doc,
+            style,
+            workspace_root,
+            assets_map.as_ref(),
+            zip::CompressionMethod::Stored,
+        )?
+    };
     Ok(STANDARD.encode(docx_bytes))
 }
 
 #[tauri::command]
 pub async fn compile_od_preview_base64(
+    app: tauri::AppHandle,
     doc: DocDocument,
     style: StyleProfile,
     od_path: Option<String>,
     workspace_root: Option<String>,
+    native_template_id: Option<String>,
+    heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
+    let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
         let od = od_path
             .as_deref()
@@ -116,7 +165,15 @@ pub async fn compile_od_preview_base64(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
-        compile_od_preview_base64_inner(&doc, &style, od.as_deref(), ws.as_deref())
+        compile_od_preview_base64_inner(
+            templates_dir.as_deref(),
+            &doc,
+            &style,
+            od.as_deref(),
+            ws.as_deref(),
+            native_template_id.as_deref(),
+            heading_numbering_mode.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("编译 .od 预览任务失败: {e}"))?
@@ -259,10 +316,13 @@ mod tests {
         let loaded = od_format::read_od_file(&od_path).expect("read_od_file failed");
 
         let b64_docx = compile_od_preview_base64_inner(
+            None,
             &loaded.document,
             &loaded.template_snapshot,
             Some(&od_path),
             Some(dir),
+            None,
+            None,
         )
         .expect("compile_od_preview_base64_inner failed");
         let docx_bytes = STANDARD.decode(&b64_docx).unwrap();

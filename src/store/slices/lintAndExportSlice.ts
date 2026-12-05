@@ -32,6 +32,21 @@ export type LintAndExportSlice = Pick<
   | "exportActiveRedlineDocx"
 >;
 
+function buildNativeExportOpts(
+  get: StoreGet,
+  styleId: string
+): { nativeTemplateId?: string; headingNumberingMode?: string } | undefined {
+  const activeNative = get().activeNativeTemplate;
+  if (!activeNative || activeNative.id !== styleId) return undefined;
+  const hnChoice = activeNative.doubleNumbering?.recommendedChoice;
+  return {
+    nativeTemplateId: activeNative.id,
+    ...(hnChoice === "native" || hnChoice === "suppress"
+      ? { headingNumberingMode: hnChoice }
+      : {}),
+  };
+}
+
 export function createLintAndExportSlice(
   set: StoreSet,
   get: StoreGet
@@ -122,12 +137,14 @@ export function createLintAndExportSlice(
     if (!outputPath) return null;
     try {
       const odPath = activeFileKind === "od" ? activeFilePath : null;
+      const exportOpts = buildNativeExportOpts(get, style.id);
       const written = await exportDocx(
         document,
         style,
         outputPath,
         workspacePath,
-        odPath
+        odPath,
+        ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
       get().showToast("success", `已编译导出规范 Word 文档：${written}`);
@@ -164,13 +181,15 @@ export function createLintAndExportSlice(
     if (!outputPath) return null;
     try {
       const odPath = activeFileKind === "od" ? activeFilePath : null;
+      const exportOpts = buildNativeExportOpts(get, style.id);
       const res = await exportPdf(
         document,
         style,
         outputPath,
         workspacePath,
         null,
-        odPath
+        odPath,
+        ...(exportOpts ? [exportOpts] : [])
       );
       if (res.ok) {
         await get().refreshFileTree();
@@ -221,13 +240,15 @@ export function createLintAndExportSlice(
       const baseDoc: DocDocument = { ...document, blocks: diff.baseBlocks };
       const proposedDoc: DocDocument = { ...document, blocks: diff.proposedBlocks };
       const odPath = activeFileKind === "od" ? activeFilePath : null;
+      const exportOpts = buildNativeExportOpts(get, style.id);
       const written = await exportDocxRedline(
         baseDoc,
         proposedDoc,
         style,
         outputPath,
         "OneDoc AI",
-        odPath
+        odPath,
+        ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
       get().showToast("success", `已导出修订对比 Word 文档：${written}`);

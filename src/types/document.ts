@@ -1,4 +1,8 @@
-import type { DocStyleOverrides, StyleProfile } from "./style";
+import type {
+  DocStyleOverrides,
+  DotxTemplateEntry,
+  StyleProfile,
+} from "./style";
 
 export interface TextRun {
   text: string;
@@ -143,6 +147,7 @@ export interface OdPackagePayload {
   templateSnapshot: StyleProfile;
   docOverrides: DocStyleOverrides;
   assets: Record<string, string>;
+  nativeTemplate?: DotxTemplateEntry;
   warnings: string[];
   error?: string;
 }
@@ -339,6 +344,8 @@ export interface RenderDocxPdfRequest {
   style?: StyleProfile;
   workspaceRoot?: string;
   odPath?: string;
+  nativeTemplateId?: string;
+  headingNumberingMode?: string;
   markup?: RenderMarkupMode;
   fields?: RenderFieldsMode;
   timeoutMs?: number;

@@ -171,6 +171,11 @@ export function CanvasBanners({
                   {templateUpgradeBanner.templateName}
                 </strong>
                 》已更新
+                {templateUpgradeBanner.shellHashChanged && (
+                  <span className="text-indigo-700 ml-1">
+                    （检测到 .dotx 原生母版壳体变动）
+                  </span>
+                )}
                 {templateUpgradeBanner.conflicts.length > 0 && (
                   <span className="text-indigo-700 ml-1">
                     （含 {templateUpgradeBanner.conflicts.length} 项覆写冲突）

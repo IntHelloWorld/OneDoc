@@ -17,11 +17,16 @@ import {
 } from "../../lib/style";
 import {
   isTauriRuntime,
+  listDotxTemplates,
   listInstalledStyles,
   migrateLegacyStyles,
 } from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
-import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type {
+  DocStyleOverrides,
+  DotxTemplateEntry,
+  StyleProfile,
+} from "../../types/style";
 import type {
   AppState,
   StoreGet,
@@ -48,6 +53,9 @@ export type StyleSlice = Pick<
   | "stylesLoaded"
   | "activeStyleId"
   | "customStyles"
+  | "dotxTemplates"
+  | "activeNativeTemplate"
+  | "pendingDoubleNumbering"
   | "templateSnapshot"
   | "docOverrides"
   | "effectiveStyle"
@@ -69,6 +77,10 @@ export type StyleSlice = Pick<
   | "importStyleOdsDialog"
   | "exportStyleOdsDialog"
   | "installEmbeddedTemplate"
+  | "importDotxTemplateDialog"
+  | "deleteDotxTemplateItem"
+  | "resolveDoubleNumberingChoice"
+  | "clearPendingDoubleNumbering"
   | "extractStyleFromDocxDialog"
   | "startAnalyzeDocxForStyle"
   | "startAnalyzeDocxForConvert"
@@ -89,6 +101,9 @@ export function createStyleSlice(
     stylesLoaded: false,
     activeStyleId: initial.initialStyleId,
     customStyles: isTauriRuntime() ? [] : loadLocalCustomStyles(),
+    dotxTemplates: [],
+    activeNativeTemplate: null,
+    pendingDoubleNumbering: null,
     templateSnapshot: initial.initialTemplateSnapshot,
     docOverrides: {},
     effectiveStyle: initial.initialTemplateSnapshot,
@@ -115,7 +130,17 @@ export function createStyleSlice(
     return null;
   },
 
-  getAllStyles: () => [...BUILTIN_STYLE_PRESETS, ...get().customStyles],
+  getAllStyles: () => {
+    const base = [...BUILTIN_STYLE_PRESETS, ...get().customStyles];
+    const seen = new Set(base.map((s) => s.id));
+    for (const d of get().dotxTemplates) {
+      if (!seen.has(d.id)) {
+        seen.add(d.id);
+        base.push(d.profile);
+      }
+    }
+    return base;
+  },
 
   getActiveStyle: () => get().effectiveStyle,
 
@@ -163,19 +188,36 @@ export function createStyleSlice(
       }
 
       const installed = await listInstalledStyles();
-      const allStyles = [...BUILTIN_STYLE_PRESETS, ...installed];
+      let dotxList: DotxTemplateEntry[] = [];
+      try {
+        dotxList = await listDotxTemplates();
+      } catch {
+        dotxList = [];
+      }
+      const seen = new Set([
+        ...BUILTIN_STYLE_PRESETS.map((b) => b.id),
+        ...installed.map((s) => s.id),
+      ]);
+      const allStyles = [
+        ...BUILTIN_STYLE_PRESETS,
+        ...installed,
+        ...dotxList.filter((d) => !seen.has(d.id)).map((d) => d.profile),
+      ];
       const state = get();
       const banner =
         state.activeFileKind === "od"
           ? computeTemplateUpgradeBanner(
               state.templateSnapshot,
               state.docOverrides,
-              allStyles
+              allStyles,
+              dotxList,
+              state.activeNativeTemplate
             )
           : state.templateUpgradeBanner;
 
       set({
         customStyles: installed,
+        dotxTemplates: dotxList,
         stylesLoaded: true,
         templateUpgradeBanner: banner,
       });
@@ -264,9 +306,15 @@ export function createStyleSlice(
       ? ctx.historyManager.record(curDoc, { kind: "discrete" })
       : ctx.historyManager.snapshot();
 
+    const matchedNativeDotx =
+      get().dotxTemplates.find(
+        (d) => d.id === styleId && d.sourceKind === "external_dotx"
+      ) ?? null;
+
     set({
       activeStyleId: nextSnap.id,
       templateSnapshot: nextSnap,
+      activeNativeTemplate: matchedNativeDotx,
       docOverrides: nextOverrides,
       effectiveStyle: effective,
       templateUpgradeBanner: null,
@@ -514,8 +562,19 @@ export function createStyleSlice(
           overrideRawText: blocksChanged ? undefined : state.rawText,
         });
 
+    const upgradedDotx =
+      banner.dotxEntry ??
+      get().dotxTemplates.find((d) => d.id === nextSnap.id) ??
+      null;
+
     set({
       templateSnapshot: nextSnap,
+      activeNativeTemplate:
+        upgradedDotx?.sourceKind === "external_dotx"
+          ? upgradedDotx
+          : state.activeNativeTemplate?.id === nextSnap.id
+          ? upgradedDotx
+          : state.activeNativeTemplate,
       docOverrides: minimalOverrides,
       effectiveStyle:
         Object.keys(minimalOverrides).length === 0

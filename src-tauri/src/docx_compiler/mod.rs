@@ -3,13 +3,21 @@ mod block_emitters;
 mod body_emitter;
 mod builtin_shell;
 mod media_renderer;
+mod native_shell;
 mod numbering_xml;
+mod ooxml_patch;
 mod sections;
 mod style_builder;
+mod styles_patch;
 mod table_renderer;
 
 use crate::models::{DocDocument, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
+pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
+pub(crate) use native_shell::compile_docx_with_native_shell_and_ledger;
+pub use native_shell::{
+    compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
+};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;

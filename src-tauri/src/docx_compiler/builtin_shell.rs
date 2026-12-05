@@ -1,6 +1,9 @@
 use super::body_emitter::BodyFragment;
 use super::numbering_xml::build_numbering_xml;
-use super::sections::{prepare_section_headers_footers, SectionHeaderFooterRefs};
+use super::sections::{
+    compute_section_geometry, prepare_section_headers_footers, write_sect_pr, SectionConfig,
+    SectionHeaderFooterRefs,
+};
 use super::style_builder::build_styles_xml;
 use crate::common::text::contains_cjk;
 use crate::models::StyleProfile;
@@ -14,11 +17,12 @@ use crate::ooxml::spec::{
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_xml_decl,
 };
+use crate::template_pkg::{build_builtin_dotx_from_parts, BuiltinShellSeed};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Tracks OPC relationships, content-type overrides, deduplicated headers/footers, and extra entries.
 pub(super) struct PackageManifest {
-    rels: Vec<(String, String, String)>,
+    pub(super) rels: Vec<(String, String, String)>,
     part_overrides: Vec<(String, String)>,
     image_exts: BTreeMap<String, String>,
     pub(super) extra_entries: Vec<(String, Vec<u8>)>,
@@ -400,7 +404,7 @@ pub(super) fn build_theme_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
     finish_writer(w)
 }
 
-fn collect_profile_fonts(style: &StyleProfile) -> BTreeSet<String> {
+pub(super) fn collect_profile_fonts(style: &StyleProfile) -> BTreeSet<String> {
     let mut fonts = BTreeSet::new();
     let t = &style.typography;
     for spec in [
@@ -459,4 +463,69 @@ pub(super) fn build_font_table_xml(style: &StyleProfile) -> Result<Vec<u8>, Stri
     }
     end_el(&mut w, "w:fonts")?;
     finish_writer(w)
+}
+
+/// Builds raw OOXML parts (`BuiltinShellSeed`) for a `StyleProfile` so `template_pkg`
+/// can wrap it into a `.dotx` archive or migrate legacy `.ods` packages.
+pub fn build_builtin_shell_seed(profile: &StyleProfile) -> Result<BuiltinShellSeed, String> {
+    let mut manifest = PackageManifest::new();
+    let cfg = SectionConfig::default();
+    let hf_refs = prepare_section_headers_footers(profile, &mut manifest, &cfg, 0)?;
+
+    let mut headers = BTreeMap::new();
+    let mut footers = BTreeMap::new();
+    for (zip_path, bytes) in manifest.extra_entries.drain(..) {
+        if zip_path.starts_with("word/header") {
+            headers.insert(zip_path, bytes);
+        } else if zip_path.starts_with("word/footer") {
+            footers.insert(zip_path, bytes);
+        }
+    }
+
+    let doc_rels: Vec<(String, String, String)> = manifest
+        .rels
+        .iter()
+        .filter(|(_, rel_type, _)| {
+            !rel_type.ends_with("/settings")
+                && !rel_type.ends_with("/theme")
+                && !rel_type.ends_with("/fontTable")
+        })
+        .cloned()
+        .collect();
+
+    let geom = compute_section_geometry(profile, None);
+    let mut sect_writer = new_writer();
+    write_sect_pr(&mut sect_writer, &cfg, &geom, &hf_refs, true)?;
+    let sect_pr_xml = String::from_utf8(finish_writer(sect_writer)?).map_err(|e| e.to_string())?;
+
+    let has_even_odd = profile.header_footer.different_odd_even.unwrap_or(false);
+    let styles_xml = build_styles_xml(profile)?;
+    let numbering_xml = build_numbering_xml(&profile.typography.body, 1)?;
+    let settings_xml = build_settings_xml(false, has_even_odd)?;
+    let theme_xml = build_theme_xml(profile)?;
+    let font_table_xml = build_font_table_xml(profile)?;
+    let fonts: Vec<String> = collect_profile_fonts(profile).into_iter().collect();
+
+    Ok(BuiltinShellSeed {
+        profile: profile.clone(),
+        styles_xml,
+        numbering_xml,
+        settings_xml,
+        theme_xml,
+        font_table_xml,
+        headers,
+        footers,
+        doc_rels,
+        sect_pr_xml,
+        fonts,
+    })
+}
+
+/// Compiles an internal `StyleProfile` (built-in preset or migrated `.ods`) into a `.dotx` archive.
+pub fn compile_builtin_dotx_bytes(
+    profile: &StyleProfile,
+    source_kind: &str,
+) -> Result<Vec<u8>, String> {
+    let seed = build_builtin_shell_seed(profile)?;
+    build_builtin_dotx_from_parts(seed, source_kind, None)
 }

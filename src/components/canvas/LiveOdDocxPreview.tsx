@@ -13,7 +13,7 @@ import {
 import { computeStyleFingerprint } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
+import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import {
   LiveOdDocxCorruptFallback,
@@ -28,6 +28,7 @@ export interface LiveOdDocxPreviewProps {
   doc: DocDocument;
   odDocXml: string;
   activeStyle: StyleProfile;
+  activeNativeTemplate?: DotxTemplateEntry | null;
   odPath: string | null;
   workspacePath: string | null;
   fileName: string;
@@ -44,6 +45,7 @@ export function LiveOdDocxPreview({
   doc,
   odDocXml,
   activeStyle,
+  activeNativeTemplate,
   odPath,
   workspacePath,
   fileName,
@@ -59,15 +61,33 @@ export function LiveOdDocxPreview({
     () => `${docContentVersion}:${computeOdXmlRevision(odDocXml)}`,
     [docContentVersion, odDocXml]
   );
-  const styleFingerprint = useMemo(
-    () => computeStyleFingerprint(activeStyle).slice(0, 16),
-    [styleVersion, activeStyle]
-  );
+  const matchingNative =
+    activeNativeTemplate && activeNativeTemplate.id === activeStyle.id
+      ? activeNativeTemplate
+      : null;
+  const nativeTemplateId = matchingNative?.id;
+  const nativeShellHash = matchingNative?.shellHash;
+  const hnChoice = matchingNative?.doubleNumbering?.recommendedChoice;
+  const headingNumberingMode =
+    hnChoice === "native" || hnChoice === "suppress" ? hnChoice : undefined;
+  const styleFingerprint = useMemo(() => {
+    const baseFp = computeStyleFingerprint(activeStyle).slice(0, 16);
+    if (!nativeTemplateId) return baseFp;
+    return `${baseFp}:${nativeTemplateId}:${nativeShellHash ?? ""}:${headingNumberingMode ?? ""}`;
+  }, [
+    styleVersion,
+    activeStyle,
+    nativeTemplateId,
+    nativeShellHash,
+    headingNumberingMode,
+  ]);
   const targetCacheKey = buildOdPreviewCacheKey({
     odPath,
     docContentVersion: contentFingerprint,
     styleVersion: styleFingerprint,
     assetsKey,
+    nativeTemplateId,
+    headingNumberingMode,
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
   const docKey = `od:${odPath ?? doc.id}`;
@@ -78,6 +98,8 @@ export function LiveOdDocxPreview({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     targetCacheKey,
     docIdentityKey,
     docKey,
@@ -92,6 +114,8 @@ export function LiveOdDocxPreview({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     contentFingerprint,
     styleFingerprint,
     assetsKey,

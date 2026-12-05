@@ -183,3 +183,48 @@ export interface ExtractedStyleResult {
   profile: StyleProfile;
   summary: string[];
 }
+
+export interface DotxRoleMap {
+  title?: string;
+  subtitle?: string;
+  h1?: string;
+  h2?: string;
+  h3?: string;
+  h4?: string;
+  body?: string;
+  quote?: string;
+  caption?: string;
+  table?: string;
+}
+
+export interface DoubleNumberingStyleHit {
+  role: string;
+  styleId: string;
+  styleName: string;
+  numId?: string;
+  ilvl?: number;
+  viaBasedOn?: string;
+  sampleFormat?: string;
+}
+
+export interface DoubleNumberingReport {
+  hasNativeHeadingNumbering: boolean;
+  affectedRoles: DoubleNumberingStyleHit[];
+  recommendedChoice: string;
+  summary: string;
+}
+
+export interface DotxTemplateEntry {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  shellHash: string;
+  sourceKind: string;
+  profile: StyleProfile;
+  roleMap: DotxRoleMap;
+  fonts: string[];
+  warnings: string[];
+  doubleNumbering?: DoubleNumberingReport;
+  shellRefreshed?: boolean;
+}

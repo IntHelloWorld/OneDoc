@@ -19,6 +19,7 @@ import type {
 } from "../types/document";
 import type {
   DocStyleOverrides,
+  DotxTemplateEntry,
   DocxStyleAnalysis,
   StyleOverrideConflict,
   StyleProfile,
@@ -46,6 +47,8 @@ export interface TemplateUpgradeBanner {
   templateId: string;
   templateName: string;
   conflicts: StyleOverrideConflict[];
+  shellHashChanged?: boolean;
+  dotxEntry?: DotxTemplateEntry;
 }
 
 export interface PendingStyleAnalysis {
@@ -91,6 +94,9 @@ export interface AppState {
   stylesLoaded: boolean;
   activeStyleId: string;
   customStyles: StyleProfile[];
+  dotxTemplates: DotxTemplateEntry[];
+  activeNativeTemplate: DotxTemplateEntry | null;
+  pendingDoubleNumbering: DotxTemplateEntry | null;
   templateSnapshot: StyleProfile;
   docOverrides: DocStyleOverrides;
   /** Atomically derived effective style (`templateSnapshot` + `docOverrides`). */
@@ -189,6 +195,13 @@ export interface AppState {
   importStyleOdsDialog: () => Promise<StyleProfile | null>;
   exportStyleOdsDialog: (profile: StyleProfile) => Promise<string | null>;
   installEmbeddedTemplate: () => Promise<StyleProfile | null>;
+  importDotxTemplateDialog: (explicitPath?: string) => Promise<DotxTemplateEntry | null>;
+  deleteDotxTemplateItem: (templateId: string) => Promise<void>;
+  resolveDoubleNumberingChoice: (
+    templateId: string,
+    mode: "native" | "suppress"
+  ) => Promise<void>;
+  clearPendingDoubleNumbering: () => void;
   extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
   startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
   startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;

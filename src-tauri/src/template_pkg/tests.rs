@@ -1,0 +1,424 @@
+use super::package::{build_builtin_dotx_from_parts, read_dotx_entry_from_bytes, BuiltinShellSeed};
+use super::sanitizer::{sanitize_dotx_bytes, sanitize_dotx_file};
+use super::xml_meta::{
+    build_custom_xml_parts, build_doc_props_custom_xml, compute_shell_hash, read_doc_props_custom,
+    scan_custom_xml_for_onedoc,
+};
+use super::{migrate_ods_dir_to_dotx, MAX_DOTX_ARCHIVE_BYTES};
+use crate::common::zip_guard::SafeZipEntry;
+use crate::models::{DotxMetadata, DotxRoleMap};
+use crate::test_support::TempTestDir;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::{Cursor, Write};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(bytes).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+fn minimal_styles_xml() -> &'static [u8] {
+    br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:sz w:val="22"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:sz w:val="32"/><w:b/></w:rPr>
+  </w:style>
+</w:styles>"#
+}
+
+fn minimal_doc_xml() -> &'static [u8] {
+    br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Reference Prose Ignored</w:t></w:r></w:p>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800" w:header="851" w:footer="992" w:gutter="0"/>
+      <w:docGrid w:linePitch="312"/>
+    </w:sectPr>
+  </w:body>
+</w:document>"#
+}
+
+#[test]
+fn test_e02_t06_sanitizer_blocks_docm_traversal_size_and_strips_dangerous_parts() {
+    let tmp = TempTestDir::new("onedoc_tpl_sec");
+    let docm_path = tmp.path().join("macro.docm");
+    fs::write(
+        &docm_path,
+        make_zip(&[("word/document.xml", minimal_doc_xml())]),
+    )
+    .unwrap();
+    let err_docm = sanitize_dotx_file(&docm_path).unwrap_err();
+    assert!(err_docm.contains("含宏") || err_docm.contains(".docm"));
+
+    let dotm_path = tmp.path().join("macro.dotm");
+    fs::write(
+        &dotm_path,
+        make_zip(&[("word/document.xml", minimal_doc_xml())]),
+    )
+    .unwrap();
+    assert!(sanitize_dotx_file(&dotm_path).is_err());
+
+    // Zip-slip traversal
+    let traversal = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("../evil.xml", b"<x/>"),
+    ]);
+    assert!(sanitize_dotx_bytes(&traversal).is_err());
+
+    // Over 8 MiB uncompressed size limit
+    let huge = vec![b'A'; (MAX_DOTX_ARCHIVE_BYTES as usize) + 128];
+    let oversized = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/media/huge.png", &huge),
+    ]);
+    assert!(sanitize_dotx_bytes(&oversized).is_err());
+
+    // Over 64 entry count limit
+    let mut many_items: Vec<(String, Vec<u8>)> =
+        vec![("word/document.xml".to_string(), minimal_doc_xml().to_vec())];
+    for i in 0..70 {
+        many_items.push((format!("word/extra{i}.xml"), b"<x/>".to_vec()));
+    }
+    let refs: Vec<(&str, &[u8])> = many_items
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    assert!(sanitize_dotx_bytes(&make_zip(&refs)).is_err());
+
+    // Strips VBA, ActiveX, OLE, DDE fields, UNC/file: links, .odttf embedded fonts, comments/revisions, wpsCustomData
+    let dirty_settings = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wpsCustomData="http://www.wps.cn/officeDocument/2013/wpsCustomData" mc:Ignorable="wpsCustomData">
+  <w:attachedTemplate r:id="rId99"/>
+  <mc:AlternateContent><mc:Choice Requires="wpsCustomData"><wpsCustomData:doc/></mc:Choice><mc:Fallback><w:evenAndOddHeaders/></mc:Fallback></mc:AlternateContent>
+</w:settings>"#;
+
+    let dirty_hdr = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:p>
+    <w:r><w:t>Safe Header Text</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r><w:instrText> DDEAUTO c:\\windows\\system32\\cmd.exe "/c calc" </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r><w:t>PWN</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    <w:fldSimple w:instr="INCLUDEPICTURE \\\\evil-server\\share\\leak.png"><w:r><w:t>BadPic</w:t></w:r></w:fldSimple>
+    <w:object><w:control/></w:object>
+    <w:commentRangeStart w:id="1"/><w:del w:id="2" w:author="x" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>Removed</w:delText></w:r></w:del>
+    <w:hyperlink r:id="rIdUnc"><w:r><w:t>VisibleLinkText</w:t></w:r></w:hyperlink>
+  </w:p>
+</w:hdr>"#;
+
+    let hdr_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdUnc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:////evil-host/share/secret.txt" TargetMode="External"/>
+  <Relationship Id="rIdSvg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/evil.svg"/>
+</Relationships>"#;
+
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>
+</Relationships>"#;
+
+    let font_tbl = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:font w:name="SimSun"><w:embedRegular r:id="rIdF1" w:fontKey="{0000}"/></w:font>
+</w:fonts>"#;
+
+    let pkg = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/styles.xml", minimal_styles_xml()),
+        ("word/settings.xml", dirty_settings),
+        ("word/header1.xml", dirty_hdr),
+        ("word/fontTable.xml", font_tbl),
+        ("word/fonts/font1.odttf", b"odttf-data"),
+        ("word/_rels/header1.xml.rels", hdr_rels),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/_rels/settings.xml.rels", br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#),
+        ("word/vbaProject.bin", b"VBA"),
+        ("word/activeX/activeX1.xml", b"<ocx/>"),
+        ("word/embeddings/oleObject1.bin", b"OLE"),
+        ("word/media/evil.svg", b"<svg onload='alert(1)'/>"),
+        ("word/comments.xml", b"<w:comments/>"),
+    ]);
+
+    let clean = sanitize_dotx_bytes(&pkg).expect("sanitize dirty package");
+    assert_eq!(clean.fonts, vec!["SimSun".to_string()]);
+    assert!(clean.media.is_empty());
+    let settings = clean.settings_xml.as_deref().unwrap();
+    assert!(!settings.contains("attachedTemplate"));
+    assert!(!settings.contains("wpsCustomData"));
+    assert!(settings.contains("evenAndOddHeaders"));
+    let hdr = clean.headers.get("word/header1.xml").unwrap();
+    assert!(hdr.contains("Safe Header Text"));
+    assert!(hdr.contains("VisibleLinkText"));
+    assert!(!hdr.contains("DDEAUTO"));
+    assert!(!hdr.contains("INCLUDEPICTURE"));
+    assert!(!hdr.contains("evil-server"));
+    assert!(!hdr.contains("rIdUnc"));
+    assert!(!hdr.contains("<w:object"));
+    assert!(!hdr.contains("<w:del"));
+    assert!(!hdr.contains("Removed"));
+    assert!(!clean
+        .font_table_xml
+        .as_deref()
+        .unwrap()
+        .contains("embedRegular"));
+    assert!(clean
+        .doc_rels
+        .iter()
+        .all(|r| !r.rel_type.contains("vbaProject")));
+}
+
+#[test]
+fn test_e02_t06_dual_channel_customxml_namespace_scan_wps_quirks_and_shell_hash() {
+    let mut shell = sanitize_dotx_bytes(&make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/styles.xml", minimal_styles_xml()),
+    ]))
+    .unwrap();
+    let h1 = compute_shell_hash(&shell);
+
+    // Volatile edits (rsids, docId, paraId, _GoBack) must yield identical canonical shellHash
+    shell.headers.insert(
+        "word/header1.xml".to_string(),
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>H</w:t></w:r></w:p></w:hdr>"#.to_string(),
+    );
+    let h_with_hdr = compute_shell_hash(&shell);
+    assert_ne!(h1, h_with_hdr);
+
+    shell.headers.insert(
+        "word/header1.xml".to_string(),
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:p w14:paraId="1234ABCD" w:rsidR="00AA1122"><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/><w:r><w:t>H</w:t></w:r></w:p></w:hdr>"#.to_string(),
+    );
+    let h_volatile = compute_shell_hash(&shell);
+    assert_eq!(h_with_hdr, h_volatile);
+
+    // WPS quirk: itemProps1.xml strips <ds:schemaRef> to empty <ds:schemaRefs/>, strips encoding attr
+    let profile: crate::models::StyleProfile =
+        serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
+    let meta = DotxMetadata {
+        template_id: "tpl-wps-1".to_string(),
+        shell_hash: h_volatile.clone(),
+        meta_version: 1,
+        source_kind: "external_dotx".to_string(),
+        profile,
+        role_map: DotxRoleMap {
+            body: Some("Normal".to_string()),
+            h1: Some("Heading1".to_string()),
+            ..Default::default()
+        },
+        fonts: vec!["宋体".to_string()],
+        double_numbering: None,
+    };
+    let built_parts = build_custom_xml_parts(&meta).unwrap();
+    let item_xml = built_parts.item_xml;
+    let wps_item = String::from_utf8(item_xml)
+        .unwrap()
+        .replace(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<?xml version=\"1.0\" standalone=\"yes\"?>",
+        )
+        .into_bytes();
+    let empty_props = br#"<?xml version="1.0" encoding="UTF-8" standalone="no"?><ds:datastoreItem ds:itemID="{1111}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs/></ds:datastoreItem>"#;
+
+    let entries = vec![
+        SafeZipEntry {
+            name: "customXml/item1.xml".to_string(),
+            is_dir: false,
+            compression: CompressionMethod::Deflated,
+            bytes: b"<other xmlns=\"urn:other:ns\"/>".to_vec(),
+        },
+        SafeZipEntry {
+            name: "customXml/item2.xml".to_string(),
+            is_dir: false,
+            compression: CompressionMethod::Deflated,
+            bytes: wps_item,
+        },
+        SafeZipEntry {
+            name: "customXml/itemProps2.xml".to_string(),
+            is_dir: false,
+            compression: CompressionMethod::Deflated,
+            bytes: empty_props.to_vec(),
+        },
+    ];
+    let found =
+        scan_custom_xml_for_onedoc(&entries).expect("scan by root namespace must find item2");
+    assert_eq!(found.template_id, "tpl-wps-1");
+    assert_eq!(found.shell_hash, h_volatile);
+
+    // docProps/custom.xml preserves foreign WPS properties and allocates pid from max + 1
+    let foreign_doc_props = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="KSOProductBuildVer"><vt:lpwstr>2052-12.1.0.29690</vt:lpwstr></property>
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ICV"><vt:lpwstr>ABC</vt:lpwstr></property>
+</Properties>"#;
+    let parsed_props = read_doc_props_custom(foreign_doc_props);
+    assert_eq!(parsed_props.foreign_props.len(), 2);
+    let updated_props = String::from_utf8(
+        build_doc_props_custom_xml(&parsed_props.foreign_props, "tpl-wps-1", &h_volatile, 1)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(updated_props.contains("KSOProductBuildVer"));
+    assert!(updated_props.contains("pid=\"4\" name=\"onedocTemplateId\""));
+    assert!(updated_props.contains("pid=\"5\" name=\"shellHash\""));
+    assert!(updated_props.contains("pid=\"6\" name=\"onedocMetaVersion\""));
+}
+
+#[test]
+fn test_e02_t06_migrate_ods_to_dotx_preserves_existing_dotx_and_ods() {
+    let tmp = TempTestDir::new("onedoc_tpl_migrate");
+    let styles_dir = tmp.path().join("styles");
+    let templates_dir = tmp.path().join("templates");
+    fs::create_dir_all(&styles_dir).unwrap();
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    let profile: crate::models::StyleProfile =
+        serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
+    let ods_json = serde_json::json!({
+        "format": "onedoc-style",
+        "schemaVersion": 1,
+        "profile": {
+            "id": "custom-mig",
+            "name": "Migrated",
+            "description": "Desc",
+            "category": "custom",
+            "schemaVersion": 1,
+            "page": profile.page,
+            "headerFooter": profile.header_footer,
+            "colors": profile.colors,
+            "typography": profile.typography,
+            "numbering": profile.numbering,
+            "table": profile.table
+        }
+    });
+    let ods_path = styles_dir.join("custom-mig.ods");
+    fs::write(&ods_path, serde_json::to_vec_pretty(&ods_json).unwrap()).unwrap();
+
+    let migrated = migrate_ods_dir_to_dotx(&styles_dir, &templates_dir, |prof| {
+        Ok(BuiltinShellSeed {
+            profile: prof.clone(),
+            styles_xml: minimal_styles_xml().to_vec(),
+            numbering_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            settings_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            theme_xml: br#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OneDoc"/>"#.to_vec(),
+            font_table_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            headers: BTreeMap::new(),
+            footers: BTreeMap::new(),
+            doc_rels: Vec::new(),
+            sect_pr_xml: "<w:sectPr/>".to_string(),
+            fonts: vec!["宋体".to_string()],
+        })
+    })
+    .unwrap();
+    assert_eq!(migrated, vec!["custom-mig".to_string()]);
+    assert!(ods_path.is_file());
+    let dotx_bytes = fs::read(templates_dir.join("custom-mig.dotx")).unwrap();
+    let entry = read_dotx_entry_from_bytes(&dotx_bytes).unwrap();
+    assert_eq!(entry.id, "custom-mig");
+    assert_eq!(entry.source_kind, "ods_migrated");
+
+    // Verify [Content_Types].xml declares template.main+xml
+    let mut zip = ZipArchive::new(Cursor::new(&dotx_bytes)).unwrap();
+    let mut ct = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("[Content_Types].xml").unwrap(), &mut ct)
+        .unwrap();
+    assert!(ct.contains("wordprocessingml.template.main+xml"));
+
+    // Second migration call is idempotent and does not overwrite
+    let migrated_again =
+        migrate_ods_dir_to_dotx(&styles_dir, &templates_dir, |_| unreachable!()).unwrap();
+    assert!(migrated_again.is_empty());
+
+    // Sanity helper check for unused symbol avoidance
+    let _: Result<Vec<u8>, String> = build_builtin_dotx_from_parts(
+        BuiltinShellSeed {
+            profile: entry.profile,
+            styles_xml: minimal_styles_xml().to_vec(),
+            numbering_xml: br#"<?xml version="1.0"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            settings_xml: br#"<?xml version="1.0"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            theme_xml: br#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OneDoc"/>"#.to_vec(),
+            font_table_xml: br#"<?xml version="1.0"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+            headers: BTreeMap::new(),
+            footers: BTreeMap::new(),
+            doc_rels: Vec::new(),
+            sect_pr_xml: "<w:sectPr/>".to_string(),
+            fonts: Vec::new(),
+        },
+        "ods_migrated",
+        None,
+    );
+    let _ = HashSet::<String>::new();
+}
+
+#[test]
+fn test_e02_t06_dangerous_complex_field_spanning_paragraphs_preserves_balanced_xml() {
+    let hdr_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:p><w:r><w:t>Before</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText> DDEAUTO c:\\calc.exe </w:instrText></w:r>"#,
+        r#"</w:p>"#,
+        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>CachedEvil</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        r#"<w:r><w:t>After</w:t></w:r></w:p></w:hdr>"#
+    );
+    let empty_rids = HashSet::new();
+    let mut warnings = Vec::new();
+    let clean_xml =
+        super::xml_sanitize::sanitize_ooxml_xml(hdr_xml, &empty_rids, false, &mut warnings)
+            .unwrap();
+
+    assert!(warnings.iter().any(|w| w.contains("DDEAUTO")));
+    assert!(!clean_xml.contains("DDEAUTO"));
+    assert!(!clean_xml.contains("CachedEvil"));
+    assert!(clean_xml.contains("Before"));
+    assert!(clean_xml.contains("After"));
+    assert!(clean_xml.contains(r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#));
+
+    // Must remain strictly well-formed, balanced XML (regression check for cross-paragraph fields).
+    let mut reader = quick_xml::Reader::from_str(&clean_xml);
+    let mut buf = Vec::new();
+    let mut open_tags = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf).unwrap() {
+            quick_xml::events::Event::Start(e) => {
+                open_tags.push(String::from_utf8_lossy(e.name().as_ref()).to_string());
+            }
+            quick_xml::events::Event::End(e) => {
+                let closed = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                assert_eq!(open_tags.pop().as_deref(), Some(closed.as_str()));
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    assert!(open_tags.is_empty());
+}

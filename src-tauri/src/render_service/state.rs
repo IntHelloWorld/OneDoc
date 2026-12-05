@@ -92,6 +92,7 @@ pub(super) struct RenderServiceInner {
     pub(super) procs: Mutex<TrackedWorkerProcs>,
     pub(super) circuit: Mutex<CircuitBreakerState>,
     pub(super) cache: Mutex<Option<Arc<RenderCache>>>,
+    pub(super) templates_dir: Mutex<Option<PathBuf>>,
     pub(super) progress_sink: Mutex<Option<ProgressSink>>,
     pub(super) instance_seq: AtomicU64,
     pub(super) worker_req_seq: AtomicU64,

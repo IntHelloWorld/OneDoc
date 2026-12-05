@@ -118,3 +118,13 @@ export async function pickSavePdfPath(
   });
   return typeof selected === "string" ? selected : null;
 }
+
+export async function pickImportDotxFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "导入 Word 原生母版 (.dotx)",
+    filters: [{ name: "Word 模板", extensions: ["dotx"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}

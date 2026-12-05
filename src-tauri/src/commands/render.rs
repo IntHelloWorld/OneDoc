@@ -11,6 +11,7 @@ pub async fn render_docx_pdf(
     request: RenderDocxPdfRequest,
 ) -> Result<RenderDocxPdfResult, String> {
     manager.bind_app_cache_if_unset(&app)?;
+    manager.bind_app_templates_dir_if_unset(&app)?;
     manager.bind_app_progress_emitter(&app);
     manager.render_docx_pdf(request).await
 }

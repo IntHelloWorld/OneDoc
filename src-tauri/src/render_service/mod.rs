@@ -126,6 +126,10 @@ pub struct RenderDocxPdfRequest {
     #[serde(default)]
     pub od_path: Option<String>,
     #[serde(default)]
+    pub native_template_id: Option<String>,
+    #[serde(default)]
+    pub heading_numbering_mode: Option<String>,
+    #[serde(default)]
     pub markup: Option<RenderMarkupMode>,
     #[serde(default)]
     pub fields: Option<RenderFieldsMode>,

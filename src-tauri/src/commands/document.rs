@@ -1,54 +1,126 @@
+use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::font_checker::{self, FontCheckResult};
 use crate::models::{DocDocument, StyleProfile};
 use crate::pdf_exporter::{self, PdfExportResult};
 use crate::{common, docx_compiler, od_format, pdf_reader};
 use std::path::Path;
 
-#[tauri::command]
-pub async fn export_docx(
+#[allow(clippy::too_many_arguments)]
+async fn export_docx_inner(
+    templates_dir: Option<std::path::PathBuf>,
     doc: DocDocument,
     style: StyleProfile,
     output_path: String,
     workspace_root: Option<String>,
     od_path: Option<String>,
+    native_template_id: Option<String>,
+    heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let assets_map = match od_path.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(p) if Path::new(p).is_file() => Some(od_format::load_od_assets_map(Path::new(p))?),
+        let od_file = od_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        let assets_map = match od_file {
+            Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
             _ => None,
         };
-        docx_compiler::compile_docx_to_file_with_assets(
-            &doc,
-            &style,
-            &output_path,
-            workspace_root
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(Path::new),
-            assets_map.as_ref(),
-        )
+        let ws_root = workspace_root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(Path::new);
+        let native_dotx = resolve_native_shell_for_export(
+            templates_dir.as_deref(),
+            &style.id,
+            native_template_id.as_deref(),
+            od_file,
+        )?;
+        if let Some(dotx_bytes) = native_dotx {
+            docx_compiler::compile_docx_to_file_with_native_shell(
+                &doc,
+                &style,
+                &output_path,
+                &dotx_bytes,
+                heading_numbering_mode.as_deref(),
+                ws_root,
+                assets_map.as_ref(),
+            )
+        } else {
+            docx_compiler::compile_docx_to_file_with_assets(
+                &doc,
+                &style,
+                &output_path,
+                ws_root,
+                assets_map.as_ref(),
+            )
+        }
     })
     .await
     .map_err(|e| format!("DOCX 导出任务失败: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn export_docx(
+    app: tauri::AppHandle,
+    doc: DocDocument,
+    style: StyleProfile,
+    output_path: String,
+    workspace_root: Option<String>,
+    od_path: Option<String>,
+    native_template_id: Option<String>,
+    heading_numbering_mode: Option<String>,
+) -> Result<String, String> {
+    let templates_dir = app_templates_dir(&app).ok();
+    export_docx_inner(
+        templates_dir,
+        doc,
+        style,
+        output_path,
+        workspace_root,
+        od_path,
+        native_template_id,
+        heading_numbering_mode,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn export_pdf(
+    app: tauri::AppHandle,
     doc: DocDocument,
     style: StyleProfile,
     output_path: String,
     workspace_root: Option<String>,
     html_content: Option<String>,
     od_path: Option<String>,
+    native_template_id: Option<String>,
+    heading_numbering_mode: Option<String>,
 ) -> Result<PdfExportResult, String> {
+    let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
-        pdf_exporter::export_pdf(
+        let od_file = od_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        let native_dotx = resolve_native_shell_for_export(
+            templates_dir.as_deref(),
+            &style.id,
+            native_template_id.as_deref(),
+            od_file,
+        )?;
+        pdf_exporter::export_pdf_with_shell(
             &doc,
             &style,
             output_path,
             workspace_root,
             html_content,
             od_path,
+            native_dotx.as_deref(),
+            heading_numbering_mode.as_deref(),
         )
     })
     .await
@@ -243,11 +315,14 @@ mod tests {
             }],
         };
 
-        let result_path = export_docx(
+        let result_path = export_docx_inner(
+            None,
             doc,
             style,
             out_docx.to_string_lossy().to_string(),
             Some(tmp.path().to_string_lossy().to_string()),
+            None,
+            None,
             None,
         )
         .await

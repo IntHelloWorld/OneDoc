@@ -30,6 +30,8 @@ export interface UseLiveOdTruthRenderParams {
   activeStyle: StyleProfile;
   odPath: string | null;
   workspacePath: string | null;
+  nativeTemplateId?: string;
+  headingNumberingMode?: string;
   targetCacheKey: string;
   docIdentityKey: string;
   docKey: string;
@@ -52,6 +54,8 @@ export function useLiveOdTruthRender({
   activeStyle,
   odPath,
   workspacePath,
+  nativeTemplateId,
+  headingNumberingMode,
   targetCacheKey,
   docIdentityKey,
   docKey,
@@ -103,6 +107,8 @@ export function useLiveOdTruthRender({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     isAgentRunning,
     corruptError,
     targetCacheKey,
@@ -115,6 +121,8 @@ export function useLiveOdTruthRender({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     isAgentRunning,
     corruptError,
     targetCacheKey,
@@ -238,6 +246,12 @@ export function useLiveOdTruthRender({
           style: latest.activeStyle,
           workspaceRoot: latest.workspacePath ?? undefined,
           odPath: latest.odPath ?? undefined,
+          ...(latest.nativeTemplateId
+            ? { nativeTemplateId: latest.nativeTemplateId }
+            : {}),
+          ...(latest.headingNumberingMode
+            ? { headingNumberingMode: latest.headingNumberingMode }
+            : {}),
           markup: "final",
           fields: hasToc ? "toc" : "none",
         });

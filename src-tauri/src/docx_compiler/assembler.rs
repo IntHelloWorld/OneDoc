@@ -10,25 +10,20 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-fn assemble_document_xml(
+pub(super) fn write_body_sections_to_writer<F>(
+    w: &mut quick_xml::Writer<Cursor<Vec<u8>>>,
+    doc_root_attrs: &[(&str, &str)],
+    body_attrs: &[(&str, &str)],
     sections: &[BodySection],
-    section_hf_refs: &[SectionHeaderFooterRefs],
     image_bindings: &[(String, String)],
-) -> Result<Vec<u8>, String> {
-    let mut w = new_writer();
-    write_xml_decl(&mut w)?;
-    start_el(
-        &mut w,
-        "w:document",
-        &[
-            ("xmlns:w", W_NS),
-            ("xmlns:r", R_NS),
-            ("xmlns:wp", WP_NS),
-            ("xmlns:a", A_NS),
-            ("xmlns:pic", PIC_NS),
-        ],
-    )?;
-    start_el(&mut w, "w:body", &[])?;
+    mut write_section_sect_pr: F,
+) -> Result<(), String>
+where
+    F: FnMut(&mut quick_xml::Writer<Cursor<Vec<u8>>>, usize) -> Result<(), String>,
+{
+    write_xml_decl(w)?;
+    start_el(w, "w:document", doc_root_attrs)?;
+    start_el(w, "w:body", body_attrs)?;
 
     for (s_idx, sec) in sections.iter().enumerate() {
         for elem in &sec.elements {
@@ -38,37 +33,56 @@ fn assemble_document_xml(
                 }
                 BodyElement::Image(img) => {
                     let (ref rid, ref filename) = image_bindings[img.image_idx];
-                    write_prepared_image_xml(&mut w, img, rid, filename)?;
+                    write_prepared_image_xml(w, img, rid, filename)?;
                 }
             }
         }
 
         // Section properties: inline paragraph sectPr for non-final sections, body-level for last section
         if s_idx + 1 < sections.len() {
-            start_el(&mut w, "w:p", &[])?;
-            start_el(&mut w, "w:pPr", &[])?;
-            write_sect_pr(
-                &mut w,
-                &sec.cfg,
-                &sec.geom,
-                &section_hf_refs[s_idx],
-                s_idx == 0,
-            )?;
-            end_el(&mut w, "w:pPr")?;
-            end_el(&mut w, "w:p")?;
+            start_el(w, "w:p", &[])?;
+            start_el(w, "w:pPr", &[])?;
+            write_section_sect_pr(w, s_idx)?;
+            end_el(w, "w:pPr")?;
+            end_el(w, "w:p")?;
         } else {
-            write_sect_pr(
-                &mut w,
-                &sec.cfg,
-                &sec.geom,
-                &section_hf_refs[s_idx],
-                s_idx == 0,
-            )?;
+            write_section_sect_pr(w, s_idx)?;
         }
     }
 
-    end_el(&mut w, "w:body")?;
-    end_el(&mut w, "w:document")?;
+    end_el(w, "w:body")?;
+    end_el(w, "w:document")?;
+    Ok(())
+}
+
+fn assemble_document_xml(
+    sections: &[BodySection],
+    section_hf_refs: &[SectionHeaderFooterRefs],
+    image_bindings: &[(String, String)],
+) -> Result<Vec<u8>, String> {
+    let mut w = new_writer();
+    write_body_sections_to_writer(
+        &mut w,
+        &[
+            ("xmlns:w", W_NS),
+            ("xmlns:r", R_NS),
+            ("xmlns:wp", WP_NS),
+            ("xmlns:a", A_NS),
+            ("xmlns:pic", PIC_NS),
+        ],
+        &[],
+        sections,
+        image_bindings,
+        |writer, s_idx| {
+            write_sect_pr(
+                writer,
+                &sections[s_idx].cfg,
+                &sections[s_idx].geom,
+                &section_hf_refs[s_idx],
+                s_idx == 0,
+            )
+        },
+    )?;
     finish_writer(w)
 }
 

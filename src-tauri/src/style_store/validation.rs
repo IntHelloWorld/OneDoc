@@ -1,13 +1,7 @@
 use super::BUILTIN_STYLE_IDS;
-use crate::common::crypto::{canonical_json_string, sha256_hex};
+pub use crate::common::crypto::compute_style_hash;
 use crate::common::fs_io::is_windows_reserved_name;
 use crate::models::{StyleProfile, TextStyleSpec};
-
-pub fn compute_style_hash(profile: &StyleProfile) -> String {
-    let val = serde_json::to_value(profile).unwrap_or(serde_json::Value::Null);
-    let canonical = canonical_json_string(&val);
-    sha256_hex(canonical.as_bytes())
-}
 
 pub fn is_builtin_style_id(id: &str) -> bool {
     BUILTIN_STYLE_IDS.contains(&id)

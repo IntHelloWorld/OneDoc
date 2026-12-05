@@ -188,6 +188,11 @@ registerHooks({
           export const compileOdPreviewBase64 = async () => "";
           export const createSampleWorkspace = async () => "";
           export const deleteInstalledStyle = async () => false;
+          export const listDotxTemplates = async () => [];
+          export const importDotxTemplate = async () => { throw new Error("unused"); };
+          export const deleteDotxTemplate = async () => false;
+          export const installEmbeddedDotxFromOd = async () => { throw new Error("unused"); };
+          export const updateDotxHeadingNumberingMode = async () => { throw new Error("unused"); };
           export const exportDocx = (...args) => b().exportDocx(...args);
           export const exportDocxRedline = async () => "";
           export const exportPdf = async () => ({ ok: false, message: "unused" });
@@ -198,6 +203,7 @@ registerHooks({
           export const listInstalledStyles = async () => [];
           export const migrateLegacyStyles = (...args) => b().migrateLegacyStyles(...args);
           export const pickDocxFile = async () => null;
+          export const pickImportDotxFile = async () => null;
           export const pickExportOdsPath = async () => null;
           export const pickImportOdsFile = async () => null;
           export const pickSaveDocxPath = async () => null;

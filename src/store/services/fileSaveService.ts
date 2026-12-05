@@ -150,6 +150,11 @@ export function createFileSaveActions(
             const writeAssets = canUpgrade ? beforeWrite.odAssets : initialAssets;
 
             try {
+              const activeNative = beforeWrite.activeNativeTemplate;
+              const writeOpts =
+                activeNative && activeNative.id === writeTemplate.id
+                  ? { nativeTemplateId: activeNative.id }
+                  : undefined;
               const saved = await writeOdFile(
                 savePath,
                 writeDoc,
@@ -157,7 +162,8 @@ export function createFileSaveActions(
                 writeOverrides,
                 writeWs,
                 null,
-                writeAssets
+                writeAssets,
+                ...(writeOpts ? [writeOpts] : [])
               );
               const fileName = getBaseName(saved.path);
               const latest = get();
@@ -359,6 +365,11 @@ export function createFileSaveActions(
             initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
 
           try {
+            const activeNative = beforeWrite.activeNativeTemplate;
+            const writeOpts =
+              activeNative && activeNative.id === writeTemplate.id
+                ? { nativeTemplateId: activeNative.id }
+                : undefined;
             const saved = await writeOdFile(
               targetPath,
               writeDoc,
@@ -366,7 +377,8 @@ export function createFileSaveActions(
               writeOverrides,
               writeWs,
               targetPath,
-              writeAssets
+              writeAssets,
+              ...(writeOpts ? [writeOpts] : [])
             );
 
             const latest = get();

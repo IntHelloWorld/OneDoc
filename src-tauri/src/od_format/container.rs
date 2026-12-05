@@ -10,11 +10,13 @@ use crate::common::fs_io::write_exclusive_new_file;
 use crate::common::image::asset_bytes_to_data_uri;
 use crate::common::text::runs_plain_text;
 use crate::models::{
-    DocBlock, DocDocument, OdManifest, OdPackagePayload, OdSaveResult, StyleProfile,
+    DocBlock, DocDocument, DotxTemplateEntry, OdManifest, OdPackagePayload, OdSaveResult,
+    StyleProfile,
 };
 use crate::style_store::{
     apply_style_overrides, atomic_write, compute_style_hash, validate_style_profile,
 };
+use crate::template_pkg::{read_dotx_entry_from_bytes, validate_template_dotx_bytes};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Cursor, Write};
@@ -79,6 +81,17 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         }
     }
 
+    let native_template: Option<DotxTemplateEntry> = match entries.get("template.dotx") {
+        Some(bytes) => match read_dotx_entry_from_bytes(bytes) {
+            Ok(entry) => Some(entry),
+            Err(err) => {
+                warnings.push(format!("忽略损坏的内嵌母版 template.dotx: {err}"));
+                None
+            }
+        },
+        None => None,
+    };
+
     let document = DocDocument {
         id: manifest.doc_id.clone(),
         title: manifest.title.clone(),
@@ -97,7 +110,27 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         assets,
         warnings,
         error: parse_error,
+        native_template,
     })
+}
+
+/// Controls how optional `template.dotx` is handled when saving an `.od` container.
+#[derive(Clone, Copy)]
+pub enum OdTemplateDotxWrite<'a> {
+    InheritExisting,
+    Clear,
+    Embed(&'a [u8]),
+}
+
+pub fn load_od_template_dotx(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
+    let mut entries = read_archive_entries_safely(&mut archive, |name| name == "template.dotx")?;
+    let Some(bytes) = entries.remove("template.dotx") else {
+        return Ok(None);
+    };
+    validate_template_dotx_bytes(&bytes)?;
+    Ok(Some(bytes))
 }
 
 #[derive(Default)]
@@ -158,6 +191,24 @@ pub fn write_od_file_with_options(
     template_snapshot: &StyleProfile,
     doc_overrides: &BTreeMap<String, serde_json::Value>,
     options: &OdWriteOptions<'_>,
+) -> Result<OdSaveResult, String> {
+    write_od_file_with_template(
+        path,
+        doc,
+        template_snapshot,
+        doc_overrides,
+        options,
+        OdTemplateDotxWrite::InheritExisting,
+    )
+}
+
+pub fn write_od_file_with_template(
+    path: &Path,
+    doc: &DocDocument,
+    template_snapshot: &StyleProfile,
+    doc_overrides: &BTreeMap<String, serde_json::Value>,
+    options: &OdWriteOptions<'_>,
+    template_dotx: OdTemplateDotxWrite<'_>,
 ) -> Result<OdSaveResult, String> {
     let existing_or_workspace_root = options.existing_or_workspace_root;
     let source_od_path = options.source_od_path;
@@ -267,6 +318,43 @@ pub fn write_od_file_with_options(
         "style.json".to_string(),
         (style_json.into_bytes(), CompressionMethod::Stored),
     );
+
+    let embedded_dotx_bytes: Option<Vec<u8>> = match template_dotx {
+        OdTemplateDotxWrite::Clear => None,
+        OdTemplateDotxWrite::Embed(raw) => {
+            validate_template_dotx_bytes(raw)?;
+            Some(raw.to_vec())
+        }
+        OdTemplateDotxWrite::InheritExisting => {
+            let candidates = [
+                if !options.create_new && path.is_file() {
+                    Some(path)
+                } else {
+                    None
+                },
+                existing_or_workspace_root.filter(|p| p.is_file()),
+                source_od_path.filter(|p| p.is_file() && *p != path),
+            ];
+            let mut found = None;
+            for cand in candidates.into_iter().flatten() {
+                if let Ok(Some(bytes)) = load_od_template_dotx(cand) {
+                    if let Ok(entry) = read_dotx_entry_from_bytes(&bytes) {
+                        if entry.id == snapshot_norm.id {
+                            found = Some(bytes);
+                            break;
+                        }
+                    }
+                }
+            }
+            found
+        }
+    };
+    if let Some(dotx_bytes) = embedded_dotx_bytes {
+        zip_entries.insert(
+            "template.dotx".to_string(),
+            (dotx_bytes, CompressionMethod::Stored),
+        );
+    }
 
     // Enforce the exact same archive entry count, per-entry 20 MiB, and total 64 MiB limits as read_od_file
     // BEFORE building the archive or modifying any target file on disk.

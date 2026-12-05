@@ -8,7 +8,9 @@ use super::redline_xml::{
 };
 use crate::common::crypto::current_iso_utc;
 use crate::common::xml::escape_xml_attr;
-use crate::docx_compiler::{compile_docx_with_ledger, BlockEmissionSpan};
+use crate::docx_compiler::{
+    compile_docx_with_ledger, compile_docx_with_native_shell_and_ledger, BlockEmissionSpan,
+};
 use crate::models::{DocDocument, StyleProfile};
 use crate::numbering::compute_heading_display;
 use std::collections::HashMap;
@@ -187,16 +189,73 @@ pub fn export_docx_redline(
     author: Option<String>,
     od_path: Option<String>,
 ) -> Result<String, String> {
+    let embedded_dotx = od_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Path::new)
+        .filter(|p| p.is_file())
+        .and_then(|p| crate::od_format::load_od_template_dotx(p).ok().flatten())
+        .filter(|bytes| {
+            crate::template_pkg::read_dotx_entry_from_bytes(bytes)
+                .map(|e| e.id == style.id)
+                .unwrap_or(false)
+        });
+    export_docx_redline_with_shell(
+        base_doc,
+        proposed_doc,
+        style,
+        output_path,
+        author,
+        od_path,
+        embedded_dotx.as_deref(),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_docx_redline_with_shell(
+    base_doc: &DocDocument,
+    proposed_doc: &DocDocument,
+    style: &StyleProfile,
+    output_path: &str,
+    author: Option<String>,
+    od_path: Option<String>,
+    native_dotx: Option<&[u8]>,
+    heading_numbering_mode: Option<&str>,
+) -> Result<String, String> {
     let assets_map = match od_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) if Path::new(p).is_file() => {
             Some(crate::od_format::load_od_assets_map(Path::new(p))?)
         }
         _ => None,
     };
-    let (base_bytes, base_ledger) =
-        compile_docx_with_ledger(base_doc, style, None, assets_map.as_ref())?;
-    let (prop_bytes, prop_ledger) =
-        compile_docx_with_ledger(proposed_doc, style, None, assets_map.as_ref())?;
+    let (base_bytes, base_ledger) = if let Some(dotx) = native_dotx {
+        compile_docx_with_native_shell_and_ledger(
+            base_doc,
+            style,
+            dotx,
+            heading_numbering_mode,
+            None,
+            assets_map.as_ref(),
+            zip::CompressionMethod::Deflated,
+        )?
+    } else {
+        compile_docx_with_ledger(base_doc, style, None, assets_map.as_ref())?
+    };
+    let (prop_bytes, prop_ledger) = if let Some(dotx) = native_dotx {
+        compile_docx_with_native_shell_and_ledger(
+            proposed_doc,
+            style,
+            dotx,
+            heading_numbering_mode,
+            None,
+            assets_map.as_ref(),
+            zip::CompressionMethod::Deflated,
+        )?
+    } else {
+        compile_docx_with_ledger(proposed_doc, style, None, assets_map.as_ref())?
+    };
 
     let mut base_zip = ZipArchive::new(Cursor::new(&base_bytes))
         .map_err(|e| format!("解析基准 .docx 失败: {e}"))?;

@@ -24,7 +24,7 @@ pub struct PageSetup {
     pub gutter_mm: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeaderFooterConfig {
     pub show_header: bool,
@@ -161,4 +161,87 @@ pub struct OdStyleFile {
     pub format: String,
     pub schema_version: u32,
     pub profile: StyleProfile,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DotxRoleMap {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h1: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h2: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h3: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h4: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DoubleNumberingStyleHit {
+    pub role: String,
+    pub style_id: String,
+    pub style_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ilvl: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_based_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_format: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DoubleNumberingReport {
+    pub has_native_heading_numbering: bool,
+    pub affected_roles: Vec<DoubleNumberingStyleHit>,
+    pub recommended_choice: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DotxMetadata {
+    pub template_id: String,
+    pub shell_hash: String,
+    pub meta_version: u32,
+    pub source_kind: String,
+    pub profile: StyleProfile,
+    pub role_map: DotxRoleMap,
+    pub fonts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double_numbering: Option<DoubleNumberingReport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DotxTemplateEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub shell_hash: String,
+    pub source_kind: String,
+    pub profile: StyleProfile,
+    pub role_map: DotxRoleMap,
+    pub fonts: Vec<String>,
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double_numbering: Option<DoubleNumberingReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_refreshed: Option<bool>,
 }

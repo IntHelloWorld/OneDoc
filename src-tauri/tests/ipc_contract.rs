@@ -348,6 +348,7 @@ fn golden_od_package_payload() -> OdPackagePayload {
         template_snapshot: style,
         doc_overrides,
         assets,
+        native_template: None,
         warnings: vec!["示例告警：已忽略未知属性".to_string()],
         error: None,
     }

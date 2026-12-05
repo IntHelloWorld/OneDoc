@@ -40,7 +40,12 @@ impl RenderServiceInner {
             active_engine.as_ref().map(|e| e.kind),
         );
 
-        let prepared = match prepare_docx_bytes_offloaded(&job.source).await {
+        let templates_dir = self
+            .templates_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let prepared = match prepare_docx_bytes_offloaded(&job.source, templates_dir).await {
             Ok(p) => p,
             Err(err) => {
                 self.emit_terminal_failed(

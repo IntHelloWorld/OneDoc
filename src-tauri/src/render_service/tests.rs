@@ -276,6 +276,8 @@ async fn test_queue_coalescing_renders_only_first_and_last_of_ten_rapid_requests
                 style: Some(st),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: Some(RenderMarkupMode::Final),
                 fields: Some(RenderFieldsMode::None),
                 timeout_ms: Some(2_000),
@@ -358,6 +360,8 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             style: Some(style.clone()),
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(80),
@@ -381,6 +385,8 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             style: Some(style.clone()),
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(500),
@@ -402,6 +408,8 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
                 style: Some(style.clone()),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(80),
@@ -431,6 +439,8 @@ async fn test_timeout_watchdog_kills_word_pid_respawns_once_and_recovers_then_ci
             style: Some(style),
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(500),
@@ -477,6 +487,8 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
         style: Some(style.clone()),
         workspace_root: None,
         od_path: None,
+        native_template_id: None,
+        heading_numbering_mode: None,
         markup: Some(RenderMarkupMode::Final),
         fields: Some(RenderFieldsMode::Toc),
         timeout_ms: Some(1_000),
@@ -503,6 +515,8 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
             style: None,
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: Some(RenderMarkupMode::All),
             fields: Some(RenderFieldsMode::Toc),
             timeout_ms: Some(1_000),
@@ -532,6 +546,8 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
             style: None,
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(1_000),
@@ -576,6 +592,8 @@ async fn test_cancel_render_cancels_active_job_without_tripping_circuit() {
             style: Some(style),
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(5_000),
@@ -619,6 +637,8 @@ async fn test_worker_explicit_failure_degrades_gracefully_and_emits_failed_stage
             style: Some(preset_modern_report()),
             workspace_root: None,
             od_path: None,
+            native_template_id: None,
+            heading_numbering_mode: None,
             markup: None,
             fields: None,
             timeout_ms: Some(1_000),
@@ -814,6 +834,8 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 style: Some(style.clone()),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -832,6 +854,8 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 style: Some(style),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -881,6 +905,8 @@ async fn test_stop_sync_retains_and_cleans_warm_office_pids_after_success_and_fa
                 style: Some(preset_modern_report()),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -946,6 +972,8 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 style: Some(style),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -991,6 +1019,8 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 style: None,
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -1029,6 +1059,8 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
                 style: Some(preset_modern_report()),
                 workspace_root: None,
                 od_path: None,
+                native_template_id: None,
+                heading_numbering_mode: None,
                 markup: None,
                 fields: None,
                 timeout_ms: Some(1_000),
@@ -1041,4 +1073,196 @@ async fn test_early_cancel_preflight_error_and_no_engine_emit_terminal_progress_
             .iter()
             .any(|e| e.doc_key == "od:no-eng" && e.stage == RenderStage::Failed));
     }
+}
+
+#[tokio::test]
+async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_on_numbering_mode() {
+    use std::io::{Cursor, Read};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+    let tmp = TempTestDir::new("onedoc_rs_dotx_native_shell");
+    let cache_dir = tmp.path().join("render-cache");
+    let templates_dir = tmp.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    // Build minimal external .dotx with corporate header & native Heading1 numbering.
+    let styles_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr></w:style>
+</w:styles>"#;
+    let numbering_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="5"><w:lvl w:ilvl="0"><w:numFmt w:val="chineseCountingThousand"/><w:lvlText w:val="%1、"/></w:lvl></w:abstractNum>
+  <w:num w:numId="5"><w:abstractNumId w:val="5"/></w:num>
+</w:numbering>"#
+        .as_bytes();
+    let hdr_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>CORP-DOTX-HEADER</w:t></w:r></w:p></w:hdr>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+</Relationships>"#;
+    let doc_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body><w:p/><w:sectPr><w:headerReference w:type="default" r:id="rId3"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body>
+</w:document>"#;
+
+    let mut dotx_cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut dotx_cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in [
+            ("word/document.xml", doc_xml.as_slice()),
+            ("word/styles.xml", styles_xml.as_slice()),
+            ("word/numbering.xml", numbering_xml),
+            ("word/header1.xml", hdr_xml.as_slice()),
+            ("word/_rels/document.xml.rels", doc_rels.as_slice()),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zip, data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let base_profile = preset_modern_report();
+    let (clean_dotx, entry) = crate::docx_inspector::import_or_refresh_dotx_package(
+        &dotx_cursor.into_inner(),
+        &base_profile,
+        "CorpRender",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    crate::template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_dotx).unwrap();
+
+    // Capturing spawner snapshots the compiled temp .docx passed to the worker before cleanup.
+    let captured_doc_xmls: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    struct CapturingSession {
+        captured: Arc<Mutex<Vec<(String, String)>>>,
+    }
+    impl WorkerSession for CapturingSession {
+        fn worker_pid(&self) -> Option<u32> {
+            Some(55_100)
+        }
+        fn shutdown_handler(&self) -> Option<ShutdownHandler> {
+            None
+        }
+        fn run_render<'a>(
+            &'a mut self,
+            req: WorkerRequest,
+            _on_pids: &'a mut (dyn FnMut(WorkerPidsEvent) + Send),
+        ) -> BoxFuture<'a, Result<WorkerResponse, String>> {
+            Box::pin(async move {
+                let bytes = fs::read(req.docx_path.as_deref().unwrap()).unwrap();
+                let mut arc = ZipArchive::new(Cursor::new(bytes)).unwrap();
+                let mut doc_s = String::new();
+                arc.by_name("word/document.xml")
+                    .unwrap()
+                    .read_to_string(&mut doc_s)
+                    .unwrap();
+                let mut hdr_s = String::new();
+                arc.by_name("word/header1.xml")
+                    .unwrap()
+                    .read_to_string(&mut hdr_s)
+                    .unwrap();
+                self.captured.lock().unwrap().push((doc_s, hdr_s));
+                fs::write(req.pdf_path.as_deref().unwrap(), minimal_pdf_bytes("ok")).unwrap();
+                Ok(WorkerResponse {
+                    id: req.id,
+                    ok: true,
+                    pages: Some(1),
+                    ms: 5,
+                    engine: RenderEngineKind::Word,
+                    engine_version: Some("16.0".to_string()),
+                    word_pid: Some(55_101),
+                    error: None,
+                })
+            })
+        }
+        fn kill_session(&mut self, _tracked: &[u32]) {}
+    }
+    struct CapturingSpawner(Arc<Mutex<Vec<(String, String)>>>);
+    impl WorkerSpawner for CapturingSpawner {
+        fn spawn(&self) -> Result<Box<dyn WorkerSession>, String> {
+            Ok(Box::new(CapturingSession {
+                captured: self.0.clone(),
+            }))
+        }
+    }
+
+    let mgr = RenderServiceManager::with_deps(
+        Some((cache_dir, 1024 * 1024, 32)),
+        Arc::new(CapturingSpawner(captured_doc_xmls.clone())),
+        word_prober(),
+        None,
+        RenderServiceConfig::default(),
+    );
+    mgr.set_templates_dir(templates_dir);
+
+    let mut eff = entry.profile.clone();
+    eff.numbering.enabled = true;
+    eff.numbering.h1_pattern = "{zh1}、".to_string();
+    let doc = DocDocument {
+        id: "doc-render-dotx".to_string(),
+        title: "Render Dotx".to_string(),
+        style_profile_id: entry.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Heading {
+            id: "h1".to_string(),
+            level: 1,
+            text: "总则".to_string(),
+            num_prefix: None,
+            numbered: Some(true),
+        }],
+    };
+
+    let res1 = mgr
+        .render_docx_pdf(RenderDocxPdfRequest {
+            doc_key: "od:dotx-render".to_string(),
+            request_id: Some(1),
+            docx_path: None,
+            doc: Some(doc.clone()),
+            style: Some(eff.clone()),
+            workspace_root: None,
+            od_path: None,
+            native_template_id: Some(entry.id.clone()),
+            heading_numbering_mode: Some("native".to_string()),
+            markup: None,
+            fields: None,
+            timeout_ms: Some(2_000),
+        })
+        .await
+        .unwrap();
+    assert!(res1.ok && !res1.cached);
+
+    // Switching heading_numbering_mode -> suppress must change compiled .docx bytes and miss cache.
+    let res2 = mgr
+        .render_docx_pdf(RenderDocxPdfRequest {
+            doc_key: "od:dotx-render".to_string(),
+            request_id: Some(2),
+            docx_path: None,
+            doc: Some(doc),
+            style: Some(eff),
+            workspace_root: None,
+            od_path: None,
+            native_template_id: Some(entry.id),
+            heading_numbering_mode: Some("suppress".to_string()),
+            markup: None,
+            fields: None,
+            timeout_ms: Some(2_000),
+        })
+        .await
+        .unwrap();
+    assert!(res2.ok && !res2.cached);
+
+    let snaps = captured_doc_xmls.lock().unwrap();
+    assert_eq!(snaps.len(), 2);
+    assert!(snaps[0].1.contains("CORP-DOTX-HEADER"));
+    assert!(!snaps[0].0.contains("一、总则"));
+    assert!(snaps[1].1.contains("CORP-DOTX-HEADER"));
+    assert!(snaps[1].0.contains("一、总则"));
 }

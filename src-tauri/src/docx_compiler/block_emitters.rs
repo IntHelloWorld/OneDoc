@@ -1,15 +1,32 @@
-use super::body_emitter::{push_raw_element, BodyElement, EmittedImage};
+use super::body_emitter::{push_raw_element, BodyElement, EmissionMode, EmittedImage};
 use super::media_renderer::{emit_image_block, emit_toc_block, HeadingPreview};
 use super::sections::SectionGeometry;
-use super::style_builder::{write_ppr_from_spec, write_run};
+use super::style_builder::{
+    write_ppr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
+};
 use super::table_renderer::emit_table_block;
-use crate::models::{DocBlock, StyleProfile, TextRun};
+use crate::models::{DocBlock, StyleProfile, TextRun, TextStyleSpec};
 use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_eighth_pt;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
+use quick_xml::Writer;
 use std::collections::{BTreeMap, HashMap};
+use std::io::Cursor;
 use std::path::Path;
+
+fn write_mode_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+    run: &TextRun,
+    mode: &EmissionMode,
+) -> Result<(), String> {
+    if mode.style_ref_ctx().is_some() {
+        write_styleref_run(w, run, (spec.size_pt - 1.0).max(8.5))
+    } else {
+        write_run(w, spec, run)
+    }
+}
 
 /// Emits top-level `<w:body>` elements for one `DocBlock` into `elements`.
 #[allow(clippy::too_many_arguments)]
@@ -25,30 +42,54 @@ pub(super) fn emit_block(
     next_doc_pr_id: &mut usize,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    mode: &EmissionMode,
 ) -> Result<(), String> {
+    let style_ref = mode.style_ref_ctx();
     match block {
         DocBlock::Title { text, .. } => push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(
-                w,
-                &style.typography.title,
-                Some("OneDocTitle"),
-                Some(false),
-                None,
-            )?;
-            write_run(w, &style.typography.title, &TextRun::plain(text))?;
+            if let Some(ctx) = style_ref {
+                write_styleref_ppr(
+                    w,
+                    Some(ctx.role_style_id("title", "OneDocTitle")),
+                    false,
+                    None,
+                    None,
+                    style.typography.body.size_pt,
+                )?;
+            } else {
+                write_ppr_from_spec(
+                    w,
+                    &style.typography.title,
+                    Some("OneDocTitle"),
+                    Some(false),
+                    None,
+                )?;
+            }
+            write_mode_run(w, &style.typography.title, &TextRun::plain(text), mode)?;
             end_el(w, "w:p")
         }),
         DocBlock::Subtitle { text, .. } => push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(
-                w,
-                &style.typography.subtitle,
-                Some("OneDocSubtitle"),
-                Some(false),
-                None,
-            )?;
-            write_run(w, &style.typography.subtitle, &TextRun::plain(text))?;
+            if let Some(ctx) = style_ref {
+                write_styleref_ppr(
+                    w,
+                    Some(ctx.role_style_id("subtitle", "OneDocSubtitle")),
+                    false,
+                    None,
+                    None,
+                    style.typography.body.size_pt,
+                )?;
+            } else {
+                write_ppr_from_spec(
+                    w,
+                    &style.typography.subtitle,
+                    Some("OneDocSubtitle"),
+                    Some(false),
+                    None,
+                )?;
+            }
+            write_mode_run(w, &style.typography.subtitle, &TextRun::plain(text), mode)?;
             end_el(w, "w:p")
         }),
         DocBlock::Heading {
@@ -59,26 +100,50 @@ pub(super) fn emit_block(
             ..
         } => {
             let lvl = (*level).clamp(1, 4);
-            let display_text = resolve_heading_display_text_for_export(
-                id,
-                lvl,
-                text,
-                num_prefix.as_deref(),
-                &style.numbering,
-                heading_display,
-            );
-
-            let (style_id, spec) = match lvl {
-                1 => ("Heading1", &style.typography.h1),
-                2 => ("Heading2", &style.typography.h2),
-                3 => ("Heading3", &style.typography.h3),
-                _ => ("Heading4", &style.typography.h4),
+            let native_heading_numbering = style_ref
+                .map(|c| c.heading_numbering_mode == "native")
+                .unwrap_or(false);
+            let suppress_heading_num = style_ref
+                .map(|c| c.suppress_heading_roles && c.heading_numbering_mode == "suppress")
+                .unwrap_or(false);
+            let display_text = if native_heading_numbering {
+                text.clone()
+            } else {
+                resolve_heading_display_text_for_export(
+                    id,
+                    lvl,
+                    text,
+                    num_prefix.as_deref(),
+                    &style.numbering,
+                    heading_display,
+                )
             };
+
+            let (role, fallback_id, spec) = match lvl {
+                1 => ("h1", "Heading1", &style.typography.h1),
+                2 => ("h2", "Heading2", &style.typography.h2),
+                3 => ("h3", "Heading3", &style.typography.h3),
+                _ => ("h4", "Heading4", &style.typography.h4),
+            };
+            let style_id = style_ref
+                .map(|c| c.role_style_id(role, fallback_id))
+                .unwrap_or(fallback_id);
 
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                write_ppr_from_spec(w, spec, Some(style_id), Some(false), None)?;
-                write_run(w, spec, &TextRun::plain(&display_text))?;
+                if style_ref.is_some() {
+                    write_styleref_ppr(
+                        w,
+                        Some(style_id),
+                        suppress_heading_num,
+                        None,
+                        None,
+                        style.typography.body.size_pt,
+                    )?;
+                } else {
+                    write_ppr_from_spec(w, spec, Some(style_id), Some(false), None)?;
+                }
+                write_mode_run(w, spec, &TextRun::plain(&display_text), mode)?;
                 end_el(w, "w:p")
             })
         }
@@ -89,18 +154,29 @@ pub(super) fn emit_block(
             ..
         } => push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(
-                w,
-                &style.typography.body,
-                Some("Normal"),
-                *indent,
-                align.as_deref(),
-            )?;
+            if let Some(ctx) = style_ref {
+                write_styleref_ppr(
+                    w,
+                    Some(ctx.role_style_id("body", "Normal")),
+                    false,
+                    *indent,
+                    align.as_deref(),
+                    style.typography.body.size_pt,
+                )?;
+            } else {
+                write_ppr_from_spec(
+                    w,
+                    &style.typography.body,
+                    Some("Normal"),
+                    *indent,
+                    align.as_deref(),
+                )?;
+            }
             if runs.is_empty() {
-                write_run(w, &style.typography.body, &TextRun::plain(""))?;
+                write_mode_run(w, &style.typography.body, &TextRun::plain(""), mode)?;
             } else {
                 for r in runs {
-                    write_run(w, &style.typography.body, r)?;
+                    write_mode_run(w, &style.typography.body, r, mode)?;
                 }
             }
             end_el(w, "w:p")
@@ -111,26 +187,31 @@ pub(super) fn emit_block(
                 *next_ordered_num_id += 1;
                 id.to_string()
             } else {
-                "1".to_string()
+                style_ref
+                    .map(|c| c.list_bullet_num_id.clone())
+                    .unwrap_or_else(|| "1".to_string())
             };
+            let list_style_id = mode.body_style_id();
             for item_runs in items {
                 push_raw_element(elements, |w| {
                     start_el(w, "w:p", &[])?;
                     start_el(w, "w:pPr", &[])?;
-                    write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+                    write_empty(w, "w:pStyle", &[("w:val", list_style_id)])?;
                     start_el(w, "w:numPr", &[])?;
                     write_empty(w, "w:ilvl", &[("w:val", "0")])?;
                     write_empty(w, "w:numId", &[("w:val", &num_id)])?;
                     end_el(w, "w:numPr")?;
-                    write_empty(
-                        w,
-                        "w:spacing",
-                        &[("w:before", "40"), ("w:after", "80"), ("w:line", "320")],
-                    )?;
+                    if style_ref.is_none() {
+                        write_empty(
+                            w,
+                            "w:spacing",
+                            &[("w:before", "40"), ("w:after", "80"), ("w:line", "320")],
+                        )?;
+                    }
                     end_el(w, "w:pPr")?;
 
                     for r in item_runs {
-                        write_run(w, &style.typography.body, r)?;
+                        write_mode_run(w, &style.typography.body, r, mode)?;
                     }
                     end_el(w, "w:p")
                 })?;
@@ -139,6 +220,7 @@ pub(super) fn emit_block(
         }
         DocBlock::Quote { title, text, .. } => {
             let qspec = &style.typography.quote;
+            let mapped_quote = style_ref.and_then(|c| c.role_map.quote.as_deref());
             let border_hex = clean_hex(&style.colors.primary, "2563EB");
             let fill_hex = qspec
                 .background_color
@@ -149,46 +231,57 @@ pub(super) fn emit_block(
 
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                start_el(w, "w:pPr", &[])?;
-                write_empty(w, "w:pStyle", &[("w:val", "OneDocQuote")])?;
-                start_el(w, "w:pBdr", &[])?;
-                write_empty(
-                    w,
-                    "w:left",
-                    &[
-                        ("w:val", "single"),
-                        ("w:sz", "24"),
-                        ("w:space", "10"),
-                        ("w:color", &border_hex),
-                    ],
-                )?;
-                end_el(w, "w:pBdr")?;
-                write_empty(
-                    w,
-                    "w:shd",
-                    &[
-                        ("w:val", "clear"),
-                        ("w:color", "auto"),
-                        ("w:fill", &fill_hex),
-                    ],
-                )?;
-                write_empty(w, "w:ind", &[("w:left", "280"), ("w:right", "180")])?;
-                write_empty(
-                    w,
-                    "w:spacing",
-                    &[("w:before", "120"), ("w:after", "140"), ("w:line", "320")],
-                )?;
-                end_el(w, "w:pPr")?;
+                if let Some(qid) = mapped_quote {
+                    write_styleref_ppr(
+                        w,
+                        Some(qid),
+                        false,
+                        None,
+                        None,
+                        style.typography.body.size_pt,
+                    )?;
+                } else {
+                    start_el(w, "w:pPr", &[])?;
+                    write_empty(w, "w:pStyle", &[("w:val", "OneDocQuote")])?;
+                    start_el(w, "w:pBdr", &[])?;
+                    write_empty(
+                        w,
+                        "w:left",
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", "24"),
+                            ("w:space", "10"),
+                            ("w:color", &border_hex),
+                        ],
+                    )?;
+                    end_el(w, "w:pBdr")?;
+                    write_empty(
+                        w,
+                        "w:shd",
+                        &[
+                            ("w:val", "clear"),
+                            ("w:color", "auto"),
+                            ("w:fill", &fill_hex),
+                        ],
+                    )?;
+                    write_empty(w, "w:ind", &[("w:left", "280"), ("w:right", "180")])?;
+                    write_empty(
+                        w,
+                        "w:spacing",
+                        &[("w:before", "120"), ("w:after", "140"), ("w:line", "320")],
+                    )?;
+                    end_el(w, "w:pPr")?;
+                }
 
                 if let Some(t) = title {
                     if !t.trim().is_empty() {
                         let mut title_run = TextRun::plain(format!("{}\n", t));
                         title_run.bold = Some(true);
                         title_run.color = Some(style.colors.primary.clone());
-                        write_run(w, qspec, &title_run)?;
+                        write_mode_run(w, qspec, &title_run, mode)?;
                     }
                 }
-                write_run(w, qspec, &TextRun::plain(text))?;
+                write_mode_run(w, qspec, &TextRun::plain(text), mode)?;
                 end_el(w, "w:p")
             })
         }
@@ -254,6 +347,7 @@ pub(super) fn emit_block(
             col_aligns.as_deref(),
             header_runs.as_deref(),
             row_runs.as_deref(),
+            mode,
         ),
         DocBlock::Divider {
             style: div_style, ..
@@ -326,6 +420,7 @@ pub(super) fn emit_block(
             caption.as_deref(),
             *width_mm,
             align.as_deref(),
+            mode,
         ),
         DocBlock::Toc {
             title, max_level, ..
@@ -336,6 +431,7 @@ pub(super) fn emit_block(
             title.as_deref(),
             *max_level,
             heading_previews,
+            mode,
         ),
         DocBlock::SectionBreak { .. } => Ok(()),
     }

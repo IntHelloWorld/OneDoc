@@ -1,7 +1,9 @@
+use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::docx_inspector::{self, DocxStyleAnalysis};
 use crate::docx_patcher::{self, DocxParagraphInfo, DocxPatchOperation, DocxPatchResult};
 use crate::models::{DocDocument, ExtractedStyleResult, StyleProfile};
 use std::collections::HashMap;
+use std::path::Path;
 
 #[tauri::command]
 pub async fn inspect_docx_paragraphs(path: String) -> Result<Vec<DocxParagraphInfo>, String> {
@@ -24,23 +26,41 @@ pub async fn patch_docx(
     .map_err(|e| format!("DOCX 修订任务失败: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn export_docx_redline(
+    app: tauri::AppHandle,
     base_doc: DocDocument,
     proposed_doc: DocDocument,
     style: StyleProfile,
     output_path: String,
     author: Option<String>,
     od_path: Option<String>,
+    native_template_id: Option<String>,
+    heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
+    let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
-        docx_patcher::export_docx_redline(
+        let od_file = od_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        let native_dotx = resolve_native_shell_for_export(
+            templates_dir.as_deref(),
+            &style.id,
+            native_template_id.as_deref(),
+            od_file,
+        )?;
+        docx_patcher::export_docx_redline_with_shell(
             &base_doc,
             &proposed_doc,
             &style,
             &output_path,
             author,
             od_path,
+            native_dotx.as_deref(),
+            heading_numbering_mode.as_deref(),
         )
     })
     .await

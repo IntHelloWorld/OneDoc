@@ -17,8 +17,9 @@ pub const OD_SCHEMA_VERSION: u32 = 1;
 
 pub use assets::load_od_assets_map;
 pub use container::{
-    extract_od_plain_lines, extract_od_text, read_od_file, write_od_file,
-    write_od_file_with_options, write_od_file_with_source, OdWriteOptions,
+    extract_od_plain_lines, extract_od_text, load_od_template_dotx, read_od_file, write_od_file,
+    write_od_file_with_options, write_od_file_with_source, write_od_file_with_template,
+    OdTemplateDotxWrite, OdWriteOptions,
 };
 pub use xml_parser::od_xml_to_blocks;
 pub use xml_writer::blocks_to_od_xml;

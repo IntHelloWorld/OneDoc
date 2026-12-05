@@ -14,6 +14,8 @@ export interface UseApproxDocxFallbackParams {
   activeStyle: StyleProfile;
   odPath: string | null;
   workspacePath: string | null;
+  nativeTemplateId?: string;
+  headingNumberingMode?: string;
   contentFingerprint: string;
   styleFingerprint: string;
   assetsKey: string;
@@ -35,6 +37,8 @@ export function useApproxDocxFallback({
   activeStyle,
   odPath,
   workspacePath,
+  nativeTemplateId,
+  headingNumberingMode,
   contentFingerprint,
   styleFingerprint,
   assetsKey,
@@ -77,6 +81,8 @@ export function useApproxDocxFallback({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     contentFingerprint,
     styleFingerprint,
     assetsKey,
@@ -91,6 +97,8 @@ export function useApproxDocxFallback({
     activeStyle,
     odPath,
     workspacePath,
+    nativeTemplateId,
+    headingNumberingMode,
     contentFingerprint,
     styleFingerprint,
     assetsKey,
@@ -188,6 +196,8 @@ export function useApproxDocxFallback({
           docContentVersion: latest.contentFingerprint,
           styleVersion: latest.styleFingerprint,
           assetsKey: latest.assetsKey,
+          nativeTemplateId: latest.nativeTemplateId,
+          headingNumberingMode: latest.headingNumberingMode,
           doc: latest.doc,
           style: latest.activeStyle,
           workspaceRoot: latest.workspacePath,

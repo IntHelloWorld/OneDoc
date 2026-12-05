@@ -52,6 +52,8 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const activeStyle = useActiveStyle();
   const customStyles = useAppStore((s) => s.customStyles);
+  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
+  const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
 
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
   const [activeFindBlockId, setActiveFindBlockId] = useState<string | null>(
@@ -62,10 +64,21 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     string | null
   >(null);
 
-  const allStyles = useMemo(
-    () => [...BUILTIN_STYLE_PRESETS, ...customStyles],
-    [customStyles]
-  );
+  const allStyles = useMemo(() => {
+    const base = [...BUILTIN_STYLE_PRESETS, ...customStyles];
+    const seen = new Set(base.map((s) => s.id));
+    for (const d of dotxTemplates) {
+      if (!seen.has(d.id)) {
+        seen.add(d.id);
+        base.push(d.profile);
+      }
+    }
+    return base;
+  }, [customStyles, dotxTemplates]);
+  const matchedNativeTemplate =
+    activeNativeTemplate && activeNativeTemplate.id === activeStyle.id
+      ? activeNativeTemplate
+      : null;
 
   if (activeFileKind === "docx" && activeFilePath) {
     return (
@@ -164,6 +177,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
             doc={doc}
             odDocXml={odDocXml}
             activeStyle={activeStyle}
+            activeNativeTemplate={matchedNativeTemplate}
             odPath={activeFilePath}
             workspacePath={workspacePath}
             fileName={activeFileName}
@@ -208,6 +222,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
               doc={doc}
               odDocXml={odDocXml}
               activeStyle={activeStyle}
+              activeNativeTemplate={matchedNativeTemplate}
               odPath={null}
               workspacePath={workspacePath}
               fileName={activeFileName}

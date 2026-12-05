@@ -79,10 +79,15 @@ pub(super) fn merge_style_props(base: &mut ParsedStyleProps, overlay: &ParsedSty
     if overlay.background_color.is_some() {
         base.background_color = overlay.background_color.clone();
     }
-    if overlay.num_id.is_some() {
+    if overlay.num_suppressed {
+        base.num_id = None;
+        base.ilvl = None;
+        base.num_suppressed = true;
+    } else if overlay.num_id.is_some() {
         base.num_id = overlay.num_id.clone();
+        base.num_suppressed = false;
     }
-    if overlay.ilvl.is_some() {
+    if overlay.ilvl.is_some() && !overlay.num_suppressed {
         base.ilvl = overlay.ilvl;
     }
 }

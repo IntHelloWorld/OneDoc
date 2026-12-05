@@ -1,4 +1,4 @@
-use super::{DocDocument, StyleProfile};
+use super::{DocDocument, DotxTemplateEntry, StyleProfile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,6 +28,8 @@ pub struct OdPackagePayload {
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_template: Option<DotxTemplateEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
