@@ -1,5 +1,11 @@
 import type { RenderEngineKind, RenderStage } from "../types/document";
 
+export const RENDER_ENGINE_KINDS: readonly RenderEngineKind[] = [
+  "word",
+  "wps",
+  "libreOffice",
+];
+
 export const MIN_PDF_ZOOM = 0.5;
 export const MAX_PDF_ZOOM = 2.0;
 export const PDF_ZOOM_STEP = 0.1;
@@ -9,6 +15,48 @@ export function clampPdfZoom(value: number): number {
     MIN_PDF_ZOOM,
     Math.min(MAX_PDF_ZOOM, Math.round(value * 100) / 100)
   );
+}
+
+export function formatEngineFullName(engine: RenderEngineKind): string {
+  switch (engine) {
+    case "word":
+      return "Microsoft Word";
+    case "wps":
+      return "WPS Office";
+    case "libreOffice":
+      return "LibreOffice";
+  }
+}
+
+export function formatEngineShortName(engine: RenderEngineKind): string {
+  switch (engine) {
+    case "word":
+      return "Word";
+    case "wps":
+      return "WPS";
+    case "libreOffice":
+      return "LibreOffice";
+  }
+}
+
+export function formatEngineModeHint(engine: RenderEngineKind): string {
+  return engine === "libreOffice" ? "备选渲染" : "COM 自动化";
+}
+
+export function formatOpenAppButtonLabel(targetEngine?: RenderEngineKind): {
+  full: string;
+  compact: string;
+} {
+  switch (targetEngine) {
+    case "word":
+      return { full: "在 Word 中打开", compact: "Word 打开" };
+    case "wps":
+      return { full: "在 WPS 中打开", compact: "WPS 打开" };
+    case "libreOffice":
+      return { full: "在 LibreOffice 中打开", compact: "LO 打开" };
+    default:
+      return { full: "在外部应用中打开", compact: "外部打开" };
+  }
 }
 
 export function formatEngineDisplayName(

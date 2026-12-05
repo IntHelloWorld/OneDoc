@@ -5,6 +5,10 @@ import {
   persistAutoSaveEnabled,
   scheduleAutoSaveIfNeeded,
 } from "../services/autoSaveController";
+import {
+  loadRenderEnginePreference,
+  persistRenderEnginePreference,
+} from "../services/renderPreference";
 
 export type UiSlice = Pick<
   AppState,
@@ -22,6 +26,7 @@ export type UiSlice = Pick<
   | "printRequestedNonce"
   | "styleStudioOpen"
   | "settingsOpen"
+  | "renderEnginePreference"
   | "toast"
   | "showToast"
   | "clearToast"
@@ -29,6 +34,7 @@ export type UiSlice = Pick<
   | "setZoom"
   | "setStyleStudioOpen"
   | "setSettingsOpen"
+  | "setRenderEnginePreference"
   | "setSidebarTab"
   | "requestScrollToBlock"
   | "triggerPrintFallback"
@@ -54,6 +60,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
     printRequestedNonce: 0,
     styleStudioOpen: false,
     settingsOpen: false,
+    renderEnginePreference: loadRenderEnginePreference(),
     toast: null,
 
   showToast: (type, text) => {
@@ -72,6 +79,10 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
   setZoom: (zoom) => set({ zoom: Math.max(0.55, Math.min(1.6, zoom)) }),
   setStyleStudioOpen: (styleStudioOpen) => set({ styleStudioOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setRenderEnginePreference: (renderEnginePreference) => {
+    persistRenderEnginePreference(renderEnginePreference);
+    set({ renderEnginePreference });
+  },
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),
 
   requestScrollToBlock: (blockId) =>

@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   clampPdfZoom,
   formatEngineDisplayName,
+  formatEngineFullName,
+  formatEngineModeHint,
+  formatEngineShortName,
+  formatOpenAppButtonLabel,
   formatRenderStageLabel,
   formatTruthRenderBadge,
   MAX_PDF_ZOOM,
   MIN_PDF_ZOOM,
   PDF_ZOOM_STEP,
+  RENDER_ENGINE_KINDS,
 } from "../renderDisplay";
 
 describe("renderDisplay helpers", () => {
@@ -61,5 +66,38 @@ describe("renderDisplay helpers", () => {
     expect(formatRenderStageLabel("completed")).toBe("渲染完成");
     expect(formatRenderStageLabel("cancelled")).toBe("已取消");
     expect(formatRenderStageLabel("failed")).toBe("渲染失败");
+  });
+
+  it("formats full/short engine names, mode hints, and external open button labels", () => {
+    expect(RENDER_ENGINE_KINDS).toEqual(["word", "wps", "libreOffice"]);
+
+    expect(formatEngineFullName("word")).toBe("Microsoft Word");
+    expect(formatEngineFullName("wps")).toBe("WPS Office");
+    expect(formatEngineFullName("libreOffice")).toBe("LibreOffice");
+
+    expect(formatEngineShortName("word")).toBe("Word");
+    expect(formatEngineShortName("wps")).toBe("WPS");
+    expect(formatEngineShortName("libreOffice")).toBe("LibreOffice");
+
+    expect(formatEngineModeHint("word")).toBe("COM 自动化");
+    expect(formatEngineModeHint("wps")).toBe("COM 自动化");
+    expect(formatEngineModeHint("libreOffice")).toBe("备选渲染");
+
+    expect(formatOpenAppButtonLabel("word")).toEqual({
+      full: "在 Word 中打开",
+      compact: "Word 打开",
+    });
+    expect(formatOpenAppButtonLabel("wps")).toEqual({
+      full: "在 WPS 中打开",
+      compact: "WPS 打开",
+    });
+    expect(formatOpenAppButtonLabel("libreOffice")).toEqual({
+      full: "在 LibreOffice 中打开",
+      compact: "LO 打开",
+    });
+    expect(formatOpenAppButtonLabel(undefined)).toEqual({
+      full: "在外部应用中打开",
+      compact: "外部打开",
+    });
   });
 });

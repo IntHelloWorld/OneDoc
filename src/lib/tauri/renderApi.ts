@@ -32,6 +32,7 @@ function stripUndefinedFields(
   }
   if (request.markup !== undefined) clean.markup = request.markup;
   if (request.fields !== undefined) clean.fields = request.fields;
+  if (request.engine !== undefined) clean.engine = request.engine;
   if (request.timeoutMs !== undefined) clean.timeoutMs = request.timeoutMs;
   return clean;
 }

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatRenderStageLabel } from "../../lib/renderDisplay";
+import {
+  formatEngineFullName,
+  formatRenderStageLabel,
+} from "../../lib/renderDisplay";
 import {
   cancelRender,
   getRenderEngines,
@@ -10,6 +13,7 @@ import {
 import type {
   DocDocument,
   RenderEngineKind,
+  RenderEnginePreference,
   RenderEnginesStatus,
 } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
@@ -35,6 +39,7 @@ export interface UseLiveOdTruthRenderParams {
   targetCacheKey: string;
   docIdentityKey: string;
   docKey: string;
+  renderEnginePreference: RenderEnginePreference;
   isAgentRunning: boolean;
   corruptError: string | null;
 }
@@ -59,14 +64,19 @@ export function useLiveOdTruthRender({
   targetCacheKey,
   docIdentityKey,
   docKey,
+  renderEnginePreference,
   isAgentRunning,
   corruptError,
 }: UseLiveOdTruthRenderParams) {
+  const truthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}`;
   const renderGenRef = useRef(0);
   const requestSeqRef = useRef(0);
   const activeRequestIdRef = useRef<number | null>(null);
   const prevDocIdentityRef = useRef<string | null>(null);
   const prevReloadNonceRef = useRef(0);
+  const prevEnginePrefRef = useRef<RenderEnginePreference>(
+    renderEnginePreference
+  );
   const prevVisibleRef = useRef(visible);
   const renderedTruthKeyRef = useRef<string | null>(null);
   const inProgressTruthKeyRef = useRef<string | null>(null);
@@ -111,8 +121,9 @@ export function useLiveOdTruthRender({
     headingNumberingMode,
     isAgentRunning,
     corruptError,
-    targetCacheKey,
+    truthCacheKey,
     docKey,
+    renderEnginePreference,
     enginesStatus,
     forceApprox,
   });
@@ -125,8 +136,9 @@ export function useLiveOdTruthRender({
     headingNumberingMode,
     isAgentRunning,
     corruptError,
-    targetCacheKey,
+    truthCacheKey,
     docKey,
+    renderEnginePreference,
     enginesStatus,
     forceApprox,
   };
@@ -194,7 +206,7 @@ export function useLiveOdTruthRender({
         latest.corruptError ||
         latest.isAgentRunning ||
         latest.forceApprox ||
-        latest.targetCacheKey !== cacheKey
+        latest.truthCacheKey !== cacheKey
       ) {
         return;
       }
@@ -217,22 +229,35 @@ export function useLiveOdTruthRender({
           setEnginesStatus(status);
         }
 
-        if (!status.available) {
-          renderedTruthKeyRef.current = null;
-          setRenderMode("approx");
-          setDegradedReason(
-            status.fallbackHint ??
-              "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
-          );
-          return;
-        }
-        if (status.circuitBroken && !forceEngineProbe) {
-          renderedTruthKeyRef.current = null;
-          setRenderMode("approx");
-          setDegradedReason(
-            status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
-          );
-          return;
+        const pref = latest.renderEnginePreference;
+        if (pref !== "auto") {
+          const hasSelected = status.engines.some((e) => e.kind === pref);
+          if (!hasSelected) {
+            renderedTruthKeyRef.current = null;
+            setRenderMode("approx");
+            setDegradedReason(
+              `未检测到已选择的渲染引擎（${formatEngineFullName(pref)}），请切换为「跟随系统默认」或其他可用引擎`
+            );
+            return;
+          }
+        } else {
+          if (!status.available) {
+            renderedTruthKeyRef.current = null;
+            setRenderMode("approx");
+            setDegradedReason(
+              status.fallbackHint ??
+                "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
+            );
+            return;
+          }
+          if (status.circuitBroken && !forceEngineProbe) {
+            renderedTruthKeyRef.current = null;
+            setRenderMode("approx");
+            setDegradedReason(
+              status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
+            );
+            return;
+          }
         }
 
         const requestId = ++requestSeqRef.current;
@@ -254,11 +279,12 @@ export function useLiveOdTruthRender({
             : {}),
           markup: "final",
           fields: hasToc ? "toc" : "none",
+          ...(pref !== "auto" ? { engine: pref } : {}),
         });
 
         if (renderGenRef.current !== gen) return;
         const after = latestRef.current;
-        if (after.corruptError || after.targetCacheKey !== cacheKey) return;
+        if (after.corruptError || after.truthCacheKey !== cacheKey) return;
         if (res.cancelled || res.superseded) return;
 
         if (!res.ok || !res.pdfPath || res.degradedToApprox) {
@@ -267,7 +293,7 @@ export function useLiveOdTruthRender({
           setDegradedReason(
             res.needsUserOpenInWord
               ? res.error ??
-                  "Word 连续渲染异常，建议在系统 Word 中打开一次并切回近似预览"
+                  "渲染引擎连续异常，建议在外部应用中打开一次并切回近似预览"
               : res.error ?? "真值渲染失败，已平滑回落到近似预览"
           );
           return;
@@ -313,8 +339,11 @@ export function useLiveOdTruthRender({
   useEffect(() => {
     const isCrossDocSwitch = prevDocIdentityRef.current !== docIdentityKey;
     const isManualReload = prevReloadNonceRef.current !== reloadNonce;
+    const isEngineSwitch =
+      prevEnginePrefRef.current !== renderEnginePreference;
     prevDocIdentityRef.current = docIdentityKey;
     prevReloadNonceRef.current = reloadNonce;
+    prevEnginePrefRef.current = renderEnginePreference;
 
     if (isCrossDocSwitch) {
       renderGenRef.current += 1;
@@ -336,9 +365,12 @@ export function useLiveOdTruthRender({
       setTruthUpdating(false);
       setForceApprox(false);
       setRenderMode(isTauriRuntime() ? "truth" : "approx");
-    } else if (isManualReload) {
+    } else if (isManualReload || isEngineSwitch) {
       renderGenRef.current += 1;
       clearDebounce();
+      if (isEngineSwitch && isTauriRuntime()) {
+        void cancelRender(docKey).catch(() => {});
+      }
       renderedTruthKeyRef.current = null;
       inProgressTruthKeyRef.current = null;
       setForceApprox(false);
@@ -360,7 +392,11 @@ export function useLiveOdTruthRender({
       return;
     }
 
-    if (renderedTruthKeyRef.current === targetCacheKey && !isManualReload) {
+    if (
+      renderedTruthKeyRef.current === truthCacheKey &&
+      !isManualReload &&
+      !isEngineSwitch
+    ) {
       return;
     }
 
@@ -369,22 +405,31 @@ export function useLiveOdTruthRender({
     const delayMs =
       isCrossDocSwitch || isManualReload
         ? 0
+        : isEngineSwitch
+        ? visible
+          ? 0
+          : TRUTH_IDLE_DEBOUNCE_MS
         : visible
         ? TRUTH_VISIBLE_DEBOUNCE_MS
         : TRUTH_IDLE_DEBOUNCE_MS;
 
     if (delayMs === 0) {
-      void executeTruthRender(targetCacheKey, gen, isManualReload);
+      void executeTruthRender(
+        truthCacheKey,
+        gen,
+        isManualReload || isEngineSwitch
+      );
     } else {
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
-        void executeTruthRender(targetCacheKey, gen, false);
+        void executeTruthRender(truthCacheKey, gen, isEngineSwitch);
       }, delayMs);
     }
   }, [
     docIdentityKey,
     docKey,
-    targetCacheKey,
+    truthCacheKey,
+    renderEnginePreference,
     corruptError,
     reloadNonce,
     isAgentRunning,
@@ -405,18 +450,18 @@ export function useLiveOdTruthRender({
     if (
       visible &&
       !wasVisible &&
-      renderedTruthKeyRef.current !== targetCacheKey &&
-      inProgressTruthKeyRef.current !== targetCacheKey
+      renderedTruthKeyRef.current !== truthCacheKey &&
+      inProgressTruthKeyRef.current !== truthCacheKey
     ) {
       clearDebounce();
-      void executeTruthRender(targetCacheKey, renderGenRef.current, false);
+      void executeTruthRender(truthCacheKey, renderGenRef.current, false);
     }
   }, [
     visible,
     corruptError,
     forceApprox,
     isAgentRunning,
-    targetCacheKey,
+    truthCacheKey,
     clearDebounce,
     executeTruthRender,
   ]);
@@ -456,7 +501,7 @@ export function useLiveOdTruthRender({
     setTruthError(null);
     setDegradedReason(null);
     if (
-      renderedTruthKeyRef.current === latestRef.current.targetCacheKey &&
+      renderedTruthKeyRef.current === latestRef.current.truthCacheKey &&
       truthPdfRef.current &&
       !truthErrorRef.current
     ) {
@@ -474,6 +519,16 @@ export function useLiveOdTruthRender({
     setTruthError(null);
     setDegradedReason(null);
     setReloadNonce((n) => n + 1);
+  }, []);
+
+  const prepareEngineSwitch = useCallback(() => {
+    renderedTruthKeyRef.current = null;
+    setForceApprox(false);
+    setTruthError(null);
+    setDegradedReason(null);
+    if (isTauriRuntime()) {
+      setRenderMode("truth");
+    }
   }, []);
 
   return {
@@ -502,5 +557,6 @@ export function useLiveOdTruthRender({
     handleLoadStateChange,
     toggleMode,
     triggerReload,
+    prepareEngineSwitch,
   };
 }

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { RenderEngineKind } from "../../types/document";
 import type {
   FileTreeNode,
   WorkspaceFileContent,
@@ -112,6 +113,9 @@ export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
 }
 
-export async function openLocalFile(path: string): Promise<void> {
-  return invoke<void>("open_local_file", { path });
+export async function openLocalFile(
+  path: string,
+  app?: RenderEngineKind
+): Promise<void> {
+  return invoke<void>("open_local_file", app ? { path, app } : { path });
 }

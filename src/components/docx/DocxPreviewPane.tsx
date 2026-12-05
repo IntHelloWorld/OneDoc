@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   clampPdfZoom,
+  formatEngineFullName,
+  formatEngineShortName,
   formatRenderStageLabel,
   formatTruthRenderBadge,
   PDF_ZOOM_STEP,
@@ -17,6 +19,7 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import type {
   RenderEngineKind,
+  RenderEnginePreference,
   RenderEnginesStatus,
 } from "../../types/document";
 import {
@@ -95,6 +98,13 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     (s) => s.startAnalyzeDocxForStyle
   );
   const showToast = useAppStore((s) => s.showToast);
+  const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
+  const setRenderEnginePreference = useAppStore(
+    (s) => s.setRenderEnginePreference
+  );
+  const prevEnginePrefRef = useRef<RenderEnginePreference>(
+    renderEnginePreference
+  );
 
   const docKey = `docx:${filePath}`;
   const docKeyRef = useRef(docKey);
@@ -121,15 +131,31 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     }
   };
 
-  const handleOpenInSystemWord = async () => {
+  const handleOpenExternal = async (app?: RenderEngineKind) => {
     if (!isTauriRuntime() || openingSystemWord) return;
     setOpeningSystemWord(true);
     try {
-      await openLocalFile(filePath);
+      await (app ? openLocalFile(filePath, app) : openLocalFile(filePath));
     } catch (e) {
-      showToast("error", `无法在系统应用中打开文件: ${String(e)}`);
+      showToast("error", `无法在外部应用中打开文件: ${String(e)}`);
     } finally {
       setOpeningSystemWord(false);
+    }
+  };
+
+  const handleSelectRenderEngine = (pref: RenderEnginePreference) => {
+    renderedDocKeyRef.current = null;
+    setForceApprox(false);
+    setTruthError(null);
+    setDegradedReason(null);
+    setNeedsUserOpenInWord(false);
+    if (isTauriRuntime()) {
+      setRenderMode("truth");
+    }
+    if (pref === renderEnginePreference) {
+      setReloadNonce((n) => n + 1);
+    } else {
+      setRenderEnginePreference(pref);
     }
   };
 
@@ -196,13 +222,21 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
 
   // Truth-grade DOCX -> PDF render pipeline (fields="none" keeps external fields untouched).
   useEffect(() => {
-    const forceEngineProbe = reloadNonce > prevReloadNonceRef.current;
+    const isEngineSwitch = prevEnginePrefRef.current !== renderEnginePreference;
+    prevEnginePrefRef.current = renderEnginePreference;
+    const forceEngineProbe =
+      reloadNonce > prevReloadNonceRef.current || isEngineSwitch;
     prevReloadNonceRef.current = reloadNonce;
 
     if (!isTauriRuntime()) {
       setRenderMode("approx");
       setDegradedReason(null);
       return;
+    }
+
+    if (isEngineSwitch) {
+      void cancelRender(docKey).catch(() => {});
+      renderedDocKeyRef.current = null;
     }
 
     if (forceApprox) {
@@ -228,22 +262,36 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           setEnginesStatus(status);
         }
 
-        if (!status.available) {
-          setRenderMode("approx");
-          setNeedsUserOpenInWord(false);
-          setDegradedReason(
-            status.fallbackHint ??
-              "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
+        if (renderEnginePreference !== "auto") {
+          const hasSelected = status.engines.some(
+            (e) => e.kind === renderEnginePreference
           );
-          return;
-        }
-        if (status.circuitBroken && !forceEngineProbe) {
-          setRenderMode("approx");
-          setNeedsUserOpenInWord(false);
-          setDegradedReason(
-            status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
-          );
-          return;
+          if (!hasSelected) {
+            setRenderMode("approx");
+            setNeedsUserOpenInWord(false);
+            setDegradedReason(
+              `未检测到已选择的渲染引擎（${formatEngineFullName(renderEnginePreference)}），请切换为「跟随系统默认」或其他可用引擎`
+            );
+            return;
+          }
+        } else {
+          if (!status.available) {
+            setRenderMode("approx");
+            setNeedsUserOpenInWord(false);
+            setDegradedReason(
+              status.fallbackHint ??
+                "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览"
+            );
+            return;
+          }
+          if (status.circuitBroken && !forceEngineProbe) {
+            setRenderMode("approx");
+            setNeedsUserOpenInWord(false);
+            setDegradedReason(
+              status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
+            );
+            return;
+          }
         }
 
         const requestId = ++requestSeqRef.current;
@@ -254,6 +302,9 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           docxPath: filePath,
           markup: "final",
           fields: "none",
+          ...(renderEnginePreference !== "auto"
+            ? { engine: renderEnginePreference }
+            : {}),
         });
 
         if (disposed || renderGenRef.current !== gen) return;
@@ -266,7 +317,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           setDegradedReason(
             res.needsUserOpenInWord
               ? res.error ??
-                  "Word 连续渲染异常，建议在系统 Word 中打开一次，已切换近似预览"
+                  "渲染引擎连续异常，建议在外部应用中打开一次，已切换近似预览"
               : res.error ?? "真值渲染失败，已平滑回落到近似预览"
           );
           return;
@@ -307,7 +358,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     return () => {
       disposed = true;
     };
-  }, [docKey, filePath, forceApprox, reloadNonce]);
+  }, [docKey, filePath, forceApprox, reloadNonce, renderEnginePreference]);
 
   const handlePdfLoadStateChange = useCallback((state: PdfSurfaceLoadState) => {
     setPdfLoadState(state);
@@ -344,7 +395,16 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         durationMs: truthPdf.durationMs,
         cached: truthPdf.cached,
       })
+    : renderEnginePreference !== "auto"
+    ? formatEngineShortName(renderEnginePreference)
     : "真值引擎待命";
+
+  const canToggleTruth = Boolean(
+    isTauriRuntime() &&
+      (enginesStatus?.available ||
+        (renderEnginePreference !== "auto" &&
+          enginesStatus?.engines.some((e) => e.kind === renderEnginePreference)))
+  );
 
   const handleToggleMode = () => {
     if (isTruth) {
@@ -394,10 +454,13 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         minZoom={isTruth ? undefined : MIN_DOCX_ZOOM}
         maxZoom={isTruth ? undefined : MAX_DOCX_ZOOM}
         canFitWidth={isTruth || approx.viewport.naturalSize.width > 0}
-        canToggleTruth={Boolean(isTauriRuntime() && enginesStatus?.available)}
+        canToggleTruth={canToggleTruth}
         needsUserOpenInWord={needsUserOpenInWord}
         openingSystemWord={openingSystemWord}
         analyzingStyle={analyzingStyle}
+        enginesStatus={enginesStatus}
+        renderEnginePreference={renderEnginePreference}
+        onSelectRenderEngine={handleSelectRenderEngine}
         onToggleMode={handleToggleMode}
         onReload={handleReload}
         onZoomOut={() => {
@@ -429,7 +492,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
             approx.viewport.fitWidthAction();
           }
         }}
-        onOpenInSystemWord={() => void handleOpenInSystemWord()}
+        onOpenExternal={(app) => void handleOpenExternal(app)}
         onExtractStyle={() => void handleExtractStyle()}
         onOpenConvertModal={() => setConvertModalOpen(true)}
         onOpenPatchModal={() => setPatchModalOpen(true)}

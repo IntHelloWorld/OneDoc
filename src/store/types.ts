@@ -16,6 +16,7 @@ import type {
   PdfExportResult,
   PendingDiff,
   RecoveryDraft,
+  RenderEnginePreference,
 } from "../types/document";
 import type {
   DocStyleOverrides,
@@ -147,6 +148,7 @@ export interface AppState {
 
   styleStudioOpen: boolean;
   settingsOpen: boolean;
+  renderEnginePreference: RenderEnginePreference;
   toast: ToastNotice | null;
 
   showToast: (type: ToastNotice["type"], text: string) => void;
@@ -159,6 +161,7 @@ export interface AppState {
   setZoom: (zoom: number) => void;
   setStyleStudioOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setRenderEnginePreference: (pref: RenderEnginePreference) => void;
   setProviderConfig: (cfg: ProviderConfig) => void;
   setAutoSaveEnabled: (enabled: boolean) => void;
   setSidebarTab: (tab: "files" | "outline" | "lint") => void;

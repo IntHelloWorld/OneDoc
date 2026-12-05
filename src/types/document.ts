@@ -305,6 +305,8 @@ export interface RecoveryDraft {
 
 export type RenderEngineKind = "word" | "wps" | "libreOffice";
 
+export type RenderEnginePreference = "auto" | RenderEngineKind;
+
 export type RenderMarkupMode = "final" | "all";
 
 export type RenderFieldsMode = "none" | "toc";
@@ -348,6 +350,7 @@ export interface RenderDocxPdfRequest {
   headingNumberingMode?: string;
   markup?: RenderMarkupMode;
   fields?: RenderFieldsMode;
+  engine?: RenderEngineKind;
   timeoutMs?: number;
 }
 

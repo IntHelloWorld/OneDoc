@@ -87,7 +87,7 @@ const mocks = vi.hoisted(() => {
       truthPreviewSupported: true,
       circuitBroken: false,
     })),
-    renderDocxPdf: vi.fn(async () => ({
+    renderDocxPdf: vi.fn(async (_request: Record<string, unknown>) => ({
       ok: true,
       pdfPath: "C:\\temp\\truth-render.pdf",
       cached: false,
@@ -331,12 +331,16 @@ const INITIAL_STORE_STATE = useAppStore.getState();
 
 function resetMocksAndStore() {
   vi.clearAllMocks();
+  localStorage.removeItem("onedoc.renderEnginePreference.v1");
   mocks.tauriState.isTauri = true;
   mocks.viewerInstances.length = 0;
   mocks.getDocumentCalls.length = 0;
   mocks.dispatchedEvents.length = 0;
   mocks.docLoadQueue.length = 0;
-  useAppStore.setState(INITIAL_STORE_STATE, true);
+  useAppStore.setState(
+    { ...INITIAL_STORE_STATE, renderEnginePreference: "auto" },
+    true
+  );
 }
 
 beforeEach(() => {
@@ -587,7 +591,7 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText("在系统 Word 中打开"));
+    fireEvent.click(screen.getByText("在 Word 中打开"));
     await waitFor(() => {
       expect(mocks.tauriMocks.openLocalFile).toHaveBeenCalledWith(
         "C:\\ws\\contract.docx"
@@ -962,5 +966,221 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       'span[title="external-sample.docx"]'
     ) as HTMLElement;
     expect(fileLabel.className).toContain("@min-[1060px]:inline");
+  });
+
+  it("allows selecting Word/WPS/LibreOffice engines in DocxPreviewPane & LiveOdDocxPreview and opening in chosen external app", async () => {
+    const multiEngineStatus = {
+      available: true,
+      activeEngine: {
+        kind: "word",
+        displayName: "Microsoft Word",
+        version: "16.0.1",
+        isTruthGrade: true,
+        isDefaultDocxHost: true,
+      },
+      engines: [
+        {
+          kind: "word",
+          displayName: "Microsoft Word",
+          version: "16.0.1",
+          isTruthGrade: true,
+          isDefaultDocxHost: true,
+        },
+        {
+          kind: "wps",
+          displayName: "WPS Office",
+          version: "12.1.0",
+          isTruthGrade: true,
+          isDefaultDocxHost: false,
+        },
+      ],
+      truthPreviewSupported: true,
+      circuitBroken: false,
+    };
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        top: 40,
+        left: 120,
+        right: 260,
+        bottom: 72,
+        width: 140,
+        height: 32,
+        x: 120,
+        y: 40,
+        toJSON: () => ({}),
+      });
+    mocks.tauriMocks.getRenderEngines.mockResolvedValue(
+      multiEngineStatus as never
+    );
+
+    try {
+      const { unmount } = render(
+        <DocxPreviewPane
+          filePath={"C:\\ws\\multi.docx"}
+          fileName="multi.docx"
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+      });
+
+      // Open external split menu -> LibreOffice is disabled (uninstalled), WPS opens via app="wps".
+      fireEvent.click(screen.getByLabelText("选择外部打开方式"));
+      const menu = await screen.findByRole("menu", { name: "外部打开方式" });
+      expect(menu).toBeTruthy();
+      const loItem = screen
+        .getByText("LibreOffice")
+        .closest("button") as HTMLButtonElement;
+      expect(loItem.disabled).toBe(true);
+
+      fireEvent.click(screen.getByText("WPS Office"));
+      await waitFor(() => {
+        expect(mocks.tauriMocks.openLocalFile).toHaveBeenCalledWith(
+          "C:\\ws\\multi.docx",
+          "wps"
+        );
+      });
+
+      // Switch truth rendering engine from auto (Word) to WPS -> persists in store & passes engine="wps".
+      mocks.tauriMocks.renderDocxPdf.mockResolvedValueOnce({
+        ok: true,
+        pdfPath: "C:\\temp\\wps-render.pdf",
+        cached: false,
+        engine: "wps",
+        engineVersion: "12.1.0",
+        pages: 3,
+        durationMs: 800,
+      });
+
+      fireEvent.click(screen.getByText("Word 16 · 1.2s"));
+      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
+      fireEvent.click(screen.getByText("WPS Office"));
+
+      await waitFor(() => {
+        expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            docKey: "docx:C:\\ws\\multi.docx",
+            engine: "wps",
+          })
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByText("WPS · 0.8s")).toBeTruthy();
+      });
+      expect(useAppStore.getState().renderEnginePreference).toBe("wps");
+
+      // Switch back to system default -> omits explicit engine field.
+      fireEvent.click(screen.getByText("WPS · 0.8s"));
+      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
+      fireEvent.click(screen.getByText("跟随系统默认"));
+
+      await waitFor(() => {
+        const lastCall = mocks.tauriMocks.renderDocxPdf.mock.calls.at(-1)?.[0];
+        expect(lastCall).toBeTruthy();
+        expect("engine" in (lastCall ?? {})).toBe(false);
+      });
+      expect(useAppStore.getState().renderEnginePreference).toBe("auto");
+
+      unmount();
+
+      // Verify LiveOdDocxPreview also exposes engine selection and forwards LibreOffice when installed.
+      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
+        ...multiEngineStatus,
+        engines: [
+          ...multiEngineStatus.engines,
+          {
+            kind: "libreOffice",
+            displayName: "LibreOffice",
+            version: "24.8",
+            isTruthGrade: false,
+            isDefaultDocxHost: false,
+          },
+        ],
+      } as never);
+
+      const doc: DocDocument = {
+        id: "doc-engine-switch",
+        title: "引擎切换测试",
+        styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
+        updatedAt: "2026-12-05T00:00:00Z",
+        blocks: [
+          { id: "p1", type: "paragraph", runs: [{ text: "正文" }] },
+        ],
+      };
+
+      render(
+        <LiveOdDocxPreview
+          visible={true}
+          doc={doc}
+          odDocXml="<document><p id='p1'>正文</p></document>"
+          activeStyle={BUILTIN_STYLE_PRESETS[0]}
+          odPath={"C:\\ws\\switch.od"}
+          workspacePath={"C:\\ws"}
+          fileName="switch.od"
+          docContentVersion={1}
+          styleVersion={1}
+          odAssets={{}}
+          isAgentRunning={false}
+          corruptError={null}
+          onSwitchToSource={vi.fn()}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+      });
+
+      mocks.tauriMocks.renderDocxPdf.mockResolvedValueOnce({
+        ok: true,
+        pdfPath: "C:\\temp\\lo-render.pdf",
+        cached: false,
+        engine: "libreOffice",
+        engineVersion: "24.8",
+        pages: 2,
+        durationMs: 1500,
+      });
+
+      fireEvent.click(screen.getByText("Word 16 · 1.2s"));
+      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
+      fireEvent.click(screen.getByText("LibreOffice"));
+
+      await waitFor(() => {
+        expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            docKey: "od:C:\\ws\\switch.od",
+            engine: "libreOffice",
+          })
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByText("LibreOffice · 1.5s")).toBeTruthy();
+      });
+      expect(useAppStore.getState().renderEnginePreference).toBe("libreOffice");
+    } finally {
+      rectSpy.mockRestore();
+      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
+        available: true,
+        activeEngine: {
+          kind: "word",
+          displayName: "Microsoft Word",
+          version: "16.0.1",
+          isTruthGrade: true,
+          isDefaultDocxHost: true,
+        },
+        engines: [
+          {
+            kind: "word",
+            displayName: "Microsoft Word",
+            version: "16.0.1",
+            isTruthGrade: true,
+            isDefaultDocxHost: true,
+          },
+        ],
+        truthPreviewSupported: true,
+        circuitBroken: false,
+      });
+    }
   });
 });

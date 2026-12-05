@@ -12,7 +12,8 @@ import {
 } from "../../lib/renderDisplay";
 import { computeStyleFingerprint } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri";
-import type { DocDocument } from "../../types/document";
+import { useAppStore } from "../../store/useAppStore";
+import type { DocDocument, RenderEnginePreference } from "../../types/document";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import {
@@ -91,6 +92,10 @@ export function LiveOdDocxPreview({
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
   const docKey = `od:${odPath ?? doc.id}`;
+  const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
+  const setRenderEnginePreference = useAppStore(
+    (s) => s.setRenderEnginePreference
+  );
 
   const truth = useLiveOdTruthRender({
     visible,
@@ -103,6 +108,7 @@ export function LiveOdDocxPreview({
     targetCacheKey,
     docIdentityKey,
     docKey,
+    renderEnginePreference,
     isAgentRunning,
     corruptError,
   });
@@ -142,17 +148,41 @@ export function LiveOdDocxPreview({
     : {};
 
   const isTruth = truth.effectiveMode === "truth";
+  const expectedEngine =
+    renderEnginePreference !== "auto"
+      ? renderEnginePreference
+      : truth.enginesStatus?.activeEngine?.kind;
+  const expectedEngineVersion =
+    expectedEngine === truth.enginesStatus?.activeEngine?.kind
+      ? truth.enginesStatus?.activeEngine?.version
+      : truth.enginesStatus?.engines.find((e) => e.kind === expectedEngine)
+          ?.version;
   const engineBadgeLabel = isTruth
     ? formatTruthRenderBadge({
-        engine:
-          truth.truthPdf?.engine ?? truth.enginesStatus?.activeEngine?.kind,
-        engineVersion:
-          truth.truthPdf?.engineVersion ??
-          truth.enginesStatus?.activeEngine?.version,
+        engine: truth.truthPdf?.engine ?? expectedEngine,
+        engineVersion: truth.truthPdf?.engineVersion ?? expectedEngineVersion,
         cached: truth.truthPdf?.cached,
         durationMs: truth.truthPdf?.durationMs,
       })
     : "近似预览";
+
+  const handleSelectRenderEngine = (pref: RenderEnginePreference) => {
+    if (pref === renderEnginePreference) {
+      truth.triggerReload();
+    } else {
+      truth.prepareEngineSwitch();
+      setRenderEnginePreference(pref);
+    }
+  };
+
+  const canSwitchToTruth = Boolean(
+    isTauriRuntime() &&
+      (truth.enginesStatus?.available ||
+        (renderEnginePreference !== "auto" &&
+          truth.enginesStatus?.engines.some(
+            (e) => e.kind === renderEnginePreference
+          )))
+  );
 
   const activeLoading = isTruth
     ? truth.truthLoading || truth.surfaceLoading
@@ -210,9 +240,10 @@ export function LiveOdDocxPreview({
                 ? activePagesCount > 0
                 : approx.viewport.naturalSize.width > 0
             }
-            canSwitchToTruth={Boolean(
-              isTauriRuntime() && truth.enginesStatus?.available
-            )}
+            canSwitchToTruth={canSwitchToTruth}
+            enginesStatus={truth.enginesStatus}
+            renderEnginePreference={renderEnginePreference}
+            onSelectRenderEngine={handleSelectRenderEngine}
             onToggleMode={truth.toggleMode}
             onZoomOut={() => {
               if (isTruth) {

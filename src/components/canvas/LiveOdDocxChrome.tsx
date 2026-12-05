@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  CheckCircle2,
   Code2,
   Layers,
   Loader2,
@@ -10,6 +9,12 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { MAX_PDF_ZOOM, MIN_PDF_ZOOM } from "../../lib/renderDisplay";
+import { isTauriRuntime } from "../../lib/tauri";
+import type {
+  RenderEnginePreference,
+  RenderEnginesStatus,
+} from "../../types/document";
+import { RenderEngineSelector } from "../docx/RenderEngineSelector";
 
 export function LiveOdDocxCorruptFallback({
   corruptError,
@@ -60,6 +65,9 @@ export interface LiveOdDocxToolbarProps {
   zoom: number;
   canFitWidth: boolean;
   canSwitchToTruth: boolean;
+  enginesStatus: RenderEnginesStatus | null;
+  renderEnginePreference: RenderEnginePreference;
+  onSelectRenderEngine: (pref: RenderEnginePreference) => void;
   onToggleMode: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
@@ -83,6 +91,9 @@ export function LiveOdDocxToolbar({
   zoom,
   canFitWidth,
   canSwitchToTruth,
+  enginesStatus,
+  renderEnginePreference,
+  onSelectRenderEngine,
   onToggleMode,
   onZoomOut,
   onZoomReset,
@@ -96,25 +107,15 @@ export function LiveOdDocxToolbar({
     <div className="no-print shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75">
       <div className="h-10 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            title={
-              isTruth
-                ? "由本机 Office/LibreOffice 真值渲染为 PDF 呈现"
-                : degradedReason ?? "使用内置 docx-preview 近似渲染"
-            }
-            className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 ${
-              isTruth
-                ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/80"
-                : "bg-amber-50/90 text-amber-800 border-amber-200/80"
-            }`}
-          >
-            {isTruth ? (
-              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-            ) : (
-              <AlertTriangle className="w-3 h-3 text-amber-600" />
-            )}
-            <span>{engineBadgeLabel}</span>
-          </span>
+          <RenderEngineSelector
+            mode={mode}
+            badgeLabel={engineBadgeLabel}
+            degradedReason={degradedReason}
+            interactive={isTauriRuntime()}
+            enginesStatus={enginesStatus}
+            preference={renderEnginePreference}
+            onSelectEngine={onSelectRenderEngine}
+          />
 
           <span
             className="text-xs font-medium text-zinc-700 truncate"

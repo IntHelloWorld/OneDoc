@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  CheckCircle2,
-  ExternalLink,
   FileOutput,
   FilePenLine,
   Layers,
@@ -13,8 +11,19 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { MAX_PDF_ZOOM, MIN_PDF_ZOOM } from "../../lib/renderDisplay";
+import {
+  formatOpenAppButtonLabel,
+  MAX_PDF_ZOOM,
+  MIN_PDF_ZOOM,
+} from "../../lib/renderDisplay";
 import { isTauriRuntime } from "../../lib/tauri";
+import type {
+  RenderEngineKind,
+  RenderEnginePreference,
+  RenderEnginesStatus,
+} from "../../types/document";
+import { OpenInExternalAppMenu } from "./OpenInExternalAppMenu";
+import { RenderEngineSelector } from "./RenderEngineSelector";
 
 export interface DocxPreviewToolbarProps {
   fileName: string;
@@ -33,13 +42,16 @@ export interface DocxPreviewToolbarProps {
   needsUserOpenInWord: boolean;
   openingSystemWord: boolean;
   analyzingStyle: boolean;
+  enginesStatus: RenderEnginesStatus | null;
+  renderEnginePreference: RenderEnginePreference;
+  onSelectRenderEngine: (pref: RenderEnginePreference) => void;
   onToggleMode: () => void;
   onReload: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
   onZoomIn: () => void;
   onFitWidth: () => void;
-  onOpenInSystemWord: () => void;
+  onOpenExternal: (app?: RenderEngineKind) => void;
   onExtractStyle: () => void;
   onOpenConvertModal: () => void;
   onOpenPatchModal: () => void;
@@ -62,18 +74,33 @@ export function DocxPreviewChrome({
   needsUserOpenInWord,
   openingSystemWord,
   analyzingStyle,
+  enginesStatus,
+  renderEnginePreference,
+  onSelectRenderEngine,
   onToggleMode,
   onReload,
   onZoomOut,
   onZoomReset,
   onZoomIn,
   onFitWidth,
-  onOpenInSystemWord,
+  onOpenExternal,
   onExtractStyle,
   onOpenConvertModal,
   onOpenPatchModal,
 }: DocxPreviewToolbarProps) {
   const isTruth = mode === "truth";
+  const installedEngines = enginesStatus?.engines ?? [];
+  const preferredInstalled =
+    renderEnginePreference !== "auto" &&
+    installedEngines.some((e) => e.kind === renderEnginePreference);
+  const bannerAppArg: RenderEngineKind | undefined = preferredInstalled
+    ? renderEnginePreference
+    : undefined;
+  const bannerTarget =
+    bannerAppArg ??
+    enginesStatus?.activeEngine?.kind ??
+    installedEngines.find((e) => e.isDefaultDocxHost)?.kind;
+  const bannerLabel = formatOpenAppButtonLabel(bannerTarget).full;
 
   return (
     <>
@@ -88,26 +115,18 @@ export function DocxPreviewChrome({
             <span className="@min-[860px]:hidden">只读</span>
           </span>
 
-          {isTruth ? (
-            <span
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-50/85 text-emerald-700 border border-emerald-200/75 shrink-0"
-              title="外部真值引擎只读渲染为 PDF 预览，绝不写回原文档"
-            >
-              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-              <span className="tabular-nums">{engineBadgeLabel}</span>
-            </span>
-          ) : (
-            <span
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50/90 text-amber-700 border border-amber-200/80 shrink-0"
-              title={
-                degradedReason ??
-                "近似预览基于内置排版推算，可能与系统 Word 分页略有差异"
-              }
-            >
-              <AlertTriangle className="w-3 h-3 text-amber-600" />
-              <span>近似预览</span>
-            </span>
-          )}
+          <RenderEngineSelector
+            mode={mode}
+            badgeLabel={isTruth ? engineBadgeLabel : "近似预览"}
+            degradedReason={
+              degradedReason ??
+              "近似预览基于内置排版推算，可能与系统 Word 分页略有差异"
+            }
+            interactive={isTauriRuntime()}
+            enginesStatus={enginesStatus}
+            preference={renderEnginePreference}
+            onSelectEngine={onSelectRenderEngine}
+          />
 
           <span
             className="text-xs font-medium text-zinc-900 truncate min-w-0 hidden @min-[1060px]:inline"
@@ -197,21 +216,14 @@ export function DocxPreviewChrome({
 
           <div className="hidden @min-[720px]:block h-4 w-px bg-zinc-200/80 mx-0.5" />
 
-          <button
-            type="button"
-            disabled={!isTauriRuntime() || openingSystemWord}
-            onClick={onOpenInSystemWord}
-            title="使用系统默认应用（如 Microsoft Word / WPS）打开原文件"
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-45 ${
-              needsUserOpenInWord
-                ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
-                : "bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-200/85"
-            }`}
-          >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @min-[1080px]:inline">在系统 Word 中打开</span>
-            <span className="@min-[1080px]:hidden">系统打开</span>
-          </button>
+          <OpenInExternalAppMenu
+            disabled={!isTauriRuntime()}
+            opening={openingSystemWord}
+            needsAttention={needsUserOpenInWord}
+            enginesStatus={enginesStatus}
+            renderEnginePreference={renderEnginePreference}
+            onOpenExternal={onOpenExternal}
+          />
 
           <button
             type="button"
@@ -262,10 +274,10 @@ export function DocxPreviewChrome({
           {needsUserOpenInWord && isTauriRuntime() && (
             <button
               type="button"
-              onClick={onOpenInSystemWord}
+              onClick={() => onOpenExternal(bannerAppArg)}
               className="text-[11px] font-medium text-amber-900 underline underline-offset-2 shrink-0 cursor-pointer"
             >
-              在系统 Word 中打开
+              {bannerLabel}
             </button>
           )}
         </div>
