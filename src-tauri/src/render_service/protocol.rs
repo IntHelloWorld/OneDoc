@@ -1,0 +1,133 @@
+use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+pub(super) const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+pub(super) const ZIP_LOCAL_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
+pub(super) const PDF_HEADER_MAGIC: &[u8; 5] = b"%PDF-";
+
+/// Non-empty sentinel passed to Word/WPS `Documents.Open` `PasswordDocument` and
+/// `WritePasswordDocument`. Empirical E01-T03 testing confirmed `""` triggers a blocking
+/// modal password dialog in Word 16.0, whereas a non-empty sentinel fails immediately.
+pub(super) const REJECT_PASSWORD_SENTINEL: &str = "__onedoc_reject_pw__";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum WorkerOp {
+    Render,
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorkerRequest {
+    pub(super) id: u64,
+    pub(super) op: WorkerOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) engine: Option<RenderEngineKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) docx_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pdf_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) markup: Option<RenderMarkupMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fields: Option<RenderFieldsMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorkerPidsEvent {
+    pub(super) id: u64,
+    pub(super) event: String,
+    pub(super) engine: RenderEngineKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) word_pid: Option<u32>,
+    #[serde(default)]
+    pub(super) pids: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WorkerResponse {
+    pub(super) id: u64,
+    pub(super) ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pages: Option<u32>,
+    pub(super) ms: u64,
+    pub(super) engine: RenderEngineKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) word_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum WorkerOutboundFrame {
+    Pids(WorkerPidsEvent),
+    Response(WorkerResponse),
+}
+
+pub(super) fn parse_worker_outbound_line(line: &str) -> Result<WorkerOutboundFrame, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(line).map_err(|e| format!("解析 worker JSON 行失败: {e}"))?;
+    if val
+        .get("event")
+        .and_then(|v| v.as_str())
+        .is_some_and(|ev| ev == "worker_pids")
+    {
+        let ev: WorkerPidsEvent =
+            serde_json::from_value(val).map_err(|e| format!("解析 worker_pids 事件失败: {e}"))?;
+        return Ok(WorkerOutboundFrame::Pids(ev));
+    }
+    let resp: WorkerResponse =
+        serde_json::from_value(val).map_err(|e| format!("解析 worker 响应失败: {e}"))?;
+    Ok(WorkerOutboundFrame::Response(resp))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DocxMagicKind {
+    ZipOoxml,
+}
+
+/// Validates leading bytes of a `.docx` container, rejecting OLE2 encrypted packages
+/// before Word/WPS COM touches them.
+pub(super) fn inspect_docx_magic_bytes(head: &[u8]) -> Result<DocxMagicKind, String> {
+    if head.len() >= OLE2_MAGIC.len() && head[..OLE2_MAGIC.len()] == OLE2_MAGIC {
+        return Err(
+            "[ENCRYPTED_DOCX] 检测到受密码保护或旧版 OLE2 文档，已拒绝打开以避免 Office 阻塞弹窗"
+                .to_string(),
+        );
+    }
+    if head.len() >= ZIP_LOCAL_MAGIC.len() && head[..ZIP_LOCAL_MAGIC.len()] == ZIP_LOCAL_MAGIC {
+        return Ok(DocxMagicKind::ZipOoxml);
+    }
+    Err("[INVALID_DOCX] 文件不是有效的 OOXML (.docx) ZIP 容器".to_string())
+}
+
+pub(super) fn inspect_docx_file_header(path: &Path) -> Result<DocxMagicKind, String> {
+    let mut f = File::open(path)
+        .map_err(|e| format!("无法打开源 .docx 文件 {}: {e}", path.to_string_lossy()))?;
+    let mut buf = [0u8; 8];
+    let n = f
+        .read(&mut buf)
+        .map_err(|e| format!("读取 .docx 文件头失败: {e}"))?;
+    inspect_docx_magic_bytes(&buf[..n])
+}
+
+pub(super) fn read_and_validate_pdf(path: &Path) -> Result<(Vec<u8>, Option<u32>), String> {
+    let bytes = fs::read(path).map_err(|e| format!("读取渲染 PDF 失败: {e}"))?;
+    if !bytes.starts_with(PDF_HEADER_MAGIC) {
+        return Err("生成的 PDF 输出文件为空或缺少 %PDF- 文件头".to_string());
+    }
+    let pages = lopdf::Document::load_mem(&bytes)
+        .ok()
+        .map(|doc| doc.get_pages().len() as u32);
+    Ok((bytes, pages))
+}

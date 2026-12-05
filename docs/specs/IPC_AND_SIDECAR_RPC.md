@@ -1,18 +1,18 @@
 # OneDoc Tauri IPC & Pi Sidecar RPC Protocol Specification
 
-> This document is the **Single Source of Truth (SSOT)** for OneDoc's Tauri Commands, Tauri Events, wire serialization contracts, crash-recovery persistence, Pi Sidecar JSONL RPC protocol (`@onedoc/agent-protocol`), and three-channel authentication / credential locking. Verified against [lib.rs](../../src-tauri/src/lib.rs), [commands/mod.rs](../../src-tauri/src/commands/mod.rs), [recovery.rs](../../src-tauri/src/recovery.rs), [pi_sidecar/mod.rs](../../src-tauri/src/pi_sidecar/mod.rs), [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs), [src/lib/tauri/index.ts](../../src/lib/tauri/index.ts), [odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts), [rpc.ts](../../agent-sidecar/src/protocol/rpc.ts), [runtime.ts](../../agent-sidecar/src/runtime.ts), [streamRouter.ts](../../agent-sidecar/src/streamRouter.ts), [authManager.ts](../../agent-sidecar/src/authManager.ts), [credentials/fileCredentialStore.ts](../../agent-sidecar/src/credentials/fileCredentialStore.ts), and [providerUtils.ts](../../src/lib/providerUtils.ts). For the 15 Agent tool contracts and `docLinter`, see [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md).
+> This document is the **Single Source of Truth (SSOT)** for OneDoc's Tauri Commands, Tauri Events, wire serialization contracts, crash-recovery persistence, Pi Sidecar JSONL RPC protocol (`@onedoc/agent-protocol`), and three-channel authentication / credential locking. Verified against [lib.rs](../../src-tauri/src/lib.rs), [commands/mod.rs](../../src-tauri/src/commands/mod.rs), [recovery.rs](../../src-tauri/src/recovery.rs), [render_service/mod.rs](../../src-tauri/src/render_service/mod.rs), [pi_sidecar/mod.rs](../../src-tauri/src/pi_sidecar/mod.rs), [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs), [src/lib/tauri/index.ts](../../src/lib/tauri/index.ts), [odRecoveryStorage.ts](../../src/store/services/odRecoveryStorage.ts), [rpc.ts](../../agent-sidecar/src/protocol/rpc.ts), [runtime.ts](../../agent-sidecar/src/runtime.ts), [streamRouter.ts](../../agent-sidecar/src/streamRouter.ts), [authManager.ts](../../agent-sidecar/src/authManager.ts), [credentials/fileCredentialStore.ts](../../agent-sidecar/src/credentials/fileCredentialStore.ts), and [providerUtils.ts](../../src/lib/providerUtils.ts). For the 15 Agent tool contracts and `docLinter`, see [AGENT_TOOLS_AND_LINTER.md](./AGENT_TOOLS_AND_LINTER.md).
 
 ---
 
-## 1. Tauri Commands Contract (43 Active Commands)
+## 1. Tauri Commands Contract (46 Active Commands)
 
 ### 1.1 Auto-Verified Command Index
 
 <!-- AUTO-GEN:IPC-COMMANDS -->
-> **Auto-verified Tauri Commands Index (43 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_style_ods` · `inspect_docx_paragraphs` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `watch_workspace` · `write_od_file` · `write_text_file`
+> **Auto-verified Tauri Commands Index (46 total, alphabetical):** `analyze_docx_styles` · `apply_role_mapping_to_profile` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_installed_style` · `delete_workspace_file` · `export_docx` · `export_docx_redline` · `export_pdf` · `export_style_ods` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_style_ods` · `inspect_docx_paragraphs` · `list_installed_styles` · `load_recovery_draft` · `migrate_legacy_styles` · `open_external_url` · `patch_docx` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `render_docx_pdf` · `save_installed_style` · `save_recovery_draft` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `watch_workspace` · `write_od_file` · `write_text_file`
 <!-- /AUTO-GEN:IPC-COMMANDS -->
 
-> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **43 == 43** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
+> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **46 == 46** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands and `llm_proxy.rs` are permanently removed.
 
 ### 1.2 Commands by Domain
 
@@ -89,6 +89,14 @@
 | `pi_stop_sidecar` | `async` | None | `void` | Stops child process with a 3s bounded wait; if kill or wait times out while alive, retains handle and returns `[SIDECAR_STOP_FAILED]` |
 | `open_external_url` | Sync | `url` | `void` | Permits `http://` and `https://` only; on Windows, passes URL via `$env:ONEDOC_OPEN_URL` to hidden PowerShell `Start-Process` to eliminate shell injection and `&` truncation |
 
+#### G. Truth Preview Worker & Render Cache (3 Commands · [renderApi.ts](../../src/lib/tauri/renderApi.ts))
+
+| Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
+| :--- | :---: | :--- | :--- | :--- |
+| `render_docx_pdf` | `async` | `request: RenderDocxPdfRequest` | `RenderDocxPdfResult` | Coalesces per `docKey` (retaining only latest unstarted job), compiles `.od` via `docx_compiler` (`One DOCX`) or validates external `.docx` (rejecting OLE2 encrypted headers and forcing `fields: "none"`), checks bounded LRU `<app_data_dir>/render-cache/`, and renders via pool-1 `onedoc.exe --render-worker` (`Word`/`WPS` COM or `LibreOffice`); returns local `pdfPath` without Base64 |
+| `cancel_render` | `async` | `docKey`, `requestId?` | `CancelRenderResult` | Drops queued job for `docKey` if pending and kills active worker + tracked Office PIDs if matching in-flight job without tripping circuit breaker |
+| `get_render_engines` | `async` (`spawn_blocking`) | None | `RenderEnginesStatus` | Probes Windows `HKCR\.docx` default host (`Word` vs `WPS`) via `winreg`, `LibreOffice` fallback, and active circuit-breaker state |
+
 ### 1.3 Zero-`null` Wire Contract & Crash-Recovery Normalization
 
 1. **Zero-`null` IPC wire contract:**
@@ -102,12 +110,13 @@
 
 ---
 
-## 2. Tauri Events Contract (5 Backend Push Events)
+## 2. Tauri Events Contract (6 Backend Push Events)
 
 | Event Name | Rust Emitter | TS Subscriber Wrapper | Payload Schema (camelCase) | Concurrency & Ordering Semantics |
 | :--- | :--- | :--- | :--- | :--- |
 | `workspace-changed` | [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs) | `subscribeWorkspaceChanged` | `{ rootPath: string, watchId: number }` | 250ms debounce + 1000ms max-wait batching; filters ignored dirs, unsupported extensions, and depth `> 7`; frontend drops events whose `watchId` is stale |
 | `workspace-watch-error` | [workspace/watcher.rs](../../src-tauri/src/workspace/watcher.rs) | `subscribeWorkspaceWatchError` | `{ rootPath: string, watchId: number, kind: "not_found" \| "permission" \| "io_error" \| "watcher", message: string }` | Bounded error channel (`16`) prioritized via `select!`; if `app.emit` fails, backend detaches the watcher and records `detached_emit_error` |
+| `onedoc://render-progress` | [render_service/manager.rs](../../src-tauri/src/render_service/manager.rs) | `subscribeRenderProgress` | `{ docKey: string, requestId?: number, instanceId: number, stage: RenderStage, engine?: RenderEngineKind, cached?: boolean, durationMs?: number, message?: string }` | Monotonic `instanceId` fence across worker restarts, 40ms debounce on non-terminal stages (`queued` / `compiling` / `checkingCache` / `rendering`), and immediate emission on terminal stages (`completed` / `cancelled` / `failed`) |
 | `pi-agent-event` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiAgentEvent` | `SidecarRpcEvent` (`RpcEvent & { instanceId: number, sidecarInstanceId: number }`) | Forwards all stdout JSONL events except `tool_call_request`; Rust authoritatively overwrites monotonic `instanceId` (plus `sidecarInstanceId` alias) |
 | `pi-tool-request` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiToolRequest` | `{ callId: string, name: string, args: unknown, instanceId: number, sidecarInstanceId: number }` | Dedicated channel for `type === "tool_call_request"` so tool dispatches are not head-of-line blocked by streaming text events |
 | `pi-sidecar-exit` | [pi_sidecar/events.rs](../../src-tauri/src/pi_sidecar/events.rs) | `subscribePiSidecarExit` | `{ instanceId: number, reason: string, lastError?: string }` | Strictly deduplicated to once per `instanceId` (bounded exited set `64` + monotonic `evicted_exit_watermark`); late EOF from an old instance MUST NOT overwrite a newer running instance |

@@ -9,6 +9,10 @@ use onedoc_lib::models::{
 use onedoc_lib::pdf_exporter::PdfExportResult;
 use onedoc_lib::pi_sidecar::{PiSidecarExitEvent, PiSidecarStatus};
 use onedoc_lib::recovery::RecoveryDraft;
+use onedoc_lib::render_service::{
+    CancelRenderResult, DetectedRenderEngine, RenderDocxPdfResult, RenderEngineKind,
+    RenderEnginesStatus, RenderProgressEvent, RenderStage,
+};
 use onedoc_lib::workspace::search::WorkspaceSearchHit;
 use onedoc_lib::workspace::watcher::{
     WorkspaceChangedPayload, WorkspaceWatchErrorPayload, WorkspaceWatchStatus,
@@ -929,4 +933,69 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
         ext_rt.header_footer.page_number_font.as_deref(),
         Some("宋体")
     );
+
+    // E01-T04 render_service DTO zero-null contract checks
+    let render_ok = RenderDocxPdfResult {
+        ok: true,
+        pdf_path: Some("C:/cache/abc.pdf".to_string()),
+        cached: true,
+        engine: Some(RenderEngineKind::Word),
+        engine_version: Some("16.0".to_string()),
+        pages: Some(3),
+        duration_ms: 12,
+        cancelled: None,
+        superseded: None,
+        degraded_to_approx: None,
+        needs_user_open_in_word: None,
+        request_id: Some(9),
+        error: None,
+    };
+    let render_val = serde_json::to_value(&render_ok).unwrap();
+    assert!(render_val.get("cancelled").is_none());
+    assert!(render_val.get("error").is_none());
+    assert_eq!(render_val["cached"], true);
+    let engines_status = RenderEnginesStatus {
+        available: true,
+        active_engine: Some(DetectedRenderEngine {
+            kind: RenderEngineKind::LibreOffice,
+            display_name: "LibreOffice".to_string(),
+            version: None,
+            is_truth_grade: false,
+            is_default_docx_host: false,
+        }),
+        engines: vec![],
+        truth_preview_supported: false,
+        circuit_broken: false,
+        circuit_reason: None,
+        fallback_hint: Some("fallback".to_string()),
+    };
+    let eng_val = serde_json::to_value(&engines_status).unwrap();
+    assert!(eng_val["activeEngine"].get("version").is_none());
+    assert!(eng_val.get("circuitReason").is_none());
+
+    let cancel_res = CancelRenderResult {
+        doc_key: "od:1".to_string(),
+        cancelled_queued: true,
+        cancelled_active: false,
+        request_id: None,
+    };
+    assert!(serde_json::to_value(&cancel_res)
+        .unwrap()
+        .get("requestId")
+        .is_none());
+
+    let progress_ev = RenderProgressEvent {
+        doc_key: "od:1".to_string(),
+        request_id: Some(1),
+        instance_id: 2,
+        stage: RenderStage::Rendering,
+        engine: Some(RenderEngineKind::Wps),
+        cached: None,
+        duration_ms: None,
+        message: None,
+    };
+    let prog_val = serde_json::to_value(&progress_ev).unwrap();
+    assert!(prog_val.get("cached").is_none());
+    assert!(prog_val.get("message").is_none());
+    assert_eq!(prog_val["engine"], "wps");
 }

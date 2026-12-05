@@ -4,3 +4,4 @@ export * from "./documentApi";
 export * from "./styleApi";
 export * from "./sidecarApi";
 export * from "./recoveryApi";
+export * from "./renderApi";

@@ -297,3 +297,83 @@ export interface RecoveryDraft {
   baseUpdatedAt?: string;
   editRevision?: number;
 }
+
+export type RenderEngineKind = "word" | "wps" | "libreOffice";
+
+export type RenderMarkupMode = "final" | "all";
+
+export type RenderFieldsMode = "none" | "toc";
+
+export type RenderStage =
+  | "queued"
+  | "compiling"
+  | "checkingCache"
+  | "rendering"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export interface DetectedRenderEngine {
+  kind: RenderEngineKind;
+  displayName: string;
+  version?: string;
+  isTruthGrade: boolean;
+  isDefaultDocxHost: boolean;
+}
+
+export interface RenderEnginesStatus {
+  available: boolean;
+  activeEngine?: DetectedRenderEngine;
+  engines: DetectedRenderEngine[];
+  truthPreviewSupported: boolean;
+  circuitBroken: boolean;
+  circuitReason?: string;
+  fallbackHint?: string;
+}
+
+export interface RenderDocxPdfRequest {
+  docKey: string;
+  requestId?: number;
+  docxPath?: string;
+  doc?: DocDocument;
+  style?: StyleProfile;
+  workspaceRoot?: string;
+  odPath?: string;
+  markup?: RenderMarkupMode;
+  fields?: RenderFieldsMode;
+  timeoutMs?: number;
+}
+
+export interface RenderDocxPdfResult {
+  ok: boolean;
+  pdfPath?: string;
+  cached: boolean;
+  engine?: RenderEngineKind;
+  engineVersion?: string;
+  pages?: number;
+  durationMs: number;
+  cancelled?: boolean;
+  superseded?: boolean;
+  degradedToApprox?: boolean;
+  needsUserOpenInWord?: boolean;
+  requestId?: number;
+  error?: string;
+}
+
+export interface CancelRenderResult {
+  docKey: string;
+  cancelledQueued: boolean;
+  cancelledActive: boolean;
+  requestId?: number;
+}
+
+export interface RenderProgressEvent {
+  docKey: string;
+  requestId?: number;
+  instanceId: number;
+  stage: RenderStage;
+  engine?: RenderEngineKind;
+  cached?: boolean;
+  durationMs?: number;
+  message?: string;
+}

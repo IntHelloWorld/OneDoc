@@ -12,10 +12,12 @@ pub mod pdf_exporter;
 pub mod pdf_reader;
 pub mod pi_sidecar;
 pub mod recovery;
+pub mod render_service;
 pub mod style_store;
 pub mod workspace;
 
 use pi_sidecar::PiSidecarManager;
+use render_service::RenderServiceManager;
 use tauri::Manager;
 use workspace::watcher::WorkspaceWatcherManager;
 
@@ -23,6 +25,7 @@ use workspace::watcher::WorkspaceWatcherManager;
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(PiSidecarManager::default())
+        .manage(RenderServiceManager::default())
         .manage(WorkspaceWatcherManager::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -42,6 +45,9 @@ pub fn run() {
             commands::document::check_installed_fonts,
             commands::document::extract_pdf_text,
             commands::document::open_external_url,
+            commands::render::render_docx_pdf,
+            commands::render::cancel_render,
+            commands::render::get_render_engines,
             commands::style::list_installed_styles,
             commands::style::save_installed_style,
             commands::style::delete_installed_style,
@@ -79,6 +85,8 @@ pub fn run() {
             mgr.stop_sync();
             let watcher_mgr = app_handle.state::<WorkspaceWatcherManager>();
             watcher_mgr.stop_sync();
+            let render_mgr = app_handle.state::<RenderServiceManager>();
+            render_mgr.stop_sync();
         }
     });
 }

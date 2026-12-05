@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  CancelRenderResult,
   DocDocument,
   DocxParagraphInfo,
   DocxPatchOperation,
@@ -8,6 +9,9 @@ import type {
   OdPackagePayload,
   PdfExportResult,
   RecoveryDraft,
+  RenderDocxPdfResult,
+  RenderEnginesStatus,
+  RenderProgressEvent,
 } from "../../src/types/document";
 import type { DocxStyleAnalysis, StyleProfile } from "../../src/types/style";
 import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../../src/types/workspace";
@@ -99,7 +103,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 43 == 43 after OD-4 B)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 46 == 46 after E01-T04)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -111,7 +115,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(43);
+    expect(rustCommands).toHaveLength(46);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -559,5 +563,45 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 13 DTOs)", () => {
     expect("styleId" in paras[1]).toBe(false);
     expect("lastError" in sidecar).toBe(false);
     expect("reason" in watch).toBe(false);
+  });
+
+  it("enforces zero-null wire contract on E01-T04 render DTOs and progress events", () => {
+    const sampleResult: RenderDocxPdfResult = {
+      ok: true,
+      pdfPath: "/app_data/render-cache/abcd.pdf",
+      cached: true,
+      engine: "libreOffice",
+      pages: 2,
+      durationMs: 4,
+      requestId: 10,
+    };
+    const sampleEngines: RenderEnginesStatus = {
+      available: true,
+      activeEngine: {
+        kind: "word",
+        displayName: "Microsoft Word",
+        version: "16.0",
+        isTruthGrade: true,
+        isDefaultDocxHost: true,
+      },
+      engines: [],
+      truthPreviewSupported: true,
+      circuitBroken: false,
+    };
+    const sampleCancel: CancelRenderResult = {
+      docKey: "od:demo",
+      cancelledQueued: false,
+      cancelledActive: true,
+    };
+    const sampleProgress: RenderProgressEvent = {
+      docKey: "od:demo",
+      instanceId: 1,
+      stage: "rendering",
+      engine: "wps",
+    };
+    assertNoNullValues(sampleResult, "RenderDocxPdfResult");
+    assertNoNullValues(sampleEngines, "RenderEnginesStatus");
+    assertNoNullValues(sampleCancel, "CancelRenderResult");
+    assertNoNullValues(sampleProgress, "RenderProgressEvent");
   });
 });

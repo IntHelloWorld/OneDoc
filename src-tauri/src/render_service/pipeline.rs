@@ -1,0 +1,377 @@
+use super::cache::{build_cache_key_material, hash_cache_key, RenderCache};
+use super::protocol::{read_and_validate_pdf, WorkerOp, WorkerPidsEvent, WorkerRequest};
+use super::state::{
+    cancelled_result, degraded_result, QueuedJob, RenderServiceInner, TempFileCleanup,
+    WorkerExecOutcome,
+};
+use super::transport::{prepare_docx_bytes_offloaded, PreparedDocx, WorkerSession};
+use super::{DetectedRenderEngine, RenderDocxPdfResult, RenderEngineKind, RenderStage};
+use std::fs;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+impl RenderServiceInner {
+    pub(super) async fn process_job(
+        &self,
+        job: &QueuedJob,
+        cancel_notify: Arc<Notify>,
+        session: &mut Option<Box<dyn WorkerSession>>,
+    ) -> Result<RenderDocxPdfResult, String> {
+        let started = Instant::now();
+        let engines = self.prober.probe();
+        let active_engine = engines.first().cloned();
+
+        if self.is_active_cancelled(&job.doc_key, job.request_id) {
+            self.emit_terminal_cancelled(
+                &job.doc_key,
+                job.request_id,
+                active_engine.as_ref().map(|e| e.kind),
+                0,
+            );
+            return Ok(cancelled_result(job.request_id, false, None));
+        }
+
+        self.emit_step(
+            job,
+            RenderStage::Compiling,
+            active_engine.as_ref().map(|e| e.kind),
+        );
+
+        let prepared = match prepare_docx_bytes_offloaded(&job.source).await {
+            Ok(p) => p,
+            Err(err) => {
+                self.emit_terminal_failed(
+                    &job.doc_key,
+                    job.request_id,
+                    active_engine.as_ref().map(|e| e.kind),
+                    started.elapsed().as_millis() as u64,
+                    err.clone(),
+                );
+                return Err(err);
+            }
+        };
+
+        if self.is_active_cancelled(&job.doc_key, job.request_id) {
+            self.emit_terminal_cancelled(
+                &job.doc_key,
+                job.request_id,
+                active_engine.as_ref().map(|e| e.kind),
+                started.elapsed().as_millis() as u64,
+            );
+            return Ok(cancelled_result(job.request_id, false, None));
+        }
+
+        let Some(engine_info) = active_engine else {
+            let elapsed = started.elapsed().as_millis() as u64;
+            let msg =
+                "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已切换近似预览".to_string();
+            self.emit_terminal_failed(&job.doc_key, job.request_id, None, elapsed, msg.clone());
+            return Ok(degraded_result(
+                None,
+                None,
+                elapsed,
+                false,
+                job.request_id,
+                msg,
+            ));
+        };
+
+        let engine_ver_key = engine_info.version.as_deref().unwrap_or("0");
+        let font_fp = self.prober.font_fingerprint();
+        let key_material = build_cache_key_material(
+            &prepared.sha256,
+            engine_info.kind,
+            engine_ver_key,
+            &font_fp,
+            job.markup,
+            job.fields,
+        );
+        let key_hash = hash_cache_key(&key_material);
+        let cache = match self.require_cache() {
+            Ok(c) => c,
+            Err(err) => {
+                self.emit_terminal_failed(
+                    &job.doc_key,
+                    job.request_id,
+                    Some(engine_info.kind),
+                    started.elapsed().as_millis() as u64,
+                    err.clone(),
+                );
+                return Err(err);
+            }
+        };
+
+        self.emit_step(job, RenderStage::CheckingCache, Some(engine_info.kind));
+
+        if let Some(hit) = cache.lookup(&key_hash) {
+            let elapsed = started.elapsed().as_millis() as u64;
+            self.emit_stage(
+                &job.doc_key,
+                job.request_id,
+                RenderStage::Completed,
+                Some(engine_info.kind),
+                Some(true),
+                Some(elapsed),
+                None,
+            );
+            return Ok(RenderDocxPdfResult {
+                ok: true,
+                pdf_path: Some(hit.pdf_path.to_string_lossy().to_string()),
+                cached: true,
+                engine: Some(engine_info.kind),
+                engine_version: hit.engine_version.or(engine_info.version),
+                pages: hit.pages,
+                duration_ms: elapsed,
+                cancelled: None,
+                superseded: None,
+                degraded_to_approx: None,
+                needs_user_open_in_word: None,
+                request_id: job.request_id,
+                error: None,
+            });
+        }
+
+        if let Some(reason) = self.check_circuit_broken() {
+            let elapsed = started.elapsed().as_millis() as u64;
+            self.emit_terminal_failed(
+                &job.doc_key,
+                job.request_id,
+                Some(engine_info.kind),
+                elapsed,
+                reason.clone(),
+            );
+            return Ok(degraded_result(
+                Some(engine_info.kind),
+                engine_info.version,
+                elapsed,
+                true,
+                job.request_id,
+                reason,
+            ));
+        }
+
+        self.run_worker_render(
+            job,
+            &prepared,
+            &engine_info,
+            &key_hash,
+            &cache,
+            cancel_notify,
+            session,
+            started,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_worker_render(
+        &self,
+        job: &QueuedJob,
+        prepared: &PreparedDocx,
+        engine_info: &DetectedRenderEngine,
+        key_hash: &str,
+        cache: &Arc<RenderCache>,
+        cancel_notify: Arc<Notify>,
+        session: &mut Option<Box<dyn WorkerSession>>,
+        started: Instant,
+    ) -> Result<RenderDocxPdfResult, String> {
+        let mut _temp_input_guard: Option<TempFileCleanup> = None;
+        let input_docx_path = if let Some(ref existing) = prepared.existing_path {
+            existing.clone()
+        } else {
+            let bytes = prepared
+                .bytes
+                .as_deref()
+                .ok_or_else(|| "缺少编译后的 .docx 字节".to_string())?;
+            let tmp_in = std::env::temp_dir().join(format!("onedoc_rs_in_{}.docx", Uuid::new_v4()));
+            fs::write(&tmp_in, bytes).map_err(|e| format!("写入临时渲染输入 .docx 失败: {e}"))?;
+            let p = tmp_in.clone();
+            _temp_input_guard = Some(TempFileCleanup(tmp_in));
+            p
+        };
+
+        let staging_pdf =
+            std::env::temp_dir().join(format!("onedoc_rs_out_{}.pdf", Uuid::new_v4()));
+        let _temp_out_guard = TempFileCleanup(staging_pdf.clone());
+
+        if session.is_none() {
+            if let Err(err) = self.spawn_worker_into(session) {
+                return Ok(self.fail_and_maybe_trip(
+                    job,
+                    engine_info.kind,
+                    engine_info.version.clone(),
+                    started,
+                    err,
+                ));
+            }
+        }
+
+        self.emit_step(job, RenderStage::Rendering, Some(engine_info.kind));
+
+        let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
+        let req = WorkerRequest {
+            id: worker_req_id,
+            op: WorkerOp::Render,
+            engine: Some(engine_info.kind),
+            docx_path: Some(input_docx_path.to_string_lossy().to_string()),
+            pdf_path: Some(staging_pdf.to_string_lossy().to_string()),
+            markup: Some(job.markup),
+            fields: Some(job.fields),
+            timeout_ms: Some(job.timeout_ms),
+        };
+
+        let procs_ref = &self.procs;
+        let mut on_pids = |ev: WorkerPidsEvent| {
+            if !ev.pids.is_empty() {
+                let mut g = procs_ref.lock().unwrap_or_else(|e| e.into_inner());
+                g.office_pids = ev.pids;
+            }
+        };
+
+        let outcome = {
+            let active_sess = session.as_mut().expect("session spawned");
+            tokio::select! {
+                _ = cancel_notify.notified() => WorkerExecOutcome::Cancelled,
+                _ = tokio::time::sleep(Duration::from_millis(job.timeout_ms)) => WorkerExecOutcome::TimedOut,
+                res = active_sess.run_render(req, &mut on_pids) => match res {
+                    Ok(resp) => WorkerExecOutcome::Done(resp),
+                    Err(e) => WorkerExecOutcome::TransportError(e),
+                }
+            }
+        };
+
+        match outcome {
+            WorkerExecOutcome::Cancelled => {
+                self.kill_and_clear_session(session);
+                self.emit_terminal_cancelled(
+                    &job.doc_key,
+                    job.request_id,
+                    Some(engine_info.kind),
+                    started.elapsed().as_millis() as u64,
+                );
+                Ok(cancelled_result(job.request_id, false, None))
+            }
+            WorkerExecOutcome::TimedOut | WorkerExecOutcome::TransportError(_) => {
+                self.kill_and_clear_session(session);
+                let msg = match outcome {
+                    WorkerExecOutcome::TimedOut => {
+                        format!("真值渲染超时 ({}ms)，已强杀后台渲染进程", job.timeout_ms)
+                    }
+                    WorkerExecOutcome::TransportError(err) => err,
+                    _ => unreachable!(),
+                };
+                let res = self.fail_and_maybe_trip(
+                    job,
+                    engine_info.kind,
+                    engine_info.version.clone(),
+                    started,
+                    msg,
+                );
+                if res.needs_user_open_in_word.is_none() && !self.is_shutting_down() {
+                    let _ = self.spawn_worker_into(session);
+                }
+                Ok(res)
+            }
+            WorkerExecOutcome::Done(resp) if !resp.ok => {
+                // Keep warm office_pids tracked across warm-host renders until kill/shutdown.
+                let err = resp
+                    .error
+                    .unwrap_or_else(|| "真值渲染进程返回失败".to_string());
+                let ver = resp.engine_version.or_else(|| engine_info.version.clone());
+                Ok(self.fail_and_maybe_trip(job, resp.engine, ver, started, err))
+            }
+            WorkerExecOutcome::Done(resp) => {
+                let (pdf_bytes, parsed_pages) = match read_and_validate_pdf(&staging_pdf) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        let ver = resp.engine_version.or_else(|| engine_info.version.clone());
+                        return Ok(self.fail_and_maybe_trip(job, resp.engine, ver, started, err));
+                    }
+                };
+                let pages = resp.pages.or(parsed_pages);
+                let version = resp.engine_version.or_else(|| engine_info.version.clone());
+                let cached_path =
+                    match cache.put(key_hash, &pdf_bytes, pages, resp.engine, version.as_deref()) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            self.emit_terminal_failed(
+                                &job.doc_key,
+                                job.request_id,
+                                Some(resp.engine),
+                                started.elapsed().as_millis() as u64,
+                                err.clone(),
+                            );
+                            return Err(err);
+                        }
+                    };
+                self.reset_failures();
+                let elapsed = started.elapsed().as_millis() as u64;
+                self.emit_stage(
+                    &job.doc_key,
+                    job.request_id,
+                    RenderStage::Completed,
+                    Some(resp.engine),
+                    Some(false),
+                    Some(elapsed),
+                    None,
+                );
+                Ok(RenderDocxPdfResult {
+                    ok: true,
+                    pdf_path: Some(cached_path.to_string_lossy().to_string()),
+                    cached: false,
+                    engine: Some(resp.engine),
+                    engine_version: version,
+                    pages,
+                    duration_ms: elapsed,
+                    cancelled: None,
+                    superseded: None,
+                    degraded_to_approx: None,
+                    needs_user_open_in_word: None,
+                    request_id: job.request_id,
+                    error: None,
+                })
+            }
+        }
+    }
+
+    fn spawn_worker_into(
+        &self,
+        session: &mut Option<Box<dyn WorkerSession>>,
+    ) -> Result<(), String> {
+        let new_sess = self.spawner.spawn()?;
+        self.instance_seq.fetch_add(1, Ordering::AcqRel);
+        self.set_worker_session_procs(new_sess.worker_pid(), new_sess.shutdown_handler());
+        *session = Some(new_sess);
+        Ok(())
+    }
+
+    fn fail_and_maybe_trip(
+        &self,
+        job: &QueuedJob,
+        engine: RenderEngineKind,
+        engine_version: Option<String>,
+        started: Instant,
+        msg: String,
+    ) -> RenderDocxPdfResult {
+        let circuit_now = self.record_failure(&msg);
+        let elapsed = started.elapsed().as_millis() as u64;
+        self.emit_terminal_failed(
+            &job.doc_key,
+            job.request_id,
+            Some(engine),
+            elapsed,
+            msg.clone(),
+        );
+        degraded_result(
+            Some(engine),
+            engine_version,
+            elapsed,
+            circuit_now,
+            job.request_id,
+            msg,
+        )
+    }
+}

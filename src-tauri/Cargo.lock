@@ -2555,6 +2555,9 @@ dependencies = [
  "tokio",
  "uuid",
  "walkdir",
+ "windows",
+ "windows-core",
+ "windows-implement",
  "winreg",
  "zip",
 ]

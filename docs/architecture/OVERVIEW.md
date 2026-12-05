@@ -35,8 +35,8 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (118L) & commands/* (6 Domain Modules)"]
-    R_L3["workspace/* & pdf_exporter/*"]
+    R_L4["lib.rs (126L) & commands/* (7 Domain Modules)"]
+    R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
   subgraph RUST_L2["Rust Document Engines (src-tauri/src/ L2)"]
@@ -73,15 +73,16 @@ flowchart TD
 
 ## 2. Module Map & Acyclic Boundaries
 
-### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 16 Top-Level Modules)
+### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 17 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (118 lines) serves purely as the desktop launcher: it declares the **16 `pub mod` modules** below, manages `PiSidecarManager` and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (126 lines) serves purely as the desktop launcher: it declares the **17 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, and `WorkspaceWatcherManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
-| **L4** | `commands` | [commands/mod.rs](../../src-tauri/src/commands/mod.rs) | Tauri IPC boundary across 6 domains (`workspace`, `document`, `style`, `od`, `docx`, `agent`); runs heavy I/O via `async` + `spawn_blocking` and coordinates `compile_od_preview_base64` (see [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)) |
+| **L4** | `commands` | [commands/mod.rs](../../src-tauri/src/commands/mod.rs) | Tauri IPC boundary across 7 domains (`workspace`, `document`, `render`, `style`, `od`, `docx`, `agent`); runs heavy I/O via `async` + `spawn_blocking` and coordinates `compile_od_preview_base64` (see [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)) |
 | **L3** | `workspace` | [workspace/mod.rs](../../src-tauri/src/workspace/mod.rs) | Workspace rules (`rules`), tree scanning and safe deletion (`fs_ops`), sample workspace generation (`sample`), cross-format full-text search (`search`), and `notify` v8 directory watching (`watcher` / `watcher_loop`) |
 | **L3** | `pdf_exporter` | [pdf_exporter/mod.rs](../../src-tauri/src/pdf_exporter/mod.rs) | Exhaustive `DocBlock` HTML rendering (`html_renderer`) and 4-tier PDF export fallback orchestration (`engines`: Word COM → LibreOffice → Edge/Chrome Headless → frontend print) |
+| **L3** | `render_service` | [render_service/mod.rs](../../src-tauri/src/render_service/mod.rs) | Pool-1 truth-preview scheduler (`onedoc.exe --render-worker` pure-Rust Windows COM `Word`/`WPS` + `LibreOffice` fallback), per-`docKey` queue coalescing, watchdog timeout + circuit breaker, and bounded `<app_data_dir>/render-cache/` LRU disk cache |
 | **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
 | **L2** | `docx_inspector` | [docx_inspector/mod.rs](../../src-tauri/src/docx_inspector/mod.rs) | Reverse parsing of external `.docx` themes, style inheritance chains, numbering, and headers/footers; statistical role clustering (`role_cluster` / `role_assign` / `style_analysis`) and AST import (`ast_import`) |
 | **L2** | `docx_patcher` | [docx_patcher/mod.rs](../../src-tauri/src/docx_patcher/mod.rs) | Byte-preserving surgical patching of existing `.docx` archives (`patch` / `comments` / `xml_helpers`) and AST Track Changes redline export (`redline` / `redline_xml` / `alignment` / `diff`; sole L2 module allowed to call `docx_compiler`) |
@@ -96,7 +97,7 @@ flowchart TD
 | **L0** | `models` | [models/mod.rs](../../src-tauri/src/models/mod.rs) | Domain and IPC DTO models (`document`, `style`, `ipc`) enforcing zero-`null` `Option<T>` wire serialization |
 | **L0** | `common` | [common/mod.rs](../../src-tauri/src/common/mod.rs) | Domain-agnostic utilities: pure-Rust FIPS 180-4 SHA-256 (`crypto`), atomic writes (`fs_io`), unified image policy & BMP/raster magic-byte sniffing (`image`), ZIP security guard (`zip_guard`), and XML/text helpers (`xml` / `text`) |
 
-> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, and `winreg` (Windows target only) — zero C, C++, or CMake build dependencies.
+> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2, `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, plus Windows-target-only `winreg`, `windows` (`0.62`), `windows-core`, and `windows-implement` — zero C, C++, or CMake build dependencies.
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 
@@ -149,6 +150,7 @@ flowchart LR
 | `<workspace>/**/*.od` | `od_format` / `commands/od` | Bounded ZIP (`manifest.json` + `doc.xml` + `style.json` + `overrides.json` + `assets/*`), atomic replacement | Primary semantic document package (see [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md)) |
 | `<app_data_dir>/styles/*.ods` | `style_store` / `commands/style` | `onedoc-style` v1 JSON, ID validation + atomic replacement | Machine-global custom style template library (see [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)) |
 | `<app_data_dir>/recovery/{path\|doc}_<sha256_32hex>.json` | `recovery` / `commands/od` | JSON (`RecoveryDraft`), SHA-256 filename + `atomic_write` | Native `.od` crash-recovery drafts serialized through a frontend FIFO IPC queue (no `localStorage` draft fallback) |
+| `<app_data_dir>/render-cache/<sha256>.{pdf,meta.json}` | `render_service` / `commands/render` | `atomic_write` PDF + LRU metadata (`256 MiB` / `200` entries max) | Bounded truth-preview PDF disk cache keyed by DOCX SHA-256, engine/version, font fingerprint, markup, and fields |
 | `<workspace>/.onedoc/sessions/*.jsonl` & `*.meta.json` | `agent-sidecar/src/sessionStore.ts` | JSONL message stream + metadata JSON (atomic rewrite on `compact`) | Workspace-scoped multi-turn Pi Agent session history and compaction snapshots |
 | `$PI_CODING_AGENT_DIR/auth.json` (default `~/.pi/agent/auth.json`, `%USERPROFILE%\.pi\agent\auth.json` on Windows) | `agent-sidecar/src/credentials/*` | JSON protected by `proper-lockfile` cross-process directory lock + atomic replacement (Windows private DACL / POSIX `0o600`) | OAuth tokens and built-in provider API keys shared safely with native `pi` CLI |
 

@@ -1,0 +1,399 @@
+use super::engines::{probe_live_engines, system_font_fingerprint};
+use super::protocol::{
+    inspect_docx_file_header, inspect_docx_magic_bytes, parse_worker_outbound_line,
+    WorkerOutboundFrame, WorkerPidsEvent, WorkerRequest, WorkerResponse,
+};
+use super::{
+    DetectedRenderEngine, RenderDocxPdfRequest, RenderFieldsMode, RenderMarkupMode,
+    RenderProgressEvent,
+};
+use crate::common::crypto::sha256_hex;
+use crate::common::fs_io::CREATE_NO_WINDOW;
+use crate::docx_compiler::compile_docx_bytes_with_assets;
+use crate::models::{DocDocument, StyleProfile};
+use crate::od_format;
+use std::fs;
+use std::future::Future;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+pub(super) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(super) type ShutdownHandler = Arc<dyn Fn() -> bool + Send + Sync>;
+pub(super) type PidKiller = Arc<dyn Fn(&[u32]) + Send + Sync>;
+
+pub(super) const DEFAULT_RENDER_TIMEOUT_MS: u64 = 25_000;
+const MIN_RENDER_TIMEOUT_MS: u64 = 50;
+const MAX_RENDER_TIMEOUT_MS: u64 = 120_000;
+const MAX_EXTERNAL_DOCX_BYTES: u64 = 128 * 1024 * 1024;
+const GRACEFUL_STOP_WAIT_MS: u64 = 4_200;
+
+pub(super) trait WorkerSession: Send {
+    fn worker_pid(&self) -> Option<u32>;
+    fn shutdown_handler(&self) -> Option<ShutdownHandler>;
+    fn run_render<'a>(
+        &'a mut self,
+        req: WorkerRequest,
+        on_pids: &'a mut (dyn FnMut(WorkerPidsEvent) + Send),
+    ) -> BoxFuture<'a, Result<WorkerResponse, String>>;
+    fn kill_session(&mut self, tracked_office_pids: &[u32]);
+}
+
+pub(super) trait WorkerSpawner: Send + Sync {
+    fn spawn(&self) -> Result<Box<dyn WorkerSession>, String>;
+}
+
+pub(super) trait EngineProber: Send + Sync {
+    fn probe(&self) -> Vec<DetectedRenderEngine>;
+    fn font_fingerprint(&self) -> String;
+}
+
+pub(super) type ProgressSink = Arc<dyn Fn(RenderProgressEvent) + Send + Sync>;
+
+pub(super) struct LiveEngineProber;
+
+impl EngineProber for LiveEngineProber {
+    fn probe(&self) -> Vec<DetectedRenderEngine> {
+        probe_live_engines()
+    }
+    fn font_fingerprint(&self) -> String {
+        system_font_fingerprint().to_string()
+    }
+}
+
+pub(super) struct SubprocessWorkerSpawner;
+
+struct SubprocessWorkerSession {
+    child: Arc<Mutex<Option<Child>>>,
+    pid: Option<u32>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    rx: mpsc::UnboundedReceiver<Result<WorkerOutboundFrame, String>>,
+}
+
+impl WorkerSpawner for SubprocessWorkerSpawner {
+    fn spawn(&self) -> Result<Box<dyn WorkerSession>, String> {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("无法解析主程序路径以启动 --render-worker: {e}"))?;
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--render-worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动 --render-worker 失败: {e}"))?;
+        let pid = Some(child.id());
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "无法获取 --render-worker stdin".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "无法获取 --render-worker stdout".to_string())?;
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line_res in reader.lines() {
+                match line_res {
+                    Ok(line) => {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        if tx.send(parse_worker_outbound_line(trimmed)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Err(format!("读取 --render-worker stdout 失败: {err}")));
+                        break;
+                    }
+                }
+            }
+        });
+
+        Ok(Box::new(SubprocessWorkerSession {
+            child: Arc::new(Mutex::new(Some(child))),
+            pid,
+            stdin: Arc::new(Mutex::new(Some(stdin))),
+            rx,
+        }))
+    }
+}
+
+fn graceful_stop_child(
+    stdin: &Arc<Mutex<Option<ChildStdin>>>,
+    child: &Arc<Mutex<Option<Child>>>,
+    wait_timeout: Duration,
+) -> bool {
+    if let Some(mut pipe) = stdin.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = pipe.write_all(b"{\"id\":0,\"op\":\"shutdown\"}\n");
+        let _ = pipe.flush();
+        drop(pipe);
+    }
+
+    let deadline = Instant::now() + wait_timeout;
+    loop {
+        {
+            let mut guard = child.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(ref mut proc) = *guard else {
+                return true;
+            };
+            match proc.try_wait() {
+                Ok(Some(_)) => {
+                    *guard = None;
+                    return true;
+                }
+                Ok(None) => {}
+                Err(_) => return false,
+            }
+        }
+        if Instant::now() >= deadline {
+            if let Some(mut proc) = child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = proc.kill();
+                let _ = proc.wait();
+            }
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+impl WorkerSession for SubprocessWorkerSession {
+    fn worker_pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    fn shutdown_handler(&self) -> Option<ShutdownHandler> {
+        let stdin = self.stdin.clone();
+        let child = self.child.clone();
+        Some(Arc::new(move || {
+            graceful_stop_child(&stdin, &child, Duration::from_millis(GRACEFUL_STOP_WAIT_MS))
+        }))
+    }
+
+    fn run_render<'a>(
+        &'a mut self,
+        req: WorkerRequest,
+        on_pids: &'a mut (dyn FnMut(WorkerPidsEvent) + Send),
+    ) -> BoxFuture<'a, Result<WorkerResponse, String>> {
+        Box::pin(async move {
+            let mut line =
+                serde_json::to_string(&req).map_err(|e| format!("序列化 worker 请求失败: {e}"))?;
+            line.push('\n');
+            {
+                let mut guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+                let pipe = guard
+                    .as_mut()
+                    .ok_or_else(|| "--render-worker stdin 已关闭".to_string())?;
+                pipe.write_all(line.as_bytes())
+                    .map_err(|e| format!("写入 --render-worker stdin 失败: {e}"))?;
+                pipe.flush()
+                    .map_err(|e| format!("刷新 --render-worker stdin 失败: {e}"))?;
+            }
+
+            while let Some(frame_res) = self.rx.recv().await {
+                match frame_res? {
+                    WorkerOutboundFrame::Pids(ev) => {
+                        if ev.id == req.id {
+                            on_pids(ev);
+                        }
+                    }
+                    WorkerOutboundFrame::Response(resp) => {
+                        if resp.id == req.id || resp.id == 0 {
+                            return Ok(resp);
+                        }
+                    }
+                }
+            }
+            Err("--render-worker stdout EOF（子进程已退出）".to_string())
+        })
+    }
+
+    fn kill_session(&mut self, tracked_office_pids: &[u32]) {
+        drop(self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let had_live_child =
+            if let Some(mut proc) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = proc.kill();
+                let _ = proc.wait();
+                true
+            } else {
+                false
+            };
+        force_kill_os_pids(tracked_office_pids);
+        if had_live_child {
+            if let Some(pid) = self.pid {
+                force_kill_os_pids(&[pid]);
+            }
+        }
+    }
+}
+
+pub(super) fn force_kill_os_pids(pids: &[u32]) {
+    #[cfg(target_os = "windows")]
+    super::com_win::force_terminate_pids(pids);
+    #[cfg(not(target_os = "windows"))]
+    let _ = pids;
+}
+
+pub(super) struct OdCompileSource {
+    pub(super) doc: DocDocument,
+    pub(super) style: StyleProfile,
+    pub(super) workspace_root: Option<String>,
+    pub(super) od_path: Option<String>,
+}
+
+pub(super) enum RenderSourceInput {
+    ExternalDocx { path: String },
+    OdCompiled(Box<OdCompileSource>),
+}
+
+pub(super) struct ValidatedRenderSpec {
+    pub(super) doc_key: String,
+    pub(super) request_id: Option<u64>,
+    pub(super) source: RenderSourceInput,
+    pub(super) markup: RenderMarkupMode,
+    pub(super) fields: RenderFieldsMode,
+    pub(super) timeout_ms: u64,
+}
+
+pub(super) struct PreparedDocx {
+    pub(super) bytes: Option<Vec<u8>>,
+    pub(super) existing_path: Option<PathBuf>,
+    pub(super) sha256: String,
+}
+
+pub(super) fn validate_render_request(
+    req: RenderDocxPdfRequest,
+) -> Result<ValidatedRenderSpec, String> {
+    let doc_key = req.doc_key.trim().to_string();
+    if doc_key.is_empty() {
+        return Err("render_docx_pdf 缺少非空 docKey".to_string());
+    }
+    let has_path = req
+        .docx_path
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_ast = req.doc.is_some() || req.style.is_some();
+    if has_path == has_ast {
+        return Err("render_docx_pdf 必须二选一提供 docxPath 或 (doc + style)".to_string());
+    }
+
+    let markup = req.markup.unwrap_or_default();
+    let timeout_ms = req
+        .timeout_ms
+        .unwrap_or(DEFAULT_RENDER_TIMEOUT_MS)
+        .clamp(MIN_RENDER_TIMEOUT_MS, MAX_RENDER_TIMEOUT_MS);
+
+    let (source, fields) = if has_path {
+        let p = req.docx_path.unwrap().trim().to_string();
+        // SECURITY INVARIANT: external read-only .docx NEVER refreshes Word fields.
+        (
+            RenderSourceInput::ExternalDocx { path: p },
+            RenderFieldsMode::None,
+        )
+    } else {
+        let doc = req.doc.ok_or_else(|| "缺少 doc AST".to_string())?;
+        let style = req.style.ok_or_else(|| "缺少 style 配置".to_string())?;
+        (
+            RenderSourceInput::OdCompiled(Box::new(OdCompileSource {
+                doc,
+                style,
+                workspace_root: req.workspace_root,
+                od_path: req.od_path,
+            })),
+            req.fields.unwrap_or(RenderFieldsMode::None),
+        )
+    };
+
+    Ok(ValidatedRenderSpec {
+        doc_key,
+        request_id: req.request_id,
+        source,
+        markup,
+        fields,
+        timeout_ms,
+    })
+}
+
+pub(super) async fn prepare_docx_bytes_offloaded(
+    source: &RenderSourceInput,
+) -> Result<PreparedDocx, String> {
+    match source {
+        RenderSourceInput::ExternalDocx { path } => {
+            let p = PathBuf::from(path);
+            tokio::task::spawn_blocking(move || {
+                let meta = fs::metadata(&p)
+                    .map_err(|e| format!("无法访问源 .docx 文件 {}: {e}", p.to_string_lossy()))?;
+                if !meta.is_file() {
+                    return Err(format!(
+                        "路径不是有效的 .docx 文件: {}",
+                        p.to_string_lossy()
+                    ));
+                }
+                if meta.len() > MAX_EXTERNAL_DOCX_BYTES {
+                    return Err(format!(
+                        ".docx 文件超过允许上限 ({} > {} bytes)",
+                        meta.len(),
+                        MAX_EXTERNAL_DOCX_BYTES
+                    ));
+                }
+                inspect_docx_file_header(&p)?;
+                let bytes = fs::read(&p).map_err(|e| format!("读取 .docx 失败: {e}"))?;
+                inspect_docx_magic_bytes(&bytes)?;
+                let sha256 = sha256_hex(&bytes);
+                Ok(PreparedDocx {
+                    bytes: None,
+                    existing_path: Some(p),
+                    sha256,
+                })
+            })
+            .await
+            .map_err(|e| format!("预处理外部 .docx 任务失败: {e}"))?
+        }
+        RenderSourceInput::OdCompiled(inner) => {
+            let doc_c = inner.doc.clone();
+            let style_c = inner.style.clone();
+            let ws_c = inner.workspace_root.clone();
+            let od_c = inner.od_path.clone();
+            tokio::task::spawn_blocking(move || {
+                let assets_map = match od_c.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(p) if Path::new(p).is_file() => {
+                        Some(od_format::load_od_assets_map(Path::new(p))?)
+                    }
+                    _ => None,
+                };
+                let base_dir = ws_c
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(Path::new);
+                let bytes = compile_docx_bytes_with_assets(
+                    &doc_c,
+                    &style_c,
+                    base_dir,
+                    assets_map.as_ref(),
+                )?;
+                let sha256 = sha256_hex(&bytes);
+                Ok(PreparedDocx {
+                    bytes: Some(bytes),
+                    existing_path: None,
+                    sha256,
+                })
+            })
+            .await
+            .map_err(|e| format!("编译 .od 预览 .docx 任务失败: {e}"))?
+        }
+    }
+}
