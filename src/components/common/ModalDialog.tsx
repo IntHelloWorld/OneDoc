@@ -180,13 +180,13 @@ export function ModalDialog({
       aria-modal="true"
       aria-labelledby={ariaLabelledBy}
       aria-label={ariaLabel}
-      className={`fixed inset-0 ${LAYER_Z_CLASS[layer]} bg-zinc-950/35 backdrop-blur-xs flex items-center justify-center p-4 ${
+      className={`fixed inset-0 ${LAYER_Z_CLASS[layer]} bg-[rgba(15,23,42,0.25)] backdrop-blur-[1.5px] flex items-center justify-center p-4 ${
         backdropClassName ?? ""
       }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${SIZE_MAX_WIDTH_CLASS[size]} bg-white rounded-2xl border border-zinc-200/85 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.2)] overflow-hidden animate-float-in ${
+        className={`w-full ${SIZE_MAX_WIDTH_CLASS[size]} bg-white rounded-xl border border-[rgba(15,23,42,0.06)] shadow-[0_20px_48px_-12px_rgba(15,23,42,0.22),0_8px_20px_-8px_rgba(15,23,42,0.10)] overflow-hidden animate-float-in ${
           panelClassName ?? ""
         }`}
       >

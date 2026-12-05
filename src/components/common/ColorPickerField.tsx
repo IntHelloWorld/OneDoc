@@ -43,7 +43,7 @@ const POPOVER_WIDTH = 262;
 const VIEWPORT_MARGIN = 8;
 const TRIGGER_GAP = 6;
 const TRANSPARENT_CHECKERBOARD =
-  "repeating-conic-gradient(#e4e4e7 0% 25%, #ffffff 0% 50%) 50% / 8px 8px";
+  "repeating-conic-gradient(#e2e8f0 0% 25%, #ffffff 0% 50%) 50% / 8px 8px";
 
 function SwatchCell({
   hex,
@@ -65,12 +65,12 @@ function SwatchCell({
       aria-pressed={selected}
       onClick={() => onSelect(hex)}
       style={{ backgroundColor: hex }}
-      className={`relative w-5 h-5 rounded-[4px] transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+      className={`relative w-5 h-5 rounded-[5px] transition-transform duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
         selected
-          ? "ring-2 ring-indigo-600 ring-offset-1 ring-offset-white scale-110 z-10 border border-black/20"
+          ? "ring-2 ring-[#2563EB] ring-offset-1 ring-offset-white scale-110 z-10 border border-[rgba(15,23,42,0.2)]"
           : light
-            ? "border border-zinc-300 hover:scale-110 hover:border-zinc-400 hover:z-10"
-            : "border border-black/15 hover:scale-110 hover:border-black/35 hover:z-10"
+            ? "border border-[#CBD5E1] hover:scale-110 hover:border-[#94A3B8] hover:z-10"
+            : "border border-[rgba(15,23,42,0.16)] hover:scale-110 hover:border-[rgba(15,23,42,0.35)] hover:z-10"
       }`}
     />
   );
@@ -95,7 +95,7 @@ function SwatchGridSection({
   if (items.length === 0) return null;
   return (
     <div>
-      <div className="text-[10.5px] font-medium text-zinc-400 mb-1.5">
+      <div className="text-[10.5px] font-medium text-[#94A3B8] mb-1.5">
         {title}
       </div>
       <div className="grid grid-cols-10 gap-1">
@@ -427,7 +427,7 @@ export function ColorPickerField({
                     visibility: "hidden",
                   }
             }
-            className={`z-[70] bg-white rounded-xl border border-zinc-200/90 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18),0_2px_8px_-2px_rgba(15,23,42,0.06)] p-3 space-y-2.5 overflow-y-auto select-none ${
+            className={`z-[70] bg-white rounded-xl border border-[rgba(15,23,42,0.08)] shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18),0_2px_8px_-2px_rgba(15,23,42,0.06)] p-3 space-y-2.5 overflow-y-auto select-none ${
               popoverPos ? "animate-float-in" : ""
             }`}
           >
@@ -442,21 +442,21 @@ export function ColorPickerField({
                 title={`自动（黑色 ${AUTO_SWATCH.hex}）`}
                 aria-pressed={normalizedValue === AUTO_SWATCH.hex}
                 onClick={() => handleSelectHex(AUTO_SWATCH.hex)}
-                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-xs font-medium transition-colors duration-150 cursor-pointer ${
                   normalizedValue === AUTO_SWATCH.hex
-                    ? "bg-indigo-50/80 border-indigo-400 text-indigo-950 ring-1 ring-indigo-500/20"
-                    : "bg-zinc-50/80 hover:bg-zinc-100 border-zinc-200/80 text-zinc-700"
+                    ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8] ring-1 ring-[#2563EB]/20"
+                    : "bg-[#FAFBFC] hover:bg-[#EEF1F5] border-[rgba(15,23,42,0.08)] text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
                 <span className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className="w-3.5 h-3.5 rounded-[3px] border border-black/20 shrink-0"
+                    className="w-3.5 h-3.5 rounded-full border border-[rgba(15,23,42,0.2)] shrink-0"
                     style={{ backgroundColor: AUTO_SWATCH.hex }}
                   />
                   <span className="truncate">自动</span>
                 </span>
                 {!allowTransparent && (
-                  <span className="text-[10.5px] font-mono text-zinc-400 tabular-nums shrink-0">
+                  <span className="text-[10.5px] font-mono text-[#94A3B8] tabular-nums shrink-0">
                     {AUTO_SWATCH.hex}
                   </span>
                 )}
@@ -468,14 +468,14 @@ export function ColorPickerField({
                   title="无填充 (transparent)"
                   aria-pressed={isTransparent}
                   onClick={handleSelectTransparent}
-                  className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-xs font-medium transition-colors duration-150 cursor-pointer ${
                     isTransparent
-                      ? "bg-indigo-50/80 border-indigo-400 text-indigo-950 ring-1 ring-indigo-500/20"
-                      : "bg-zinc-50/80 hover:bg-zinc-100 border-zinc-200/80 text-zinc-700"
+                      ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8] ring-1 ring-[#2563EB]/20"
+                      : "bg-[#FAFBFC] hover:bg-[#EEF1F5] border-[rgba(15,23,42,0.08)] text-[#475569] hover:text-[#0F172A]"
                   }`}
                 >
                   <span
-                    className="w-3.5 h-3.5 rounded-[3px] border border-zinc-300 shrink-0"
+                    className="w-3.5 h-3.5 rounded-full border border-[#CBD5E1] shrink-0"
                     style={{ background: TRANSPARENT_CHECKERBOARD }}
                   />
                   <span className="truncate">无填充</span>
@@ -516,17 +516,17 @@ export function ColorPickerField({
             />
 
             {/* ⑥ 更多颜色… */}
-            <div className="pt-2 border-t border-zinc-200/75">
+            <div className="pt-2 border-t border-[rgba(15,23,42,0.06)]">
               <button
                 type="button"
                 onClick={handleOpenMoreColors}
-                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-[#475569] hover:bg-[#EEF1F5] hover:text-[#0F172A] transition-colors duration-150 cursor-pointer"
               >
                 <span className="flex items-center gap-1.5">
-                  <Palette className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <Palette className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
                   <span>更多颜色…</span>
                 </span>
-                <span className="text-[10.5px] font-mono text-zinc-400 tabular-nums">
+                <span className="text-[10.5px] font-mono text-[#94A3B8] tabular-nums">
                   {pickerHex}
                 </span>
               </button>
@@ -541,16 +541,16 @@ export function ColorPickerField({
       {label && (
         <label
           htmlFor={inputId}
-          className="block text-[11px] text-zinc-500 mb-1"
+          className="block text-[11px] font-medium text-[#475569] mb-1"
         >
           {label}
         </label>
       )}
       <div
-        className={`relative flex items-center gap-1.5 rounded-lg px-1.5 py-1 border transition-all ${
+        className={`relative flex items-center gap-1.5 rounded-lg px-1.5 py-1 border transition-all duration-150 ${
           disabled
-            ? "bg-zinc-50 border-zinc-200/75 opacity-60 cursor-not-allowed"
-            : "bg-white border-zinc-200/90 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10"
+            ? "bg-[#FAFBFC] border-[rgba(15,23,42,0.06)] opacity-60 cursor-not-allowed"
+            : "bg-white border-[rgba(15,23,42,0.10)] focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/12"
         }`}
       >
         <button
@@ -562,26 +562,20 @@ export function ColorPickerField({
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={handleTogglePopover}
-          className={`relative w-5 h-5 rounded-md overflow-hidden shrink-0 shadow-2xs transition-all ${
-            disabled
-              ? "cursor-not-allowed"
-              : "cursor-pointer hover:ring-2 hover:ring-indigo-500/20"
-          } ${
-            open
-              ? "border border-indigo-400 ring-2 ring-indigo-500/25"
-              : isTransparent || triggerLight || !normalizedValue
-                ? "border border-zinc-300"
-                : "border border-zinc-200/90"
-          }`}
+          className={`relative w-5 h-5 rounded-full p-[1.5px] bg-white shrink-0 transition-all duration-150 ${
+            disabled ? "cursor-not-allowed" : "cursor-pointer hover:ring-2 hover:ring-[#2563EB]/20"
+          } ${open ? "border border-[#2563EB] ring-2 ring-[#2563EB]/25" : "border border-[#CBD5E1]"}`}
         >
           <span
-            className="absolute inset-0"
+            className={`block w-full h-full rounded-full ${
+              isTransparent || triggerLight || !normalizedValue
+                ? "ring-1 ring-inset ring-[rgba(15,23,42,0.12)]"
+                : ""
+            }`}
             style={
               isTransparent
                 ? { background: TRANSPARENT_CHECKERBOARD }
-                : normalizedValue
-                  ? { backgroundColor: normalizedValue }
-                  : { backgroundColor: "#F4F4F5" }
+                : { backgroundColor: normalizedValue ?? "#EEF1F5" }
             }
           />
         </button>
@@ -609,7 +603,7 @@ export function ColorPickerField({
           placeholder={allowTransparent ? "#1E3A8A / transparent" : "#1E293B"}
           spellCheck={false}
           autoComplete="off"
-          className="w-full min-w-0 text-xs font-mono text-zinc-800 bg-transparent outline-none tabular-nums select-text disabled:cursor-not-allowed"
+          className="w-full min-w-0 text-xs font-mono text-[#0F172A] bg-transparent outline-none tabular-nums select-text disabled:cursor-not-allowed"
         />
       </div>
       {popoverNode}

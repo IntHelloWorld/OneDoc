@@ -1,12 +1,24 @@
 // @vitest-environment happy-dom
+import fs from "node:fs";
+import path from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ColorPickerField } from "../ColorPickerField";
 import {
   FormField,
   FormSection,
   ToggleSwitch,
+  UI_BTN_COBALT_CLS,
+  UI_BTN_DANGER_CLS,
+  UI_BTN_GHOST_CLS,
+  UI_BTN_PRIMARY_CLS,
+  UI_BTN_SECONDARY_CLS,
+  UI_BTN_SOFT_COBALT_CLS,
+  UI_INPUT_CLS,
+  UI_SELECT_CLS,
   UnitNumberInput,
 } from "../FormControls";
 import {
@@ -26,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   resetModalStackForTests();
   document.body.innerHTML = "";
 });
@@ -256,5 +269,173 @@ describe("common/FormControls, ReadOnlyExternalNotice & ToastViewport", () => {
     );
     expect(toastHtml).toContain('role="status"');
     expect(toastHtml).toContain("保存成功");
+    expect(toastHtml).toContain("bg-white");
+    expect(toastHtml).toContain('stroke-width="1.5"');
+    expect(toastHtml).not.toMatch(/bg-zinc-900|indigo|violet/);
+
+    const infoToastHtml = renderToStaticMarkup(
+      createElement(ToastViewport, {
+        toast: { id: "t-2", type: "info", text: "已应用样式" },
+        onDismiss: () => {},
+      })
+    );
+    expect(infoToastHtml).toContain("#2563EB");
+    expect(infoToastHtml).not.toMatch(/bg-zinc-900|indigo|violet/);
+  });
+
+  it("enforces Porcelain Azure v2 cobalt primary CTA and zero pitch-black/indigo/violet tokens", () => {
+    expect(UI_BTN_PRIMARY_CLS).toBe(UI_BTN_COBALT_CLS);
+    expect(UI_BTN_PRIMARY_CLS).toContain("rounded-lg");
+    expect(UI_BTN_PRIMARY_CLS).toContain("#3B82F6");
+    expect(UI_BTN_PRIMARY_CLS).toContain("#2563EB");
+    expect(UI_BTN_PRIMARY_CLS).toContain("#1D4ED8");
+
+    const allControlClasses = [
+      UI_INPUT_CLS,
+      UI_SELECT_CLS,
+      UI_BTN_PRIMARY_CLS,
+      UI_BTN_COBALT_CLS,
+      UI_BTN_SOFT_COBALT_CLS,
+      UI_BTN_GHOST_CLS,
+      UI_BTN_SECONDARY_CLS,
+      UI_BTN_DANGER_CLS,
+    ].join(" ");
+    expect(allControlClasses).not.toMatch(
+      /bg-zinc-900|bg-black|bg-\[#0F172A\]|indigo|violet|purple/i
+    );
+    expect(UI_INPUT_CLS).toContain("rounded-lg");
+    expect(UI_SELECT_CLS).toContain("rounded-lg");
+    expect(UI_BTN_SOFT_COBALT_CLS).toContain("#EFF6FF");
+
+    const toggleHtml = renderToStaticMarkup(
+      createElement(ToggleSwitch, {
+        checked: true,
+        label: "启用",
+        onChange: () => {},
+      })
+    );
+    expect(toggleHtml).toContain("#2563EB");
+    expect(toggleHtml).not.toMatch(/indigo|violet/);
+  });
+
+  it("renders ModalDialog with opaque 12px-rounded shell and whisper hairline border", () => {
+    const { container } = render(
+      createElement(ModalDialog, {
+        open: true,
+        onClose: () => {},
+        ariaLabel: "Porcelain Modal",
+        children: createElement("div", null, "Modal Body"),
+      })
+    );
+    const dialog = screen.getByRole("dialog", { name: "Porcelain Modal" });
+    const panel = dialog.firstElementChild as HTMLElement;
+    expect(panel.className).toContain("bg-white");
+    expect(panel.className).toContain("rounded-xl");
+    expect(panel.className).toContain("rgba(15,23,42,0.06)");
+    expect(container.innerHTML).not.toMatch(/rounded-2xl|bg-zinc-950/);
+  });
+});
+
+describe("common/ColorPickerField: circular swatch, cobalt popover & Escape capture", () => {
+  it("renders a 20px circular swatch with white inner gap + slate ring, cobalt popover, and Escape capture", () => {
+    const onChange = vi.fn();
+    render(
+      createElement(ColorPickerField, {
+        label: "标题颜色",
+        value: "#1E293B",
+        onChange,
+      })
+    );
+
+    const trigger = screen.getByRole("button", { name: /标题颜色/ });
+    expect(trigger.className).toContain("w-5");
+    expect(trigger.className).toContain("h-5");
+    expect(trigger.className).toContain("rounded-full");
+    expect(trigger.className).toContain("p-[1.5px]");
+    expect(trigger.className).toContain("bg-white");
+    expect(trigger.className).toContain("border-[#CBD5E1]");
+    expect(trigger.className).not.toMatch(/indigo|violet/);
+
+    const innerDot = trigger.firstElementChild as HTMLElement;
+    expect(innerDot.className).toContain("rounded-full");
+    expect(["#1E293B", "rgb(30, 41, 59)"]).toContain(
+      innerDot.style.backgroundColor
+    );
+
+    const nativePicker = document.querySelector(
+      'input[type="color"]'
+    ) as HTMLInputElement;
+    expect(nativePicker).toBeTruthy();
+
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+      top: 120,
+      left: 200,
+      right: 220,
+      bottom: 140,
+      width: 20,
+      height: 20,
+      x: 200,
+      y: 120,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(trigger);
+    const popover = screen.getByRole("dialog", { name: "调色板" });
+    expect(popover).toBeTruthy();
+    expect(popover.innerHTML).not.toMatch(/indigo|violet/);
+    expect(popover.innerHTML).toContain("#2563EB");
+
+    const escEvt = new KeyboardEvent("keydown", {
+      key: "Escape",
+      cancelable: true,
+      bubbles: true,
+    });
+    act(() => {
+      window.dispatchEvent(escEvt);
+    });
+    expect(escEvt.defaultPrevented).toBe(true);
+    expect(screen.queryByRole("dialog", { name: "调色板" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe("src/index.css: Porcelain Azure v2 tokens, motion & print contract", () => {
+  it("defines Porcelain Azure v2 tokens, reduced-motion guard, and preserves print classes", () => {
+    const cssPath = path.resolve(__dirname, "../../../index.css");
+    const css = fs.readFileSync(cssPath, "utf8");
+
+    for (const token of [
+      "--surface-canvas: #f2f4f7;",
+      "--surface-shell: #fafbfc;",
+      "--surface-elevated: #ffffff;",
+      "--border-hairline: rgba(15, 23, 42, 0.06);",
+      "--ink-primary: #0f172a;",
+      "--ink-secondary: #475569;",
+      "--ink-muted: #94a3b8;",
+      "--accent-cobalt: #2563eb;",
+      "--accent-cobalt-top: #3b82f6;",
+      "--accent-sky: #38bdf8;",
+      "--diff-insert-fg: #0e7a5f;",
+      "--diff-insert-bg: #e3f6ef;",
+      "--diff-delete-fg: #c2253a;",
+      "--diff-delete-bg: #fdecee;",
+      "rgba(56, 189, 248, 0.16)",
+      ".onedoc-cobalt-cta",
+      ".onedoc-sheet-shadow",
+      ".ai-luminous-rim",
+      ".animate-lens-pop",
+      "ai-streaming-sheen 2.4s",
+      "@media (prefers-reduced-motion: reduce)",
+      "@media print",
+      ".no-print",
+      ".onedoc-print-desk",
+      ".onedoc-print-scale-box",
+      ".onedoc-print-zoom-wrap",
+      ".onedoc-print-sheet",
+    ]) {
+      expect(css).toContain(token);
+    }
+
+    expect(css).not.toMatch(/#4f46e5|rgba\(79,\s*70,\s*229|rgba\(99,\s*102,\s*241/i);
   });
 });

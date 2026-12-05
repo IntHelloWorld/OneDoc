@@ -35,41 +35,41 @@ export function ToastViewport({
       }`}
     >
       <div
-        className={`pointer-events-auto animate-toast-in flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-xl bg-zinc-900/95 backdrop-blur-md text-zinc-50 border shadow-[0_12px_32px_-8px_rgba(15,23,42,0.35),0_1px_3px_rgba(15,23,42,0.2)] text-xs font-medium ${
+        className={`pointer-events-auto animate-toast-in flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-xl bg-white text-[#0F172A] border shadow-[0_4px_16px_-2px_rgba(15,23,42,0.10),0_12px_28px_-8px_rgba(15,23,42,0.12)] text-xs font-medium ${
           toast.type === "error"
-            ? "border-rose-500/35"
+            ? "border-[#C2253A]/20"
             : toast.type === "success"
-            ? "border-emerald-500/25"
-            : "border-zinc-700/80"
+            ? "border-[#0E7A5F]/20"
+            : "border-[rgba(15,23,42,0.08)]"
         }`}
       >
         <span
           className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
             toast.type === "success"
-              ? "bg-emerald-500/15 text-emerald-400"
+              ? "bg-[#E3F6EF] text-[#0E7A5F]"
               : toast.type === "error"
-              ? "bg-rose-500/15 text-rose-400"
-              : "bg-indigo-500/20 text-indigo-300"
+              ? "bg-[#FDECEE] text-[#C2253A]"
+              : "bg-[#EFF6FF] text-[#2563EB]"
           }`}
         >
           {toast.type === "success" ? (
-            <CheckCircle2 className="w-3.5 h-3.5" />
+            <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
           ) : toast.type === "error" ? (
-            <AlertCircle className="w-3.5 h-3.5" />
+            <AlertCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
           ) : (
-            <Info className="w-3.5 h-3.5" />
+            <Info className="w-3.5 h-3.5" strokeWidth={1.5} />
           )}
         </span>
-        <span className="max-w-md truncate leading-snug text-zinc-100">
+        <span className="max-w-md truncate leading-snug text-[#0F172A]">
           {toast.text}
         </span>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="关闭通知"
-          className="ml-0.5 p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          className="ml-0.5 p-1 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer shrink-0"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
       </div>
     </div>

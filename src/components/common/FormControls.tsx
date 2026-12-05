@@ -1,19 +1,27 @@
 import type { ReactNode } from "react";
 
 export const UI_INPUT_CLS =
-  "w-full px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 transition-all select-text";
+  "w-full px-2.5 py-1.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] bg-white border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 transition-all duration-150 select-text";
 
 export const UI_SELECT_CLS =
-  "w-full px-2.5 py-1.5 text-xs text-zinc-900 bg-white border border-zinc-200/90 rounded-lg outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/10 transition-all cursor-pointer";
+  "w-full px-2.5 py-1.5 pr-7 text-xs text-[#0F172A] bg-white border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 transition-all duration-150 cursor-pointer";
 
-export const UI_BTN_PRIMARY_CLS =
-  "inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-50 transition-colors shadow-2xs cursor-pointer";
+export const UI_BTN_COBALT_CLS =
+  "onedoc-cobalt-cta inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-[linear-gradient(180deg,#3B82F6_0%,#2563EB_100%)] hover:bg-[linear-gradient(180deg,#2563EB_0%,#1D4ED8_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_1px_2px_rgba(37,99,235,0.18),0_4px_12px_-2px_rgba(37,99,235,0.22)] disabled:opacity-45 disabled:pointer-events-none transition-all duration-150 cursor-pointer";
+
+export const UI_BTN_PRIMARY_CLS = UI_BTN_COBALT_CLS;
+
+export const UI_BTN_SOFT_COBALT_CLS =
+  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] disabled:opacity-45 disabled:pointer-events-none transition-colors duration-150 cursor-pointer";
+
+export const UI_BTN_GHOST_CLS =
+  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-40 disabled:pointer-events-none transition-colors duration-150 cursor-pointer";
 
 export const UI_BTN_SECONDARY_CLS =
-  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-700 bg-white hover:bg-zinc-50 border border-zinc-200/90 disabled:opacity-40 transition-colors cursor-pointer";
+  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#0F172A] bg-[#FAFBFC] hover:bg-[#EEF1F5] border border-[rgba(15,23,42,0.08)] disabled:opacity-40 disabled:pointer-events-none transition-colors duration-150 cursor-pointer";
 
 export const UI_BTN_DANGER_CLS =
-  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 bg-rose-50/80 hover:bg-rose-100 border border-rose-200/75 disabled:opacity-40 transition-colors cursor-pointer";
+  "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#C2253A] bg-[#FDECEE] hover:bg-[#FADADD] border border-[#F5C2C8] disabled:opacity-40 disabled:pointer-events-none transition-colors duration-150 cursor-pointer";
 
 export interface FormSectionProps {
   title: string;
@@ -32,17 +40,17 @@ export function FormSection({
 }: FormSectionProps) {
   return (
     <section
-      className={`rounded-xl border border-zinc-200/80 bg-white p-4 space-y-3 ${
+      className={`rounded-xl border border-[rgba(15,23,42,0.06)] bg-white p-4 space-y-3 ${
         className ?? ""
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-xs font-semibold text-zinc-900 tracking-tight">
+          <h3 className="text-xs font-semibold text-[#0F172A] tracking-tight">
             {title}
           </h3>
           {description && (
-            <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+            <p className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
               {description}
             </p>
           )}
@@ -75,15 +83,15 @@ export function FormField({
     <div className={`space-y-1 ${className ?? ""}`}>
       <label
         htmlFor={htmlFor}
-        className="block text-[11px] font-medium text-zinc-600"
+        className="block text-[11px] font-medium text-[#475569]"
       >
         {label}
       </label>
       {children}
       {error ? (
-        <p className="text-[11px] text-rose-600 leading-snug">{error}</p>
+        <p className="text-[11px] text-[#C2253A] leading-snug">{error}</p>
       ) : hint ? (
-        <p className="text-[11px] text-zinc-400 leading-snug">{hint}</p>
+        <p className="text-[11px] text-[#94A3B8] leading-snug">{hint}</p>
       ) : null}
     </div>
   );
@@ -113,13 +121,13 @@ export function ToggleSwitch({
           {label && (
             <label
               htmlFor={id}
-              className="block text-xs font-medium text-zinc-800 cursor-pointer"
+              className="block text-xs font-medium text-[#0F172A] cursor-pointer"
             >
               {label}
             </label>
           )}
           {description && (
-            <p className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+            <p className="text-[11px] text-[#475569] mt-0.5 leading-snug">
               {description}
             </p>
           )}
@@ -132,14 +140,14 @@ export function ToggleSwitch({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 focus-visible:ring-offset-1 disabled:opacity-40 disabled:cursor-not-allowed ${
           checked
-            ? "bg-indigo-600 border-indigo-600"
-            : "bg-zinc-200 border-zinc-300/80"
+            ? "bg-[#2563EB] border-[#2563EB]"
+            : "bg-[#E2E8F0] border-[#CBD5E1]"
         }`}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-2xs transition-transform ${
+          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-2xs transition-transform duration-150 ${
             checked ? "translate-x-4" : "translate-x-0.5"
           }`}
         />
@@ -172,7 +180,7 @@ export function UnitNumberInput({
   ariaLabel,
 }: UnitNumberInputProps) {
   return (
-    <div className="flex items-center bg-white border border-zinc-200/90 rounded-lg focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10 transition-all overflow-hidden">
+    <div className="flex items-center bg-white border border-[rgba(15,23,42,0.10)] rounded-lg focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/12 transition-all duration-150 overflow-hidden">
       <input
         id={id}
         type="number"
@@ -183,9 +191,9 @@ export function UnitNumberInput({
         aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full min-w-0 px-2.5 py-1.5 text-xs text-zinc-900 tabular-nums outline-none bg-transparent disabled:text-zinc-400"
+        className="w-full min-w-0 px-2.5 py-1.5 text-xs text-[#0F172A] tabular-nums outline-none bg-transparent disabled:text-[#94A3B8]"
       />
-      <span className="px-2 py-1.5 text-[10.5px] font-medium text-zinc-400 bg-zinc-50/90 border-l border-zinc-200/60 select-none shrink-0">
+      <span className="px-2 py-1.5 text-[10.5px] font-mono font-medium text-[#64748B] bg-[#FAFBFC] border-l border-[rgba(15,23,42,0.06)] select-none shrink-0">
         {unit}
       </span>
     </div>

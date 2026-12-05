@@ -2,15 +2,34 @@
 
 :root {
   color-scheme: light;
-  --surface-shell: #fafafb;
+  --surface-canvas: #f2f4f7;
+  --surface-shell: #fafbfc;
   --surface-elevated: #ffffff;
-  --surface-canvas: #f2f3f5;
-  --border-hairline: rgba(228, 228, 231, 0.75);
-  --ink-primary: #18181b;
-  --ink-secondary: #52525b;
-  --ink-muted: #a1a1aa;
-  --accent-ai: #4f46e5;
-  --accent-ai-soft: rgba(79, 70, 229, 0.1);
+  --surface-active: #eef1f5;
+  --border-hairline: rgba(15, 23, 42, 0.06);
+  --border-control: rgba(15, 23, 42, 0.1);
+  --ink-primary: #0f172a;
+  --ink-secondary: #475569;
+  --ink-icon: #64748b;
+  --ink-muted: #94a3b8;
+  --accent-cobalt: #2563eb;
+  --accent-cobalt-top: #3b82f6;
+  --accent-cobalt-hover: #1d4ed8;
+  --accent-sky: #38bdf8;
+  --accent-ai: #2563eb;
+  --accent-ai-soft: rgba(37, 99, 235, 0.08);
+  --accent-ai-mist: rgba(37, 99, 235, 0.06);
+  --accent-ai-mist-fg: #3b5bdb;
+  --accent-soft-cobalt-bg: #eff6ff;
+  --accent-soft-cobalt-fg: #1d4ed8;
+  --accent-soft-cobalt-border: #bfdbfe;
+  --selection-sky: rgba(56, 189, 248, 0.16);
+  --diff-insert-fg: #0e7a5f;
+  --diff-insert-bg: #e3f6ef;
+  --diff-delete-fg: #c2253a;
+  --diff-delete-bg: #fdecee;
+  --warning-fg: #b45309;
+  --warning-bg: #fef3c7;
 }
 
 html,
@@ -20,7 +39,7 @@ body,
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: var(--surface-shell);
+  background-color: var(--surface-canvas);
   color: var(--ink-primary);
   font-family:
     "Inter",
@@ -36,14 +55,14 @@ body,
 }
 
 ::selection {
-  background-color: rgba(99, 102, 241, 0.15);
+  background-color: var(--selection-sky);
   color: inherit;
 }
 
 /* Ultra-thin quiet scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(161, 161, 170, 0.35) transparent;
+  scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -56,24 +75,112 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.28);
+  background: rgba(15, 23, 42, 0.12);
   border-radius: 9999px;
   transition: background-color 150ms ease;
 }
 
 *:hover::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.42);
+  background: rgba(15, 23, 42, 0.18);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.6);
+  background: rgba(15, 23, 42, 0.28);
 }
 
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* Subtle UI motion */
+/* Porcelain Azure v2 elevation, AI rim & Cobalt CTA primitives */
+@layer components {
+  .onedoc-cobalt-cta {
+    background: linear-gradient(
+      180deg,
+      var(--accent-cobalt-top) 0%,
+      var(--accent-cobalt) 100%
+    );
+    color: #ffffff;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 1px 2px rgba(37, 99, 235, 0.18),
+      0 4px 12px -2px rgba(37, 99, 235, 0.22);
+    transition:
+      background 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 150ms ease,
+      transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .onedoc-cobalt-cta:hover:not(:disabled) {
+    background: linear-gradient(
+      180deg,
+      var(--accent-cobalt) 0%,
+      var(--accent-cobalt-hover) 100%
+    );
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      0 2px 4px rgba(29, 78, 216, 0.22),
+      0 6px 16px -2px rgba(37, 99, 235, 0.28);
+  }
+
+  .onedoc-sheet-shadow {
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.05),
+      0 1px 3px rgba(15, 23, 42, 0.05),
+      0 12px 32px -12px rgba(15, 23, 42, 0.1);
+  }
+
+  .onedoc-lens-elevation {
+    box-shadow:
+      0 4px 16px -2px rgba(15, 23, 42, 0.1),
+      0 0 0 1px var(--border-hairline);
+  }
+
+  .onedoc-modal-shadow {
+    box-shadow:
+      0 0 0 1px var(--border-hairline),
+      0 20px 48px -12px rgba(15, 23, 42, 0.22),
+      0 8px 20px -8px rgba(15, 23, 42, 0.1);
+  }
+
+  .ai-luminous-rim {
+    position: relative;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+  }
+
+  .ai-luminous-rim::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(
+      135deg,
+      var(--accent-cobalt) 0%,
+      var(--accent-sky) 100%
+    );
+    -webkit-mask:
+      linear-gradient(#ffffff 0 0) content-box,
+      linear-gradient(#ffffff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  .ai-streaming-rim::before {
+    background: linear-gradient(
+      135deg,
+      var(--accent-cobalt) 0%,
+      var(--accent-sky) 50%,
+      var(--accent-cobalt) 100%
+    );
+    background-size: 200% 200%;
+    animation: ai-streaming-sheen 2.4s ease-in-out infinite;
+  }
+}
+
+/* Restrained UI motion */
 @keyframes toast-enter {
   from {
     opacity: 0;
@@ -96,6 +203,17 @@ body,
   }
 }
 
+@keyframes lens-pop {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes ai-pulse {
   0%,
   100% {
@@ -103,6 +221,18 @@ body,
   }
   50% {
     opacity: 0.45;
+  }
+}
+
+@keyframes ai-streaming-sheen {
+  0%,
+  100% {
+    background-position: 0% 50%;
+    opacity: 0.88;
+  }
+  50% {
+    background-position: 100% 50%;
+    opacity: 1;
   }
 }
 
@@ -114,8 +244,40 @@ body,
   animation: float-in 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.animate-lens-pop {
+  animation: lens-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .animate-ai-pulse {
   animation: ai-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.animate-ai-streaming {
+  animation: ai-streaming-sheen 2.4s ease-in-out infinite;
+}
+
+.onedoc-hover-transition {
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in,
+  .animate-float-in,
+  .animate-lens-pop,
+  .animate-ai-pulse,
+  .animate-ai-streaming,
+  .ai-streaming-rim::before {
+    animation: none !important;
+  }
+
+  .onedoc-hover-transition,
+  .onedoc-cobalt-cta {
+    transition: none !important;
+  }
 }
 
 @media print {
