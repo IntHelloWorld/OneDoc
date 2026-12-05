@@ -58,12 +58,13 @@
 - **Claimed At**：`2026-12-06T02:09:20+08:00`
 - **Branch / Base SHA / Worktree**：`main` (`3de441e` from `2c1487e`, `0992ca2` + `3de441e`)
 - **Modified / Uncommitted**：无（已合入 `main`）
-- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 WebView2 CDP（PASS，证据存 `.agent-acceptance/2026-12-06-E06-T04/`）
+- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 CDP（PASS，`.agent-acceptance/2026-12-06-E06-T04/`）+ Tier 2 CDP（PASS，`.agent-acceptance/2026-12-06-E06/`）
 - **Blocker**：无
-- **Next First Action**：`E06-T01`–`E06-T04` 全部落地 `main`，进入 `E06` **Tier 2** 全链路桌面视觉验收与归档。
+- **Next First Action**：`E06` 已完成 Tier 2 验收并归档至 `.agent-tasks/archive/2026-12-E06-porcelain-azure-ui/`。
 - **Decisions**：`T04` 可与 `T03` 在各自独立 worktree 并行推进，互不修改同一文件；合并 `T04` 后即可安排 `E06` 的 Tier 2 全链路视觉验收与归档。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E06-porcelain-azure-ui` 展开）。
 - `2026-12-06`：完成 `StyleStudioModal`、`SettingsModal`（含 `ProviderMicroIcon` 几何厂商微标、4 档思考深度控制器与真实本地配置说明）、外部 `.docx`/`.pdf` Chrome、`LiveOdDocxChrome` 与 `UnsavedChangesModal` 焕新及宽度覆写修复（`0992ca2` + `3de441e [fix] enforce SettingsModal and DocxConvertModal width overrides`）并落地 `main`（同时于 `51f950d` 同步登记 `ProviderMicroIcon.tsx` 至 `FRONTEND_AND_STATE.md`）。`npm run verify` 全绿（36 Vitest 文件 / 242 测试、33 Sidecar + RPC smoke、53 集成测试、180 模块 `check:cycles` 0 环/0 违规、144 Rust 单元 + 16 契约套件、clippy 0 警告、`check:docs` `INV-1`–`INV-8` 全通）；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`1440x900`）验证 `StyleStudioModal` + 嵌套 `StyleRoleMappingModal` `Escape` 逐层关闭、`940px` `SettingsModal` 及外部 `.docx`/`.pdf` Chrome 全部通过、0 JS/React/IPC 错误，证据存 `.agent-acceptance/2026-12-06-E06-T04/`。
+- `2026-12-06`：`E06` **Tier 2** 全链路桌面验收通过（`abedfc7` 全量 `npm run verify` 全绿；`npm run tauri dev` WebView2 CDP 录制 43 帧连续 `walkthrough.webm`（291,932 B）及 1440x900 四屏对标无损截图、`1280x800` 单行顶栏、4 视图切换（Word 16 真值 PDF）、`StyleRoleMappingModal` `Escape` 栈、`940px` `SettingsModal`、只读 `.docx`/`.pdf` 搜索、`.docx`/修订红线/Word `.pdf` 导出与外部文件系统创建/保存重开/删除 `UnsavedChangesModal` 全流程 0 JS/IPC 错误，完整报告与产物存 `.agent-acceptance/2026-12-06-E06/`）。
