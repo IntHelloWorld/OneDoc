@@ -365,4 +365,69 @@ describe("scripts/verify-docs.mjs", () => {
       expect(badRes.errors.some((e) => e.includes("not an ancestor of HEAD"))).toBe(true);
     });
   });
+
+  it("INV-8 rejects .agent-tasks/ commits on non-main branches while allowing code-only task branches", () => {
+    withTempRepo(
+      {
+        "README.md": "# OneDoc\n",
+        ".agent-tasks/README.md": "# Protocol\n",
+        ".agent-tasks/BOARD.md": [
+          "| ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |",
+          "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
+          "| `E01` | E01 | Epic | `TODO` | - | - | [EPIC.md](./active/E01-git/EPIC.md) |",
+          "| `E01-T01` | Feat | `[feat]` | `TODO` | - | - | [T01-feat-git.md](./active/E01-git/T01-feat-git.md) |",
+          "",
+        ].join("\n"),
+        ".agent-tasks/active/E01-git/EPIC.md": "# E01\n",
+        ".agent-tasks/active/E01-git/T01-feat-git.md":
+          "# T01\n\n## 接力现场（Handoff，暂停时覆盖写）\n- ok\n",
+      },
+      (root) => {
+        const git = (args) =>
+          spawnSync("git", args, { cwd: root, encoding: "utf8" });
+        if (git(["init"]).status !== 0) return;
+        git(["config", "user.email", "test@onedoc.local"]);
+        git(["config", "user.name", "OneDoc Test"]);
+        git(["add", "."]);
+        git(["commit", "-m", "chore: baseline"]);
+        git(["branch", "-M", "main"]);
+
+        expect(git(["checkout", "-b", "task/e01-t01-demo"]).status).toBe(0);
+        fs.writeFileSync(path.join(root, "README.md"), "# OneDoc v2\n", "utf8");
+        git(["add", "README.md"]);
+        git(["commit", "-m", "feat: code only"]);
+
+        const codeOnlyRes = checkInv8TaskWorkspace(root);
+        expect(codeOnlyRes.errors).toEqual([]);
+        expect(codeOnlyRes.status).toBe("pass");
+
+        fs.appendFileSync(
+          path.join(root, ".agent-tasks/BOARD.md"),
+          "",
+          "utf8"
+        );
+        const origBoard = fs.readFileSync(
+          path.join(root, ".agent-tasks/BOARD.md"),
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(root, ".agent-tasks/BOARD.md"),
+          origBoard.replace("| E01 |", "| E01-edited |").replace("| `E01` | E01 |", "| `E01` | E01 edited |"),
+          "utf8"
+        );
+        git(["add", ".agent-tasks/BOARD.md"]);
+        git(["commit", "-m", "chore: bad board edit on branch"]);
+
+        const badBranchRes = checkInv8TaskWorkspace(root);
+        expect(badBranchRes.status).toBe("fail");
+        expect(
+          badBranchRes.errors.some((e) =>
+            e.includes(
+              'non-main branch "task/e01-t01-demo" must not commit changes under .agent-tasks/'
+            )
+          )
+        ).toBe(true);
+      }
+    );
+  });
 });

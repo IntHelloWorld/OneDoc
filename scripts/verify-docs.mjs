@@ -2107,6 +2107,45 @@ export function checkInv8TaskWorkspace(repoRoot) {
     }
   }
 
+  // 6. Forbid committing .agent-tasks/ changes on non-main branches
+  if (gitReady) {
+    const brRes = spawnSync(
+      "git",
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      { cwd: repoRoot, encoding: "utf8" }
+    );
+    const branch = brRes.status === 0 ? brRes.stdout.trim() : "";
+    if (branch && branch !== "HEAD" && branch !== "main") {
+      const hasMain =
+        spawnSync("git", ["rev-parse", "--verify", "main"], {
+          cwd: repoRoot,
+          encoding: "utf8",
+        }).status === 0;
+      if (hasMain) {
+        const baseRes = spawnSync("git", ["merge-base", "HEAD", "main"], {
+          cwd: repoRoot,
+          encoding: "utf8",
+        });
+        const baseSha = baseRes.status === 0 ? baseRes.stdout.trim() : "";
+        if (baseSha) {
+          const diffRes = spawnSync(
+            "git",
+            ["diff", "--name-only", baseSha, "HEAD", "--", ".agent-tasks/"],
+            { cwd: repoRoot, encoding: "utf8" }
+          );
+          const touched =
+            diffRes.status === 0 ? diffRes.stdout.trim() : "";
+          if (touched) {
+            const files = touched.split(/\r?\n/).filter(Boolean).join(", ");
+            errors.push(
+              `INV-8: non-main branch "${branch}" must not commit changes under .agent-tasks/ (${files})`
+            );
+          }
+        }
+      }
+    }
+  }
+
   return {
     id: "INV-8",
     status: errors.length === 0 ? "pass" : "fail",
