@@ -67,7 +67,7 @@
 
 1. **主工作区单写者（Single-Writer）**：并行执行期间，**仅允许主仓库工作目录（Main Checkout）中的主控者/协调会话修改 `.agent-tasks/`**（认领更新 `BOARD.md`、覆盖写 `Handoff`、追加进度日志、执行归档）。所有隔离副本中的并行业务执行者（Worker / Subagent）对 `.agent-tasks/` **一律只读**，严禁在各自工作副本中改写 `BOARD.md` 或回主目录抢写。
 2. **只读基线 + 主控者增量传参**：由于 `.agent-tasks/` 受 Git 跟踪，任意隔离工作副本均可直接只读基线提交里的 `EPIC.md` 与 `T0Y-*.md` 规格；当主工作区在派发后有更新未进入子工作副本基线时，由主控者在派发指令中显式补充最新约束与验收标准。
-3. **隔离提交与落地分离**：子执行者在独立分支/工作区完成代码与验证并向编排通道汇报时，主控者记为 `IN_REVIEW`；待验证通过并**合并/拣选回主工作区目标分支**后，再由主控者记录主干最终落地 Commit SHA 并置为 `DONE`。
+3. **短命分支开发与 `--ff-only` 落地（暂不走外部 PR 审批）**：每个代码型子任务 `T0Y` 从 `main` 切出短命分支 `task/<id>-<slug>`（并行时配独立 worktree）；隔离区完成验证后记为 `IN_REVIEW`，由主控者执行 `git rebase main` → 在最新提交上跑通 `npm run verify` → `git switch main && git merge --ff-only task/<id>-<slug>` → 推送 `main` → 再由主控者记录主干落地 Commit SHA 置为 `DONE`（串行依赖若需提前切叠瓦分支且后续上游改写，可用 `git rebase --update-refs` 同步）。
 4. **过程通道与任务账本分离**：多智能体协作中的高频讨论、评审意见、打回返工与实时进度留在编排框架自身的对话或消息通道中，**不往 `T0Y-*.md` 记流水账**；`.agent-tasks/` 仅记录任务级状态跃迁、关键架构裁决与暂停 `Handoff`。
 
 ---
@@ -90,27 +90,33 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
   git diff --cached --name-only -- .agent-tasks/
   # 必须为空；若非空先撤出任务目录：git restore --staged -- .agent-tasks/
   ```
-- **并行工作分支合入门禁**（将子执行者分支合并/拣选进目标分支前必查）：
+- **并行工作分支合入门禁**（在 `task/<id>-<slug>` 合入 `main` 前必查，且 `INV-8` 会在非 `main` 分支自动拦截）：
   ```powershell
-  git diff <target>...<worker> -- .agent-tasks/
-  # 必须为空，严禁工作分支携带未经单写者审核的看板改动冲突合入
+  git diff --name-only main...task/<id>-<slug> -- .agent-tasks/
+  # 必须为空，严禁在非 main 分支提交任何 .agent-tasks/ 改动
   ```
 
 ### 4.2 何时必须提交 vs 何时不提交
 
-| 触发时机 | 是否自动本地提交 | 标准操作与提交消息格式 |
+| 触发时机 | 是否自动提交与推送 | 标准操作与提交消息格式 |
 | :--- | :---: | :--- |
-| **展开 Epic（`expand`）** | **必须提交** | 拆分建档 `T0Y-*.md`、`BOARD.md` 写入子任务行并置 Epic 为 `TODO` 后，执行两步提交：`chore(tasks): expand E0X-<slug>` |
-| **合入目标分支标 `DONE`** | **必须提交** | 业务 PR 已单独提交并合入目标分支后，获取主干落地 SHA（`<sha7> <提交标题>`），写入 `BOARD.md` 与 `T0Y` 日志，执行两步提交：`chore(tasks): done E0X-T0Y (<sha7>)`；非 PR `[spike]` 写入结论并修订下游后提交 `chore(tasks): done E0X-T0Y (spike)` |
-| **归档 Epic（`archive`）** | **必须提交** | 先用 **`git mv .agent-tasks/active/E0X-<slug> .agent-tasks/archive/<YYYY-MM>-E0X-<slug>`** 保留 Git 重命名历史，同步从 `BOARD.md` 删行后同笔提交：`chore(tasks): archive E0X-<slug>` |
-| **跨会话暂停 / 阻塞交接** | **必须提交** | 会话结束前中断、进入 `BLOCKED`、或需把接力上下文同步给下一会话/机器时，覆盖写 `Handoff` 并提交：`chore(tasks): handoff E0X-T0Y`（或 `block E0X-T0Y`） |
+| **展开 Epic（`expand`）** | **必须提交并推 `main`** | 拆分建档 `T0Y-*.md`、`BOARD.md` 写入子任务行并置 Epic 为 `TODO` 后，执行两步提交：`chore(tasks): expand E0X-<slug>`，跑通 `npm run check:docs` 后按 §4.3 推 `main` |
+| **合入 `main` 标 `DONE`** | **必须提交并推 `main`** | 先让 `task/*` 跑通 `npm run verify` 并 `git merge --ff-only` 落地 `main` 且按 §4.3 推送，获取落地 SHA（`<sha7> <提交标题>`）回填 `BOARD.md` 与 `T0Y` 日志后两步提交：`chore(tasks): done E0X-T0Y (<sha7>)` 并推 `main`；非 PR `[spike]` 写入结论并修订下游后提交 `chore(tasks): done E0X-T0Y (spike)` |
+| **归档 Epic（`archive`）** | **必须提交并推 `main`** | 先用 **`git mv .agent-tasks/active/E0X-<slug> .agent-tasks/archive/<YYYY-MM>-E0X-<slug>`** 保留 Git 重命名历史，同步从 `BOARD.md` 删行后同笔提交：`chore(tasks): archive E0X-<slug>` 并按 §4.3 推 `main` |
+| **跨会话暂停 / 阻塞交接** | **必须提交（可推当前分支）** | 会话结束前中断、进入 `BLOCKED`、或需把接力上下文同步给下一会话/机器时，覆盖写 `Handoff` 并提交：`chore(tasks): handoff E0X-T0Y`（或 `block E0X-T0Y`） |
 | **单会话内热执行过程** | **不提交** | 同一会话中刚认领 `IN_PROGRESS`、开发调试期间高频覆盖写的 `Handoff`、或局部步骤更新，均暂留工作区并在会话边界合并提交 |
 
-### 4.3 SHA 失效防线与操作禁区
+### 4.3 SHA 失效防线与分级 `git push` 自动化护栏
 
-1. **禁止未落地 SHA**：永远只把已合入主工作区目标分支的 `<sha7> <提交标题>` 记作 `DONE`（带提交标题可在本地历史重写后通过 `git log --grep` 追溯）；先行 `rebase` / `squash`，再补发看板 `chore(tasks)` 提交。
-2. **禁止自动推送**：以上全部为**本地提交**，未经用户明确指示，任何智能体**绝不执行 `git push`**。
-3. **禁止重写/混并看板提交**：禁止对已生成的 `chore(tasks): ...` 提交执行 `git commit --amend`、`squash` 并入业务 PR，或把业务改动混入 `chore(tasks)` 提交。
+1. **禁止未落地 SHA**：永远只把已通过 `--ff-only` 合入 `main` 的 `<sha7> <提交标题>` 记作 `DONE`（带提交标题可在极端历史重排后通过 `git log --grep` 追溯）；先完成 `rebase` / 分支内部整理，再补发看板 `chore(tasks)` 提交。
+2. **分级 `git push` 自动化护栏**：
+   - **任务分支（`task/<id>-<slug>`）**：在当前分支跑通对应本地验证（代码任务跑通 `npm run verify`）后自动执行 `git push -u origin task/<id>-<slug>` 备份到远端（本地 `rebase`/`compress` 后仅允许对 `task/*` 分支使用 `--force-with-lease`）。
+   - **主干 `main`（以下 4 项全部满足才自动执行 `git push origin main`，缺一立即停下上报）**：
+     1. 当前正处于 `main` 分支，且工作区与暂存区全部干净；
+     2. 先执行 `git fetch origin` 并检查 `git merge-base --is-ancestor origin/main main`——**若远端领先或已分叉立即停止报错，绝不自动合并或强推**；
+     3. 门禁在当前 `HEAD` 全部通过：若 `origin/main..HEAD` 仅涉及 `.agent-tasks/` 改动跑通 `npm run check:docs`（`INV-1`–`INV-8`），若含任何非任务文件改动必须跑通完整 `npm run verify`；
+     4. 仅执行 `git push origin main`，**任何情况下严禁对 `main` 使用 `-f` 或 `--force-with-lease`**；遇到 SSH/凭据错误立即停止报告，不循环重试。
+3. **禁止重写/混并看板提交**：禁止对已生成的 `chore(tasks): ...` 提交执行 `git commit --amend`、`squash` 并入业务提交，或把业务改动混入 `chore(tasks)` 提交。
 
 ---
 
@@ -119,4 +125,4 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
 - **文档与运行期隔离**：
   - `scripts/verify-docs.mjs` 通过 `SKIP_WALK_DIRS` 跳过 `.agent-tasks/`（使其不受英文文档 `INV-7` 约束）；同时 `INV-4` **机械禁止**公开受跟踪文档（`AGENTS.md`、`README.md`、`docs/**`）使用相对 Markdown 链接指向 `.agent-tasks/`（仅允许行内反引号引用）。
   - `src-tauri/src/workspace/rules.rs` 的 `should_ignore` 对所有 `.` 开头隐藏目录统一跳过，天然隔离 `.agent-tasks/`。
-- **结构与 Git SHA 祖先门禁（`INV-8`）**：每次运行 `npm run check:docs` 与 `npm run verify` 时，[verify-docs.mjs](../scripts/verify-docs.mjs) 的 `INV-8` 自动校验：`BOARD.md` 单表与枚举合法性、`active/` 与看板行一一对应、`EPIC.md`/`T0Y` 无动态状态字段冗余、全部前置依赖在 `BOARD.md` 或 `archive/` 可闭合解析、工作区内部链接无断链，以及在存在 Git 仓库时通过 `git merge-base --is-ancestor <sha> HEAD` 校验所有非 `[spike]` `DONE` 行的落地 SHA 确实位于当前分支历史之中。
+- **结构、分支纪律与 Git SHA 祖先门禁（`INV-8`）**：每次运行 `npm run check:docs` 与 `npm run verify` 时，[verify-docs.mjs](../scripts/verify-docs.mjs) 的 `INV-8` 自动校验：`BOARD.md` 单表与枚举合法性、`active/` 与看板行一一对应、`EPIC.md`/`T0Y` 无动态状态字段冗余、全部前置依赖在 `BOARD.md` 或 `archive/` 可闭合解析、工作区内部链接无断链，以及在存在 Git 仓库时校验所有非 `[spike]` `DONE` 行的落地 SHA 确实位于 `HEAD` 祖先历史之中、且当前若处于非 `main` 分支不得提交 `.agent-tasks/` 改动。
