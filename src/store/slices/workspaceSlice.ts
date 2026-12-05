@@ -78,7 +78,7 @@ export function createWorkspaceSlice(
       get().showToast("info", "请在 Tauri 桌面端打开本地文件夹");
       return;
     }
-    const dir = await pickWorkspaceFolder();
+    const dir = await pickWorkspaceFolder(get().workspacePath);
     if (dir) {
       await get().loadWorkspace(dir);
     }
@@ -169,7 +169,7 @@ export function createWorkspaceSlice(
       get().showToast("info", "请在 Tauri 桌面端中生成本地示例工作区");
       return;
     }
-    const dir = await pickWorkspaceFolder();
+    const dir = await pickWorkspaceFolder(get().workspacePath);
     if (!dir) return;
     try {
       const target =

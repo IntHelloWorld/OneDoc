@@ -935,4 +935,32 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       })
     );
   });
+
+  it("PdfPreviewPane renders wider search container with bordered match counter and DocxPreviewPane defers duplicate fileName below 1060px", async () => {
+    const { container, unmount } = render(
+      <PdfPreviewPane filePath="C:\\ws\\report.pdf" fileName="report.pdf" />
+    );
+    const searchInput = screen.getByPlaceholderText("搜索 PDF 内容...");
+    expect(searchInput.parentElement?.className).toContain("w-56");
+    fireEvent.change(searchInput, { target: { value: "OneDoc" } });
+    const counter = container.querySelector("span.border-l") as HTMLElement;
+    expect(counter).toBeTruthy();
+    unmount();
+
+    const docxRender = render(
+      <DocxPreviewPane
+        filePath="C:\\ws\\external-sample.docx"
+        fileName="external-sample.docx"
+      />
+    );
+    await waitFor(() => {
+      expect(
+        docxRender.container.querySelector('[title="external-sample.docx"]')
+      ).toBeTruthy();
+    });
+    const fileLabel = docxRender.container.querySelector(
+      'span[title="external-sample.docx"]'
+    ) as HTMLElement;
+    expect(fileLabel.className).toContain("@min-[1060px]:inline");
+  });
 });

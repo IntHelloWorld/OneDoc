@@ -142,7 +142,11 @@ export function TitleBar() {
         <button
           type="button"
           onClick={openWorkspaceDialog}
-          title={workspacePath || "打开本地工作区文件夹"}
+          title={
+            workspacePath
+              ? `${workspacePath}（点击切换工作区）`
+              : "打开本地工作区文件夹"
+          }
           className="group flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100/90 transition-colors max-w-[132px] xl:max-w-[168px] truncate cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5 text-zinc-400 group-hover:text-zinc-600 transition-colors shrink-0" />

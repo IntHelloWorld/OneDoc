@@ -110,7 +110,7 @@ export function DocxPreviewChrome({
           )}
 
           <span
-            className="text-xs font-medium text-zinc-900 truncate min-w-0 hidden @min-[700px]:inline"
+            className="text-xs font-medium text-zinc-900 truncate min-w-0 hidden @min-[1060px]:inline"
             title={fileName}
           >
             {fileName}
@@ -157,7 +157,7 @@ export function DocxPreviewChrome({
             <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? "animate-spin" : ""}`} />
           </button>
 
-          <div className="hidden @min-[720px]:flex items-center gap-0.5 bg-[#FAFAFB] border border-zinc-200/80 rounded-lg px-1 py-0.5">
+          <div className="hidden @min-[760px]:flex items-center gap-0.5 bg-[#FAFAFB] border border-zinc-200/80 rounded-lg px-1 py-0.5">
             <button
               type="button"
               onClick={onZoomOut}

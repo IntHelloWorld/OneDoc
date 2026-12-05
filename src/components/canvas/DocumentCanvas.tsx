@@ -280,6 +280,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                   }
                 >
                   <PagedPreview
+                    compactFluid={effectiveViewMode === "split"}
                     onFocusPromptForBlock={onFocusPromptForBlock}
                     findCaseSensitive={findCaseSensitive}
                     activeFindBlockId={activeFindBlockId}
@@ -357,6 +358,14 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
           {effectiveViewMode === "docx_preview" ? (
             <span className="hidden lg:inline text-zinc-400">
               真值页面预览 · 与系统 Word / WPS 导出一致
+            </span>
+          ) : effectiveViewMode === "split" ? (
+            <span className="hidden lg:inline text-zinc-400">
+              分屏自适应排版 · 单击选中 / 双击微调文字
+            </span>
+          ) : effectiveViewMode === "source" ? (
+            <span className="hidden lg:inline text-zinc-400">
+              源码编辑 · Ctrl+S 保存
             </span>
           ) : (
             <>

@@ -278,7 +278,7 @@ export function BlockInlineEditor({
         autoFocus
         className="w-full text-sm text-zinc-900 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg p-2.5 outline-none focus:bg-white focus:border-indigo-400/80 leading-relaxed resize-none"
       />
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] text-zinc-400 select-none">
           Ctrl+Enter 保存 · Esc 取消
         </span>

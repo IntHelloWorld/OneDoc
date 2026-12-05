@@ -124,7 +124,7 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             </span>
           </span>
           <span
-            className="text-xs font-medium text-zinc-900 truncate min-w-0"
+            className="text-xs font-medium text-zinc-900 truncate min-w-0 hidden @min-[960px]:inline"
             title={fileName}
           >
             {fileName}
@@ -181,7 +181,7 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg px-2 py-1 focus-within:bg-white focus-within:border-indigo-400 transition-all w-44 @min-[880px]:w-56">
+          <div className="flex items-center gap-1 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg px-2 py-1 focus-within:bg-white focus-within:border-indigo-400 transition-all w-56 @min-[820px]:w-64 @min-[960px]:w-72">
             <Search className="w-3 h-3 text-zinc-400 shrink-0" />
             <input
               type="text"
@@ -196,11 +196,11 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
                 }
               }}
               placeholder="搜索 PDF 内容..."
-              className="flex-1 min-w-0 bg-transparent text-[11px] text-zinc-900 placeholder:text-zinc-400 outline-none"
+              className="flex-1 min-w-0 pr-1 bg-transparent text-[11px] text-zinc-900 placeholder:text-zinc-400 outline-none"
             />
             {trimmedQuery && (
               <>
-                <span className="text-[10px] text-zinc-500 tabular-nums shrink-0">
+                <span className="text-[10px] text-zinc-500 tabular-nums shrink-0 pl-1.5 border-l border-zinc-200/80">
                   {findCounterText}
                 </span>
                 <button

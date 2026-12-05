@@ -26,12 +26,14 @@ import { SectionSheetChrome } from "./SectionSheetChrome";
 import { usePreviewBlockActions } from "./usePreviewBlockActions";
 
 export interface PagedPreviewProps {
+  compactFluid?: boolean;
   onFocusPromptForBlock?: (blockId: string) => void;
   findCaseSensitive?: boolean;
   activeFindBlockId?: string | null;
 }
 
 export function PagedPreview({
+  compactFluid = false,
   onFocusPromptForBlock,
   findCaseSensitive = false,
   activeFindBlockId = null,
@@ -297,25 +299,51 @@ export function PagedPreview({
         />
       )}
 
-      <div className="onedoc-print-desk py-10 px-6 min-w-full w-fit">
+      <div
+        className={
+          compactFluid
+            ? "onedoc-print-desk py-5 px-3 w-full"
+            : "onedoc-print-desk py-10 px-6 min-w-full w-fit"
+        }
+      >
         <div
           className="onedoc-print-scale-box"
-          style={{
-            width: `${scaledWidth}px`,
-            height: `${scaledHeight}px`,
-            margin: "0 auto",
-            position: "relative",
-          }}
+          style={
+            compactFluid
+              ? {
+                  width: "100%",
+                  maxWidth: `${fallbackWidth}px`,
+                  margin: "0 auto",
+                  position: "relative",
+                }
+              : {
+                  width: `${scaledWidth}px`,
+                  height: `${scaledHeight}px`,
+                  margin: "0 auto",
+                  position: "relative",
+                }
+          }
         >
           <div
             className="onedoc-print-zoom-wrap transition-transform duration-150"
-            style={{
-              width: `${naturalWidth}px`,
-              transform: `scale(${zoom})`,
-              transformOrigin: "top left",
-            }}
+            style={
+              compactFluid
+                ? { width: "100%" }
+                : {
+                    width: `${naturalWidth}px`,
+                    transform: `scale(${zoom})`,
+                    transformOrigin: "top left",
+                  }
+            }
           >
-            <div ref={contentRef} className="w-fit flex flex-col items-center">
+            <div
+              ref={contentRef}
+              className={
+                compactFluid
+                  ? "w-full flex flex-col items-center"
+                  : "w-fit flex flex-col items-center"
+              }
+            >
               {docSections.map((sec, secIdx) => {
                 const sb = sec.breakBlock;
                 const secStartNum = sb?.pageNumberStart ?? runningPageNum;
@@ -340,6 +368,7 @@ export function PagedPreview({
                   <SectionSheetChrome
                     key={sec.key}
                     style={style}
+                    compactFluid={compactFluid}
                     sectionIndex={secIdx}
                     totalSections={docSections.length}
                     estimatedPages={estimatedPages}

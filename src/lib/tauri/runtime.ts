@@ -29,12 +29,16 @@ function formatSaveDefaultPath(
     : `${cleanName}${ext}`;
 }
 
-export async function pickWorkspaceFolder(): Promise<string | null> {
+export async function pickWorkspaceFolder(
+  defaultPath?: string | null
+): Promise<string | null> {
   if (!isTauriRuntime()) return null;
+  const trimmedDefault = defaultPath?.trim();
   const selected = await open({
     directory: true,
     multiple: false,
     title: "选择 OneDoc 文档工作区目录",
+    ...(trimmedDefault ? { defaultPath: trimmedDefault } : {}),
   });
   return typeof selected === "string" ? selected : null;
 }

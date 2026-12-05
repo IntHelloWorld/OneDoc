@@ -35,6 +35,7 @@ const mockAgentEngine = vi.hoisted(() => ({
 
 const mockRuntime = vi.hoisted(() => ({
   isTauriRuntime: vi.fn(() => false),
+  pickWorkspaceFolder: vi.fn(async () => null as string | null),
 }));
 
 vi.mock("../../lib/agent", () => mockAgentEngine);
@@ -43,6 +44,7 @@ vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
   return {
     ...actual,
     isTauriRuntime: mockRuntime.isTauriRuntime,
+    pickWorkspaceFolder: mockRuntime.pickWorkspaceFolder,
   };
 });
 
@@ -58,6 +60,8 @@ import { FileTreeSidebar } from "../sidebar/FileTreeSidebar";
 import { FileTreeRow } from "../sidebar/FileTreeRow";
 import { LintPanel } from "../sidebar/LintPanel";
 import { OutlinePanel } from "../sidebar/OutlinePanel";
+import { PagedPreview } from "../preview/PagedPreview";
+import { TitleBar } from "../titlebar/TitleBar";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { UnsavedChangesModal } from "../UnsavedChangesModal";
 import { useGlobalShortcuts } from "../../hooks/useGlobalShortcuts";
@@ -692,5 +696,43 @@ describe("Wave 5A RTL component & hook verification", () => {
     expect(screen.getByText("alias-font")).toBeTruthy();
     expect(screen.getByText(/CustomFont/)).toBeTruthy();
     expect(screen.getByText(/当前仅匹配到系统别名字体“仿宋”/)).toBeTruthy();
+  });
+
+  it("openWorkspaceDialog passes current workspacePath to pickWorkspaceFolder and TitleBar surfaces clear switch tooltip", async () => {
+    mockRuntime.isTauriRuntime.mockReturnValue(true);
+    useAppStore.setState({
+      workspacePath: "C:\\Users\\Q\\Desktop\\ws",
+    });
+
+    render(<TitleBar />);
+    const wsBtn = screen.getByTitle(
+      "C:\\Users\\Q\\Desktop\\ws（点击切换工作区）"
+    );
+    expect(wsBtn).toBeTruthy();
+
+    await act(async () => {
+      await useAppStore.getState().openWorkspaceDialog();
+    });
+    expect(mockRuntime.pickWorkspaceFolder).toHaveBeenCalledWith(
+      "C:\\Users\\Q\\Desktop\\ws"
+    );
+  });
+
+  it("PagedPreview switches between fluid split layout and zoomed A4 print layout via compactFluid", () => {
+    const { container, rerender } = render(<PagedPreview compactFluid />);
+    const fluidSheet = container.querySelector(".onedoc-print-sheet") as HTMLElement;
+    const fluidZoomWrap = container.querySelector(
+      ".onedoc-print-zoom-wrap"
+    ) as HTMLElement;
+    expect(fluidSheet.style.width).toBe("100%");
+    expect(fluidZoomWrap.style.transform).toBe("");
+
+    rerender(<PagedPreview compactFluid={false} />);
+    const printSheet = container.querySelector(".onedoc-print-sheet") as HTMLElement;
+    const printZoomWrap = container.querySelector(
+      ".onedoc-print-zoom-wrap"
+    ) as HTMLElement;
+    expect(printSheet.style.width).not.toBe("100%");
+    expect(printZoomWrap.style.transform).toContain("scale(");
   });
 });

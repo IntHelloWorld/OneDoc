@@ -9,6 +9,7 @@ import {
 
 export interface SectionSheetChromeProps {
   style: StyleProfile;
+  compactFluid?: boolean;
   sectionIndex: number;
   totalSections: number;
   estimatedPages: number;
@@ -23,6 +24,7 @@ export interface SectionSheetChromeProps {
 
 export function SectionSheetChrome({
   style,
+  compactFluid = false,
   sectionIndex,
   totalSections,
   estimatedPages,
@@ -57,11 +59,22 @@ export function SectionSheetChrome({
       ? Math.max(style.page.widthMm, style.page.heightMm)
       : style.page.heightMm;
 
-  const sheetStyle: CSSProperties = {
-    ...baseSheet,
-    width: `${sheetW}mm`,
-    minHeight: `${sheetH}mm`,
-  };
+  const sheetStyle: CSSProperties = compactFluid
+    ? {
+        ...baseSheet,
+        width: "100%",
+        maxWidth: `${sheetW}mm`,
+        minHeight: `${sheetH}mm`,
+        paddingTop: "24px",
+        paddingBottom: "24px",
+        paddingLeft: "20px",
+        paddingRight: "20px",
+      }
+    : {
+        ...baseSheet,
+        width: `${sheetW}mm`,
+        minHeight: `${sheetH}mm`,
+      };
 
   const isDifferentFirst = Boolean(
     breakBlock?.differentFirstPage ??
@@ -106,7 +119,7 @@ export function SectionSheetChrome({
         style={sheetStyle}
         className="onedoc-print-sheet rounded-[2px] shadow-[0_1px_3px_rgba(15,23,42,0.06),0_12px_32px_-8px_rgba(15,23,42,0.08)] ring-1 ring-zinc-900/[0.04] relative flex flex-col justify-between select-text"
       >
-        <div>
+        <div className="min-w-0">
           {showHeader && renderedHeaderText && (
             <div
               className="mb-5 pb-1.5 text-[9pt] text-right"
