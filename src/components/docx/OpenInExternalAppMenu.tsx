@@ -76,8 +76,8 @@ export function OpenInExternalAppMenu({
       <div
         className={`inline-flex items-stretch rounded-lg border overflow-hidden transition-colors shrink-0 ${
           needsAttention
-            ? "bg-amber-50 text-amber-800 border-amber-300"
-            : "bg-white text-zinc-700 border-zinc-200/85"
+            ? "bg-[#FEF3C7]/85 text-[#B45309] border-[#FCD34D]"
+            : "bg-white text-[#0F172A] border-[rgba(15,23,42,0.10)]"
         }`}
       >
         <button
@@ -85,11 +85,11 @@ export function OpenInExternalAppMenu({
           disabled={disabled || opening}
           onClick={() => handleOpen(primaryAppArg)}
           title={primaryTitle}
-          className={`flex items-center gap-1 px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 ${
-            needsAttention ? "hover:bg-amber-100" : "hover:bg-zinc-50"
+          className={`flex items-center gap-1 px-2 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-45 ${
+            needsAttention ? "hover:bg-[#FEF3C7]" : "hover:bg-[#EEF1F5]"
           }`}
         >
-          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+          <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
           <span className="hidden @min-[1080px]:inline">
             {primaryLabels.full}
           </span>
@@ -99,7 +99,7 @@ export function OpenInExternalAppMenu({
         <span
           aria-hidden="true"
           className={`w-px self-stretch ${
-            needsAttention ? "bg-amber-300/80" : "bg-zinc-200/85"
+            needsAttention ? "bg-[#FCD34D]" : "bg-[rgba(15,23,42,0.08)]"
           }`}
         />
 
@@ -112,11 +112,11 @@ export function OpenInExternalAppMenu({
           aria-haspopup="menu"
           aria-expanded={open}
           title="选择外部打开方式（系统默认 / Word / WPS / LibreOffice）"
-          className={`px-1.5 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 ${
-            needsAttention ? "hover:bg-amber-100" : "hover:bg-zinc-50"
+          className={`px-1.5 flex items-center justify-center transition-colors duration-150 cursor-pointer disabled:opacity-45 ${
+            needsAttention ? "hover:bg-[#FEF3C7]" : "hover:bg-[#EEF1F5]"
           }`}
         >
-          <ChevronDown className="w-3 h-3" />
+          <ChevronDown className="w-3 h-3" strokeWidth={1.5} />
         </button>
       </div>
 
@@ -134,13 +134,13 @@ export function OpenInExternalAppMenu({
               left: position.left,
               maxHeight: position.maxHeight,
             }}
-            className="z-40 w-[244px] rounded-xl bg-white border border-zinc-200/90 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] overflow-y-auto text-left"
+            className="animate-float-in z-40 w-[244px] rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation overflow-y-auto text-left"
           >
-            <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFB]">
-              <div className="text-[11px] font-semibold text-zinc-900">
+            <div className="px-3 py-2 border-b border-[rgba(15,23,42,0.06)] bg-[#FAFBFC]">
+              <div className="text-[11px] font-semibold text-[#0F172A]">
                 外部打开方式
               </div>
-              <div className="text-[10.5px] text-zinc-500 mt-0.5">
+              <div className="text-[10.5px] text-[#64748B] mt-0.5">
                 以只读外部应用查看或对比原文档
               </div>
             </div>
@@ -150,19 +150,19 @@ export function OpenInExternalAppMenu({
                 type="button"
                 role="menuitem"
                 onClick={() => handleOpen(undefined)}
-                className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-zinc-50 text-zinc-800 transition-colors cursor-pointer"
+                className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#EEF1F5] text-[#0F172A] transition-colors duration-150 cursor-pointer"
               >
                 <div className="text-xs font-medium leading-snug">
                   系统默认应用
                 </div>
-                <div className="text-[10.5px] text-zinc-500 mt-0.5 truncate">
+                <div className="text-[10.5px] text-[#64748B] mt-0.5 truncate">
                   {defaultHost
                     ? `当前默认：${formatEngineFullName(defaultHost)}`
                     : "使用操作系统默认关联程序"}
                 </div>
               </button>
 
-              <div className="my-1 h-px bg-zinc-100" />
+              <div className="my-1 h-px bg-[rgba(15,23,42,0.06)]" />
 
               {RENDER_ENGINE_KINDS.map((kind) => {
                 const detected = installedEngines.find((e) => e.kind === kind);
@@ -174,21 +174,21 @@ export function OpenInExternalAppMenu({
                     role="menuitem"
                     disabled={!installed}
                     onClick={() => handleOpen(kind)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors duration-150 ${
                       installed
-                        ? "hover:bg-zinc-50 text-zinc-800 cursor-pointer"
-                        : "opacity-45 text-zinc-400 cursor-not-allowed"
+                        ? "hover:bg-[#EEF1F5] text-[#0F172A] cursor-pointer"
+                        : "opacity-45 text-[#94A3B8] cursor-not-allowed"
                     }`}
                   >
                     <span className="text-xs font-medium truncate">
                       {formatEngineFullName(kind)}
                     </span>
                     {detected?.isDefaultDocxHost ? (
-                      <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70 shrink-0">
+                      <span className="text-[10px] font-medium px-1.5 py-px rounded bg-[#E3F6EF] text-[#0E7A5F] border border-[#A7F3D0] shrink-0">
                         系统默认
                       </span>
                     ) : !installed ? (
-                      <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500 shrink-0">
+                      <span className="text-[10px] font-medium px-1.5 py-px rounded bg-[#EEF1F5] text-[#64748B] shrink-0">
                         {enginesStatus ? "未安装" : "检测中"}
                       </span>
                     ) : null}

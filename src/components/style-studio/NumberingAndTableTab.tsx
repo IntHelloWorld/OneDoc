@@ -109,13 +109,13 @@ export function NumberingAndTableTab({
           />
 
           {/* Unnumbered H1 Titles Allowlist */}
-          <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3">
+          <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <div className="text-xs font-semibold text-zinc-900">
+                <div className="text-xs font-semibold text-[#0F172A]">
                   自动不编号标题名单
                 </div>
-                <div className="text-[10.5px] text-zinc-400 mt-0.5">
+                <div className="text-[11px] text-[#64748B] mt-0.5">
                   匹配的一级标题及其下级子标题自动跳过编号（如摘要、参考文献）
                 </div>
               </div>
@@ -128,7 +128,7 @@ export function NumberingAndTableTab({
                     }
                     setUnnumberedBatchMode((prev) => !prev);
                   }}
-                  className="px-2 py-1 rounded-md text-[11px] font-medium bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200/80 transition-colors cursor-pointer"
+                  className="px-2 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-[#EEF1F5] text-[#475569] hover:text-[#0F172A] border border-[rgba(15,23,42,0.08)] transition-colors duration-150 cursor-pointer"
                 >
                   {unnumberedBatchMode ? "标签模式" : "逗号/换行编辑"}
                 </button>
@@ -136,9 +136,9 @@ export function NumberingAndTableTab({
                   type="button"
                   disabled={isDefaultUnnumberedList}
                   onClick={handleReset}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200/80 disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-[#EEF1F5] text-[#475569] hover:text-[#0F172A] border border-[rgba(15,23,42,0.08)] disabled:opacity-45 disabled:pointer-events-none transition-colors duration-150 cursor-pointer"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
                   <span>恢复默认</span>
                 </button>
               </div>
@@ -160,7 +160,7 @@ export function NumberingAndTableTab({
                   placeholder="每行或用逗号分隔一个标题名称，如：摘要、目录、参考文献"
                   className={`${UI_INPUT_CLS} font-mono leading-relaxed`}
                 />
-                <p className="text-[10.5px] text-zinc-400">
+                <p className="text-[11px] text-[#64748B]">
                   支持使用中文/英文逗号、分号或换行分隔，当前共{" "}
                   {activeUnnumberedTitles.length} 项。
                 </p>
@@ -172,21 +172,21 @@ export function NumberingAndTableTab({
                     activeUnnumberedTitles.map((title, idx) => (
                       <span
                         key={`${title}-${idx}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-zinc-200/90 text-[11.5px] text-zinc-700"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-[rgba(15,23,42,0.08)] text-[11.5px] text-[#0F172A]"
                       >
                         <span>{title}</span>
                         <button
                           type="button"
                           title={`移除「${title}」`}
                           onClick={() => onRemoveUnnumberedTitle(idx)}
-                          className="text-zinc-400 hover:text-rose-600 transition-colors cursor-pointer"
+                          className="text-[#94A3B8] hover:text-[#C2253A] transition-colors cursor-pointer"
                         >
-                          <X className="w-3 h-3" />
+                          <X className="w-3 h-3" strokeWidth={1.5} />
                         </button>
                       </span>
                     ))
                   ) : (
-                    <span className="text-[11px] text-zinc-400">
+                    <span className="text-[11px] text-[#94A3B8]">
                       名单为空（所有一级标题均参与自动编号）
                     </span>
                   )}
@@ -217,9 +217,9 @@ export function NumberingAndTableTab({
                     type="button"
                     disabled={!unnumberedInput.trim()}
                     onClick={() => handleAdd(unnumberedInput)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-200/90 disabled:opacity-45 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-[#EEF1F5] text-[#0F172A] border border-[rgba(15,23,42,0.10)] disabled:opacity-45 disabled:pointer-events-none transition-colors duration-150 cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>添加</span>
                   </button>
                 </div>
@@ -229,17 +229,17 @@ export function NumberingAndTableTab({
         </div>
 
         {/* Right: Live Hierarchical Outline Preview */}
-        <div className="lg:col-span-5 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] p-4 space-y-3">
+        <div className="lg:col-span-5 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+              <Eye className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
               <span>实时层级大纲预览</span>
             </div>
             <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${
                 draft.numbering.enabled
-                  ? "bg-indigo-50 text-indigo-700 border-indigo-200/70"
-                  : "bg-zinc-100 text-zinc-500 border-zinc-200/80"
+                  ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                  : "bg-[#EEF1F5] text-[#64748B] border-[rgba(15,23,42,0.08)]"
               }`}
             >
               {draft.numbering.enabled
@@ -249,15 +249,15 @@ export function NumberingAndTableTab({
             </span>
           </div>
 
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+          <p className="text-[11px] text-[#64748B] leading-relaxed">
             基于示例 H1→H2→H3→H4 与排除标题实时调用{" "}
-            <code className="font-mono text-[10px] text-zinc-500">
+            <code className="font-mono text-[10.5px] text-[#475569]">
               computeHeadingNumbers
             </code>{" "}
             渲染结果。
           </p>
 
-          <div className="p-3 rounded-xl bg-white border border-zinc-200/80 space-y-1.5">
+          <div className="p-3 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] space-y-1">
             {SAMPLE_OUTLINE_BLOCKS.map((b) => {
               if (b.type !== "heading") return null;
               const prefix = sampleOutlineNumbers.get(b.id) ?? "";
@@ -266,28 +266,28 @@ export function NumberingAndTableTab({
                 draft.numbering.enabled && b.level === 1 && managed && !prefix;
               const indentClass =
                 b.level === 1
-                  ? "pl-0"
+                  ? "pl-2"
                   : b.level === 2
-                  ? "pl-3"
+                  ? "pl-4"
                   : b.level === 3
-                  ? "pl-6"
-                  : "pl-9";
+                  ? "pl-7"
+                  : "pl-10";
               return (
                 <div
                   key={b.id}
-                  className={`flex items-center justify-between gap-2 py-1 px-2 rounded-md ${indentClass} ${
+                  className={`flex items-center justify-between gap-2 py-1 pr-2 rounded-lg ${indentClass} ${
                     b.level === 1
-                      ? "bg-zinc-50/80 font-medium text-zinc-900"
-                      : "text-zinc-700"
+                      ? "bg-[#EEF1F5]/75 font-medium text-[#0F172A]"
+                      : "text-[#475569]"
                   }`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[9.5px] font-mono px-1 py-px rounded bg-zinc-100 text-zinc-500 border border-zinc-200/70 shrink-0">
+                    <span className="text-[10px] font-mono px-1 py-px rounded bg-[#EEF1F5] text-[#64748B] shrink-0">
                       H{b.level}
                     </span>
                     <span className="text-xs truncate">
                       {prefix && (
-                        <span className="text-indigo-700 font-semibold whitespace-pre">
+                        <span className="text-[#2563EB] font-semibold whitespace-pre">
                           {prefix}
                         </span>
                       )}
@@ -295,12 +295,12 @@ export function NumberingAndTableTab({
                     </span>
                   </div>
                   {isExcluded && (
-                    <span className="px-1.5 py-px rounded text-[9.5px] bg-zinc-100 text-zinc-500 border border-zinc-200/70 shrink-0">
+                    <span className="px-1.5 py-px rounded-full text-[10px] bg-[#EEF1F5] text-[#64748B] shrink-0">
                       免编号
                     </span>
                   )}
                   {draft.numbering.enabled && !managed && (
-                    <span className="px-1.5 py-px rounded text-[9.5px] bg-zinc-100 text-zinc-400 border border-zinc-200/70 shrink-0">
+                    <span className="px-1.5 py-px rounded-full text-[10px] bg-[#EEF1F5] text-[#94A3B8] shrink-0">
                       未参与
                     </span>
                   )}
@@ -312,15 +312,15 @@ export function NumberingAndTableTab({
       </div>
 
       {/* Table Style Card */}
-      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
-        <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-          <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />
+      <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[#0F172A]">
+          <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
           <span>表格排版样式</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               表格边框风格
             </label>
             <select
@@ -331,6 +331,7 @@ export function NumberingAndTableTab({
                   table: { ...draft.table, style: e.target.value },
                 })
               }
+              style={{ paddingRight: "2rem" }}
               className={UI_SELECT_CLS}
             >
               <option value="three_line">标准学术三线表</option>
@@ -353,7 +354,7 @@ export function NumberingAndTableTab({
             />
           </div>
           <div className="flex items-end pb-1">
-            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draft.table.repeatHeader}
@@ -366,7 +367,7 @@ export function NumberingAndTableTab({
                     },
                   })
                 }
-                className="rounded accent-zinc-900 cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer"
               />
               <span>跨页自动重复表头</span>
             </label>

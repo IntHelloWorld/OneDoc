@@ -236,25 +236,25 @@ export function resolveStatusBadge(opts: {
   if (opts.isNewDraft) {
     return {
       label: "新建草稿",
-      className: "bg-amber-50 text-amber-700 border border-amber-200/80",
+      className: "bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]",
     };
   }
   if (opts.isInstalledCustomDraft) {
     return {
       label: "已安装模板 (.ods)",
-      className:
-        "bg-emerald-50 text-emerald-700 border border-emerald-200/75",
+      className: "bg-[#E3F6EF] text-[#0E7A5F] border border-[#A7F3D0]",
     };
   }
   if (opts.isBuiltinDraft) {
     return {
       label: "内置预置",
-      className: "bg-zinc-100 text-zinc-600 border border-zinc-200/70",
+      className:
+        "bg-[#F2F4F7] text-[#475569] border border-[rgba(15,23,42,0.08)]",
     };
   }
   return {
     label: "文档内嵌快照",
-    className: "bg-sky-50 text-sky-700 border border-sky-200/75",
+    className: "bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]",
   };
 }
 

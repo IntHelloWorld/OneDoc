@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, LogIn, LogOut, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, LogIn, LogOut } from "lucide-react";
 import { startPiLogin } from "../../lib/agent";
 import type {
   AuthUiState,
@@ -7,8 +7,11 @@ import type {
   ProviderConfig,
   ThinkingLevel,
 } from "../../types/agent";
+import { OneDocAiPrismIcon } from "../common/BrandIcons";
+import { UI_BTN_SOFT_COBALT_CLS } from "../common/FormControls";
 import { AuthFlowBanner } from "./AuthFlowBanner";
 import { InferenceControls } from "./InferenceControls";
+import { ProviderMicroIcon } from "./ProviderMicroIcon";
 import type { BuiltinDraft } from "./useSettingsDrafts";
 
 export interface OAuthProvidersTabProps {
@@ -60,13 +63,13 @@ export function OAuthProvidersTab({
       )}
 
       {!desktopMode ? (
-        <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200/75 text-xs text-amber-800 leading-relaxed">
+        <div className="p-4 rounded-xl bg-[#FEF3C7]/75 border border-[#FDE68A] text-xs text-[#92400E] leading-relaxed">
           当前为浏览器预览模式；订阅账号 OAuth 登录与{" "}
-          <code className="bg-amber-100/80 px-1.5 py-0.5 rounded font-mono text-[11px]">
+          <code className="bg-white/80 px-1.5 py-0.5 rounded font-mono text-[11px] text-[#B45309]">
             ~/.pi/agent/auth.json
           </code>{" "}
           凭证读写请在 Tauri 桌面端（
-          <code className="bg-amber-100/80 px-1.5 py-0.5 rounded font-mono text-[11px]">
+          <code className="bg-white/80 px-1.5 py-0.5 rounded font-mono text-[11px] text-[#B45309]">
             npm run tauri dev
           </code>
           ）中使用。
@@ -74,8 +77,8 @@ export function OAuthProvidersTab({
       ) : (
         <>
           {oauthProbeErrors.length > 0 && (
-            <div className="p-3 rounded-xl bg-rose-50/80 border border-rose-200/80 text-xs text-rose-700 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <div className="p-3 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-xs text-[#C2253A] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#C2253A]" strokeWidth={1.5} />
               <div className="min-w-0 space-y-0.5">
                 <div className="font-semibold">
                   部分订阅账号状态探测失败（未视为“未登录”，原凭证文件未被覆盖）
@@ -101,23 +104,28 @@ export function OAuthProvidersTab({
                 <div
                   key={p.id}
                   onClick={() => onSelectProvider(p)}
-                  className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                  className={`p-3.5 rounded-xl border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3 ${
                     isSelected
-                      ? "border-indigo-400/80 bg-indigo-50/25 ring-2 ring-indigo-500/10"
-                      : "border-zinc-200/80 hover:border-zinc-300 bg-white"
+                      ? "border-[#2563EB] bg-white ring-2 ring-[#2563EB]/15 shadow-[0_1px_3px_rgba(37,99,235,0.08)]"
+                      : "border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] hover:bg-[#F2F4F7] hover:border-[rgba(15,23,42,0.12)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-zinc-900 truncate">
-                        {p.oauthName || p.name}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="mt-0.5">
+                        <ProviderMicroIcon providerId={p.id} active={isSelected} />
                       </div>
-                      <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums flex items-center gap-1.5">
-                        <span className="font-mono text-[10.5px] text-zinc-400">
-                          {p.id}
-                        </span>
-                        <span className="text-zinc-300">·</span>
-                        <span>{p.oauthModels.length} 个模型</span>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-semibold text-[#0F172A] truncate">
+                          {p.oauthName || p.name}
+                        </div>
+                        <div className="text-[11px] text-[#64748B] mt-0.5 tabular-nums flex items-center gap-1.5">
+                          <span className="font-mono text-[10.5px] text-[#94A3B8]">
+                            {p.id}
+                          </span>
+                          <span className="text-[#CBD5E1]">·</span>
+                          <span>{p.oauthModels.length} 个模型</span>
+                        </div>
                       </div>
                     </div>
 
@@ -125,19 +133,19 @@ export function OAuthProvidersTab({
                       title={p.oauthProbeError}
                       className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 border ${
                         p.oauthAuthenticated
-                          ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                          ? "bg-[#E3F6EF] text-[#0E7A5F] border-[#A7F3D0]"
                           : hasProbeErr
-                          ? "bg-rose-50/90 text-rose-700 border-rose-200/70"
-                          : "bg-zinc-100/80 text-zinc-500 border-zinc-200/60"
+                          ? "bg-[#FDECEE] text-[#C2253A] border-[#F5C2C8]"
+                          : "bg-[#EEF1F5] text-[#64748B] border-[rgba(15,23,42,0.06)]"
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
                           p.oauthAuthenticated
-                            ? "bg-emerald-500"
+                            ? "bg-[#0E7A5F]"
                             : hasProbeErr
-                            ? "bg-rose-500"
-                            : "bg-zinc-400"
+                            ? "bg-[#C2253A]"
+                            : "bg-[#94A3B8]"
                         }`}
                       />
                       {isCurrentlyActive
@@ -152,7 +160,7 @@ export function OAuthProvidersTab({
 
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-100"
+                    className="flex items-center justify-between gap-2 pt-2.5 border-t border-[rgba(15,23,42,0.06)]"
                   >
                     <div className="flex items-center gap-1.5">
                       <button
@@ -165,13 +173,13 @@ export function OAuthProvidersTab({
                             "oauth"
                           );
                         }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                        className={
                           p.oauthAuthenticated
-                            ? "bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90"
-                            : "bg-zinc-900 hover:bg-zinc-800 text-white"
-                        }`}
+                            ? "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-[#EEF1F5] text-[#475569] hover:text-[#0F172A] border border-[rgba(15,23,42,0.08)] transition-colors duration-150 cursor-pointer"
+                            : `${UI_BTN_SOFT_COBALT_CLS} px-2.5 py-1 text-[11px]`
+                        }
                       >
-                        <LogIn className="w-3 h-3" />
+                        <LogIn className="w-3 h-3" strokeWidth={1.5} />
                         <span>
                           {p.oauthAuthenticated ? "重新登录" : "OAuth 登录"}
                         </span>
@@ -181,9 +189,9 @@ export function OAuthProvidersTab({
                           type="button"
                           onClick={() => onLogoutProvider(p.id)}
                           title="退出该服务商订阅登录"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-rose-600 hover:bg-rose-50/80 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-[#64748B] hover:text-[#C2253A] hover:bg-[#FDECEE] transition-colors duration-150 cursor-pointer"
                         >
-                          <LogOut className="w-3 h-3" />
+                          <LogOut className="w-3 h-3" strokeWidth={1.5} />
                           <span>退出</span>
                         </button>
                       )}
@@ -192,13 +200,13 @@ export function OAuthProvidersTab({
                     <button
                       type="button"
                       onClick={() => onSelectProvider(p)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors duration-150 cursor-pointer ${
                         isSelected
-                          ? "bg-indigo-50 text-indigo-700 border border-indigo-200/70"
-                          : "bg-zinc-100 hover:bg-zinc-200/75 text-zinc-700"
+                          ? "bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]"
+                          : "bg-[#EEF1F5] hover:bg-[#E4E8EE] text-[#475569] hover:text-[#0F172A]"
                       }`}
                     >
-                      {isSelected && <Check className="w-3 h-3" />}
+                      {isSelected && <Check className="w-3 h-3" strokeWidth={1.75} />}
                       <span>{isSelected ? "已选中" : "选择"}</span>
                     </button>
                   </div>
@@ -209,10 +217,10 @@ export function OAuthProvidersTab({
 
           {/* OAuth Provider Model & Inference Controls */}
           {selectedOAuthProvider && (
-            <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
+            <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="flex items-center gap-2 text-xs font-semibold text-[#0F172A]">
+                  <OneDocAiPrismIcon size="xs" variant="plain" />
                   <span>
                     模型与推理参数 ·{" "}
                     {selectedOAuthProvider.oauthName ||
@@ -220,16 +228,16 @@ export function OAuthProvidersTab({
                   </span>
                 </span>
                 {selectedOAuthProvider.oauthAuthenticated ? (
-                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-50/90 text-emerald-700 border border-emerald-200/70">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#E3F6EF] text-[#0E7A5F] border border-[#A7F3D0]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0E7A5F]" />
                     OAuth 订阅凭证已就绪
                   </span>
                 ) : selectedOAuthProvider.oauthProbeError ? (
                   <span
                     title={selectedOAuthProvider.oauthProbeError}
-                    className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-rose-50/90 text-rose-700 border border-rose-200/70"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#FDECEE] text-[#C2253A] border border-[#F5C2C8]"
                   >
-                    <AlertTriangle className="w-3 h-3" />
+                    <AlertTriangle className="w-3 h-3" strokeWidth={1.5} />
                     <span>凭证状态探测失败</span>
                   </span>
                 ) : (
@@ -243,9 +251,9 @@ export function OAuthProvidersTab({
                         "oauth"
                       )
                     }
-                    className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2.5 py-0.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#B45309] border border-[#FCD34D] transition-colors cursor-pointer"
                   >
-                    <LogIn className="w-3 h-3" />
+                    <LogIn className="w-3 h-3" strokeWidth={1.5} />
                     <span>尚未登录，点击 OAuth 登录</span>
                   </button>
                 )}

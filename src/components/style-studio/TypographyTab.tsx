@@ -37,8 +37,8 @@ export function TypographyTab({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
       {/* Semantic Role Selector List */}
-      <div className="lg:col-span-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] p-2 space-y-0.5">
-        <div className="px-2.5 py-1.5 text-[10.5px] font-medium text-zinc-400 flex items-center justify-between">
+      <div className="lg:col-span-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] p-2 space-y-0.5">
+        <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#94A3B8] flex items-center justify-between">
           <span>语义角色</span>
           <span className="tabular-nums">{ROLE_LABELS.length}</span>
         </div>
@@ -51,22 +51,25 @@ export function TypographyTab({
                 key={r.key}
                 type="button"
                 onClick={() => onRoleChange(r.key)}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-all cursor-pointer border ${
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors duration-150 cursor-pointer ${
                   active
-                    ? "bg-white text-zinc-900 border-zinc-200/90 shadow-2xs"
-                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
+                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                    : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5]/75 font-medium"
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className="w-2 h-2 rounded-full shrink-0 border border-black/10"
-                    style={{ backgroundColor: spec.color }}
-                  />
-                  <span className="text-xs font-medium truncate">
-                    {r.label}
+                    className="w-3.5 h-3.5 rounded-full p-[1.5px] bg-white border border-[#CBD5E1] shrink-0 flex items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="block w-full h-full rounded-full"
+                      style={{ backgroundColor: spec.color }}
+                    />
                   </span>
+                  <span className="text-xs truncate">{r.label}</span>
                 </div>
-                <span className="text-[10.5px] text-zinc-400 font-mono tabular-nums shrink-0">
+                <span className="text-[11px] text-[#64748B] font-mono tabular-nums shrink-0 font-normal">
                   {spec.sizePt}pt
                 </span>
               </button>
@@ -78,13 +81,13 @@ export function TypographyTab({
       {/* Role Spec Cards */}
       <div className="lg:col-span-8 space-y-4">
         {/* Font & Size Card */}
-        <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
+        <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900">
-              <Type className="w-3.5 h-3.5 text-indigo-600" />
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#0F172A]">
+              <Type className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
               <span>
                 {activeRoleMeta?.label}
-                <span className="ml-1.5 text-[11px] font-mono font-normal text-zinc-400">
+                <span className="ml-1.5 text-[11px] font-mono font-normal text-[#94A3B8]">
                   {activeRoleMeta?.short}
                 </span>
               </span>
@@ -92,11 +95,12 @@ export function TypographyTab({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                aria-pressed={activeRoleSpec.bold}
                 onClick={() => onUpdateSpec({ bold: !activeRoleSpec.bold })}
-                className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors duration-150 cursor-pointer ${
                   activeRoleSpec.bold
-                    ? "bg-zinc-900 text-white border-zinc-900"
-                    : "bg-white text-zinc-600 border-zinc-200/90 hover:bg-zinc-100"
+                    ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                    : "bg-white text-[#475569] border-[rgba(15,23,42,0.10)] hover:bg-[#EEF1F5] hover:text-[#0F172A]"
                 }`}
                 title="加粗"
               >
@@ -104,11 +108,12 @@ export function TypographyTab({
               </button>
               <button
                 type="button"
+                aria-pressed={activeRoleSpec.italic}
                 onClick={() => onUpdateSpec({ italic: !activeRoleSpec.italic })}
-                className={`px-2 py-1 rounded-md text-[11px] italic font-serif border transition-colors cursor-pointer ${
+                className={`px-2 py-1 rounded-lg text-[11px] italic font-serif border transition-colors duration-150 cursor-pointer ${
                   activeRoleSpec.italic
-                    ? "bg-zinc-900 text-white border-zinc-900"
-                    : "bg-white text-zinc-600 border-zinc-200/90 hover:bg-zinc-100"
+                    ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                    : "bg-white text-[#475569] border-[rgba(15,23,42,0.10)] hover:bg-[#EEF1F5] hover:text-[#0F172A]"
                 }`}
                 title="斜体"
               >
@@ -119,7 +124,7 @@ export function TypographyTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 中文字体 (w:eastAsia)
               </label>
               <input
@@ -135,7 +140,7 @@ export function TypographyTab({
               </datalist>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 西文 / 数字字体 (w:ascii)
               </label>
               <input
@@ -154,7 +159,7 @@ export function TypographyTab({
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 中文字号快捷选
               </label>
               <select
@@ -168,7 +173,8 @@ export function TypographyTab({
                     onUpdateSpec({ sizePt: Number(e.target.value) });
                   }
                 }}
-                className={UI_SELECT_CLS}
+                style={{ paddingRight: "2rem" }}
+                className={`${UI_SELECT_CLS} tabular-nums`}
               >
                 <option value="">自定义磅值</option>
                 {CHINESE_FONT_SIZES.map((s) => (
@@ -179,7 +185,7 @@ export function TypographyTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 字号
               </label>
               <UnitNumberInput
@@ -198,12 +204,13 @@ export function TypographyTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 对齐方式
               </label>
               <select
                 value={activeRoleSpec.align}
                 onChange={(e) => onUpdateSpec({ align: e.target.value })}
+                style={{ paddingRight: "2rem" }}
                 className={UI_SELECT_CLS}
               >
                 <option value="left">左对齐</option>
@@ -216,14 +223,14 @@ export function TypographyTab({
         </div>
 
         {/* Paragraph & Spacing Card */}
-        <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
-          <div className="text-xs font-semibold text-zinc-900">
+        <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
+          <div className="text-xs font-semibold text-[#0F172A]">
             段落间距与缩进
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 行距模式
               </label>
               <select
@@ -246,6 +253,7 @@ export function TypographyTab({
                     lineSpacingValue: nextValue,
                   });
                 }}
+                style={{ paddingRight: "2rem" }}
                 className={UI_SELECT_CLS}
               >
                 <option value="multiple">多倍行距</option>
@@ -254,7 +262,7 @@ export function TypographyTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 行距值
               </label>
               <UnitNumberInput
@@ -265,7 +273,7 @@ export function TypographyTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 首行缩进
               </label>
               <UnitNumberInput
@@ -276,7 +284,7 @@ export function TypographyTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 段前间距
               </label>
               <UnitNumberInput
@@ -287,7 +295,7 @@ export function TypographyTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 段后间距
               </label>
               <UnitNumberInput
@@ -298,14 +306,14 @@ export function TypographyTab({
               />
             </div>
             <div className="flex items-end pb-1">
-              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={Boolean(activeRoleSpec.borderBottom)}
                   onChange={(e) =>
                     onUpdateSpec({ borderBottom: e.target.checked })
                   }
-                  className="rounded accent-zinc-900 cursor-pointer"
+                  className="rounded accent-[#2563EB] cursor-pointer"
                 />
                 <span>段底分隔线</span>
               </label>

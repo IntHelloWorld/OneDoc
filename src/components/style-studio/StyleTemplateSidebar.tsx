@@ -1,4 +1,4 @@
-import { FileText, Hash, Loader2, Trash2, Type } from "lucide-react";
+import { FileText, Hash, Loader2, Lock, Trash2, Type } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import type { StudioTab } from "./styleStudioHelpers";
@@ -50,6 +50,7 @@ export function StyleTemplateSidebar({
     opts: {
       custom: boolean;
       isLibraryTemplate: boolean;
+      isDotxLocked?: boolean;
       subtitleOverride?: string;
       onDeleteOverride?: (id: string) => void;
     }
@@ -67,17 +68,25 @@ export function StyleTemplateSidebar({
     return (
       <div
         key={`${opts.isLibraryTemplate ? "lib" : "snap"}-${st.id}`}
+        role="button"
+        tabIndex={0}
         onClick={() => onSelectProfile(st, opts.isLibraryTemplate)}
-        className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-all border ${
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectProfile(st, opts.isLibraryTemplate);
+          }
+        }}
+        className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-colors duration-150 ${
           selected
-            ? "bg-white text-zinc-900 border-zinc-200/90 shadow-2xs"
-            : "hover:bg-zinc-200/45 text-zinc-600 hover:text-zinc-900 border-transparent"
+            ? "bg-[#EEF1F5] text-[#0F172A] font-semibold"
+            : "text-[#475569] hover:bg-[#EEF1F5]/70 hover:text-[#0F172A]"
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="w-2 h-2 rounded-full shrink-0 border border-black/10"
-            style={{ backgroundColor: st.colors?.primary || "#18181B" }}
+            style={{ backgroundColor: st.colors?.primary || "#2563EB" }}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -85,51 +94,67 @@ export function StyleTemplateSidebar({
                 {st.name}
               </span>
               {isCurrentDocTemplate && (
-                <span className="px-1 py-px rounded text-[9.5px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/60 shrink-0">
+                <span className="px-1.5 py-px rounded-full text-[9.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] shrink-0">
                   当前
                 </span>
               )}
             </div>
-            <div className="text-[10.5px] text-zinc-400 truncate mt-0.5 tabular-nums">
+            <div className="text-[10.5px] text-[#94A3B8] truncate mt-0.5 tabular-nums font-normal">
               {opts.subtitleOverride ??
                 `${st.typography.body.fontZh} · ${st.typography.body.sizePt}pt`}
             </div>
           </div>
         </div>
-        {opts.custom && (
-          <button
-            type="button"
-            disabled={isDeleting}
-            onClick={(e) => {
-              e.stopPropagation();
-              (opts.onDeleteOverride ?? onDeleteCustomStyle)(st.id);
-            }}
-            title={
-              opts.onDeleteOverride
-                ? "从本机删除该 .dotx 原生母版"
-                : "从本机模板库删除 (.ods)"
-            }
-            className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition-all cursor-pointer shrink-0"
-          >
-            {isDeleting ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <Trash2 className="w-3 h-3" />
-            )}
-          </button>
-        )}
+        <div className="flex items-center gap-1 shrink-0">
+          {opts.isDotxLocked && (
+            <Lock
+              className="w-3.5 h-3.5 text-[#64748B] shrink-0"
+              strokeWidth={1.5}
+              aria-label="Word 原生母版壳体"
+            />
+          )}
+          {selected && (
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-[#2563EB] shrink-0"
+              aria-hidden="true"
+            />
+          )}
+          {opts.custom && (
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={(e) => {
+                e.stopPropagation();
+                (opts.onDeleteOverride ?? onDeleteCustomStyle)(st.id);
+              }}
+              title={
+                opts.onDeleteOverride
+                  ? "从本机删除该 .dotx 原生母版"
+                  : "从本机模板库删除 (.ods)"
+              }
+              aria-label={`删除 ${st.name}`}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-[#94A3B8] hover:text-[#C2253A] hover:bg-[#FDECEE] disabled:opacity-50 transition-all duration-150 cursor-pointer shrink-0"
+            >
+              {isDeleting ? (
+                <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
+              ) : (
+                <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+              )}
+            </button>
+          )}
+        </div>
       </div>
     );
   };
 
   return (
-    <aside className="w-62 shrink-0 border-r border-zinc-200/75 bg-[#FAFAFB] flex flex-col overflow-hidden">
+    <aside className="w-62 shrink-0 border-r border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex flex-col overflow-hidden">
       {/* Inspector Category Switcher */}
-      <div className="p-3 border-b border-zinc-200/70 space-y-1">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400 flex items-center justify-between">
+      <div className="p-3 border-b border-[rgba(15,23,42,0.06)] space-y-0.5">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8] flex items-center justify-between">
           <span>规范配置分类</span>
           {overrideCount > 0 && (
-            <span className="text-[10px] font-medium text-indigo-600 tabular-nums">
+            <span className="text-[10.5px] font-medium text-[#2563EB] tabular-nums">
               +{overrideCount} 覆写
             </span>
           )}
@@ -142,16 +167,17 @@ export function StyleTemplateSidebar({
               key={item.id}
               type="button"
               onClick={() => onTabChange(item.id)}
-              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
+              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors duration-150 cursor-pointer ${
                 active
-                  ? "bg-white text-zinc-900 border-zinc-200/80 shadow-2xs"
-                  : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/45 border-transparent"
+                  ? "bg-[#EEF1F5] text-[#0F172A] font-semibold"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5]/70 font-medium"
               }`}
             >
               <Icon
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  active ? "text-indigo-600" : "text-zinc-400"
+                  active ? "text-[#2563EB]" : "text-[#64748B]"
                 }`}
+                strokeWidth={1.5}
               />
               <span>{item.label}</span>
             </button>
@@ -162,8 +188,8 @@ export function StyleTemplateSidebar({
       {/* Style Profiles List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
         {hasEmbeddedSnapshotOnly && (
-          <div className="space-y-1">
-            <div className="px-2 text-[10.5px] font-medium text-zinc-400">
+          <div className="space-y-0.5">
+            <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
               文档内嵌样式
             </div>
             {renderStyleItem(templateSnapshot, {
@@ -174,18 +200,18 @@ export function StyleTemplateSidebar({
           </div>
         )}
 
-        <div className="space-y-1">
-          <div className="px-2 text-[10.5px] font-medium text-zinc-400">
-            内置预置 ({BUILTIN_STYLE_PRESETS.length})
+        <div className="space-y-0.5">
+          <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
+            内置模板 ({BUILTIN_STYLE_PRESETS.length})
           </div>
           {BUILTIN_STYLE_PRESETS.map((st) =>
             renderStyleItem(st, { custom: false, isLibraryTemplate: true })
           )}
         </div>
 
-        <div className="space-y-1">
-          <div className="px-2 text-[10.5px] font-medium text-zinc-400">
-            已安装模板 (.ods) ({customStyles.length})
+        <div className="space-y-0.5">
+          <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
+            自定义模板 (.ods) ({customStyles.length})
           </div>
           {customStyles.length > 0 ? (
             customStyles.map((st) =>
@@ -195,14 +221,14 @@ export function StyleTemplateSidebar({
               })
             )
           ) : (
-            <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-zinc-200/90 text-[11px] text-zinc-400 leading-relaxed">
-              暂无已安装的 .ods 模板，可点击顶部「导入 .ods」或「从 .docx 范文提取」添加。
+            <div className="px-2.5 py-2.5 rounded-lg bg-[#F2F4F7]/75 text-[11px] text-[#64748B] leading-relaxed">
+              暂无自定义 .ods 模板，可点击顶部「导入 .ods」或「从 .docx 范文提取」添加。
             </div>
           )}
         </div>
 
-        <div className="space-y-1">
-          <div className="px-2 text-[10.5px] font-medium text-zinc-400">
+        <div className="space-y-0.5">
+          <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
             Word 原生母版 (.dotx) ({nativeDotxTemplates.length})
           </div>
           {nativeDotxTemplates.length > 0 ? (
@@ -210,12 +236,13 @@ export function StyleTemplateSidebar({
               renderStyleItem(d.profile, {
                 custom: true,
                 isLibraryTemplate: true,
+                isDotxLocked: true,
                 subtitleOverride: `Word 原生母版 · ${d.profile.typography.body.fontZh} ${d.profile.typography.body.sizePt}pt`,
                 onDeleteOverride: onDeleteDotxTemplate,
               })
             )
           ) : (
-            <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-zinc-200/90 text-[11px] text-zinc-400 leading-relaxed">
+            <div className="px-2.5 py-2.5 rounded-lg bg-[#F2F4F7]/75 text-[11px] text-[#64748B] leading-relaxed">
               暂未导入外部 .dotx 母版；点击顶部「导入 .dotx 母版」可完整保留单位公文红头、Logo 页眉与原生多级编号。
             </div>
           )}

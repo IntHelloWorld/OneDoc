@@ -1,5 +1,6 @@
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { UI_BTN_COBALT_CLS, UI_BTN_GHOST_CLS } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 import { ApiKeyProvidersTab } from "./ApiKeyProvidersTab";
 import { CustomEndpointTab } from "./CustomEndpointTab";
@@ -28,7 +29,7 @@ function SettingsModalBody() {
       layer="base"
       closeDisabled={s.authFlow?.status === "running"}
       ariaLabelledBy="settings-modal-title"
-      panelClassName="w-full max-w-[940px] h-[84vh] max-h-[760px] bg-white rounded-2xl border border-zinc-200/80 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.18)] flex overflow-hidden"
+      panelClassName="w-full max-w-[940px] h-[84vh] max-h-[760px] bg-white rounded-xl onedoc-modal-shadow flex overflow-hidden"
     >
       <SettingsNavRail
         activeTab={s.activeTab}
@@ -51,27 +52,27 @@ function SettingsModalBody() {
       {/* Right Main Area */}
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-white">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-zinc-200/75 flex items-start justify-between gap-4 shrink-0">
+        <div className="px-6 py-4 border-b border-[rgba(15,23,42,0.06)] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <h2
                 id="settings-modal-title"
-                className="text-[15px] font-semibold tracking-tight text-zinc-900"
+                className="text-[17px] font-semibold tracking-[-0.015em] text-[#0F172A]"
               >
                 {TAB_DESCRIPTIONS[s.activeTab].title}
               </h2>
               {s.providerConfig.mode === s.activeTab ? (
-                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
                   当前激活方式
                 </span>
               ) : (
-                <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500">
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#EEF1F5] text-[#475569]">
                   预览配置（启用后切换至此方式）
                 </span>
               )}
             </div>
-            <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+            <p className="text-xs text-[#475569] mt-1 leading-relaxed">
               {TAB_DESCRIPTIONS[s.activeTab].subtitle}
             </p>
           </div>
@@ -79,9 +80,10 @@ function SettingsModalBody() {
             type="button"
             onClick={() => setOpen(false)}
             title="关闭 (Esc)"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
+            aria-label="关闭设置"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
@@ -145,32 +147,40 @@ function SettingsModalBody() {
           )}
         </div>
 
-        {/* Clean Footer: Activation Control Only */}
-        <div className="px-6 py-3.5 bg-[#FAFAFB]/80 border-t border-zinc-200/75 flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0 text-[11.5px] truncate">
-            {s.draftBlockedReason ? (
-              <span className="text-amber-700">{s.draftBlockedReason}</span>
-            ) : s.isCurrentTabUnchanged ? (
-              <span className="text-emerald-700 font-medium">
-                当前页面配置已作为唯一模型生效
+        {/* Clean Footer: Status, Truthful Local Persistence Note & Cobalt CTA */}
+        <div className="px-6 py-3.5 bg-[#FAFBFC] border-t border-[rgba(15,23,42,0.06)] flex items-center justify-between gap-4 shrink-0">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-[11.5px] truncate">
+              {s.draftBlockedReason ? (
+                <span className="text-[#B45309]">{s.draftBlockedReason}</span>
+              ) : s.isCurrentTabUnchanged ? (
+                <span className="text-[#0E7A5F] font-medium">
+                  当前页面配置已作为唯一模型生效
+                </span>
+              ) : s.providerConfig.mode !== s.activeTab ? (
+                <span className="text-[#475569]">
+                  启用后将自动切换并停用当前「{s.activeSummary.channelLabel} ·{" "}
+                  {s.activeSummary.providerTitle}」
+                </span>
+              ) : (
+                <span className="text-[#475569]">
+                  已修改参数，点击右侧按钮立即应用生效
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] truncate">
+              <Lock className="w-3 h-3 text-[#64748B] shrink-0" strokeWidth={1.5} />
+              <span className="truncate">
+                凭证读取自环境变量或保存于本机 ~/.pi/agent/auth.json · 直接连接所选模型服务商
               </span>
-            ) : s.providerConfig.mode !== s.activeTab ? (
-              <span className="text-zinc-500">
-                启用后将自动切换并停用当前「{s.activeSummary.channelLabel} ·{" "}
-                {s.activeSummary.providerTitle}」
-              </span>
-            ) : (
-              <span className="text-zinc-500">
-                已修改参数，点击右侧按钮立即应用生效
-              </span>
-            )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+              className={UI_BTN_GHOST_CLS}
             >
               关闭
             </button>
@@ -178,9 +188,14 @@ function SettingsModalBody() {
               type="button"
               onClick={() => void s.handleApplyActiveTab()}
               disabled={s.applyButtonDisabled}
-              className="px-4 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white disabled:opacity-40 transition-colors cursor-pointer"
+              title={
+                s.isCurrentTabUnchanged
+                  ? "当前配置已激活生效"
+                  : s.draftBlockedReason ?? undefined
+              }
+              className={`${UI_BTN_COBALT_CLS} px-4 py-2`}
             >
-              {s.applying ? "应用中..." : s.applyButtonLabel}
+              {s.applying ? "应用中..." : "保存并启用此通道"}
             </button>
           </div>
         </div>

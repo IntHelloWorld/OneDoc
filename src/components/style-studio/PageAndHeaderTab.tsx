@@ -22,19 +22,19 @@ export function PageAndHeaderTab({
 
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-3.5">
+      <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-zinc-900">
+          <h3 className="text-xs font-semibold text-[#0F172A]">
             纸张规格与版心页边距
           </h3>
-          <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+          <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
             {draft.page.widthMm} × {draft.page.heightMm} mm
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="col-span-2 sm:col-span-1">
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               纸张规格
             </label>
             <select
@@ -59,6 +59,7 @@ export function PageAndHeaderTab({
                   });
                 }
               }}
+              style={{ paddingRight: "2rem" }}
               className={UI_SELECT_CLS}
             >
               <option value="A4">A4</option>
@@ -73,7 +74,7 @@ export function PageAndHeaderTab({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               上边距
             </label>
             <UnitNumberInput
@@ -89,7 +90,7 @@ export function PageAndHeaderTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               下边距
             </label>
             <UnitNumberInput
@@ -105,7 +106,7 @@ export function PageAndHeaderTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               左边距
             </label>
             <UnitNumberInput
@@ -121,7 +122,7 @@ export function PageAndHeaderTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] text-zinc-500 mb-1">
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
               右边距
             </label>
             <UnitNumberInput
@@ -139,12 +140,12 @@ export function PageAndHeaderTab({
         </div>
       </div>
 
-      <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
-        <h3 className="text-xs font-semibold text-zinc-900">页眉与页脚设置</h3>
+      <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-4">
+        <h3 className="text-xs font-semibold text-[#0F172A]">页眉与页脚设置</h3>
 
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-5">
-            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draft.headerFooter.showHeader}
@@ -157,11 +158,11 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-zinc-900 cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer"
               />
               <span>显示页眉</span>
             </label>
-            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draft.headerFooter.headerBorderBottom}
@@ -174,7 +175,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-zinc-900 cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer"
               />
               <span>页眉底部分隔线</span>
             </label>
@@ -182,7 +183,7 @@ export function PageAndHeaderTab({
 
           {draft.headerFooter.showHeader && (
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 {draft.headerFooter.differentOddEven
                   ? "页眉文本（奇数页 / 默认）"
                   : "页眉文本"}
@@ -204,9 +205,9 @@ export function PageAndHeaderTab({
             </div>
           )}
 
-          <div className="pt-2 border-t border-zinc-200/60 space-y-3">
+          <div className="pt-2 border-t border-[rgba(15,23,42,0.06)] space-y-3">
             <div className="flex flex-wrap items-center gap-5">
-              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={Boolean(draft.headerFooter.differentFirstPage)}
@@ -219,11 +220,11 @@ export function PageAndHeaderTab({
                       },
                     })
                   }
-                  className="rounded accent-zinc-900 cursor-pointer"
+                  className="rounded accent-[#2563EB] cursor-pointer"
                 />
                 <span>首页不同（封面不显示页眉与页码）</span>
               </label>
-              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+              <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={Boolean(draft.headerFooter.differentOddEven)}
@@ -236,7 +237,7 @@ export function PageAndHeaderTab({
                       },
                     })
                   }
-                  className="rounded accent-zinc-900 cursor-pointer"
+                  className="rounded accent-[#2563EB] cursor-pointer"
                 />
                 <span>奇偶页不同页眉</span>
               </label>
@@ -244,7 +245,7 @@ export function PageAndHeaderTab({
 
             {draft.headerFooter.differentOddEven && (
               <div>
-                <label className="block text-[11px] text-zinc-500 mb-1">
+                <label className="block text-[11px] font-medium text-[#475569] mb-1">
                   偶数页眉文本
                 </label>
                 <input
@@ -268,7 +269,7 @@ export function PageAndHeaderTab({
             {draft.headerFooter.differentFirstPage && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">
+                  <label className="block text-[11px] font-medium text-[#475569] mb-1">
                     首页页眉文本（可选）
                   </label>
                   <input
@@ -288,7 +289,7 @@ export function PageAndHeaderTab({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">
+                  <label className="block text-[11px] font-medium text-[#475569] mb-1">
                     首页页脚文本（可选）
                   </label>
                   <input
@@ -312,9 +313,9 @@ export function PageAndHeaderTab({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-zinc-200/70 space-y-3">
+        <div className="pt-3 border-t border-[rgba(15,23,42,0.06)] space-y-3">
           <div className="flex flex-wrap items-center gap-5">
-            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draft.headerFooter.showFooter}
@@ -327,11 +328,11 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-zinc-900 cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer"
               />
               <span>启用页脚</span>
             </label>
-            <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draft.headerFooter.showPageNumber}
@@ -344,7 +345,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-zinc-900 cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer"
               />
               <span>自动页码</span>
             </label>
@@ -352,7 +353,7 @@ export function PageAndHeaderTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 页脚附注文本
               </label>
               <input
@@ -371,7 +372,7 @@ export function PageAndHeaderTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 页码格式
               </label>
               <select
@@ -385,6 +386,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
+                style={{ paddingRight: "2rem" }}
                 className={UI_SELECT_CLS}
               >
                 <option value="plain">纯数字 (1)</option>
@@ -393,7 +395,7 @@ export function PageAndHeaderTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-500 mb-1">
+              <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 页码对齐
               </label>
               <select
@@ -407,6 +409,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
+                style={{ paddingRight: "2rem" }}
                 className={UI_SELECT_CLS}
               >
                 <option value="left">居左</option>

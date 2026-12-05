@@ -1,4 +1,9 @@
 import { AlertTriangle } from "lucide-react";
+import {
+  UI_BTN_COBALT_CLS,
+  UI_BTN_GHOST_CLS,
+  UI_BTN_SECONDARY_CLS,
+} from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 import type { MigrationPromptMeta } from "./styleStudioHelpers";
 
@@ -24,37 +29,36 @@ export function HeadingMigrationDialog({
       layer="confirm"
       size="md"
       ariaLabelledBy="heading-migration-dialog-title"
-      backdropClassName="bg-zinc-950/40 backdrop-blur-[1px]"
-      panelClassName="p-5 space-y-4 border-zinc-200/90 shadow-2xl"
+      panelClassName="p-5 space-y-4 onedoc-modal-shadow"
     >
       <div className="flex items-start gap-3">
-        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-600 flex items-center justify-center shrink-0">
-          <AlertTriangle className="w-4 h-4" />
+        <div className="w-9 h-9 rounded-lg bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] flex items-center justify-center shrink-0">
+          <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
         </div>
         <div className="space-y-1 min-w-0">
           <h3
             id="heading-migration-dialog-title"
-            className="text-sm font-semibold text-zinc-900"
+            className="text-sm font-semibold text-[#0F172A]"
           >
             {meta.title}
           </h3>
-          <p className="text-xs text-zinc-500 leading-relaxed">
+          <p className="text-xs text-[#475569] leading-relaxed">
             {meta.modalDesc}
           </p>
         </div>
       </div>
 
-      <div className="p-2.5 rounded-lg bg-zinc-50 border border-zinc-200/75 space-y-1">
+      <div className="p-2.5 rounded-lg bg-[#FAFBFC] border border-[rgba(15,23,42,0.06)] space-y-1">
         {meta.samples.map((sample) => (
           <div
             key={sample.id}
-            className="text-[11px] text-zinc-600 flex items-center gap-1.5 truncate"
+            className="text-[11px] text-[#475569] flex items-center gap-1.5 truncate"
           >
-            <span className="text-zinc-400 truncate max-w-[44%]">
+            <span className="text-[#94A3B8] truncate max-w-[44%]">
               {sample.before}
             </span>
-            <span className="text-zinc-400 shrink-0">→</span>
-            <span className="text-zinc-900 font-medium truncate max-w-[48%]">
+            <span className="text-[#94A3B8] shrink-0">→</span>
+            <span className="text-[#0F172A] font-medium truncate max-w-[48%]">
               {sample.after}
             </span>
           </div>
@@ -65,21 +69,21 @@ export function HeadingMigrationDialog({
         <button
           type="button"
           onClick={onCancel}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+          className={UI_BTN_GHOST_CLS}
         >
           返回
         </button>
         <button
           type="button"
           onClick={() => onDecide("skip")}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-100 text-zinc-700 border border-zinc-300/90 transition-colors cursor-pointer"
+          className={UI_BTN_SECONDARY_CLS}
         >
           {meta.skipModalLabel}
         </button>
         <button
           type="button"
           onClick={() => onDecide("apply")}
-          className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors cursor-pointer"
+          className={UI_BTN_COBALT_CLS}
         >
           {meta.applyModalLabel}
         </button>

@@ -5,6 +5,7 @@ import {
   isLocalCustomUrl,
 } from "../../lib/providerUtils";
 import type { ThinkingLevel } from "../../types/agent";
+import { UI_BTN_SECONDARY_CLS } from "../common/FormControls";
 import {
   INPUT_CLASS,
   InferenceControls,
@@ -29,13 +30,13 @@ export function CustomEndpointTab({
   onApiKeyInputChange,
 }: CustomEndpointTabProps) {
   return (
-    <div className="p-4 rounded-xl border border-zinc-200/75 bg-[#FAFAFB] space-y-4">
+    <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="text-xs font-semibold text-zinc-900">
+          <div className="text-xs font-semibold text-[#0F172A]">
             私有端点与协议参数
           </div>
-          <div className="text-[11px] text-zinc-500 mt-0.5">
+          <div className="text-[11px] text-[#475569] mt-0.5">
             本地 Ollama 与局域网兼容服务无需 API Key，填写 Base URL
             与模型名即可直连
           </div>
@@ -52,7 +53,7 @@ export function CustomEndpointTab({
             }));
             onApiKeyInputChange("");
           }}
-          className="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-white hover:bg-zinc-100/80 text-zinc-700 border border-zinc-200/90 transition-colors shrink-0 cursor-pointer"
+          className={`${UI_BTN_SECONDARY_CLS} bg-white shrink-0`}
         >
           填入本地 Ollama 模板
         </button>
@@ -60,7 +61,7 @@ export function CustomEndpointTab({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
-          <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          <label className="block text-[11px] font-medium text-[#475569] mb-1.5">
             端点显示名称
           </label>
           <input
@@ -78,7 +79,7 @@ export function CustomEndpointTab({
         </div>
 
         <div>
-          <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          <label className="block text-[11px] font-medium text-[#475569] mb-1.5">
             接口协议 (Pi AI Wire API)
           </label>
           <select
@@ -92,6 +93,7 @@ export function CustomEndpointTab({
                 }));
               }
             }}
+            style={{ paddingRight: "2rem" }}
             className={SELECT_CLASS}
           >
             <option value="openai-completions">OpenAI Completions 兼容</option>
@@ -126,7 +128,7 @@ export function CustomEndpointTab({
       </div>
 
       {!desktopMode && (
-        <div className="text-[11px] text-amber-700 bg-amber-50/75 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+        <div className="text-[11px] text-[#B45309] bg-[#FEF3C7]/75 border border-[#FDE68A] rounded-lg px-2.5 py-1.5">
           浏览器预览模式仅支持 OpenAI Completions 兼容协议直连；如需使用
           Anthropic / Gemini / OpenAI Responses 协议，请在 Tauri 桌面端中运行。
         </div>
@@ -134,7 +136,7 @@ export function CustomEndpointTab({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
-          <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          <label className="block text-[11px] font-medium text-[#475569] mb-1.5">
             API Base URL
           </label>
           <input
@@ -152,7 +154,7 @@ export function CustomEndpointTab({
         </div>
 
         <div>
-          <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+          <label className="block text-[11px] font-medium text-[#475569] mb-1.5">
             API Key
           </label>
           <input
@@ -169,7 +171,7 @@ export function CustomEndpointTab({
         </div>
       </div>
 
-      <div className="pt-3 border-t border-zinc-200/70">
+      <div className="pt-3 border-t border-[rgba(15,23,42,0.06)]">
         <InferenceControls
           model={customDraft.model}
           thinkingLevel={customDraft.thinkingLevel}

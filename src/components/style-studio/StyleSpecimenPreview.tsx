@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Eye } from "lucide-react";
 import { buildFontFamily, specToCss } from "../../lib/style";
 import type { StyleProfile } from "../../types/style";
 
@@ -22,20 +22,20 @@ export function StyleSpecimenPreview({
       : draft.table.headerTextColor;
 
   return (
-    <div className="rounded-xl border border-zinc-200/75 bg-[#F4F5F7] p-4 space-y-2.5">
+    <div className="rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#F2F4F7] p-4 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
-          <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#475569]">
+          <Eye className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
           <span>实时样式样张预览 · 所见即导出</span>
         </div>
-        <span className="text-[10.5px] font-mono text-zinc-400 tabular-nums">
+        <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
           {draft.page.size} · {draft.page.marginTopMm}/
           {draft.page.marginBottomMm}/{draft.page.marginLeftMm}/
           {draft.page.marginRightMm} mm
         </span>
       </div>
 
-      <div className="p-6 rounded-xl bg-white border border-zinc-200/80 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.12)] space-y-1">
+      <div className="p-6 rounded-sm bg-white onedoc-sheet-shadow space-y-1">
         <div style={specToCss(draft.typography.title)}>
           文档主标题效果示例 Title
         </div>

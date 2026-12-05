@@ -49,8 +49,8 @@ export function RenderEngineSelector({
 
   const isTruth = mode === "truth";
   const badgeClasses = isTruth
-    ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/80"
-    : "bg-amber-50/90 text-amber-800 border-amber-200/80";
+    ? "bg-[#E3F6EF] text-[#0E7A5F] border-[#A7F3D0]"
+    : "bg-[#FEF3C7]/85 text-[#B45309] border-[#FDE68A]";
 
   const tooltip = isTruth
     ? "由本机排版引擎真值渲染为 PDF 预览（点击可切换引擎）"
@@ -63,9 +63,9 @@ export function RenderEngineSelector({
         className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 ${badgeClasses}`}
       >
         {isTruth ? (
-          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+          <CheckCircle2 className="w-3 h-3 text-[#0E7A5F]" strokeWidth={1.5} />
         ) : (
-          <AlertTriangle className="w-3 h-3 text-amber-600" />
+          <AlertTriangle className="w-3 h-3 text-[#B45309]" strokeWidth={1.5} />
         )}
         <span className="tabular-nums">{badgeLabel}</span>
       </span>
@@ -92,17 +92,17 @@ export function RenderEngineSelector({
         aria-haspopup="menu"
         aria-expanded={open}
         title={tooltip}
-        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 transition-colors cursor-pointer ${badgeClasses} ${
-          isTruth ? "hover:bg-emerald-100/80" : "hover:bg-amber-100/80"
+        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 transition-colors duration-150 cursor-pointer ${badgeClasses} ${
+          isTruth ? "hover:bg-[#D1FAE5]" : "hover:bg-[#FEF3C7]"
         }`}
       >
         {isTruth ? (
-          <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+          <CheckCircle2 className="w-3 h-3 text-[#0E7A5F] shrink-0" strokeWidth={1.5} />
         ) : (
-          <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+          <AlertTriangle className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={1.5} />
         )}
         <span className="tabular-nums">{badgeLabel}</span>
-        <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+        <ChevronDown className="w-3 h-3 opacity-75 shrink-0" strokeWidth={1.5} />
       </button>
 
       {open &&
@@ -119,13 +119,13 @@ export function RenderEngineSelector({
               left: position.left,
               maxHeight: position.maxHeight,
             }}
-            className="z-40 w-[276px] rounded-xl bg-white border border-zinc-200/90 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] overflow-y-auto text-left"
+            className="animate-float-in z-40 w-[276px] rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation overflow-y-auto text-left"
           >
-            <div className="px-3 py-2 border-b border-zinc-100 bg-[#FAFAFB]">
-              <div className="text-[11px] font-semibold text-zinc-900">
+            <div className="px-3 py-2 border-b border-[rgba(15,23,42,0.06)] bg-[#FAFBFC]">
+              <div className="text-[11px] font-semibold text-[#0F172A]">
                 真值渲染引擎
               </div>
-              <div className="text-[10.5px] text-zinc-500 mt-0.5">
+              <div className="text-[10.5px] text-[#64748B] mt-0.5">
                 切换用于生成精确分页 PDF 的本机引擎
               </div>
             </div>
@@ -136,17 +136,17 @@ export function RenderEngineSelector({
                 role="menuitemradio"
                 aria-checked={preference === "auto"}
                 onClick={() => handleSelect("auto")}
-                className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors duration-150 cursor-pointer ${
                   preference === "auto"
-                    ? "bg-indigo-50/75 text-indigo-950"
-                    : "hover:bg-zinc-50 text-zinc-800"
+                    ? "bg-[#EFF6FF] text-[#1D4ED8]"
+                    : "hover:bg-[#EEF1F5] text-[#0F172A]"
                 }`}
               >
                 <div className="min-w-0">
                   <div className="text-xs font-medium leading-snug">
                     跟随系统默认
                   </div>
-                  <div className="text-[10.5px] text-zinc-500 mt-0.5 truncate">
+                  <div className="text-[10.5px] text-[#64748B] mt-0.5 truncate">
                     {defaultHost
                       ? `当前默认：${formatEngineFullName(defaultHost.kind)}`
                       : enginesStatus
@@ -155,11 +155,11 @@ export function RenderEngineSelector({
                   </div>
                 </div>
                 {preference === "auto" && (
-                  <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                  <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" strokeWidth={1.75} />
                 )}
               </button>
 
-              <div className="my-1 h-px bg-zinc-100" />
+              <div className="my-1 h-px bg-[rgba(15,23,42,0.06)]" />
 
               {RENDER_ENGINE_KINDS.map((kind) => {
                 const detected = installedEngines.find((e) => e.kind === kind);
@@ -176,12 +176,12 @@ export function RenderEngineSelector({
                     aria-checked={selected}
                     disabled={!installed}
                     onClick={() => handleSelect(kind)}
-                    className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors duration-150 ${
                       !installed
-                        ? "opacity-45 cursor-not-allowed text-zinc-400"
+                        ? "opacity-45 cursor-not-allowed text-[#94A3B8]"
                         : selected
-                        ? "bg-indigo-50/75 text-indigo-950 cursor-pointer"
-                        : "hover:bg-zinc-50 text-zinc-800 cursor-pointer"
+                        ? "bg-[#EFF6FF] text-[#1D4ED8] cursor-pointer"
+                        : "hover:bg-[#EEF1F5] text-[#0F172A] cursor-pointer"
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -190,23 +190,23 @@ export function RenderEngineSelector({
                           {formatEngineFullName(kind)}
                         </span>
                         {detected?.isDefaultDocxHost && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                          <span className="text-[10px] font-medium px-1.5 py-px rounded bg-[#E3F6EF] text-[#0E7A5F] border border-[#A7F3D0]">
                             系统默认
                           </span>
                         )}
                         {!installed && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500">
+                          <span className="text-[10px] font-medium px-1.5 py-px rounded bg-[#EEF1F5] text-[#64748B]">
                             {enginesStatus ? "未安装" : "检测中"}
                           </span>
                         )}
                       </div>
-                      <div className="text-[10.5px] text-zinc-500 mt-0.5 truncate">
+                      <div className="text-[10.5px] text-[#64748B] mt-0.5 truncate">
                         {formatEngineModeHint(kind)}
                         {verLabel ? ` · ${verLabel}` : ""}
                       </div>
                     </div>
                     {selected && (
-                      <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
+                      <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" strokeWidth={1.75} />
                     )}
                   </button>
                 );

@@ -437,7 +437,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   };
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F3F5]">
+    <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F4F7]">
       <DocxPreviewChrome
         fileName={fileName}
         mode={effectiveMode}
@@ -507,8 +507,8 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
             {(truthLoading || pdfLoadState.loading) &&
               !truthPdf?.pdfPath &&
               !truthError && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F4F7]/90 text-xs font-medium text-[#475569]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" strokeWidth={1.5} />
                   <span>{stageLabel ?? "正在使用本地排版引擎生成真值预览..."}</span>
                 </div>
               )}
@@ -528,8 +528,8 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         ) : (
           <>
             {approx.loading && (
-              <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+              <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F4F7]/90 text-xs font-medium text-[#475569]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" strokeWidth={1.5} />
                 <span>正在解析并分页渲染 Word 文档...</span>
               </div>
             )}
@@ -539,7 +539,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
               className="h-full w-full overflow-auto py-8 px-6"
             >
               {approx.error && (
-                <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs text-rose-700 leading-relaxed">
+                <div className="max-w-lg mx-auto mt-10 p-4 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-xs text-[#C2253A] leading-relaxed">
                   {approx.error}
                 </div>
               )}

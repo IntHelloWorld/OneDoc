@@ -21,6 +21,10 @@ import {
 } from "../../lib/renderDisplay";
 import { useAppStore } from "../../store/useAppStore";
 import {
+  UI_BTN_COBALT_CLS,
+  UI_BTN_SOFT_COBALT_CLS,
+} from "../common/FormControls";
+import {
   PdfJsSurface,
   type PdfFindSummary,
   type PdfSurfaceLoadState,
@@ -114,30 +118,30 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
     : `${findSummary.current}/${findSummary.total}`;
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F3F5]">
-      <div className="no-print @container w-full h-11 shrink-0 bg-white/95 backdrop-blur-xs border-b border-zinc-200/75 px-3.5 flex items-center justify-between gap-2 overflow-hidden">
+    <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F2F4F7]">
+      <div className="no-print @container w-full h-11 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] px-3.5 flex items-center justify-between gap-2 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-50/80 text-rose-700 border border-rose-200/70 shrink-0">
-            <FileText className="w-3 h-3" />
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#FFF1F2] text-[#E11D48] border border-[#FECDD3] shrink-0">
+            <FileText className="w-3 h-3" strokeWidth={1.5} />
             <span>
               PDF<span className="hidden @min-[740px]:inline"> 阅读</span>
             </span>
           </span>
           <span
-            className="text-xs font-medium text-zinc-900 truncate min-w-0 hidden @min-[960px]:inline"
+            className="text-xs font-medium text-[#0F172A] truncate min-w-0 hidden @min-[960px]:inline"
             title={fileName}
           >
             {fileName}
           </span>
           {pageCount > 0 && (
-            <span className="text-[11px] font-medium text-zinc-500 tabular-nums bg-zinc-100/80 border border-zinc-200/60 rounded-md px-2 py-0.5 shrink-0">
+            <span className="text-[11px] font-medium text-[#475569] tabular-nums bg-[#EEF1F5] border border-[rgba(15,23,42,0.06)] rounded-md px-2 py-0.5 shrink-0">
               {currentPage > 0 ? `${currentPage} / ${pageCount}` : `共 ${pageCount} 页`}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="hidden @min-[700px]:flex items-center gap-0.5 bg-[#FAFAFB] border border-zinc-200/80 rounded-lg px-1 py-0.5">
+          <div className="hidden @min-[700px]:flex items-center gap-0.5 bg-white border border-[rgba(15,23,42,0.08)] rounded-lg px-1 py-0.5">
             <button
               type="button"
               onClick={() =>
@@ -145,15 +149,15 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
               }
               disabled={measuredScale <= MIN_PDF_ZOOM + 0.01}
               title="缩小"
-              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white disabled:opacity-35 cursor-pointer"
+              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-35 transition-colors cursor-pointer"
             >
-              <ZoomOut className="w-3.5 h-3.5" />
+              <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
             <button
               type="button"
               onClick={() => setZoomMode(1)}
               title="恢复 100% 缩放"
-              className="px-1.5 text-[11px] font-medium text-zinc-600 hover:text-zinc-900 tabular-nums cursor-pointer"
+              className="px-1.5 text-[11px] font-medium text-[#475569] hover:text-[#0F172A] tabular-nums cursor-pointer"
             >
               {Math.round(measuredScale * 100)}%
             </button>
@@ -164,9 +168,9 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
               }
               disabled={measuredScale >= MAX_PDF_ZOOM - 0.01}
               title="放大"
-              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white disabled:opacity-35 cursor-pointer"
+              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-35 transition-colors cursor-pointer"
             >
-              <ZoomIn className="w-3.5 h-3.5" />
+              <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
             <button
               type="button"
@@ -175,14 +179,14 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
                 setFitWidthNonce((n) => n + 1);
               }}
               title="适应宽度"
-              className="p-1 rounded text-zinc-600 hover:text-zinc-900 hover:bg-white cursor-pointer"
+              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors cursor-pointer"
             >
-              <Maximize2 className="w-3 h-3" />
+              <Maximize2 className="w-3 h-3" strokeWidth={1.5} />
             </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#FAFAFB] border border-zinc-200/85 rounded-lg px-2 py-1 focus-within:bg-white focus-within:border-indigo-400 transition-all w-56 @min-[820px]:w-64 @min-[960px]:w-72">
-            <Search className="w-3 h-3 text-zinc-400 shrink-0" />
+          <div className="flex items-center gap-1 bg-white border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/12 transition-all w-56 @min-[820px]:w-64 @min-[960px]:w-72">
+            <Search className="w-3 h-3 text-[#94A3B8] shrink-0" strokeWidth={1.5} />
             <input
               type="text"
               value={query}
@@ -196,11 +200,11 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
                 }
               }}
               placeholder="搜索 PDF 内容..."
-              className="flex-1 min-w-0 pr-1 bg-transparent text-[11px] text-zinc-900 placeholder:text-zinc-400 outline-none"
+              className="flex-1 min-w-0 pr-1 bg-transparent text-[11px] text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
             {trimmedQuery && (
               <>
-                <span className="text-[10px] text-zinc-500 tabular-nums shrink-0 pl-1.5 border-l border-zinc-200/80">
+                <span className="text-[10px] text-[#475569] tabular-nums shrink-0 pl-1.5 border-l border-[rgba(15,23,42,0.08)]">
                   {findCounterText}
                 </span>
                 <button
@@ -208,26 +212,26 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
                   onClick={() => stepSearch(true)}
                   disabled={findSummary.total === 0}
                   title="上一匹配"
-                  className="p-0.5 text-zinc-400 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
+                  className="p-0.5 text-[#64748B] hover:text-[#0F172A] disabled:opacity-35 cursor-pointer"
                 >
-                  <ChevronUp className="w-3 h-3" />
+                  <ChevronUp className="w-3 h-3" strokeWidth={1.5} />
                 </button>
                 <button
                   type="button"
                   onClick={() => stepSearch(false)}
                   disabled={findSummary.total === 0}
                   title="下一匹配"
-                  className="p-0.5 text-zinc-400 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
+                  className="p-0.5 text-[#64748B] hover:text-[#0F172A] disabled:opacity-35 cursor-pointer"
                 >
-                  <ChevronDown className="w-3 h-3" />
+                  <ChevronDown className="w-3 h-3" strokeWidth={1.5} />
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuery("")}
                   title="清除搜索"
-                  className="p-0.5 text-zinc-400 hover:text-zinc-800 cursor-pointer"
+                  className="p-0.5 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3" strokeWidth={1.5} />
                 </button>
               </>
             )}
@@ -237,16 +241,16 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             type="button"
             onClick={handleToggleAttach}
             title="将此 PDF 引用为右侧 AI Agent 的参考资料"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+            className={
               isAttached
-                ? "bg-emerald-50/85 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70"
-                : "bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-700 border-indigo-200/70"
-            }`}
+                ? "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#E3F6EF] border border-[#A7F3D0] text-[#0E7A5F] hover:bg-[#D1FAE5] transition-colors duration-150 cursor-pointer shrink-0"
+                : `${UI_BTN_SOFT_COBALT_CLS} px-2.5 shrink-0`
+            }
           >
             {isAttached ? (
-              <Check className="w-3.5 h-3.5 shrink-0" />
+              <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
             ) : (
-              <Paperclip className="w-3.5 h-3.5 shrink-0" />
+              <Paperclip className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
             )}
             <span className="hidden @min-[820px]:inline">
               {isAttached ? "已引用为参考资料" : "@引用为参考资料"}
@@ -261,9 +265,9 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
             disabled={importing}
             onClick={() => void handleImportEditable()}
             title="将 PDF 提取文本导入为可编辑的 OneDoc 文档"
-            className="flex items-center gap-1.5 px-2.5 @min-[760px]:px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer shrink-0"
+            className={`${UI_BTN_COBALT_CLS} px-2.5 @min-[760px]:px-3 shrink-0`}
           >
-            <FileOutput className="w-3.5 h-3.5 shrink-0" />
+            <FileOutput className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
             <span className="hidden @min-[760px]:inline">导入为可编辑文档</span>
             <span className="@min-[760px]:hidden">导入编辑</span>
           </button>
@@ -274,15 +278,15 @@ export function PdfPreviewPane({ filePath, fileName }: PdfPreviewPaneProps) {
         {(loadState.loading || loadState.updating) &&
           pageCount === 0 &&
           !loadState.error && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
-              <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+            <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F4F7]/90 text-xs font-medium text-[#475569]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" strokeWidth={1.5} />
               <span>正在加载 PDF 页面...</span>
             </div>
           )}
 
         {loadState.error && (
           <div className="absolute inset-x-0 top-6 z-20 px-6 pointer-events-none">
-            <div className="max-w-lg mx-auto p-4 rounded-xl bg-rose-50/95 border border-rose-200/80 text-xs text-rose-700 leading-relaxed pointer-events-auto">
+            <div className="max-w-lg mx-auto p-4 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-xs text-[#C2253A] leading-relaxed pointer-events-auto">
               {loadState.error}
             </div>
           </div>
