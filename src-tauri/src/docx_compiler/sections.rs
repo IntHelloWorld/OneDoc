@@ -1,6 +1,5 @@
-use super::numbering_xml::{
-    build_footer_xml_with_opts, build_header_xml_with_text, PackageManifest,
-};
+use super::builtin_shell::PackageManifest;
+use super::numbering_xml::{build_footer_xml_with_opts, build_header_xml_with_text};
 use crate::models::{DocBlock, StyleProfile};
 use crate::ooxml::spec::mm_to_twips;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -69,6 +68,10 @@ pub(super) fn split_into_sections(blocks: &[DocBlock]) -> Vec<SectionPlan<'_>> {
 pub(super) struct SectionGeometry {
     pub(super) pg_w_mm: f64,
     pub(super) pg_h_mm: f64,
+    pub(super) margin_top_mm: f64,
+    pub(super) margin_bottom_mm: f64,
+    pub(super) margin_left_mm: f64,
+    pub(super) margin_right_mm: f64,
     pub(super) is_landscape: bool,
     pub(super) content_twips: i64,
     pub(super) content_w_mm: f64,
@@ -96,6 +99,10 @@ pub(super) fn compute_section_geometry(
     SectionGeometry {
         pg_w_mm,
         pg_h_mm,
+        margin_top_mm: style.page.margin_top_mm,
+        margin_bottom_mm: style.page.margin_bottom_mm,
+        margin_left_mm: style.page.margin_left_mm,
+        margin_right_mm: style.page.margin_right_mm,
         is_landscape,
         content_twips,
         content_w_mm,
@@ -216,7 +223,6 @@ fn map_page_num_fmt(style: Option<&str>) -> Option<&'static str> {
 
 pub(super) fn write_sect_pr(
     w: &mut Writer<Cursor<Vec<u8>>>,
-    style: &StyleProfile,
     cfg: &SectionConfig,
     geom: &SectionGeometry,
     hf_refs: &SectionHeaderFooterRefs,
@@ -278,10 +284,10 @@ pub(super) fn write_sect_pr(
     }
 
     // 5. pgMar
-    let m_top = mm_to_twips(style.page.margin_top_mm).to_string();
-    let m_bottom = mm_to_twips(style.page.margin_bottom_mm).to_string();
-    let m_left = mm_to_twips(style.page.margin_left_mm).to_string();
-    let m_right = mm_to_twips(style.page.margin_right_mm).to_string();
+    let m_top = mm_to_twips(geom.margin_top_mm).to_string();
+    let m_bottom = mm_to_twips(geom.margin_bottom_mm).to_string();
+    let m_left = mm_to_twips(geom.margin_left_mm).to_string();
+    let m_right = mm_to_twips(geom.margin_right_mm).to_string();
     write_empty(
         w,
         "w:pgMar",

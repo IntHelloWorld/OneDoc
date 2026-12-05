@@ -1,4 +1,4 @@
-use super::numbering_xml::PackageManifest;
+use super::body_emitter::{push_raw_element, BodyElement, EmittedImage, PreparedImage};
 use super::style_builder::{write_ppr_from_spec, write_rpr_from_spec, write_run};
 use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
@@ -35,11 +35,127 @@ fn resolve_image_source(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn write_image_block(
+pub(super) fn write_prepared_image_xml(
     w: &mut Writer<Cursor<Vec<u8>>>,
+    img: &PreparedImage,
+    rid: &str,
+    filename: &str,
+) -> Result<(), String> {
+    let doc_pr_id_s = img.doc_pr_id.to_string();
+    let cx_s = img.cx.to_string();
+    let cy_s = img.cy.to_string();
+    let shape_name = format!("Image {}", img.doc_pr_id);
+
+    start_el(w, "w:p", &[])?;
+    start_el(w, "w:pPr", &[])?;
+    write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+    write_empty(
+        w,
+        "w:spacing",
+        &[
+            ("w:before", "120"),
+            ("w:after", "120"),
+            ("w:line", "240"),
+            ("w:lineRule", "auto"),
+        ],
+    )?;
+    write_empty(
+        w,
+        "w:ind",
+        &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
+    )?;
+    write_empty(w, "w:jc", &[("w:val", img.align_val)])?;
+    end_el(w, "w:pPr")?;
+
+    start_el(w, "w:r", &[])?;
+    start_el(w, "w:drawing", &[])?;
+    start_el(
+        w,
+        "wp:inline",
+        &[
+            ("distT", "0"),
+            ("distB", "0"),
+            ("distL", "0"),
+            ("distR", "0"),
+        ],
+    )?;
+    write_empty(w, "wp:extent", &[("cx", &cx_s), ("cy", &cy_s)])?;
+    write_empty(
+        w,
+        "wp:effectExtent",
+        &[("l", "0"), ("t", "0"), ("r", "0"), ("b", "0")],
+    )?;
+    write_empty(
+        w,
+        "wp:docPr",
+        &[
+            ("id", &doc_pr_id_s),
+            ("name", &shape_name),
+            ("descr", &img.descr),
+        ],
+    )?;
+    start_el(w, "wp:cNvGraphicFramePr", &[])?;
+    write_empty(
+        w,
+        "a:graphicFrameLocks",
+        &[("xmlns:a", A_NS), ("noChangeAspect", "1")],
+    )?;
+    end_el(w, "wp:cNvGraphicFramePr")?;
+
+    start_el(w, "a:graphic", &[("xmlns:a", A_NS)])?;
+    start_el(
+        w,
+        "a:graphicData",
+        &[(
+            "uri",
+            "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        )],
+    )?;
+    start_el(w, "pic:pic", &[("xmlns:pic", PIC_NS)])?;
+    start_el(w, "pic:nvPicPr", &[])?;
+    write_empty(
+        w,
+        "pic:cNvPr",
+        &[
+            ("id", &doc_pr_id_s),
+            ("name", filename),
+            ("descr", &img.descr),
+        ],
+    )?;
+    write_empty(w, "pic:cNvPicPr", &[])?;
+    end_el(w, "pic:nvPicPr")?;
+
+    start_el(w, "pic:blipFill", &[])?;
+    write_empty(w, "a:blip", &[("r:embed", rid)])?;
+    start_el(w, "a:stretch", &[])?;
+    write_empty(w, "a:fillRect", &[])?;
+    end_el(w, "a:stretch")?;
+    end_el(w, "pic:blipFill")?;
+
+    start_el(w, "pic:spPr", &[])?;
+    start_el(w, "a:xfrm", &[])?;
+    write_empty(w, "a:off", &[("x", "0"), ("y", "0")])?;
+    write_empty(w, "a:ext", &[("cx", &cx_s), ("cy", &cy_s)])?;
+    end_el(w, "a:xfrm")?;
+    start_el(w, "a:prstGeom", &[("prst", "rect")])?;
+    write_empty(w, "a:avLst", &[])?;
+    end_el(w, "a:prstGeom")?;
+    end_el(w, "pic:spPr")?;
+
+    end_el(w, "pic:pic")?;
+    end_el(w, "a:graphicData")?;
+    end_el(w, "a:graphic")?;
+    end_el(w, "wp:inline")?;
+    end_el(w, "w:drawing")?;
+    end_el(w, "w:r")?;
+    end_el(w, "w:p")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_image_block(
+    elements: &mut Vec<BodyElement>,
+    images: &mut Vec<EmittedImage>,
     style: &StyleProfile,
-    manifest: &mut PackageManifest,
     next_doc_pr_id: &mut usize,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
@@ -75,142 +191,50 @@ pub(super) fn write_image_block(
 
             let doc_pr_id = *next_doc_pr_id;
             *next_doc_pr_id += 1;
-            let (rid, filename) = manifest.add_image(bytes, ext, mime);
-            let doc_pr_id_s = doc_pr_id.to_string();
-            let cx_s = cx.to_string();
-            let cy_s = cy.to_string();
-            let descr = alt.unwrap_or("");
-            let shape_name = format!("Image {}", doc_pr_id);
-
-            start_el(w, "w:p", &[])?;
-            start_el(w, "w:pPr", &[])?;
-            write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
-            write_empty(
-                w,
-                "w:spacing",
-                &[
-                    ("w:before", "120"),
-                    ("w:after", "120"),
-                    ("w:line", "240"),
-                    ("w:lineRule", "auto"),
-                ],
-            )?;
-            write_empty(
-                w,
-                "w:ind",
-                &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
-            )?;
-            write_empty(w, "w:jc", &[("w:val", align_val)])?;
-            end_el(w, "w:pPr")?;
-
-            start_el(w, "w:r", &[])?;
-            start_el(w, "w:drawing", &[])?;
-            start_el(
-                w,
-                "wp:inline",
-                &[
-                    ("distT", "0"),
-                    ("distB", "0"),
-                    ("distL", "0"),
-                    ("distR", "0"),
-                ],
-            )?;
-            write_empty(w, "wp:extent", &[("cx", &cx_s), ("cy", &cy_s)])?;
-            write_empty(
-                w,
-                "wp:effectExtent",
-                &[("l", "0"), ("t", "0"), ("r", "0"), ("b", "0")],
-            )?;
-            write_empty(
-                w,
-                "wp:docPr",
-                &[
-                    ("id", &doc_pr_id_s),
-                    ("name", &shape_name),
-                    ("descr", descr),
-                ],
-            )?;
-            start_el(w, "wp:cNvGraphicFramePr", &[])?;
-            write_empty(
-                w,
-                "a:graphicFrameLocks",
-                &[("xmlns:a", A_NS), ("noChangeAspect", "1")],
-            )?;
-            end_el(w, "wp:cNvGraphicFramePr")?;
-
-            start_el(w, "a:graphic", &[("xmlns:a", A_NS)])?;
-            start_el(
-                w,
-                "a:graphicData",
-                &[(
-                    "uri",
-                    "http://schemas.openxmlformats.org/drawingml/2006/picture",
-                )],
-            )?;
-            start_el(w, "pic:pic", &[("xmlns:pic", PIC_NS)])?;
-            start_el(w, "pic:nvPicPr", &[])?;
-            write_empty(
-                w,
-                "pic:cNvPr",
-                &[("id", &doc_pr_id_s), ("name", &filename), ("descr", descr)],
-            )?;
-            write_empty(w, "pic:cNvPicPr", &[])?;
-            end_el(w, "pic:nvPicPr")?;
-
-            start_el(w, "pic:blipFill", &[])?;
-            write_empty(w, "a:blip", &[("r:embed", &rid)])?;
-            start_el(w, "a:stretch", &[])?;
-            write_empty(w, "a:fillRect", &[])?;
-            end_el(w, "a:stretch")?;
-            end_el(w, "pic:blipFill")?;
-
-            start_el(w, "pic:spPr", &[])?;
-            start_el(w, "a:xfrm", &[])?;
-            write_empty(w, "a:off", &[("x", "0"), ("y", "0")])?;
-            write_empty(w, "a:ext", &[("cx", &cx_s), ("cy", &cy_s)])?;
-            end_el(w, "a:xfrm")?;
-            start_el(w, "a:prstGeom", &[("prst", "rect")])?;
-            write_empty(w, "a:avLst", &[])?;
-            end_el(w, "a:prstGeom")?;
-            end_el(w, "pic:spPr")?;
-
-            end_el(w, "pic:pic")?;
-            end_el(w, "a:graphicData")?;
-            end_el(w, "a:graphic")?;
-            end_el(w, "wp:inline")?;
-            end_el(w, "w:drawing")?;
-            end_el(w, "w:r")?;
-            end_el(w, "w:p")?;
+            let image_idx = images.len();
+            images.push(EmittedImage { bytes, ext, mime });
+            elements.push(BodyElement::Image(PreparedImage {
+                image_idx,
+                doc_pr_id,
+                descr: alt.unwrap_or("").to_string(),
+                align_val,
+                cx,
+                cy,
+            }));
         }
         Err(reason) => {
             let label = alt.filter(|s| !s.trim().is_empty()).unwrap_or(src);
-            start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(
-                w,
-                &style.typography.caption,
-                Some("Normal"),
-                Some(false),
-                Some(align_val),
-            )?;
-            let mut run = TextRun::plain(format!("[图片未加载: {} ({})]", label, reason));
-            run.color = Some(style.colors.muted.clone());
-            write_run(w, &style.typography.caption, &run)?;
-            end_el(w, "w:p")?;
+            push_raw_element(elements, |w| {
+                start_el(w, "w:p", &[])?;
+                write_ppr_from_spec(
+                    w,
+                    &style.typography.caption,
+                    Some("Normal"),
+                    Some(false),
+                    Some(align_val),
+                )?;
+                let mut run = TextRun::plain(format!("[图片未加载: {} ({})]", label, reason));
+                run.color = Some(style.colors.muted.clone());
+                write_run(w, &style.typography.caption, &run)?;
+                end_el(w, "w:p")
+            })?;
         }
     }
 
     if let Some(cap) = caption {
         if !cap.trim().is_empty() {
-            start_el(w, "w:p", &[])?;
-            write_ppr_from_spec(
-                w,
-                &style.typography.caption,
-                Some("OneDocCaption"),
-                Some(false),
-                None,
-            )?;
-            write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
-            end_el(w, "w:p")?;
+            push_raw_element(elements, |w| {
+                start_el(w, "w:p", &[])?;
+                write_ppr_from_spec(
+                    w,
+                    &style.typography.caption,
+                    Some("OneDocCaption"),
+                    Some(false),
+                    None,
+                )?;
+                write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
+                end_el(w, "w:p")
+            })?;
         }
     }
 
@@ -302,8 +326,8 @@ pub(super) fn scan_document_outline(
     (previews, ordered_list_count, has_toc)
 }
 
-pub(super) fn write_toc_block(
-    w: &mut Writer<Cursor<Vec<u8>>>,
+pub(super) fn emit_toc_block(
+    elements: &mut Vec<BodyElement>,
     style: &StyleProfile,
     content_twips: i64,
     title: Option<&str>,
@@ -321,49 +345,53 @@ pub(super) fn write_toc_block(
     title_spec.first_line_indent_chars = 0.0;
     title_spec.space_before_pt = 12.0;
     title_spec.space_after_pt = 8.0;
-    start_el(w, "w:p", &[])?;
-    write_ppr_from_spec(w, &title_spec, Some("Normal"), Some(false), None)?;
-    write_run(w, &title_spec, &TextRun::plain(toc_title))?;
-    end_el(w, "w:p")?;
+    push_raw_element(elements, |w| {
+        start_el(w, "w:p", &[])?;
+        write_ppr_from_spec(w, &title_spec, Some("Normal"), Some(false), None)?;
+        write_run(w, &title_spec, &TextRun::plain(toc_title))?;
+        end_el(w, "w:p")
+    })?;
 
     // Field begin + instruction + separate
     let instr = format!(" TOC \\o \"1-{}\" \\h \\z \\u ", max_lvl);
-    start_el(w, "w:p", &[])?;
-    start_el(w, "w:pPr", &[])?;
-    write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
-    write_empty(
-        w,
-        "w:ind",
-        &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
-    )?;
-    write_empty(
-        w,
-        "w:spacing",
-        &[("w:before", "0"), ("w:after", "0"), ("w:line", "240")],
-    )?;
-    end_el(w, "w:pPr")?;
-    start_el(w, "w:r", &[])?;
-    write_empty(
-        w,
-        "w:fldChar",
-        &[("w:fldCharType", "begin"), ("w:dirty", "true")],
-    )?;
-    end_el(w, "w:r")?;
-    start_el(w, "w:r", &[])?;
-    {
-        let mut el = BytesStart::new("w:instrText");
-        el.push_attribute(("xml:space", "preserve"));
-        w.write_event(Event::Start(el)).map_err(|e| e.to_string())?;
-        w.write_event(Event::Text(BytesText::from_escaped(&instr)))
-            .map_err(|e| e.to_string())?;
-        w.write_event(Event::End(BytesEnd::new("w:instrText")))
-            .map_err(|e| e.to_string())?;
-    }
-    end_el(w, "w:r")?;
-    start_el(w, "w:r", &[])?;
-    write_empty(w, "w:fldChar", &[("w:fldCharType", "separate")])?;
-    end_el(w, "w:r")?;
-    end_el(w, "w:p")?;
+    push_raw_element(elements, |w| {
+        start_el(w, "w:p", &[])?;
+        start_el(w, "w:pPr", &[])?;
+        write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+        write_empty(
+            w,
+            "w:ind",
+            &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
+        )?;
+        write_empty(
+            w,
+            "w:spacing",
+            &[("w:before", "0"), ("w:after", "0"), ("w:line", "240")],
+        )?;
+        end_el(w, "w:pPr")?;
+        start_el(w, "w:r", &[])?;
+        write_empty(
+            w,
+            "w:fldChar",
+            &[("w:fldCharType", "begin"), ("w:dirty", "true")],
+        )?;
+        end_el(w, "w:r")?;
+        start_el(w, "w:r", &[])?;
+        {
+            let mut el = BytesStart::new("w:instrText");
+            el.push_attribute(("xml:space", "preserve"));
+            w.write_event(Event::Start(el)).map_err(|e| e.to_string())?;
+            w.write_event(Event::Text(BytesText::from_escaped(&instr)))
+                .map_err(|e| e.to_string())?;
+            w.write_event(Event::End(BytesEnd::new("w:instrText")))
+                .map_err(|e| e.to_string())?;
+        }
+        end_el(w, "w:r")?;
+        start_el(w, "w:r", &[])?;
+        write_empty(w, "w:fldChar", &[("w:fldCharType", "separate")])?;
+        end_el(w, "w:r")?;
+        end_el(w, "w:p")
+    })?;
 
     // Pre-populated static heading preview lines
     let filtered: Vec<&HeadingPreview> = heading_previews
@@ -376,75 +404,81 @@ pub(super) fn write_toc_block(
     toc_item_spec.size_pt = toc_item_spec.size_pt.min(11.5);
 
     if filtered.is_empty() {
-        start_el(w, "w:p", &[])?;
-        write_ppr_from_spec(w, &toc_item_spec, Some("Normal"), Some(false), Some("left"))?;
-        let mut r = TextRun::plain("（在 Word 中更新域即可刷新目录页码）");
-        r.color = Some(style.colors.muted.clone());
-        write_run(w, &toc_item_spec, &r)?;
-        end_el(w, "w:p")?;
+        push_raw_element(elements, |w| {
+            start_el(w, "w:p", &[])?;
+            write_ppr_from_spec(w, &toc_item_spec, Some("Normal"), Some(false), Some("left"))?;
+            let mut r = TextRun::plain("（在 Word 中更新域即可刷新目录页码）");
+            r.color = Some(style.colors.muted.clone());
+            write_run(w, &toc_item_spec, &r)?;
+            end_el(w, "w:p")
+        })?;
     } else {
         for h in filtered {
             let left_ind = ((h.level.saturating_sub(1)) as i64 * 320).to_string();
-            start_el(w, "w:p", &[])?;
-            start_el(w, "w:pPr", &[])?;
-            write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
-            start_el(w, "w:tabs", &[])?;
-            write_empty(
-                w,
-                "w:tab",
-                &[("w:val", "right"), ("w:leader", "dot"), ("w:pos", &tab_pos)],
-            )?;
-            end_el(w, "w:tabs")?;
-            write_empty(
-                w,
-                "w:spacing",
-                &[
-                    ("w:before", "40"),
-                    ("w:after", "60"),
-                    ("w:line", "280"),
-                    ("w:lineRule", "auto"),
-                ],
-            )?;
-            write_empty(
-                w,
-                "w:ind",
-                &[
-                    ("w:left", &left_ind),
-                    ("w:firstLineChars", "0"),
-                    ("w:firstLine", "0"),
-                ],
-            )?;
-            write_empty(w, "w:jc", &[("w:val", "left")])?;
-            end_el(w, "w:pPr")?;
+            push_raw_element(elements, |w| {
+                start_el(w, "w:p", &[])?;
+                start_el(w, "w:pPr", &[])?;
+                write_empty(w, "w:pStyle", &[("w:val", "Normal")])?;
+                start_el(w, "w:tabs", &[])?;
+                write_empty(
+                    w,
+                    "w:tab",
+                    &[("w:val", "right"), ("w:leader", "dot"), ("w:pos", &tab_pos)],
+                )?;
+                end_el(w, "w:tabs")?;
+                write_empty(
+                    w,
+                    "w:spacing",
+                    &[
+                        ("w:before", "40"),
+                        ("w:after", "60"),
+                        ("w:line", "280"),
+                        ("w:lineRule", "auto"),
+                    ],
+                )?;
+                write_empty(
+                    w,
+                    "w:ind",
+                    &[
+                        ("w:left", &left_ind),
+                        ("w:firstLineChars", "0"),
+                        ("w:firstLine", "0"),
+                    ],
+                )?;
+                write_empty(w, "w:jc", &[("w:val", "left")])?;
+                end_el(w, "w:pPr")?;
 
-            let mut title_run = TextRun::plain(&h.display_text);
-            if h.level == 1 {
-                title_run.bold = Some(true);
-            }
-            write_run(w, &toc_item_spec, &title_run)?;
+                let mut title_run = TextRun::plain(&h.display_text);
+                if h.level == 1 {
+                    title_run.bold = Some(true);
+                }
+                write_run(w, &toc_item_spec, &title_run)?;
 
-            start_el(w, "w:r", &[])?;
-            write_rpr_from_spec(w, &toc_item_spec, None, None, None, None, false)?;
-            write_empty(w, "w:tab", &[])?;
-            end_el(w, "w:r")?;
+                start_el(w, "w:r", &[])?;
+                write_rpr_from_spec(w, &toc_item_spec, None, None, None, None, false)?;
+                write_empty(w, "w:tab", &[])?;
+                end_el(w, "w:r")?;
 
-            let page_str = h.approx_page.to_string();
-            write_run(w, &toc_item_spec, &TextRun::plain(&page_str))?;
-            end_el(w, "w:p")?;
+                let page_str = h.approx_page.to_string();
+                write_run(w, &toc_item_spec, &TextRun::plain(&page_str))?;
+                end_el(w, "w:p")
+            })?;
         }
     }
 
     // Field end paragraph
-    start_el(w, "w:p", &[])?;
-    start_el(w, "w:pPr", &[])?;
-    write_empty(
-        w,
-        "w:spacing",
-        &[("w:before", "0"), ("w:after", "140"), ("w:line", "240")],
-    )?;
-    end_el(w, "w:pPr")?;
-    start_el(w, "w:r", &[])?;
-    write_empty(w, "w:fldChar", &[("w:fldCharType", "end")])?;
-    end_el(w, "w:r")?;
-    end_el(w, "w:p")
+    push_raw_element(elements, |w| {
+        start_el(w, "w:p", &[])?;
+        start_el(w, "w:pPr", &[])?;
+        write_empty(
+            w,
+            "w:spacing",
+            &[("w:before", "0"), ("w:after", "140"), ("w:line", "240")],
+        )?;
+        end_el(w, "w:pPr")?;
+        start_el(w, "w:r", &[])?;
+        write_empty(w, "w:fldChar", &[("w:fldCharType", "end")])?;
+        end_el(w, "w:r")?;
+        end_el(w, "w:p")
+    })
 }

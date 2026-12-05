@@ -1,4 +1,7 @@
+mod assembler;
 mod block_emitters;
+mod body_emitter;
+mod builtin_shell;
 mod media_renderer;
 mod numbering_xml;
 mod sections;
@@ -6,17 +9,12 @@ mod style_builder;
 mod table_renderer;
 
 use crate::models::{DocDocument, StyleProfile};
-use block_emitters::build_document_xml_and_manifest;
-use numbering_xml::{
-    build_content_types, build_document_rels, build_numbering_xml, build_root_rels,
-};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Cursor, Write};
+use std::io::Write;
 use std::path::Path;
-use style_builder::build_styles_xml;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::CompressionMethod;
+
 pub fn compile_docx_bytes_with_assets(
     doc: &DocDocument,
     style: &StyleProfile,
@@ -39,43 +37,9 @@ pub fn compile_docx_bytes_with_assets_with_compression(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     compression: CompressionMethod,
 ) -> Result<Vec<u8>, String> {
-    let (doc_xml, manifest, ordered_list_count) =
-        build_document_xml_and_manifest(doc, style, base_dir, extra_assets)?;
-
-    let buf = Cursor::new(Vec::new());
-    let mut zip = ZipWriter::new(buf);
-    let options = SimpleFileOptions::default().compression_method(compression);
-
-    let fixed_entries: [(&str, Vec<u8>); 5] = [
-        ("[Content_Types].xml", build_content_types(&manifest)?),
-        ("_rels/.rels", build_root_rels()?),
-        (
-            "word/_rels/document.xml.rels",
-            build_document_rels(&manifest)?,
-        ),
-        ("word/styles.xml", build_styles_xml(style)?),
-        (
-            "word/numbering.xml",
-            build_numbering_xml(&style.typography.body, ordered_list_count)?,
-        ),
-    ];
-
-    for (name, bytes) in fixed_entries {
-        zip.start_file(name, options).map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-
-    for (name, bytes) in &manifest.extra_entries {
-        zip.start_file(name, options).map_err(|e| e.to_string())?;
-        zip.write_all(bytes).map_err(|e| e.to_string())?;
-    }
-
-    zip.start_file("word/document.xml", options)
-        .map_err(|e| e.to_string())?;
-    zip.write_all(&doc_xml).map_err(|e| e.to_string())?;
-
-    let cursor = zip.finish().map_err(|e| e.to_string())?;
-    Ok(cursor.into_inner())
+    let body = body_emitter::emit_body_fragment(doc, style, base_dir, extra_assets)?;
+    let shell = builtin_shell::build_builtin_shell(style, &body)?;
+    assembler::assemble_docx_bytes(shell, body, compression)
 }
 
 pub fn compile_docx_to_file_with_assets(
