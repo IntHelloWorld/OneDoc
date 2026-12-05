@@ -63,10 +63,10 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:inspector-fix` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:16:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e02-t03-fix-inspector-style-bugs` / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-inspector-fix-bb728747`
+- **Modified / Uncommitted**：Worker executing in isolated share worktree
 - **Last Green Command**：-
 - **Blocker**：-
 - **Next First Action**：先在 `docx_inspector/tests.rs` 复现空 `.dotx`、`tblStylePr`、`atLeast` 与 `"1"` 大纲 4 类 Bug

@@ -56,13 +56,13 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:compiler-ir` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:16:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e02-t01-refactor-compiler-shell-ir` / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-compiler-ir-8ab94a46`
+- **Modified / Uncommitted**：Worker executing in isolated share worktree
 - **Last Green Command**：-
 - **Blocker**：-
-- **Next First Action**：先用前置 `[test]` PR 或重构前本地基线命令记录 4 套预设编译字节 SHA-256，再纯结构拆分 `docx_compiler`
+- **Next First Action**：先记录 4 套预设编译字节 SHA-256 基线，再纯结构拆分 `docx_compiler`
 - **Decisions**：将 `EmissionLedger` 延后至 `E02-T02` 与 `redline.rs` 消费方同 PR 引入，保持 `T01` 纯重构无死代码
 
 ## 7. 进度日志（追加写）

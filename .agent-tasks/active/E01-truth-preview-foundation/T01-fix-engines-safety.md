@@ -67,15 +67,16 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
+- **Claimant / Session**：- (landed via `swarm:engines-fix`, coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:16:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e01-t01-fix-engines-safety`, landed `a2802ec`)
 - **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Last Green Command**：`npm run verify` on `a2802ec` (`typecheck`, `test:fe`, `test:sidecar`, `test:integration`, `check:cycles`, `vite build`, `test:rust` 107+17, `check:rust`, `check:docs` all PASS)
 - **Blocker**：-
-- **Next First Action**：检查 `pdf_exporter/engines.rs` 并接入 `winreg` 与 COM 实例防护
-- **Decisions**：-
+- **Next First Action**：None (`E01-T01` DONE; unblocks `E01-T04` once `E01-T03` completes)
+- **Decisions**：Added pure-Rust `winreg` (`windows-sys`/`windows-link` only, ADR-0002 verified); reordered `export_pdf` to Word COM -> LibreOffice -> Headless Browser; enforced pre-PID snapshot, `AutomationSecurity=3`, `Documents.Count==0` shared-instance guard, empty `PasswordDocument`, 30s/45s/30s watchdogs, and persistent LO profile.
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建（状态以 `BOARD.md` 为唯一 SSOT）。
+- `2026-12-05`：完成 `E01-T01` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`a2802ec [fix] harden pdf_exporter engines safety, timeouts, priority, and winreg`。
