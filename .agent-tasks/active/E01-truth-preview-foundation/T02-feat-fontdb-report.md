@@ -54,25 +54,26 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `fontdb` 精确解析系统安装字体的中文/英文 `name` 表。
-- [ ] `FontCheckResult` 稳定输出 `"exact" | "alias" | "missing"`，且 G1 零-`null` 测试全绿。
-- [ ] 前端可区分展示“精确安装 / 别名替代 / 缺失字体”。
-- [ ] 运行以下命令全绿：
+- [x] `fontdb` 精确解析系统安装字体的中文/英文 `name` 表。
+- [x] `FontCheckResult` 稳定输出 `"exact" | "alias" | "missing"`，且 G1 零-`null` 测试全绿。
+- [x] 前端可区分展示“精确安装 / 别名替代 / 缺失字体”。
+- [x] 运行以下命令全绿：
   - `npm run verify`
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:fontdb-feat` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:fontdb-feat`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T12:16:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e01-t02-feat-fontdb-report` / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-fontdb-feat-8df69f2f`
-- **Modified / Uncommitted**：Worker executing in isolated share worktree
-- **Last Green Command**：-
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e01-t02-feat-fontdb-report`, landed `99ac89b`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `99ac89b` (`typecheck`, `test:fe` 25/192, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles`, `vite build`, `test:rust` 111+17, `check:rust`, `check:docs` all PASS)
 - **Blocker**：-
-- **Next First Action**：验证 `fontdb` crate 依赖树无 C/C++ 并改造 `font_checker.rs`
-- **Decisions**：-
+- **Next First Action**：None (`E01-T02` DONE)
+- **Decisions**：Added pure-Rust `fontdb = "0.24"` (zero C/C++ deps, ADR-0002 verified); removed `reg.exe` / directory hand-scan; implemented 3-state `exact | alias | missing` `FontCheckResult` (`resolvedFamily?`, `matchedFile?`), `docLinter` `alias-font` info issue, G1 zero-`null` fixture sync, and `OVERVIEW.md`/`IPC_AND_SIDECAR_RPC.md`/`AGENT_TOOLS_AND_LINTER.md` sync.
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建（状态以 `BOARD.md` 为唯一 SSOT）。
+- `2026-12-05`：完成 `E01-T02` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`99ac89b [feat] rewrite font_checker with fontdb and 3-state font reporting`。
