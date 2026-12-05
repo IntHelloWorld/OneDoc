@@ -64,13 +64,13 @@
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-（ISO 8601 带时区偏移，如 `2026-12-05T09:00:00+08:00`；超过 `24h` 无更新视为过期可抢占）
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
+- **Claimant / Session**：`swarm:office-spikes` (coordinator `56623ebb`)
+- **Claimed At**：`2026-12-05T12:35:49+08:00`
+- **Branch / Base SHA / Worktree**：spike (non-PR) / `0eb7426` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-office-spikes-bcf8b92e`
+- **Modified / Uncommitted**：Worker executing pure-Rust `windows` crate COM spike in `%TEMP%`
 - **Last Green Command**：-
 - **Blocker**：-
-- **Next First Action**：在独立本地实验分支验证 `windows` crate + STA + `CoRegisterMessageFilter` COM 调用
+- **Next First Action**：在独立临时 Cargo 工程验证 `windows` crate + STA + `CoRegisterMessageFilter` COM 调用及 Word/WPS 导出基准
 - **Decisions**：-
 
 ## 7. 进度日志（追加写）

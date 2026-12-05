@@ -38,31 +38,43 @@
 
 ## 4. 验收标准
 
-- [ ] 明确给出 Microsoft Word（必测）与 WPS（若装）对 `customXml` 的保留实测结果。
-- [ ] 在本文件 `实测结论与裁决` 中确定 `customXml` + `docProps/custom.xml` 双保险标识方案并更新 `E02-T06`。
-- [ ] 清理所有临时实验脚本或样本，保持 `git status` 干净。
+- [x] 明确给出 Microsoft Word（必测）与 WPS（若装）对 `customXml` 的保留实测结果。
+- [x] 在本文件 `实测结论与裁决` 中确定 `customXml` + `docProps/custom.xml` 双保险标识方案并更新 `E02-T06`。
+- [x] 清理所有临时实验脚本或样本，保持 `git status` 干净。
 
 ---
 
 ## 5. 实测结论与裁决（Spike 完成后填写）
 
-- **结论状态**：待实测
-- **Word / WPS `customXml` 保留表现**：-
-- **最终双保险标识方案**：待定
+- **结论状态**：已完成（2026-12-05 实机验证，Microsoft Word 16.0 与 WPS 12.1.0.29690）
+- **Word / WPS `customXml` 保留表现**：
+  - **Microsoft Word 16.0 (`Word.Application`)**：
+    - 直接打开 `.dotx` 编辑正文与页眉后 `Save()` 或 `SaveAs2(14)`：`customXml/item1.xml`（589B，UTF-8 无 BOM，含中文与 `urn:onedoc:template:v1`）、`customXml/itemProps1.xml`（含 `<ds:schemaRef ds:uri="urn:onedoc:template:v1"/>`）、`_rels` 关系及 `docProps/custom.xml`（`onedocTemplateId` + `shellHash`）**全部保留**。
+    - 基于 `.dotx` 执行 `Documents.Add` 新建 `.docx` 并 `SaveAs2(16)`：`customXml` 与 `docProps/custom.xml` **均被继承**，并自动生成 `attachedTemplate` 外链与 `document.main+xml`。
+    - **副作用**：Word 会重排/重命名 `w:styleId`（如 `Normal`→`a`、`Heading1`→`1`、`header`→`a3`），但保留 `w:name`；并扩充 `header1..3`/`theme1`/`fontTable`/`settings`/`webSettings`。
+  - **WPS Office 12.1.0.29690 (`KWps.Application`)**：
+    - 直接打开 `.dotx` 编辑并 `Save()` / `SaveAs2(14)` 或 `Documents.Add` 新建 `.docx`：`customXml/item1.xml`（保留命名空间与 UTF-8 无 BOM 中文内容，但**剥除了 XML 声明中的 `encoding="UTF-8"`**）与 `docProps/custom.xml`（保留 `onedocTemplateId` + `shellHash`，并追加 `KSOProductBuildVer` / `ICV`）**均保留或继承**。
+    - **关键缺陷（实测踩坑）**：WPS 会把 `customXml/itemProps1.xml` 中的 `<ds:schemaRef ds:uri="urn:onedoc:template:v1"/>` **剥离为空 `<ds:schemaRefs/>`**；同时在 `settings.xml` 注入 `xmlns:wpsCustomData` / `<mc:AlternateContent>`，并在 `styles.xml` 重映射 `w:styleId`（如 `Normal`→`1`、`Heading1`→`2`、`Normal Table`→`3`），但保留 `w:name`。
+- **最终双保险标识方案（Go，已回填 `E02-T06`）**：
+  1. **主通道（`customXml/itemN.xml`）**：存放完整 `urn:onedoc:template:v1` 负载；**禁止通过 `itemPropsN.xml` 的 `ds:schemaRef` 查找**，必须直接遍历所有 `customXml/item*.xml` 按根元素与命名空间匹配，并容忍缺失 `encoding="UTF-8"`。
+  2. **副通道（`docProps/custom.xml`）**：协同写入 `onedocTemplateId`、`shellHash`、`onedocMetaVersion`；更新时保留 WPS 等第三方自定义属性，新 `pid` 从 `max(existing_pid, 1) + 1` 分配。
+  3. **四步恢复链**：(A) `customXml` 命中且规范化 `shellHash` 一致 → 直接使用；(B) `shellHash` 变化（用户在 Word/WPS 改过模板）→ 必须经 `docx_inspector`（依赖 `E02-T03` 规范化 `w:name` 解析）重映射 `roleMap` 与 `snapshot_profile` 后合并原有 `slots`/`skeleton`/`snippets`；(C) `customXml` 丢失但 `docProps/custom.xml` 有 `onedocTemplateId` → 从本地库/.od 恢复并写回；(D) 均缺失 → 按全新外部模板通过 `docx_inspector` 首次导入。
+  4. **规范化 `shellHash` 与导出隔离**：计算 `shellHash` 排除易变节点（`customXml/*`、`docProps/*`、`w:rsids`、`w14:docId`、`w15:docId`、`w14:paraId`、`_GoBack`）；`sanitizer` 容忍或剥离 `wpsCustomData` 扩展；`assembler` 导出 `.docx` 时剥离 `attachedTemplate` 与内部 `urn:onedoc:template:v1` `customXml`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:office-spikes` (coordinator `56623ebb`)
+- **Claimant / Session**：- (`swarm:office-spikes`, non-PR spike completed)
 - **Claimed At**：`2026-12-05T12:16:00+08:00`
-- **Branch / Base SHA / Worktree**：spike (non-PR) / `8d3830e` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-office-spikes-bcf8b92e`
-- **Modified / Uncommitted**：Worker executing Word/WPS .dotx customXml empirical check in temp dir
-- **Last Green Command**：-
+- **Branch / Base SHA / Worktree**：spike (non-PR, temp artifacts cleaned, `git status` clean in worker)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：Live empirical COM checks on Word 16.0 & WPS 12.1.0.29690 (`#18`)
 - **Blocker**：-
-- **Next First Action**：使用临时脚本生成带 `urn:onedoc:template:v1` 的测试 `.dotx` 并在本机 Word/WPS 实测保存保留情况
-- **Decisions**：由原 `E02-T04` 重编号为 `E02-T05`（非 PR Spike）
+- **Next First Action**：None (`E02-T05` DONE; specs backfilled into `T06-feat-dotx-native-shell-mvp.md`)
+- **Decisions**：Confirm `.dotx` + `customXml` (`urn:onedoc:template:v1`) + `docProps/custom.xml` dual-insurance scheme; match `customXml/item*.xml` by root namespace rather than `itemProps` `schemaRef` (stripped by WPS); re-run `docx_inspector` `w:name` mapping on `shellHash` change because Word & WPS renumber `w:styleId`.
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建（非 PR Spike，结论将直接写入本文件）。
+- `2026-12-05`：完成 Word 16.0 与 WPS 12.1.0.29690 `.dotx` `customXml` 保留实测（board `#18`），确认双保留且发现 WPS 剥除 `ds:schemaRef` 与双端重编号 `w:styleId` 陷阱；结论已回填 `T06-feat-dotx-native-shell-mvp.md`。

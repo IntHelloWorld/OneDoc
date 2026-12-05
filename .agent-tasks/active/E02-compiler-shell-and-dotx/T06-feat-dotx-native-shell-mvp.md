@@ -48,6 +48,10 @@
    - 安全边界单测：注入 `.docm`、VBA、ActiveX、DDE 域、UNC 外链、`..` 路径、>8MiB shell 时全部显式拦截或清理干净。
    - 重映射单测：带页眉 Logo（`docPr id=1`、`rId1..10`）与复杂多级编号的母版接入后，`assembler` 输出不出现重复 `id` 或错乱编号。
    - 差分补丁单测：仅改 `h1` 字号时，`styles.xml` 中 `Normal` 及 `h1` 的 `snapToGrid`/`kinsoku` 原样保留。
+4. **`E02-T05` 实测回填约束（Word 16.0 & WPS 12.1）**：
+   - **Namespace 扫描发现 `customXml`**：WPS 会剥离 `customXml/itemPropsN.xml` 的 `<ds:schemaRef>` 为空 `<ds:schemaRefs/>` 并去掉 XML 声明中的 `encoding="UTF-8"`；`template_pkg` 必须直接扫描所有 `customXml/item*.xml` 按根元素命名空间 `urn:onedoc:template:v1` 匹配。
+   - **`docProps/custom.xml` 副通道与 `shellHash` 变更重解析**：Co-write `onedocTemplateId`/`shellHash`/`onedocMetaVersion` 并保留 WPS 第三方属性（`KSOProductBuildVer`/`ICV`，`pid` 从 `max+1` 分配）；由于 Word 与 WPS 均会在保存时重映射 `w:styleId`，当 `shellHash` 变更时必须重新运行 `docx_inspector`（按规范化 `w:name` 解析）刷新 `roleMap` 与 `snapshot_profile` 后再与既有一体元数据合并。
+   - **规范化 `shellHash` 与导出剥离**：`shellHash` 计算排除易变节点（`customXml/*`、`docProps/*`、`w:rsids`、`w14:docId`、`w15:docId`、`w14:paraId`、`_GoBack`）；`sanitizer.rs` 容忍或剥离 `wpsCustomData`/`mc:AlternateContent`；`assembler.rs` 导出 `.docx` 时剥离 `attachedTemplate`、`settings.xml.rels` 与内部 `urn:onedoc:template:v1` `customXml`。
 
 ---
 
@@ -78,8 +82,9 @@
 - **Last Green Command**：-
 - **Blocker**：等待前置依赖 `E02-T01`、`E02-T03`、`E02-T04` 与 `E02-T05` 完成
 - **Next First Action**：读取 `T05-spike-dotx-customxml.md` 实测结论后设计 `template_pkg/` L1 模块与 `sanitizer.rs` 边界测试
-- **Decisions**：由原 `E02-T05` 重编号为 `E02-T06`（已剥离 3 处 `docx_inspector` 既有修复至 `E02-T03`）
+- **Decisions**：由原 `E02-T05` 重编号为 `E02-T06`（已剥离 3 处 `docx_inspector` 既有修复至 `E02-T03`）；已于 `2026-12-05` 回填 `E02-T05` 实测双保险编码/恢复与 `wpsCustomData`/导出隔离规范。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E02-T01`、`E02-T03`、`E02-T04`、`E02-T05` 完成后解锁。
+- `2026-12-05`：按 `E02-T05` 实测结论回填 `customXml` 命名空间直扫、`docProps/custom.xml` 协同、`shellHash` 归一化及 `assembler` 导出剥离条款。
