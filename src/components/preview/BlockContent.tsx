@@ -153,14 +153,14 @@ function BlockContentImpl({
     case "code_block":
       return (
         <pre
-          className="my-2 px-3.5 py-2.5 rounded-lg border border-zinc-200/80 bg-[#FAFAFB] text-zinc-800 text-[9.5pt] leading-relaxed overflow-x-auto"
+          className="my-2 px-3.5 py-2.5 rounded-lg border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] text-[#0F172A] text-[9.5pt] leading-relaxed overflow-x-auto"
           style={{
             fontFamily:
               '"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace',
           }}
         >
           {block.language && (
-            <div className="text-[8pt] uppercase tracking-wider text-zinc-400 mb-1.5 select-none">
+            <div className="text-[8pt] uppercase tracking-wider text-[#94A3B8] mb-1.5 select-none">
               {block.language}
             </div>
           )}
@@ -364,24 +364,24 @@ function BlockContentImpl({
       const entries = allHeadings.filter((h) => h.level <= maxLevel);
       return (
         <div
-          className="my-3 px-4 py-3.5 rounded-lg border border-zinc-200/80 bg-[#FAFAFB]/80"
+          className="my-3 px-4 py-3.5 rounded-lg border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC]"
           style={{ fontFamily: buildFontFamily(style.typography.body) }}
         >
           <div
-            className="font-semibold pb-2 mb-2 border-b border-zinc-200/75 flex items-center justify-between gap-2"
+            className="font-semibold pb-2 mb-2 border-b border-[rgba(15,23,42,0.08)] flex items-center justify-between gap-2"
             style={{
               fontSize: `${Math.max(12, style.typography.h2.sizePt)}pt`,
               color: style.colors.primary,
             }}
           >
             <span>{block.title || "目录"}</span>
-            <span className="no-print text-[10px] font-normal text-zinc-400">
+            <span className="no-print text-[10px] font-normal text-[#94A3B8]">
               1–{maxLevel} 级标题 · 点击跳转
             </span>
           </div>
 
           {entries.length === 0 ? (
-            <p className="text-xs text-zinc-400 italic py-2">
+            <p className="text-xs text-[#94A3B8] italic py-2">
               暂无标题区块，添加 H1–H{maxLevel} 标题后将自动填充目录。
             </p>
           ) : (
@@ -403,17 +403,17 @@ function BlockContentImpl({
                       style={{
                         paddingLeft: `${(h.level - 1) * 14}px`,
                       }}
-                      className="w-full flex items-baseline gap-2 py-0.5 text-left text-[10.5pt] text-zinc-700 hover:text-indigo-700 transition-colors cursor-pointer group/toc"
+                      className="w-full flex items-baseline gap-2 py-0.5 text-left text-[10.5pt] text-[#475569] hover:text-[#2563EB] transition-colors cursor-pointer group/toc"
                     >
                       <span
                         className={`shrink-0 group-hover/toc:underline ${
-                          h.level === 1 ? "font-semibold text-zinc-900" : ""
+                          h.level === 1 ? "font-semibold text-[#0F172A]" : ""
                         }`}
                       >
                         {label}
                       </span>
-                      <span className="flex-1 border-b border-dotted border-zinc-300/90 translate-y-[-3px]" />
-                      <span className="text-[10px] text-zinc-400 tabular-nums shrink-0">
+                      <span className="flex-1 border-b border-dotted border-[#CBD5E1] translate-y-[-3px]" />
+                      <span className="text-[10px] text-[#94A3B8] tabular-nums shrink-0">
                         H{h.level}
                       </span>
                     </button>
@@ -428,8 +428,8 @@ function BlockContentImpl({
 
     case "section_break":
       return (
-        <div className="my-2 px-3 py-1.5 rounded-lg border border-indigo-200/70 bg-indigo-50/50 text-xs text-indigo-800 flex items-center gap-2">
-          <SeparatorHorizontal className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+        <div className="my-2 px-3 py-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/65 text-xs text-[#1D4ED8] flex items-center gap-2">
+          <SeparatorHorizontal className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
           <span>
             分节{block.label ? ` · ${block.label}` : ""} ·{" "}
             {block.orientation === "landscape" ? "横向" : "纵向"} ·{" "}
@@ -457,11 +457,11 @@ function BlockContentImpl({
     case "page_break":
       return (
         <div className="my-6 flex items-center gap-3 select-none">
-          <div className="flex-1 border-t border-dashed border-zinc-300/90" />
-          <span className="text-[10px] font-medium tracking-wide text-zinc-400 px-2.5 py-0.5 bg-zinc-100/90 border border-zinc-200/80 rounded-full">
+          <div className="flex-1 border-t border-dashed border-[#CBD5E1]" />
+          <span className="text-[10px] font-medium tracking-wide text-[#64748B] px-2.5 py-0.5 bg-[#F2F4F7] border border-[rgba(15,23,42,0.08)] rounded-full">
             分页符
           </span>
-          <div className="flex-1 border-t border-dashed border-zinc-300/90" />
+          <div className="flex-1 border-t border-dashed border-[#CBD5E1]" />
         </div>
       );
 

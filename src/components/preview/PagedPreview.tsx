@@ -9,6 +9,7 @@ import {
 import { computeHeadingDisplay } from "../../lib/numbering";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { BlockDiffEntry, DocBlock } from "../../types/document";
+import { getModalStackDepth } from "../common/ModalDialog";
 import { BlockCard } from "./BlockCard";
 import { DiffReviewBlock, PendingDiffBanner } from "./DiffReviewBlock";
 import {
@@ -64,6 +65,7 @@ export function PagedPreview({
     Record<string, boolean>
   >({});
   const [pulsedBlockId, setPulsedBlockId] = useState<string | null>(null);
+  const [activeDiffKey, setActiveDiffKey] = useState<string | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -107,7 +109,7 @@ export function PagedPreview({
     return () => observer.disconnect();
   }, [measureNaturalSize]);
 
-  // Outline / Find scroll-to-block handler with brief indigo pulse highlight
+  // Outline / Find / PendingDiffStrip scroll-to-block handler with brief azure pulse highlight
   useEffect(() => {
     if (!scrollToBlockId) return;
     const root = scrollContainerRef.current;
@@ -121,6 +123,11 @@ export function PagedPreview({
     );
     if (targetEl) {
       targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      const diffKey = targetEl.getAttribute("data-diff-key");
+      if (diffKey) {
+        setActiveDiffKey(diffKey);
+        targetEl.focus({ preventScroll: true });
+      }
       setPulsedBlockId(scrollToBlockId.id);
       const timer = window.setTimeout(() => {
         setPulsedBlockId((cur) => (cur === scrollToBlockId.id ? null : cur));
@@ -128,6 +135,106 @@ export function PagedPreview({
       return () => window.clearTimeout(timer);
     }
   }, [scrollToBlockId]);
+
+  const changedDiffEntries = useMemo(
+    () =>
+      pendingDiff
+        ? pendingDiff.entries.filter((e) => e.kind !== "unchanged")
+        : [],
+    [pendingDiff]
+  );
+
+  const effectiveActiveDiffKey = useMemo(() => {
+    if (!pendingDiff || changedDiffEntries.length === 0) return null;
+    if (
+      activeDiffKey &&
+      changedDiffEntries.some((e) => e.key === activeDiffKey)
+    ) {
+      return activeDiffKey;
+    }
+    return null;
+  }, [pendingDiff, changedDiffEntries, activeDiffKey]);
+
+  // Scoped Enter/Escape shortcuts for focused/active DiffReviewBlock Lens
+  useEffect(() => {
+    if (!pendingDiff || changedDiffEntries.length === 0) return;
+
+    const isEditableElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        el.isContentEditable ||
+        Boolean(el.closest(".cm-editor"))
+      );
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      if (actions.editingId !== null) return;
+      if (actions.headingContextMenu !== null) return;
+      if (useAppStore.getState().findReplaceOpen) return;
+      if (
+        getModalStackDepth() > 0 ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (isEditableElement(targetEl) || isEditableElement(activeEl)) return;
+
+      const root = scrollContainerRef.current;
+      if (!root) return;
+
+      const targetDiffEl =
+        targetEl?.closest<HTMLElement>("[data-diff-key]") ??
+        activeEl?.closest<HTMLElement>("[data-diff-key]");
+      if (!targetDiffEl || !root.contains(targetDiffEl)) return;
+
+      if (
+        e.key === "Enter" &&
+        (targetEl?.closest(
+          'button, a, [role="button"], [role="menuitem"], [role="tab"]'
+        ) ||
+          activeEl?.closest(
+            'button, a, [role="button"], [role="menuitem"], [role="tab"]'
+          ))
+      ) {
+        return;
+      }
+
+      const resolvedKey =
+        targetDiffEl.getAttribute("data-diff-key") ?? effectiveActiveDiffKey;
+      if (!resolvedKey) return;
+
+      const entry = changedDiffEntries.find((item) => item.key === resolvedKey);
+      if (!entry || entry.kind === "numbering_batch") return;
+
+      e.preventDefault();
+      if (e.key === "Enter") {
+        acceptDiffEntry(entry.key);
+      } else {
+        rejectDiffEntry(entry.key);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    pendingDiff,
+    changedDiffEntries,
+    effectiveActiveDiffKey,
+    actions.editingId,
+    actions.headingContextMenu,
+    acceptDiffEntry,
+    rejectDiffEntry,
+  ]);
 
   const fallbackWidth = Math.ceil((style.page.widthMm * 96) / 25.4);
   const fallbackHeight = Math.ceil((style.page.heightMm * 96) / 25.4) + 36;
@@ -251,6 +358,8 @@ export function PagedPreview({
         proposedHeadingDisplayMap={proposedHeadingDisplayMap}
         isNumberingBatchExpanded={Boolean(expandedNumberingBatches[entry.key])}
         forceBlockDiff={Boolean(blockDiffModeIds[entry.key])}
+        isActiveReview={effectiveActiveDiffKey === entry.key}
+        onActivateReview={setActiveDiffKey}
         onToggleNumberingBatch={(key) =>
           setExpandedNumberingBatches((prev) => ({ ...prev, [key]: !prev[key] }))
         }
@@ -287,8 +396,11 @@ export function PagedPreview({
   return (
     <div
       ref={scrollContainerRef}
-      className="onedoc-print-desk h-full w-full overflow-auto bg-[#F2F3F5] relative"
-      onClick={() => useAppStore.getState().clearSelection()}
+      className="onedoc-print-desk h-full w-full overflow-auto bg-[var(--surface-canvas)] relative"
+      onClick={() => {
+        useAppStore.getState().clearSelection();
+        setActiveDiffKey(null);
+      }}
     >
       {pendingDiff && (
         <PendingDiffBanner
@@ -431,7 +543,7 @@ export function PagedPreview({
                 );
               })}
 
-              <div className="no-print mt-3.5 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[11px] text-zinc-400 tabular-nums select-none">
+              <div className="no-print mt-3.5 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[11px] text-[#94A3B8] tabular-nums select-none">
                 <span>
                   {docSections.length > 1
                     ? `共 ${docSections.length} 节`
@@ -439,7 +551,7 @@ export function PagedPreview({
                     ? `共 ${estimatedPages} 节分页`
                     : "第 1 页"}
                 </span>
-                <span className="text-zinc-300">·</span>
+                <span className="text-[#CBD5E1]">·</span>
                 <span>
                   {style.page.size} ({style.page.widthMm} × {style.page.heightMm}{" "}
                   mm)

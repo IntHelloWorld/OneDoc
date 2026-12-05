@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  CaseSensitive,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Replace,
-  Search,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, Replace, X } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
 
@@ -432,31 +424,23 @@ function FindReplaceBarContent({
   return (
     <div
       onKeyDown={handleKeyDown}
-      className="no-print shrink-0 bg-white/95 backdrop-blur-md border-b border-zinc-200/80 px-3.5 py-2 shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)] z-20"
+      className="no-print relative z-30 h-0 w-full shrink-0 overflow-visible"
     >
-      <div className="max-w-3xl mx-auto flex flex-col gap-1.5">
+      <div
+        role="region"
+        aria-label="查找与替换"
+        className="animate-float-in absolute top-3 right-4 w-[372px] max-w-[calc(100%-2rem)] bg-white rounded-xl onedoc-lens-elevation p-2 flex flex-col gap-1.5"
+      >
         {/* Find row */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              setFindReplaceOpen(true, mode === "find" ? "replace" : "find")
-            }
-            title={mode === "replace" ? "收起替换栏" : "展开替换栏"}
-            className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
-          >
-            {mode === "replace" ? (
-              <ChevronDown className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <div className="flex-1 flex items-center gap-1.5 bg-[#FAFAFB] border border-zinc-200/90 rounded-lg px-2.5 py-1 focus-within:bg-white focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10 transition-all">
-            <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+        <div className="flex items-center gap-1">
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 bg-[#FAFBFC] rounded-lg px-2.5 py-1 border border-[rgba(15,23,42,0.08)] focus-within:bg-white focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/12 transition-all duration-150">
+            <span className="text-[11px] font-medium text-[#94A3B8] shrink-0 select-none">
+              查找:
+            </span>
             <input
               ref={findInputRef}
               type="text"
+              aria-label="查找"
               value={findQuery}
               onChange={(e) => setFindQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -465,18 +449,18 @@ function FindReplaceBarContent({
                   goToIndex(e.shiftKey ? safeIndex - 1 : safeIndex + 1);
                 }
               }}
-              placeholder="在当前文档中查找（支持标题、正文、列表、表格、代码块、图注）..."
-              className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 placeholder:text-zinc-400 outline-none"
+              placeholder="查找文档内容..."
+              className="flex-1 min-w-0 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none select-text"
             />
             {findQuery.trim() && (
               <span
-                className={`text-[11px] tabular-nums px-1.5 py-0.5 rounded-md shrink-0 ${
+                className={`font-mono text-[10.5px] font-medium tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
                   matches.length > 0
-                    ? "text-indigo-700 bg-indigo-50/90 font-medium"
-                    : "text-rose-600 bg-rose-50/90"
+                    ? "text-[#1D4ED8] bg-[#EFF6FF]"
+                    : "text-[#C2253A] bg-[#FDECEE]"
                 }`}
               >
-                {matches.length > 0 ? `${safeIndex + 1} / ${matches.length}` : "0 / 0"}
+                {matches.length > 0 ? `${safeIndex + 1}/${matches.length}` : "0/0"}
               </span>
             )}
           </div>
@@ -485,68 +469,76 @@ function FindReplaceBarContent({
             type="button"
             onClick={() => onCaseSensitiveChange(!caseSensitive)}
             aria-pressed={caseSensitive}
+            aria-label="区分大小写"
             title="区分大小写"
-            className={`px-2 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0 flex items-center gap-1 ${
+            className={`px-1.5 py-1 rounded-md font-mono text-[11px] font-medium transition-colors duration-150 cursor-pointer shrink-0 ${
               caseSensitive
-                ? "bg-indigo-50 border-indigo-300 text-indigo-700"
-                : "bg-white border-zinc-200/90 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50"
+                ? "bg-[#EFF6FF] text-[#1D4ED8] ring-1 ring-[#BFDBFE]"
+                : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
             }`}
           >
-            <CaseSensitive className="w-3.5 h-3.5" />
+            Aa
           </button>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => goToIndex(safeIndex - 1)}
-              disabled={matches.length === 0}
-              title="上一个匹配 (Shift+Enter)"
-              className="p-1 rounded-lg border border-zinc-200/80 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => goToIndex(safeIndex + 1)}
-              disabled={matches.length === 0}
-              title="下一个匹配 (Enter)"
-              className="p-1 rounded-lg border border-zinc-200/80 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => goToIndex(safeIndex - 1)}
+            disabled={matches.length === 0}
+            aria-label="上一个匹配"
+            title="上一个匹配 (Shift+Enter)"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-35 disabled:pointer-events-none transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={() => goToIndex(safeIndex + 1)}
+            disabled={matches.length === 0}
+            aria-label="下一个匹配"
+            title="下一个匹配 (Enter)"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-35 disabled:pointer-events-none transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
 
           <button
             type="button"
             onClick={() =>
               setFindReplaceOpen(true, mode === "find" ? "replace" : "find")
             }
-            className={`px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
+            aria-expanded={mode === "replace"}
+            aria-label="切换替换栏"
+            title={mode === "replace" ? "收起替换栏" : "展开替换栏"}
+            className={`p-1 rounded-md transition-colors duration-150 cursor-pointer shrink-0 ${
               mode === "replace"
-                ? "bg-indigo-50 border-indigo-200 text-indigo-700"
-                : "bg-white border-zinc-200/90 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50"
+                ? "bg-[#EFF6FF] text-[#1D4ED8]"
+                : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
             }`}
           >
-            替换模式
+            <Replace className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
 
           <button
             type="button"
             onClick={() => setFindReplaceOpen(false)}
+            aria-label="关闭查找"
             title="关闭查找 (Esc)"
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer shrink-0"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer shrink-0"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
 
         {/* Replace row */}
         {mode === "replace" && (
-          <div className="flex items-center gap-2 pl-7">
-            <div className="flex-1 flex items-center gap-1.5 bg-[#FAFAFB] border border-zinc-200/90 rounded-lg px-2.5 py-1 focus-within:bg-white focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10 transition-all">
-              <Replace className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          <div className="flex items-center gap-1">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 bg-[#FAFBFC] rounded-lg px-2.5 py-1 border border-[rgba(15,23,42,0.08)] focus-within:bg-white focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/12 transition-all duration-150">
+              <span className="text-[11px] font-medium text-[#94A3B8] shrink-0 select-none">
+                替换:
+              </span>
               <input
                 type="text"
+                aria-label="替换为"
                 value={replaceQuery}
                 onChange={(e) => setReplaceQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -556,7 +548,7 @@ function FindReplaceBarContent({
                   }
                 }}
                 placeholder="替换为..."
-                className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 placeholder:text-zinc-400 outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none select-text"
               />
             </div>
 
@@ -564,7 +556,7 @@ function FindReplaceBarContent({
               type="button"
               onClick={handleReplaceCurrent}
               disabled={matches.length === 0}
-              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-zinc-200/90 text-zinc-700 hover:text-zinc-900 hover:bg-zinc-50 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+              className="px-2 py-1 rounded-md text-[11px] font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-40 disabled:pointer-events-none transition-colors duration-150 cursor-pointer shrink-0"
             >
               替换
             </button>
@@ -572,7 +564,7 @@ function FindReplaceBarContent({
               type="button"
               onClick={handleReplaceAll}
               disabled={!findQuery.trim()}
-              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+              className="px-2 py-1 rounded-md text-[11px] font-medium text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] disabled:opacity-40 disabled:pointer-events-none transition-colors duration-150 cursor-pointer shrink-0"
             >
               全部替换
             </button>

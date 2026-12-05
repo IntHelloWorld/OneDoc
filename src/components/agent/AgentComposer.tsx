@@ -4,8 +4,6 @@ import {
   CornerDownRight,
   FileText,
   ListPlus,
-  Paperclip,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -16,6 +14,7 @@ import {
   stopAgentExecution,
 } from "../../lib/agent";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
+import { OneDocAiPrismIcon } from "../common/BrandIcons";
 
 export interface AgentComposerProps {
   desktopMode: boolean;
@@ -27,6 +26,7 @@ export function AgentComposer({
   externalPromptSignal,
 }: AgentComposerProps) {
   const [input, setInput] = useState("");
+  const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeFileName = useAppStore((s) => s.activeFileName);
@@ -82,16 +82,30 @@ export function AgentComposer({
     void followUpAgentPrompt(trimmed);
   };
 
+  const cardRimClass = isAgentRunning
+    ? "ai-luminous-rim ai-streaming-rim"
+    : isFocused
+    ? "ai-luminous-rim"
+    : "shadow-[0_0_0_1px_rgba(15,23,42,0.08),0_2px_8px_-2px_rgba(15,23,42,0.05)]";
+
   return (
-    <div className="px-3 pb-3 pt-1 shrink-0 bg-white">
-      <div className="rounded-xl bg-white border border-zinc-200/90 shadow-xs focus-within:border-indigo-400/80 focus-within:ring-2 focus-within:ring-indigo-500/10 transition-all overflow-hidden">
-        {/* Context pills cleanly seated inside top of composer */}
-        <div className="px-2.5 pt-2 pb-1.5 border-b border-zinc-100 flex flex-wrap items-center gap-1.5">
+    <div className="p-3 pt-1 shrink-0 bg-[var(--surface-shell)]">
+      <div
+        onFocus={() => setIsFocused(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsFocused(false);
+          }
+        }}
+        className={`rounded-lg bg-white p-2.5 flex flex-col gap-1.5 transition-shadow duration-150 ${cardRimClass}`}
+      >
+        {/* Context & @ reference pills cleanly seated inside top of composer */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
             title={activeFileName}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-zinc-100/85 text-zinc-600 border border-zinc-200/60 max-w-[148px]"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#F2F4F7] text-[#475569] max-w-[148px]"
           >
-            <FileText className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+            <FileText className="w-3 h-3 text-[#64748B] shrink-0" strokeWidth={1.5} />
             <span className="truncate">{activeFileName}</span>
           </span>
 
@@ -99,22 +113,23 @@ export function AgentComposer({
             type="button"
             onClick={() => setStyleStudioOpen(true)}
             title="点击打开样式工作室"
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-indigo-50/75 hover:bg-indigo-100/75 text-indigo-700 border border-indigo-200/60 max-w-[148px] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] max-w-[148px] transition-colors duration-150 cursor-pointer"
           >
-            <Sparkles className="w-2.5 h-2.5 shrink-0" />
+            <OneDocAiPrismIcon size={11} variant="plain" />
             <span className="truncate">{activeStyle.name}</span>
           </button>
 
           {selectedBlockIds.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-amber-50/85 border border-amber-200/70 text-amber-700 tabular-nums">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#FEF3C7] text-[#B45309] tabular-nums">
               <span>已选 {selectedBlockIds.length} 块</span>
               <button
                 type="button"
                 onClick={clearSelection}
                 title="取消选中区块"
-                className="hover:text-amber-950 cursor-pointer"
+                aria-label="取消选中区块"
+                className="hover:text-[#78350F] cursor-pointer"
               >
-                <X className="w-2.5 h-2.5" />
+                <X className="w-3 h-3" strokeWidth={1.5} />
               </button>
             </span>
           )}
@@ -122,17 +137,17 @@ export function AgentComposer({
           {attachedFiles.map((f) => (
             <span
               key={f.path}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-emerald-50/80 border border-emerald-200/70 text-emerald-700 max-w-[155px]"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#EFF6FF] text-[#1D4ED8] max-w-[165px]"
             >
-              <Paperclip className="w-2.5 h-2.5 shrink-0" />
-              <span className="truncate">{f.name}</span>
+              <span className="truncate">@{f.name}</span>
               <button
                 type="button"
                 onClick={() => detachContextFile(f.path)}
                 title="移除参考文件"
-                className="hover:text-emerald-950 cursor-pointer"
+                aria-label={`移除 ${f.name}`}
+                className="text-[#2563EB]/70 hover:text-[#0F172A] cursor-pointer"
               >
-                <X className="w-2.5 h-2.5" />
+                <X className="w-3 h-3" strokeWidth={1.5} />
               </button>
             </span>
           ))}
@@ -157,12 +172,12 @@ export function AgentComposer({
               ? "输入针对已选区块的改写、扩写或润色要求..."
               : "描述写作目标、文档大纲或排版调整..."
           }
-          className="w-full resize-none px-3 pt-2.5 pb-1.5 text-[13px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 outline-none bg-transparent select-text"
+          className="w-full resize-none px-0.5 pt-1 pb-0.5 text-[13px] leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] outline-none bg-transparent select-text"
         />
 
         {/* Bottom action bar */}
-        <div className="px-2.5 pb-2 pt-1 flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-zinc-400 truncate">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[11px] font-mono text-[#94A3B8] truncate">
             {selectedBlockIds.length > 0
               ? "聚焦已选区块 · 块级 Diff 审核"
               : isAgentRunning
@@ -178,18 +193,18 @@ export function AgentComposer({
                     type="button"
                     onClick={handleSteer}
                     title="当前工具执行完后立即插话纠偏"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200/80 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#B45309] transition-colors duration-150 cursor-pointer"
                   >
-                    <CornerDownRight className="w-3 h-3" />
+                    <CornerDownRight className="w-3 h-3" strokeWidth={1.5} />
                     <span>引导</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleFollowUp}
                     title="待本轮完全结束后自动追问"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-100 hover:bg-zinc-200/80 text-zinc-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[#EEF1F5] hover:bg-[#E4E8EE] text-[#0F172A] transition-colors duration-150 cursor-pointer"
                   >
-                    <ListPlus className="w-3 h-3" />
+                    <ListPlus className="w-3 h-3" strokeWidth={1.5} />
                     <span>追问</span>
                   </button>
                 </>
@@ -198,7 +213,7 @@ export function AgentComposer({
                 type="button"
                 onClick={() => void stopAgentExecution()}
                 title="停止当前生成"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200/80 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#FDECEE] hover:bg-[#FADADD] text-[#C2253A] transition-colors duration-150 cursor-pointer"
               >
                 <Square className="w-2.5 h-2.5 fill-current" />
                 <span>停止</span>
@@ -209,11 +224,11 @@ export function AgentComposer({
               type="button"
               onClick={handleSend}
               disabled={!input.trim()}
+              aria-label="发送"
               title="发送指令 (Enter)"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-2xs disabled:opacity-35 disabled:from-zinc-300 disabled:to-zinc-300 disabled:shadow-none transition-all cursor-pointer shrink-0"
+              className="onedoc-cobalt-cta w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-35 disabled:shadow-none cursor-pointer shrink-0"
             >
-              <ArrowUp className="w-3.5 h-3.5" />
-              <span>发送</span>
+              <ArrowUp className="w-4 h-4" strokeWidth={1.75} />
             </button>
           )}
         </div>

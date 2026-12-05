@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
-import { Sparkles } from "lucide-react";
 import { buildFontFamily, getPageSheetStyle } from "../../lib/style";
 import type { StyleProfile } from "../../types/style";
+import { OneDocAiPrismIcon } from "../common/BrandIcons";
 import {
   formatSectionPageNumber,
   type SectionBreakBlock,
@@ -117,7 +117,7 @@ export function SectionSheetChrome({
 
       <div
         style={sheetStyle}
-        className="onedoc-print-sheet rounded-[2px] shadow-[0_1px_3px_rgba(15,23,42,0.06),0_12px_32px_-8px_rgba(15,23,42,0.08)] ring-1 ring-zinc-900/[0.04] relative flex flex-col justify-between select-text"
+        className="onedoc-print-sheet rounded-[4px] onedoc-sheet-shadow relative flex flex-col justify-between select-text"
       >
         <div className="min-w-0">
           {showHeader && renderedHeaderText && (
@@ -137,11 +137,11 @@ export function SectionSheetChrome({
 
           <div className="space-y-0.5">
             {isEmptyOnlyDoc && !hasPendingDiff ? (
-              <div className="py-24 text-center space-y-2 select-none">
-                <div className="w-9 h-9 rounded-xl bg-zinc-100/90 border border-zinc-200/70 flex items-center justify-center mx-auto text-zinc-400">
-                  <Sparkles className="w-4 h-4" />
+              <div className="py-24 text-center space-y-2.5 select-none">
+                <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] flex items-center justify-center mx-auto">
+                  <OneDocAiPrismIcon size="md" variant="halo" />
                 </div>
-                <p className="text-sm text-zinc-400">
+                <p className="text-sm text-[#475569]">
                   当前文档为空，可在右侧让 AI Agent 撰写或使用下方快捷插入。
                 </p>
               </div>
@@ -176,7 +176,7 @@ export function SectionSheetChrome({
       </div>
 
       {totalSections > 1 && (
-        <div className="no-print mt-2 mb-1 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[10.5px] text-zinc-400 tabular-nums select-none">
+        <div className="no-print mt-2 mb-1 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[10.5px] text-[#94A3B8] tabular-nums select-none">
           <span>
             第 {sectionIndex + 1} 节 · {isLandscape ? "横向" : "纵向"} ({sheetW}{" "}
             × {sheetH} mm)

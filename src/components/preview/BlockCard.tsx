@@ -1,14 +1,9 @@
 import { memo } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Pencil,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import type { HeadingDisplayMap } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { OneDocAiPrismIcon } from "../common/BrandIcons";
 import { BlockContent } from "./BlockContent";
 import { BlockInlineEditor } from "./BlockInlineEditor";
 import {
@@ -90,15 +85,15 @@ function BlockCardImpl({
       }}
       className={`relative group rounded-lg transition-all duration-150 px-2 -mx-2 ${
         isPulsed
-          ? "ring-2 ring-indigo-500/80 bg-indigo-50/45 shadow-[0_0_0_4px_rgba(99,102,241,0.12)]"
+          ? "ring-2 ring-[#2563EB]/75 bg-[#EFF6FF]/60 shadow-[0_0_0_4px_rgba(37,99,235,0.12)]"
           : isSelected
-          ? "ring-1 ring-indigo-500/60 bg-indigo-50/[0.22] shadow-[0_0_0_3px_rgba(99,102,241,0.06)]"
-          : "hover:ring-1 hover:ring-zinc-300/75 hover:bg-zinc-900/[0.015]"
+          ? "ring-1 ring-[#2563EB]/55 bg-[#EFF6FF]/35 shadow-[0_0_0_3px_rgba(37,99,235,0.08)]"
+          : "hover:ring-1 hover:ring-[rgba(15,23,42,0.12)] hover:bg-[#0F172A]/[0.015]"
       }`}
     >
       {/* Subtle hover cues when unselected */}
       {!isSelected && !isEditing && !hasPendingDiff && (
-        <div className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 select-none">
+        <div className="no-print opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 select-none">
           {block.type === "heading" && (
             <button
               type="button"
@@ -109,10 +104,10 @@ function BlockCardImpl({
               title={
                 headingExcluded ? "恢复此标题参与编号" : "将此标题设为不参与编号"
               }
-              className={`inline-flex items-center px-1.5 py-0.5 rounded-md border shadow-2xs text-[10px] font-medium cursor-pointer ${
+              className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-medium cursor-pointer transition-colors duration-150 ${
                 headingExcluded
-                  ? "bg-amber-50/95 border-amber-200/85 text-amber-700 hover:bg-amber-100/90"
-                  : "bg-white/95 backdrop-blur-xs border-zinc-200/85 text-zinc-600 hover:bg-zinc-100/90 hover:text-zinc-900"
+                  ? "bg-[#FEF3C7] border-[#FCD34D] text-[#B45309] hover:bg-[#FDE68A]"
+                  : "bg-white border-[rgba(15,23,42,0.08)] text-[#475569] hover:bg-[#EEF1F5] hover:text-[#0F172A]"
               }`}
             >
               {headingExcluded ? "恢复参与编号" : "此标题不参与编号"}
@@ -126,9 +121,9 @@ function BlockCardImpl({
               onFocusPromptForBlock?.(block.id);
             }}
             title="让 Agent 改写此区块"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/95 backdrop-blur-xs border border-zinc-200/85 shadow-2xs text-[10px] font-medium text-indigo-600 hover:bg-indigo-50/90 hover:border-indigo-200/80 cursor-pointer"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation text-[10px] font-medium text-[#2563EB] hover:bg-[#EFF6FF] hover:border-[#BFDBFE] transition-colors duration-150 cursor-pointer"
           >
-            <Sparkles className="w-2.5 h-2.5" />
+            <OneDocAiPrismIcon size={11} variant="plain" />
             <span>AI</span>
           </button>
         </div>
@@ -138,18 +133,18 @@ function BlockCardImpl({
       {isSelected && !isEditing && !hasPendingDiff && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="no-print animate-float-in absolute -top-9 right-0 z-20 flex items-center gap-0.5 bg-white/95 backdrop-blur-md text-zinc-700 p-1 rounded-xl border border-zinc-200/85 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.06)] text-[11px] select-none"
+          className="no-print animate-lens-pop absolute -top-9 right-0 z-20 flex items-center gap-0.5 bg-white text-[#475569] p-1 rounded-lg onedoc-lens-elevation text-[11px] select-none"
         >
           <button
             type="button"
             onClick={() => onFocusPromptForBlock?.(block.id)}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50/85 hover:bg-indigo-100/85 text-indigo-700 font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] font-medium transition-colors duration-150 cursor-pointer"
           >
-            <Sparkles className="w-3 h-3 text-indigo-600" />
+            <OneDocAiPrismIcon size={12} variant="plain" />
             <span>AI 改写</span>
           </button>
 
-          <div className="h-3.5 w-px bg-zinc-200/85 mx-0.5" />
+          <div className="h-3.5 w-px bg-[rgba(15,23,42,0.08)] mx-0.5" />
 
           {block.type === "heading" && (
             <>
@@ -161,15 +156,15 @@ function BlockCardImpl({
                     ? "恢复此标题参与编号"
                     : "将此标题设为不参与编号"
                 }
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-md font-medium transition-colors duration-150 cursor-pointer ${
                   headingExcluded
-                    ? "bg-amber-50 text-amber-700 hover:bg-amber-100/80"
-                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100"
+                    ? "bg-[#FEF3C7] text-[#B45309] hover:bg-[#FDE68A]"
+                    : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
                 }`}
               >
                 <span>{headingExcluded ? "恢复参与编号" : "此标题不参与编号"}</span>
               </button>
-              <div className="h-3.5 w-px bg-zinc-200/85 mx-0.5" />
+              <div className="h-3.5 w-px bg-[rgba(15,23,42,0.08)] mx-0.5" />
             </>
           )}
 
@@ -178,34 +173,34 @@ function BlockCardImpl({
               type="button"
               onClick={() => onBeginEdit(block.id)}
               title="直接编辑（也可双击区块）"
-              className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
             >
-              <Pencil className="w-3 h-3" />
+              <Pencil className="w-3 h-3" strokeWidth={1.5} />
             </button>
           )}
           <button
             type="button"
             onClick={() => onMoveBlock(block.id, -1)}
             title="上移区块"
-            className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
           >
-            <ArrowUp className="w-3 h-3" />
+            <ArrowUp className="w-3 h-3" strokeWidth={1.5} />
           </button>
           <button
             type="button"
             onClick={() => onMoveBlock(block.id, 1)}
             title="下移区块"
-            className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
           >
-            <ArrowDown className="w-3 h-3" />
+            <ArrowDown className="w-3 h-3" strokeWidth={1.5} />
           </button>
           <button
             type="button"
             onClick={() => onDeleteBlock(block.id)}
             title="删除区块"
-            className="p-1 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#C2253A] hover:bg-[#FDECEE] transition-colors duration-150 cursor-pointer"
           >
-            <Trash2 className="w-3 h-3" />
+            <Trash2 className="w-3 h-3" strokeWidth={1.5} />
           </button>
         </div>
       )}

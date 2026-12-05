@@ -30,8 +30,8 @@ export function renderHighlightedText(text: string, hl?: HighlightConfig) {
         key={idx}
         className={`rounded-[2px] px-[1px] ${
           hl!.isActiveBlock
-            ? "bg-amber-300/95 text-zinc-950 ring-1 ring-amber-500/50"
-            : "bg-amber-200/80 text-zinc-900"
+            ? "bg-[#BAE6FD] text-[#0F172A] ring-1 ring-[#2563EB]/45"
+            : "bg-[#E0F2FE] text-[#0F172A]"
         }`}
       >
         {part}
@@ -46,7 +46,7 @@ export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
   return runs.map((r, idx) => {
     const cls = [
       r.code
-        ? "bg-zinc-100/90 text-zinc-800 border border-zinc-200/70 px-1 py-[0.5px] rounded font-mono text-[0.88em]"
+        ? "bg-[#F1F5F9] text-[#0F172A] border border-[rgba(15,23,42,0.08)] px-1 py-[0.5px] rounded font-mono text-[0.88em]"
         : "",
       r.underline ? "underline" : "",
     ]
@@ -81,7 +81,7 @@ export function renderInlineDiffSpans(
   return (
     <div
       style={getInlineDiffStyle(block, style)}
-      className="bg-white/85 border border-indigo-200/60 rounded-lg px-3 py-2 whitespace-pre-wrap break-words"
+      className="whitespace-pre-wrap break-words"
     >
       {headingPrefix && <span>{headingPrefix}</span>}
       {spans.map((span, idx) => {
@@ -89,7 +89,7 @@ export function renderInlineDiffSpans(
           return (
             <del
               key={idx}
-              className="bg-rose-100/90 text-rose-700 line-through decoration-rose-500/80 px-0.5 rounded-xs"
+              className="bg-[#FDECEE] text-[#C2253A] line-through decoration-[#C2253A]/75 px-1 py-0.5 rounded-[4px] mx-0.5"
             >
               {span.text}
             </del>
@@ -99,7 +99,7 @@ export function renderInlineDiffSpans(
           return (
             <ins
               key={idx}
-              className="bg-emerald-100/90 text-emerald-800 no-underline font-medium px-0.5 rounded-xs border-b border-emerald-400/70"
+              className="bg-[#E3F6EF] text-[#0E7A5F] no-underline font-medium px-1.5 py-0.5 rounded-[4px] mx-0.5"
             >
               {span.text}
             </ins>

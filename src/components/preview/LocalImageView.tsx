@@ -76,7 +76,7 @@ export function LocalImageView({
             maxWidth: "100%",
             height: "auto",
           }}
-          className="rounded-sm border border-zinc-200/70 shadow-2xs object-contain"
+          className="rounded-sm border border-[rgba(15,23,42,0.08)] shadow-2xs object-contain"
         />
       ) : remoteHttpUrl ? (
         <div
@@ -85,10 +85,10 @@ export function LocalImageView({
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
             maxWidth: "100%",
           }}
-          className="px-4 py-4 rounded-lg border border-dashed border-amber-300/90 bg-amber-50/55 text-zinc-700 flex flex-col items-center justify-center gap-1.5 text-xs"
+          className="px-4 py-4 rounded-lg border border-dashed border-[#FCD34D] bg-[#FEF3C7]/45 text-[#475569] flex flex-col items-center justify-center gap-1.5 text-xs"
         >
-          <div className="flex items-center gap-1.5 font-medium text-amber-900">
-            <Globe className="w-4 h-4 text-amber-600 shrink-0" />
+          <div className="flex items-center gap-1.5 font-medium text-[#B45309]">
+            <Globe className="w-4 h-4 text-[#D97706] shrink-0" strokeWidth={1.5} />
             <span>
               {loadFailed
                 ? "外部网络图片加载失败"
@@ -96,13 +96,13 @@ export function LocalImageView({
             </span>
           </div>
           {remoteInfo?.host && (
-            <span className="text-[11px] font-medium text-amber-700">
+            <span className="text-[11px] font-medium text-[#B45309]">
               {remoteInfo.host}
             </span>
           )}
           <span
             title={trimmedSrc}
-            className="text-[10.5px] font-mono text-zinc-500 break-all max-w-full text-center"
+            className="text-[10.5px] font-mono text-[#64748B] break-all max-w-full text-center"
           >
             {remoteInfo?.displayUrl ?? trimmedSrc}
           </span>
@@ -113,9 +113,9 @@ export function LocalImageView({
               setLoadFailed(false);
               setRemoteApproved(true);
             }}
-            className="no-print mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-amber-50 text-amber-900 border border-amber-300/80 shadow-2xs transition-colors cursor-pointer"
+            className="no-print mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-[#FEF3C7] text-[#B45309] border border-[#FCD34D] transition-colors duration-150 cursor-pointer"
           >
-            <ImageIcon className="w-3 h-3" />
+            <ImageIcon className="w-3 h-3" strokeWidth={1.5} />
             <span>{loadFailed ? "重试加载" : "加载图片"}</span>
           </button>
         </div>
@@ -125,13 +125,13 @@ export function LocalImageView({
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
             maxWidth: "100%",
           }}
-          className="px-4 py-6 rounded-lg border border-dashed border-zinc-300 bg-zinc-50/80 text-zinc-500 flex flex-col items-center justify-center gap-1.5 text-xs"
+          className="px-4 py-6 rounded-lg border border-dashed border-[rgba(15,23,42,0.14)] bg-[#FAFBFC] text-[#475569] flex flex-col items-center justify-center gap-1.5 text-xs"
         >
-          <ImageIcon className="w-5 h-5 text-zinc-400" />
-          <span className="font-medium text-zinc-700">
+          <ImageIcon className="w-5 h-5 text-[#94A3B8]" strokeWidth={1.5} />
+          <span className="font-medium text-[#0F172A]">
             {block.alt || "内嵌图片资产缺失"}
           </span>
-          <span className="text-[11px] font-mono text-zinc-400 break-all max-w-full">
+          <span className="text-[11px] font-mono text-[#94A3B8] break-all max-w-full">
             {trimmedSrc}
           </span>
         </div>
@@ -141,21 +141,21 @@ export function LocalImageView({
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
             maxWidth: "100%",
           }}
-          className="px-4 py-5 rounded-lg border border-dashed border-rose-200/90 bg-rose-50/45 text-zinc-600 flex flex-col items-center justify-center gap-1.5 text-xs"
+          className="px-4 py-5 rounded-lg border border-dashed border-[#F5C2C8] bg-[#FDECEE]/55 text-[#475569] flex flex-col items-center justify-center gap-1.5 text-xs"
         >
-          <div className="flex items-center gap-1.5 font-medium text-rose-700">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
+          <div className="flex items-center gap-1.5 font-medium text-[#C2253A]">
+            <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
             <span>
               {loadFailed
                 ? "图片解码失败"
                 : "不支持自动读取本地路径图片（安全策略拦截）"}
             </span>
           </div>
-          <span className="text-[11px] text-zinc-500 text-center">
+          <span className="text-[11px] text-[#475569] text-center">
             请通过下方「插入图片」重新选择嵌入为文档安全资产。
           </span>
           {trimmedSrc && (
-            <span className="text-[10.5px] font-mono text-zinc-400 break-all max-w-full">
+            <span className="text-[10.5px] font-mono text-[#94A3B8] break-all max-w-full">
               {trimmedSrc.length > 96
                 ? `${trimmedSrc.slice(0, 93)}...`
                 : trimmedSrc}

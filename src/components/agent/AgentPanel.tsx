@@ -9,7 +9,7 @@ import {
 } from "../../lib/agent";
 import { describeActiveProvider } from "../../lib/providerUtils";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
-import { useAppStore } from "../../store/useAppStore";
+import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import { AgentComposer } from "./AgentComposer";
 import { AgentHeader } from "./AgentHeader";
 import { AgentMessageList } from "./AgentMessageList";
@@ -36,10 +36,12 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
   const piSidecarStatus = useAppStore((s) => s.piSidecarStatus);
   const providerCatalog = useAppStore((s) => s.providerCatalog);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
+  const activeStyle = useActiveStyle();
 
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const acceptAllDiffs = useAppStore((s) => s.acceptAllDiffs);
   const rejectAllDiffs = useAppStore((s) => s.rejectAllDiffs);
+  const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
 
   const desktopMode = isTauriRuntime();
   const activeSummary = describeActiveProvider(
@@ -91,7 +93,7 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       : activeSummary.providerTitle || "私有端点";
 
   return (
-    <aside className="relative w-[360px] lg:w-[380px] xl:w-[400px] shrink-0 bg-white border-l border-zinc-200/75 flex flex-col h-full">
+    <aside className="relative w-[340px] lg:w-[368px] xl:w-[392px] shrink-0 bg-[var(--surface-shell)] border-l border-[var(--border-hairline)] flex flex-col h-full">
       <AgentHeader
         desktopMode={desktopMode}
         isAgentRunning={isAgentRunning}
@@ -149,6 +151,8 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       {pendingDiff && (
         <PendingDiffStrip
           pendingDiff={pendingDiff}
+          numbering={activeStyle.numbering}
+          onJumpToBlock={requestScrollToBlock}
           onRejectAll={rejectAllDiffs}
           onAcceptAll={acceptAllDiffs}
         />

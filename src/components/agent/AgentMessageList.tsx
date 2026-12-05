@@ -4,10 +4,11 @@ import {
   Briefcase,
   FileText,
   GraduationCap,
-  Sparkles,
   Wand2,
 } from "lucide-react";
 import type { AgentMessage } from "../../types/agent";
+import { OneDocAiPrismIcon } from "../common/BrandIcons";
+import { UI_BTN_COBALT_CLS } from "../common/FormControls";
 import { AgentMessageItem } from "./AgentMessageItem";
 
 const STARTER_PROMPTS = [
@@ -69,34 +70,32 @@ function AgentMessageListImpl({
     >
       {messages.length === 0 ? (
         <div className="pt-4 pb-2 space-y-5">
-          {/* Serene Emblem & Subtitle */}
+          {/* Serene Porcelain Azure Prism Emblem & Subtitle */}
           <div className="space-y-2.5 px-1">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-[0_8px_20px_-6px_rgba(79,70,229,0.5)]">
-              <Sparkles className="w-4.5 h-4.5" />
-            </div>
+            <OneDocAiPrismIcon size="lg" variant="halo" />
             <div>
-              <h3 className="text-[15px] font-semibold tracking-tight text-zinc-900">
+              <h3 className="text-[15px] font-semibold tracking-tight text-[#0F172A]">
                 文档智能协作者
               </h3>
-              <p className="text-xs text-zinc-500 leading-relaxed mt-1">
+              <p className="text-xs text-[#475569] leading-relaxed mt-1">
                 遵循当前样式契约起草、润色与重构文档，支持途中引导与块级 Diff 审核。
               </p>
             </div>
 
             {!isAccountReady && (
-              <div className="mt-3 p-3 rounded-xl bg-[#FAFAFB] border border-zinc-200/80 flex items-center justify-between gap-3">
+              <div className="mt-3 p-3 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-800">
+                  <div className="text-xs font-medium text-[#0F172A]">
                     连接模型账号以开始写作
                   </div>
-                  <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                  <div className="text-[11px] text-[#475569] truncate mt-0.5">
                     支持 Claude / ChatGPT / Copilot OAuth 订阅直登
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-zinc-900 hover:bg-zinc-800 text-white transition-colors shrink-0 cursor-pointer"
+                  className={`${UI_BTN_COBALT_CLS} px-3 py-1.5 text-[11.5px] shrink-0`}
                 >
                   登录配置
                 </button>
@@ -106,7 +105,7 @@ function AgentMessageListImpl({
 
           {/* Starter Prompt Chips */}
           <div className="space-y-2">
-            <div className="text-[11px] font-medium text-zinc-400 px-1 tracking-wide">
+            <div className="text-[11px] font-medium text-[#94A3B8] px-1 tracking-wide">
               推荐起点
             </div>
             <div className="space-y-1.5">
@@ -117,19 +116,22 @@ function AgentMessageListImpl({
                     key={item.title}
                     type="button"
                     onClick={() => onSelectStarterPrompt(item.prompt)}
-                    className="w-full text-left px-3 py-2.5 rounded-xl bg-[#FAFAFB] hover:bg-white border border-zinc-200/75 hover:border-zinc-300/90 hover:shadow-2xs transition-all cursor-pointer group flex items-start gap-2.5"
+                    className="w-full text-left px-3 py-2.5 rounded-xl bg-white hover:bg-white border border-[rgba(15,23,42,0.06)] hover:border-[#2563EB]/30 hover:shadow-[0_2px_10px_-4px_rgba(37,99,235,0.14)] transition-all duration-150 cursor-pointer group flex items-start gap-2.5"
                   >
-                    <div className="w-6 h-6 rounded-lg bg-white border border-zinc-200/80 text-zinc-500 group-hover:text-indigo-600 group-hover:border-indigo-200/80 group-hover:bg-indigo-50/50 flex items-center justify-center shrink-0 mt-0.5 transition-colors">
-                      <Icon className="w-3.5 h-3.5" />
+                    <div className="w-6 h-6 rounded-lg bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0 mt-0.5 transition-colors duration-150">
+                      <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-zinc-800 group-hover:text-zinc-950 truncate">
+                        <span className="text-xs font-medium text-[#0F172A] truncate">
                           {item.title}
                         </span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-zinc-300 group-hover:text-indigo-500 transition-colors shrink-0" />
+                        <ArrowUpRight
+                          className="w-3.5 h-3.5 text-[#CBD5E1] group-hover:text-[#2563EB] transition-colors duration-150 shrink-0"
+                          strokeWidth={1.5}
+                        />
                       </div>
-                      <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                      <div className="text-[11px] text-[#475569] truncate mt-0.5">
                         {item.subtitle}
                       </div>
                     </div>
