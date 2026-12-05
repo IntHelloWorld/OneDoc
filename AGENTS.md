@@ -95,7 +95,7 @@ npm run test:integration                                 # Sidecar build + cross
 npm run test:rust                                        # cargo test (unit tests + G1-G4, ODXML, numbering fixtures)
 npm run check:rust                                       # cargo fmt --check + cargo clippy --all-targets -- -D warnings (zero warnings)
 npm run check:cycles                                     # Frontend acyclic DAG check (0 cycles / 0 violations)
-npm run check:docs                                       # node scripts/verify-docs.mjs (INV-1..7; --write syncs AUTO-GEN blocks)
+npm run check:docs                                       # node scripts/verify-docs.mjs (INV-1..8; --write syncs AUTO-GEN blocks)
 ```
 
 > Milestone merges require a clean `npm run verify` run plus completion of the [12-step desktop smoke checklist](./docs/guides/DEVELOPMENT_AND_TESTING.md) under `npm run tauri dev`, with verification output attached to the PR.
@@ -118,13 +118,24 @@ npm run check:docs                                       # node scripts/verify-d
 
 ---
 
+## AI Agent Task Workspace
+
+When working on multi-step milestones or planning/executing tasks, consult `.agent-tasks/` (Git-tracked across clones/worktrees; skipped from `INV-4` walk/`INV-7` and OneDoc's dot-prefix scanner; if absent in a minimal snapshot, proceed normally):
+1. **Start by reading `.agent-tasks/BOARD.md`**: follow `.agent-tasks/README.md` for state rules (`Epic`: `PLANNING | TODO`; subtask: `TODO | IN_PROGRESS | BLOCKED | IN_REVIEW | DONE`), `EPIC.md`/`T0Y-*.md` layout, and `Handoff` templates.
+2. **Main-checkout single-writer**: across parallel worktrees, isolated branches, or any multi-agent orchestration, only the lead/orchestrator session in the main checkout mutates `.agent-tasks/`; parallel workers treat it as strictly **read-only** and return results through their orchestration channel.
+3. **Isolated `chore(tasks)` commits only**: update `.agent-tasks/` exclusively via `git add -A -- .agent-tasks/` followed by `git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/` at lifecycle boundaries (`expand`, `done`, `archive` via `git mv`, cross-session `handoff`/`block`); never mix `.agent-tasks/` into `[refactor]`/`[fix]`/`[perf]`/`[feat]` PRs, and never auto-`git push`.
+4. **`DONE` = landed target-branch SHA**: isolated branch/worktree commits correspond to `IN_REVIEW`; mark non-spike tasks `DONE` only after landing onto the target branch in the main checkout and recording `<sha7> <subject>` in `BOARD.md` (verified by `INV-8`).
+5. **Isolation & gates**: public engineering docs (`AGENTS.md`, `README.md`, `docs/**`) MUST reference `.agent-tasks/` only in inline code spans (`INV-4`); structure, bijection, dependency closure (including `archive/`), and `DONE` SHA ancestry are enforced by `INV-8`.
+
+---
+
 ## Pre-Commit & PR Review Checklist
 
 ### Pre-Commit Verification
 - [ ] **Fact verification**: All command counts, variant names, field names, and numeric limits cited in docs or comments match current source code verbatim.
 - [ ] **Code-to-Doc sync**: Any changes matching the Code-to-Doc Ownership table above are synchronized in the corresponding SSOT document(s).
 - [ ] **English-only documentation policy**: All modified documentation (except [README.zh-CN.md](./README.zh-CN.md)) is written in English with domain CJK literals wrapped in inline code spans (`INV-7`).
-- [ ] **Formatting & gates**: No untracked temporary files remain, all edited files use `LF` without BOM, and both `npm run verify` and `node scripts/verify-docs.mjs` (`INV-1`–`INV-7`) exit `0`.
+- [ ] **Formatting & gates**: No untracked temporary files remain, all edited files use `LF` without BOM, and both `npm run verify` and `node scripts/verify-docs.mjs` (`INV-1`–`INV-8`) exit `0`.
 - [ ] **PR type purity**: `[refactor]` commits contain zero behavior changes; `[docs]` commits contain zero business-logic changes.
 - [ ] **Independent milestone review**: Before merging a milestone into `main`, verify branch/SHA, file manifest, and full verification output with an independent code review.
 

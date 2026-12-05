@@ -57,7 +57,7 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 | `npm run test:rust` | `cargo test --manifest-path src-tauri/Cargo.toml` (all co-located module unit tests + `src-tauri/tests/` black-box & Golden suites) |
 | `npm run check:rust` | `cargo fmt --check` (zero formatting diffs) + `cargo clippy --all-targets -- -D warnings` (zero warnings across all targets) |
 | `npm run check:cycles` | [scripts/check-cycles.mjs](../../scripts/check-cycles.mjs): asserts **0 circular dependencies and 0 DAG violations** in `src/` |
-| `npm run check:docs` | [scripts/verify-docs.mjs](../../scripts/verify-docs.mjs): enforces all 7 documentation invariants (`INV-1`–`INV-7`); pass `--write` to sync `AUTO-GEN` blocks |
+| `npm run check:docs` | [scripts/verify-docs.mjs](../../scripts/verify-docs.mjs): enforces all 8 documentation & task-workspace invariants (`INV-1`–`INV-8`); pass `--write` to sync `AUTO-GEN` blocks |
 | `npm run build` | Builds Sidecar, verifies frontend `tsc --noEmit`, and runs `vite build` |
 | `npm run tauri build` | Builds Windows desktop executables/installers (note Known Limitation on host `node` Sidecar runtime in [OVERVIEW.md](../architecture/OVERVIEW.md)) |
 
@@ -120,7 +120,7 @@ The default Vitest environment is lightweight `node` backed by deterministic in-
 | **Store & concurrency queues** | [useAppStore.characterization.test.ts](../../src/store/__tests__/useAppStore.characterization.test.ts) · [effectiveStyleAtomic.test.ts](../../src/store/__tests__/effectiveStyleAtomic.test.ts) · [historyLazySyncAndAssets.test.ts](../../src/store/__tests__/historyLazySyncAndAssets.test.ts) · [odRecoveryQueue.test.ts](../../src/store/__tests__/odRecoveryQueue.test.ts) | `.od` open/save loop, atomic `effectiveStyle`, 800ms history coalescing & lazy serialization, `odAssets` undo retention, and serialized FIFO native recovery queue |
 | **UI components & modal stack** | [commonFoundation.test.ts](../../src/components/common/__tests__/commonFoundation.test.ts) · [workbenchComponents.test.tsx](../../src/components/__tests__/workbenchComponents.test.tsx) · [previewAndStyleStudio.test.tsx](../../src/components/__tests__/previewAndStyleStudio.test.tsx) | `ModalDialog` nested `Escape` stack, mount-gated shells, outline refresh, Agent panel, and preview/Style Studio isolation |
 | **Cross-subsystem integration (`node:test`)** | [workspace-sync.test.mjs](../../tests/integration/workspace-sync.test.mjs) · [agent-engine-sidecar.test.mjs](../../tests/integration/agent-engine-sidecar.test.mjs) | File watcher state machine, save/switch races, and real frontend `src/lib/agent` + `useAppStore` ↔ Sidecar runtime concurrency tests |
-| **Repo scripts (`tests/scripts/`)** | [check-cycles.test.ts](../../tests/scripts/check-cycles.test.ts) · [verify-docs.test.ts](../../tests/scripts/verify-docs.test.ts) | Acyclic DAG verifier unit suite and documentation verifier unit suite (`INV-1`–`INV-7`) |
+| **Repo scripts (`tests/scripts/`)** | [check-cycles.test.ts](../../tests/scripts/check-cycles.test.ts) · [verify-docs.test.ts](../../tests/scripts/verify-docs.test.ts) | Acyclic DAG verifier unit suite and documentation/task verifier unit suite (`INV-1`–`INV-8`) |
 
 ### 3.3 Pi Agent Sidecar Tests (`agent-sidecar/test/`)
 

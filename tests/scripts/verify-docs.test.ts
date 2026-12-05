@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,8 +7,10 @@ import {
   checkInv1IpcCommands,
   checkInv2AgentTools,
   checkInv3DocBlock,
+  checkInv4MarkdownLinks,
   checkInv5StaleFacts,
   checkInv7EnglishDocsPolicy,
+  checkInv8TaskWorkspace,
   syncAutoGenBlock,
 } from "../../scripts/verify-docs.mjs";
 
@@ -199,5 +202,167 @@ describe("scripts/verify-docs.mjs", () => {
         expect(noop.error).toBeNull();
       }
     );
+  });
+
+  it("INV-4 and INV-7 ignore internal .agent-tasks/ markdown files", () => {
+    withTempRepo(
+      {
+        "README.md": "# OneDoc\n",
+        ".agent-tasks/BOARD.md": "# 任务看板\n\n见 [不存在的草稿](./draft.md)。\n",
+      },
+      (root) => {
+        const r4 = checkInv4MarkdownLinks(root);
+        const r7 = checkInv7EnglishDocsPolicy(root);
+        expect(r4.status).toBe("pass");
+        expect(r4.errors).toEqual([]);
+        expect(r7.status).toBe("pass");
+        expect(r7.errors).toEqual([]);
+      }
+    );
+  });
+
+  it("INV-4 rejects links from public docs into internal .agent-tasks/", () => {
+    withTempRepo(
+      {
+        "README.md":
+          "# OneDoc\n\nSee [board](./.agent-tasks/BOARD.md) and [dir](./.agent-tasks).\n",
+        ".agent-tasks/BOARD.md": "# Board\n",
+      },
+      (root) => {
+        const r4 = checkInv4MarkdownLinks(root);
+        expect(r4.status).toBe("fail");
+        expect(r4.errors.length).toBe(2);
+        expect(r4.errors.some((e) => e.includes(".agent-tasks/"))).toBe(true);
+      }
+    );
+  });
+
+  it("INV-8 skips cleanly when .agent-tasks/ is absent", () => {
+    withTempRepo({ "README.md": "# OneDoc\n" }, (root) => {
+      const r8 = checkInv8TaskWorkspace(root);
+      expect(r8.status).toBe("pass");
+      expect(r8.errors).toEqual([]);
+    });
+  });
+
+  it("INV-8 validates board bijection, PLANNING stubs, archive deps, and [spike] DONE", () => {
+    withTempRepo(
+      {
+        ".agent-tasks/README.md": "# Protocol\n",
+        ".agent-tasks/BOARD.md": [
+          "# Board",
+          "",
+          "| ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |",
+          "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
+          "| `E02` | E02 summary | Epic | `TODO` | `E01-T01` | - | [EPIC.md](./active/E02-demo/EPIC.md) |",
+          "| `E02-T01` | Spike summary | `[spike]` | `DONE` | - | spike concluded | [T01-spike-gate.md](./active/E02-demo/T01-spike-gate.md) |",
+          "| `E02-T02` | Feat summary | `[feat]` | `TODO` | `E02-T01` | - | [T02-feat-impl.md](./active/E02-demo/T02-feat-impl.md) |",
+          "| `E03` | E03 planning | Epic | `PLANNING` | `E02` | - | [EPIC.md](./active/E03-next/EPIC.md) |",
+          "",
+        ].join("\n"),
+        ".agent-tasks/active/E02-demo/EPIC.md": "# E02\n",
+        ".agent-tasks/active/E02-demo/T01-spike-gate.md":
+          "# T01\n\n## 接力现场（Handoff，暂停时覆盖写）\n- ok\n",
+        ".agent-tasks/active/E02-demo/T02-feat-impl.md":
+          "# T02\n\n## 接力现场（Handoff，暂停时覆盖写）\n- ok\n",
+        ".agent-tasks/active/E03-next/EPIC.md": "# E03\n",
+        ".agent-tasks/archive/2026-12-E01-done/EPIC.md": "# E01 archived\n",
+      },
+      (root) => {
+        const r8 = checkInv8TaskWorkspace(root);
+        expect(r8.errors).toEqual([]);
+        expect(r8.status).toBe("pass");
+      }
+    );
+  });
+
+  it("INV-8 catches invalid Epic state, expanded PLANNING files, orphans, missing dep & missing SHA", () => {
+    withTempRepo(
+      {
+        ".agent-tasks/README.md": "# Protocol\n",
+        ".agent-tasks/BOARD.md": [
+          "| ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |",
+          "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
+          "| `E01` | Bad epic state | Epic | `IN_PROGRESS` | `E99` | - | [EPIC.md](./active/E01-bad/EPIC.md) |",
+          "| `E01-T01` | Missing SHA | `[feat]` | `DONE` | - | merged | [T01-feat-a.md](./active/E01-bad/T01-feat-a.md) |",
+          "| `E02` | Expanded planning | Epic | `PLANNING` | - | - | [EPIC.md](./active/E02-plan/EPIC.md) |",
+          "",
+        ].join("\n"),
+        ".agent-tasks/active/E01-bad/EPIC.md": "# E01\n- **状态**：`TODO`\n",
+        ".agent-tasks/active/E01-bad/T01-feat-a.md": "# T01\n- **状态**：`DONE`\n",
+        ".agent-tasks/active/E01-bad/T02-orphan.md":
+          "# T02\n## 接力现场（Handoff）\n",
+        ".agent-tasks/active/E02-plan/EPIC.md": "# E02\n",
+        ".agent-tasks/active/E02-plan/T01-premature.md":
+          "# T01\n## 接力现场（Handoff）\n",
+      },
+      (root) => {
+        const r8 = checkInv8TaskWorkspace(root);
+        expect(r8.status).toBe("fail");
+        expect(r8.errors.some((e) => e.includes('must be PLANNING or TODO'))).toBe(true);
+        expect(r8.errors.some((e) => e.includes('unresolved dependency "E99"'))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("must record a landed commit SHA"))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("must not contain expanded T0Y files"))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("orphan file"))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("must remain static"))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("must not duplicate status header"))).toBe(true);
+        expect(r8.errors.some((e) => e.includes("missing Handoff section"))).toBe(true);
+      }
+    );
+  });
+
+  it("INV-8 verifies DONE commit SHA ancestry against git HEAD", () => {
+    withTempRepo({ "README.md": "# OneDoc\n" }, (root) => {
+      const git = (args) =>
+        spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      if (git(["init"]).status !== 0) return;
+      git(["config", "user.email", "test@onedoc.local"]);
+      git(["config", "user.name", "OneDoc Test"]);
+      git(["add", "README.md"]);
+      git(["commit", "-m", "feat: baseline"]);
+      const headSha = git(["rev-parse", "--short=7", "HEAD"]).stdout.trim();
+
+      const writeTaskFiles = (ownerCell) => {
+        fs.mkdirSync(path.join(root, ".agent-tasks/active/E01-git"), {
+          recursive: true,
+        });
+        fs.writeFileSync(
+          path.join(root, ".agent-tasks/README.md"),
+          "# Protocol\n",
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(root, ".agent-tasks/active/E01-git/EPIC.md"),
+          "# E01\n",
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(root, ".agent-tasks/active/E01-git/T01-feat-git.md"),
+          "# T01\n\n## 接力现场（Handoff，暂停时覆盖写）\n- ok\n",
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(root, ".agent-tasks/BOARD.md"),
+          [
+            "| ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |",
+            "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
+            "| `E01` | E01 | Epic | `TODO` | - | - | [EPIC.md](./active/E01-git/EPIC.md) |",
+            `| \`E01-T01\` | Feat | \`[feat]\` | \`DONE\` | - | ${ownerCell} | [T01-feat-git.md](./active/E01-git/T01-feat-git.md) |`,
+            "",
+          ].join("\n"),
+          "utf8"
+        );
+      };
+
+      writeTaskFiles(`\`${headSha}\` feat: baseline`);
+      const okRes = checkInv8TaskWorkspace(root);
+      expect(okRes.errors).toEqual([]);
+      expect(okRes.status).toBe("pass");
+
+      writeTaskFiles("`deadbee` feat: rebased-away");
+      const badRes = checkInv8TaskWorkspace(root);
+      expect(badRes.status).toBe("fail");
+      expect(badRes.errors.some((e) => e.includes("not an ancestor of HEAD"))).toBe(true);
+    });
   });
 });

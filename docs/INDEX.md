@@ -1,6 +1,6 @@
 # OneDoc Documentation Index
 
-This file is the **sole navigation hub** and **Single Source of Truth (SSOT) boundary index** for the OneDoc repository. All 12 living documentation files and the `docs/adr/` architecture decision library are guarded against drift by the 7 automated invariants (`INV-1`–`INV-7`) in [scripts/verify-docs.mjs](../scripts/verify-docs.mjs).
+This file is the **sole navigation hub** and **Single Source of Truth (SSOT) boundary index** for the OneDoc repository. All 12 living documentation files and the `docs/adr/` architecture decision library are guarded against drift by the 8 automated invariants (`INV-1`–`INV-8`) in [scripts/verify-docs.mjs](../scripts/verify-docs.mjs).
 
 > **Documentation Language Policy:** All engineering documentation—`AGENTS.md`, `docs/**`, `.github/PULL_REQUEST_TEMPLATE.md`, and the primary [README.md](../README.md)—MUST be authored in English (`INV-7`). Domain literals that inherently contain Chinese characters (e.g., preset font names, CJK numbering templates, or default localized title strings) MUST sit inside backtick inline code spans or fenced code blocks. [README.zh-CN.md](../README.zh-CN.md) is the sole Chinese-language document in the repository.
 
@@ -52,7 +52,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 ### 3.1 Usage
 
 ```powershell
-# 1. Read-only verification (validates INV-1..INV-7 and AUTO-GEN sync; exits 1 on drift)
+# 1. Read-only verification (validates INV-1..INV-8 and AUTO-GEN sync; exits 1 on drift)
 node scripts/verify-docs.mjs
 
 # 2. Auto-sync mode (rewrites AUTO-GEN blocks in place, then re-runs read-only verification)
@@ -60,14 +60,15 @@ node scripts/verify-docs.mjs
 node scripts/verify-docs.mjs --write
 ```
 
-### 3.2 Active Verification Invariants (`INV-1`–`INV-7`)
+### 3.2 Active Verification Invariants (`INV-1`–`INV-8`)
 
 | ID | Invariant | Authoritative Source | Verified Target & `--write` Behavior | Status |
 | :---: | :--- | :--- | :--- | :---: |
 | **INV-1** | **Tauri command index sync** | `src-tauri/src/{commands/mod.rs,lib.rs}` `generate_handler!` | Verifies [IPC_AND_SIDECAR_RPC.md](./specs/IPC_AND_SIDECAR_RPC.md) matches all 43 Rust commands; `--write` refreshes `AUTO-GEN:IPC-COMMANDS` | **Active** |
 | **INV-2** | **Agent tool index sync** | `agent-sidecar/src/protocol/toolSchemas.ts` | Verifies [AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) matches all 15 tool names; `--write` refreshes `AUTO-GEN:AGENT-TOOLS` | **Active** |
 | **INV-3** | **`DocBlock` 13-variant three-way parity** | `src/types/document.ts` & `src-tauri/src/models/document.rs` | Asserts TS == Rust == [OD_FORMAT_AND_ODXML.md](./specs/OD_FORMAT_AND_ODXML.md) variant set; `--write` refreshes `AUTO-GEN:DOCBLOCK-INDEX` | **Active** |
-| **INV-4** | **Repository-wide Markdown link integrity** | Scans every `.md` file (excluding build/dependency folders & code blocks) | Asserts all relative links stay within the repository root, exist on disk, and match exact filename case on Windows | **Active** |
+| **INV-4** | **Repository-wide Markdown link integrity** | Scans every `.md` file (excluding build/dependency folders, internal `.agent-tasks/`, & code blocks) | Asserts all relative links stay within the repository root, never point into `.agent-tasks/`, exist on disk, and match exact filename case on Windows | **Active** |
 | **INV-5** | **Stale Fact Guard** | Scans `AGENTS.md`, `docs/INDEX.md`, and `docs/{architecture,specs,guides}/` | Blocks falsified legacy counts, retired storage paths, and outdated "Planned" claims for shipped features (excludes historical ADRs) | **Active** |
 | **INV-6** | **Rust module & `localStorage` inventory sync** | All `pub mod` items in `src-tauri/src/lib.rs` + all `onedoc.*.v1` keys in `src/` | Verifies [OVERVIEW.md](./architecture/OVERVIEW.md) documents all 16 Rust modules and 8 `localStorage` keys | **Active** |
-| **INV-7** | **English-only documentation policy** | Scans every `.md` file except `README.zh-CN.md` (skipping code blocks, inline code, HTML comments, and `README.zh-CN.md` links) | Blocks CJK prose and fullwidth CJK punctuation outside code spans to enforce English-only documentation | **Active** |
+| **INV-7** | **English-only documentation policy** | Scans every `.md` file except `README.zh-CN.md` and internal `.agent-tasks/` (skipping code blocks, inline code, HTML comments, and `README.zh-CN.md` links) | Blocks CJK prose and fullwidth CJK punctuation outside code spans to enforce English-only documentation | **Active** |
+| **INV-8** | **Task workspace structural & Git SHA integrity** | `.agent-tasks/` (`BOARD.md`, `active/`, `archive/`, & `HEAD` git ancestry when present) | Validates single-table `BOARD.md`, file/row bijection, `EPIC.md`/`T0Y` field hygiene, dependency closure, internal links, and `DONE` commit SHA ancestry | **Active** |
