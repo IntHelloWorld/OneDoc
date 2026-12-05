@@ -422,3 +422,65 @@ fn test_e02_t06_dangerous_complex_field_spanning_paragraphs_preserves_balanced_x
     }
     assert!(open_tags.is_empty());
 }
+
+#[test]
+fn test_e02_t06_sanitizer_strips_dangling_settings_footnote_endnote_and_mailmerge() {
+    let dirty_settings = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<w:evenAndOddHeaders/>"#,
+        r#"<w:updateFields w:val="true"/>"#,
+        r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>"#,
+        r#"<w:endnotePr><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>"#,
+        r#"<w:mailMerge><w:dataType w:val="native"/></w:mailMerge>"#,
+        r#"<w:footnotePr/>"#,
+        r#"<w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/>"#,
+        r#"</w:settings>"#
+    );
+
+    let mut warnings = Vec::new();
+    let clean_settings = super::xml_sanitize::sanitize_ooxml_xml(
+        dirty_settings,
+        &HashSet::new(),
+        true,
+        &mut warnings,
+    )
+    .expect("settings sanitization should succeed");
+
+    assert!(!clean_settings.contains("footnotePr"));
+    assert!(!clean_settings.contains("endnotePr"));
+    assert!(!clean_settings.contains("mailMerge"));
+    assert!(!clean_settings.contains("dataType"));
+    assert!(clean_settings.contains("evenAndOddHeaders"));
+    assert!(clean_settings.contains("updateFields"));
+    assert!(clean_settings.contains("themeFontLang"));
+
+    // End-to-end .dotx package with footnotes.xml + endnotes.xml + settings.xml refs
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/>
+</Relationships>"#;
+
+    let pkg = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/styles.xml", minimal_styles_xml()),
+        ("word/settings.xml", dirty_settings.as_bytes()),
+        ("word/footnotes.xml", br#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#),
+        ("word/endnotes.xml", br#"<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#),
+        ("word/_rels/document.xml.rels", doc_rels),
+    ]);
+
+    let clean_shell = sanitize_dotx_bytes(&pkg).expect("sanitize dotx with footnotes/endnotes");
+    let sanitized_settings = clean_shell.settings_xml.as_deref().unwrap();
+    assert!(!sanitized_settings.contains("footnotePr"));
+    assert!(!sanitized_settings.contains("endnotePr"));
+    assert!(!sanitized_settings.contains("mailMerge"));
+    assert!(sanitized_settings.contains("evenAndOddHeaders"));
+    assert!(clean_shell
+        .doc_rels
+        .iter()
+        .all(|r| !r.rel_type.ends_with("/footnotes") && !r.rel_type.ends_with("/endnotes")));
+}

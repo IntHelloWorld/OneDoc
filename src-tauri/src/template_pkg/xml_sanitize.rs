@@ -91,6 +91,10 @@ fn should_skip_subtree_tag(local: &str) -> bool {
     )
 }
 
+fn should_skip_settings_subtree_tag(local: &str) -> bool {
+    matches!(local, "footnotePr" | "endnotePr" | "mailMerge")
+}
+
 fn is_wps_alternate_choice(e: &BytesStart<'_>) -> bool {
     if local_name_str(e.name().as_ref()) != "Choice" {
         return false;
@@ -435,6 +439,9 @@ fn strip_containers_referencing_unsafe_rids(
 
 /// Sanitizes an arbitrary WordprocessingML XML part (`header*`, `footer*`, `styles.xml`,
 /// `settings.xml`, `numbering.xml`, or extracted `sectPr`).
+/// When `strip_wps_custom_data` is true (`word/settings.xml`), also strips dangling
+/// `settings.xml`-only `footnotePr`, `endnotePr`, and `mailMerge` elements whose target parts
+/// (`footnotes.xml`, `endnotes.xml`, external mail-merge sources) are not retained.
 pub fn sanitize_ooxml_xml(
     xml: &str,
     unsafe_rids: &HashSet<String>,
@@ -464,7 +471,8 @@ pub fn sanitize_ooxml_xml(
                 }
                 let local = local_name_str(e.name().as_ref());
                 if should_skip_subtree_tag(&local)
-                    || (strip_wps_custom_data && is_wps_alternate_choice(e))
+                    || (strip_wps_custom_data
+                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
                 {
                     skip_depth = 1;
                     stack.push(ElemAction::SkipSubtree);
@@ -520,7 +528,8 @@ pub fn sanitize_ooxml_xml(
                 }
                 let local = local_name_str(e.name().as_ref());
                 if should_skip_subtree_tag(&local)
-                    || (strip_wps_custom_data && is_wps_alternate_choice(e))
+                    || (strip_wps_custom_data
+                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
                 {
                     buf.clear();
                     continue;
