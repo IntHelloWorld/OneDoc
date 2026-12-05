@@ -1,10 +1,10 @@
 use super::header_footer::ParsedSectPr;
 use super::numbering_parse::{is_zh_num_char, NumberingPrefixKind};
-use super::style_resolve::parsed_props_to_spec_with_bg;
+use super::style_resolve::{normalize_style_name, parsed_props_to_spec_with_bg};
 use super::styles_xml::ParsedStyleProps;
 use super::theme::{ExtractedColor, ParsedBorders, ParsedCellMargins, ThemeInfo};
 use crate::models::{TextRun, TextStyleSpec};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 pub(super) fn is_caption_text(text: &str) -> bool {
     let trimmed = text.trim();
     let char_len = trimmed.chars().count();
@@ -57,68 +57,105 @@ pub(super) fn is_kaiti_like(font: &str) -> bool {
     font.contains("楷") || l.contains("kai")
 }
 
+fn is_explicit_non_heading_style_name(norm_name: &str) -> bool {
+    matches!(
+        norm_name,
+        "normal"
+            | "正文"
+            | "standard"
+            | "body"
+            | "body text"
+            | "body text first indent"
+            | "list paragraph"
+            | "list bullet"
+            | "list number"
+            | "toc heading"
+            | "header"
+            | "footer"
+            | "table normal"
+            | "normal table"
+            | "footnote text"
+            | "endnote text"
+    ) || norm_name.starts_with("toc ")
+        || norm_name.starts_with("body text ")
+        || norm_name.starts_with("list ")
+}
+
+fn match_normalized_explicit_role(norm: &str) -> Option<&'static str> {
+    if norm.is_empty() {
+        return None;
+    }
+    if matches!(norm, "subtitle" | "onedocsubtitle" | "副标题") {
+        return Some("subtitle");
+    }
+    if matches!(norm, "title" | "onedoctitle" | "主标题" | "标题") {
+        return Some("title");
+    }
+    if matches!(
+        norm,
+        "heading 1" | "heading1" | "onedocheading1" | "标题 1" | "标题1"
+    ) {
+        return Some("h1");
+    }
+    if matches!(
+        norm,
+        "heading 2" | "heading2" | "onedocheading2" | "标题 2" | "标题2"
+    ) {
+        return Some("h2");
+    }
+    if matches!(
+        norm,
+        "heading 3" | "heading3" | "onedocheading3" | "标题 3" | "标题3"
+    ) {
+        return Some("h3");
+    }
+    if matches!(
+        norm,
+        "heading 4" | "heading4" | "onedocheading4" | "标题 4" | "标题4"
+    ) {
+        return Some("h4");
+    }
+    if matches!(
+        norm,
+        "quote" | "onedocquote" | "block quote" | "intense quote" | "引文" | "引用"
+    ) {
+        return Some("quote");
+    }
+    if matches!(norm, "caption" | "onedoccaption" | "题注") {
+        return Some("caption");
+    }
+    None
+}
+
 pub(super) fn detect_explicit_style_role(
     style_id: Option<&str>,
     style_name: Option<&str>,
     outline_lvl: Option<u8>,
+    text: &str,
 ) -> Option<&'static str> {
-    let sid_l = style_id.unwrap_or("").trim().to_ascii_lowercase();
-    let name_l = style_name.unwrap_or("").trim().to_ascii_lowercase();
+    let name_norm = normalize_style_name(style_name.unwrap_or(""));
+    let sid_norm = normalize_style_name(style_id.unwrap_or(""));
 
-    for candidate in [sid_l.as_str(), name_l.as_str()] {
-        if candidate.is_empty() {
-            continue;
+    // 1. Prioritize normalized w:name over localized styleId
+    if !name_norm.is_empty() {
+        if let Some(role) = match_normalized_explicit_role(&name_norm) {
+            return Some(role);
         }
-        if candidate.contains("subtitle") || candidate == "副标题" {
-            return Some("subtitle");
+        if is_explicit_non_heading_style_name(&name_norm) {
+            return None;
         }
-        if (candidate == "title" || candidate == "onedoctitle" || candidate == "标题")
-            && !candidate.contains("sub")
-        {
-            return Some("title");
-        }
-        if candidate.contains("heading1")
-            || candidate == "heading 1"
-            || candidate == "标题 1"
-            || candidate == "标题1"
-            || (candidate == "1"
-                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
-        {
-            return Some("h1");
-        }
-        if candidate.contains("heading2")
-            || candidate == "heading 2"
-            || candidate == "标题 2"
-            || candidate == "标题2"
-            || (candidate == "2"
-                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
-        {
-            return Some("h2");
-        }
-        if candidate.contains("heading3")
-            || candidate == "heading 3"
-            || candidate == "标题 3"
-            || candidate == "标题3"
-            || (candidate == "3"
-                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
-        {
-            return Some("h3");
-        }
-        if candidate.contains("heading4")
-            || candidate == "heading 4"
-            || candidate == "标题 4"
-            || candidate == "标题4"
-            || (candidate == "4"
-                && (name_l.contains("heading") || name_l.contains("标题") || name_l.is_empty()))
-        {
-            return Some("h4");
-        }
-        if candidate.contains("quote") || candidate == "引文" || candidate == "引用" {
-            return Some("quote");
-        }
-        if candidate == "onedoccaption" || candidate == "caption" || candidate == "题注" {
-            return Some("caption");
-        }
+    }
+
+    // 2. Fallback only to unambiguous styleId (never bare "1".."4" when w:name is absent/custom)
+    if let Some(role) = match_normalized_explicit_role(&sid_norm) {
+        return Some(role);
+    }
+
+    // 3. Tighten outlineLvl matching so body prose paragraphs are not misclassified as H1..H4
+    let trimmed = text.trim();
+    let char_len = trimmed.chars().count();
+    if char_len == 0 || char_len > 80 || ends_with_sentence_punct(trimmed) {
+        return None;
     }
 
     match outline_lvl {
@@ -192,6 +229,9 @@ pub(super) struct ParsedTableRow {
 #[derive(Clone, Debug)]
 pub(super) struct ParsedTable {
     pub(super) tbl_style_id: Option<String>,
+    pub(super) tbl_look_first_row: bool,
+    pub(super) tbl_look_last_row: bool,
+    pub(super) tbl_look_h_band: bool,
     pub(super) borders: ParsedBorders,
     pub(super) cell_mar: ParsedCellMargins,
     pub(super) rows: Vec<ParsedTableRow>,
@@ -206,7 +246,6 @@ pub(super) enum ParsedBodyElement {
 pub(super) struct ParsedDocument {
     pub(super) elements: Vec<ParsedBodyElement>,
     pub(super) sections: Vec<ParsedSectPr>,
-    pub(super) used_style_ids: HashSet<String>,
 }
 
 pub(super) fn dominant_string(items: &[(String, usize)]) -> Option<String> {

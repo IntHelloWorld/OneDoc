@@ -9,15 +9,14 @@ use super::outline::{
 use super::style_resolve::{merge_style_props, resolve_para_base_style};
 use super::styles_xml::{ParsedStyleProps, ParsedStylesSheet};
 use super::theme::{
-    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_on_off_attr,
-    ExtractedColor, ThemeInfo,
+    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_line_spacing,
+    parse_on_off_attr, ExtractedColor, ThemeInfo,
 };
 use crate::common::xml::attr_val;
 use crate::models::{TextRun, TextStyleSpec};
 use crate::ooxml::color::{is_white_hex, resolve_auto_color_for_bg};
-use crate::ooxml::spec::{map_word_align, round1, round2, twips_to_pt};
+use crate::ooxml::spec::{map_word_align, round1, twips_to_pt};
 use quick_xml::events::BytesStart;
-use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct DocParaParser {
@@ -143,14 +142,10 @@ impl DocParaParser {
                 }
                 if let Some(line) = attr_val(e, "w:line").and_then(|x| x.parse::<f64>().ok()) {
                     if line > 0.0 {
-                        let rule = attr_val(e, "w:lineRule").unwrap_or_else(|| "auto".into());
-                        if rule == "exact" || rule == "atLeast" {
-                            self.cur_p_props.line_spacing_rule = Some("exact".to_string());
-                            self.cur_p_props.line_spacing_value = Some(twips_to_pt(line));
-                        } else {
-                            self.cur_p_props.line_spacing_rule = Some("multiple".to_string());
-                            self.cur_p_props.line_spacing_value = Some(round2(line / 240.0));
-                        }
+                        let (rule, val) =
+                            parse_line_spacing(line, attr_val(e, "w:lineRule").as_deref());
+                        self.cur_p_props.line_spacing_rule = Some(rule);
+                        self.cur_p_props.line_spacing_value = Some(val);
                     }
                 }
             }
@@ -291,7 +286,6 @@ impl DocParaParser {
         theme: &ThemeInfo,
         fallback_spec: &TextStyleSpec,
         elements: &mut Vec<ParsedBodyElement>,
-        used_style_ids: &mut HashSet<String>,
         paras_in_current_section: &mut usize,
         next_para_index: &mut usize,
     ) {
@@ -384,20 +378,6 @@ impl DocParaParser {
                 };
                 merge_style_props(&mut base_props, &self.cur_p_props);
 
-                if !self.cur_p_in_toc && (!trimmed.is_empty() || has_image) {
-                    if let Some(ref sid) = self.cur_p_style {
-                        let s = sid.trim();
-                        if !s.is_empty() {
-                            used_style_ids.insert(s.to_string());
-                        }
-                        if !base_props.style_id.is_empty()
-                            && base_props.style_id != "__doc_default__"
-                        {
-                            used_style_ids.insert(base_props.style_id.clone());
-                        }
-                    }
-                }
-
                 let p_bg = base_props.background_color.as_deref();
                 let settled_runs: Vec<TextRun> = self
                     .cur_runs
@@ -412,11 +392,22 @@ impl DocParaParser {
                     })
                     .collect();
 
-                let explicit_role = detect_explicit_style_role(
-                    self.cur_p_style.as_deref(),
-                    style_name.as_deref(),
-                    base_props.outline_lvl,
-                );
+                let is_bullet_list = base_props.num_id.as_ref().is_some_and(|num_id| {
+                    let ilvl = base_props.ilvl.unwrap_or(0);
+                    numbering
+                        .resolve(num_id, ilvl)
+                        .is_some_and(|(num_fmt, _)| num_fmt.eq_ignore_ascii_case("bullet"))
+                });
+                let explicit_role = if is_bullet_list {
+                    None
+                } else {
+                    detect_explicit_style_role(
+                        self.cur_p_style.as_deref(),
+                        style_name.as_deref(),
+                        base_props.outline_lvl,
+                        &trimmed,
+                    )
+                };
                 let prefer_major =
                     matches!(explicit_role, Some("title" | "h1" | "h2" | "h3" | "h4"));
                 let effective_spec = aggregate_run_samples(

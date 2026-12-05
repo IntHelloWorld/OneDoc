@@ -43,7 +43,7 @@ export interface TextStyleSpec {
   italic: boolean;
   color: string;
   align: "left" | "center" | "right" | "justify" | string;
-  lineSpacingRule: "multiple" | "exact" | string;
+  lineSpacingRule: "multiple" | "exact" | "atLeast" | string;
   lineSpacingValue: number;
   spaceBeforePt: number;
   spaceAfterPt: number;

@@ -1,11 +1,12 @@
 use super::theme::{
-    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_on_off_attr,
-    ExtractedColor, ParsedTableStyleDefaults, ThemeInfo,
+    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_line_spacing,
+    parse_on_off_attr, ExtractedColor, ParsedTableConditionalStyle, ParsedTableStyleDefaults,
+    ThemeInfo,
 };
 use crate::common::xml::{attr_val, local_name_str as local_name};
 use crate::ooxml::color::is_white_hex;
-use crate::ooxml::spec::{map_word_align, round1, round2, twips_to_pt};
-use quick_xml::events::Event;
+use crate::ooxml::spec::{map_word_align, round1, twips_to_pt};
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashMap;
 #[derive(Default, Clone, Debug)]
@@ -43,6 +44,89 @@ pub(super) struct ParsedStylesSheet {
     pub(super) para_styles: HashMap<String, ParsedStyleProps>,
     pub(super) default_para_style_id: Option<String>,
     pub(super) table_styles: HashMap<String, ParsedTableStyleDefaults>,
+    pub(super) default_table_style_id: Option<String>,
+}
+
+enum TextPropsSink<'a> {
+    Para(&'a mut ParsedStyleProps),
+    Table(&'a mut ParsedTableConditionalStyle),
+}
+
+fn select_table_cond<'a>(
+    tdef: &'a mut ParsedTableStyleDefaults,
+    cond_type: Option<&str>,
+) -> &'a mut ParsedTableConditionalStyle {
+    match cond_type {
+        Some(kind) => tdef.tbl_style_pr.entry(kind.to_string()).or_default(),
+        None => &mut tdef.whole_table,
+    }
+}
+
+fn apply_rpr_element(
+    sink: TextPropsSink<'_>,
+    local: &str,
+    e: &BytesStart<'_>,
+    theme: &ThemeInfo,
+    referenced_theme: &mut bool,
+) {
+    match local {
+        "rFonts" => {
+            let (zh, en) = extract_rfonts(e, theme, referenced_theme);
+            match sink {
+                TextPropsSink::Para(s) => {
+                    if zh.is_some() {
+                        s.font_zh = zh;
+                    }
+                    if en.is_some() {
+                        s.font_en = en;
+                    }
+                }
+                TextPropsSink::Table(c) => {
+                    if zh.is_some() {
+                        c.font_zh = zh;
+                    }
+                    if en.is_some() {
+                        c.font_en = en;
+                    }
+                }
+            }
+        }
+        "sz" => {
+            if let Some(v) = attr_val(e, "w:val").and_then(|x| x.parse::<f64>().ok()) {
+                if v > 0.0 {
+                    let sz = Some(round1(v / 2.0));
+                    match sink {
+                        TextPropsSink::Para(s) => s.size_pt = sz,
+                        TextPropsSink::Table(c) => c.size_pt = sz,
+                    }
+                }
+            }
+        }
+        "b" => {
+            let b = Some(parse_on_off_attr(e));
+            match sink {
+                TextPropsSink::Para(s) => s.bold = b,
+                TextPropsSink::Table(c) => c.bold = b,
+            }
+        }
+        "i" => {
+            let it = Some(parse_on_off_attr(e));
+            match sink {
+                TextPropsSink::Para(s) => s.italic = it,
+                TextPropsSink::Table(c) => c.italic = it,
+            }
+        }
+        "color" => {
+            let extracted = extract_color(e, theme);
+            if extracted.is_set() {
+                match sink {
+                    TextPropsSink::Para(s) => s.color = extracted,
+                    TextPropsSink::Table(c) => c.color = extracted,
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn parse_styles_xml(
@@ -53,11 +137,13 @@ pub(super) fn parse_styles_xml(
     let mut para_styles = HashMap::new();
     let mut table_styles = HashMap::new();
     let mut default_para_style_id: Option<String> = None;
+    let mut default_table_style_id: Option<String> = None;
 
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut cur_para: Option<ParsedStyleProps> = None;
-    let mut cur_tbl: Option<(String, ParsedTableStyleDefaults)> = None;
+    let mut cur_tbl: Option<ParsedTableStyleDefaults> = None;
+    let mut cur_tbl_cond_type: Option<String> = None;
     let mut in_doc_defaults = false;
     let mut in_ppr = false;
     let mut in_rpr = false;
@@ -66,7 +152,9 @@ pub(super) fn parse_styles_xml(
     let mut in_tbl_pr = false;
     let mut in_tbl_borders = false;
     let mut in_tbl_cell_mar = false;
-    let mut in_tbl_style_pr = false;
+    let mut in_tc_pr = false;
+    let mut in_tc_borders = false;
+    let mut in_tc_mar = false;
 
     let mut doc_default = ParsedStyleProps {
         style_id: "__doc_default__".to_string(),
@@ -87,6 +175,7 @@ pub(super) fn parse_styles_xml(
                         let is_def = attr_val(e, "w:default")
                             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                             .unwrap_or(false);
+                        cur_tbl_cond_type = None;
                         if stype == "paragraph" || stype.is_empty() {
                             if is_def && !sid.is_empty() {
                                 default_para_style_id = Some(sid.clone());
@@ -97,60 +186,91 @@ pub(super) fn parse_styles_xml(
                                 ..Default::default()
                             });
                         } else if stype == "table" && !sid.is_empty() {
-                            cur_tbl = Some((sid, ParsedTableStyleDefaults::default()));
+                            if is_def {
+                                default_table_style_id = Some(sid.clone());
+                            }
+                            cur_tbl = Some(ParsedTableStyleDefaults {
+                                style_id: sid,
+                                is_default: is_def,
+                                ..Default::default()
+                            });
                         }
                     }
-                    "tblStylePr" if is_start && cur_tbl.is_some() => in_tbl_style_pr = true,
-                    "tblPr" if is_start && cur_tbl.is_some() && !in_tbl_style_pr => {
-                        in_tbl_pr = true;
+                    "tblStylePr" if is_start && cur_tbl.is_some() => {
+                        cur_tbl_cond_type = attr_val(e, "w:type").filter(|v| !v.trim().is_empty());
+                        in_tbl_pr = false;
+                        in_tbl_borders = false;
+                        in_tbl_cell_mar = false;
+                        in_tc_pr = false;
+                        in_tc_borders = false;
+                        in_tc_mar = false;
+                        in_ppr = false;
+                        in_rpr = false;
+                        in_pbdr = false;
                     }
+                    "tblPr" if is_start && cur_tbl.is_some() => in_tbl_pr = true,
+                    "tcPr" if is_start && cur_tbl.is_some() => in_tc_pr = true,
                     "tblBorders" if is_start && in_tbl_pr => in_tbl_borders = true,
                     "tblCellMar" if is_start && in_tbl_pr => in_tbl_cell_mar = true,
+                    "tcBorders" if is_start && in_tc_pr => in_tc_borders = true,
+                    "tcMar" if is_start && in_tc_pr => in_tc_mar = true,
                     "top" | "bottom" | "left" | "right" | "insideH" | "insideV"
-                        if in_tbl_borders =>
+                        if in_tbl_borders || in_tc_borders =>
                     {
-                        if let Some((_, ref mut tdef)) = cur_tbl {
+                        if let Some(ref mut tdef) = cur_tbl {
                             let edge = parse_border_edge(e, theme);
-                            match local.as_str() {
-                                "top" => tdef.borders.top = Some(edge),
-                                "bottom" => tdef.borders.bottom = Some(edge),
-                                "left" => tdef.borders.left = Some(edge),
-                                "right" => tdef.borders.right = Some(edge),
-                                "insideH" => tdef.borders.inside_h = Some(edge),
-                                "insideV" => tdef.borders.inside_v = Some(edge),
-                                _ => {}
+                            if in_tbl_borders && cur_tbl_cond_type.is_none() {
+                                tdef.borders.set_edge(&local, edge);
+                            } else {
+                                let cond = select_table_cond(tdef, cur_tbl_cond_type.as_deref());
+                                cond.borders.set_edge(&local, edge);
                             }
                         }
                     }
-                    "top" | "bottom" | "left" | "right" if in_tbl_cell_mar => {
-                        if let Some((_, ref mut tdef)) = cur_tbl {
+                    "top" | "bottom" | "left" | "right" if in_tbl_cell_mar || in_tc_mar => {
+                        if let Some(ref mut tdef) = cur_tbl {
                             if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok())
                             {
                                 let pt = twips_to_pt(w);
-                                match local.as_str() {
-                                    "top" => tdef.cell_mar.top_pt = Some(pt),
-                                    "bottom" => tdef.cell_mar.bottom_pt = Some(pt),
-                                    "left" => tdef.cell_mar.left_pt = Some(pt),
-                                    "right" => tdef.cell_mar.right_pt = Some(pt),
-                                    _ => {}
+                                if in_tbl_cell_mar && cur_tbl_cond_type.is_none() {
+                                    tdef.cell_mar.set_side_pt(&local, pt);
+                                } else {
+                                    let cond =
+                                        select_table_cond(tdef, cur_tbl_cond_type.as_deref());
+                                    cond.cell_mar.set_side_pt(&local, pt);
                                 }
                             }
                         }
                     }
                     "name" => {
-                        if let Some(ref mut s) = cur_para {
-                            if let Some(v) = attr_val(e, "w:val") {
+                        if let Some(v) = attr_val(e, "w:val") {
+                            if let Some(ref mut s) = cur_para {
                                 s.name = v;
+                            } else if let Some(ref mut tdef) = cur_tbl {
+                                tdef.name = v;
                             }
                         }
                     }
                     "basedOn" => {
+                        let base = attr_val(e, "w:val");
                         if let Some(ref mut s) = cur_para {
-                            s.based_on = attr_val(e, "w:val");
+                            s.based_on = base;
+                        } else if let Some(ref mut tdef) = cur_tbl {
+                            tdef.based_on = base;
                         }
                     }
-                    "pPr" if is_start && (cur_para.is_some() || in_doc_defaults) => in_ppr = true,
-                    "rPr" if is_start && (cur_para.is_some() || in_doc_defaults) => in_rpr = true,
+                    "pPr"
+                        if is_start
+                            && (cur_para.is_some() || cur_tbl.is_some() || in_doc_defaults) =>
+                    {
+                        in_ppr = true
+                    }
+                    "rPr"
+                        if is_start
+                            && (cur_para.is_some() || cur_tbl.is_some() || in_doc_defaults) =>
+                    {
+                        in_rpr = true
+                    }
                     "pBdr" if is_start && in_ppr => in_pbdr = true,
                     "numPr" if is_start && in_ppr => in_numpr = true,
                     "bottom" if in_pbdr => {
@@ -165,12 +285,19 @@ pub(super) fn parse_styles_xml(
                             s.border_left = Some(edge.visible);
                         }
                     }
-                    "shd" if in_ppr && !in_rpr => {
+                    "shd" if (in_ppr || in_tc_pr || in_tbl_pr) && !in_rpr => {
                         if let Some(ref mut s) = cur_para {
-                            if let Some(fill) = extract_shading_fill(e, theme) {
-                                if !is_white_hex(&fill) {
-                                    s.background_color = Some(fill);
+                            if in_ppr {
+                                if let Some(fill) = extract_shading_fill(e, theme) {
+                                    if !is_white_hex(&fill) {
+                                        s.background_color = Some(fill);
+                                    }
                                 }
+                            }
+                        } else if let Some(ref mut tdef) = cur_tbl {
+                            if let Some(fill) = extract_shading_fill(e, theme) {
+                                let cond = select_table_cond(tdef, cur_tbl_cond_type.as_deref());
+                                cond.shd_fill = Some(fill);
                             }
                         }
                     }
@@ -198,104 +325,51 @@ pub(super) fn parse_styles_xml(
                             s.keep_with_next = Some(parse_on_off_attr(e));
                         }
                     }
-                    "rFonts" if in_rpr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
+                    "rFonts" | "sz" | "b" | "i" | "color" if in_rpr => {
+                        let sink = if let Some(ref mut s) = cur_para {
+                            Some(TextPropsSink::Para(s))
+                        } else if let Some(ref mut tdef) = cur_tbl {
+                            Some(TextPropsSink::Table(select_table_cond(
+                                tdef,
+                                cur_tbl_cond_type.as_deref(),
+                            )))
                         } else if in_doc_defaults {
-                            Some(&mut doc_default)
+                            Some(TextPropsSink::Para(&mut doc_default))
                         } else {
                             None
                         };
-                        if let Some(s) = target {
-                            let (zh, en) = extract_rfonts(e, theme, referenced_theme);
-                            if zh.is_some() {
-                                s.font_zh = zh;
-                            }
-                            if en.is_some() {
-                                s.font_en = en;
-                            }
-                        }
-                    }
-                    "sz" if in_rpr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
-                        } else if in_doc_defaults {
-                            Some(&mut doc_default)
-                        } else {
-                            None
-                        };
-                        if let Some(s) = target {
-                            if let Some(v) =
-                                attr_val(e, "w:val").and_then(|x| x.parse::<f64>().ok())
-                            {
-                                if v > 0.0 {
-                                    s.size_pt = Some(round1(v / 2.0));
-                                }
-                            }
-                        }
-                    }
-                    "b" if in_rpr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
-                        } else if in_doc_defaults {
-                            Some(&mut doc_default)
-                        } else {
-                            None
-                        };
-                        if let Some(s) = target {
-                            s.bold = Some(parse_on_off_attr(e));
-                        }
-                    }
-                    "i" if in_rpr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
-                        } else if in_doc_defaults {
-                            Some(&mut doc_default)
-                        } else {
-                            None
-                        };
-                        if let Some(s) = target {
-                            s.italic = Some(parse_on_off_attr(e));
-                        }
-                    }
-                    "color" if in_rpr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
-                        } else if in_doc_defaults {
-                            Some(&mut doc_default)
-                        } else {
-                            None
-                        };
-                        if let Some(s) = target {
-                            let extracted = extract_color(e, theme);
-                            if extracted.is_set() {
-                                s.color = extracted;
-                            }
+                        if let Some(sink) = sink {
+                            apply_rpr_element(sink, &local, e, theme, referenced_theme);
                         }
                     }
                     "jc" if in_ppr => {
-                        let target = if let Some(ref mut s) = cur_para {
-                            Some(s)
-                        } else if in_doc_defaults {
-                            Some(&mut doc_default)
-                        } else {
-                            None
-                        };
-                        if let Some(s) = target {
-                            if let Some(v) = attr_val(e, "w:val") {
-                                s.align = Some(map_word_align(&v));
+                        if let Some(v) = attr_val(e, "w:val") {
+                            let aligned = Some(map_word_align(&v));
+                            if let Some(ref mut s) = cur_para {
+                                s.align = aligned;
+                            } else if let Some(ref mut tdef) = cur_tbl {
+                                select_table_cond(tdef, cur_tbl_cond_type.as_deref()).align =
+                                    aligned;
+                            } else if in_doc_defaults {
+                                doc_default.align = aligned;
                             }
                         }
                     }
                     "spacing" if in_ppr => {
-                        let target = if let Some(ref mut s) = cur_para {
+                        let line_parsed = attr_val(e, "w:line")
+                            .and_then(|x| x.parse::<f64>().ok())
+                            .filter(|&line| line > 0.0)
+                            .map(|line| {
+                                parse_line_spacing(line, attr_val(e, "w:lineRule").as_deref())
+                            });
+                        let para_target = if let Some(ref mut s) = cur_para {
                             Some(s)
                         } else if in_doc_defaults {
                             Some(&mut doc_default)
                         } else {
                             None
                         };
-                        if let Some(s) = target {
+                        if let Some(s) = para_target {
                             if let Some(b) =
                                 attr_val(e, "w:before").and_then(|x| x.parse::<f64>().ok())
                             {
@@ -314,20 +388,15 @@ pub(super) fn parse_styles_xml(
                             {
                                 s.space_after_lines = Some(al / 100.0);
                             }
-                            if let Some(line) =
-                                attr_val(e, "w:line").and_then(|x| x.parse::<f64>().ok())
-                            {
-                                if line > 0.0 {
-                                    let rule =
-                                        attr_val(e, "w:lineRule").unwrap_or_else(|| "auto".into());
-                                    if rule == "exact" || rule == "atLeast" {
-                                        s.line_spacing_rule = Some("exact".to_string());
-                                        s.line_spacing_value = Some(twips_to_pt(line));
-                                    } else {
-                                        s.line_spacing_rule = Some("multiple".to_string());
-                                        s.line_spacing_value = Some(round2(line / 240.0));
-                                    }
-                                }
+                            if let Some((rule, val)) = line_parsed {
+                                s.line_spacing_rule = Some(rule);
+                                s.line_spacing_value = Some(val);
+                            }
+                        } else if let Some(ref mut tdef) = cur_tbl {
+                            if let Some((rule, val)) = line_parsed {
+                                let cond = select_table_cond(tdef, cur_tbl_cond_type.as_deref());
+                                cond.line_spacing_rule = Some(rule);
+                                cond.line_spacing_value = Some(val);
                             }
                         }
                     }
@@ -384,7 +453,25 @@ pub(super) fn parse_styles_xml(
                         in_tbl_borders = false;
                         in_tbl_cell_mar = false;
                     }
-                    "tblStylePr" => in_tbl_style_pr = false,
+                    "tcBorders" => in_tc_borders = false,
+                    "tcMar" => in_tc_mar = false,
+                    "tcPr" => {
+                        in_tc_pr = false;
+                        in_tc_borders = false;
+                        in_tc_mar = false;
+                    }
+                    "tblStylePr" => {
+                        cur_tbl_cond_type = None;
+                        in_tbl_pr = false;
+                        in_tbl_borders = false;
+                        in_tbl_cell_mar = false;
+                        in_tc_pr = false;
+                        in_tc_borders = false;
+                        in_tc_mar = false;
+                        in_ppr = false;
+                        in_rpr = false;
+                        in_pbdr = false;
+                    }
                     "style" => {
                         in_ppr = false;
                         in_rpr = false;
@@ -393,14 +480,19 @@ pub(super) fn parse_styles_xml(
                         in_tbl_pr = false;
                         in_tbl_borders = false;
                         in_tbl_cell_mar = false;
-                        in_tbl_style_pr = false;
+                        in_tc_pr = false;
+                        in_tc_borders = false;
+                        in_tc_mar = false;
+                        cur_tbl_cond_type = None;
                         if let Some(s) = cur_para.take() {
                             if !s.style_id.is_empty() {
                                 para_styles.insert(s.style_id.clone(), s);
                             }
                         }
-                        if let Some((sid, tdef)) = cur_tbl.take() {
-                            table_styles.insert(sid, tdef);
+                        if let Some(tdef) = cur_tbl.take() {
+                            if !tdef.style_id.is_empty() {
+                                table_styles.insert(tdef.style_id.clone(), tdef);
+                            }
                         }
                     }
                     _ => {}
@@ -417,5 +509,6 @@ pub(super) fn parse_styles_xml(
         para_styles,
         default_para_style_id,
         table_styles,
+        default_table_style_id,
     }
 }

@@ -395,4 +395,26 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     expect(screen.getByText("文档 B 内容")).toBeTruthy();
     expect(screen.queryByText("文档 A 未提交草稿")).toBeNull();
   });
+
+  it("StyleStudioModal TypographyTab supports atLeast lineSpacingRule with pt unit and default value", () => {
+    act(() => {
+      useAppStore.getState().switchDocumentTemplate("modern-report");
+      useAppStore.getState().setStyleStudioOpen(true);
+    });
+
+    render(<StyleStudioModal />);
+    const select = screen.getByDisplayValue("多倍行距") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "atLeast" } });
+
+    expect(select.value).toBe("atLeast");
+    expect(screen.getByDisplayValue("20")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
+    expect(useAppStore.getState().effectiveStyle.typography.body.lineSpacingRule).toBe(
+      "atLeast"
+    );
+    expect(useAppStore.getState().effectiveStyle.typography.body.lineSpacingValue).toBe(
+      20
+    );
+  });
 });

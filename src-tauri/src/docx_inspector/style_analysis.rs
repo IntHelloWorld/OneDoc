@@ -7,7 +7,7 @@ use super::role_assign::infer_roles;
 use super::style_profile::{
     apply_section_and_hf_to_profile, finalize_heading_colors_and_primary, summarize_spec,
 };
-use super::style_resolve::{parsed_props_to_spec, resolve_style_chain};
+use super::style_resolve::{parsed_props_to_spec, resolve_style_by_name_and_id};
 use super::styles_xml::{parse_styles_xml, ParsedStylesSheet};
 use super::table_infer::infer_table_styles;
 use super::theme::{parse_theme_xml, ThemeInfo};
@@ -37,6 +37,12 @@ pub fn analyze_docx_styles(
     base_profile.category = "custom".to_string();
     // Always enforce contract-only heading numbering (auto-injection disabled)
     base_profile.numbering.enabled = false;
+
+    let is_dotx = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("dotx"))
+        .unwrap_or(false);
 
     let mut pkg = DocxPackage::open(path)?;
 
@@ -82,6 +88,7 @@ pub fn analyze_docx_styles(
                 para_styles: HashMap::new(),
                 default_para_style_id: None,
                 table_styles: HashMap::new(),
+                default_table_style_id: None,
             }
         }
     };
@@ -114,77 +121,111 @@ pub fn analyze_docx_styles(
             .push("样式引用了主题字体，但缺少 word/theme/theme1.xml，已回退为默认字体".to_string());
     }
 
-    // Apply stylesheet priors ONLY for styles actually referenced in document body (except Normal/default)
-    let apply_prior =
-        |candidates: &[&str], target: &mut TextStyleSpec, prefer_major: bool, always: bool| {
-            if let Some(s) = resolve_style_chain(&styles.para_styles, candidates) {
-                if always || parsed_doc.used_style_ids.contains(&s.style_id) {
-                    *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
+    // Apply stylesheet priors directly from styles.xml even when used_style_ids misses standard roles
+    // (empty .dotx templates or preset-but-unused roles), prioritizing normalized w:name over localized styleId.
+    let mut prior_heading_color_roles: HashSet<&'static str> = HashSet::new();
+    let mut prior_any_loaded = false;
+    let mut apply_prior = |name_candidates: &[&str],
+                           id_candidates: &[&str],
+                           target: &mut TextStyleSpec,
+                           prefer_major: bool,
+                           heading_role: Option<&'static str>| {
+        if let Some(s) =
+            resolve_style_by_name_and_id(&styles.para_styles, name_candidates, id_candidates)
+        {
+            prior_any_loaded = true;
+            if let Some(role) = heading_role {
+                if s.color.is_set() {
+                    prior_heading_color_roles.insert(role);
                 }
             }
-        };
+            *target = parsed_props_to_spec(&s, &theme, target, prefer_major);
+        }
+    };
     if let Some(ref def_id) = styles.default_para_style_id {
         apply_prior(
+            &["normal", "正文", "standard"],
             &[def_id.as_str(), "Normal", "a", "正文"],
             &mut base_profile.typography.body,
             false,
-            true,
+            None,
         );
     } else {
         apply_prior(
+            &["normal", "正文", "standard"],
             &["Normal", "a", "正文"],
             &mut base_profile.typography.body,
             false,
-            true,
+            None,
         );
     }
+    base_profile.colors.text = base_profile.typography.body.color.clone();
+
     apply_prior(
+        &["title", "onedoctitle", "主标题", "标题"],
         &["OneDocTitle", "Title", "标题"],
         &mut base_profile.typography.title,
         true,
-        false,
+        None,
     );
     apply_prior(
+        &["subtitle", "onedocsubtitle", "副标题"],
         &["OneDocSubtitle", "Subtitle", "副标题"],
         &mut base_profile.typography.subtitle,
         false,
-        false,
+        None,
     );
     apply_prior(
-        &["Heading1", "1", "heading 1", "标题 1"],
+        &["heading 1", "heading1", "onedocheading1", "标题 1", "标题1"],
+        &["Heading1", "heading 1", "标题 1"],
         &mut base_profile.typography.h1,
         true,
-        false,
+        Some("h1"),
     );
     apply_prior(
-        &["Heading2", "2", "heading 2", "标题 2"],
+        &["heading 2", "heading2", "onedocheading2", "标题 2", "标题2"],
+        &["Heading2", "heading 2", "标题 2"],
         &mut base_profile.typography.h2,
         true,
-        false,
+        Some("h2"),
     );
     apply_prior(
-        &["Heading3", "3", "heading 3", "标题 3"],
+        &["heading 3", "heading3", "onedocheading3", "标题 3", "标题3"],
+        &["Heading3", "heading 3", "标题 3"],
         &mut base_profile.typography.h3,
         true,
-        false,
+        Some("h3"),
     );
     apply_prior(
-        &["Heading4", "4", "heading 4", "标题 4"],
+        &["heading 4", "heading4", "onedocheading4", "标题 4", "标题4"],
+        &["Heading4", "heading 4", "标题 4"],
         &mut base_profile.typography.h4,
         true,
-        false,
+        Some("h4"),
     );
     apply_prior(
+        &[
+            "quote",
+            "onedocquote",
+            "block quote",
+            "intense quote",
+            "引文",
+            "引用",
+        ],
         &["OneDocQuote", "Quote", "引文", "引用"],
         &mut base_profile.typography.quote,
         false,
-        false,
+        None,
     );
+    if let Some(ref bg) = base_profile.typography.quote.background_color {
+        base_profile.colors.callout_bg = bg.clone();
+    }
     apply_prior(
+        &["caption", "onedoccaption", "题注"],
         &["OneDocCaption", "Caption", "题注"],
         &mut base_profile.typography.caption,
         false,
-        false,
+        None,
     );
 
     // 6. Apply primary section page size, margins, and headers/footers
@@ -231,7 +272,9 @@ pub fn analyze_docx_styles(
         ));
     }
     if let Some(tinfo) = infer_table_styles(&tables, &styles, &theme, &base_profile) {
-        base_profile.table.style = tinfo.style.clone();
+        if let Some(ref st) = tinfo.style {
+            base_profile.table.style = st.clone();
+        }
         if let Some(ref bc) = tinfo.border_color {
             base_profile.table.border_color = bc.clone();
             base_profile.colors.border = bc.clone();
@@ -257,19 +300,26 @@ pub fn analyze_docx_styles(
         if let Some(cs) = tinfo.cell_spec {
             base_profile.typography.table_cell = cs;
         }
-        summary.push(format!(
-            "表格风格（{}个表）：{} · 边框 {} · 表头底色 {} · 内边距 {}pt{}",
-            tinfo.table_count,
-            base_profile.table.style,
-            base_profile.table.border_color,
-            base_profile.table.header_bg,
-            base_profile.table.cell_padding_pt,
-            if base_profile.table.repeat_header {
-                " · 跨页重复表头"
+        if tinfo.table_count > 0 || tinfo.style.is_some() {
+            let scope = if tinfo.table_count > 0 {
+                format!("{}个表", tinfo.table_count)
             } else {
-                ""
-            }
-        ));
+                "样式表预设".to_string()
+            };
+            summary.push(format!(
+                "表格风格（{}）：{} · 边框 {} · 表头底色 {} · 内边距 {}pt{}",
+                scope,
+                base_profile.table.style,
+                base_profile.table.border_color,
+                base_profile.table.header_bg,
+                base_profile.table.cell_padding_pt,
+                if base_profile.table.repeat_header {
+                    " · 跨页重复表头"
+                } else {
+                    ""
+                }
+            ));
+        }
     }
 
     // 7b. Pre-inspect referenced images (EMF/WMF, SVG, or oversized) for upfront warnings
@@ -416,8 +466,17 @@ pub fn analyze_docx_styles(
         }
     }
 
+    let effective_color_roles: HashSet<&str> = if is_dotx || inference.clusters.is_empty() {
+        applied_roles
+            .iter()
+            .copied()
+            .chain(prior_heading_color_roles.iter().copied())
+            .collect()
+    } else {
+        applied_roles.clone()
+    };
     if let Some(inherit_note) =
-        finalize_heading_colors_and_primary(&mut base_profile, &applied_roles)
+        finalize_heading_colors_and_primary(&mut base_profile, &effective_color_roles)
     {
         summary.push(inherit_note);
     }
@@ -446,7 +505,14 @@ pub fn analyze_docx_styles(
     }
 
     if summary.is_empty() {
-        summary.push("未检测到显式样式表或正文段落，已保留基准模板配置".to_string());
+        if prior_any_loaded {
+            summary.push(summarize_spec(
+                "正文（样式表预设）",
+                &base_profile.typography.body,
+            ));
+        } else {
+            summary.push("未检测到显式样式表或正文段落，已保留基准模板配置".to_string());
+        }
     }
 
     Ok(DocxStyleAnalysis {

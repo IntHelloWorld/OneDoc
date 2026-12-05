@@ -30,6 +30,9 @@ export function TypographyTab({
 }: TypographyTabProps) {
   const activeRoleSpec = draft.typography[role];
   const activeRoleMeta = ROLE_LABELS.find((x) => x.key === role);
+  const isPtLineSpacing =
+    activeRoleSpec.lineSpacingRule === "exact" ||
+    activeRoleSpec.lineSpacingRule === "atLeast";
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -225,16 +228,29 @@ export function TypographyTab({
               </label>
               <select
                 value={activeRoleSpec.lineSpacingRule}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextRule = e.target.value;
+                  const nextIsPt =
+                    nextRule === "exact" || nextRule === "atLeast";
+                  const nextValue = nextIsPt
+                    ? isPtLineSpacing
+                      ? activeRoleSpec.lineSpacingValue
+                      : nextRule === "exact"
+                      ? 28
+                      : 20
+                    : isPtLineSpacing
+                    ? 1.5
+                    : activeRoleSpec.lineSpacingValue;
                   onUpdateSpec({
-                    lineSpacingRule: e.target.value,
-                    lineSpacingValue: e.target.value === "exact" ? 28 : 1.5,
-                  })
-                }
+                    lineSpacingRule: nextRule,
+                    lineSpacingValue: nextValue,
+                  });
+                }}
                 className={UI_SELECT_CLS}
               >
                 <option value="multiple">多倍行距</option>
                 <option value="exact">固定磅值</option>
+                <option value="atLeast">最小磅值</option>
               </select>
             </div>
             <div>
@@ -243,8 +259,8 @@ export function TypographyTab({
               </label>
               <UnitNumberInput
                 value={activeRoleSpec.lineSpacingValue}
-                step={activeRoleSpec.lineSpacingRule === "exact" ? 1 : 0.05}
-                unit={activeRoleSpec.lineSpacingRule === "exact" ? "pt" : "倍"}
+                step={isPtLineSpacing ? 1 : 0.05}
+                unit={isPtLineSpacing ? "pt" : "倍"}
                 onChange={(v) => onUpdateSpec({ lineSpacingValue: v })}
               />
             </div>

@@ -1,11 +1,11 @@
 use super::outline::{ParsedBodyElement, ParsedTable, ParsedTableCell, ParsedTableRow, RunSample};
 use super::theme::{
-    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_on_off_attr,
-    ExtractedColor, ParsedBorders, ParsedCellMargins, ThemeInfo,
+    extract_color, extract_rfonts, extract_shading_fill, parse_border_edge, parse_line_spacing,
+    parse_on_off_attr, ExtractedColor, ParsedBorders, ParsedCellMargins, ThemeInfo,
 };
 use crate::common::xml::attr_val;
 use crate::ooxml::color::resolve_auto_color_for_bg;
-use crate::ooxml::spec::{map_word_align, round1, round2, twips_to_pt};
+use crate::ooxml::spec::{map_word_align, round1, twips_to_pt};
 use quick_xml::events::BytesStart;
 
 #[derive(Default)]
@@ -43,6 +43,9 @@ impl DocTableParser {
         if self.tbl_depth == 1 {
             self.cur_tbl = Some(ParsedTable {
                 tbl_style_id: None,
+                tbl_look_first_row: true,
+                tbl_look_last_row: true,
+                tbl_look_h_band: true,
                 borders: ParsedBorders::default(),
                 cell_mar: ParsedCellMargins::default(),
                 rows: Vec::new(),
@@ -70,33 +73,36 @@ impl DocTableParser {
                     tbl.tbl_style_id = attr_val(e, "w:val");
                 }
             }
+            "tblLook" if self.in_tbl_pr => {
+                if let Some(ref mut tbl) = self.cur_tbl {
+                    let val_bits =
+                        attr_val(e, "w:val").and_then(|v| u32::from_str_radix(v.trim(), 16).ok());
+                    tbl.tbl_look_first_row = attr_val(e, "w:firstRow")
+                        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+                        .or_else(|| val_bits.map(|b| (b & 0x0020) != 0))
+                        .unwrap_or(true);
+                    tbl.tbl_look_last_row = attr_val(e, "w:lastRow")
+                        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+                        .or_else(|| val_bits.map(|b| (b & 0x0040) != 0))
+                        .unwrap_or(true);
+                    tbl.tbl_look_h_band = attr_val(e, "w:noHBand")
+                        .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+                        .or_else(|| val_bits.map(|b| (b & 0x0200) == 0))
+                        .unwrap_or(true);
+                }
+            }
             "tblBorders" if is_start && self.in_tbl_pr => self.in_tbl_borders = true,
             "tblCellMar" if is_start && self.in_tbl_pr => self.in_tbl_cell_mar = true,
             "top" | "bottom" | "left" | "right" | "insideH" | "insideV" if self.in_tbl_borders => {
                 if let Some(ref mut tbl) = self.cur_tbl {
                     let edge = parse_border_edge(e, theme);
-                    match local.as_str() {
-                        "top" => tbl.borders.top = Some(edge),
-                        "bottom" => tbl.borders.bottom = Some(edge),
-                        "left" => tbl.borders.left = Some(edge),
-                        "right" => tbl.borders.right = Some(edge),
-                        "insideH" => tbl.borders.inside_h = Some(edge),
-                        "insideV" => tbl.borders.inside_v = Some(edge),
-                        _ => {}
-                    }
+                    tbl.borders.set_edge(&local, edge);
                 }
             }
             "top" | "bottom" | "left" | "right" if self.in_tbl_cell_mar => {
                 if let Some(ref mut tbl) = self.cur_tbl {
                     if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok()) {
-                        let pt = twips_to_pt(w);
-                        match local.as_str() {
-                            "top" => tbl.cell_mar.top_pt = Some(pt),
-                            "bottom" => tbl.cell_mar.bottom_pt = Some(pt),
-                            "left" => tbl.cell_mar.left_pt = Some(pt),
-                            "right" => tbl.cell_mar.right_pt = Some(pt),
-                            _ => {}
-                        }
+                        tbl.cell_mar.set_side_pt(&local, twips_to_pt(w));
                     }
                 }
             }
@@ -157,26 +163,13 @@ impl DocTableParser {
             "top" | "bottom" | "left" | "right" if self.in_tc_borders => {
                 if let Some(ref mut cell) = self.cur_cell {
                     let edge = parse_border_edge(e, theme);
-                    match local.as_str() {
-                        "top" => cell.borders.top = Some(edge),
-                        "bottom" => cell.borders.bottom = Some(edge),
-                        "left" => cell.borders.left = Some(edge),
-                        "right" => cell.borders.right = Some(edge),
-                        _ => {}
-                    }
+                    cell.borders.set_edge(&local, edge);
                 }
             }
             "top" | "bottom" | "left" | "right" if self.in_tc_mar => {
                 if let Some(ref mut cell) = self.cur_cell {
                     if let Some(w) = attr_val(e, "w:w").and_then(|v| v.parse::<f64>().ok()) {
-                        let pt = twips_to_pt(w);
-                        match local.as_str() {
-                            "top" => cell.cell_mar.top_pt = Some(pt),
-                            "bottom" => cell.cell_mar.bottom_pt = Some(pt),
-                            "left" => cell.cell_mar.left_pt = Some(pt),
-                            "right" => cell.cell_mar.right_pt = Some(pt),
-                            _ => {}
-                        }
+                        cell.cell_mar.set_side_pt(&local, twips_to_pt(w));
                     }
                 }
             }
@@ -201,15 +194,10 @@ impl DocTableParser {
                             attr_val(e, "w:line").and_then(|x| x.parse::<f64>().ok())
                         {
                             if line > 0.0 {
-                                let rule =
-                                    attr_val(e, "w:lineRule").unwrap_or_else(|| "auto".into());
-                                if rule == "exact" || rule == "atLeast" {
-                                    cell.line_spacing_rule = Some("exact".to_string());
-                                    cell.line_spacing_value = Some(twips_to_pt(line));
-                                } else {
-                                    cell.line_spacing_rule = Some("multiple".to_string());
-                                    cell.line_spacing_value = Some(round2(line / 240.0));
-                                }
+                                let (rule, val) =
+                                    parse_line_spacing(line, attr_val(e, "w:lineRule").as_deref());
+                                cell.line_spacing_rule = Some(rule);
+                                cell.line_spacing_value = Some(val);
                             }
                         }
                     }

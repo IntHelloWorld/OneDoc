@@ -47,6 +47,7 @@ pub fn import_docx_to_ast_with_mapping(
             para_styles: HashMap::new(),
             default_para_style_id: None,
             table_styles: HashMap::new(),
+            default_table_style_id: None,
         },
     };
 

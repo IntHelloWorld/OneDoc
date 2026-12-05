@@ -67,7 +67,7 @@ export function specToCss(
       : spec.firstLineIndentChars;
 
   const lineHeight =
-    spec.lineSpacingRule === "exact"
+    spec.lineSpacingRule === "exact" || spec.lineSpacingRule === "atLeast"
       ? `${spec.lineSpacingValue}pt`
       : String(spec.lineSpacingValue);
 

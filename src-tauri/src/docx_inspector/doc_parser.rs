@@ -9,7 +9,6 @@ use crate::common::xml::{attr_val, local_name_str as local_name};
 use crate::ooxml::spec::twips_to_mm;
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::HashSet;
 
 pub(super) fn parse_document_xml(
     doc_xml: &str,
@@ -23,7 +22,6 @@ pub(super) fn parse_document_xml(
 
     let mut elements: Vec<ParsedBodyElement> = Vec::new();
     let mut sections: Vec<ParsedSectPr> = Vec::new();
-    let mut used_style_ids: HashSet<String> = HashSet::new();
     let mut paras_in_current_section: usize = 0;
     let mut next_para_index: usize = 0;
 
@@ -232,7 +230,6 @@ pub(super) fn parse_document_xml(
                     theme,
                     &fallback_spec,
                     &mut elements,
-                    &mut used_style_ids,
                     &mut paras_in_current_section,
                     &mut next_para_index,
                 );
@@ -244,9 +241,5 @@ pub(super) fn parse_document_xml(
         buf.clear();
     }
 
-    Ok(ParsedDocument {
-        elements,
-        sections,
-        used_style_ids,
-    })
+    Ok(ParsedDocument { elements, sections })
 }

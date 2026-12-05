@@ -1,10 +1,18 @@
 use crate::common::text::contains_cjk;
 use crate::common::xml::{attr_val, local_name_str as local_name};
 use crate::ooxml::color::{apply_theme_tint_shade, normalize_hex_color};
-use crate::ooxml::spec::round1;
+use crate::ooxml::spec::{round1, round2, twips_to_pt};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashMap;
+pub(super) fn parse_line_spacing(line: f64, line_rule: Option<&str>) -> (String, f64) {
+    match line_rule.unwrap_or("auto").trim() {
+        r if r.eq_ignore_ascii_case("exact") => ("exact".to_string(), twips_to_pt(line)),
+        r if r.eq_ignore_ascii_case("atLeast") => ("atLeast".to_string(), twips_to_pt(line)),
+        _ => ("multiple".to_string(), round2(line / 240.0)),
+    }
+}
+
 pub(super) fn parse_on_off_attr(e: &BytesStart<'_>) -> bool {
     !matches!(
         attr_val(e, "w:val")
@@ -327,6 +335,34 @@ pub(super) struct ParsedBorders {
     pub(super) inside_v: Option<ParsedBorderEdge>,
 }
 
+impl ParsedBorders {
+    pub(super) fn set_edge(&mut self, side: &str, edge: ParsedBorderEdge) {
+        match side {
+            "top" => self.top = Some(edge),
+            "bottom" => self.bottom = Some(edge),
+            "left" => self.left = Some(edge),
+            "right" => self.right = Some(edge),
+            "insideH" => self.inside_h = Some(edge),
+            "insideV" => self.inside_v = Some(edge),
+            _ => {}
+        }
+    }
+
+    pub(super) fn has_any_visible(&self) -> bool {
+        [
+            &self.top,
+            &self.bottom,
+            &self.left,
+            &self.right,
+            &self.inside_h,
+            &self.inside_v,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|e| e.visible)
+    }
+}
+
 pub(super) fn parse_border_edge(e: &BytesStart<'_>, theme: &ThemeInfo) -> ParsedBorderEdge {
     let val = attr_val(e, "w:val")
         .unwrap_or_default()
@@ -364,6 +400,16 @@ pub(super) struct ParsedCellMargins {
 }
 
 impl ParsedCellMargins {
+    pub(super) fn set_side_pt(&mut self, side: &str, pt: f64) {
+        match side {
+            "top" => self.top_pt = Some(pt),
+            "bottom" => self.bottom_pt = Some(pt),
+            "left" => self.left_pt = Some(pt),
+            "right" => self.right_pt = Some(pt),
+            _ => {}
+        }
+    }
+
     pub(super) fn effective_padding_pt(&self) -> Option<f64> {
         let mut v_sum = 0.0;
         let mut v_cnt = 0;
@@ -396,7 +442,44 @@ impl ParsedCellMargins {
 }
 
 #[derive(Default, Clone, Debug)]
-pub(super) struct ParsedTableStyleDefaults {
+pub(super) struct ParsedTableConditionalStyle {
     pub(super) borders: ParsedBorders,
     pub(super) cell_mar: ParsedCellMargins,
+    pub(super) shd_fill: Option<String>,
+    pub(super) font_zh: Option<String>,
+    pub(super) font_en: Option<String>,
+    pub(super) size_pt: Option<f64>,
+    pub(super) bold: Option<bool>,
+    pub(super) italic: Option<bool>,
+    pub(super) color: ExtractedColor,
+    pub(super) align: Option<String>,
+    pub(super) line_spacing_rule: Option<String>,
+    pub(super) line_spacing_value: Option<f64>,
+}
+
+impl ParsedTableConditionalStyle {
+    pub(super) fn has_text_or_fill_overrides(&self) -> bool {
+        self.shd_fill.is_some()
+            || self.font_zh.is_some()
+            || self.font_en.is_some()
+            || self.size_pt.is_some()
+            || self.bold.is_some()
+            || self.italic.is_some()
+            || self.color.is_set()
+            || self.align.is_some()
+            || self.line_spacing_rule.is_some()
+            || self.line_spacing_value.is_some()
+    }
+}
+
+#[derive(Default, Clone, Debug)]
+pub(super) struct ParsedTableStyleDefaults {
+    pub(super) style_id: String,
+    pub(super) name: String,
+    pub(super) is_default: bool,
+    pub(super) based_on: Option<String>,
+    pub(super) borders: ParsedBorders,
+    pub(super) cell_mar: ParsedCellMargins,
+    pub(super) whole_table: ParsedTableConditionalStyle,
+    pub(super) tbl_style_pr: HashMap<String, ParsedTableConditionalStyle>,
 }

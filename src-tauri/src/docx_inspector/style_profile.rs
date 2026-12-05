@@ -29,16 +29,16 @@ pub(super) fn retarget_pattern_level(pattern: &str, target_level: u8) -> String 
 }
 
 pub(super) fn summarize_spec(label: &str, spec: &TextStyleSpec) -> String {
-    let unit = if spec.line_spacing_rule == "exact" {
-        "pt"
-    } else {
-        "倍"
+    let line_summary = match spec.line_spacing_rule.as_str() {
+        "exact" => format!("行距 {}pt", spec.line_spacing_value),
+        "atLeast" => format!("行距 至少{}pt", spec.line_spacing_value),
+        _ => format!("行距 {}倍", spec.line_spacing_value),
     };
     let mut parts = vec![
         format!("中文字体 {}", spec.font_zh),
         format!("西文字体 {}", spec.font_en),
         format!("字号 {}pt", spec.size_pt),
-        format!("行距 {}{}", spec.line_spacing_value, unit),
+        line_summary,
     ];
     if spec.bold {
         parts.push("加粗".to_string());

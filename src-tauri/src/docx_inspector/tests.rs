@@ -1490,3 +1490,493 @@ fn test_import_delta_only_cleanup_align_color_and_numbered_headings() {
     assert_eq!(*cap_p.1, None);
     assert_eq!(cap_p.0[0].color, None);
 }
+
+#[test]
+fn test_empty_dotx_and_unused_standard_styles_prioritize_normalized_name() {
+    let tmp_guard = TempTestDir::new("onedoc_inspector_empty_dotx_test");
+    let tmp_dir = tmp_guard.path();
+
+    let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+    // Localized/opaque styleIds where styleId="1" is a trap ("List Paragraph"),
+    // while normalized w:name maps Title, Subtitle, heading 1..4, Quote, Caption, Normal, Table Normal.
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="a0">
+    <w:name w:val="Normal"/>
+    <w:pPr><w:spacing w:line="360" w:lineRule="atLeast"/><w:ind w:firstLineChars="200"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="宋体" w:ascii="Times New Roman"/><w:sz w:val="22"/><w:color w:val="1E293B"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="1">
+    <w:name w:val="List Paragraph"/>
+    <w:rPr><w:rFonts w:eastAsia="楷体"/><w:sz w:val="18"/><w:color w:val="999999"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a1">
+    <w:name w:val="Title"/>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="方正小标宋简体"/><w:sz w:val="44"/><w:color w:val="0F172A"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a2">
+    <w:name w:val="Subtitle"/>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="楷体_GB2312"/><w:sz w:val="30"/><w:color w:val="475569"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a3">
+    <w:name w:val="  Heading  1 "/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/><w:color w:val="991B1B"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a4">
+    <w:name w:val="heading 2"/>
+    <w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:b/><w:sz w:val="28"/><w:color w:val="1E3A8A"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a5">
+    <w:name w:val="heading 3"/>
+    <w:rPr><w:rFonts w:eastAsia="微软雅黑"/><w:b/><w:sz w:val="26"/><w:color w:val="334155"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a6">
+    <w:name w:val="heading 4"/>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:b/><w:sz w:val="24"/><w:color w:val="475569"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a7">
+    <w:name w:val="Quote"/>
+    <w:pPr>
+      <w:pBdr><w:left w:val="single" w:sz="18" w:color="1D4ED8"/></w:pBdr>
+      <w:shd w:val="clear" w:fill="EFF6FF"/>
+    </w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="楷体"/><w:sz w:val="21"/><w:color w:val="334155"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="a8">
+    <w:name w:val="Caption"/>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="19"/><w:color w:val="475569"/></w:rPr>
+  </w:style>
+  <w:style w:type="table" w:default="1" w:styleId="tb0">
+    <w:name w:val="Table Normal"/>
+    <w:tblPr>
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="12" w:color="111111"/>
+        <w:bottom w:val="single" w:sz="12" w:color="111111"/>
+        <w:left w:val="none"/>
+        <w:right w:val="none"/>
+        <w:insideH w:val="none"/>
+        <w:insideV w:val="none"/>
+      </w:tblBorders>
+      <w:tblCellMar>
+        <w:top w:w="100" w:type="dxa"/>
+        <w:bottom w:w="100" w:type="dxa"/>
+      </w:tblCellMar>
+    </w:tblPr>
+    <w:tblStylePr w:type="firstRow">
+      <w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="6" w:color="111111"/></w:tcBorders></w:tcPr>
+      <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="21"/></w:rPr>
+    </w:tblStylePr>
+  </w:style>
+</w:styles>"#;
+
+    // Empty .dotx: only an empty Normal placeholder paragraph
+    let empty_doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="a0"/></w:pPr></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+    let dotx_path = tmp_dir.join("empty_template.dotx");
+    write_synthetic_docx(
+        &dotx_path,
+        &[
+            ("word/_rels/document.xml.rels", rels_xml),
+            ("word/styles.xml", styles_xml),
+            ("word/document.xml", empty_doc_xml),
+        ],
+    );
+
+    let analysis = analyze_docx_styles(dotx_path.to_str().unwrap(), sample_gbt9704_style())
+        .expect("analyze empty dotx failed");
+    assert_eq!(analysis.profile.typography.body.font_zh, "宋体");
+    assert!((analysis.profile.typography.body.size_pt - 11.0).abs() < 0.1);
+    assert_eq!(
+        analysis.profile.typography.body.line_spacing_rule,
+        "atLeast"
+    );
+    assert!((analysis.profile.typography.body.line_spacing_value - 18.0).abs() < 0.1);
+    assert_eq!(analysis.profile.colors.text, "#1E293B");
+
+    assert_eq!(analysis.profile.typography.title.font_zh, "方正小标宋简体");
+    assert_eq!(analysis.profile.typography.subtitle.font_zh, "楷体_GB2312");
+    assert_eq!(analysis.profile.typography.h1.font_zh, "黑体");
+    assert_eq!(analysis.profile.typography.h1.color, "#991B1B");
+    assert_eq!(analysis.profile.colors.primary, "#991B1B");
+    assert_eq!(analysis.profile.typography.h2.font_zh, "微软雅黑");
+    assert_eq!(analysis.profile.typography.h2.color, "#1E3A8A");
+    assert_eq!(analysis.profile.typography.h3.font_zh, "微软雅黑");
+    assert_eq!(analysis.profile.typography.h4.font_zh, "宋体");
+    assert_eq!(analysis.profile.typography.quote.font_zh, "楷体");
+    assert_eq!(
+        analysis
+            .profile
+            .typography
+            .quote
+            .background_color
+            .as_deref(),
+        Some("#EFF6FF")
+    );
+    assert_eq!(analysis.profile.colors.callout_bg, "#EFF6FF");
+    assert_eq!(analysis.profile.typography.caption.font_zh, "黑体");
+    assert_eq!(analysis.profile.table.style, "three_line");
+    assert_eq!(analysis.profile.table.border_color, "#111111");
+    assert!((analysis.profile.table.cell_padding_pt - 5.0).abs() < 0.1);
+    assert_eq!(analysis.profile.typography.table_header.font_zh, "黑体");
+
+    // Also verify populated .docx where Quote/Caption/Subtitle are defined in styles.xml but unused in body
+    let populated_doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="a0"/></w:pPr><w:r><w:t>这是使用默认正文样式的段落。</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let docx_path = tmp_dir.join("unused_priors.docx");
+    write_synthetic_docx(
+        &docx_path,
+        &[
+            ("word/_rels/document.xml.rels", rels_xml),
+            ("word/styles.xml", styles_xml),
+            ("word/document.xml", populated_doc_xml),
+        ],
+    );
+    let pop_analysis = analyze_docx_styles(docx_path.to_str().unwrap(), sample_gbt9704_style())
+        .expect("analyze populated docx failed");
+    assert_eq!(
+        pop_analysis.profile.typography.subtitle.font_zh,
+        "楷体_GB2312"
+    );
+    assert_eq!(pop_analysis.profile.typography.quote.font_zh, "楷体");
+    assert_eq!(
+        pop_analysis
+            .profile
+            .typography
+            .quote
+            .background_color
+            .as_deref(),
+        Some("#EFF6FF")
+    );
+    assert_eq!(pop_analysis.profile.typography.caption.font_zh, "黑体");
+}
+
+#[test]
+fn test_outline_level_1_tight_matching_prevents_body_misclassification() {
+    let tmp_guard = TempTestDir::new("onedoc_inspector_outline1_test");
+    let tmp_dir = tmp_guard.path();
+
+    let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+    // StyleId "1" is "Normal" (or non-heading), styleId "h2_id" has w:name="heading 2",
+    // and styleId "CustomChap" is a genuine custom heading style with outlineLvl=0.
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="1">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="2">
+    <w:name w:val="非标题正文样式"/>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="3">
+    <w:name w:val="heading 2"/>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="CustomChap">
+    <w:name w:val="ChapterHeader"/>
+    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="CustomChap"/></w:pPr><w:r><w:t>第一章 总则</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="3"/></w:pPr><w:r><w:t>（一）分项规范</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="1"/></w:pPr><w:r><w:t>使用本地化styleId为1的普通正文段落不应被误判为一级标题。</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="1"/><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>误带大纲级别1级的普通正文段落同样不应被误判为一级标题。</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="2"/></w:pPr><w:r><w:t>含标题二字的非标题样式名段落也不应被误判。</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+    let path = tmp_dir.join("outline1_guard.docx");
+    write_synthetic_docx(
+        &path,
+        &[
+            ("word/_rels/document.xml.rels", rels_xml),
+            ("word/styles.xml", styles_xml),
+            ("word/document.xml", doc_xml),
+        ],
+    );
+
+    let imported = import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None)
+        .expect("import failed");
+    let h1_count = imported
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, DocBlock::Heading { level: 1, .. }))
+        .count();
+    let h2_count = imported
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, DocBlock::Heading { level: 2, .. }))
+        .count();
+    let para_count = imported
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, DocBlock::Paragraph { .. }))
+        .count();
+    assert_eq!(
+        h1_count, 1,
+        "only CustomChap should be H1, got {:?}",
+        imported.blocks
+    );
+    assert_eq!(
+        h2_count, 1,
+        "styleId='3' with w:name='heading 2' should be H2, got {:?}",
+        imported.blocks
+    );
+    assert_eq!(
+        para_count, 3,
+        "non-heading body paragraphs must remain Paragraph"
+    );
+
+    // Also test direct pStyle="1" with NO styles.xml at all (empty style_name)
+    let no_styles_doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="1"/></w:pPr><w:r><w:t>缺少样式表时pStyle为1的普通正文。</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let no_styles_path = tmp_dir.join("no_styles_pstyle1.docx");
+    write_synthetic_docx(&no_styles_path, &[("word/document.xml", no_styles_doc)]);
+    let imported_no_styles =
+        import_docx_to_ast_with_mapping(no_styles_path.to_str().unwrap(), "modern-report", None)
+            .expect("import no styles failed");
+    assert!(
+        !imported_no_styles
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Heading { .. })),
+        "pStyle='1' without styles.xml must not misclassify body text as Heading"
+    );
+}
+
+#[test]
+fn test_tbl_style_pr_parsing_and_atleast_line_spacing_preservation() {
+    let tmp_guard = TempTestDir::new("onedoc_inspector_tblstylepr_atleast_test");
+    let tmp_dir = tmp_guard.path();
+
+    let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:pPr><w:spacing w:line="360" w:lineRule="atLeast"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="21"/><w:color w:val="000000"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:line="560" w:lineRule="exact"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Quote">
+    <w:name w:val="Quote"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="楷体"/><w:sz w:val="20"/></w:rPr>
+  </w:style>
+  <w:style w:type="table" w:default="1" w:styleId="a1">
+    <w:name w:val="Table Normal"/>
+    <w:tblPr>
+      <w:tblCellMar>
+        <w:top w:w="100" w:type="dxa"/>
+        <w:bottom w:w="100" w:type="dxa"/>
+      </w:tblCellMar>
+    </w:tblPr>
+  </w:style>
+  <w:style w:type="table" w:styleId="ZebraGrid">
+    <w:name w:val="Zebra Grid"/>
+    <w:basedOn w:val="a1"/>
+    <w:tblPr>
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="6" w:color="CBD5E1"/>
+        <w:left w:val="none"/>
+        <w:bottom w:val="single" w:sz="6" w:color="CBD5E1"/>
+        <w:right w:val="none"/>
+        <w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/>
+        <w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tblStylePr w:type="firstRow">
+      <w:pPr><w:jc w:val="center"/><w:spacing w:line="320" w:lineRule="atLeast"/></w:pPr>
+      <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="21"/><w:color w:val="FFFFFF"/></w:rPr>
+      <w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="1E3A8A"/></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="band1Horz">
+      <w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="band2Horz">
+      <w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:tcPr>
+    </w:tblStylePr>
+  </w:style>
+</w:styles>"#;
+
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>一、测试章节</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>正文段落使用最小值行距18pt。</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Quote"/></w:pPr><w:r><w:t>引文段落使用1.5倍行距。</w:t></w:r></w:p>
+    <w:p><w:pPr><w:spacing w:line="440" w:lineRule="atLeast"/></w:pPr><w:r><w:rPr><w:rFonts w:eastAsia="仿宋"/><w:sz w:val="24"/></w:rPr><w:t>直接段落设置最小值22pt。</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblStyle w:val="ZebraGrid"/>
+        <w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>
+      </w:tblPr>
+      <w:tr>
+        <w:trPr><w:tblHeader/></w:trPr>
+        <w:tc><w:p><w:r><w:t>指标</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>状态</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:pPr><w:spacing w:line="300" w:lineRule="atLeast"/></w:pPr><w:r><w:t>项目A</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:pPr><w:spacing w:line="300" w:lineRule="atLeast"/></w:pPr><w:r><w:t>正常</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:pPr><w:spacing w:line="300" w:lineRule="atLeast"/></w:pPr><w:r><w:t>项目B</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:pPr><w:spacing w:line="300" w:lineRule="atLeast"/></w:pPr><w:r><w:t>完成</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+    let path = tmp_dir.join("tblstylepr_atleast.docx");
+    write_synthetic_docx(
+        &path,
+        &[
+            ("word/_rels/document.xml.rels", rels_xml),
+            ("word/styles.xml", styles_xml),
+            ("word/document.xml", doc_xml),
+        ],
+    );
+
+    let analysis = analyze_docx_styles(path.to_str().unwrap(), sample_gbt9704_style())
+        .expect("analyze tblstylepr failed");
+
+    // 1. Line spacing rules: atLeast vs exact vs multiple
+    assert_eq!(
+        analysis.profile.typography.body.line_spacing_rule,
+        "atLeast"
+    );
+    assert!((analysis.profile.typography.body.line_spacing_value - 18.0).abs() < 0.1);
+    assert_eq!(analysis.profile.typography.h1.line_spacing_rule, "exact");
+    assert!((analysis.profile.typography.h1.line_spacing_value - 28.0).abs() < 0.1);
+    assert_eq!(
+        analysis.profile.typography.quote.line_spacing_rule,
+        "multiple"
+    );
+    assert!((analysis.profile.typography.quote.line_spacing_value - 1.5).abs() < 0.1);
+    assert_eq!(
+        analysis.profile.typography.table_cell.line_spacing_rule,
+        "atLeast"
+    );
+    assert!((analysis.profile.typography.table_cell.line_spacing_value - 15.0).abs() < 0.1);
+
+    // Also verify direct paragraph atLeast in clusters
+    let direct_atleast_cluster = analysis
+        .clusters
+        .iter()
+        .find(|c| {
+            c.sample_texts
+                .iter()
+                .any(|t| t.contains("直接段落设置最小值"))
+        })
+        .expect("should find direct atLeast cluster");
+    assert_eq!(direct_atleast_cluster.spec.line_spacing_rule, "atLeast");
+    assert!((direct_atleast_cluster.spec.line_spacing_value - 22.0).abs() < 0.1);
+
+    // 2. tblStylePr firstRow + band1Horz + Table Normal inheritance
+    assert_eq!(analysis.profile.table.style, "zebra");
+    assert_eq!(analysis.profile.table.border_color, "#CBD5E1");
+    assert_eq!(analysis.profile.table.header_bg, "#1E3A8A");
+    assert_eq!(analysis.profile.table.header_text_color, "#FFFFFF");
+    assert_eq!(analysis.profile.table.zebra_bg, "#F1F5F9");
+    assert!((analysis.profile.table.cell_padding_pt - 5.0).abs() < 0.1);
+    assert_eq!(analysis.profile.typography.table_header.font_zh, "黑体");
+    assert!(analysis.profile.typography.table_header.bold);
+    assert_eq!(analysis.profile.typography.table_header.align, "center");
+    assert_eq!(
+        analysis.profile.typography.table_header.line_spacing_rule,
+        "atLeast"
+    );
+
+    // Also verify summary distinguishes atLeast vs exact vs multiple, and three-line tblStylePr works
+    let three_line_styles = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="table" w:styleId="ThreeLine">
+    <w:name w:val="Three Line"/>
+    <w:tblPr>
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="12" w:color="111111"/>
+        <w:left w:val="none"/>
+        <w:bottom w:val="none"/>
+        <w:right w:val="none"/>
+        <w:insideH w:val="none"/>
+        <w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tblStylePr w:type="firstRow">
+      <w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="6" w:color="111111"/></w:tcBorders></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="lastRow">
+      <w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="12" w:color="111111"/></w:tcBorders></w:tcPr>
+    </w:tblStylePr>
+  </w:style>
+</w:styles>"#;
+    let three_line_doc = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tblPr><w:tblStyle w:val="ThreeLine"/></w:tblPr>
+      <w:tr><w:tc><w:p><w:r><w:t>列1</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>值1</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let tl_path = tmp_dir.join("three_line_tblstylepr.docx");
+    write_synthetic_docx(
+        &tl_path,
+        &[
+            ("word/_rels/document.xml.rels", rels_xml),
+            ("word/styles.xml", three_line_styles),
+            ("word/document.xml", three_line_doc),
+        ],
+    );
+    let tl_analysis = analyze_docx_styles(tl_path.to_str().unwrap(), sample_gbt9704_style())
+        .expect("analyze three_line tblStylePr failed");
+    assert_eq!(tl_analysis.profile.table.style, "three_line");
+    assert_eq!(tl_analysis.profile.table.border_color, "#111111");
+}
