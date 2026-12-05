@@ -50,24 +50,25 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `src/index.css` 完整定义 Porcelain Azure v2 Token 与克制动效（含 `prefers-reduced-motion`），打印样式零回归。
-- [ ] `BrandIcons.tsx` 与 `common/` 组件全部对齐 8px 圆角、钴蓝 CTA、圆形取色板与 `1.5px` 线性图标，且 `npm run check:cycles` 保持 0 环/0 违规。
-- [ ] 运行 `npm run verify` 全绿（`typecheck`、`test:fe`、`test:sidecar`、`test:integration`、`check:cycles`、`vite build`、`test:rust`、`check:rust`、`check:docs`）。
-- [ ] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 抽检（确认字体平滑、品牌图标清晰、弹窗 `Escape` 栈与无 console 错误），验收截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T01/`。
+- [x] `src/index.css` 完整定义 Porcelain Azure v2 Token 与克制动效（含 `prefers-reduced-motion`），打印样式零回归。
+- [x] `BrandIcons.tsx` 与 `common/` 组件全部对齐 8px 圆角、钴蓝 CTA、圆形取色板与 `1.5px` 线性图标，且 `npm run check:cycles` 保持 0 环/0 违规。
+- [x] 运行 `npm run verify` 全绿（`typecheck`、`test:fe`、`test:sidecar`、`test:integration`、`check:cycles`、`vite build`、`test:rust`、`check:rust`、`check:docs`）。
+- [x] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 抽检（确认字体平滑、品牌图标清晰、弹窗 `Escape` 栈与无 console 错误），验收截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T01/`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
-- **Blocker**：-
-- **Next First Action**：从 `main` 切出 `task/e06-t01-design-tokens-common`，先读 `src/index.css` 与 `src/components/common/*` 现状后按 `.stitch/DESIGN.md` 实施改造。
+- **Claimant / Session**：`DONE (ebea5be)`
+- **Claimed At**：`2026-12-06T01:14:35+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`ebea5be` from `6a5d97d`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 WebView2 CDP（PASS，证据存 `.agent-acceptance/2026-12-06-E06-T01/`）
+- **Blocker**：无
+- **Next First Action**：`E06-T01` 已落地 `main`，下游 `E06-T02` 依赖已解除。
 - **Decisions**：主 CTA 放弃 `#0F172A` 黑块改用 `#3B82F6 → #2563EB` 电光钴蓝；`BrandIcons.tsx` 置于 `common/` 以实现跨特征零耦合复用。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E06-porcelain-azure-ui` 展开）。
+- `2026-12-06`：完成 Porcelain Azure v2 CSS Token、`BrandIcons.tsx` 与 `common/` 原语重构并落地 `main`（`ebea5be [feat] add Porcelain Azure v2 design tokens, brand icons, and common primitives`）。`npm run verify` 全绿（31 Vitest 文件 / 223 测试、33 Sidecar + RPC smoke、53 集成测试、178 模块 `check:cycles` 0 环/0 违规、144 Rust 单元 + 16 契约套件、clippy 0 警告、`check:docs` `INV-1`–`INV-8` 全通）；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`1440x900`）全部通过、0 JS/React/IPC 错误，证据存 `.agent-acceptance/2026-12-06-E06-T01/`。
