@@ -194,7 +194,7 @@ fn test_g3_class1_gbt9704_official_document() {
     assert_eq!(analysis_1.profile.numbering.h3_pattern, "{n3}.");
     assert_eq!(analysis_1.profile.table.style, "three_line");
     assert_eq!(analysis_1.profile.header_footer.page_number_format, "dash");
-    assert_eq!(analysis_1.profile.header_footer.page_number_align, "center");
+    assert_eq!(analysis_1.profile.header_footer.page_number_align, "right");
 
     // apply_role_mapping_to_profile: remap h2 (cluster-3) -> h4
     let mut remap = HashMap::new();

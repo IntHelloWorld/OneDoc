@@ -59,6 +59,9 @@ fn build_sample_doc_with_custom_entries(path: &Path) -> (Vec<u8>, Vec<u8>) {
     for i in 0..zip_in.len() {
         let mut e = zip_in.by_index(i).unwrap();
         let name = e.name().to_string();
+        if name == "word/theme/theme1.xml" {
+            continue;
+        }
         let mut bytes = Vec::new();
         e.read_to_end(&mut bytes).unwrap();
         zip_out.start_file(&name, opts).unwrap();

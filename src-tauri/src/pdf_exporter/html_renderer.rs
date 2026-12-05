@@ -29,7 +29,7 @@ pub(super) fn spec_css(
         }
         None => spec.first_line_indent_chars,
     };
-    let line_height = if spec.line_spacing_rule == "exact" {
+    let line_height = if spec.line_spacing_rule == "exact" || spec.line_spacing_rule == "atLeast" {
         format!("{}pt", spec.line_spacing_value)
     } else {
         format!("{}", spec.line_spacing_value)

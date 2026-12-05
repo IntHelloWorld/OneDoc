@@ -886,3 +886,24 @@ fn test_word_com_powershell_script_safety_guardrails() {
     );
     assert!(WORD_COM_PS_SCRIPT.contains("$word.Quit($false)"));
 }
+
+#[test]
+fn test_spec_css_handles_at_least_and_exact_line_spacing_in_pt() {
+    let mut style = sample_gbt9704_style();
+    style.typography.body.line_spacing_rule = "atLeast".to_string();
+    style.typography.body.line_spacing_value = 28.0;
+
+    let css = spec_css(&style.typography.body, Some(false), None);
+    assert!(
+        css.contains("line-height:28pt;"),
+        "atLeast rule must emit pt unit instead of unitless multiplier: {css}"
+    );
+
+    style.typography.body.line_spacing_rule = "multiple".to_string();
+    style.typography.body.line_spacing_value = 1.5;
+    let css_mult = spec_css(&style.typography.body, Some(false), None);
+    assert!(
+        css_mult.contains("line-height:1.5;"),
+        "multiple rule must emit unitless multiplier: {css_mult}"
+    );
+}

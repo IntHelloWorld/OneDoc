@@ -102,6 +102,48 @@ pub fn validate_style_profile(profile: &StyleProfile) -> Result<(), String> {
             p.height_mm
         ));
     }
+    if let Some(ref grid_type) = p.doc_grid_type {
+        if !matches!(grid_type.as_str(), "none" | "lines" | "linesAndChars") {
+            return Err(format!("样式校验失败：不支持的文档网格类型 ({grid_type})"));
+        }
+    }
+    if let Some(pitch) = p.doc_grid_line_pitch_pt {
+        if !pitch.is_finite() || pitch <= 0.0 {
+            return Err("样式校验失败：文档网格行跨度必须大于 0pt".to_string());
+        }
+    }
+    if let Some(char_space) = p.doc_grid_char_space_pt {
+        if !char_space.is_finite() || char_space < 0.0 {
+            return Err("样式校验失败：文档网格字符跨度不能为负数或非法数值".to_string());
+        }
+    }
+    if let Some(hdr_dist) = p.header_distance_mm {
+        if !hdr_dist.is_finite() || hdr_dist < 0.0 || hdr_dist >= p.height_mm {
+            return Err("样式校验失败：页眉距边界必须在 [0, 纸张高度) 范围内".to_string());
+        }
+    }
+    if let Some(ftr_dist) = p.footer_distance_mm {
+        if !ftr_dist.is_finite() || ftr_dist < 0.0 || ftr_dist >= p.height_mm {
+            return Err("样式校验失败：页脚距边界必须在 [0, 纸张高度) 范围内".to_string());
+        }
+    }
+    if let Some(gutter) = p.gutter_mm {
+        if !gutter.is_finite() || gutter < 0.0 {
+            return Err("样式校验失败：装订线宽度不能为负数或非法数值".to_string());
+        }
+        if p.margin_left_mm + p.margin_right_mm + gutter >= p.width_mm {
+            return Err(format!(
+                "样式校验失败：左右页边距与装订线之和 ({}mm) 必须小于纸张宽度 ({}mm)",
+                p.margin_left_mm + p.margin_right_mm + gutter,
+                p.width_mm
+            ));
+        }
+    }
+    if let Some(pn_size) = profile.header_footer.page_number_size_pt {
+        if !pn_size.is_finite() || pn_size <= 0.0 {
+            return Err("样式校验失败：页码字号必须大于 0pt".to_string());
+        }
+    }
 
     let t = &profile.typography;
     validate_text_spec("主标题", &t.title)?;

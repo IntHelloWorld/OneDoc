@@ -1,7 +1,7 @@
 use super::builtin_shell::PackageManifest;
 use super::numbering_xml::{build_footer_xml_with_opts, build_header_xml_with_text};
 use crate::models::{DocBlock, StyleProfile};
-use crate::ooxml::spec::mm_to_twips;
+use crate::ooxml::spec::{mm_to_twips, pt_to_twips};
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
 use quick_xml::Writer;
 use std::io::Cursor;
@@ -72,6 +72,12 @@ pub(super) struct SectionGeometry {
     pub(super) margin_bottom_mm: f64,
     pub(super) margin_left_mm: f64,
     pub(super) margin_right_mm: f64,
+    pub(super) header_distance_mm: Option<f64>,
+    pub(super) footer_distance_mm: Option<f64>,
+    pub(super) gutter_mm: Option<f64>,
+    pub(super) doc_grid_type: Option<String>,
+    pub(super) doc_grid_line_pitch_pt: Option<f64>,
+    pub(super) doc_grid_char_space_pt: Option<f64>,
     pub(super) is_landscape: bool,
     pub(super) content_twips: i64,
     pub(super) content_w_mm: f64,
@@ -90,11 +96,14 @@ pub(super) fn compute_section_geometry(
             Some("portrait") => (base_w.min(base_h), base_w.max(base_h), false),
             _ => (base_w, base_h, base_w > base_h),
         };
+    let gutter_mm = style.page.gutter_mm.unwrap_or(0.0).max(0.0);
     let content_twips = (mm_to_twips(pg_w_mm)
         - mm_to_twips(style.page.margin_left_mm)
-        - mm_to_twips(style.page.margin_right_mm))
+        - mm_to_twips(style.page.margin_right_mm)
+        - mm_to_twips(gutter_mm))
     .max(2000);
-    let content_w_mm = (pg_w_mm - style.page.margin_left_mm - style.page.margin_right_mm).max(20.0);
+    let content_w_mm =
+        (pg_w_mm - style.page.margin_left_mm - style.page.margin_right_mm - gutter_mm).max(20.0);
     let content_h_mm = (pg_h_mm - style.page.margin_top_mm - style.page.margin_bottom_mm).max(20.0);
     SectionGeometry {
         pg_w_mm,
@@ -103,6 +112,12 @@ pub(super) fn compute_section_geometry(
         margin_bottom_mm: style.page.margin_bottom_mm,
         margin_left_mm: style.page.margin_left_mm,
         margin_right_mm: style.page.margin_right_mm,
+        header_distance_mm: style.page.header_distance_mm,
+        footer_distance_mm: style.page.footer_distance_mm,
+        gutter_mm: style.page.gutter_mm,
+        doc_grid_type: style.page.doc_grid_type.clone(),
+        doc_grid_line_pitch_pt: style.page.doc_grid_line_pitch_pt,
+        doc_grid_char_space_pt: style.page.doc_grid_char_space_pt,
         is_landscape,
         content_twips,
         content_w_mm,
@@ -162,6 +177,7 @@ pub(super) fn prepare_section_headers_footers(
         style,
         default_ftr_text,
         show_page_num,
+        false,
     )?);
 
     let (first_hdr_rid, first_ftr_rid) = if different_first_page {
@@ -172,6 +188,7 @@ pub(super) fn prepare_section_headers_footers(
         let f_ftr = manifest.add_footer(build_footer_xml_with_opts(
             style,
             hf.first_page_footer_text.as_deref(),
+            false,
             false,
         )?);
         (Some(f_hdr), Some(f_ftr))
@@ -186,7 +203,12 @@ pub(super) fn prepare_section_headers_footers(
             .filter(|s| !s.trim().is_empty())
             .or(default_hdr_text);
         let e_hdr = manifest.add_header(build_header_xml_with_text(style, even_text)?);
-        let e_ftr = default_ftr_rid.clone();
+        let e_ftr = manifest.add_footer(build_footer_xml_with_opts(
+            style,
+            default_ftr_text,
+            show_page_num,
+            true,
+        )?);
         (Some(e_hdr), Some(e_ftr))
     } else {
         (None, None)
@@ -288,6 +310,17 @@ pub(super) fn write_sect_pr(
     let m_bottom = mm_to_twips(geom.margin_bottom_mm).to_string();
     let m_left = mm_to_twips(geom.margin_left_mm).to_string();
     let m_right = mm_to_twips(geom.margin_right_mm).to_string();
+    let m_header = geom
+        .header_distance_mm
+        .map(mm_to_twips)
+        .unwrap_or(851)
+        .to_string();
+    let m_footer = geom
+        .footer_distance_mm
+        .map(mm_to_twips)
+        .unwrap_or(992)
+        .to_string();
+    let m_gutter = geom.gutter_mm.map(mm_to_twips).unwrap_or(0).to_string();
     write_empty(
         w,
         "w:pgMar",
@@ -296,9 +329,9 @@ pub(super) fn write_sect_pr(
             ("w:right", &m_right),
             ("w:bottom", &m_bottom),
             ("w:left", &m_left),
-            ("w:header", "851"),
-            ("w:footer", "992"),
-            ("w:gutter", "0"),
+            ("w:header", &m_header),
+            ("w:footer", &m_footer),
+            ("w:gutter", &m_gutter),
         ],
     )?;
 
@@ -320,6 +353,32 @@ pub(super) fn write_sect_pr(
     if hf_refs.different_first_page {
         write_empty(w, "w:titlePg", &[])?;
     }
+
+    // 8. docGrid (strict CT_SectPr terminal element)
+    let mapped_grid_type = geom.doc_grid_type.as_deref().map(|t| match t {
+        "none" => "default",
+        "lines" => "lines",
+        "linesAndChars" => "linesAndChars",
+        other => other,
+    });
+    let line_pitch_str = geom
+        .doc_grid_line_pitch_pt
+        .map(pt_to_twips)
+        .unwrap_or(312)
+        .to_string();
+    // ECMA-376 §17.6.5: charSpace is measured in 4096ths of a point
+    let char_space_str = geom
+        .doc_grid_char_space_pt
+        .map(|pt| ((pt * 4096.0).round() as i64).to_string());
+    let mut grid_attrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(gt) = mapped_grid_type {
+        grid_attrs.push(("w:type", gt));
+    }
+    grid_attrs.push(("w:linePitch", &line_pitch_str));
+    if let Some(ref cs) = char_space_str {
+        grid_attrs.push(("w:charSpace", cs.as_str()));
+    }
+    write_empty(w, "w:docGrid", &grid_attrs)?;
 
     end_el(w, "w:sectPr")
 }

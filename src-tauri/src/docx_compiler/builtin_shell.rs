@@ -2,16 +2,19 @@ use super::body_emitter::BodyFragment;
 use super::numbering_xml::build_numbering_xml;
 use super::sections::{prepare_section_headers_footers, SectionHeaderFooterRefs};
 use super::style_builder::build_styles_xml;
+use crate::common::text::contains_cjk;
 use crate::models::StyleProfile;
+use crate::ooxml::color::clean_hex;
 use crate::ooxml::spec::{
-    CT_DOCUMENT, CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_RELATIONSHIPS, CT_SETTINGS, CT_STYLES,
-    PKG_CONTENT_TYPES_NS, PKG_RELS_NS, REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING,
-    REL_OFFICE_DOCUMENT, REL_SETTINGS, REL_STYLES, W_NS,
+    A_NS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_RELATIONSHIPS,
+    CT_SETTINGS, CT_STYLES, CT_THEME, PKG_CONTENT_TYPES_NS, PKG_RELS_NS, REL_FONT_TABLE,
+    REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING, REL_OFFICE_DOCUMENT, REL_SETTINGS,
+    REL_STYLES, REL_THEME, W_NS,
 };
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_xml_decl,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Tracks OPC relationships, content-type overrides, deduplicated headers/footers, and extra entries.
 pub(super) struct PackageManifest {
@@ -124,6 +127,26 @@ impl PackageManifest {
         self.extra_entries
             .push(("word/settings.xml".to_string(), xml));
     }
+
+    pub(super) fn add_theme(&mut self, xml: Vec<u8>) {
+        let rid = self.alloc_rid();
+        self.rels
+            .push((rid, REL_THEME.to_string(), "theme/theme1.xml".to_string()));
+        self.part_overrides
+            .push(("/word/theme/theme1.xml".to_string(), CT_THEME.to_string()));
+        self.extra_entries
+            .push(("word/theme/theme1.xml".to_string(), xml));
+    }
+
+    pub(super) fn add_font_table(&mut self, xml: Vec<u8>) {
+        let rid = self.alloc_rid();
+        self.rels
+            .push((rid, REL_FONT_TABLE.to_string(), "fontTable.xml".to_string()));
+        self.part_overrides
+            .push(("/word/fontTable.xml".to_string(), CT_FONT_TABLE.to_string()));
+        self.extra_entries
+            .push(("word/fontTable.xml".to_string(), xml));
+    }
 }
 
 /// Built-in template shell synthesized from `StyleProfile` and `BodyFragment` section/list needs.
@@ -153,9 +176,9 @@ pub(super) fn build_builtin_shell(
     }
 
     let has_even_odd = style.header_footer.different_odd_even.unwrap_or(false);
-    if body.has_toc || has_even_odd {
-        manifest.add_settings(build_settings_xml(body.has_toc, has_even_odd)?);
-    }
+    manifest.add_settings(build_settings_xml(body.has_toc, has_even_odd)?);
+    manifest.add_theme(build_theme_xml(style)?);
+    manifest.add_font_table(build_font_table_xml(style)?);
 
     let styles_xml = build_styles_xml(style)?;
     let numbering_xml = build_numbering_xml(&style.typography.body, body.ordered_list_count)?;
@@ -252,6 +275,188 @@ pub(super) fn build_settings_xml(
     if update_fields {
         write_empty(&mut w, "w:updateFields", &[("w:val", "true")])?;
     }
+    start_el(&mut w, "w:compat", &[])?;
+    write_empty(
+        &mut w,
+        "w:compatSetting",
+        &[
+            ("w:name", "compatibilityMode"),
+            (
+                "w:uri",
+                "http://schemas.microsoft.com/office/word/2013/wordml",
+            ),
+            ("w:val", "15"),
+        ],
+    )?;
+    end_el(&mut w, "w:compat")?;
     end_el(&mut w, "w:settings")?;
+    finish_writer(w)
+}
+
+fn write_theme_color_slot(
+    w: &mut quick_xml::Writer<std::io::Cursor<Vec<u8>>>,
+    slot: &str,
+    hex: &str,
+) -> Result<(), String> {
+    start_el(w, slot, &[])?;
+    write_empty(w, "a:srgbClr", &[("val", hex)])?;
+    end_el(w, slot)
+}
+
+pub(super) fn build_theme_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
+    let c = &style.colors;
+    let color_slots = [
+        ("a:dk1", "000000".to_string()),
+        ("a:lt1", "FFFFFF".to_string()),
+        ("a:dk2", clean_hex(&c.text, "1E293B")),
+        ("a:lt2", clean_hex(&c.callout_bg, "F8FAFC")),
+        ("a:accent1", clean_hex(&c.primary, "1D4ED8")),
+        ("a:accent2", clean_hex(&c.accent, "2563EB")),
+        ("a:accent3", clean_hex(&c.muted, "64748B")),
+        ("a:accent4", clean_hex(&c.border, "CBD5E1")),
+        ("a:accent5", clean_hex(&c.table_header_bg, "1E3A8A")),
+        ("a:accent6", clean_hex(&c.table_zebra_bg, "F8FAFC")),
+        ("a:hlink", "0563C1".to_string()),
+        ("a:folHlink", "954F72".to_string()),
+    ];
+
+    let mut w = new_writer();
+    write_xml_decl(&mut w)?;
+    start_el(
+        &mut w,
+        "a:theme",
+        &[("xmlns:a", A_NS), ("name", "OneDoc Theme")],
+    )?;
+    start_el(&mut w, "a:themeElements", &[])?;
+
+    start_el(&mut w, "a:clrScheme", &[("name", "OneDoc")])?;
+    for (slot, hex) in &color_slots {
+        write_theme_color_slot(&mut w, slot, hex)?;
+    }
+    end_el(&mut w, "a:clrScheme")?;
+
+    start_el(&mut w, "a:fontScheme", &[("name", "OneDoc")])?;
+    for (tag, spec) in [
+        ("a:majorFont", &style.typography.h1),
+        ("a:minorFont", &style.typography.body),
+    ] {
+        start_el(&mut w, tag, &[])?;
+        write_empty(&mut w, "a:latin", &[("typeface", &spec.font_en)])?;
+        write_empty(&mut w, "a:ea", &[("typeface", "")])?;
+        write_empty(&mut w, "a:cs", &[("typeface", "")])?;
+        write_empty(
+            &mut w,
+            "a:font",
+            &[("script", "Hans"), ("typeface", &spec.font_zh)],
+        )?;
+        end_el(&mut w, tag)?;
+    }
+    end_el(&mut w, "a:fontScheme")?;
+
+    start_el(&mut w, "a:fmtScheme", &[("name", "OneDoc")])?;
+    start_el(&mut w, "a:fillStyleLst", &[])?;
+    for _ in 0..3 {
+        start_el(&mut w, "a:solidFill", &[])?;
+        write_empty(&mut w, "a:schemeClr", &[("val", "phClr")])?;
+        end_el(&mut w, "a:solidFill")?;
+    }
+    end_el(&mut w, "a:fillStyleLst")?;
+    start_el(&mut w, "a:lnStyleLst", &[])?;
+    for width in ["6350", "12700", "19050"] {
+        start_el(
+            &mut w,
+            "a:ln",
+            &[
+                ("w", width),
+                ("cap", "flat"),
+                ("cmpd", "sng"),
+                ("algn", "ctr"),
+            ],
+        )?;
+        start_el(&mut w, "a:solidFill", &[])?;
+        write_empty(&mut w, "a:schemeClr", &[("val", "phClr")])?;
+        end_el(&mut w, "a:solidFill")?;
+        end_el(&mut w, "a:ln")?;
+    }
+    end_el(&mut w, "a:lnStyleLst")?;
+    start_el(&mut w, "a:effectStyleLst", &[])?;
+    for _ in 0..3 {
+        start_el(&mut w, "a:effectStyle", &[])?;
+        write_empty(&mut w, "a:effectLst", &[])?;
+        end_el(&mut w, "a:effectStyle")?;
+    }
+    end_el(&mut w, "a:effectStyleLst")?;
+    start_el(&mut w, "a:bgFillStyleLst", &[])?;
+    for _ in 0..3 {
+        start_el(&mut w, "a:solidFill", &[])?;
+        write_empty(&mut w, "a:schemeClr", &[("val", "phClr")])?;
+        end_el(&mut w, "a:solidFill")?;
+    }
+    end_el(&mut w, "a:bgFillStyleLst")?;
+    end_el(&mut w, "a:fmtScheme")?;
+
+    end_el(&mut w, "a:themeElements")?;
+    end_el(&mut w, "a:theme")?;
+    finish_writer(w)
+}
+
+fn collect_profile_fonts(style: &StyleProfile) -> BTreeSet<String> {
+    let mut fonts = BTreeSet::new();
+    let t = &style.typography;
+    for spec in [
+        &t.title,
+        &t.subtitle,
+        &t.h1,
+        &t.h2,
+        &t.h3,
+        &t.h4,
+        &t.body,
+        &t.quote,
+        &t.caption,
+        &t.table_header,
+        &t.table_cell,
+    ] {
+        for raw in [&spec.font_zh, &spec.font_en] {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                fonts.insert(trimmed.to_string());
+            }
+        }
+    }
+    if let Some(ref pn_font) = style.header_footer.page_number_font {
+        let trimmed = pn_font.trim();
+        if !trimmed.is_empty() {
+            fonts.insert(trimmed.to_string());
+        }
+    }
+    fonts.insert("Consolas".to_string());
+    fonts
+}
+
+pub(super) fn build_font_table_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
+    let fonts = collect_profile_fonts(style);
+    let mut w = new_writer();
+    write_xml_decl(&mut w)?;
+    start_el(&mut w, "w:fonts", &[("xmlns:w", W_NS)])?;
+    for name in &fonts {
+        let is_cjk = contains_cjk(name);
+        let (charset, family, pitch) = if is_cjk {
+            ("86", "auto", "default")
+        } else if name.eq_ignore_ascii_case("Consolas") {
+            ("00", "modern", "fixed")
+        } else if name.eq_ignore_ascii_case("Times New Roman")
+            || name.eq_ignore_ascii_case("Georgia")
+        {
+            ("00", "roman", "variable")
+        } else {
+            ("00", "swiss", "variable")
+        };
+        start_el(&mut w, "w:font", &[("w:name", name.as_str())])?;
+        write_empty(&mut w, "w:charset", &[("w:val", charset)])?;
+        write_empty(&mut w, "w:family", &[("w:val", family)])?;
+        write_empty(&mut w, "w:pitch", &[("w:val", pitch)])?;
+        end_el(&mut w, "w:font")?;
+    }
+    end_el(&mut w, "w:fonts")?;
     finish_writer(w)
 }

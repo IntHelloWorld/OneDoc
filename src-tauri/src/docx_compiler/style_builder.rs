@@ -72,7 +72,55 @@ pub(super) fn write_rpr_from_spec(
             ],
         )?;
     }
+    write_empty(w, "w:lang", &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")])?;
     end_el(w, "w:rPr")
+}
+
+fn write_spacing_from_spec(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+) -> Result<(), String> {
+    let before = pt_to_twips(spec.space_before_pt).to_string();
+    let after = pt_to_twips(spec.space_after_pt).to_string();
+    if spec.line_spacing_rule.eq_ignore_ascii_case("exact") {
+        let line = pt_to_twips(spec.line_spacing_value).to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "exact"),
+            ],
+        )
+    } else if spec.line_spacing_rule.eq_ignore_ascii_case("atLeast") {
+        let line = pt_to_twips(spec.line_spacing_value).to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "atLeast"),
+            ],
+        )
+    } else {
+        let line = ((spec.line_spacing_value * 240.0).round() as i64)
+            .max(240)
+            .to_string();
+        write_empty(
+            w,
+            "w:spacing",
+            &[
+                ("w:before", &before),
+                ("w:after", &after),
+                ("w:line", &line),
+                ("w:lineRule", "auto"),
+            ],
+        )
+    }
 }
 
 pub(super) fn write_ppr_from_spec(
@@ -117,34 +165,7 @@ pub(super) fn write_ppr_from_spec(
         }
     }
 
-    let before = pt_to_twips(spec.space_before_pt).to_string();
-    let after = pt_to_twips(spec.space_after_pt).to_string();
-    if spec.line_spacing_rule == "exact" {
-        let line = pt_to_twips(spec.line_spacing_value).to_string();
-        write_empty(
-            w,
-            "w:spacing",
-            &[
-                ("w:before", &before),
-                ("w:after", &after),
-                ("w:line", &line),
-                ("w:lineRule", "exact"),
-            ],
-        )?;
-    } else {
-        let line = (spec.line_spacing_value * 240.0).round() as i64;
-        let line_str = line.max(240).to_string();
-        write_empty(
-            w,
-            "w:spacing",
-            &[
-                ("w:before", &before),
-                ("w:after", &after),
-                ("w:line", &line_str),
-                ("w:lineRule", "auto"),
-            ],
-        )?;
-    }
+    write_spacing_from_spec(w, spec)?;
 
     let effective_indent = match override_indent {
         Some(false) => 0.0,
@@ -238,35 +259,7 @@ fn write_style_definition(
         write_empty(w, "w:keepNext", &[])?;
         write_empty(w, "w:keepLines", &[])?;
     }
-    let before = pt_to_twips(spec.space_before_pt).to_string();
-    let after = pt_to_twips(spec.space_after_pt).to_string();
-    if spec.line_spacing_rule == "exact" {
-        let line = pt_to_twips(spec.line_spacing_value).to_string();
-        write_empty(
-            w,
-            "w:spacing",
-            &[
-                ("w:before", &before),
-                ("w:after", &after),
-                ("w:line", &line),
-                ("w:lineRule", "exact"),
-            ],
-        )?;
-    } else {
-        let line = ((spec.line_spacing_value * 240.0).round() as i64)
-            .max(240)
-            .to_string();
-        write_empty(
-            w,
-            "w:spacing",
-            &[
-                ("w:before", &before),
-                ("w:after", &after),
-                ("w:line", &line),
-                ("w:lineRule", "auto"),
-            ],
-        )?;
-    }
+    write_spacing_from_spec(w, spec)?;
     if spec.first_line_indent_chars > 0.0 {
         let chars_val = ((spec.first_line_indent_chars * 100.0).round() as i64).to_string();
         let twips_val = pt_to_twips(spec.first_line_indent_chars * spec.size_pt).to_string();

@@ -270,7 +270,11 @@ export const BUILTIN_STYLE_PRESETS: StyleProfile[] = [
       footerText: "",
       showPageNumber: true,
       pageNumberFormat: "dash",
-      pageNumberAlign: "center",
+      pageNumberAlign: "right",
+      differentOddEven: true,
+      evenPageNumberAlign: "left",
+      pageNumberSizePt: 14,
+      pageNumberFont: "宋体",
     },
     colors: {
       primary: "#CC0000",

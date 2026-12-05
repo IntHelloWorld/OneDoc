@@ -38,12 +38,25 @@ const OPTIONAL_TEXT_STYLE_FIELDS = new Set<string>([
   "backgroundColor",
 ]);
 
+const OPTIONAL_PAGE_FIELDS = new Set<string>([
+  "docGridType",
+  "docGridLinePitchPt",
+  "docGridCharSpacePt",
+  "headerDistanceMm",
+  "footerDistanceMm",
+  "gutterMm",
+]);
+
 const OPTIONAL_HEADER_FOOTER_FIELDS = new Set<string>([
   "differentFirstPage",
   "differentOddEven",
   "evenHeaderText",
   "firstPageHeaderText",
   "firstPageFooterText",
+  "evenFooterAlign",
+  "evenPageNumberAlign",
+  "pageNumberSizePt",
+  "pageNumberFont",
 ]);
 
 const OPTIONAL_NUMBERING_FIELDS = new Set<string>([
@@ -93,6 +106,9 @@ export function sanitizeStyleId(rawId: string): string {
 function isKnownOptionalStylePointer(tokens: readonly string[]): boolean {
   if (tokens.length === 1) {
     return OPTIONAL_TOP_LEVEL_FIELDS.has(tokens[0]);
+  }
+  if (tokens.length === 2 && tokens[0] === "page") {
+    return OPTIONAL_PAGE_FIELDS.has(tokens[1]);
   }
   if (tokens.length === 2 && tokens[0] === "headerFooter") {
     return OPTIONAL_HEADER_FOOTER_FIELDS.has(tokens[1]);
@@ -165,6 +181,60 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
   if (page.marginTopMm + page.marginBottomMm >= page.heightMm) {
     return `版心高度非法：上下页边距之和 (${page.marginTopMm} + ${page.marginBottomMm}mm) 必须小于纸张高度 (${page.heightMm}mm)`;
   }
+  if (page.docGridType !== undefined) {
+    if (
+      typeof page.docGridType !== "string" ||
+      !["none", "lines", "linesAndChars"].includes(page.docGridType)
+    ) {
+      return `样式校验失败：不支持的文档网格类型 (${String(page.docGridType)})`;
+    }
+  }
+  if (
+    page.docGridLinePitchPt !== undefined &&
+    (typeof page.docGridLinePitchPt !== "number" ||
+      !Number.isFinite(page.docGridLinePitchPt) ||
+      page.docGridLinePitchPt <= 0)
+  ) {
+    return `样式校验失败：文档网格行跨度必须大于 0pt（当前为 ${page.docGridLinePitchPt}）`;
+  }
+  if (
+    page.docGridCharSpacePt !== undefined &&
+    (typeof page.docGridCharSpacePt !== "number" ||
+      !Number.isFinite(page.docGridCharSpacePt) ||
+      page.docGridCharSpacePt < 0)
+  ) {
+    return `样式校验失败：文档网格字符跨度不能为负数或非法数值（当前为 ${page.docGridCharSpacePt}）`;
+  }
+  if (
+    page.headerDistanceMm !== undefined &&
+    (typeof page.headerDistanceMm !== "number" ||
+      !Number.isFinite(page.headerDistanceMm) ||
+      page.headerDistanceMm < 0 ||
+      page.headerDistanceMm >= page.heightMm)
+  ) {
+    return `样式校验失败：页眉距边界必须在 [0, 纸张高度) 范围内（当前为 ${page.headerDistanceMm}mm）`;
+  }
+  if (
+    page.footerDistanceMm !== undefined &&
+    (typeof page.footerDistanceMm !== "number" ||
+      !Number.isFinite(page.footerDistanceMm) ||
+      page.footerDistanceMm < 0 ||
+      page.footerDistanceMm >= page.heightMm)
+  ) {
+    return `样式校验失败：页脚距边界必须在 [0, 纸张高度) 范围内（当前为 ${page.footerDistanceMm}mm）`;
+  }
+  if (page.gutterMm !== undefined) {
+    if (
+      typeof page.gutterMm !== "number" ||
+      !Number.isFinite(page.gutterMm) ||
+      page.gutterMm < 0
+    ) {
+      return `样式校验失败：装订线宽度不能为负数或非法数值（当前为 ${page.gutterMm}mm）`;
+    }
+    if (page.marginLeftMm + page.marginRightMm + page.gutterMm >= page.widthMm) {
+      return `版心宽度非法：左右页边距与装订线之和 (${page.marginLeftMm} + ${page.marginRightMm} + ${page.gutterMm}mm) 必须小于纸张宽度 (${page.widthMm}mm)`;
+    }
+  }
 
   if (!isPlainObject(headerFooter)) {
     return "样式缺少有效的页眉页脚设置 (headerFooter)";
@@ -201,6 +271,9 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     "evenHeaderText",
     "firstPageHeaderText",
     "firstPageFooterText",
+    "evenFooterAlign",
+    "evenPageNumberAlign",
+    "pageNumberFont",
   ] as const) {
     if (
       headerFooter[field] !== undefined &&
@@ -208,6 +281,14 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     ) {
       return `页眉页脚可选字段 "headerFooter.${field}" 必须为字符串`;
     }
+  }
+  if (
+    headerFooter.pageNumberSizePt !== undefined &&
+    (typeof headerFooter.pageNumberSizePt !== "number" ||
+      !Number.isFinite(headerFooter.pageNumberSizePt) ||
+      headerFooter.pageNumberSizePt <= 0)
+  ) {
+    return `页眉页脚可选字段 "headerFooter.pageNumberSizePt" 必须大于 0pt（当前为 ${headerFooter.pageNumberSizePt}）`;
   }
 
   if (!isPlainObject(colors)) {

@@ -400,22 +400,42 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
         let mut p = preset_gov_gbt9704();
         if populate_optional {
             p.schema_version = Some(1);
+            p.page.doc_grid_type = Some("lines".to_string());
+            p.page.doc_grid_line_pitch_pt = Some(15.6);
+            p.page.doc_grid_char_space_pt = Some(0.0);
+            p.page.header_distance_mm = Some(15.0);
+            p.page.footer_distance_mm = Some(17.5);
+            p.page.gutter_mm = Some(0.0);
             p.header_footer.different_first_page = Some(true);
             p.header_footer.different_odd_even = Some(true);
             p.header_footer.even_header_text = Some("偶数页眉".to_string());
+            p.header_footer.even_footer_align = Some("left".to_string());
+            p.header_footer.even_page_number_align = Some("left".to_string());
             p.header_footer.first_page_header_text = Some("首页页眉".to_string());
             p.header_footer.first_page_footer_text = Some("首页页脚".to_string());
+            p.header_footer.page_number_size_pt = Some(14.0);
+            p.header_footer.page_number_font = Some("宋体".to_string());
             p.numbering.scheme_id = Some("gov".to_string());
             p.numbering.suffix = Some("none".to_string());
             p.numbering.unnumbered_titles = Some(vec!["摘要".to_string(), "参考文献".to_string()]);
             p.numbering.export_mode = Some("text".to_string());
         } else {
             p.schema_version = None;
+            p.page.doc_grid_type = None;
+            p.page.doc_grid_line_pitch_pt = None;
+            p.page.doc_grid_char_space_pt = None;
+            p.page.header_distance_mm = None;
+            p.page.footer_distance_mm = None;
+            p.page.gutter_mm = None;
             p.header_footer.different_first_page = None;
             p.header_footer.different_odd_even = None;
             p.header_footer.even_header_text = None;
+            p.header_footer.even_footer_align = None;
+            p.header_footer.even_page_number_align = None;
             p.header_footer.first_page_header_text = None;
             p.header_footer.first_page_footer_text = None;
+            p.header_footer.page_number_size_pt = None;
+            p.header_footer.page_number_font = None;
             p.numbering.scheme_id = None;
             p.numbering.suffix = None;
             p.numbering.unnumbered_titles = None;
@@ -473,10 +493,10 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
     let mut diff_pointers = BTreeMap::new();
     collect_optional_diff_pointers(&some_json, &none_json, "", &mut diff_pointers);
 
-    // 1 (schemaVersion) + 5 (headerFooter) + 4 (numbering) + 11 * 3 (typography) = 43 optional pointers
+    // 1 (schemaVersion) + 6 (page) + 9 (headerFooter) + 4 (numbering) + 11 * 3 (typography) = 53 optional pointers
     assert_eq!(
         diff_pointers.len(),
-        43,
+        53,
         "unexpected count of optional StyleProfile pointers: {:?}",
         diff_pointers.keys().collect::<Vec<_>>()
     );
@@ -516,4 +536,50 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
     // Unknown pointer must NOT be allowlisted and must emit an orphan warning
     let unknown_tokens = decode_json_pointer("/headerFooter/nonExistentOptional").unwrap();
     assert!(!is_known_optional_style_pointer(&unknown_tokens));
+}
+
+#[test]
+fn test_doc_grid_margin_and_footer_optional_validation_and_hash() {
+    use crate::style_store::presets::preset_modern_report;
+    let base = preset_modern_report();
+    let base_hash = compute_style_hash(&base);
+
+    let mut configured = base.clone();
+    configured.page.doc_grid_type = Some("linesAndChars".to_string());
+    configured.page.doc_grid_line_pitch_pt = Some(15.6);
+    configured.page.doc_grid_char_space_pt = Some(1.5);
+    configured.page.header_distance_mm = Some(15.0);
+    configured.page.footer_distance_mm = Some(17.5);
+    configured.page.gutter_mm = Some(5.0);
+    configured.header_footer.even_footer_align = Some("left".to_string());
+    configured.header_footer.even_page_number_align = Some("left".to_string());
+    configured.header_footer.page_number_size_pt = Some(14.0);
+    configured.header_footer.page_number_font = Some("宋体".to_string());
+
+    assert!(validate_style_profile(&configured).is_ok());
+    assert_ne!(compute_style_hash(&configured), base_hash);
+
+    let mut bad_grid = base.clone();
+    bad_grid.page.doc_grid_type = Some("charsOnly".to_string());
+    assert!(validate_style_profile(&bad_grid).is_err());
+
+    let mut bad_pitch = base.clone();
+    bad_pitch.page.doc_grid_line_pitch_pt = Some(0.0);
+    assert!(validate_style_profile(&bad_pitch).is_err());
+
+    let mut bad_char_space = base.clone();
+    bad_char_space.page.doc_grid_char_space_pt = Some(-0.5);
+    assert!(validate_style_profile(&bad_char_space).is_err());
+
+    let mut bad_gutter = base.clone();
+    bad_gutter.page.gutter_mm = Some(180.0);
+    assert!(validate_style_profile(&bad_gutter).is_err());
+
+    let mut bad_hdr_dist = base.clone();
+    bad_hdr_dist.page.header_distance_mm = Some(300.0);
+    assert!(validate_style_profile(&bad_hdr_dist).is_err());
+
+    let mut bad_pn_size = base.clone();
+    bad_pn_size.header_footer.page_number_size_pt = Some(-1.0);
+    assert!(validate_style_profile(&bad_pn_size).is_err());
 }

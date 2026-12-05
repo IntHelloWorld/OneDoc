@@ -92,7 +92,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
     assert_eq!(extracted.profile.numbering.h1_pattern, "{zh1}、");
     assert_eq!(extracted.profile.table.style, "three_line");
     assert_eq!(extracted.profile.header_footer.page_number_format, "dash");
-    assert_eq!(extracted.profile.header_footer.page_number_align, "center");
+    assert_eq!(extracted.profile.header_footer.page_number_align, "right");
 
     let imported =
         import_docx_to_ast_with_mapping(&path_str, "gov-gbt9704", None).expect("import failed");

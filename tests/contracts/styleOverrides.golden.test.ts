@@ -517,4 +517,92 @@ describe("styleOverrides golden: applyStyleOverrides, validation, diff, and upgr
     expect(sanitizeStyleId("  my style / v1!  ")).toBe("my-style-v1");
     expect(sanitizeStyleId("!!!")).toMatch(/^custom-[a-z0-9]+$/);
   });
+
+  it("covers docGrid, pgMar distances, and odd/even footer pointers cleanly", () => {
+    const base = BUILTIN_STYLE_PRESETS.find((p) => p.id === "modern-report");
+    const gov = BUILTIN_STYLE_PRESETS.find((p) => p.id === "gov-gbt9704");
+    expect(base).toBeDefined();
+    expect(gov).toBeDefined();
+    if (!base || !gov) return;
+
+    expect(gov.headerFooter.differentOddEven).toBe(true);
+    expect(gov.headerFooter.pageNumberAlign).toBe("right");
+    expect(gov.headerFooter.evenPageNumberAlign).toBe("left");
+    expect(gov.headerFooter.pageNumberSizePt).toBe(14);
+    expect(gov.headerFooter.pageNumberFont).toBe("宋体");
+
+    const baseHash = computeStyleFingerprint(base);
+    const configured = {
+      ...base,
+      page: {
+        ...base.page,
+        docGridType: "linesAndChars" as const,
+        docGridLinePitchPt: 15.6,
+        docGridCharSpacePt: 1.5,
+        headerDistanceMm: 15,
+        footerDistanceMm: 17.5,
+        gutterMm: 5,
+      },
+      headerFooter: {
+        ...base.headerFooter,
+        evenFooterAlign: "left" as const,
+        evenPageNumberAlign: "left" as const,
+        pageNumberSizePt: 14,
+        pageNumberFont: "宋体",
+      },
+    };
+    expect(validateStyleProfile(configured)).toBeNull();
+    const configuredHash = computeStyleFingerprint(configured);
+    expect(configuredHash).not.toBe(baseHash);
+
+    const overrides = diffStyleToOverrides(base, configured);
+    expect(Object.keys(overrides).sort()).toEqual([
+      "/headerFooter/evenFooterAlign",
+      "/headerFooter/evenPageNumberAlign",
+      "/headerFooter/pageNumberFont",
+      "/headerFooter/pageNumberSizePt",
+      "/page/docGridCharSpacePt",
+      "/page/docGridLinePitchPt",
+      "/page/docGridType",
+      "/page/footerDistanceMm",
+      "/page/gutterMm",
+      "/page/headerDistanceMm",
+    ]);
+
+    const applied = applyStyleOverrides(base, overrides);
+    expect(applied.orphanPointers).toEqual([]);
+    expect(applied.validationError).toBeNull();
+    expect(computeStyleFingerprint(applied.effective)).toBe(configuredHash);
+
+    expect(
+      validateStyleProfile({
+        ...base,
+        page: { ...base.page, gutterMm: 180 },
+      })
+    ).not.toBeNull();
+    expect(
+      validateStyleProfile({
+        ...base,
+        page: { ...base.page, headerDistanceMm: 300 },
+      })
+    ).not.toBeNull();
+    expect(
+      validateStyleProfile({
+        ...base,
+        page: { ...base.page, docGridLinePitchPt: 0 },
+      })
+    ).not.toBeNull();
+    expect(
+      validateStyleProfile({
+        ...base,
+        page: { ...base.page, docGridCharSpacePt: -1 },
+      })
+    ).not.toBeNull();
+    expect(
+      validateStyleProfile({
+        ...base,
+        headerFooter: { ...base.headerFooter, pageNumberSizePt: 0 },
+      })
+    ).not.toBeNull();
+  });
 });

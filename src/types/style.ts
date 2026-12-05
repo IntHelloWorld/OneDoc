@@ -6,6 +6,12 @@ export interface PageSetup {
   marginBottomMm: number;
   marginLeftMm: number;
   marginRightMm: number;
+  docGridType?: "none" | "lines" | "linesAndChars" | string;
+  docGridLinePitchPt?: number;
+  docGridCharSpacePt?: number;
+  headerDistanceMm?: number;
+  footerDistanceMm?: number;
+  gutterMm?: number;
 }
 
 export interface HeaderFooterConfig {
@@ -22,6 +28,10 @@ export interface HeaderFooterConfig {
   evenHeaderText?: string;
   firstPageHeaderText?: string;
   firstPageFooterText?: string;
+  evenFooterAlign?: "left" | "center" | "right" | string;
+  evenPageNumberAlign?: "left" | "center" | "right" | string;
+  pageNumberSizePt?: number;
+  pageNumberFont?: string;
 }
 
 export interface ColorPalette {

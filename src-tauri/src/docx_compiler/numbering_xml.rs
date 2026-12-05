@@ -1,6 +1,6 @@
 use crate::models::{StyleProfile, TextStyleSpec};
 use crate::ooxml::color::clean_hex;
-use crate::ooxml::spec::{map_align, W_NS};
+use crate::ooxml::spec::{map_align, pt_to_half_pt, W_NS};
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_text_el, write_xml_decl,
 };
@@ -122,6 +122,11 @@ pub(super) fn build_header_xml_with_text(
         write_empty(&mut w, "w:color", &[("w:val", &color)])?;
         write_empty(&mut w, "w:sz", &[("w:val", "18")])?;
         write_empty(&mut w, "w:szCs", &[("w:val", "18")])?;
+        write_empty(
+            &mut w,
+            "w:lang",
+            &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")],
+        )?;
         end_el(&mut w, "w:rPr")?;
         write_text_el(&mut w, "w:t", &[("xml:space", "preserve")], hdr_text)?;
         end_el(&mut w, "w:r")?;
@@ -135,65 +140,13 @@ pub(super) fn build_header_xml_with_text(
     finish_writer(w)
 }
 
-fn write_field_code(
+fn write_footer_rpr(
     w: &mut Writer<Cursor<Vec<u8>>>,
-    instr: &str,
-    placeholder: &str,
     font_zh: &str,
     font_en: &str,
     color: &str,
+    half_pt: &str,
 ) -> Result<(), String> {
-    let write_rpr = |w: &mut Writer<Cursor<Vec<u8>>>| -> Result<(), String> {
-        start_el(w, "w:rPr", &[])?;
-        write_empty(
-            w,
-            "w:rFonts",
-            &[
-                ("w:ascii", font_en),
-                ("w:hAnsi", font_en),
-                ("w:eastAsia", font_zh),
-            ],
-        )?;
-        write_empty(w, "w:color", &[("w:val", color)])?;
-        write_empty(w, "w:sz", &[("w:val", "18")])?;
-        write_empty(w, "w:szCs", &[("w:val", "18")])?;
-        end_el(w, "w:rPr")
-    };
-
-    start_el(w, "w:r", &[])?;
-    write_rpr(w)?;
-    write_empty(w, "w:fldChar", &[("w:fldCharType", "begin")])?;
-    end_el(w, "w:r")?;
-
-    start_el(w, "w:r", &[])?;
-    write_rpr(w)?;
-    write_text_el(w, "w:instrText", &[("xml:space", "preserve")], instr)?;
-    end_el(w, "w:r")?;
-
-    start_el(w, "w:r", &[])?;
-    write_rpr(w)?;
-    write_empty(w, "w:fldChar", &[("w:fldCharType", "separate")])?;
-    end_el(w, "w:r")?;
-
-    start_el(w, "w:r", &[])?;
-    write_rpr(w)?;
-    write_text_el(w, "w:t", &[], placeholder)?;
-    end_el(w, "w:r")?;
-
-    start_el(w, "w:r", &[])?;
-    write_rpr(w)?;
-    write_empty(w, "w:fldChar", &[("w:fldCharType", "end")])?;
-    end_el(w, "w:r")
-}
-
-fn write_footer_text_run(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    text: &str,
-    font_zh: &str,
-    font_en: &str,
-    color: &str,
-) -> Result<(), String> {
-    start_el(w, "w:r", &[])?;
     start_el(w, "w:rPr", &[])?;
     write_empty(
         w,
@@ -205,9 +158,57 @@ fn write_footer_text_run(
         ],
     )?;
     write_empty(w, "w:color", &[("w:val", color)])?;
-    write_empty(w, "w:sz", &[("w:val", "18")])?;
-    write_empty(w, "w:szCs", &[("w:val", "18")])?;
-    end_el(w, "w:rPr")?;
+    write_empty(w, "w:sz", &[("w:val", half_pt)])?;
+    write_empty(w, "w:szCs", &[("w:val", half_pt)])?;
+    write_empty(w, "w:lang", &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")])?;
+    end_el(w, "w:rPr")
+}
+
+fn write_field_code(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    instr: &str,
+    placeholder: &str,
+    font_zh: &str,
+    font_en: &str,
+    color: &str,
+    half_pt: &str,
+) -> Result<(), String> {
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
+    write_empty(w, "w:fldChar", &[("w:fldCharType", "begin")])?;
+    end_el(w, "w:r")?;
+
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
+    write_text_el(w, "w:instrText", &[("xml:space", "preserve")], instr)?;
+    end_el(w, "w:r")?;
+
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
+    write_empty(w, "w:fldChar", &[("w:fldCharType", "separate")])?;
+    end_el(w, "w:r")?;
+
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
+    write_text_el(w, "w:t", &[], placeholder)?;
+    end_el(w, "w:r")?;
+
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
+    write_empty(w, "w:fldChar", &[("w:fldCharType", "end")])?;
+    end_el(w, "w:r")
+}
+
+fn write_footer_text_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    text: &str,
+    font_zh: &str,
+    font_en: &str,
+    color: &str,
+    half_pt: &str,
+) -> Result<(), String> {
+    start_el(w, "w:r", &[])?;
+    write_footer_rpr(w, font_zh, font_en, color, half_pt)?;
     write_text_el(w, "w:t", &[("xml:space", "preserve")], text)?;
     end_el(w, "w:r")
 }
@@ -216,48 +217,122 @@ pub(super) fn build_footer_xml_with_opts(
     style: &StyleProfile,
     text: Option<&str>,
     show_page_number: bool,
+    is_even_page: bool,
 ) -> Result<Vec<u8>, String> {
     let mut w = new_writer();
     write_xml_decl(&mut w)?;
     start_el(&mut w, "w:ftr", &[("xmlns:w", W_NS)])?;
 
     let hf = &style.header_footer;
-    let font_zh = &style.typography.body.font_zh;
-    let font_en = &style.typography.body.font_en;
+    let body_font_zh = &style.typography.body.font_zh;
+    let body_font_en = &style.typography.body.font_en;
+    let custom_pn_font = hf
+        .page_number_font
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let pn_font_zh = custom_pn_font.unwrap_or(body_font_zh);
+    let pn_font_en = custom_pn_font.unwrap_or(body_font_en);
+    let pn_half_pt = pt_to_half_pt(hf.page_number_size_pt.unwrap_or(9.0).max(1.0)).to_string();
     let color = clean_hex(&style.colors.muted, "64748B");
     let effective_text = text.map(str::trim).filter(|s| !s.is_empty());
+
+    let effective_align = if is_even_page {
+        if show_page_number {
+            hf.even_page_number_align
+                .as_deref()
+                .or(hf.even_footer_align.as_deref())
+                .unwrap_or(&hf.page_number_align)
+        } else {
+            hf.even_footer_align
+                .as_deref()
+                .or(hf.even_page_number_align.as_deref())
+                .unwrap_or(&hf.page_number_align)
+        }
+    } else {
+        hf.page_number_align.as_str()
+    };
 
     if show_page_number || effective_text.is_some() {
         start_el(&mut w, "w:p", &[])?;
         start_el(&mut w, "w:pPr", &[])?;
-        write_empty(
-            &mut w,
-            "w:jc",
-            &[("w:val", map_align(&hf.page_number_align))],
-        )?;
+        write_empty(&mut w, "w:jc", &[("w:val", map_align(effective_align))])?;
         end_el(&mut w, "w:pPr")?;
 
         if let Some(ftr_text) = effective_text {
-            write_footer_text_run(&mut w, ftr_text, font_zh, font_en, &color)?;
+            write_footer_text_run(&mut w, ftr_text, body_font_zh, body_font_en, &color, "18")?;
             if show_page_number {
-                write_footer_text_run(&mut w, "    ", font_zh, font_en, &color)?;
+                write_footer_text_run(&mut w, "    ", body_font_zh, body_font_en, &color, "18")?;
             }
         }
 
         if show_page_number {
             match hf.page_number_format.as_str() {
                 "dash" => {
-                    write_footer_text_run(&mut w, "— ", font_zh, font_en, &color)?;
-                    write_field_code(&mut w, " PAGE ", "1", font_zh, font_en, &color)?;
-                    write_footer_text_run(&mut w, " —", font_zh, font_en, &color)?;
+                    write_footer_text_run(
+                        &mut w,
+                        "— ",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
+                    write_field_code(
+                        &mut w,
+                        " PAGE ",
+                        "1",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
+                    write_footer_text_run(
+                        &mut w,
+                        " —",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
                 }
                 "of_total" => {
-                    write_field_code(&mut w, " PAGE ", "1", font_zh, font_en, &color)?;
-                    write_footer_text_run(&mut w, " / ", font_zh, font_en, &color)?;
-                    write_field_code(&mut w, " NUMPAGES ", "1", font_zh, font_en, &color)?;
+                    write_field_code(
+                        &mut w,
+                        " PAGE ",
+                        "1",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
+                    write_footer_text_run(
+                        &mut w,
+                        " / ",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
+                    write_field_code(
+                        &mut w,
+                        " NUMPAGES ",
+                        "1",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
                 }
                 _ => {
-                    write_field_code(&mut w, " PAGE ", "1", font_zh, font_en, &color)?;
+                    write_field_code(
+                        &mut w,
+                        " PAGE ",
+                        "1",
+                        pn_font_zh,
+                        pn_font_en,
+                        &color,
+                        &pn_half_pt,
+                    )?;
                 }
             }
         }

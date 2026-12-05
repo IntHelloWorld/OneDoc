@@ -323,11 +323,15 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             "word/header2.xml",
             "word/footer2.xml",
             "word/header3.xml",
-            "word/header4.xml",
             "word/footer3.xml",
-            "word/header5.xml",
+            "word/header4.xml",
             "word/footer4.xml",
+            "word/footer5.xml",
+            "word/header5.xml",
+            "word/footer6.xml",
             "word/settings.xml",
+            "word/theme/theme1.xml",
+            "word/fontTable.xml",
             "word/media/image1.png",
             "word/media/image2.png",
             "word/document.xml",
@@ -346,17 +350,28 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
     let styles_xml = read_xml(&entries, "word/styles.xml");
     let num_xml = read_xml(&entries, "word/numbering.xml");
     let settings_xml = read_xml(&entries, "word/settings.xml");
+    let theme_xml = read_xml(&entries, "word/theme/theme1.xml");
+    let font_table_xml = read_xml(&entries, "word/fontTable.xml");
     let doc_xml = read_xml(&entries, "word/document.xml");
 
     assert!(ct_xml.contains("Extension=\"png\" ContentType=\"image/png\""));
     assert!(ct_xml.contains("PartName=\"/word/settings.xml\""));
+    assert!(ct_xml.contains("PartName=\"/word/theme/theme1.xml\""));
+    assert!(ct_xml.contains("PartName=\"/word/fontTable.xml\""));
     assert!(rels_xml.contains("Target=\"media/image1.png\""));
     assert!(rels_xml.contains("Target=\"media/image2.png\""));
     assert!(rels_xml.contains("Target=\"settings.xml\""));
+    assert!(rels_xml.contains("Target=\"theme/theme1.xml\""));
+    assert!(rels_xml.contains("Target=\"fontTable.xml\""));
 
-    // settings.xml must include BOTH evenAndOddHeaders and updateFields (for TOC)
+    // settings.xml must include compatibilityMode="15", evenAndOddHeaders, and updateFields (for TOC)
+    assert!(settings_xml.contains("w:name=\"compatibilityMode\""));
+    assert!(settings_xml.contains("w:val=\"15\""));
     assert!(settings_xml.contains("<w:evenAndOddHeaders/>"));
     assert!(settings_xml.contains("<w:updateFields w:val=\"true\"/>"));
+    assert!(theme_xml.contains("<a:theme "));
+    assert!(font_table_xml.contains("w:name=\"Consolas\""));
+    assert!(styles_xml.contains("<w:lang w:val=\"en-US\" w:eastAsia=\"zh-CN\"/>"));
 
     // styles.xml must register custom OneDoc roles
     for style_id in [
@@ -382,19 +397,20 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
     assert!(num_xml.contains("w:numId=\"3\""));
     assert!(num_xml.contains("<w:startOverride w:val=\"1\"/>"));
 
-    // Header/Footer content verification (including empty clear override on Section 1)
+    // Header/Footer content verification (including empty clear override on Section 1 and odd/even alignments)
     assert!(read_xml(&entries, "word/header1.xml").contains("前置节页眉"));
     assert!(read_xml(&entries, "word/footer1.xml").contains("前置节页脚"));
     assert!(read_xml(&entries, "word/header2.xml").contains("首页专属页眉"));
     assert!(read_xml(&entries, "word/footer2.xml").contains("首页专属页脚"));
     assert!(read_xml(&entries, "word/header3.xml").contains("全局偶数页眉"));
+    assert!(read_xml(&entries, "word/footer3.xml").contains("<w:jc w:val=\"left\"/>"));
     assert!(
         !read_xml(&entries, "word/header4.xml").contains("全局默认页眉"),
         "Section 1 header_text=Some(\"\") must override global default header"
     );
     assert!(read_xml(&entries, "word/header5.xml").contains("全局默认页眉"));
     assert!(
-        !read_xml(&entries, "word/footer4.xml").contains("PAGE"),
+        !read_xml(&entries, "word/footer6.xml").contains("PAGE"),
         "Section 2 page_number_style=none must omit PAGE field"
     );
 

@@ -10,6 +10,18 @@ pub struct PageSetup {
     pub margin_bottom_mm: f64,
     pub margin_left_mm: f64,
     pub margin_right_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_grid_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_grid_line_pitch_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_grid_char_space_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_distance_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_distance_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gutter_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +45,14 @@ pub struct HeaderFooterConfig {
     pub first_page_header_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_page_footer_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub even_footer_align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub even_page_number_align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_size_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_font: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

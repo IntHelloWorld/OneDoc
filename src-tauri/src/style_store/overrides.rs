@@ -30,15 +30,29 @@ pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
         1 => tokens[0] == "schemaVersion",
         2 => {
-            (tokens[0] == "headerFooter"
+            (tokens[0] == "page"
                 && matches!(
                     tokens[1].as_str(),
-                    "differentFirstPage"
-                        | "differentOddEven"
-                        | "evenHeaderText"
-                        | "firstPageHeaderText"
-                        | "firstPageFooterText"
+                    "docGridType"
+                        | "docGridLinePitchPt"
+                        | "docGridCharSpacePt"
+                        | "headerDistanceMm"
+                        | "footerDistanceMm"
+                        | "gutterMm"
                 ))
+                || (tokens[0] == "headerFooter"
+                    && matches!(
+                        tokens[1].as_str(),
+                        "differentFirstPage"
+                            | "differentOddEven"
+                            | "evenHeaderText"
+                            | "firstPageHeaderText"
+                            | "firstPageFooterText"
+                            | "evenFooterAlign"
+                            | "evenPageNumberAlign"
+                            | "pageNumberSizePt"
+                            | "pageNumberFont"
+                    ))
                 || (tokens[0] == "numbering"
                     && matches!(
                         tokens[1].as_str(),

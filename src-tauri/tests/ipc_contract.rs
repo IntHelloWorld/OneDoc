@@ -84,6 +84,12 @@ fn golden_style_profile() -> StyleProfile {
             margin_bottom_mm: 35.0,
             margin_left_mm: 28.0,
             margin_right_mm: 26.0,
+            doc_grid_type: None,
+            doc_grid_line_pitch_pt: None,
+            doc_grid_char_space_pt: None,
+            header_distance_mm: None,
+            footer_distance_mm: None,
+            gutter_mm: None,
         },
         header_footer: HeaderFooterConfig {
             show_header: false,
@@ -97,8 +103,12 @@ fn golden_style_profile() -> StyleProfile {
             different_first_page: Some(false),
             different_odd_even: None,
             even_header_text: None,
+            even_footer_align: None,
+            even_page_number_align: None,
             first_page_header_text: None,
             first_page_footer_text: None,
+            page_number_size_pt: None,
+            page_number_font: None,
         },
         colors: ColorPalette {
             primary: "#CC0000".to_string(),
@@ -855,4 +865,68 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
     let watch_err_val = serde_json::to_value(&watch_err_ev).unwrap();
     assert_eq!(watch_err_val["watchId"], 7);
     assert_eq!(watch_err_val["kind"], "watcher_error");
+
+    // G1 zero-null & dual-case round-trip check for docGrid, pgMar distances, and even footer options
+    let mut extended_style = golden_style_profile();
+    let baseline_json = serde_json::to_string(&extended_style).unwrap();
+    for omitted in [
+        "docGridType",
+        "docGridLinePitchPt",
+        "docGridCharSpacePt",
+        "headerDistanceMm",
+        "footerDistanceMm",
+        "gutterMm",
+        "evenFooterAlign",
+        "evenPageNumberAlign",
+        "pageNumberSizePt",
+        "pageNumberFont",
+    ] {
+        assert!(
+            !baseline_json.contains(omitted),
+            "omitted optional key {omitted} must not serialize when None"
+        );
+    }
+    extended_style.page.doc_grid_type = Some("linesAndChars".to_string());
+    extended_style.page.doc_grid_line_pitch_pt = Some(15.6);
+    extended_style.page.doc_grid_char_space_pt = Some(1.25);
+    extended_style.page.header_distance_mm = Some(15.0);
+    extended_style.page.footer_distance_mm = Some(17.5);
+    extended_style.page.gutter_mm = Some(5.0);
+    extended_style.header_footer.even_footer_align = Some("left".to_string());
+    extended_style.header_footer.even_page_number_align = Some("left".to_string());
+    extended_style.header_footer.page_number_size_pt = Some(14.0);
+    extended_style.header_footer.page_number_font = Some("宋体".to_string());
+    let ext_val = serde_json::to_value(&extended_style).unwrap();
+    assert_eq!(ext_val["page"]["docGridType"], "linesAndChars");
+    assert_eq!(ext_val["page"]["docGridLinePitchPt"], 15.6);
+    assert_eq!(ext_val["page"]["docGridCharSpacePt"], 1.25);
+    assert_eq!(ext_val["page"]["headerDistanceMm"], 15.0);
+    assert_eq!(ext_val["page"]["footerDistanceMm"], 17.5);
+    assert_eq!(ext_val["page"]["gutterMm"], 5.0);
+    assert_eq!(ext_val["headerFooter"]["evenFooterAlign"], "left");
+    assert_eq!(ext_val["headerFooter"]["evenPageNumberAlign"], "left");
+    assert_eq!(ext_val["headerFooter"]["pageNumberSizePt"], 14.0);
+    assert_eq!(ext_val["headerFooter"]["pageNumberFont"], "宋体");
+    let ext_rt: StyleProfile =
+        serde_json::from_value(ext_val.clone()).expect("round-trip extended StyleProfile");
+    assert_eq!(serde_json::to_value(&ext_rt).unwrap(), ext_val);
+    assert_eq!(ext_rt.page.doc_grid_type.as_deref(), Some("linesAndChars"));
+    assert_eq!(ext_rt.page.doc_grid_line_pitch_pt, Some(15.6));
+    assert_eq!(ext_rt.page.doc_grid_char_space_pt, Some(1.25));
+    assert_eq!(ext_rt.page.header_distance_mm, Some(15.0));
+    assert_eq!(ext_rt.page.footer_distance_mm, Some(17.5));
+    assert_eq!(ext_rt.page.gutter_mm, Some(5.0));
+    assert_eq!(
+        ext_rt.header_footer.even_footer_align.as_deref(),
+        Some("left")
+    );
+    assert_eq!(
+        ext_rt.header_footer.even_page_number_align.as_deref(),
+        Some("left")
+    );
+    assert_eq!(ext_rt.header_footer.page_number_size_pt, Some(14.0));
+    assert_eq!(
+        ext_rt.header_footer.page_number_font.as_deref(),
+        Some("宋体")
+    );
 }

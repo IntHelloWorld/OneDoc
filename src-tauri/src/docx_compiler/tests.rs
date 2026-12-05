@@ -1008,3 +1008,263 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
     assert_eq!(top_elems[tbl_nocap_span.elem_range.start].0, "w:tbl");
     assert_eq!(top_elems[tbl_nocap_span.elem_range.start + 1].0, "w:p");
 }
+
+#[test]
+fn test_baseline_ooxml_parts_compatibility_lang_and_font_table() {
+    use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::style_store::presets::preset_modern_report;
+    use std::io::Cursor;
+    use zip::ZipArchive;
+
+    let mut style = preset_modern_report();
+    style.header_footer.different_odd_even = None;
+    let doc = DocDocument {
+        id: "doc-baseline-ooxml".to_string(),
+        title: "OOXML 基线测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("基线文本")],
+            indent: None,
+            align: None,
+        }],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile baseline ooxml docx");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("open zip");
+
+    let mut names = Vec::new();
+    for i in 0..archive.len() {
+        names.push(archive.by_index(i).unwrap().name().to_string());
+    }
+    assert!(names.contains(&"word/settings.xml".to_string()));
+    assert!(names.contains(&"word/theme/theme1.xml".to_string()));
+    assert!(names.contains(&"word/fontTable.xml".to_string()));
+
+    let ct_xml = read_zip_string(&mut archive, "[Content_Types].xml");
+    let rels_xml = read_zip_string(&mut archive, "word/_rels/document.xml.rels");
+    let settings_xml = read_zip_string(&mut archive, "word/settings.xml");
+    let theme_xml = read_zip_string(&mut archive, "word/theme/theme1.xml");
+    let font_table_xml = read_zip_string(&mut archive, "word/fontTable.xml");
+    let styles_xml = read_zip_string(&mut archive, "word/styles.xml");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+
+    assert!(ct_xml.contains("PartName=\"/word/settings.xml\""));
+    assert!(ct_xml.contains("PartName=\"/word/theme/theme1.xml\""));
+    assert!(ct_xml.contains("PartName=\"/word/fontTable.xml\""));
+    assert!(rels_xml.contains("Target=\"settings.xml\""));
+    assert!(rels_xml.contains("Target=\"theme/theme1.xml\""));
+    assert!(rels_xml.contains("Target=\"fontTable.xml\""));
+
+    // compatibilityMode="15" is emitted unconditionally; evenAndOddHeaders & updateFields remain conditional
+    assert!(settings_xml.contains("w:name=\"compatibilityMode\""));
+    assert!(settings_xml.contains("w:uri=\"http://schemas.microsoft.com/office/word/2013/wordml\""));
+    assert!(settings_xml.contains("w:val=\"15\""));
+    assert!(!settings_xml.contains("<w:evenAndOddHeaders/>"));
+    assert!(!settings_xml.contains("<w:updateFields"));
+
+    assert!(theme_xml.contains("<a:theme "));
+    assert!(theme_xml.contains("<a:fontScheme"));
+    assert!(font_table_xml.contains("w:name=\"Consolas\""));
+    assert!(font_table_xml.contains(&format!("w:name=\"{}\"", style.typography.body.font_zh)));
+    assert!(font_table_xml.contains(&format!("w:name=\"{}\"", style.typography.body.font_en)));
+
+    // DocDefaults & explicit runs carry w:lang w:val="en-US" w:eastAsia="zh-CN"
+    assert!(styles_xml.contains("<w:lang w:val=\"en-US\" w:eastAsia=\"zh-CN\"/>"));
+    assert!(doc_xml.contains("<w:lang w:val=\"en-US\" w:eastAsia=\"zh-CN\"/>"));
+}
+
+#[test]
+fn test_sect_pr_schema_order_configurable_pg_mar_and_doc_grid() {
+    use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::style_store::presets::preset_modern_report;
+    use std::io::Cursor;
+    use zip::ZipArchive;
+
+    let mut style = preset_modern_report();
+    style.header_footer.show_header = true;
+    style.header_footer.header_text = "测试页眉".to_string();
+    style.header_footer.different_first_page = Some(true);
+    style.page.header_distance_mm = Some(15.0);
+    style.page.footer_distance_mm = Some(17.5);
+    style.page.gutter_mm = Some(10.0);
+    style.page.doc_grid_type = Some("linesAndChars".to_string());
+    style.page.doc_grid_line_pitch_pt = Some(15.6);
+    style.page.doc_grid_char_space_pt = Some(1.5);
+
+    let doc = DocDocument {
+        id: "doc-docgrid".to_string(),
+        title: "网格与页边距测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Paragraph {
+                id: "p0".to_string(),
+                runs: vec![TextRun::plain("前置内容")],
+                indent: None,
+                align: None,
+            },
+            DocBlock::SectionBreak {
+                id: "sb1".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(true),
+                header_text: None,
+                footer_text: None,
+                label: Some("网格节".to_string()),
+            },
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("内容")],
+                indent: None,
+                align: None,
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile linesAndChars docGrid");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("open zip");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+
+    // 15mm -> 850 twips, 17.5mm -> 992 twips, 10mm -> 567 twips
+    assert!(doc_xml.contains("w:header=\"850\" w:footer=\"992\" w:gutter=\"567\""));
+    // 15.6pt -> 312 twips; 1.5pt -> 6144 (1/4096 pt units)
+    assert!(doc_xml.contains(
+        "<w:docGrid w:type=\"linesAndChars\" w:linePitch=\"312\" w:charSpace=\"6144\"/>"
+    ));
+
+    // Verify strict CT_SectPr child order: headerReference -> footerReference -> type -> pgSz -> pgMar -> pgNumType -> titlePg -> docGrid
+    let sect_start = doc_xml.rfind("<w:sectPr>").unwrap();
+    let sect_xml = &doc_xml[sect_start..];
+    let pos_hdr = sect_xml.find("<w:headerReference").unwrap();
+    let pos_ftr = sect_xml.find("<w:footerReference").unwrap();
+    let pos_type = sect_xml.find("<w:type").unwrap();
+    let pos_sz = sect_xml.find("<w:pgSz").unwrap();
+    let pos_mar = sect_xml.find("<w:pgMar").unwrap();
+    let pos_num = sect_xml.find("<w:pgNumType").unwrap();
+    let pos_title_pg = sect_xml.find("<w:titlePg").unwrap();
+    let pos_grid = sect_xml.find("<w:docGrid").unwrap();
+    assert!(
+        pos_hdr < pos_ftr
+            && pos_ftr < pos_type
+            && pos_type < pos_sz
+            && pos_sz < pos_mar
+            && pos_mar < pos_num
+            && pos_num < pos_title_pg
+            && pos_title_pg < pos_grid,
+        "CT_SectPr child order violated: {sect_xml}"
+    );
+
+    // "none" maps to OOXML w:type="default"
+    style.page.doc_grid_type = Some("none".to_string());
+    style.page.doc_grid_line_pitch_pt = Some(20.0);
+    style.page.doc_grid_char_space_pt = None;
+    let bytes_none = compile_docx_bytes(&doc, &style).expect("compile default docGrid");
+    let mut archive_none = ZipArchive::new(Cursor::new(bytes_none)).expect("open none zip");
+    let doc_xml_none = read_zip_string(&mut archive_none, "word/document.xml");
+    assert!(doc_xml_none.contains("<w:docGrid w:type=\"default\" w:linePitch=\"400\"/>"));
+}
+
+#[test]
+fn test_at_least_line_spacing_in_styles_and_paragraphs() {
+    use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::style_store::presets::preset_modern_report;
+    use std::io::Cursor;
+    use zip::ZipArchive;
+
+    let mut style = preset_modern_report();
+    style.typography.body.line_spacing_rule = "atLeast".to_string();
+    style.typography.body.line_spacing_value = 24.0;
+    style.typography.h1.line_spacing_rule = "atLeast".to_string();
+    style.typography.h1.line_spacing_value = 30.0;
+
+    let doc = DocDocument {
+        id: "doc-atleast".to_string(),
+        title: "最小行距测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "章节标题".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("最小行距正文")],
+                indent: None,
+                align: None,
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile atLeast docx");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("open zip");
+    let styles_xml = read_zip_string(&mut archive, "word/styles.xml");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+
+    assert!(
+        styles_xml.contains("w:line=\"480\" w:lineRule=\"atLeast\""),
+        "Normal style must map 24pt atLeast to 480 twips: {styles_xml}"
+    );
+    assert!(
+        styles_xml.contains("w:line=\"600\" w:lineRule=\"atLeast\""),
+        "Heading1 style must map 30pt atLeast to 600 twips: {styles_xml}"
+    );
+    assert!(
+        doc_xml.contains("w:line=\"480\" w:lineRule=\"atLeast\""),
+        "Paragraph direct pPr must emit w:line=\"480\" w:lineRule=\"atLeast\""
+    );
+    assert!(
+        doc_xml.contains("w:line=\"600\" w:lineRule=\"atLeast\""),
+        "Heading direct pPr must emit w:line=\"600\" w:lineRule=\"atLeast\""
+    );
+}
+
+#[test]
+fn test_gbt9704_preset_odd_even_footers_and_page_number_typography() {
+    use crate::models::{DocBlock, DocDocument, TextRun};
+    use crate::style_store::presets::preset_gov_gbt9704;
+    use std::io::Cursor;
+    use zip::ZipArchive;
+
+    let style = preset_gov_gbt9704();
+    let doc = DocDocument {
+        id: "doc-gbt9704-footer".to_string(),
+        title: "公文页码奇偶对齐测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("公文正文")],
+            indent: None,
+            align: None,
+        }],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile gbt9704 docx");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("open zip");
+    let settings_xml = read_zip_string(&mut archive, "word/settings.xml");
+    let odd_ftr = read_zip_string(&mut archive, "word/footer1.xml");
+    let even_ftr = read_zip_string(&mut archive, "word/footer2.xml");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+
+    assert!(settings_xml.contains("<w:evenAndOddHeaders/>"));
+    assert!(doc_xml.contains("w:type=\"even\""));
+    // Odd/default footer: right-aligned, 14pt (28 half-pt), 宋体, em-dash wrap, zh-CN lang
+    assert!(odd_ftr.contains("<w:jc w:val=\"right\"/>"));
+    assert!(odd_ftr.contains("<w:sz w:val=\"28\"/>"));
+    assert!(odd_ftr.contains("w:eastAsia=\"宋体\""));
+    assert!(odd_ftr.contains("<w:lang w:val=\"en-US\" w:eastAsia=\"zh-CN\"/>"));
+    assert!(odd_ftr.contains("— "));
+    assert!(odd_ftr.contains("PAGE"));
+    // Even footer: left-aligned, 14pt (28 half-pt), 宋体
+    assert!(even_ftr.contains("<w:jc w:val=\"left\"/>"));
+    assert!(even_ftr.contains("<w:sz w:val=\"28\"/>"));
+    assert!(even_ftr.contains("w:eastAsia=\"宋体\""));
+}
