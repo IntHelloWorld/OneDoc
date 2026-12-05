@@ -33,7 +33,7 @@
 | `IN_PROGRESS` | 仅 `T0Y` | 已有会话/开发者认领实施；`BOARD.md` 认领列必须写明认领者/会话/分支标识，且 `T0Y` 的 `Handoff` 已填入接力信息 |
 | `BLOCKED` | 仅 `T0Y` | 因外部依赖、门禁失败、环境受阻或待裁决挂起；必须同步在 `Handoff` 中写清 `Blocker` 与解阻条件 |
 | `IN_REVIEW` | 仅 `T0Y` | 代码与本地门禁已通过（包含在**隔离分支或独立工作区完成提交但尚未合入主目标分支**的阶段，或 `[spike]` 实测结论已写入对应 `T0Y-*.md`），等待审查、合入主干或桌面实机验收 |
-| `DONE` | 仅 `T0Y` | 必须满足：**代码已合入主工作区目标分支并完成约定验证门，且在 `BOARD.md` `认领 / 分支`（及 `T0Y` 日志）中记录最终落地 `<sha7> <提交标题>`**（严禁写入未合入或隔离分支的临时 SHA）；对 `[spike]` 而言，要求实测结论与 Go/No-Go 裁决已写入本 `T0Y-*.md` 并同步修订受影响的下游规格 |
+| `DONE` | 仅 `T0Y` | 必须满足：**代码已合入主工作区目标分支并完成约定验证门（含下述 Tier 0/1 分级桌面验收），且在 `BOARD.md` `认领 / 分支`（及 `T0Y` 日志）中记录最终落地 `<sha7> <提交标题>`**（严禁写入未合入或隔离分支的临时 SHA）；对 `[spike]` 而言，要求实测结论与 Go/No-Go 裁决已写入本 `T0Y-*.md` 并同步修订受影响的下游规格 |
 
 - **已归档依赖判定规则**：当某任务行依赖的上游 ID（例如 `E01-T05` 或 `E03`）已不在 `BOARD.md` 中时，检查 `.agent-tasks/archive/`——只要对应上游主任务目录已存在于 `archive/<YYYY-MM>-E0X-<slug>/`，该前置依赖即自动视为 `DONE`。
 
@@ -120,9 +120,22 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
 
 ---
 
-## 5. 隔离边界与机械门禁（`INV-4` + `INV-8`）
+## 5. 分级桌面功能验收与隔离边界（`INV-4` + `INV-8`）
 
-- **文档与运行期隔离**：
-  - `scripts/verify-docs.mjs` 通过 `SKIP_WALK_DIRS` 跳过 `.agent-tasks/`（使其不受英文文档 `INV-7` 约束）；同时 `INV-4` **机械禁止**公开受跟踪文档（`AGENTS.md`、`README.md`、`docs/**`）使用相对 Markdown 链接指向 `.agent-tasks/`（仅允许行内反引号引用）。
-  - `src-tauri/src/workspace/rules.rs` 的 `should_ignore` 对所有 `.` 开头隐藏目录统一跳过，天然隔离 `.agent-tasks/`。
+### 5.1 三级桌面功能与视觉验收触发门槛
+
+所有自动化门禁与桌面实机验收规约以 [DEVELOPMENT_AND_TESTING.md](../docs/guides/DEVELOPMENT_AND_TESTING.md) 第 4 节为唯一技术 SSOT：
+
+| 验收层级 | 适用范围 | 强制执行门槛 | 账本留痕要求 |
+| :--- | :--- | :--- | :--- |
+| **Tier 0** | 纯后端、`[refactor]`、`[spike]`、`[docs]`、`[chore]`、`[test]` 等无可见 UI/IPC 体验变更的子任务 | 仅跑 `npm run verify`（无需启动 `tauri dev`） | `T0Y` 日志记录 `npm run verify` 结果 |
+| **Tier 1** | 触及 React UI、预览管线或端到端 UI↔IPC 交互的 `[feat]` / `[fix]` 子任务 | `npm run verify` + 针对本次改动路径的 `npm run tauri dev` WebView2 CDP 定向界面验收（无损 PNG + 关键交互帧 + 零 console/IPC 错误） | 产物存本地 `.agent-acceptance/<YYYY-MM-DD>-<TASK-ID>/`；仅将文字结论写入 `T0Y` 进度日志后方可标 `DONE` |
+| **Tier 2** | **主任务（Epic）归档前置门**（执行 `git mv` 移入 `archive/` 前必过） | `npm run verify` + 完整 `npm run tauri dev` 全链路录屏（`.webm`/连续帧）+ 关键节点无损 PNG 截图 + 对应 12 步冒烟与 Word/WPS 实机排版核验 | 产物存本地 `.agent-acceptance/<YYYY-MM-DD>-<EPIC-ID>/`；将文字验收结论记入工作区/交接日志并向用户展示关键截图后方可执行归档 |
+
+### 5.2 隔离边界与机械门禁（`INV-4` + `INV-8`）
+
+- **文档、验收产物与运行期隔离**：
+  - 本地桌面验收产物（`.agent-acceptance/<YYYY-MM-DD>-<ID>/` 下的 `.webm` 录屏、`.png` 截图、`console.log`、`report.md` 与临时 `workspace/`）**已列入 `.gitignore` 严禁提交进 Git**；`.agent-tasks/` 仅记录文字版验收结论，严禁将截图/视频二进制拷入受跟踪目录。
+  - `scripts/verify-docs.mjs` 通过 `SKIP_WALK_DIRS` 跳过 `.agent-tasks/` 与 `.agent-acceptance/`（不受英文文档 `INV-7` 约束）；同时 `INV-4` **机械禁止**公开受跟踪文档（`AGENTS.md`、`README.md`、`docs/**`）使用相对 Markdown 链接指向 `.agent-tasks/` 或 `.agent-acceptance/`（仅允许行内反引号引用）。
+  - `src-tauri/src/workspace/rules.rs` 的 `should_ignore` 对所有 `.` 开头隐藏目录统一跳过，天然隔离 `.agent-tasks/` 与 `.agent-acceptance/`。
 - **结构、分支纪律与 Git SHA 祖先门禁（`INV-8`）**：每次运行 `npm run check:docs` 与 `npm run verify` 时，[verify-docs.mjs](../scripts/verify-docs.mjs) 的 `INV-8` 自动校验：`BOARD.md` 单表与枚举合法性、`active/` 与看板行一一对应、`EPIC.md`/`T0Y` 无动态状态字段冗余、全部前置依赖在 `BOARD.md` 或 `archive/` 可闭合解析、工作区内部链接无断链，以及在存在 Git 仓库时校验所有非 `[spike]` `DONE` 行的落地 SHA 确实位于 `HEAD` 祖先历史之中、且当前若处于非 `main` 分支不得提交 `.agent-tasks/` 改动。
