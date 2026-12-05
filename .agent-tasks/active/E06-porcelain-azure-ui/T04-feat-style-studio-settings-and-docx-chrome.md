@@ -46,23 +46,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `StyleStudioModal`、`SettingsModal` 及外部 `.docx`/`.pdf` Chrome 全面对齐 Porcelain Azure v2（无纯黑主按钮、无 `<Sparkles>`、无旧紫蓝渐变）。
-- [ ] 运行 `npm run verify` 全绿。
-- [ ] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（验证样式工作室预览与保存、设置弹窗三通道切换与测试连接、嵌套 `StyleRoleMappingModal` 与 `Escape` 逐层关闭行为），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T04/`。
+- [x] `StyleStudioModal`、`SettingsModal` 及外部 `.docx`/`.pdf` Chrome 全面对齐 Porcelain Azure v2（无纯黑主按钮、无 `<Sparkles>`、无旧紫蓝渐变）。
+- [x] 运行 `npm run verify` 全绿。
+- [x] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（验证样式工作室预览与保存、设置弹窗三通道切换与测试连接、嵌套 `StyleRoleMappingModal` 与 `Escape` 逐层关闭行为），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T04/`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:t04-modals`（Coordinator `bffaf1d3`）
-- **Claimed At**：`2026-12-06T01:35:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e06-t04-modals-and-docx-chrome` / `e158486` / `swarm share`
-- **Modified / Uncommitted**：主仓库仅挂起看板认领状态；业务代码在 `t04-modals` share worktree 并行实施中
-- **Last Green Command**：`npm run verify` on `main` (`e158486`)
-- **Blocker**：-
-- **Next First Action**：`t04-modals` 完成 `StyleStudioModal`、`SettingsModal` 与外部 `.docx`/`.pdf` 工具栏/弹窗焕新及测试后，交 `verifier` 执行全量 `npm run verify` 与 Tier 1 CDP 验收。
+- **Claimant / Session**：`DONE (3de441e)`
+- **Claimed At**：`2026-12-06T02:09:20+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`3de441e` from `2c1487e`, `0992ca2` + `3de441e`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 WebView2 CDP（PASS，证据存 `.agent-acceptance/2026-12-06-E06-T04/`）
+- **Blocker**：无
+- **Next First Action**：`E06-T01`–`E06-T04` 全部落地 `main`，进入 `E06` **Tier 2** 全链路桌面视觉验收与归档。
 - **Decisions**：`T04` 可与 `T03` 在各自独立 worktree 并行推进，互不修改同一文件；合并 `T04` 后即可安排 `E06` 的 Tier 2 全链路视觉验收与归档。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E06-porcelain-azure-ui` 展开）。
+- `2026-12-06`：完成 `StyleStudioModal`、`SettingsModal`（含 `ProviderMicroIcon` 几何厂商微标、4 档思考深度控制器与真实本地配置说明）、外部 `.docx`/`.pdf` Chrome、`LiveOdDocxChrome` 与 `UnsavedChangesModal` 焕新及宽度覆写修复（`0992ca2` + `3de441e [fix] enforce SettingsModal and DocxConvertModal width overrides`）并落地 `main`（同时于 `51f950d` 同步登记 `ProviderMicroIcon.tsx` 至 `FRONTEND_AND_STATE.md`）。`npm run verify` 全绿（36 Vitest 文件 / 242 测试、33 Sidecar + RPC smoke、53 集成测试、180 模块 `check:cycles` 0 环/0 违规、144 Rust 单元 + 16 契约套件、clippy 0 警告、`check:docs` `INV-1`–`INV-8` 全通）；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`1440x900`）验证 `StyleStudioModal` + 嵌套 `StyleRoleMappingModal` `Escape` 逐层关闭、`940px` `SettingsModal` 及外部 `.docx`/`.pdf` Chrome 全部通过、0 JS/React/IPC 错误，证据存 `.agent-acceptance/2026-12-06-E06-T04/`。
