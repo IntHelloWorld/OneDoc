@@ -55,24 +55,25 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `TitleBar` 收敛为 44px 单行 6 簇结构，钴蓝 `导出 ▾` 拆分菜单与旧功能 100% 可用。
-- [ ] `OutlinePanel` 头部显示`重新编号`，画布右下角显示浮动状态胶囊且打印视图中自动隐藏（`.no-print`）。
-- [ ] 运行 `npm run verify` 全绿。
-- [ ] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（核查 `1440px` 与 `1280px` 窄屏顶栏、大纲切换、文件树 `@引用` 与导出菜单交互），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T02/`。
+- [x] `TitleBar` 收敛为 44px 单行 6 簇结构，钴蓝 `导出 ▾` 拆分菜单与旧功能 100% 可用。
+- [x] `OutlinePanel` 头部显示`重新编号`，画布右下角显示浮动状态胶囊且打印视图中自动隐藏（`.no-print`）。
+- [x] 运行 `npm run verify` 全绿。
+- [x] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向验收（核查 `1440px` 与 `1280px` 窄屏顶栏、大纲切换、文件树 `@引用` 与导出菜单交互），截图存 `.agent-acceptance/<YYYY-MM-DD>-E06-T02/`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
-- **Blocker**：-
-- **Next First Action**：待 `E06-T01` 合入 `main` 后切出 `task/e06-t02-titlebar-sidebar-canvas`，精读 `TitleBar.tsx`、`FileTreeSidebar.tsx`、`OutlinePanel.tsx` 与 `DocumentCanvas.tsx` 实施改造。
+- **Claimant / Session**：`DONE (1e0e30b)`
+- **Claimed At**：`2026-12-06T01:32:25+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`1e0e30b` from `c587ce3`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）+ Tier 1 WebView2 CDP（PASS，证据存 `.agent-acceptance/2026-12-06-E06-T02/`）
+- **Blocker**：无
+- **Next First Action**：`E06-T02` 已落地 `main`，下游并行任务 `E06-T03` 与 `E06-T04` 依赖已全部解除。
 - **Decisions**：`重新编号`归入 `OutlinePanel` 头部；`导出 .docx` / `导出 PDF` / `修订红线 .docx` 合并进顶部钴蓝拆分菜单 `导出 ▾`。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E06-porcelain-azure-ui` 展开）。
+- `2026-12-06`：完成 44px 六簇 `TitleBar` + `TitleBarPopovers`、去框化左侧栏（`重新编号`移入 `OutlinePanel` 头部、柔色格式微标）与 `DocumentCanvas` 右下角 28px 浮动状态胶囊（`.no-print`）改造并落地 `main`（`1e0e30b [feat] refactor 44px TitleBar, borderless sidebar, and floating canvas pill`）。`npm run verify` 全绿（32 Vitest 文件 / 229 测试、33 Sidecar + RPC smoke、53 集成测试、179 模块 `check:cycles` 0 环/0 违规、144 Rust 单元 + 16 契约套件、clippy 0 警告、`check:docs` `INV-1`–`INV-8` 全通）；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`1440x900` 与 `1280x800` 窄屏单行顶栏、拆分导出菜单、大纲重新编号、AI 面板折叠与 0 JS 异常）全部通过，证据存 `.agent-acceptance/2026-12-06-E06-T02/`。
