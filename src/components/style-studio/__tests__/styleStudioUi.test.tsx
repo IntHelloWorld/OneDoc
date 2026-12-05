@@ -299,9 +299,11 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
     expect(
       screen.getByRole("button", { name: /转为 \.od 文档/ }).className
     ).toContain("onedoc-cobalt-cta");
-    expect(
-      screen.getByRole("button", { name: "创建 .od 文档" }).className
-    ).toContain("onedoc-cobalt-cta");
+    const convertCta = screen.getByRole("button", { name: "创建 .od 文档" });
+    expect(convertCta.className).toContain("onedoc-cobalt-cta");
+    const convertPanel = convertCta.closest('[role="dialog"]')
+      ?.firstElementChild as HTMLElement;
+    expect(convertPanel.className).toContain("max-w-xl!");
     expect(
       screen.getByRole("button", { name: "保存并切换" }).className
     ).toContain("onedoc-cobalt-cta");

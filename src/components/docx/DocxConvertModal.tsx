@@ -138,7 +138,7 @@ export function DocxConvertModal({
       layer="base"
       ariaLabel="转为 OneDoc (.od) 文档"
       backdropClassName="no-print"
-      panelClassName="max-w-xl flex flex-col onedoc-modal-shadow"
+      panelClassName="max-w-xl! flex flex-col onedoc-modal-shadow"
     >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[rgba(15,23,42,0.06)] bg-white flex items-center justify-between gap-3">

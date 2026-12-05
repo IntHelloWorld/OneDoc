@@ -185,6 +185,12 @@ describe("SettingsModal Porcelain Azure v2 UI (E06-T04)", () => {
 
     const { container } = render(<SettingsModal />);
 
+    // ModalDialog panel must use full + max-w-[940px]! (never clamped by default md/max-w-md)
+    const dialog = screen.getByRole("dialog");
+    const panel = dialog.firstElementChild as HTMLElement;
+    expect(panel.className).toContain("max-w-[940px]!");
+    expect(panel.className).not.toContain("max-w-md");
+
     // OneDocAiPrismIcon inside soft-blue badge
     const nav = container.querySelector("nav")!;
     expect(nav.className).toContain("bg-[#FAFBFC]");

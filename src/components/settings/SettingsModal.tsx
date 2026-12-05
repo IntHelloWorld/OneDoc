@@ -27,9 +27,10 @@ function SettingsModalBody() {
       open
       onClose={() => setOpen(false)}
       layer="base"
+      size="full"
       closeDisabled={s.authFlow?.status === "running"}
       ariaLabelledBy="settings-modal-title"
-      panelClassName="w-full max-w-[940px] h-[84vh] max-h-[760px] bg-white rounded-xl onedoc-modal-shadow flex overflow-hidden"
+      panelClassName="max-w-[940px]! h-[84vh] max-h-[760px] flex overflow-hidden onedoc-modal-shadow"
     >
       <SettingsNavRail
         activeTab={s.activeTab}
