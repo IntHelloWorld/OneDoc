@@ -38,6 +38,7 @@ const SKIP_WALK_DIRS = new Set([
   "dist",
   ".vite",
   ".agent-tasks",
+  ".agent-acceptance",
 ]);
 
 // ============================================================================
@@ -915,6 +916,15 @@ export function checkInv4MarkdownLinks(repoRoot) {
       if (resolvedRel === ".agent-tasks" || resolvedRel.startsWith(".agent-tasks/")) {
         errors.push(
           `INV-4: ${mdRel}:${link.line} link "${raw}" targets internal task workspace .agent-tasks/ (use an inline code span instead)`
+        );
+        continue;
+      }
+      if (
+        resolvedRel === ".agent-acceptance" ||
+        resolvedRel.startsWith(".agent-acceptance/")
+      ) {
+        errors.push(
+          `INV-4: ${mdRel}:${link.line} link "${raw}" targets local acceptance directory .agent-acceptance/ (use an inline code span instead)`
         );
         continue;
       }

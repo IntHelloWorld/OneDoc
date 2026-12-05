@@ -142,19 +142,44 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
 
 ---
 
-## 4. 12-Step Desktop Core Smoke Checklist (`npm run tauri dev`)
+## 4. Desktop Functional & Visual Acceptance (`npm run tauri dev`)
 
-After `npm run verify` passes, any milestone affecting core architecture, IPC, editor canvas, styles, or Agent flows MUST be verified on Windows under `npm run tauri dev` across all **12 core journeys**:
+Automated unit/contract tests (`npm run verify`) do not replace live WebView2 + Windows COM rendering checks. Desktop acceptance follows a **three-tier cadence** and preserves local visual evidence under `.agent-acceptance/`.
+
+### 4.1 Tiered Desktop Acceptance Protocol & `.agent-acceptance/` Artifacts
+
+| Tier | Trigger Scope | Mandatory Checks | Output & Record |
+| :--- | :--- | :--- | :--- |
+| **Tier 0** | Pure backend, `[refactor]`, `[spike]`, `[docs]`, `[chore]`, or `[test]` subtasks with no visible UI/IPC UX changes | Full `npm run verify` only (no desktop UI launch required) | Record gate output in the task log |
+| **Tier 1** | `[feat]` or `[fix]` subtasks modifying visible React UI, preview pipelines, or end-to-end UI↔IPC flows | `npm run verify` + targeted live `npm run tauri dev` WebView2 CDP journey covering the modified UI/IPC path (lossless PNGs, screencast frames for transitions, zero console/page/IPC errors) | Save evidence under `.agent-acceptance/<YYYY-MM-DD>-<TASK-ID>/`; summarize text verdict in `.agent-tasks/` task log before marking `DONE` |
+| **Tier 2** | **Epic completion gate** (required before `git mv` archival to `.agent-tasks/archive/`) | Full `npm run verify` + end-to-end live desktop functional walkthrough, continuous `.webm` screencast (or frame sequence for dynamic flicker/loading audits), lossless PNG static checks, and relevant [12-step core smoke journeys](#42-12-step-desktop-core-smoke-checklist-npm-run-tauri-dev) + `.docx` Word truth check | Save full evidence bundle under `.agent-acceptance/<YYYY-MM-DD>-<EPIC-ID>/`; cite text verdict in `T0Y`/handoff notes and present highlight screenshots to the user before archiving |
+
+#### Artifact Storage & Isolation Rules
+- **Directory layout (gitignored):** Every Tier 1/Tier 2 run writes strictly inside `.agent-acceptance/<YYYY-MM-DD>-<ID>/`:
+  - `report.md`: Structured pass/fail checklist, measured render latencies, OOXML/Word validation checks, and exact console/network error counts.
+  - `screenshots/*.png`: Lossless PNG captures for static inspection of typography, headers/footers, logos, badges, modals, and search highlights.
+  - `screencast/` & `*.webm`: WebView2 CDP `Page.startScreencast` frame sequence and stitched `.webm` walkthrough verifying smooth double-buffered swaps without blank white flashes or layout jumps.
+  - `console.log` & `workspace/`: Captured browser/asset/IPC error logs and disposable acceptance fixtures (`.od`, `.docx`, `.pdf`, `.dotx`).
+- **Git & scanner isolation:** `.agent-acceptance/` is listed in [.gitignore](../../.gitignore), skipped by `SKIP_WALK_DIRS` in [scripts/verify-docs.mjs](../../scripts/verify-docs.mjs), and automatically ignored by OneDoc's dot-prefix workspace scanner (`src-tauri/src/workspace/rules.rs`). Public docs (`AGENTS.md`, `README.md`, `docs/**`) MUST reference `.agent-acceptance/` only inside inline code spans (`INV-4`), and `.agent-tasks/` logs record text-only summaries (never copying raw binaries into Git).
+
+#### Windows WebView2 CDP Execution & Safety Rules
+1. **Launch with CDP enabled:** Verify ports `1420` and `9229` are unused, then run `npm run tauri dev` with `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9229"`. Drive the WebView target (`http://localhost:1420`) using Node 24 built-in `fetch` and `WebSocket` (`Page.startScreencast`, `Page.captureScreenshot`, `Runtime`, `Console`, `Network`).
+2. **Native dialog & workspace isolation:** Pre-seed a disposable `workspace/` folder and switch `onedoc.lastWorkspace.v1` temporarily (restoring the user's original value afterwards) so workspace/file-tree flows bypass blocking OS pickers; for `.dotx` import verification when a Win32 file dialog would block CDP, invoke `import_dotx_template` over live Tauri IPC inside the WebView and clean up temporary templates via `delete_dotx_template` before exit.
+3. **Host Office process safety:** Acceptance runs MUST NEVER kill, close, or mutate pre-existing user `WINWORD.EXE` or `wps.exe` processes/documents. After closing the test OneDoc window, confirm zero orphaned `onedoc.exe` or newly spawned `WINWORD.EXE` processes remain.
+
+### 4.2 12-Step Desktop Core Smoke Checklist (`npm run tauri dev`)
+
+Before archiving a milestone affecting core architecture, IPC, editor canvas, styles, or Agent flows, verify all **12 core journeys** on Windows under `npm run tauri dev`:
 
 1. **Workspace & `.od` open:** Generate/open a sample workspace and an `.od` file; confirm no spurious template-upgrade banner and no error Toast.
-2. **Four-mode view switching without flicker:** Cycle between semantic preview (`preview`), live Word preview (`docx_preview`), split (`split`), and XML source (`source`), confirming smooth double-buffered rendering without blank flashes.
-3. **Edit, save & reopen stability:** Perform inline paragraph/heading edits and source edits, save (`Ctrl+S`), switch away, and reopen to confirm intact content, clean initial state, and deterministic bytes.
-4. **Template switching & document overrides:** Switch built-in style presets and tweak local overrides; confirm outline numbering prefixes, paper typography, and titlebar style badge update synchronously.
-5. **Style Studio sandbox & numbering migration:** Open `StyleStudioModal`, toggle automatic numbering on/off to trigger `HeadingMigrationDialog`, verify Cancel leaves the live document untouched, and confirm Apply updates cleanly.
+2. **Four-mode view switching without flicker:** Cycle between semantic edit (`preview`, `"编辑"`), truth PDF / live Word preview (`docx_preview`, `"页面"`), split (`split`), and XML source (`source`), confirming smooth double-buffered `PdfJsSurface` rendering without blank flashes and clean fallback to `"近似预览"` when no truth engine is available.
+3. **Edit, save & reopen stability:** Perform inline paragraph/heading edits and source edits, save (`Ctrl+S`), switch away, and reopen to confirm intact content, embedded `template.dotx` preservation, clean initial state, and deterministic bytes.
+4. **Template switching & document overrides:** Switch built-in presets or `.dotx` templates and tweak local overrides; confirm outline numbering prefixes, paper typography, `docGrid`/headers, and titlebar style badge update synchronously.
+5. **Style Studio sandbox & numbering migration:** Open `StyleStudioModal`, toggle automatic numbering on/off to trigger `HeadingMigrationDialog`, verify Cancel leaves the live document untouched, and confirm Apply updates cleanly (including `.dotx` double-numbering prompts).
 6. **External style extraction & stacked modal `Escape` order:** Extract styles from an external `.docx` to open `StyleRoleMappingModal` (`stacked` layer); press `Escape` and confirm only the top mapping modal closes without dismissing `StyleStudioModal` (`base` layer).
-7. **External `.docx` read-only viewer & lossless patching:** Open an external `.docx` in `docx-preview`, run a paragraph patch or comment via `DocxPatchModal`, and confirm a separate patched copy is produced with untouched styles and media preserved.
-8. **Multi-engine export & print:** Test `.docx` export, Track Changes redline `.docx` export, `.pdf` export (including an `.od` containing embedded images), and browser print preview (`@media print`).
-9. **External `.pdf` preview & import to `.od`:** Open a workspace `.pdf` and verify text extraction and conversion into an editable `.od` file.
+7. **External `.docx` read-only viewer & lossless patching:** Open an external `.docx` in truth PDF mode (`fields: "none"`) and `"近似"` `docx-preview` toggle, verify `"在系统 Word 中打开"` availability, run a paragraph patch or comment via `DocxPatchModal`, and confirm a separate patched copy is produced with untouched styles and media preserved.
+8. **Multi-engine export & print:** Test `.docx` export (verified in Word/WPS), Track Changes redline `.docx` export, `.pdf` export (including an `.od` containing embedded images), and browser print preview (`@media print`).
+9. **External `.pdf` preview & import to `.od`:** Open a workspace `.pdf` in `PdfJsSurface` (`PdfPreviewPane`), verify formatted rendering, `PDFFindController` search highlights, zoom, text extraction, and conversion into an editable `.od` file.
 10. **Agent `.od` batch edits & Diff review:** Run an Agent task invoking `od_edit` (including document text containing the literal word `"error"` to verify boolean `isError` accuracy), then accept/reject individual or all hunks on the canvas.
 11. **Three-channel settings & session management:** Open `SettingsModal` to inspect OAuth / API Key / Custom Endpoint status, env-var detection, and connection tests; verify session switching and `compact` inside the Agent panel.
 12. **Live external filesystem sync:** Create or delete files inside the workspace from Windows Explorer (including deleting the currently open file) and confirm live file-tree updates plus the read-only external-deletion banner when appropriate.

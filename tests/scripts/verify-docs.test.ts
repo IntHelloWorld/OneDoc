@@ -430,4 +430,28 @@ describe("scripts/verify-docs.mjs", () => {
       }
     );
   });
+
+  it("INV-4 and INV-7 skip .agent-acceptance/ while rejecting public links into .agent-acceptance/", () => {
+    withTempRepo(
+      {
+        "README.md":
+          "# OneDoc\n\nSee [bad link](./.agent-acceptance/2026-12-05-E01/report.md).\n",
+        ".agent-acceptance/2026-12-05-E01/report.md":
+          "# 本地桌面端功能验收报告\n\n验收通过。\n",
+      },
+      (root) => {
+        const inv7 = checkInv7EnglishDocsPolicy(root);
+        expect(inv7.status).toBe("pass");
+        expect(inv7.errors).toEqual([]);
+
+        const inv4 = checkInv4MarkdownLinks(root);
+        expect(inv4.status).toBe("fail");
+        expect(
+          inv4.errors.some((e) =>
+            e.includes("targets local acceptance directory .agent-acceptance/")
+          )
+        ).toBe(true);
+      }
+    );
+  });
 });

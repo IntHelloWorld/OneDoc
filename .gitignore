@@ -33,3 +33,6 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# Local desktop functional & visual acceptance artifacts (videos, screenshots, logs)
+.agent-acceptance/
