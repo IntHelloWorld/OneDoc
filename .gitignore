@@ -36,3 +36,6 @@ desktop.ini
 
 # Local desktop functional & visual acceptance artifacts (videos, screenshots, logs)
 .agent-acceptance/
+
+# Local Google Stitch design system & UI mockup exports
+.stitch/
