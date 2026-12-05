@@ -3,6 +3,7 @@ mod comments;
 mod diff;
 mod patch;
 mod redline;
+mod redline_pkg;
 mod redline_xml;
 mod xml_helpers;
 

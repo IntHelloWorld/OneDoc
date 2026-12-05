@@ -9,6 +9,7 @@ mod style_builder;
 mod table_renderer;
 
 use crate::models::{DocDocument, StyleProfile};
+pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
@@ -40,6 +41,19 @@ pub fn compile_docx_bytes_with_assets_with_compression(
     let body = body_emitter::emit_body_fragment(doc, style, base_dir, extra_assets)?;
     let shell = builtin_shell::build_builtin_shell(style, &body)?;
     assembler::assemble_docx_bytes(shell, body, compression)
+}
+
+pub(crate) fn compile_docx_with_ledger(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let (body, ledger) =
+        body_emitter::emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
+    let shell = builtin_shell::build_builtin_shell(style, &body)?;
+    let bytes = assembler::assemble_docx_bytes(shell, body, CompressionMethod::Deflated)?;
+    Ok((bytes, ledger))
 }
 
 pub fn compile_docx_to_file_with_assets(

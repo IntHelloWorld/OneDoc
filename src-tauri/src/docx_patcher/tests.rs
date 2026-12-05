@@ -953,3 +953,367 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
     assert!(xml2.contains("<w:t xml:space=\"preserve\">二</w:t>"));
     assert!(xml2.contains("、附则"));
 }
+
+fn assert_redline_part_references_closed(zip: &mut ZipArchive<File>, label: &str) -> Vec<String> {
+    use crate::common::xml::{attr_val, local_name_bytes};
+    use std::collections::{HashMap, HashSet};
+
+    let read_entry_str = |z: &mut ZipArchive<File>, name: &str| -> String {
+        let mut f = z
+            .by_name(name)
+            .unwrap_or_else(|e| panic!("{label}: missing ZIP entry {name}: {e}"));
+        let mut s = String::new();
+        f.read_to_string(&mut s).expect("read entry utf8");
+        assert_valid_xml(&s, &format!("{label}:{name}"));
+        s
+    };
+
+    let doc_xml = read_entry_str(zip, "word/document.xml");
+    let rels_xml = read_entry_str(zip, "word/_rels/document.xml.rels");
+    let ct_xml = read_entry_str(zip, "[Content_Types].xml");
+
+    let mut rels_map: HashMap<String, String> = HashMap::new();
+    let mut rdr = Reader::from_str(&rels_xml);
+    loop {
+        match rdr.read_event() {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                if local_name_bytes(e.name().as_ref()) == b"Relationship" {
+                    let id = attr_val(e, "Id").expect("Relationship missing Id");
+                    let target = attr_val(e, "Target").expect("Relationship missing Target");
+                    assert!(
+                        rels_map.insert(id.clone(), target).is_none(),
+                        "{label}: duplicate Relationship Id {id} in document.xml.rels"
+                    );
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => panic!("{label}: rels XML error: {e}"),
+            _ => {}
+        }
+    }
+
+    let mut overrides: HashSet<String> = HashSet::new();
+    let mut ct_rdr = Reader::from_str(&ct_xml);
+    loop {
+        match ct_rdr.read_event() {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                if local_name_bytes(e.name().as_ref()) == b"Override" {
+                    if let Some(pn) = attr_val(e, "PartName") {
+                        overrides.insert(pn);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => panic!("{label}: Content_Types XML error: {e}"),
+            _ => {}
+        }
+    }
+
+    let mut referenced_rids: Vec<String> = Vec::new();
+    let mut doc_rdr = Reader::from_str(&doc_xml);
+    loop {
+        match doc_rdr.read_event() {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                let qn = e.name();
+                let local = local_name_bytes(qn.as_ref());
+                if local == b"headerReference" || local == b"footerReference" {
+                    if let Some(rid) = attr_val(e, "r:id") {
+                        referenced_rids.push(rid);
+                    }
+                } else if local == b"blip" {
+                    if let Some(rid) = attr_val(e, "r:embed") {
+                        referenced_rids.push(rid);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => panic!("{label}: document.xml error: {e}"),
+            _ => {}
+        }
+    }
+
+    assert!(
+        !referenced_rids.is_empty(),
+        "{label}: expected at least one header/footer/blip rId reference"
+    );
+
+    let mut resolved_targets = Vec::new();
+    for rid in referenced_rids {
+        let target = rels_map.get(&rid).unwrap_or_else(|| {
+            panic!("{label}: orphan rId `{rid}` missing from word/_rels/document.xml.rels")
+        });
+        let zip_path = format!("word/{}", target.trim_start_matches('/'));
+        let mut entry = zip.by_name(&zip_path).unwrap_or_else(|_| {
+            panic!("{label}: target `{zip_path}` for `{rid}` missing from ZIP archive")
+        });
+        if zip_path.ends_with(".xml") {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            assert_valid_xml(&xml, &format!("{label}:{zip_path}"));
+            let part_name = format!("/{zip_path}");
+            assert!(
+                overrides.contains(&part_name),
+                "{label}: Content_Types missing Override for `{part_name}`"
+            );
+            resolved_targets.push(xml);
+        }
+    }
+    resolved_targets
+}
+
+#[test]
+fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_parts() {
+    let tmp_dir = TempTestDir::new("onedoc_e02_t02_section_break_union");
+    let style = sample_gbt9704_style();
+
+    // Case 1: base has TOC (occupying rId5 -> settings.xml), while proposed removes TOC
+    // and adds 2 SectionBreaks with custom header/footer texts (allocating rId5..rId8 for
+    // header2/footer2/header3/footer3), testing BOTH missing parts AND rId collision remapping.
+    let base_doc = DocDocument {
+        id: "doc-sb-base".to_string(),
+        title: "分节红线测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Toc {
+                id: "toc1".to_string(),
+                title: Some("目录".to_string()),
+                max_level: Some(2),
+            },
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("基准正文第一段。")],
+                indent: None,
+                align: None,
+            },
+        ],
+    };
+
+    let prop_doc = DocDocument {
+        id: "doc-sb-prop".to_string(),
+        title: "分节红线测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:01:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("修订正文第一段。")],
+                indent: None,
+                align: None,
+            },
+            DocBlock::SectionBreak {
+                id: "sb1".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("第二节自定义页眉".to_string()),
+                footer_text: Some("第二节自定义页脚".to_string()),
+                label: Some("第二节".to_string()),
+            },
+            DocBlock::Paragraph {
+                id: "p2".to_string(),
+                runs: vec![TextRun::plain("第二节正文。")],
+                indent: None,
+                align: None,
+            },
+            DocBlock::SectionBreak {
+                id: "sb2".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("landscape".to_string()),
+                page_number_style: Some("lowerRoman".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("第三节横向页眉".to_string()),
+                footer_text: Some("第三节横向页脚".to_string()),
+                label: Some("第三节".to_string()),
+            },
+            DocBlock::Paragraph {
+                id: "p3".to_string(),
+                runs: vec![TextRun::plain("第三节附录。")],
+                indent: None,
+                align: None,
+            },
+        ],
+    };
+
+    let out_path = tmp_dir.path().join("redline_section_union.docx");
+    export_docx_redline(
+        &base_doc,
+        &prop_doc,
+        &style,
+        &out_path.to_string_lossy(),
+        Some("审校员".to_string()),
+        None,
+    )
+    .expect("export_docx_redline failed");
+
+    let mut zip = ZipArchive::new(File::open(&out_path).unwrap()).unwrap();
+    let referenced_xmls = assert_redline_part_references_closed(&mut zip, "section_union");
+    let joined = referenced_xmls.join("\n");
+    assert!(
+        joined.contains("第二节自定义页眉"),
+        "missing custom section 1 header text in referenced parts"
+    );
+    assert!(
+        joined.contains("第二节自定义页脚"),
+        "missing custom section 1 footer text in referenced parts"
+    );
+    assert!(
+        joined.contains("第三节横向页眉"),
+        "missing custom section 2 header text in referenced parts"
+    );
+    assert!(
+        joined.contains("第三节横向页脚"),
+        "missing custom section 2 footer text in referenced parts"
+    );
+    // Base's settings.xml (rId5) must remain intact alongside remapped proposed headers/footers.
+    assert!(zip.by_name("word/settings.xml").is_ok());
+}
+
+#[test]
+fn test_e02_t02_redline_single_section_break_header_collision_toc_and_numbering_union() {
+    let tmp_dir = TempTestDir::new("onedoc_e02_t02_collision_union");
+    let style = sample_gbt9704_style();
+
+    // Base has custom Section 0 header1.xml ("基准首节页眉") and 1 ordered list (numId=2).
+    // Proposed overrides Section 0 header1.xml ("修订首节页眉") -> ZIP filename header1.xml collides,
+    // adds a Toc (introducing word/settings.xml), adds 2 ordered lists (numId=2,3),
+    // and adds ONE trailing SectionBreak with custom header/footer.
+    let base_doc = DocDocument {
+        id: "doc-col-base".to_string(),
+        title: "碰撞并集测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::SectionBreak {
+                id: "sb0".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("基准首节页眉".to_string()),
+                footer_text: Some("基准首节页脚".to_string()),
+                label: Some("首节".to_string()),
+            },
+            DocBlock::List {
+                id: "ol1".to_string(),
+                ordered: true,
+                items: vec![vec![TextRun::plain("基准有序项")]],
+            },
+        ],
+    };
+
+    let prop_doc = DocDocument {
+        id: "doc-col-prop".to_string(),
+        title: "碰撞并集测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:01:00Z".to_string(),
+        blocks: vec![
+            DocBlock::SectionBreak {
+                id: "sb0".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("修订首节页眉".to_string()),
+                footer_text: Some("基准首节页脚".to_string()),
+                label: Some("首节".to_string()),
+            },
+            DocBlock::Toc {
+                id: "toc-added".to_string(),
+                title: Some("目录".to_string()),
+                max_level: Some(2),
+            },
+            DocBlock::List {
+                id: "ol1".to_string(),
+                ordered: true,
+                items: vec![vec![TextRun::plain("基准有序项")]],
+            },
+            DocBlock::List {
+                id: "ol2".to_string(),
+                ordered: true,
+                items: vec![vec![TextRun::plain("新增第二个有序列表")]],
+            },
+            DocBlock::SectionBreak {
+                id: "sb-tail".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("landscape".to_string()),
+                page_number_style: Some("upperRoman".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("新增末尾节页眉".to_string()),
+                footer_text: Some("新增末尾节页脚".to_string()),
+                label: Some("末尾节".to_string()),
+            },
+            DocBlock::Paragraph {
+                id: "p-tail".to_string(),
+                runs: vec![TextRun::plain("末尾横版内容。")],
+                indent: None,
+                align: None,
+            },
+        ],
+    };
+
+    let out_path = tmp_dir.path().join("redline_collision_union.docx");
+    export_docx_redline(
+        &base_doc,
+        &prop_doc,
+        &style,
+        &out_path.to_string_lossy(),
+        None,
+        None,
+    )
+    .expect("export_docx_redline failed");
+
+    let mut zip = ZipArchive::new(File::open(&out_path).unwrap()).unwrap();
+    let referenced_xmls = assert_redline_part_references_closed(&mut zip, "collision_union");
+    let joined = referenced_xmls.join("\n");
+    assert!(joined.contains("修订首节页眉"));
+    assert!(joined.contains("新增末尾节页眉"));
+    assert!(joined.contains("新增末尾节页脚"));
+
+    let mut base_hdr = String::new();
+    zip.by_name("word/header1.xml")
+        .unwrap()
+        .read_to_string(&mut base_hdr)
+        .unwrap();
+    assert!(
+        base_hdr.contains("基准首节页眉"),
+        "base header1.xml must not be overwritten on filename collision"
+    );
+
+    let mut settings_xml = String::new();
+    zip.by_name("word/settings.xml")
+        .unwrap()
+        .read_to_string(&mut settings_xml)
+        .unwrap();
+    assert!(settings_xml.contains("<w:updateFields w:val=\"true\"/>"));
+
+    let mut numbering_xml = String::new();
+    zip.by_name("word/numbering.xml")
+        .unwrap()
+        .read_to_string(&mut numbering_xml)
+        .unwrap();
+    assert!(numbering_xml.contains("w:numId=\"3\""));
+}
+
+#[test]
+fn test_e02_t02_remap_rids_single_pass_no_double_rewrite_and_ignores_text() {
+    use super::redline_xml::remap_rids_in_xml;
+    use std::collections::HashMap;
+
+    let mut map = HashMap::new();
+    map.insert("rId5".to_string(), "rId6".to_string());
+    map.insert("rId6".to_string(), "rId7".to_string());
+
+    let input = r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rId5"/><w:footerReference w:type="default" r:id="rId6"/></w:sectPr></w:pPr><w:r><w:t>literal r:id="rId5" inside text</w:t></w:r><w:r><w:drawing><a:blip r:embed="rId6"/></w:drawing></w:r></w:p>"#;
+    let out = remap_rids_in_xml(input, &map);
+    assert!(out.contains(r#"<w:headerReference w:type="default" r:id="rId6"/>"#));
+    assert!(out.contains(r#"<w:footerReference w:type="default" r:id="rId7"/>"#));
+    assert!(out.contains(r#"<a:blip r:embed="rId7"/>"#));
+    assert!(out.contains(r#"<w:t>literal r:id="rId5" inside text</w:t>"#));
+}

@@ -9,7 +9,6 @@ pub(super) struct BlockSummary {
     pub(super) level: u8,
     pub(super) text: String,
     pub(super) display_text: String,
-    pub(super) list_items: Vec<String>,
     pub(super) has_caption: bool,
 }
 
@@ -25,7 +24,6 @@ pub(super) fn summarize_block(
             level: 1,
             text: text.clone(),
             display_text: text.clone(),
-            list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::Subtitle { id, text } => BlockSummary {
@@ -34,7 +32,6 @@ pub(super) fn summarize_block(
             level: 1,
             text: text.clone(),
             display_text: text.clone(),
-            list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::Heading {
@@ -63,7 +60,6 @@ pub(super) fn summarize_block(
                 level: *level,
                 text: clean_text,
                 display_text,
-                list_items: Vec::new(),
                 has_caption: false,
             }
         }
@@ -75,7 +71,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: text.clone(),
                 text,
-                list_items: Vec::new(),
                 has_caption: false,
             }
         }
@@ -94,7 +89,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: combined.clone(),
                 text: combined,
-                list_items: Vec::new(),
                 has_caption: false,
             }
         }
@@ -104,7 +98,6 @@ pub(super) fn summarize_block(
             level: 1,
             text: code.clone(),
             display_text: code.clone(),
-            list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::List { id, items, .. } => {
@@ -116,7 +109,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: text.clone(),
                 text,
-                list_items,
                 has_caption: false,
             }
         }
@@ -146,7 +138,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: flat.clone(),
                 text: flat,
-                list_items: Vec::new(),
                 has_caption,
             }
         }
@@ -163,7 +154,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: text.clone(),
                 text,
-                list_items: Vec::new(),
                 has_caption: cap.is_some(),
             }
         }
@@ -173,7 +163,6 @@ pub(super) fn summarize_block(
             level: 1,
             text: String::new(),
             display_text: String::new(),
-            list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::PageBreak { id } => BlockSummary {
@@ -182,7 +171,6 @@ pub(super) fn summarize_block(
             level: 1,
             text: String::new(),
             display_text: String::new(),
-            list_items: Vec::new(),
             has_caption: false,
         },
         DocBlock::SectionBreak { id, label, .. } => {
@@ -193,7 +181,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: text.clone(),
                 text,
-                list_items: Vec::new(),
                 has_caption: false,
             }
         }
@@ -205,7 +192,6 @@ pub(super) fn summarize_block(
                 level: 1,
                 display_text: text.clone(),
                 text,
-                list_items: Vec::new(),
                 has_caption: false,
             }
         }

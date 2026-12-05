@@ -719,3 +719,292 @@ fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
     // 80mm x (240/320) = 60mm -> cx=2880000, cy=2160000
     assert!(doc_xml.contains("cx=\"2880000\" cy=\"2160000\""));
 }
+
+#[test]
+fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
+    use crate::common::xml::local_name_bytes;
+
+    let mut style = sample_gbt9704_style();
+    style.numbering.enabled = true;
+
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let doc = DocDocument {
+        id: "doc-ledger-13".to_string(),
+        title: "Ledger 全块覆盖测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            // 0: Leading SectionBreak merges into Section 0 -> empty range (0..0, None)
+            DocBlock::SectionBreak {
+                id: "sb0".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("lowerRoman".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(true),
+                header_text: Some("封面页眉".to_string()),
+                footer_text: None,
+                label: Some("封面节".to_string()),
+            },
+            // 1: Title -> 1 element (0..1, Some(0))
+            DocBlock::Title {
+                id: "ttl1".to_string(),
+                text: "主标题".to_string(),
+            },
+            // 2: Subtitle -> 1 element (1..2, Some(1))
+            DocBlock::Subtitle {
+                id: "sub1".to_string(),
+                text: "副标题".to_string(),
+            },
+            // 3: Toc with 2 headings in body (H1 + H2, max_level=2) -> title + begin + 2 entries + end = 5 elems
+            DocBlock::Toc {
+                id: "toc1".to_string(),
+                title: Some("目 录".to_string()),
+                max_level: Some(2),
+            },
+            // 4: Divider -> 1 element
+            DocBlock::Divider {
+                id: "div1".to_string(),
+                style: Some("double_red".to_string()),
+            },
+            // 5: PageBreak -> 1 element
+            DocBlock::PageBreak {
+                id: "pb1".to_string(),
+            },
+            // 6: Non-leading SectionBreak -> 1 inline sectPr paragraph
+            DocBlock::SectionBreak {
+                id: "sb1".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("正文页眉".to_string()),
+                footer_text: None,
+                label: Some("正文节".to_string()),
+            },
+            // 7: Heading level 1
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "一级标题".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            // 8: Heading level 2
+            DocBlock::Heading {
+                id: "h2".to_string(),
+                level: 2,
+                text: "二级标题".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            // 9: Paragraph -> 1 element
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("测试段落。")],
+                indent: None,
+                align: None,
+            },
+            // 10: List (3 items) -> 3 elements
+            DocBlock::List {
+                id: "l1".to_string(),
+                ordered: true,
+                items: vec![
+                    vec![TextRun::plain("项一")],
+                    vec![TextRun::plain("项二")],
+                    vec![TextRun::plain("项三")],
+                ],
+            },
+            // 11: Empty list -> 0 elements, None anchor
+            DocBlock::List {
+                id: "l-empty".to_string(),
+                ordered: false,
+                items: vec![],
+            },
+            // 12: Quote -> 1 element
+            DocBlock::Quote {
+                id: "q1".to_string(),
+                title: Some("提示".to_string()),
+                text: "引文内容".to_string(),
+                variant: None,
+            },
+            // 13: CodeBlock -> 1 element
+            DocBlock::CodeBlock {
+                id: "cb1".to_string(),
+                language: Some("rust".to_string()),
+                code: "let x = 1;".to_string(),
+            },
+            // 14: Image with caption -> 2 elements (drawing <w:p> + caption <w:p>)
+            DocBlock::Image {
+                id: "img-cap".to_string(),
+                src: format!("data:image/png;base64,{png_b64}"),
+                alt: Some("图1".to_string()),
+                caption: Some("图1 说明".to_string()),
+                width_mm: Some(50.0),
+                align: Some("center".to_string()),
+            },
+            // 15: Image without caption -> 1 element
+            DocBlock::Image {
+                id: "img-nocap".to_string(),
+                src: format!("data:image/png;base64,{png_b64}"),
+                alt: Some("图2".to_string()),
+                caption: None,
+                width_mm: Some(50.0),
+                align: None,
+            },
+            // 16: Table with caption -> 3 elements (caption <w:p> + <w:tbl> + spacer <w:p>)
+            DocBlock::Table {
+                id: "tbl-cap".to_string(),
+                caption: Some("表1 含题注".to_string()),
+                headers: vec!["列A".to_string()],
+                rows: vec![vec!["值A".to_string()]],
+                col_widths: None,
+                col_aligns: None,
+                header_runs: None,
+                row_runs: None,
+            },
+            // 17: Table without caption -> 2 elements (<w:tbl> + spacer <w:p>)
+            DocBlock::Table {
+                id: "tbl-nocap".to_string(),
+                caption: None,
+                headers: vec!["列B".to_string()],
+                rows: vec![vec!["值B".to_string()]],
+                col_widths: None,
+                col_aligns: None,
+                header_runs: None,
+                row_runs: None,
+            },
+        ],
+    };
+
+    let direct_bytes =
+        compile_docx_bytes_with_assets(&doc, &style, None, None).expect("direct compile failed");
+    let (ledger_bytes, ledger) =
+        compile_docx_with_ledger(&doc, &style, None, None).expect("ledger compile failed");
+    assert_eq!(ledger_bytes, direct_bytes);
+    assert_eq!(ledger.spans.len(), doc.blocks.len());
+
+    // Extract actual top-level <w:body> elements (excluding trailing <w:sectPr>) from word/document.xml
+    let mut archive = ZipArchive::new(Cursor::new(ledger_bytes)).expect("valid zip");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    let body_start = doc_xml.find("<w:body>").unwrap() + "<w:body>".len();
+    let body_end = doc_xml.rfind("</w:body>").unwrap();
+    let body_inner = &doc_xml[body_start..body_end];
+
+    let mut reader = Reader::from_str(body_inner);
+    let mut depth = 0usize;
+    let mut cur_start = None;
+    let mut cur_tag = String::new();
+    let mut top_elems: Vec<(String, String)> = Vec::new();
+    loop {
+        let before = reader.buffer_position() as usize;
+        let ev = reader.read_event().unwrap();
+        let after = reader.buffer_position() as usize;
+        match ev {
+            Event::Start(ref e) => {
+                if depth == 0 {
+                    cur_start = Some(before);
+                    cur_tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                }
+                depth += 1;
+            }
+            Event::Empty(ref e) => {
+                if depth == 0 && local_name_bytes(e.name().as_ref()) != b"sectPr" {
+                    top_elems.push((
+                        String::from_utf8_lossy(e.name().as_ref()).to_string(),
+                        body_inner[before..after].to_string(),
+                    ));
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    if let Some(s) = cur_start.take() {
+                        if cur_tag != "w:sectPr" {
+                            top_elems.push((cur_tag.clone(), body_inner[s..after].to_string()));
+                        }
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    // Verify spans partition 0..top_elems.len() contiguously and accurately
+    let expected_specs: &[(&str, &str, usize, bool)] = &[
+        ("sb0", "section_break", 0, false),
+        ("ttl1", "title", 1, true),
+        ("sub1", "subtitle", 1, true),
+        ("toc1", "toc", 5, true),
+        ("div1", "divider", 1, true),
+        ("pb1", "page_break", 1, true),
+        ("sb1", "section_break", 1, true),
+        ("h1", "heading", 1, true),
+        ("h2", "heading", 1, true),
+        ("p1", "paragraph", 1, true),
+        ("l1", "list", 3, true),
+        ("l-empty", "list", 0, false),
+        ("q1", "quote", 1, true),
+        ("cb1", "code_block", 1, true),
+        ("img-cap", "image", 2, true),
+        ("img-nocap", "image", 1, true),
+        ("tbl-cap", "table", 3, true),
+        ("tbl-nocap", "table", 2, true),
+    ];
+
+    let mut cursor = 0usize;
+    for (idx, (span, (exp_id, exp_kind, exp_len, has_anchor))) in
+        ledger.spans.iter().zip(expected_specs.iter()).enumerate()
+    {
+        assert_eq!(span.block_id, *exp_id, "span[{idx}] id mismatch");
+        assert_eq!(span.kind, *exp_kind, "span[{idx}] kind mismatch");
+        assert_eq!(
+            span.elem_range,
+            cursor..(cursor + exp_len),
+            "span[{idx}] range mismatch"
+        );
+        if *has_anchor {
+            assert_eq!(span.anchor_elem, Some(cursor));
+        } else {
+            assert_eq!(span.anchor_elem, None);
+        }
+        cursor += exp_len;
+    }
+    assert_eq!(cursor, top_elems.len());
+
+    // Spot-check anchor & slice element semantics against real XML
+    let toc_span = &ledger.spans[3];
+    let toc_anchor_xml = &top_elems[toc_span.anchor_elem.unwrap()].1;
+    assert!(toc_anchor_xml.contains("目 录"));
+    assert!(!toc_anchor_xml.contains("w:fldChar"));
+    assert!(top_elems[toc_span.elem_range.end - 1]
+        .1
+        .contains("w:fldCharType=\"end\""));
+
+    let sb1_span = &ledger.spans[6];
+    assert!(top_elems[sb1_span.elem_range.start]
+        .1
+        .contains("<w:sectPr>"));
+
+    let img_cap_span = &ledger.spans[14];
+    assert!(top_elems[img_cap_span.elem_range.start]
+        .1
+        .contains("<w:drawing>"));
+    assert!(top_elems[img_cap_span.elem_range.start + 1]
+        .1
+        .contains("图1 说明"));
+
+    let tbl_cap_span = &ledger.spans[16];
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start].0, "w:p");
+    assert!(top_elems[tbl_cap_span.elem_range.start]
+        .1
+        .contains("表1 含题注"));
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start + 1].0, "w:tbl");
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start + 2].0, "w:p");
+
+    let tbl_nocap_span = &ledger.spans[17];
+    assert_eq!(top_elems[tbl_nocap_span.elem_range.start].0, "w:tbl");
+    assert_eq!(top_elems[tbl_nocap_span.elem_range.start + 1].0, "w:p");
+}

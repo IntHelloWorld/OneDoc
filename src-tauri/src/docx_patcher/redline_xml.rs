@@ -2,25 +2,15 @@ use super::diff::{format_text_body_runs, render_diff_runs_xml, TrackChangeMeta};
 use super::xml_helpers::{
     extract_plain_text_from_p_xml, inject_ppr_track_marker, scan_paragraphs, split_paragraph_outer,
 };
-use crate::common::xml::{attr_val, escape_xml_attr, local_name_bytes as local_name};
+use crate::common::xml::{escape_xml_attr, local_name_bytes as local_name};
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub(super) enum BodyEl {
-    Para {
-        xml: String,
-        text: String,
-        style_id: Option<String>,
-        has_sect_pr: bool,
-        has_fld_begin: bool,
-        has_fld_end: bool,
-    },
-    Table {
-        xml: String,
-    },
-    Other {
-        xml: String,
-    },
+    Para { xml: String },
+    Table { xml: String },
+    Other { xml: String },
 }
 
 pub(super) fn extract_body_elements(
@@ -47,10 +37,6 @@ pub(super) fn extract_body_elements(
     let mut depth = 0usize;
     let mut cur_start: Option<usize> = None;
     let mut cur_kind: Option<&'static str> = None;
-    let mut cur_style_id: Option<String> = None;
-    let mut cur_has_sect_pr = false;
-    let mut cur_has_fld_begin = false;
-    let mut cur_has_fld_end = false;
     let mut elements = Vec::new();
     let mut trailing_sect_pr = String::new();
 
@@ -68,28 +54,12 @@ pub(super) fn extract_body_elements(
                 depth += 1;
                 if depth == 1 {
                     cur_start = Some(pos_before);
-                    cur_style_id = None;
-                    cur_has_sect_pr = false;
-                    cur_has_fld_begin = false;
-                    cur_has_fld_end = false;
                     cur_kind = match local {
                         b"p" => Some("p"),
                         b"tbl" => Some("tbl"),
                         b"sectPr" => Some("sectPr"),
                         _ => Some("other"),
                     };
-                } else if cur_kind == Some("p") {
-                    if local == b"pStyle" {
-                        cur_style_id = attr_val(e, "w:val");
-                    } else if local == b"sectPr" {
-                        cur_has_sect_pr = true;
-                    } else if local == b"fldChar" {
-                        match attr_val(e, "w:fldCharType").as_deref() {
-                            Some("begin") => cur_has_fld_begin = true,
-                            Some("end") => cur_has_fld_end = true,
-                            _ => {}
-                        }
-                    }
                 }
             }
             Event::Empty(ref e) => {
@@ -98,28 +68,9 @@ pub(super) fn extract_body_elements(
                 if depth == 0 {
                     let xml = body_inner[pos_before..pos_after].to_string();
                     match local {
-                        b"p" => elements.push(BodyEl::Para {
-                            xml,
-                            text: String::new(),
-                            style_id: None,
-                            has_sect_pr: false,
-                            has_fld_begin: false,
-                            has_fld_end: false,
-                        }),
+                        b"p" => elements.push(BodyEl::Para { xml }),
                         b"sectPr" => trailing_sect_pr = xml,
                         _ => elements.push(BodyEl::Other { xml }),
-                    }
-                } else if cur_kind == Some("p") {
-                    if local == b"pStyle" {
-                        cur_style_id = attr_val(e, "w:val");
-                    } else if local == b"sectPr" {
-                        cur_has_sect_pr = true;
-                    } else if local == b"fldChar" {
-                        match attr_val(e, "w:fldCharType").as_deref() {
-                            Some("begin") => cur_has_fld_begin = true,
-                            Some("end") => cur_has_fld_end = true,
-                            _ => {}
-                        }
                     }
                 }
             }
@@ -128,17 +79,7 @@ pub(super) fn extract_body_elements(
                     if let Some(s) = cur_start.take() {
                         let xml = body_inner[s..pos_after].to_string();
                         match cur_kind.take() {
-                            Some("p") => {
-                                let text = extract_plain_text_from_p_xml(&xml);
-                                elements.push(BodyEl::Para {
-                                    xml,
-                                    text,
-                                    style_id: cur_style_id.take(),
-                                    has_sect_pr: cur_has_sect_pr,
-                                    has_fld_begin: cur_has_fld_begin,
-                                    has_fld_end: cur_has_fld_end,
-                                });
-                            }
+                            Some("p") => elements.push(BodyEl::Para { xml }),
                             Some("tbl") => elements.push(BodyEl::Table { xml }),
                             Some("sectPr") => trailing_sect_pr = xml,
                             _ => elements.push(BodyEl::Other { xml }),
@@ -372,5 +313,121 @@ pub(super) fn diff_table_xml(
     }
 
     out.push_str(&base_tbl_xml[last_row_end..]);
+    out
+}
+
+/// Rewrites `r:id`, `r:embed`, and `r:link` attributes inside XML tags in one left-to-right pass.
+pub(super) fn remap_rids_in_xml(xml: &str, rid_map: &HashMap<String, String>) -> String {
+    if rid_map.iter().all(|(old, new)| old == new) {
+        return xml.to_string();
+    }
+
+    let bytes = xml.as_bytes();
+    let mut out = String::with_capacity(xml.len());
+    let mut i = 0usize;
+    let n = bytes.len();
+
+    while i < n {
+        if bytes[i] != b'<' {
+            let next_lt = bytes[i..].iter().position(|&b| b == b'<').unwrap_or(n - i);
+            out.push_str(&xml[i..i + next_lt]);
+            i += next_lt;
+            continue;
+        }
+
+        // Copy XML comments / processing instructions / closing tags verbatim.
+        let special_end = if bytes[i..].starts_with(b"<!--") {
+            xml[i..].find("-->").map(|p| p + 3)
+        } else if bytes[i..].starts_with(b"<?") {
+            xml[i..].find("?>").map(|p| p + 2)
+        } else if bytes[i..].starts_with(b"</") {
+            bytes[i..].iter().position(|&b| b == b'>').map(|p| p + 1)
+        } else {
+            None
+        };
+        if let Some(end_rel) = special_end {
+            out.push_str(&xml[i..i + end_rel]);
+            i += end_rel;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") || bytes[i..].starts_with(b"<?") {
+            out.push_str(&xml[i..]);
+            break;
+        }
+
+        // Inside a start/empty tag: advance past `<tagName` first.
+        let tag_start = i;
+        i += 1;
+        while i < n && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' && bytes[i] != b'/' {
+            i += 1;
+        }
+        out.push_str(&xml[tag_start..i]);
+
+        while i < n {
+            if bytes[i] == b'>' {
+                out.push('>');
+                i += 1;
+                break;
+            }
+            if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'>' {
+                out.push_str("/>");
+                i += 2;
+                break;
+            }
+            if bytes[i].is_ascii_whitespace() {
+                out.push(bytes[i] as char);
+                i += 1;
+                continue;
+            }
+
+            // Read attribute name.
+            let name_start = i;
+            while i < n
+                && (bytes[i].is_ascii_alphanumeric()
+                    || matches!(bytes[i], b':' | b'_' | b'-' | b'.'))
+            {
+                i += 1;
+            }
+            let attr_name = &xml[name_start..i];
+            out.push_str(attr_name);
+
+            let ws_eq_start = i;
+            while i < n && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < n && bytes[i] == b'=' {
+                i += 1;
+                while i < n && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i < n && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                    let quote = bytes[i];
+                    i += 1;
+                    out.push_str(&xml[ws_eq_start..i]);
+                    let val_start = i;
+                    while i < n && bytes[i] != quote {
+                        i += 1;
+                    }
+                    let val = &xml[val_start..i];
+                    if matches!(attr_name, "r:id" | "r:embed" | "r:link") {
+                        if let Some(mapped) = rid_map.get(val) {
+                            out.push_str(mapped);
+                        } else {
+                            out.push_str(val);
+                        }
+                    } else {
+                        out.push_str(val);
+                    }
+                    if i < n {
+                        out.push(quote as char);
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+            out.push_str(&xml[ws_eq_start..i]);
+        }
+    }
+
     out
 }

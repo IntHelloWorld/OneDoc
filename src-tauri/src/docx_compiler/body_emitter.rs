@@ -3,12 +3,13 @@ use super::media_renderer::{scan_document_outline, HeadingPreview};
 use super::sections::{
     compute_section_geometry, split_into_sections, SectionConfig, SectionGeometry,
 };
-use crate::models::{DocDocument, StyleProfile};
+use crate::models::{DocBlock, DocDocument, StyleProfile};
 use crate::numbering::compute_heading_display;
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use quick_xml::Writer;
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::ops::Range;
 use std::path::Path;
 
 /// Raw image asset emitted during body traversal, awaiting ZIP and rId binding in `assembler`.
@@ -49,6 +50,39 @@ pub(super) struct BodyFragment {
     pub(super) has_toc: bool,
 }
 
+/// Top-level `<w:body>` element span emitted for a single `DocBlock`.
+#[derive(Debug, Clone)]
+pub(crate) struct BlockEmissionSpan {
+    pub(crate) block_id: String,
+    pub(crate) kind: String,
+    pub(crate) elem_range: Range<usize>,
+    pub(crate) anchor_elem: Option<usize>,
+}
+
+/// Authoritative per-block emission index mapping `DocDocument.blocks` to `<w:body>` child indices.
+#[derive(Debug, Clone)]
+pub(crate) struct EmissionLedger {
+    pub(crate) spans: Vec<BlockEmissionSpan>,
+}
+
+fn doc_block_meta(block: &DocBlock) -> (&str, &'static str) {
+    match block {
+        DocBlock::Title { id, .. } => (id, "title"),
+        DocBlock::Subtitle { id, .. } => (id, "subtitle"),
+        DocBlock::Heading { id, .. } => (id, "heading"),
+        DocBlock::Paragraph { id, .. } => (id, "paragraph"),
+        DocBlock::List { id, .. } => (id, "list"),
+        DocBlock::Quote { id, .. } => (id, "quote"),
+        DocBlock::CodeBlock { id, .. } => (id, "code_block"),
+        DocBlock::Table { id, .. } => (id, "table"),
+        DocBlock::Divider { id, .. } => (id, "divider"),
+        DocBlock::PageBreak { id } => (id, "page_break"),
+        DocBlock::Image { id, .. } => (id, "image"),
+        DocBlock::Toc { id, .. } => (id, "toc"),
+        DocBlock::SectionBreak { id, .. } => (id, "section_break"),
+    }
+}
+
 /// Serializes one top-level XML element into `BodyElement::RawXml`.
 pub(super) fn push_raw_element<F>(
     elements: &mut Vec<BodyElement>,
@@ -63,13 +97,13 @@ where
     Ok(())
 }
 
-/// Emits the shell-agnostic `BodyFragment` (section geometries, body elements, images, and counts).
-pub(super) fn emit_body_fragment(
+/// Emits the shell-agnostic `BodyFragment` alongside its authoritative `EmissionLedger`.
+pub(super) fn emit_body_fragment_with_ledger(
     doc: &DocDocument,
     style: &StyleProfile,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
-) -> Result<BodyFragment, String> {
+) -> Result<(BodyFragment, EmissionLedger), String> {
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
     } else {
@@ -83,12 +117,14 @@ pub(super) fn emit_body_fragment(
     let mut images = Vec::new();
     let mut next_ordered_num_id = 2usize;
     let mut next_doc_pr_id = 1usize;
+    let mut emitted_counts: Vec<usize> = Vec::with_capacity(doc.blocks.len());
 
     for sec in section_plans {
         let geom = compute_section_geometry(style, sec.cfg.orientation.as_deref());
         let mut elements = Vec::new();
 
         for block in &sec.blocks {
+            let before = elements.len();
             emit_block(
                 &mut elements,
                 &mut images,
@@ -102,6 +138,7 @@ pub(super) fn emit_body_fragment(
                 base_dir,
                 extra_assets,
             )?;
+            emitted_counts.push(elements.len() - before);
         }
 
         sections.push(BodySection {
@@ -111,10 +148,71 @@ pub(super) fn emit_body_fragment(
         });
     }
 
-    Ok(BodyFragment {
-        sections,
-        images,
-        ordered_list_count,
-        has_toc,
-    })
+    let mut spans = Vec::with_capacity(doc.blocks.len());
+    let mut count_iter = emitted_counts.into_iter();
+    let mut cursor = 0usize;
+    let mut seen_non_section = false;
+
+    for block in &doc.blocks {
+        let (raw_id, raw_kind) = doc_block_meta(block);
+        let kind = raw_kind.to_string();
+        let block_id = raw_id.to_string();
+        if matches!(block, DocBlock::SectionBreak { .. }) {
+            // Leading SectionBreak(s) before the first non-section block configure Section 0
+            // without emitting an inline <w:sectPr> paragraph; subsequent SectionBreaks emit 1.
+            if !seen_non_section {
+                spans.push(BlockEmissionSpan {
+                    block_id,
+                    kind,
+                    elem_range: cursor..cursor,
+                    anchor_elem: None,
+                });
+            } else {
+                let start = cursor;
+                cursor += 1;
+                spans.push(BlockEmissionSpan {
+                    block_id,
+                    kind,
+                    elem_range: start..cursor,
+                    anchor_elem: Some(start),
+                });
+            }
+        } else {
+            seen_non_section = true;
+            let count = count_iter.next().unwrap_or(0);
+            let start = cursor;
+            cursor += count;
+            // All blocks with >= 1 emitted element start with a non-complex-field element
+            // (for Toc, elem 0 is the TOC heading paragraph before fldChar begin..end).
+            let anchor_elem = if count > 0 { Some(start) } else { None };
+            spans.push(BlockEmissionSpan {
+                block_id,
+                kind,
+                elem_range: start..cursor,
+                anchor_elem,
+            });
+        }
+    }
+    debug_assert!(count_iter.next().is_none());
+
+    Ok((
+        BodyFragment {
+            sections,
+            images,
+            ordered_list_count,
+            has_toc,
+        },
+        EmissionLedger { spans },
+    ))
+}
+
+/// Emits the shell-agnostic `BodyFragment` (section geometries, body elements, images, and counts).
+pub(super) fn emit_body_fragment(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+) -> Result<BodyFragment, String> {
+    let (body, _) = emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
+    Ok(body)
 }

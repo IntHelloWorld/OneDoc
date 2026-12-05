@@ -1,139 +1,182 @@
 use super::alignment::{align_blocks, summarize_block, AlignedBlock, BlockSummary};
 use super::diff::format_text_body_runs;
 use super::read_docx_entries_safely;
+use super::redline_pkg::prepare_redline_package_union;
 use super::redline_xml::{
     diff_para_xml, diff_table_xml, extract_body_elements, mark_para_xml_as_track,
-    mark_table_xml_as_track, BodyEl,
+    mark_table_xml_as_track, remap_rids_in_xml, BodyEl,
 };
 use crate::common::crypto::current_iso_utc;
 use crate::common::xml::escape_xml_attr;
-use crate::docx_compiler::compile_docx_bytes_with_assets;
+use crate::docx_compiler::{compile_docx_with_ledger, BlockEmissionSpan};
 use crate::models::{DocDocument, StyleProfile};
 use crate::numbering::compute_heading_display;
+use std::collections::HashMap;
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 use std::path::Path;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
-fn map_blocks_to_body_slices(blocks: &[BlockSummary], elements: &[BodyEl]) -> Vec<Vec<usize>> {
-    let mut result = Vec::with_capacity(blocks.len());
-    let mut idx = 0usize;
-    let mut seen_non_section_block = false;
-    let mut merged_leading_section_break = false;
+use zip::ZipArchive;
 
-    for b in blocks {
-        let mut indices = Vec::new();
-        if b.kind != "section_break" {
-            seen_non_section_block = true;
+fn emit_deleted_span(
+    span: &BlockEmissionSpan,
+    base_elements: &[BodyEl],
+    author_str: &str,
+    date: &str,
+    out: &mut String,
+    next_id: &mut u64,
+) {
+    let end = span.elem_range.end.min(base_elements.len());
+    let start = span.elem_range.start.min(end);
+    for el in &base_elements[start..end] {
+        match el {
+            BodyEl::Para { xml, .. } => {
+                out.push_str(&mark_para_xml_as_track(
+                    xml, true, author_str, date, next_id,
+                ));
+            }
+            BodyEl::Table { xml } => {
+                out.push_str(&mark_table_xml_as_track(
+                    xml, true, author_str, date, next_id,
+                ));
+            }
+            BodyEl::Other { xml } => out.push_str(xml),
         }
-        match b.kind.as_str() {
-            "list" => {
-                for _ in 0..b.list_items.len() {
-                    if idx < elements.len() {
-                        indices.push(idx);
-                        idx += 1;
-                    }
-                }
-            }
-            "table" => {
-                if b.has_caption
-                    && idx < elements.len()
-                    && matches!(elements[idx], BodyEl::Para { .. })
-                {
-                    indices.push(idx);
-                    idx += 1;
-                }
-                if idx < elements.len() && matches!(elements[idx], BodyEl::Table { .. }) {
-                    indices.push(idx);
-                    idx += 1;
-                }
-                if idx < elements.len() {
-                    if let BodyEl::Para { ref text, .. } = elements[idx] {
-                        if text.trim().is_empty() {
-                            indices.push(idx);
-                            idx += 1;
-                        }
-                    }
-                }
-            }
-            "image" => {
-                if idx < elements.len() {
-                    indices.push(idx);
-                    idx += 1;
-                }
-                if b.has_caption && idx < elements.len() {
-                    if let BodyEl::Para { ref style_id, .. } = elements[idx] {
-                        if style_id.as_deref() == Some("OneDocCaption") {
-                            indices.push(idx);
-                            idx += 1;
-                        }
-                    }
-                }
-            }
-            "toc" => {
-                // Consume title + complex TOC field paragraphs up to fldChar end
-                if idx < elements.len() {
-                    indices.push(idx);
-                    let mut in_field = matches!(
-                        elements[idx],
-                        BodyEl::Para {
-                            has_fld_begin: true,
-                            has_fld_end: false,
-                            ..
-                        }
-                    );
-                    idx += 1;
-                    while idx < elements.len() {
-                        if let BodyEl::Para {
-                            has_fld_begin,
-                            has_fld_end,
-                            ..
-                        } = elements[idx]
-                        {
-                            if in_field || has_fld_begin {
-                                indices.push(idx);
-                                idx += 1;
-                                if has_fld_end {
-                                    break;
-                                }
-                                in_field = true;
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-            "section_break" => {
-                // docx_compiler merges the first leading SectionBreak into section 0 without
-                // emitting an inline <w:p><w:pPr><w:sectPr> paragraph; subsequent section breaks
-                // emit a single inline sectPr paragraph.
-                if !seen_non_section_block && !merged_leading_section_break {
-                    merged_leading_section_break = true;
-                } else if idx < elements.len()
-                    && matches!(
-                        elements[idx],
-                        BodyEl::Para {
-                            has_sect_pr: true,
-                            ..
-                        }
-                    )
-                {
-                    indices.push(idx);
-                    idx += 1;
-                }
-            }
-            _ => {
-                if idx < elements.len() {
-                    indices.push(idx);
-                    idx += 1;
-                }
-            }
-        }
-        result.push(indices);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_added_span(
+    span: &BlockEmissionSpan,
+    summary: &BlockSummary,
+    prop_elements: &[BodyEl],
+    prop_rid_map: &HashMap<String, String>,
+    author_str: &str,
+    date: &str,
+    out: &mut String,
+    next_id: &mut u64,
+) {
+    if span.kind == "image" {
+        let label = if summary.text.is_empty() {
+            "新增图片".to_string()
+        } else {
+            format!("新增图片: {}", summary.text)
+        };
+        let id1 = *next_id;
+        let id2 = *next_id + 1;
+        *next_id += 2;
+        let esc_a = escape_xml_attr(author_str);
+        out.push_str(&format!(
+            "<w:p><w:pPr><w:rPr><w:ins w:id=\"{id1}\" w:author=\"{esc_a}\" w:date=\"{date}\"/></w:rPr></w:pPr><w:ins w:id=\"{id2}\" w:author=\"{esc_a}\" w:date=\"{date}\"><w:r>{}</w:r></w:ins></w:p>",
+            format_text_body_runs("w:t", &label)
+        ));
+        return;
     }
 
-    result
+    let end = span.elem_range.end.min(prop_elements.len());
+    let start = span.elem_range.start.min(end);
+    for el in &prop_elements[start..end] {
+        match el {
+            BodyEl::Para { xml, .. } => {
+                let remapped = remap_rids_in_xml(xml, prop_rid_map);
+                out.push_str(&mark_para_xml_as_track(
+                    &remapped, false, author_str, date, next_id,
+                ));
+            }
+            BodyEl::Table { xml } => {
+                let remapped = remap_rids_in_xml(xml, prop_rid_map);
+                out.push_str(&mark_table_xml_as_track(
+                    &remapped, false, author_str, date, next_id,
+                ));
+            }
+            BodyEl::Other { xml } => {
+                out.push_str(&remap_rids_in_xml(xml, prop_rid_map));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_modified_table(
+    b_span: &BlockEmissionSpan,
+    p_span: &BlockEmissionSpan,
+    b_summary: &BlockSummary,
+    p_summary: &BlockSummary,
+    base_elements: &[BodyEl],
+    prop_elements: &[BodyEl],
+    prop_rid_map: &HashMap<String, String>,
+    author_str: &str,
+    date: &str,
+    out: &mut String,
+    next_id: &mut u64,
+) {
+    let b_end = b_span.elem_range.end.min(base_elements.len());
+    let b_start = b_span.elem_range.start.min(b_end);
+    let p_end = p_span.elem_range.end.min(prop_elements.len());
+    let p_start = p_span.elem_range.start.min(p_end);
+    let b_slice = &base_elements[b_start..b_end];
+    let p_slice = &prop_elements[p_start..p_end];
+
+    let b_tbl_pos = b_slice
+        .iter()
+        .position(|el| matches!(el, BodyEl::Table { .. }));
+    let p_tbl_pos = p_slice
+        .iter()
+        .position(|el| matches!(el, BodyEl::Table { .. }));
+
+    if b_summary.has_caption || p_summary.has_caption {
+        let b_cap = if b_summary.has_caption && b_tbl_pos.is_some_and(|idx| idx > 0) {
+            match &b_slice[0] {
+                BodyEl::Para { xml, .. } => Some(xml.as_str()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let p_cap = if p_summary.has_caption && p_tbl_pos.is_some_and(|idx| idx > 0) {
+            match &p_slice[0] {
+                BodyEl::Para { xml, .. } => Some(remap_rids_in_xml(xml, prop_rid_map)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        match (b_cap, p_cap.as_deref()) {
+            (Some(bc), Some(pc)) => {
+                out.push_str(&diff_para_xml(bc, pc, author_str, date, next_id));
+            }
+            (Some(bc), None) => {
+                out.push_str(&mark_para_xml_as_track(bc, true, author_str, date, next_id));
+            }
+            (None, Some(pc)) => {
+                out.push_str(&mark_para_xml_as_track(
+                    pc, false, author_str, date, next_id,
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+
+    if let (Some(bt_idx), Some(pt_idx)) = (b_tbl_pos, p_tbl_pos) {
+        if let (BodyEl::Table { xml: bt }, BodyEl::Table { xml: pt }) =
+            (&b_slice[bt_idx], &p_slice[pt_idx])
+        {
+            let remapped_pt = remap_rids_in_xml(pt, prop_rid_map);
+            out.push_str(&diff_table_xml(bt, &remapped_pt, author_str, date, next_id));
+        }
+    }
+
+    // Preserve the trailing spacing paragraph emitted after each table.
+    if let Some(spacer_xml) = b_tbl_pos.and_then(|idx| match b_slice.get(idx + 1) {
+        Some(BodyEl::Para { xml, .. }) => Some(xml.as_str()),
+        _ => None,
+    }) {
+        out.push_str(spacer_xml);
+    } else {
+        out.push_str(
+            "<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"120\" w:line=\"240\"/></w:pPr></w:p>",
+        );
+    }
 }
 
 pub fn export_docx_redline(
@@ -150,9 +193,10 @@ pub fn export_docx_redline(
         }
         _ => None,
     };
-    let base_bytes = compile_docx_bytes_with_assets(base_doc, style, None, assets_map.as_ref())?;
-    let prop_bytes =
-        compile_docx_bytes_with_assets(proposed_doc, style, None, assets_map.as_ref())?;
+    let (base_bytes, base_ledger) =
+        compile_docx_with_ledger(base_doc, style, None, assets_map.as_ref())?;
+    let (prop_bytes, prop_ledger) =
+        compile_docx_with_ledger(proposed_doc, style, None, assets_map.as_ref())?;
 
     let mut base_zip = ZipArchive::new(Cursor::new(&base_bytes))
         .map_err(|e| format!("解析基准 .docx 失败: {e}"))?;
@@ -182,8 +226,9 @@ pub fn export_docx_redline(
                 .map_err(|err| format!("读取修订版 word/document.xml 失败: {err}"))
         })?;
 
-    let (body_prefix, base_elements, body_suffix) = extract_body_elements(&base_xml)?;
-    let (_, prop_elements, _) = extract_body_elements(&prop_xml)?;
+    let (body_prefix, base_elements, _) = extract_body_elements(&base_xml)?;
+    let (_, prop_elements, prop_suffix) = extract_body_elements(&prop_xml)?;
+    let union_pkg = prepare_redline_package_union(base_entries, &prop_entries)?;
 
     let base_heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&base_doc.blocks, &style.numbering))
@@ -209,8 +254,12 @@ pub fn export_docx_redline(
         .map(|b| summarize_block(b, &style.numbering, prop_heading_display.as_ref()))
         .collect();
 
-    let base_map = map_blocks_to_body_slices(&base_summaries, &base_elements);
-    let prop_map = map_blocks_to_body_slices(&prop_summaries, &prop_elements);
+    if base_ledger.spans.len() != base_summaries.len()
+        || prop_ledger.spans.len() != prop_summaries.len()
+    {
+        return Err("EmissionLedger 与文档块数量不一致".to_string());
+    }
+
     let aligned = align_blocks(&base_summaries, &prop_summaries);
 
     let author_str = author
@@ -224,94 +273,76 @@ pub fn export_docx_redline(
     let mut body_out = String::new();
     body_out.push_str(&body_prefix);
 
-    let emit_deleted_block = |bi: usize, out: &mut String, next_id: &mut u64| {
-        for &ei in &base_map[bi] {
-            match &base_elements[ei] {
-                BodyEl::Para { xml, .. } => {
-                    out.push_str(&mark_para_xml_as_track(
-                        xml, true, author_str, &date, next_id,
-                    ));
-                }
-                BodyEl::Table { xml } => {
-                    out.push_str(&mark_table_xml_as_track(
-                        xml, true, author_str, &date, next_id,
-                    ));
-                }
-                BodyEl::Other { xml } => out.push_str(xml),
-            }
-        }
-    };
-
-    let emit_added_block = |pi: usize, out: &mut String, next_id: &mut u64| {
-        if prop_summaries[pi].kind == "image" {
-            let label = if prop_summaries[pi].text.is_empty() {
-                "新增图片".to_string()
-            } else {
-                format!("新增图片: {}", prop_summaries[pi].text)
-            };
-            let id1 = *next_id;
-            let id2 = *next_id + 1;
-            *next_id += 2;
-            let esc_a = escape_xml_attr(author_str);
-            out.push_str(&format!(
-                "<w:p><w:pPr><w:rPr><w:ins w:id=\"{id1}\" w:author=\"{esc_a}\" w:date=\"{date}\"/></w:rPr></w:pPr><w:ins w:id=\"{id2}\" w:author=\"{esc_a}\" w:date=\"{date}\"><w:r>{}</w:r></w:ins></w:p>",
-                format_text_body_runs("w:t", &label)
-            ));
-            return;
-        }
-        for &ei in &prop_map[pi] {
-            match &prop_elements[ei] {
-                BodyEl::Para { xml, .. } => {
-                    out.push_str(&mark_para_xml_as_track(
-                        xml, false, author_str, &date, next_id,
-                    ));
-                }
-                BodyEl::Table { xml } => {
-                    out.push_str(&mark_table_xml_as_track(
-                        xml, false, author_str, &date, next_id,
-                    ));
-                }
-                BodyEl::Other { xml } => out.push_str(xml),
-            }
-        }
-    };
-
     for entry in aligned {
         match entry {
             AlignedBlock::Unchanged(bi) => {
-                for &ei in &base_map[bi] {
-                    match &base_elements[ei] {
+                let span = &base_ledger.spans[bi];
+                let end = span.elem_range.end.min(base_elements.len());
+                let start = span.elem_range.start.min(end);
+                for el in &base_elements[start..end] {
+                    match el {
                         BodyEl::Para { xml, .. }
                         | BodyEl::Table { xml }
                         | BodyEl::Other { xml } => body_out.push_str(xml),
                     }
                 }
             }
-            AlignedBlock::Deleted(bi) => emit_deleted_block(bi, &mut body_out, &mut next_id),
-            AlignedBlock::Added(pi) => emit_added_block(pi, &mut body_out, &mut next_id),
+            AlignedBlock::Deleted(bi) => {
+                emit_deleted_span(
+                    &base_ledger.spans[bi],
+                    &base_elements,
+                    author_str,
+                    &date,
+                    &mut body_out,
+                    &mut next_id,
+                );
+            }
+            AlignedBlock::Added(pi) => {
+                emit_added_span(
+                    &prop_ledger.spans[pi],
+                    &prop_summaries[pi],
+                    &prop_elements,
+                    &union_pkg.prop_rid_map,
+                    author_str,
+                    &date,
+                    &mut body_out,
+                    &mut next_id,
+                );
+            }
             AlignedBlock::Modified(bi, pi) => {
-                let b_idxs = &base_map[bi];
-                let p_idxs = &prop_map[pi];
-                match base_summaries[bi].kind.as_str() {
+                let b_span = &base_ledger.spans[bi];
+                let p_span = &prop_ledger.spans[pi];
+                debug_assert_eq!(b_span.block_id, base_summaries[bi].id);
+                debug_assert_eq!(p_span.block_id, prop_summaries[pi].id);
+
+                match b_span.kind.as_str() {
                     "list" => {
-                        let shared = b_idxs.len().min(p_idxs.len());
+                        let b_end = b_span.elem_range.end.min(base_elements.len());
+                        let b_start = b_span.elem_range.start.min(b_end);
+                        let p_end = p_span.elem_range.end.min(prop_elements.len());
+                        let p_start = p_span.elem_range.start.min(p_end);
+                        let b_slice = &base_elements[b_start..b_end];
+                        let p_slice = &prop_elements[p_start..p_end];
+                        let shared = b_slice.len().min(p_slice.len());
+
                         for k in 0..shared {
                             if let (
                                 BodyEl::Para { xml: bxml, .. },
                                 BodyEl::Para { xml: pxml, .. },
-                            ) = (&base_elements[b_idxs[k]], &prop_elements[p_idxs[k]])
+                            ) = (&b_slice[k], &p_slice[k])
                             {
+                                let remapped = remap_rids_in_xml(pxml, &union_pkg.prop_rid_map);
                                 body_out.push_str(&diff_para_xml(
                                     bxml,
-                                    pxml,
+                                    &remapped,
                                     author_str,
                                     &date,
                                     &mut next_id,
                                 ));
                             }
                         }
-                        for k in shared..b_idxs.len() {
-                            if let BodyEl::Para { xml, .. } = &base_elements[b_idxs[k]] {
+                        for el in &b_slice[shared..] {
+                            if let BodyEl::Para { xml, .. } = el {
                                 body_out.push_str(&mark_para_xml_as_track(
                                     xml,
                                     true,
@@ -321,10 +352,11 @@ pub fn export_docx_redline(
                                 ));
                             }
                         }
-                        for k in shared..p_idxs.len() {
-                            if let BodyEl::Para { xml, .. } = &prop_elements[p_idxs[k]] {
+                        for el in &p_slice[shared..] {
+                            if let BodyEl::Para { xml, .. } = el {
+                                let remapped = remap_rids_in_xml(xml, &union_pkg.prop_rid_map);
                                 body_out.push_str(&mark_para_xml_as_track(
-                                    xml,
+                                    &remapped,
                                     false,
                                     author_str,
                                     &date,
@@ -333,120 +365,85 @@ pub fn export_docx_redline(
                             }
                         }
                     }
-                    "table" => {
-                        let b_tbl = b_idxs.iter().find_map(|&ei| match &base_elements[ei] {
-                            BodyEl::Table { xml } => Some(xml),
-                            _ => None,
-                        });
-                        let p_tbl = p_idxs.iter().find_map(|&ei| match &prop_elements[ei] {
-                            BodyEl::Table { xml } => Some(xml),
-                            _ => None,
-                        });
-                        if base_summaries[bi].has_caption || prop_summaries[pi].has_caption {
-                            let b_cap = base_summaries[bi]
-                                .has_caption
-                                .then(|| {
-                                    b_idxs.first().and_then(|&ei| match &base_elements[ei] {
-                                        BodyEl::Para { xml, .. } => Some(xml.as_str()),
-                                        _ => None,
-                                    })
-                                })
-                                .flatten();
-                            let p_cap = prop_summaries[pi]
-                                .has_caption
-                                .then(|| {
-                                    p_idxs.first().and_then(|&ei| match &prop_elements[ei] {
-                                        BodyEl::Para { xml, .. } => Some(xml.as_str()),
-                                        _ => None,
-                                    })
-                                })
-                                .flatten();
-                            match (b_cap, p_cap) {
-                                (Some(bc), Some(pc)) => body_out.push_str(&diff_para_xml(
-                                    bc,
-                                    pc,
-                                    author_str,
-                                    &date,
-                                    &mut next_id,
-                                )),
-                                (Some(bc), None) => body_out.push_str(&mark_para_xml_as_track(
-                                    bc,
-                                    true,
-                                    author_str,
-                                    &date,
-                                    &mut next_id,
-                                )),
-                                (None, Some(pc)) => body_out.push_str(&mark_para_xml_as_track(
-                                    pc,
-                                    false,
-                                    author_str,
-                                    &date,
-                                    &mut next_id,
-                                )),
-                                (None, None) => {}
-                            }
-                        }
-                        if let (Some(bt), Some(pt)) = (b_tbl, p_tbl) {
-                            body_out.push_str(&diff_table_xml(
-                                bt,
-                                pt,
-                                author_str,
-                                &date,
-                                &mut next_id,
-                            ));
-                        }
-                        // Trailing spacing paragraph
-                        body_out.push_str("<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"120\" w:line=\"240\"/></w:pPr></w:p>");
-                    }
-                    _ if b_idxs.len() == 1 && p_idxs.len() == 1 => {
-                        if let (BodyEl::Para { xml: bxml, .. }, BodyEl::Para { xml: pxml, .. }) =
-                            (&base_elements[b_idxs[0]], &prop_elements[p_idxs[0]])
+                    "table" => emit_modified_table(
+                        b_span,
+                        p_span,
+                        &base_summaries[bi],
+                        &prop_summaries[pi],
+                        &base_elements,
+                        &prop_elements,
+                        &union_pkg.prop_rid_map,
+                        author_str,
+                        &date,
+                        &mut body_out,
+                        &mut next_id,
+                    ),
+                    _ if b_span.elem_range.len() == 1 && p_span.elem_range.len() == 1 => {
+                        if let (Some(b_idx), Some(p_idx)) = (b_span.anchor_elem, p_span.anchor_elem)
                         {
-                            body_out.push_str(&diff_para_xml(
-                                bxml,
-                                pxml,
-                                author_str,
-                                &date,
-                                &mut next_id,
-                            ));
-                        } else {
-                            emit_deleted_block(bi, &mut body_out, &mut next_id);
-                            emit_added_block(pi, &mut body_out, &mut next_id);
+                            if let (
+                                Some(BodyEl::Para { xml: bxml, .. }),
+                                Some(BodyEl::Para { xml: pxml, .. }),
+                            ) = (base_elements.get(b_idx), prop_elements.get(p_idx))
+                            {
+                                let remapped = remap_rids_in_xml(pxml, &union_pkg.prop_rid_map);
+                                body_out.push_str(&diff_para_xml(
+                                    bxml,
+                                    &remapped,
+                                    author_str,
+                                    &date,
+                                    &mut next_id,
+                                ));
+                            } else {
+                                emit_deleted_span(
+                                    b_span,
+                                    &base_elements,
+                                    author_str,
+                                    &date,
+                                    &mut body_out,
+                                    &mut next_id,
+                                );
+                                emit_added_span(
+                                    p_span,
+                                    &prop_summaries[pi],
+                                    &prop_elements,
+                                    &union_pkg.prop_rid_map,
+                                    author_str,
+                                    &date,
+                                    &mut body_out,
+                                    &mut next_id,
+                                );
+                            }
                         }
                     }
                     _ => {
-                        emit_deleted_block(bi, &mut body_out, &mut next_id);
-                        emit_added_block(pi, &mut body_out, &mut next_id);
+                        emit_deleted_span(
+                            b_span,
+                            &base_elements,
+                            author_str,
+                            &date,
+                            &mut body_out,
+                            &mut next_id,
+                        );
+                        emit_added_span(
+                            p_span,
+                            &prop_summaries[pi],
+                            &prop_elements,
+                            &union_pkg.prop_rid_map,
+                            author_str,
+                            &date,
+                            &mut body_out,
+                            &mut next_id,
+                        );
                     }
                 }
             }
         }
     }
 
-    body_out.push_str(&body_suffix);
+    body_out.push_str(&remap_rids_in_xml(&prop_suffix, &union_pkg.prop_rid_map));
 
-    let out_buf = Cursor::new(Vec::new());
-    let mut zip_out = ZipWriter::new(out_buf);
-    for entry in base_entries {
-        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        if entry.is_dir {
-            zip_out
-                .add_directory(&entry.name, opts)
-                .map_err(|e| e.to_string())?;
-            continue;
-        }
-        zip_out
-            .start_file(&entry.name, opts)
-            .map_err(|e| e.to_string())?;
-        if entry.name == "word/document.xml" {
-            zip_out
-                .write_all(body_out.as_bytes())
-                .map_err(|e| e.to_string())?;
-        } else {
-            zip_out.write_all(&entry.bytes).map_err(|e| e.to_string())?;
-        }
-    }
-    let final_bytes = zip_out.finish().map_err(|e| e.to_string())?.into_inner();
+    let final_bytes = union_pkg.write_zip(body_out.as_bytes())?;
     let out_p = Path::new(output_path);
     if let Some(parent) = out_p.parent() {
         if !parent.as_os_str().is_empty() {
