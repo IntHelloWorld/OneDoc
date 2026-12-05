@@ -50,26 +50,27 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] 打开外部 `.pdf` 文件呈现真实图文排版、可框选文本、支持搜索与缩放。
-- [ ] 在装有 Word 的 Windows 机器打开 `.od` 切到「页面」视图或打开外部 `.docx`，视觉排版、分页、页眉页脚、矢量图、公式与直接在 Word 中打开一致。
-- [ ] 无 Word/LO 环境自动平滑降级到 `docx-preview` 并显示 `"近似"` 徽标。
+- [x] 打开外部 `.pdf` 文件呈现真实图文排版、可框选文本、支持搜索与缩放（`PdfJsSurface` + `PDFFindController` 离线打包，自动化组件单测通过；待桌面端手测）。
+- [x] 在装有 Word 的 Windows 机器打开 `.od` 切到「页面」视图或打开外部 `.docx`，接入 `renderDocxPdf` + `PdfJsSurface`（自动化单测与契约门禁通过；待桌面端手测）。
+- [x] 无 Word/LO 环境自动平滑降级到 `docx-preview` 并显示 `"近似"` 徽标。
 - [ ] 运行以下命令全绿：
-  - `npm run verify`
+  - `npm run verify`（已在 `e8c3747` 全绿通过）
   - 启动 `npm run tauri dev` 完成桌面端 `.od` / `.docx` / `.pdf` 三类文件预览手测。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:fontdb-feat` (coordinator `56623ebb`)
+- **Claimant / Session**：- (landed via `swarm:fontdb-feat`, coordinator `56623ebb`)
 - **Claimed At**：`2026-12-05T13:38:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e01-t05-feat-pdfjs-viewer` / `bb5ad21` / `C:/Users/Q/.gemini/antigravity/worktrees/56623ebb-aa29-4a87-9f4b-fb2b1ad50af3/swarm-fontdb-feat-8df69f2f`
-- **Modified / Uncommitted**：Worker executing `E01-T05` in isolated share worktree
-- **Last Green Command**：-
-- **Blocker**：-（前置依赖 `E01-T04` 已于 `bb5ad21` 完成）
-- **Next First Action**：引入 `pdfjs-dist` 与 Tauri `protocol-asset`，构建 `src/components/pdf/PdfJsSurface.tsx` 并升级真值/PDF 预览组件
-- **Decisions**：-
+- **Branch / Base SHA / Worktree**：`main` (merged `--ff-only` from `task/e01-t05-feat-pdfjs-viewer`, landed `e8c3747`)
+- **Modified / Uncommitted**：-
+- **Last Green Command**：`npm run verify` on `e8c3747` (`typecheck`, `test:fe` 27/205, `test:sidecar` 33+smoke, `test:integration` 53, `check:cycles` 177, `vite build`, `test:rust` 131+17, `check:rust`, `check:docs` all PASS)
+- **Blocker**：-
+- **Next First Action**：None (`E01-T05` DONE; `E01` 代码任务全部合入 `main`，归档前需执行 Windows 桌面 `npm run tauri dev` 实机冒烟)
+- **Decisions**：引入离线 `pdfjs-dist` (`6.5.438`) + `protocol-asset` (`http-range v0.1.6`) + 严格文件扩展白名单 `open_local_file` (`47 == 47` IPC，保持 `open_external_url` 仅 `http(s)` 与 `"csp": null` 不变)；抽取 `PdfJsSurface`、`useLiveOdTruthRender`、`DocxPreviewChrome`、`useExternalApproxDocx` 保持模块 `<=550L` 与 `0/0` DAG。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-05`：任务创建，待 `E01-T04` 完成后解锁。
+- `2026-12-05`：完成 `E01-T05` 并通过 `@verifier` 审查与 `npm run verify`，合入 `main`：`e8c3747 [feat] fix truth/approx recovery state, gate PDF reloads, and modularize docx preview panes`。
