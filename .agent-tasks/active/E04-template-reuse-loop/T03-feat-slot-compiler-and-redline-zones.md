@@ -51,24 +51,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 用带 8 节/多页眉页脚/内容控件的标书模板、21 节带文本框申报书模板、半页红头加后置签署表模板编译普通 `.docx` 与 `redline.docx`：包内无悬空 `rId`、无重复 `docPr`/`bookmark` ID、无 `onedocTemplateId` 泄漏、固定区各出现且仅出现一次、正文增删改后 Redline 修订精准落到对应正文段。
-- [ ] G1–G4、16 对既有 ODXML Golden 夹具与 `BuiltinShell` 单测 100% 字节级兼容通过。
-- [ ] 运行以下验证全绿（Tier 0）：
+- [x] 用带 8 节/多页眉页脚/内容控件的标书模板、21 节带文本框申报书模板、半页红头加后置签署表模板编译普通 `.docx` 与 `redline.docx`：包内无悬空 `rId`、无重复 `docPr`/`bookmark` ID、无 `onedocTemplateId` 泄漏、固定区各出现且仅出现一次、正文增删改后 Redline 修订精准落到对应正文段（`slot_assembly_tests.rs`、`field_emitter_tests.rs`、`redline_zones_tests.rs` 全绿，并由 `t03-author` 完成真机 Word 16.0 / WPS 12.1 COM 打开与字段刷新无报错实测）。
+- [x] G1–G4、16 对既有 ODXML Golden 夹具与 `BuiltinShell` 单测 100% 字节级兼容通过。
+- [x] 运行以下验证全绿（Tier 0）：
   - `npm run verify`
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Claimant / Session**：`-` (`DONE` @ `cd19967`)
+- **Claimed At**：`2026-12-06T18:58:08+08:00`
+- **Branch / Base SHA / Worktree**：`main` @ `cd19967`（fast-forward landed & pushed）
+- **Modified / Uncommitted**：clean
+- **Last Green Command**：`npm run verify`（exit `0`: 42 FE/262 tests, 33 Sidecar+rpc-smoke, 53 integration, 0 cycles, <=800L, `vite build`, 163 Rust unit + G1-G4 + numbering + odxml, fmt+clippy `-D warnings`, `check:docs` INV-1..8 PASS）
 - **Blocker**：-
-- **Next First Action**：等待 `E04-T02` 完成后，落地节计划装配、part 级重映射与 `docx_patcher::redline` 区域所有权隔离。
+- **Next First Action**：`E04-T04`（`.od` 文档级 `<od-fields>` 编解码、撤销/AI/Diff 保护、`DocumentFieldsForm` 与固定区预览）。
 - **Decisions**：严禁将 `template_pkg/xml_meta.rs` 身份写入器直接用于客户交付件；按 `E04-T01` 实测裁决默认导出原生 `DOCPROPERTY` + 匹配缓存 + 样式 `<w:rPr>` 传播至结构 run（兼支持显式静态纯文本开关），且正文节强制显式写 `headerReference`/`footerReference`（空部件防串节）+ `<w:pgNumType w:start="1"/>`。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
+- `2026-12-06T19:52:43+08:00`：`DONE` — `cd19967 [feat]: slot compiler, field/custom.xml emitter, and Redline 4-zone isolation (E04-T03)` 已合入 `main` 并推送 `origin/main`（`t03-reviewer` 独立复审 `PASS`，主仓 `npm run verify` 全绿；覆盖 `slot_plan.rs` 节计划与防串节空页眉页脚/`pgNumType w:start="1"`、`ooxml_patch.rs` 全包 ID/rId 盘点、`field_emitter.rs`/`field_xml.rs`/`deliverable_props.rs` 原生 `DOCPROPERTY`+5-run `<w:rPr>` 传播与去身份 `docProps/custom.xml`、及 `EmissionLedger::BodyZoneRanges` + `redline.rs`/`redline_part_rels.rs` 4 区隔离与显式固定区字段 diff 策略）。
