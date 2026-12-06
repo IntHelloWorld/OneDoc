@@ -157,11 +157,21 @@ pub(super) fn is_wps_alternate_choice(e: &BytesStart<'_>) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn collect_attrs(e: &BytesStart<'_>, drop_wps_ns: bool) -> Vec<(String, String)> {
+fn collect_attrs_impl(
+    e: &BytesStart<'_>,
+    drop_wps_ns: bool,
+    unescape: bool,
+) -> Vec<(String, String)> {
     let mut attrs = Vec::new();
     for attr in e.attributes().flatten() {
         let k = String::from_utf8_lossy(attr.key.as_ref()).to_string();
-        let v = String::from_utf8_lossy(&attr.value).to_string();
+        let v = if unescape {
+            attr.unescape_value()
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string())
+        } else {
+            String::from_utf8_lossy(&attr.value).to_string()
+        };
         if drop_wps_ns && k == "xmlns:wpsCustomData" {
             continue;
         }
@@ -178,6 +188,17 @@ pub(super) fn collect_attrs(e: &BytesStart<'_>, drop_wps_ns: bool) -> Vec<(Strin
         attrs.push((k, v));
     }
     attrs
+}
+
+pub(super) fn collect_attrs(e: &BytesStart<'_>, drop_wps_ns: bool) -> Vec<(String, String)> {
+    collect_attrs_impl(e, drop_wps_ns, false)
+}
+
+pub(super) fn collect_unescaped_attrs(
+    e: &BytesStart<'_>,
+    drop_wps_ns: bool,
+) -> Vec<(String, String)> {
+    collect_attrs_impl(e, drop_wps_ns, true)
 }
 
 pub(super) enum FieldAction {

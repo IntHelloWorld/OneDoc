@@ -351,3 +351,98 @@ fn test_scan_custom_xml_strict_rejects_oversized_extension_on_read() {
     let err = scan_custom_xml_strict(&entries).unwrap_err();
     assert!(err.contains("上限") || err.contains("customXml"));
 }
+
+#[test]
+fn test_sanitize_and_pin_preserves_xml_attr_entities_idempotently() {
+    let dir = TempTestDir::new("onedoc_attr_entity_pin");
+    let tpl_dir = dir.path();
+
+    let doc_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" ",
+        "xmlns:v=\"urn:schemas-microsoft-com:vml\" ",
+        "xmlns:o=\"urn:schemas-microsoft-com:office:office\" ",
+        "data-root=\"R &amp; D\">",
+        "<w:body>",
+        "<w:p><w:pict><v:shape o:gfxdata=\"UEsD&#10;ABCD&#10;==\"/></w:pict></w:p>",
+        "<w:p><w:r><w:rPr><w:rFonts w:hint='a\"b'/></w:rPr><w:t w:val=\"A &amp; &quot;B&quot;\">公文头</w:t></w:r></w:p>",
+        "<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>",
+        "<w:p><w:r><w:t xml:space=\"preserve\" data-note=\"X &amp; Y\">落款</w:t></w:r></w:p>",
+        "<w:sectPr/>",
+        "</w:body></w:document>"
+    );
+    let styles_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>";
+    let raw = make_zip(&[
+        ("word/document.xml", doc_xml.as_bytes()),
+        ("word/styles.xml", styles_xml),
+    ]);
+
+    let shell1 = sanitize_dotx_bytes(&raw).unwrap();
+    let hash1 = compute_shell_hash(&shell1);
+    let mut profile = sample_style();
+    profile.id = "tpl-entity-1".to_string();
+    let meta1 = DotxMetadata {
+        template_id: "tpl-entity-1".to_string(),
+        shell_hash: hash1.clone(),
+        meta_version: ONEDOC_META_VERSION,
+        source_kind: "external_dotx".to_string(),
+        profile,
+        role_map: DotxRoleMap {
+            body: Some("Normal".to_string()),
+            ..Default::default()
+        },
+        fonts: vec!["宋体".to_string()],
+        double_numbering: None,
+        slot_meta: Some(shell1.slot_meta.clone()),
+        fields: Some(shell1.fields.clone()),
+        diagnostics: None,
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    };
+
+    let clean1 = write_sanitized_dotx_bytes(&shell1, &meta1).unwrap();
+    let doc1 = read_zip_str(&clean1, "word/document.xml").unwrap();
+    assert!(doc1.contains("&#10;"), "doc1 missing &#10;: {doc1}");
+    assert!(doc1.contains("&amp;"), "doc1 missing &amp;: {doc1}");
+    assert!(doc1.contains("&quot;"), "doc1 missing &quot;: {doc1}");
+    assert!(!doc1.contains("&amp;#10;"), "double-escaped &#10;: {doc1}");
+    assert!(!doc1.contains("&amp;amp;"), "double-escaped &amp;: {doc1}");
+    assert!(
+        !doc1.contains("&amp;quot;"),
+        "double-escaped &quot;: {doc1}"
+    );
+
+    let entry2 = read_dotx_entry_from_bytes(&clean1).unwrap();
+    assert_eq!(entry2.shell_hash, hash1);
+    pin_dotx_snapshot(tpl_dir, &entry2.id, &hash1, &clean1)
+        .expect("pin_dotx_snapshot should succeed after sanitize+write roundtrip");
+
+    let shell2 = sanitize_dotx_bytes(&clean1).unwrap();
+    let clean2 = write_sanitized_dotx_bytes(&shell2, &meta1).unwrap();
+    let doc2 = read_zip_str(&clean2, "word/document.xml").unwrap();
+    assert!(
+        !doc2.contains("&amp;#10;"),
+        "second roundtrip double-escaped &#10;"
+    );
+    assert_eq!(
+        read_dotx_entry_from_bytes(&clean2).unwrap().shell_hash,
+        hash1
+    );
+}
+
+#[test]
+fn test_canonicalize_xml_for_shell_hash_is_idempotent_with_entities() {
+    use super::shell_hash::canonicalize_xml_for_shell_hash;
+
+    let xml = "<w:p><w:pict><v:shape o:gfxdata=\"x&#10;y\"/></w:pict><w:r><w:t w:val=\"a&amp;b&quot;c\">ok</w:t></w:r></w:p>";
+    let pass1_bytes = canonicalize_xml_for_shell_hash(xml);
+    let pass1 = String::from_utf8(pass1_bytes.clone()).unwrap();
+    let pass2 = String::from_utf8(canonicalize_xml_for_shell_hash(&pass1)).unwrap();
+    assert_eq!(pass1, pass2);
+    assert!(pass1.contains("&#10;"), "missing &#10;: {pass1}");
+    assert!(
+        !pass1.contains("&amp;#10;"),
+        "double-escaped &#10;: {pass1}"
+    );
+}

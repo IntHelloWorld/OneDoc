@@ -1,4 +1,4 @@
-use super::super::xml_sanitize::collect_attrs;
+use super::super::xml_sanitize::collect_unescaped_attrs;
 use super::{
     extract_sect_pr_type, write_event_to, BodyChildInfo, BodyZone, ExtractedBodyRegions, FldMarker,
 };
@@ -40,11 +40,11 @@ pub(super) fn parse_raw_body_children(doc_xml: &str) -> Result<RawBodyParsed, St
                 let local = local_name_str(e.name().as_ref());
                 if !found_document && local == "document" {
                     found_document = true;
-                    doc_attrs = collect_attrs(e, true);
+                    doc_attrs = collect_unescaped_attrs(e, true);
                 } else if found_document && !in_body && local == "body" {
                     in_body = true;
                     body_depth = 0;
-                    body_attrs = collect_attrs(e, true);
+                    body_attrs = collect_unescaped_attrs(e, true);
                 } else if in_body {
                     if body_depth == 0 {
                         child_local = local;

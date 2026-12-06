@@ -41,7 +41,12 @@ fn clean_start<'a>(e: &BytesStart<'a>) -> BytesStart<'static> {
     attrs.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = BytesStart::new(name);
     for (k, v) in attrs {
-        out.push_attribute((k.as_str(), v.as_str()));
+        if v.contains('"') {
+            let safe = v.replace('"', "&quot;");
+            out.push_attribute((k.as_bytes(), safe.as_bytes()));
+        } else {
+            out.push_attribute((k.as_bytes(), v.as_bytes()));
+        }
     }
     out
 }

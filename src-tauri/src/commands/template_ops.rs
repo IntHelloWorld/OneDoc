@@ -424,9 +424,9 @@ pub(crate) fn update_dotx_template_payload_inner(
 
     template_pkg::validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
     let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
-    template_pkg::save_dotx_template(templates_dir, valid_id, &clean_bytes)?;
     let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
     template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
+    template_pkg::save_dotx_template(templates_dir, valid_id, &clean_bytes)?;
     Ok(entry)
 }
 
@@ -572,9 +572,9 @@ pub(crate) fn save_document_as_dotx_template_inner(
         )?
     };
 
-    template_pkg::save_dotx_template(templates_dir, &minted_id, &clean_bytes)?;
     let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
     template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
+    template_pkg::save_dotx_template(templates_dir, &minted_id, &clean_bytes)?;
     Ok(entry)
 }
 

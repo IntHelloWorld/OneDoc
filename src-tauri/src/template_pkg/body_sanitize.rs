@@ -479,7 +479,12 @@ fn start_with_attrs(name: &[u8], attrs: &[(String, String)]) -> BytesStart<'stat
     let tag = String::from_utf8_lossy(name).to_string();
     let mut el = BytesStart::new(tag);
     for (k, v) in attrs {
-        el.push_attribute((k.as_str(), v.as_str()));
+        if v.contains('"') {
+            let safe = v.replace('"', "&quot;");
+            el.push_attribute((k.as_bytes(), safe.as_bytes()));
+        } else {
+            el.push_attribute((k.as_bytes(), v.as_bytes()));
+        }
     }
     el
 }

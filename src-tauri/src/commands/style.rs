@@ -316,13 +316,13 @@ async fn import_dotx_template_inner(
             Some(&resolved_path),
             name_override.as_deref(),
         )?;
-        template_pkg::save_dotx_template(&templates_dir_owned, &entry.id, &clean_bytes)?;
         template_pkg::pin_dotx_snapshot(
             &templates_dir_owned,
             &entry.id,
             &entry.shell_hash,
             &clean_bytes,
         )?;
+        template_pkg::save_dotx_template(&templates_dir_owned, &entry.id, &clean_bytes)?;
         Ok(entry)
     })
     .await
@@ -377,16 +377,16 @@ pub async fn install_embedded_dotx_from_od(
             None,
             None,
         )?;
-        let existing = template_pkg::load_dotx_bytes(&templates_dir, &entry.id)?;
-        if existing.is_none() || overwrite.unwrap_or(true) {
-            template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
-        }
         template_pkg::pin_dotx_snapshot(
             &templates_dir,
             &entry.id,
             &entry.shell_hash,
             &clean_bytes,
         )?;
+        let existing = template_pkg::load_dotx_bytes(&templates_dir, &entry.id)?;
+        if existing.is_none() || overwrite.unwrap_or(true) {
+            template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
+        }
         Ok(entry)
     })
     .await
@@ -416,7 +416,6 @@ pub async fn update_dotx_heading_numbering_mode(
             dn.recommended_choice = trimmed.to_string();
         }
         let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
-        template_pkg::save_dotx_template(&templates_dir, &template_id, &clean_bytes)?;
         let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
         template_pkg::pin_dotx_snapshot(
             &templates_dir,
@@ -424,6 +423,7 @@ pub async fn update_dotx_heading_numbering_mode(
             &entry.shell_hash,
             &clean_bytes,
         )?;
+        template_pkg::save_dotx_template(&templates_dir, &template_id, &clean_bytes)?;
         Ok(entry)
     })
     .await
