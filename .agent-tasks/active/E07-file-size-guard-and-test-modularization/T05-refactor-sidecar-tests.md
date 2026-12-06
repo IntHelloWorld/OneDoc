@@ -52,23 +52,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `agent-sidecar/test/` 及其 `helpers/` 下所有 `.mjs` 文件均 `<= 800` 物理行。
-- [ ] `npm run test:sidecar` 全部通过（且单测/集成用例数与拆分前基线 1:1 相等，`rpc-smoke.mjs` 全步骤 PASS）。
-- [ ] **Tier 0** 全量门禁 `npm run verify`（含 `testLayout.test.ts` 与 `INV-4`）退出码 `0`。
+- [x] `agent-sidecar/test/` 及其 `helpers/` 下所有 `.mjs` 文件均 `<= 800` 物理行。
+- [x] `npm run test:sidecar` 全部通过（且单测/集成用例数与拆分前基线 1:1 相等，`rpc-smoke.mjs` 全步骤 PASS）。
+- [x] **Tier 0** 全量门禁 `npm run verify`（含 `testLayout.test.ts` 与 `INV-4`）退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：`E07-T01` 落地后，从 `main` 切出 `task/E07-T05-split-sidecar-tests`，记录 `npm run test:sidecar` 基线输出，按两步 `git mv` 与 `helpers/` 方案拆解三份文件。
-- **Decisions**：将 `rpc-smoke.mjs` 的通信驱动抽至 `helpers/rpcSmokeHarness.mjs`，保留原 `rpc-smoke.mjs` 入口名不变。
+- **Claimant / Session**：`DONE (455910d)`
+- **Claimed At**：`2026-12-06T10:42:54+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`455910d` via `f172e35` from `063ce3c`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T05` 已落地 `main`，继续落地 `E07-T07` 与 `E07-T08`。
+- **Decisions**：抽离 `agent-sidecar/test/helpers/{credentialStoreHelper,authChannelsHelper,rpcSmokeHarness}.mjs`（357L/240L/379L），`credential-store` 拆为 4 份（15 测试）、`auth-channels` 拆为 3 份（9 测试）、`rpc-smoke.mjs` 精简至 556L，严守零 `src/`/`esbuild` 隔离。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t05-split-sidecar-tests` 完成两步 `git mv` 拆分并经独立审查后合入 `main`（`f172e35` 纯移动 + `455910d [refactor] split Sidecar integration and smoke tests with shared helpers`）。主工作区全栈 `npm run verify` 全绿（`test:sidecar` 33 用例 + `rpc-smoke.mjs` 1:1 守恒、`testLayout.test.ts` 6/6、`test:fe` 40/250、`test:integration` 53/53、`cargo test` 144 + 16、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
