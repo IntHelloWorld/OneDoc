@@ -48,23 +48,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `src/components/__tests__/`（含 `helpers/`）与 `tests/contracts/` 下全部文件均 `<= 800` 物理行。
-- [ ] `npm run typecheck:fe` 与 `npm run test:fe` 全绿（用例数 1:1 守恒，含 `testLayout.test.ts` 绿灯）。
-- [ ] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
+- [x] `src/components/__tests__/`（含 `helpers/`）与 `tests/contracts/` 下全部文件均 `<= 800` 物理行。
+- [x] `npm run typecheck:fe` 与 `npm run test:fe` 全绿（用例数 1:1 守恒，含 `testLayout.test.ts` 绿灯）。
+- [x] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：`E07-T01` 落地后，从 `main` 切出 `task/E07-T06-split-fe-vitest`，先确认 `npm run test:fe` 当前基线用例数并核对 `vi.mock` hoisting 边界，再按两步 `git mv` 拆分。
-- **Decisions**：React mock harness 抽至 `src/components/__tests__/helpers/`；`vi.mock` 保留在测试文件顶层以避免提升顺序偏差。
+- **Claimant / Session**：`DONE (c883342)`
+- **Claimed At**：`2026-12-06T10:42:54+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`c883342` via `b122316` from `3b28c24`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T06` 已落地 `main`，继续落地 `T04` / `T05` / `T07` / `T08`。
+- **Decisions**：抽离 `src/components/__tests__/helpers/pdfViewerMocks.ts`（299L）与 `tests/setup/agentBridgeMock.ts`（206L），保留 `vi.mock` 顶层提升与 `happy-dom` 指令，拆分后 40 文件 / 250 测试 1:1 守恒。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t06-split-fe-vitest` 完成两步 `git mv` 拆分并经独立审查后合入 `main`（`b122316` 纯移动 + `c883342 [refactor] split pdfViewerPanes and agentProtocolAndTools Vitest suites`）。`npm run verify` 全绿（Vitest 40 文件 / 250 用例 1:1 守恒、`testLayout.test.ts` 6/6、`check:cycles` 185 模块 0 环/0 违规、`check:docs` `INV-1`–`INV-8` 全通）。
