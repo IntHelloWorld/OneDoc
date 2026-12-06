@@ -50,23 +50,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `scripts/verify-docs.mjs` 与 `scripts/verify-docs/*.mjs` 全部 `<= 800` 物理行，完成两步 `git mv` 历史保留。
-- [ ] `npm run check:docs` 与 `npm run test:fe`（含 `tests/scripts/verify-docs.test.ts`）零回归通过。
-- [ ] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
+- [x] `scripts/verify-docs.mjs` 与 `scripts/verify-docs/*.mjs` 全部 `<= 800` 物理行，完成两步 `git mv` 历史保留。
+- [x] `npm run check:docs` 与 `npm run test:fe`（含 `tests/scripts/verify-docs.test.ts`）零回归通过。
+- [x] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：先阅读 `tests/scripts/verify-docs.test.ts` 确认导入符号清单，切出 `task/E07-T02-split-verify-docs` 分支，按两步 `git mv` 拆分 `scripts/verify-docs.mjs`。
-- **Decisions**：保留 `scripts/verify-docs.mjs` 作为薄 CLI 入口与测试导入聚合层，将其内部 `INV-1..8` 按领域拆入 `scripts/verify-docs/`。
+- **Claimant / Session**：`DONE (60f93a9)`
+- **Claimed At**：`2026-12-06T10:25:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`60f93a9` via `c786ea1` from `078018a`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T02` 已落地 `main`，继续推进其余重构子任务。
+- **Decisions**：保留 `scripts/verify-docs.mjs`（196L）作为薄 CLI 入口与全部 23 个公开导出聚合层，将 `INV-1..8` 拆入 `scripts/verify-docs/`（`fsAndMarkdown.mjs` 461L、`contractsInv.mjs` 654L、`markdownInv.mjs` 402L、`overviewInv.mjs` 105L、`taskWorkspaceInv.mjs` 586L）。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t02-split-verify-docs` 完成两步 `git mv` 拆分并经独立审查后合入 `main`（`c786ea1` 纯移动 + `60f93a9 [refactor] split verify-docs into domain invariant modules`）。`npm run verify` 全绿（Vitest 37 文件 / 250 用例、`verify-docs.test.ts` 13/13、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
