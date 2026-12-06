@@ -53,7 +53,7 @@
 
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |
-| [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |
+| [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PreviewZoomControl.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |
 | [titlebar/](../../src/components/titlebar/) | 44px 6-cluster frameless top bar navigation, drag-region & desktop window controls, quick style switching, view modes, split export & overflow menus | `TitleBar.tsx`, `TitleBarPopovers.tsx`, `WindowControls.tsx` |
 | [sidebar/](../../src/components/sidebar/) | Left 3-tab workspace sidebar (Files / Outline / Lint) & collapsed rail | `FileTreeSidebar.tsx`, `FileTreeRow.tsx`, `CollapsedSidebarRail.tsx`, `OutlinePanel.tsx`, `LintPanel.tsx` |
 | [canvas/](../../src/components/canvas/) | Center workspace container, warning banners, truth-first live `.od` page preview & approximate fallback | `DocumentCanvas.tsx`, `CanvasBanners.tsx`, `LiveOdDocxPreview.tsx`, `LiveOdDocxChrome.tsx`, `useLiveOdTruthRender.ts`, `useApproxDocxFallback.ts` |

@@ -59,15 +59,15 @@ export function RenderEngineSelector({
   if (!interactive) {
     return (
       <span
-        title={tooltip}
-        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 ${badgeClasses}`}
+        title={`${badgeLabel} · ${tooltip}`}
+        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border min-w-0 max-w-full shrink whitespace-nowrap ${badgeClasses}`}
       >
         {isTruth ? (
-          <CheckCircle2 className="w-3 h-3 text-[#0E7A5F]" strokeWidth={1.5} />
+          <CheckCircle2 className="w-3 h-3 text-[#0E7A5F] shrink-0" strokeWidth={1.5} />
         ) : (
-          <AlertTriangle className="w-3 h-3 text-[#B45309]" strokeWidth={1.5} />
+          <AlertTriangle className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={1.5} />
         )}
-        <span className="tabular-nums">{badgeLabel}</span>
+        <span className="tabular-nums truncate min-w-0">{badgeLabel}</span>
       </span>
     );
   }
@@ -91,8 +91,8 @@ export function RenderEngineSelector({
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={tooltip}
-        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0 transition-colors duration-150 cursor-pointer ${badgeClasses} ${
+        title={`${badgeLabel} · ${tooltip}`}
+        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border min-w-0 max-w-full shrink whitespace-nowrap transition-colors duration-150 cursor-pointer ${badgeClasses} ${
           isTruth ? "hover:bg-[#D1FAE5]" : "hover:bg-[#FEF3C7]"
         }`}
       >
@@ -101,7 +101,7 @@ export function RenderEngineSelector({
         ) : (
           <AlertTriangle className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={1.5} />
         )}
-        <span className="tabular-nums">{badgeLabel}</span>
+        <span className="tabular-nums truncate min-w-0">{badgeLabel}</span>
         <ChevronDown className="w-3 h-3 opacity-75 shrink-0" strokeWidth={1.5} />
       </button>
 

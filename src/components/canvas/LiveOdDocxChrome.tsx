@@ -105,9 +105,9 @@ export function LiveOdDocxToolbar({
   const isTruth = mode === "truth";
 
   return (
-    <div className="no-print shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)]">
-      <div className="h-10 px-3.5 flex items-center justify-between gap-2.5 overflow-hidden">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="no-print @container w-full shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)]">
+      <div className="h-10 px-2.5 @min-[560px]:px-3.5 flex items-center justify-between gap-2 overflow-hidden">
+        <div className="flex items-center gap-1.5 @min-[560px]:gap-2 min-w-0 flex-1 overflow-hidden">
           <RenderEngineSelector
             mode={mode}
             badgeLabel={engineBadgeLabel}
@@ -119,7 +119,7 @@ export function LiveOdDocxToolbar({
           />
 
           <span
-            className="text-xs font-medium text-[#475569] truncate"
+            className="hidden @min-[640px]:inline text-xs font-medium text-[#475569] truncate min-w-0"
             title={`${fileName} · ${activeStyleName}`}
           >
             {activeStyleName}
@@ -127,15 +127,17 @@ export function LiveOdDocxToolbar({
 
           {!error && pageCount > 0 && (
             <span
-              className="text-[11px] font-medium text-[#475569] tabular-nums bg-[#EEF1F5] border border-[rgba(15,23,42,0.06)] rounded-md px-2 py-0.5 shrink-0"
+              className="text-[11px] font-medium text-[#475569] tabular-nums bg-[#EEF1F5] border border-[rgba(15,23,42,0.06)] rounded-md px-2 py-0.5 shrink-0 whitespace-nowrap"
               title={`第 ${currentPage} 页，共 ${pageCount} 页`}
             >
-              第 {currentPage} / {pageCount} 页
+              <span className="hidden @min-[560px]:inline">第 </span>
+              {currentPage} / {pageCount}
+              <span className="hidden @min-[560px]:inline"> 页</span>
             </span>
           )}
 
           {(loading || updating) && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] shrink-0">
+            <span className="hidden @min-[720px]:inline-flex items-center gap-1 text-[11px] text-[#2563EB] shrink-0 whitespace-nowrap">
               <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
               <span>
                 {statusLabel ?? (pageCount > 0 ? "更新中..." : "渲染中...")}
@@ -144,24 +146,27 @@ export function LiveOdDocxToolbar({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 @min-[560px]:gap-1.5 shrink-0">
           {canSwitchToTruth && (
             <button
               type="button"
               onClick={onToggleMode}
+              aria-label={isTruth ? "切换到内置近似预览" : "切回本机真值渲染"}
               title={
                 isTruth
                   ? "切换到内置近似预览对比"
                   : "尝试切回本机真值渲染视图"
               }
-              className={`${UI_BTN_SECONDARY_CLS} bg-white px-2 py-1 text-[11px]`}
+              className={`${UI_BTN_SECONDARY_CLS} bg-white px-1.5 @min-[520px]:px-2 py-1 text-[11px] whitespace-nowrap shrink-0`}
             >
-              <Layers className="w-3 h-3 text-[#64748B]" strokeWidth={1.5} />
-              <span>{isTruth ? "近似" : "真值"}</span>
+              <Layers className="w-3 h-3 text-[#64748B] shrink-0" strokeWidth={1.5} />
+              <span className="hidden @min-[520px]:inline">
+                {isTruth ? "近似" : "真值"}
+              </span>
             </button>
           )}
 
-          <div className="flex items-center gap-0.5 bg-white border border-[rgba(15,23,42,0.08)] rounded-lg p-0.5">
+          <div className="flex items-center gap-0.5 bg-white border border-[rgba(15,23,42,0.08)] rounded-lg p-0.5 shrink-0">
             <button
               type="button"
               onClick={onZoomOut}
@@ -205,7 +210,7 @@ export function LiveOdDocxToolbar({
             onClick={onReload}
             disabled={loading || updating}
             title="立即重新渲染页面预览"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-40 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-40 transition-colors cursor-pointer shrink-0"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${

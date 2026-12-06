@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => {
@@ -940,12 +941,13 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
     );
   });
 
-  it("PdfPreviewPane renders wider search container with bordered match counter and DocxPreviewPane defers duplicate fileName below 1060px", async () => {
+  it("PdfPreviewPane renders adaptive search container with bordered match counter and DocxPreviewPane defers duplicate fileName below 1080px", async () => {
     const { container, unmount } = render(
       <PdfPreviewPane filePath="C:\\ws\\report.pdf" fileName="report.pdf" />
     );
     const searchInput = screen.getByPlaceholderText("搜索 PDF 内容...");
-    expect(searchInput.parentElement?.className).toContain("w-56");
+    expect(searchInput.parentElement?.className).toContain("w-32");
+    expect(searchInput.parentElement?.className).toContain("shrink-0");
     fireEvent.change(searchInput, { target: { value: "OneDoc" } });
     const counter = container.querySelector("span.border-l") as HTMLElement;
     expect(counter).toBeTruthy();
@@ -965,7 +967,7 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
     const fileLabel = docxRender.container.querySelector(
       'span[title="external-sample.docx"]'
     ) as HTMLElement;
-    expect(fileLabel.className).toContain("@min-[1060px]:inline");
+    expect(fileLabel.className).toContain("@min-[1080px]:inline");
   });
 
   it("allows selecting Word/WPS/LibreOffice engines in DocxPreviewPane & LiveOdDocxPreview and opening in chosen external app", async () => {
@@ -1181,6 +1183,177 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
         truthPreviewSupported: true,
         circuitBroken: false,
       });
+    }
+  });
+
+  it("center preview toolbars isolate left overflow, allow engine badge shrinking, and compact labels on narrow widths", async () => {
+    const docxRender = render(
+      <DocxPreviewPane
+        filePath="C:\\ws\\narrow.docx"
+        fileName="narrow.docx"
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+    });
+    const docxBar = docxRender.container.querySelector(
+      ".\\@container"
+    ) as HTMLElement;
+    expect(docxBar).toBeTruthy();
+    const docxLeft = docxBar.firstElementChild as HTMLElement;
+    const docxRight = docxBar.lastElementChild as HTMLElement;
+    expect(docxLeft.className).toContain("min-w-0");
+    expect(docxLeft.className).toContain("flex-1");
+    expect(docxLeft.className).toContain("overflow-hidden");
+    expect(docxRight.className).toContain("shrink-0");
+
+    const engineText = screen.getByText("Word 16 · 1.2s");
+    const engineBtn = engineText.closest("button") as HTMLButtonElement;
+    expect(engineText.className).toContain("truncate");
+    expect(engineText.className).toContain("min-w-0");
+    expect(engineBtn.className).toContain("min-w-0");
+    expect(engineBtn.className).not.toContain("shrink-0");
+    expect(screen.getByText("提样式").className).toContain("@min-[550px]:inline");
+    expect(screen.getByText("提样式").className).toContain("@min-[980px]:hidden");
+    expect(screen.getByLabelText("在 Word 中打开").className).toContain(
+      "whitespace-nowrap"
+    );
+    docxRender.unmount();
+
+    const doc: DocDocument = {
+      id: "doc-narrow-od",
+      title: "窄屏测试",
+      styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
+      updatedAt: "2026-12-05T00:00:00Z",
+      blocks: [{ id: "p1", type: "paragraph", runs: [{ text: "正文" }] }],
+    };
+    const liveRender = render(
+      <LiveOdDocxPreview
+        visible={true}
+        doc={doc}
+        odDocXml="<document><p id='p1'>正文</p></document>"
+        activeStyle={BUILTIN_STYLE_PRESETS[0]}
+        odPath="C:\\ws\\narrow.od"
+        workspacePath="C:\\ws"
+        fileName="narrow.od"
+        docContentVersion={1}
+        styleVersion={1}
+        odAssets={{}}
+        isAgentRunning={false}
+        corruptError={null}
+        onSwitchToSource={vi.fn()}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+    });
+    const liveContainer = liveRender.container.querySelector(
+      ".\\@container"
+    ) as HTMLElement;
+    expect(liveContainer).toBeTruthy();
+    const liveRow = liveContainer.firstElementChild as HTMLElement;
+    expect((liveRow.firstElementChild as HTMLElement).className).toContain(
+      "overflow-hidden"
+    );
+    expect((liveRow.lastElementChild as HTMLElement).className).toContain(
+      "shrink-0"
+    );
+    liveRender.unmount();
+
+    const pdfRender = render(
+      <PdfPreviewPane filePath="C:\\ws\\narrow.pdf" fileName="narrow.pdf" />
+    );
+    const pdfBar = pdfRender.container.querySelector(
+      ".\\@container"
+    ) as HTMLElement;
+    expect(pdfBar).toBeTruthy();
+    expect((pdfBar.firstElementChild as HTMLElement).className).toContain(
+      "overflow-hidden"
+    );
+    expect((pdfBar.lastElementChild as HTMLElement).className).toContain(
+      "shrink-0"
+    );
+    expect(screen.getByText("@引用").className).toContain("@min-[560px]:inline");
+    expect(screen.getByText("导入编辑").className).toContain("@min-[860px]:hidden");
+  });
+
+  it("keeps zoom controls accessible on narrow panes via PreviewZoomControl popover in DocxPreviewPane and PdfPreviewPane", async () => {
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        top: 40,
+        left: 360,
+        right: 400,
+        bottom: 72,
+        width: 40,
+        height: 32,
+        x: 360,
+        y: 40,
+        toJSON: () => ({}),
+      });
+
+    try {
+      const docxRender = render(
+        <DocxPreviewPane
+          filePath="C:\\ws\\zoom-narrow.docx"
+          fileName="zoom-narrow.docx"
+        />
+      );
+      await waitFor(() => {
+        expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
+      });
+
+      // Switch to approx mode where viewport zoom state updates synchronously.
+      fireEvent.click(screen.getByText("近似"));
+      await waitFor(() => {
+        expect(screen.getByText("近似预览")).toBeTruthy();
+      });
+
+      const docxZoomBtn = screen.getByRole("button", { name: "缩放控制" });
+      expect(docxZoomBtn.className).toContain("@min-[800px]:hidden");
+
+      fireEvent.click(docxZoomBtn);
+      const dialog = await screen.findByRole("dialog", { name: "页面缩放设置" });
+      expect(dialog).toBeTruthy();
+      expect(dialog.getAttribute("data-tauri-drag-region")).toBe("false");
+
+      // Stepper buttons keep popover open and update displayed percentage (fit-to-width against mocked 40px rect clamps to 50%).
+      expect(dialog.textContent).toContain("50%");
+      fireEvent.click(within(dialog).getByRole("button", { name: "放大" }));
+      expect(screen.getByRole("dialog", { name: "页面缩放设置" })).toBeTruthy();
+      expect(dialog.textContent).toContain("60%");
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "缩小" }));
+      expect(dialog.textContent).toContain("50%");
+
+      // Quick reset sets 100% and closes popover cleanly.
+      fireEvent.click(within(dialog).getByRole("button", { name: "重置 100%" }));
+      expect(screen.queryByRole("dialog", { name: "页面缩放设置" })).toBeNull();
+      expect(docxZoomBtn.textContent).toContain("100%");
+      docxRender.unmount();
+
+      // Verify PdfPreviewPane wires compact zoom trigger + fit-width close.
+      const pdfRender = render(
+        <PdfPreviewPane
+          filePath="C:\\ws\\zoom-narrow.pdf"
+          fileName="zoom-narrow.pdf"
+        />
+      );
+      const pdfZoomBtn = screen.getByRole("button", { name: "缩放控制" });
+      expect(pdfZoomBtn.className).toContain("@min-[760px]:hidden");
+
+      fireEvent.click(pdfZoomBtn);
+      const pdfDialog = await screen.findByRole("dialog", {
+        name: "页面缩放设置",
+      });
+      expect(pdfDialog).toBeTruthy();
+      fireEvent.click(
+        within(pdfDialog).getByRole("button", { name: "适应宽度" })
+      );
+      expect(screen.queryByRole("dialog", { name: "页面缩放设置" })).toBeNull();
+      pdfRender.unmount();
+    } finally {
+      rectSpy.mockRestore();
     }
   });
 });

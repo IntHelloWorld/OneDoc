@@ -84,8 +84,9 @@ export function OpenInExternalAppMenu({
           type="button"
           disabled={disabled || opening}
           onClick={() => handleOpen(primaryAppArg)}
+          aria-label={primaryLabels.full}
           title={primaryTitle}
-          className={`flex items-center gap-1 px-2 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer disabled:opacity-45 ${
+          className={`flex items-center gap-1 px-1.5 @min-[610px]:px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer disabled:opacity-45 ${
             needsAttention ? "hover:bg-[#FEF3C7]" : "hover:bg-[#EEF1F5]"
           }`}
         >
@@ -93,7 +94,9 @@ export function OpenInExternalAppMenu({
           <span className="hidden @min-[1080px]:inline">
             {primaryLabels.full}
           </span>
-          <span className="@min-[1080px]:hidden">{primaryLabels.compact}</span>
+          <span className="hidden @min-[610px]:inline @min-[1080px]:hidden">
+            {primaryLabels.compact}
+          </span>
         </button>
 
         <span
