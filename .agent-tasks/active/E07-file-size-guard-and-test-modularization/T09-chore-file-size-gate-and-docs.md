@@ -57,23 +57,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `node scripts/check-file-size.mjs` 与 `node scripts/check-file-size.mjs --top 20` 正常执行并报 `0 violations`（仅 `src/presets/stylePresets.ts` 处于受控豁免清单）。
-- [ ] `tests/scripts/check-file-size.test.ts` 全部测试用例 PASS。
-- [ ] **Tier 0** 全量门禁 `npm run verify`（含 `check:file-size`、`test:fe`、`test:sidecar`、`test:integration`、`check:cycles`、`vite build`、`test:rust`、`check:rust`、`check:docs`）全部退出码 `0`。
+- [x] `node scripts/check-file-size.mjs` 与 `node scripts/check-file-size.mjs --top 20` 正常执行并报 `0 violations`（仅 `src/presets/stylePresets.ts` 处于受控豁免清单）。
+- [x] `tests/scripts/check-file-size.test.ts` 全部测试用例 PASS。
+- [x] **Tier 0** 全量门禁 `npm run verify`（含 `check:file-size`、`test:fe`、`test:sidecar`、`test:integration`、`check:cycles`、`vite build`、`test:rust`、`check:rust`、`check:docs`）全部退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：待 `T02`–`T08` 全部合入 `main` 后，切出 `task/E07-T09-file-size-gate`，实现 `scripts/check-file-size.mjs` 与 `tests/scripts/check-file-size.test.ts`，接入 `package.json` 并同步 `AGENTS.md` 与 `DEVELOPMENT_AND_TESTING.md`。
-- **Decisions**：采用独立脚本 `scripts/check-file-size.mjs` + `npm run check:file-size` 接入 `verify:fe`，统一覆盖 TS/TSX/JS/MJS/RS/CSS，并内建陈旧/测试豁免防线。
+- **Claimant / Session**：`DONE (16db2f8)`
+- **Claimed At**：`2026-12-06T11:08:42+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`16db2f8` from `821f5d0`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`node scripts/check-file-size.mjs --top 20` + `npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T01`–`E07-T09` 已全部落地 `main`，可执行 `E07` 归档。
+- **Decisions**：`scripts/check-file-size.mjs`（388L）纳入 `npm run verify:fe`，以 `800` 物理行为全仓硬上限，仅豁免声明式数据表 `src/presets/stylePresets.ts`（`815/900`）并内置陈旧/测试路径反腐自检；`--top 20` 前五为 `stylePresets.ts` (815L)、`check-cycles.mjs` (795L)、`sectionFlow.ts` (779L)、`useAppStore.characterization.test.ts` (763L)、`workbenchComponents.test.tsx` (741L)。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t09-file-size-gate` 完成门禁脚本、单测与文档同步并经独立审查后合入 `main`（`16db2f8 [chore] enforce 800-line file size gate and sync docs`）。主工作区 `node scripts/check-file-size.mjs --top 20`（475 个扫描文件，`allowlisted: 1 (src/presets/stylePresets.ts: 815/900)`，`violations: 0`）与全栈 `npm run verify` 全绿（Vitest 41 文件 / 258 用例、`check-file-size.test.ts` 8/8、`test:sidecar` 33 + RPC smoke、`test:integration` 53、`check:cycles` 188 模块 0 环/0 违规、`cargo test` 144 单元 + 16 集成、`clippy` 0 警告、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
