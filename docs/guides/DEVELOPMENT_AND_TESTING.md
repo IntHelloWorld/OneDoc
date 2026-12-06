@@ -145,13 +145,13 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
 ### 3.4 Rust Cargo Tests (`src-tauri/`)
 
 - **Black-box integration & cross-language Golden suites (`src-tauri/tests/`):**
-  - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 10 `fixtures/ipc/*.json` zero-`null` wire contracts)
+  - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 10 `fixtures/ipc/*.json` zero-`null` wire contracts, with target-specific builders in [common/ipc_builders.rs](../../src-tauri/tests/common/ipc_builders.rs))
   - [docx_compiler_golden.rs](../../src-tauri/tests/docx_compiler_golden.rs) (G2: 13 blocks + multi-section + tables + embedded images verifying `w:body` emission order)
-  - [docx_inspector_golden.rs](../../src-tauri/tests/docx_inspector_golden.rs) (G3: deterministic role clustering and mapping import)
+  - [docx_inspector_golden.rs](../../src-tauri/tests/docx_inspector_golden.rs) (G3: deterministic role clustering and mapping import, with target-specific builders in [common/docx_inspector_builders.rs](../../src-tauri/tests/common/docx_inspector_builders.rs))
   - [docx_patcher_golden.rs](../../src-tauri/tests/docx_patcher_golden.rs) (G4: AST Track Changes redline export across lists, tables, and mixed blocks)
   - [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) (16 profile-less shared ODXML fixtures)
   - [numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs) (5 shared `fixtures/numbering/*.json` heading numbering fixtures)
-- **Co-located unit suites:** Flat `tests.rs` / `*_tests.rs` modules (`style_store/tests.rs`, `pdf_exporter/tests.rs`, `workspace/watcher_tests.rs`, `pi_sidecar/tests.rs`, `common/fs_io_tests.rs` via `use super::*`) and `tests/{mod.rs, helpers.rs, *_tests.rs}` submodule directories (`docx_inspector/tests/`, `docx_compiler/tests/`, `od_format/tests/`, `docx_patcher/tests/` via `use super::super::*`), each anchored by `#[cfg(test)] mod tests;` in its host module to preserve private access without widening `pub(crate)` visibility.
+- **Co-located unit suites:** Flat `tests.rs` / `*_tests.rs` modules (`style_store/tests.rs`, `workspace/watcher_tests.rs`, `pi_sidecar/tests.rs`, `common/fs_io_tests.rs` via `use super::*`) and `tests/{mod.rs, helpers.rs, *_tests.rs}` submodule directories (`docx_inspector/tests/`, `docx_compiler/tests/`, `od_format/tests/`, `docx_patcher/tests/`, `render_service/tests/`, `pdf_exporter/tests/` via `use super::super::*`), each anchored by `#[cfg(test)] mod tests;` in its host module to preserve private access without widening `pub(crate)` visibility.
 
 ---
 
