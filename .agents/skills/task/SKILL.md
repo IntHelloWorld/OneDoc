@@ -97,11 +97,14 @@ not invent parallel conventions):
      Section 4, keeping visual artifacts strictly under gitignored
      `.agent-acceptance/<YYYY-MM-DD>-<ID>/`.
 
-5. **Land, Clean Up Workers, & Mark `DONE` / Handoff**
+5. **Land, Clean Up Workers & Branches, & Mark `DONE` / Handoff**
    - Integrate verified `task/*` branches onto `main` via rebase and
-     `--ff-only`, push per `.agent-tasks/README.md` Section 4.3 (or invoke
-     `/push`), and only then `kill` finished workers whose changes are safely
-     landed.
+     `--ff-only`, push `main` per `.agent-tasks/README.md` Section 4.3 (or
+     invoke `/push`), immediately delete the merged local `task/<id>-<slug>`
+     branch (`git branch -d`) and any remote `origin/task/<id>-<slug>` ref
+     (`git push origin --delete`), and only then `kill` finished workers whose
+     changes are safely landed along with deleting their merged local
+     `swarm-*` branch refs.
    - Record the landed `<sha7> <subject>` in `.agent-tasks/BOARD.md` and the
      subtask progress log via an isolated `chore(tasks)` commit on `main`.
    - When pausing or blocking across sessions, overwrite the subtask `Handoff`

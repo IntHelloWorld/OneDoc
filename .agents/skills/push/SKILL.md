@@ -72,8 +72,13 @@ Follow these project rules strictly without overriding them:
    - **`main`**: verify `git merge-base --is-ancestor origin/main main`; if
      remote is ahead or diverged, stop and report immediately (never auto-merge
      or force-push `main`). Otherwise run `git push origin main`.
-   - **`task/*`**: run `git push -u origin <branch>` (`--force-with-lease`
-     allowed only after an intentional rebase on `task/*`).
+   - **`task/*`**: short-lived `task/*` branches do not require a remote push
+     when landing immediately to `main` in the same session; push via
+     `git push -u origin <branch>` (`--force-with-lease` allowed only after an
+     intentional rebase on `task/*`) for cross-session backup/handoff or
+     explicit branch pushes, and delete both local (`git branch -d`) and any
+     remote (`git push origin --delete`) refs immediately after `--ff-only`
+     landing and pushing `main`.
    - **Other branches**: run `git push -u origin <branch>` only when
      fast-forward; stop and report if diverged.
    - On credential or network failure, stop immediately and report without
