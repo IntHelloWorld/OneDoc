@@ -108,7 +108,7 @@ flowchart TD
 - **Subsystem roles:**
   - `src/types/`: TypeScript contracts aligned with Rust `models` and `@onedoc/agent-protocol`.
   - `src/presets/`: 4 built-in style presets (`stylePresets.ts`), color palette (`colorPalette.ts`), and welcome document (`welcomeDocument.ts`).
-  - `src/lib/`: Pure subsystems (`odxml/`, `numbering/`, `markdown/`, `style/`, `paginator/`, `workspace/`, `crypto/canonicalHash.ts`, `imagePolicy.ts`, `assertNever.ts`, `docDiff.ts`, `docLinter.ts`, `docSearch.ts`, `docUtils.ts`, `pathUtils.ts`, `renderDisplay.ts`), IPC bridges (`tauri/*`), live preview controller (`odPreviewController.ts`), provider helpers (`providerUtils.ts`), and Agent client/tool executors (`agent/*`).
+  - `src/lib/`: Pure subsystems (`odxml/`, `numbering/`, `markdown/`, `style/`, `paginator/`, `workspace/`, `crypto/canonicalHash.ts`, `imagePolicy.ts`, `assertNever.ts`, `docDiff.ts`, `docLinter.ts`, `docSearch.ts`, `docUtils.ts`, `paneLayout.ts`, `pathUtils.ts`, `renderDisplay.ts`), IPC bridges (`tauri/*`), live preview controller (`odPreviewController.ts`), provider helpers (`providerUtils.ts`), and Agent client/tool executors (`agent/*`).
   - `src/store/`, `src/hooks/`, `src/components/`: See [FRONTEND_AND_STATE.md](./FRONTEND_AND_STATE.md).
 
 ### 2.3 Pi Agent Sidecar Architecture (`agent-sidecar/`)
@@ -158,7 +158,7 @@ flowchart LR
 
 > **Legacy migration note:** Global styles reside exclusively in `<app_data_dir>/styles/*.ods`. When opening a workspace containing pre-existing style JSON files for the first time, `migrate_legacy_styles` performs a **one-time read-only import** (recorded in `onedoc.migratedStyleWorkspaces.v1`) and never writes style files back into workspaces.
 
-### 4.2 Complete Frontend `localStorage` Key Inventory (9 Keys, Guarded by `INV-6`)
+### 4.2 Complete Frontend `localStorage` Key Inventory (10 Keys, Guarded by `INV-6`)
 
 | Key | Definition File | Stored Payload & Security / Lifecycle Constraints |
 | :--- | :--- | :--- |
@@ -168,6 +168,7 @@ flowchart LR
 | `onedoc.lastWorkspace.v1` | [workspaceHelpers.ts](../../src/store/services/workspaceHelpers.ts) | Absolute path of the most recently opened local workspace for auto-restore on launch |
 | `onedoc.legacyStylesMigrated.v1` | [styleHelpers.ts](../../src/store/services/styleHelpers.ts) | One-time marker (`"true"`) indicating browser `onedoc.customStyles.v1` styles were imported into `<app_data_dir>/styles/*.ods` |
 | `onedoc.migratedStyleWorkspaces.v1` | [styleHelpers.ts](../../src/store/services/styleHelpers.ts) | JSON array of workspace paths that have completed one-time read-only legacy style import |
+| `onedoc.paneWidths.v1` | [useWorkbenchPaneWidths.ts](../../src/hooks/useWorkbenchPaneWidths.ts) | Persisted JSON `{ leftWidth, rightWidth }` (px) for user-resized three-pane workbench layout, clamped against minimum center-canvas width |
 | `onedoc.providerConfig.v1` | [providerUtils.ts](../../src/lib/providerUtils.ts) | Three-channel AI provider selection (`oauth` / `apikey` / `custom`, provider ID, model ID, thinking level, endpoint metadata) |
 | `onedoc.recentColors.v1` | [colorPalette.ts](../../src/presets/colorPalette.ts) | Up to 8 uppercase `#RRGGBB` recent swatch entries for color pickers |
 | `onedoc.renderEnginePreference.v1` | [renderPreference.ts](../../src/store/services/renderPreference.ts) | User-selected truth-preview backend (`"auto" \| "word" \| "wps" \| "libreOffice"`, defaulting to `"auto"`) |

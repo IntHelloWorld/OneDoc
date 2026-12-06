@@ -7,6 +7,7 @@ import {
   resetAgentSession,
   sendAgentPrompt,
 } from "../../lib/agent";
+import { DEFAULT_RIGHT_PANE_WIDTH } from "../../lib/paneLayout";
 import { describeActiveProvider } from "../../lib/providerUtils";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
@@ -17,10 +18,11 @@ import { PendingDiffStrip } from "./PendingDiffStrip";
 import { SessionHistoryPopover } from "./SessionHistoryPopover";
 
 interface AgentPanelProps {
+  width?: number;
   externalPromptSignal?: { nonce: number; blockId: string } | null;
 }
 
-export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
+export function AgentPanel({ width, externalPromptSignal }: AgentPanelProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [docOnlySessions, setDocOnlySessions] = useState(true);
 
@@ -93,7 +95,10 @@ export function AgentPanel({ externalPromptSignal }: AgentPanelProps) {
       : activeSummary.providerTitle || "私有端点";
 
   return (
-    <aside className="relative w-[340px] lg:w-[368px] xl:w-[392px] shrink-0 bg-[var(--surface-shell)] border-l border-[var(--border-hairline)] flex flex-col h-full">
+    <aside
+      style={{ width: width ?? DEFAULT_RIGHT_PANE_WIDTH }}
+      className="relative shrink-0 bg-[var(--surface-shell)] border-l border-[var(--border-hairline)] flex flex-col h-full"
+    >
       <AgentHeader
         desktopMode={desktopMode}
         isAgentRunning={isAgentRunning}

@@ -75,6 +75,7 @@ function resetStoreState() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.removeItem("onedoc.paneWidths.v1");
   mockRuntime.isTauriRuntime.mockReturnValue(false);
   resetModalStackForTests();
   resetStoreState();
@@ -453,4 +454,76 @@ describe("Porcelain Azure v2 TitleBar, Sidebar & Canvas Chrome (E06-T02)", () =>
     ).toBe("false");
   });
 
+  it("supports dragging, keyboard nudging, double-click resetting, and persisting three-pane workbench widths", () => {
+    const { container } = render(<App />);
+
+    const leftSeparator = screen.getByRole("separator", {
+      name: "调整左侧边栏宽度",
+    });
+    const rightSeparator = screen.getByRole("separator", {
+      name: "调整右侧 AI 面板宽度",
+    });
+
+    expect(leftSeparator.getAttribute("aria-valuemin")).toBe("220");
+    expect(leftSeparator.getAttribute("aria-valuemax")).toBe("440");
+    expect(leftSeparator.getAttribute("aria-valuenow")).toBe("252");
+
+    expect(rightSeparator.getAttribute("aria-valuemin")).toBe("300");
+    expect(rightSeparator.getAttribute("aria-valuemax")).toBe("580");
+    expect(rightSeparator.getAttribute("aria-valuenow")).toBe("368");
+
+    const asides = container.querySelectorAll("aside");
+    expect(asides).toHaveLength(2);
+    expect((asides[0] as HTMLElement).style.width).toBe("252px");
+    expect((asides[1] as HTMLElement).style.width).toBe("368px");
+
+    // Drag left separator right by +68px -> left aside widens to 320px and persists on pointerup
+    fireEvent.pointerDown(leftSeparator, { button: 0, clientX: 252, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 320, pointerId: 1 });
+    expect((asides[0] as HTMLElement).style.width).toBe("320px");
+    fireEvent.pointerUp(window, { pointerId: 1 });
+
+    expect(
+      JSON.parse(localStorage.getItem("onedoc.paneWidths.v1") || "{}")
+    ).toEqual({ leftWidth: 320, rightWidth: 368 });
+
+    // Drag right separator left by -52px -> right aside widens to 420px and persists on pointerup
+    fireEvent.pointerDown(rightSeparator, { button: 0, clientX: 800, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientX: 748, pointerId: 2 });
+    expect((asides[1] as HTMLElement).style.width).toBe("420px");
+    fireEvent.pointerUp(window, { pointerId: 2 });
+
+    expect(
+      JSON.parse(localStorage.getItem("onedoc.paneWidths.v1") || "{}")
+    ).toEqual({ leftWidth: 320, rightWidth: 420 });
+
+    // Keyboard ArrowRight / ArrowLeft nudges by 16px and commits
+    fireEvent.keyDown(leftSeparator, { key: "ArrowRight" });
+    expect((asides[0] as HTMLElement).style.width).toBe("336px");
+    fireEvent.keyDown(rightSeparator, { key: "ArrowLeft" });
+    expect((asides[1] as HTMLElement).style.width).toBe("436px");
+
+    // Double-click resets each sidebar back to its default width and persists
+    fireEvent.doubleClick(leftSeparator);
+    fireEvent.doubleClick(rightSeparator);
+    expect((asides[0] as HTMLElement).style.width).toBe("252px");
+    expect((asides[1] as HTMLElement).style.width).toBe("368px");
+    expect(
+      JSON.parse(localStorage.getItem("onedoc.paneWidths.v1") || "{}")
+    ).toEqual({ leftWidth: 252, rightWidth: 368 });
+
+    // Collapsing left sidebar hides left separator; toggling AI panel hides right separator
+    fireEvent.click(screen.getByTitle("折叠侧边栏"));
+    expect(
+      screen.queryByRole("separator", { name: "调整左侧边栏宽度" })
+    ).toBeNull();
+    expect(
+      screen.getByRole("separator", { name: "调整右侧 AI 面板宽度" })
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("切换 AI 面板"));
+    expect(
+      screen.queryByRole("separator", { name: "调整右侧 AI 面板宽度" })
+    ).toBeNull();
+  });
 });

@@ -38,7 +38,7 @@ export function AgentHeader({
 }: AgentHeaderProps) {
   return (
     <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--surface-shell)]">
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
         <OneDocAiPrismIcon size="sm" variant="ring" />
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -77,7 +77,7 @@ export function AgentHeader({
             type="button"
             onClick={onOpenSettings}
             title="点击切换模型或管理订阅账号"
-            className="mt-0.5 inline-flex items-center gap-1.5 max-w-[230px] rounded-md px-1.5 py-0.5 -ml-1.5 text-[11px] text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
+            className="mt-0.5 inline-flex items-center gap-1.5 max-w-full rounded-md px-1.5 py-0.5 -ml-1.5 text-[11px] text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
           >
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${

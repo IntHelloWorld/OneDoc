@@ -44,7 +44,8 @@
 
 ### 2.1 Thin Entrypoint & Global Hooks
 
-- **[src/App.tsx](../../src/App.tsx)** (61 lines): Pure layout assembly shell mounting the three-pane workbench (plus local AI panel visibility toggle), 4 top-level modals, `ToastViewport`, and two lifecycle hooks:
+- **[src/App.tsx](../../src/App.tsx):** Pure layout assembly shell mounting the draggable resizable three-pane workbench (plus sidebar collapse and AI panel visibility toggles), 4 top-level modals, `ToastViewport`, and lifecycle hooks:
+  - **[useWorkbenchPaneWidths.ts](../../src/hooks/useWorkbenchPaneWidths.ts):** Manages persisted `{ leftWidth, rightWidth }` (`onedoc.paneWidths.v1`), tracks workbench container width via `ResizeObserver`, and clamps sidebars via [paneLayout.ts](../../src/lib/paneLayout.ts) to preserve minimum center-canvas width.
   - **[useWorkspaceSync.ts](../../src/hooks/useWorkspaceSync.ts):** Sole owner of app-wide side effects — binds `bindAgentStoreLifecycle()`, starts `initPiSidecar()` and `initInstalledStyles()`, exclusively manages `startWorkspaceWatchSession` (native `notify` watcher + 120ms debounced focus/visibility tree refresh and watch health check), protects dirty documents on `beforeunload` (flushing `flushOdRecoveryDraft()` immediately on corrupt `.od`), and handles non-Tauri print triggers.
   - **[useGlobalShortcuts.ts](../../src/hooks/useGlobalShortcuts.ts):** Binds `Ctrl/Cmd+S` (save), `Ctrl/Cmd+F` & `H` (find/replace, disabled on read-only `.docx`/`.pdf`), and `Ctrl/Cmd+Z` / `Y` / `Shift+Z` undo/redo outside text inputs.
   - **[useJumpToBlock.ts](../../src/hooks/useJumpToBlock.ts):** Shared block-selection and smooth-scroll hook used by Outline and Lint panels.
@@ -53,7 +54,7 @@
 
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |
-| [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PreviewZoomControl.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |
+| [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PaneResizeHandle.tsx`, `PreviewZoomControl.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |
 | [titlebar/](../../src/components/titlebar/) | 44px 6-cluster frameless top bar navigation, drag-region & desktop window controls, quick style switching, view modes, split export & overflow menus | `TitleBar.tsx`, `TitleBarPopovers.tsx`, `WindowControls.tsx` |
 | [sidebar/](../../src/components/sidebar/) | Left 3-tab workspace sidebar (Files / Outline / Lint) & collapsed rail | `FileTreeSidebar.tsx`, `FileTreeRow.tsx`, `CollapsedSidebarRail.tsx`, `OutlinePanel.tsx`, `LintPanel.tsx` |
 | [canvas/](../../src/components/canvas/) | Center workspace container, warning banners, truth-first live `.od` page preview & approximate fallback | `DocumentCanvas.tsx`, `CanvasBanners.tsx`, `LiveOdDocxPreview.tsx`, `LiveOdDocxChrome.tsx`, `useLiveOdTruthRender.ts`, `useApproxDocxFallback.ts` |

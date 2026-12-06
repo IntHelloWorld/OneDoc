@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { AgentPanel } from "./components/agent/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
+import { PaneResizeHandle } from "./components/common/PaneResizeHandle";
 import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
@@ -9,10 +10,12 @@ import { StyleStudioModal } from "./components/style-studio/StyleStudioModal";
 import { TitleBar } from "./components/titlebar/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
+import { useWorkbenchPaneWidths } from "./hooks/useWorkbenchPaneWidths";
 import { useWorkspaceSync } from "./hooks/useWorkspaceSync";
 import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [agentPanelOpen, setAgentPanelOpen] = useState(true);
   const [promptSignal, setPromptSignal] = useState<{
     nonce: number;
@@ -24,6 +27,22 @@ export default function App() {
 
   useWorkspaceSync();
   useGlobalShortcuts();
+
+  const {
+    workbenchRef,
+    leftWidth,
+    rightWidth,
+    leftBounds,
+    rightBounds,
+    setLeftWidth,
+    setRightWidth,
+    commitPaneWidths,
+    resetLeftWidth,
+    resetRightWidth,
+  } = useWorkbenchPaneWidths({
+    sidebarCollapsed,
+    agentPanelOpen,
+  });
 
   const handleFocusPromptForBlock = useCallback((blockId: string) => {
     setAgentPanelOpen(true);
@@ -37,10 +56,48 @@ export default function App() {
         onToggleAgentPanel={() => setAgentPanelOpen((prev) => !prev)}
       />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <FileTreeSidebar />
+      <div
+        ref={workbenchRef}
+        className="flex-1 min-h-0 flex overflow-hidden"
+      >
+        <FileTreeSidebar
+          width={leftWidth}
+          collapsed={sidebarCollapsed}
+          onCollapsedChange={setSidebarCollapsed}
+        />
+        {!sidebarCollapsed && (
+          <PaneResizeHandle
+            side="left"
+            ariaLabel="调整左侧边栏宽度"
+            title="拖拽调整左侧边栏宽度（双击恢复默认）"
+            value={leftWidth}
+            min={leftBounds.min}
+            max={leftBounds.max}
+            onChange={setLeftWidth}
+            onCommit={commitPaneWidths}
+            onReset={resetLeftWidth}
+          />
+        )}
         <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />
-        {agentPanelOpen && <AgentPanel externalPromptSignal={promptSignal} />}
+        {agentPanelOpen && (
+          <>
+            <PaneResizeHandle
+              side="right"
+              ariaLabel="调整右侧 AI 面板宽度"
+              title="拖拽调整右侧 AI 面板宽度（双击恢复默认）"
+              value={rightWidth}
+              min={rightBounds.min}
+              max={rightBounds.max}
+              onChange={setRightWidth}
+              onCommit={commitPaneWidths}
+              onReset={resetRightWidth}
+            />
+            <AgentPanel
+              width={rightWidth}
+              externalPromptSignal={promptSignal}
+            />
+          </>
+        )}
       </div>
 
       <StyleStudioModal />

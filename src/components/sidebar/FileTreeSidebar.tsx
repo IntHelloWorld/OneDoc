@@ -14,6 +14,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { DEFAULT_LEFT_PANE_WIDTH } from "../../lib/paneLayout";
 import { normalizeFsPath } from "../../lib/pathUtils";
 import { buildDisplayFileTree } from "../../lib/workspace";
 import { useAppStore } from "../../store/useAppStore";
@@ -24,8 +25,20 @@ import { FileTreeRow, nodeMatchesFilter } from "./FileTreeRow";
 import { LintPanel } from "./LintPanel";
 import { OutlinePanel } from "./OutlinePanel";
 
-export function FileTreeSidebar() {
-  const [collapsed, setCollapsed] = useState(false);
+export interface FileTreeSidebarProps {
+  width?: number;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+}
+
+export function FileTreeSidebar({
+  width,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
+}: FileTreeSidebarProps = {}) {
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const collapsed = controlledCollapsed ?? internalCollapsed;
+  const setCollapsed = onCollapsedChange ?? setInternalCollapsed;
   const [filter, setFilter] = useState("");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -114,7 +127,10 @@ export function FileTreeSidebar() {
   }
 
   return (
-    <aside className="w-[252px] shrink-0 bg-[var(--surface-shell)] border-r border-[var(--border-hairline)] flex flex-col h-full select-none">
+    <aside
+      style={{ width: width ?? DEFAULT_LEFT_PANE_WIDTH }}
+      className="shrink-0 bg-[var(--surface-shell)] border-r border-[var(--border-hairline)] flex flex-col h-full select-none"
+    >
       {/* Borderless Top 3-tab Switcher + Collapse Button */}
       <div className="px-2.5 pt-2.5 pb-1.5 flex items-center justify-between gap-1.5 shrink-0">
         <div
