@@ -67,7 +67,7 @@
 
 1. **主工作区单写者（Single-Writer）**：并行执行期间，**仅允许主仓库工作目录（Main Checkout）中的主控者/协调会话修改 `.agent-tasks/`**（认领更新 `BOARD.md`、覆盖写 `Handoff`、追加进度日志、执行归档）。所有隔离副本中的并行业务执行者（Worker / Subagent）对 `.agent-tasks/` **一律只读**，严禁在各自工作副本中改写 `BOARD.md` 或回主目录抢写。
 2. **只读基线 + 主控者增量传参**：由于 `.agent-tasks/` 受 Git 跟踪，任意隔离工作副本均可直接只读基线提交里的 `EPIC.md` 与 `T0Y-*.md` 规格；当主工作区在派发后有更新未进入子工作副本基线时，由主控者在派发指令中显式补充最新约束与验收标准。
-3. **短命分支开发与 `--ff-only` 落地（暂不走外部 PR 审批）**：每个代码型子任务 `T0Y` 从 `main` 切出短命分支 `task/<id>-<slug>`（并行时配独立 worktree）；隔离区完成验证后记为 `IN_REVIEW`，由主控者执行 `git rebase main` → 在最新提交上跑通 `npm run verify` → `git switch main && git merge --ff-only task/<id>-<slug>` → 推送 `main` → 再由主控者记录主干落地 Commit SHA 置为 `DONE`（串行依赖若需提前切叠瓦分支且后续上游改写，可用 `git rebase --update-refs` 同步）。
+3. **短命分支开发与 `--ff-only` 落地（暂不走外部 PR 审批）**：每个代码型子任务 `T0Y` 从 `main` 切出短命分支 `task/<id>-<slug>`（并行时配独立 worktree）；隔离区完成验证后记为 `IN_REVIEW`，由主控者执行 `git rebase main` → 在最新提交上跑通 `npm run verify` → `git switch main && git merge --ff-only task/<id>-<slug>` → 推送 `main` → 立即删除已合入的本地 `task/<id>-<slug>` 分支（`git branch -d`），若曾推送远端则同步删除 `origin/task/<id>-<slug>`（`git push origin --delete`），并在 `kill` 已落地的多智能体 worker 后清理对应的已合入临时 `swarm-*` 本地分支 → 再由主控者记录主干落地 Commit SHA 置为 `DONE`（串行依赖若需提前切叠瓦分支且后续上游改写，可用 `git rebase --update-refs` 同步）。
 4. **过程通道与任务账本分离**：多智能体协作中的高频讨论、评审意见、打回返工与实时进度留在编排框架自身的对话或消息通道中，**不往 `T0Y-*.md` 记流水账**；`.agent-tasks/` 仅记录任务级状态跃迁、关键架构裁决与暂停 `Handoff`。
 
 ---
@@ -101,7 +101,7 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
 | 触发时机 | 是否自动提交与推送 | 标准操作与提交消息格式 |
 | :--- | :---: | :--- |
 | **展开 Epic（`expand`）** | **必须提交并推 `main`** | 拆分建档 `T0Y-*.md`、`BOARD.md` 写入子任务行并置 Epic 为 `TODO` 后，执行两步提交：`chore(tasks): expand E0X-<slug>`，跑通 `npm run check:docs` 后按 §4.3 推 `main` |
-| **合入 `main` 标 `DONE`** | **必须提交并推 `main`** | 先让 `task/*` 跑通 `npm run verify` 并 `git merge --ff-only` 落地 `main` 且按 §4.3 推送，获取落地 SHA（`<sha7> <提交标题>`）回填 `BOARD.md` 与 `T0Y` 日志后两步提交：`chore(tasks): done E0X-T0Y (<sha7>)` 并推 `main`；非 PR `[spike]` 写入结论并修订下游后提交 `chore(tasks): done E0X-T0Y (spike)` |
+| **合入 `main` 标 `DONE`** | **必须提交并推 `main`** | 先让 `task/*` 跑通 `npm run verify` 并 `git merge --ff-only` 落地 `main` 且按 §4.3 推送，立即删除已合入的本地（及已推送的远端）`task/*` 分支与已合入的 `swarm-*` 本地分支，获取落地 SHA（`<sha7> <提交标题>`）回填 `BOARD.md` 与 `T0Y` 日志后两步提交：`chore(tasks): done E0X-T0Y (<sha7>)` 并推 `main`；非 PR `[spike]` 写入结论并修订下游后提交 `chore(tasks): done E0X-T0Y (spike)` |
 | **归档 Epic（`archive`）** | **必须提交并推 `main`** | 先用 **`git mv .agent-tasks/active/E0X-<slug> .agent-tasks/archive/<YYYY-MM>-E0X-<slug>`** 保留 Git 重命名历史，同步从 `BOARD.md` 删行后同笔提交：`chore(tasks): archive E0X-<slug>` 并按 §4.3 推 `main` |
 | **跨会话暂停 / 阻塞交接** | **必须提交（可推当前分支）** | 会话结束前中断、进入 `BLOCKED`、或需把接力上下文同步给下一会话/机器时，覆盖写 `Handoff` 并提交：`chore(tasks): handoff E0X-T0Y`（或 `block E0X-T0Y`） |
 | **单会话内热执行过程** | **不提交** | 同一会话中刚认领 `IN_PROGRESS`、开发调试期间高频覆盖写的 `Handoff`、或局部步骤更新，均暂留工作区并在会话边界合并提交 |
@@ -110,7 +110,7 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
 
 1. **禁止未落地 SHA**：永远只把已通过 `--ff-only` 合入 `main` 的 `<sha7> <提交标题>` 记作 `DONE`（带提交标题可在极端历史重排后通过 `git log --grep` 追溯）；先完成 `rebase` / 分支内部整理，再补发看板 `chore(tasks)` 提交。
 2. **分级 `git push` 自动化护栏**：
-   - **任务分支（`task/<id>-<slug>`）**：在当前分支跑通对应本地验证（代码任务跑通 `npm run verify`）后自动执行 `git push -u origin task/<id>-<slug>` 备份到远端（本地 `rebase`/`compress` 后仅允许对 `task/*` 分支使用 `--force-with-lease`）。
+   - **任务分支（`task/<id>-<slug>`）**：在当前会话内可直接通过 `--ff-only` 落地 `main` 的短命 `task/<id>-<slug>` 分支默认仅保留在本地，无需推送远端；仅在跨会话交接（`handoff`）、阻塞挂起（`block`）或显式要求远端备份时，在跑通对应本地验证（代码任务跑通 `npm run verify`）后执行 `git push -u origin task/<id>-<slug>`（本地 `rebase`/`compress` 后仅允许对 `task/*` 分支使用 `--force-with-lease`）。一旦分支通过 `--ff-only` 合入 `main` 且 `git push origin main` 成功，必须立即删除本地分支（`git branch -d task/<id>-<slug>`）及远端分支（若已推送则 `git push origin --delete task/<id>-<slug>`），并在 `kill` 已落地 worker 后清理对应的已合入 `swarm-*` 本地分支；同时建议在本仓库开启 `git config --local fetch.prune true` 自动修剪远端失效引用。
    - **主干 `main`（以下 4 项全部满足才自动执行 `git push origin main`，缺一立即停下上报）**：
      1. 当前正处于 `main` 分支，且工作区与暂存区全部干净；
      2. 先执行 `git fetch origin` 并检查 `git merge-base --is-ancestor origin/main main`——**若远端领先或已分叉立即停止报错，绝不自动合并或强推**；
