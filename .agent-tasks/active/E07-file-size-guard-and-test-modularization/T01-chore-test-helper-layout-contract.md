@@ -49,23 +49,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `tests/contracts/testLayout.test.ts` 完整覆盖三区 `helpers/` 与 Rust `tests/` 子模块规则并全部通过。
-- [ ] `docs/guides/DEVELOPMENT_AND_TESTING.md` §3.1 同步更新且 `npm run check:docs`（`INV-1`–`INV-8`）全部 PASS。
-- [ ] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
+- [x] `tests/contracts/testLayout.test.ts` 完整覆盖三区 `helpers/` 与 Rust `tests/` 子模块规则并全部通过。
+- [x] `docs/guides/DEVELOPMENT_AND_TESTING.md` §3.1 同步更新且 `npm run check:docs`（`INV-1`–`INV-8`）全部 PASS。
+- [x] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：从 `main` 切出 `task/E07-T01-test-helper-layout` 分支，更新 `tests/contracts/testLayout.test.ts` 与 `docs/guides/DEVELOPMENT_AND_TESTING.md` §3.1 并验证 `npm run verify`。
+- **Claimant / Session**：`DONE (9a5812b)`
+- **Claimed At**：`2026-12-06T10:25:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`9a5812b` from `078018a`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T01` 已落地 `main`，下游 `E07-T04`、`E07-T05`、`E07-T06`、`E07-T07` 依赖已解除。
 - **Decisions**：统一在三区建立就近 `helpers/` 目录并允许 Rust `<mod>/tests/{mod.rs, helpers.rs, *_tests.rs}`，避免跨模块辅助代码全部堆入根 `tests/setup/`。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t01-test-helper-layout` 完成三区 `helpers/` 与 Rust `tests/` 子模块契约并经独立审查通过后以 `--ff-only` 合入 `main`（`9a5812b [chore] allow co-located test helpers and Rust tests submodule dirs`）。主工作区全栈 `npm run verify` 全绿（Vitest 37 文件 / 250 用例、`testLayout.test.ts` 6/6、`test:sidecar` 33 + RPC smoke、`test:integration` 53、`check:cycles` 185 模块 0 环/0 违规、`cargo test` 144 单元 + 16 集成、`clippy` 0 警告、`check:docs` `INV-1`–`INV-8` 全通）。
