@@ -49,9 +49,9 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 单元测试覆盖：ZIP 伪装 `.doc` 零 Office 直通、未知魔数拒收、加密/超限文档拦截、纯 Rust 零 C/C++ 依赖检查。
-- [ ] 使用 `.agent-acceptance/2026-12-06-E04-T0-samples/` 中的 `user-01-hunan-grad-tech-report.doc` 等真 `.doc` 模板完成测试：成功无弹窗转换并通过 `template_pkg` 净化、保留多节/表格/底纹/图片结构。
-- [ ] 运行以下验证与桌面验收全绿（**Tier 1**）：
+- [x] 单元测试覆盖：ZIP 伪装 `.doc` 零 Office 直通、未知魔数拒收、加密/超限文档拦截、纯 Rust 零 C/C++ 依赖检查。
+- [x] 使用 `.agent-acceptance/2026-12-06-E04-T0-samples/` 中的 `user-01-hunan-grad-tech-report.doc` 等真 `.doc` 模板完成测试：成功无弹窗转换并通过 `template_pkg` 净化、保留多节/表格/底纹/图片结构。
+- [x] 运行以下验证与桌面验收全绿（**Tier 1**）：
   - `npm run verify`
   - `npm run tauri dev` WebView2 CDP 验证在前端选择 `.doc` 模板导入入库与工作区打开 `.doc` 文档交互流程。
 
@@ -59,15 +59,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
+- **Claimant / Session**：`- (swarm:t06-author, landed on main)`
+- **Claimed At**：`2026-12-06T17:47:30+08:00`
+- **Branch / Base SHA / Worktree**：`main` @ `c750354` (rebased onto `fe0b4cb`, merged `--ff-only`, task branch deleted)
 - **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Last Green Command**：`npm run verify` (`c750354`) + Tier 1 WebView2 CDP acceptance + `npm run check:docs`
 - **Blocker**：-
-- **Next First Action**：等待 `E04-T01` 实验 E 完成 WPS 12.1 转换实测后，在 `render_service/` 新增 `ConvertDocToDocx` 操作并接入前端/导入入口。
+- **Next First Action**：None (`E04-T06` DONE).
 - **Decisions**：仅做导入/打开期一次性隔离转 `.docx`，绝不引入 C/C++ 解析库，绝不支持写回 `.doc`；按 `T01` Track E 裁决强制首字节魔数分流（防 OLE2 内嵌 ZIP 流误判且保留 `.docx` `[ENCRYPTED_DOCX]` 拦截）、使用 `fs::read`+`fs::write` 剥离 `Zone.Identifier`（禁用 `fs::copy`），COM 转换采用 `SaveAs2(outPath, 16)` 为主、`SaveAs(outPath, 16)` 为回退并必过 `template_pkg` 净化。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据用户真实 `.doc` 样本诉求及 `render_service` 架构可行性评估建立任务规格。
+- `2026-12-06`：完成历史 `.doc`/`.dot` 首字节魔数分流、`Zone.Identifier` ADS 原始字节剥离、`render_service` 隔离 `ConvertDocToDocx`（`SaveAs2(16)`/`SaveAs(16)`/LibreOffice）与工作区/导入/转换全链路接入；通过独立代码评审、`npm run verify`（156 Rust 单元测试 + 16 Golden/契约 + 全量前端/Sidecar/文档门禁）及 Tier 1 WebView2 CDP 实机验收（含 `Zone.Identifier` 的 `user-01-hunan-grad-tech-report.doc` 14 页真值预览 `9458ms`、`.doc`→`.dotx` 入库 `134ms` 并在样式工作室核验后清理、`.doc`→`.od` 转换 `266ms` 产出 `187` 块、零 console/页面错误），已落地 `main`（`c750354 [feat] support legacy .doc/.dot magic routing and isolated conversion`）。
