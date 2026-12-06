@@ -71,18 +71,24 @@ OneDoc partitions automated tests across **four strictly separated zones** enfor
 
 ```text
 OneDoc/
-├── src/**/__tests__/*.test.ts(x)     # Co-located frontend unit, Store & React component tests (Vitest)
+├── src/**/__tests__/                 # Co-located frontend unit, Store & React component tests (Vitest)
+│   ├── *.test.ts(x)                  #   Test files directly inside __tests__/
+│   └── helpers/*.ts(x)               #   Optional single-level test helpers (no *.test.* / *.spec.*)
 ├── tests/                            # Repository-level tests (ONLY 4 subdirs; 0 loose root files)
 │   ├── setup/                        #   Shared test setup & fixture helpers (no *.test.* files)
 │   ├── contracts/                    #   Cross-language Golden & cross-boundary contracts (Vitest, type-checked)
 │   ├── integration/                  #   Cross-subsystem / cross-runtime Node suites (node:test)
+│   │   ├── *.test.mjs                #     Cross-subsystem test suites
+│   │   └── helpers/*.mjs             #     Optional single-level shared harnesses (no *.test.* / *.spec.*)
 │   └── scripts/                      #   Repository verification script tests (Vitest)
-├── agent-sidecar/test/               # Pure Sidecar tests ONLY (ONLY 3 subdirs; 0 loose root files)
+├── agent-sidecar/test/               # Pure Sidecar tests ONLY (unit/integration/smoke + optional helpers/; 0 loose root files)
 │   ├── unit/                         #   Sidecar unit tests (*.test.mjs)
 │   ├── integration/                  #   Sidecar credential/auth/tools integration tests (*.test.mjs)
-│   └── smoke/                        #   Child-process JSONL RPC smoke test (rpc-smoke.mjs)
+│   ├── smoke/                        #   Child-process JSONL RPC smoke test (rpc-smoke.mjs)
+│   └── helpers/                      #   Optional pure Sidecar test helpers (*.mjs; no *.test.* / *.spec.*)
 └── src-tauri/                        # Rust backend tests
-    ├── src/**/tests.rs (*_tests.rs)  #   Co-located white-box module unit suites (#[cfg(test)] mod tests)
+    ├── src/**/tests.rs (*_tests.rs)  #   Flat co-located white-box module unit suites (#[cfg(test)] mod tests)
+    ├── src/<mod>/tests/              #   Co-located Rust unit submodule dirs (mod.rs, helpers.rs, *_tests.rs)
     └── tests/                        #   Black-box integration/Golden suites (*.rs, common/, fixtures/)
 ```
 
@@ -92,18 +98,21 @@ OneDoc/
 | :--- | :--- | :--- | :--- |
 | Top-level `src/lib/*.ts` single-file module | `src/lib/__tests__/` | `<module>.test.ts` | Vitest + `tsc --noEmit` |
 | Frontend subsystem (`src/lib/<subsys>/`, `src/store/`, `src/components/`) | `<moduleDir>/__tests__/` | `<feature>.test.ts` / `<feature>.test.tsx` | Vitest + `tsc --noEmit` |
+| Co-located frontend test helpers (excl. `src/types/`) | `src/**/__tests__/helpers/` | `*.ts` / `*.tsx` (single level; no `*.test.*` / `*.spec.*`) | `tsc --noEmit` (`tsconfig.json` `"src"`; skipped by `check:cycles`) |
 | Cross-language Golden / IPC / layout / protocol contract | `tests/contracts/` | `<domain>.test.ts` or `<domain>.golden.test.ts` | Vitest + `tsconfig.json` `include` |
 | Cross-subsystem or frontend-to-Sidecar Node integration harness | `tests/integration/` | `<suite>.test.mjs` (or `.test.ts`) | `npm run test:integration` (`node --test`) |
+| Cross-subsystem integration test helpers | `tests/integration/helpers/` | `*.mjs` (single level; no `*.test.*` / `*.spec.*`) | Imported by `tests/integration/*.test.mjs` |
 | Verification script tests (`scripts/*.mjs`) | `tests/scripts/` | `<script>.test.ts` | Vitest |
 | Shared Vitest setup & fixture loaders | `tests/setup/` | `*.ts`, `*.mjs`, `*.d.mts` (no `*.test.*`) | `tsconfig.json` `include` |
 | Pure Sidecar unit / integration / RPC smoke | `agent-sidecar/test/{unit,integration,smoke}/` | `*.test.mjs` (`unit`/`integration`), `*.mjs` (`smoke`) | `npm run test:sidecar` (glob discovery) |
-| Rust private/module unit vs black-box Golden | `src-tauri/src/**/` vs `src-tauri/tests/` | `tests.rs` / `*_tests.rs` vs `*.rs` | `cargo test` |
+| Pure Sidecar test helpers | `agent-sidecar/test/helpers/` | `*.mjs` (single level; no `*.test.*` / `*.spec.*`) | Imported by Sidecar tests (zero `src/` / `"esbuild"` imports) |
+| Rust private/module unit vs black-box Golden | `src-tauri/src/**/` vs `src-tauri/tests/` | `tests.rs` / `*_tests.rs` or `<mod>/tests/{mod.rs, helpers.rs, *_tests.rs}` vs `*.rs` + `common/` | `cargo test` |
 
 #### Mandatory Layout & Isolation Rules
-1. **Frontend `src/` rules:** Every test file in `src/` MUST sit directly inside a `__tests__/` folder and end with `.test.ts` or `.test.tsx` (`.spec.*`, `.test.mjs`, and nested subdirectories inside `__tests__/` are forbidden). Cross-language `.golden.test.*` suites and `src/types/__tests__/` are forbidden inside `src/` (use `tests/contracts/`). Subsystem tests MUST live inside `src/lib/<subsystem>/__tests__/` rather than `src/lib/__tests__/`. Transient milestone names (`wave*`, `pr*`) are forbidden.
-2. **Root `tests/` rules:** Only `contracts/`, `integration/`, `scripts/`, and `setup/` are permitted at `tests/` root; loose files are forbidden. [tsconfig.json](../../tsconfig.json) MUST include `"src"`, `"tests/contracts"`, and `"tests/setup"` so all contract tests remain strictly type-checked.
-3. **Pure Sidecar isolation:** `agent-sidecar/test/` permits only `unit/`, `integration/`, and `smoke/` (zero loose root files), discovered automatically via globs in [agent-sidecar/package.json](../../agent-sidecar/package.json). Sidecar tests **MUST NOT** import frontend `src/` paths or `"esbuild"` (cross-boundary frontend-to-Sidecar harnesses belong in `tests/integration/`).
-4. **Rust layout rules:** `src-tauri/tests/` permits only `*.rs` test targets plus `common/` and `fixtures/{ipc,numbering,odxml}/`; standalone unit-test files under `src-tauri/src/` MUST be named `tests.rs` or `*_tests.rs`.
+1. **Frontend `src/` rules:** Every test file in `src/` MUST sit directly inside a `__tests__/` folder and end with `.test.ts` or `.test.tsx` (`.spec.*`, `.test.mjs`, and arbitrary nested subdirectories inside `__tests__/` are forbidden). An optional single-level `helpers/` subdirectory inside `__tests__/` (`src/**/__tests__/helpers/*.{ts,tsx}`) is permitted for shared test fixtures/mocks, provided it contains zero `*.test.*` / `*.spec.*` files and zero deeper subdirectories. Cross-language `.golden.test.*` suites, `src/types/__tests__/`, and `src/types/__tests__/helpers/` are forbidden inside `src/` (use `tests/contracts/` or `tests/setup/`). Subsystem tests and their `helpers/` MUST live inside `src/lib/<subsystem>/__tests__/` rather than `src/lib/__tests__/`. Transient milestone names (`wave*`, `pr*`) are forbidden. [tsconfig.json](../../tsconfig.json) `"include"` covers `"src"` (so `__tests__/helpers/` stays type-checked), while [scripts/check-cycles.mjs](../../scripts/check-cycles.mjs) skips all `__tests__/` directories (including `__tests__/helpers/`).
+2. **Root `tests/` rules:** Only `contracts/`, `integration/`, `scripts/`, and `setup/` are permitted at `tests/` root; loose files are forbidden. Within `tests/integration/`, an optional single-level `helpers/` directory (`tests/integration/helpers/*.mjs`) is permitted for shared Node harnesses (forbidding `*.test.*`, `*.spec.*`, and deeper nesting); all other files under `tests/integration/` MUST match `*.test.ts` or `*.test.mjs`, and at least one test file must exist. [tsconfig.json](../../tsconfig.json) MUST include `"src"`, `"tests/contracts"`, and `"tests/setup"` so all contract tests remain strictly type-checked.
+3. **Pure Sidecar isolation:** `agent-sidecar/test/` permits the required `unit/`, `integration/`, and `smoke/` directories plus an optional `helpers/` directory (zero loose root files), discovered automatically via globs in [agent-sidecar/package.json](../../agent-sidecar/package.json). When `helpers/` exists, every file inside it MUST sit directly in `helpers/`, match `*.mjs`, and NOT match `*.test.*` or `*.spec.*`. All Sidecar test and helper files (`unit/`, `integration/`, `smoke/`, and `helpers/`) **MUST NOT** import frontend `src/` paths or `"esbuild"` (cross-boundary frontend-to-Sidecar harnesses belong in `tests/integration/`).
+4. **Rust layout rules:** `src-tauri/tests/` permits only `*.rs` test targets plus `common/` and `fixtures/{ipc,numbering,odxml}/`. Under `src-tauri/src/`, flat unit-test files MUST be named `tests.rs` or `*_tests.rs`, while co-located Rust unit submodule directories `src-tauri/src/<mod>/tests/` are permitted with direct children matching `mod.rs`, `helpers.rs`, or `*_tests.rs` (top-level `src-tauri/src/tests/` and deeper nesting inside `<mod>/tests/` are forbidden; submodules access host private items via `use super::super::*;` without widening `pub(crate)` visibility).
 
 ### 3.2 Frontend Vitest & Node Integration Matrix ([vitest.config.ts](../../vitest.config.ts))
 
