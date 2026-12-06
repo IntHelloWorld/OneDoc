@@ -36,7 +36,7 @@
   - Pair tightly coupled contract changes with their tests and required SSOT/`AUTO-GEN` doc updates (IPC command counts, Agent tool schemas, `localStorage` keys) so intermediate commits do not break verification contracts; isolate pure standalone charter/documentation changes in their own `chore(docs)` or `[docs]` commit.
   - Split shared files cleanly by concern rather than bundling unrelated changes together, run `npm run verify` on the final clean tree, and confirm fast-forward ancestry (`git fetch origin && git merge-base --is-ancestor origin/main main`) before pushing `main`.
 - **Two-step `git mv` for large file splits**: When splitting files >1,000 lines, commit a pure `git mv` into the primary core submodule first, then extract remaining slices in follow-up commits so `git log --follow` remains intact.
-- **Module size & hotspot coordination**: Target **150–480 lines** for business modules and React components; avoid over-fragmenting into <80-line micro-files; leave cohesive modules ≤620 lines intact; preserve cohesive data tables (style presets and tool schemas) whole; serialize changes touching shared hotspot files (`package.json`, `vitest.config.ts`, `src-tauri/src/lib.rs`, `src/store/useAppStore.ts`, `agent-sidecar/src/protocol/*`).
+- **Module size & hotspot coordination**: Target **150–480 lines** for business modules and React components; avoid over-fragmenting into <80-line micro-files; leave cohesive modules ≤620 lines intact; preserve cohesive data tables (style presets and tool schemas) whole. All `.ts`/`.tsx`/`.mts`/`.cts`/`.js`/`.jsx`/`.mjs`/`.cjs`/`.rs`/`.css` files (excluding build/vendor directories and `src-tauri/tests/fixtures`) are capped at **800 physical lines** by `npm run check:file-size` ([scripts/check-file-size.mjs](./scripts/check-file-size.mjs)); `ALLOWLIST` permits only explicit `declarative-data-table` exemptions with `maxLines` and `reason` (never business logic or test files; stale `<= 800`-line entries fail automatically; currently only `src/presets/stylePresets.ts` at `<= 900` lines). Serialize changes touching shared hotspot files (`package.json`, `vitest.config.ts`, `src-tauri/src/lib.rs`, `src/store/useAppStore.ts`, `agent-sidecar/src/protocol/*`).
 - **Co-located Rust unit tests**: Place inline `#[test]` suites in sibling `tests.rs` (`#[cfg(test)] mod tests;`) using `use super::*` rather than widening visibility to `pub(crate)`. Reserve `src-tauri/tests/` for black-box integration and cross-language Golden suites.
 
 ### Test Directory Layout & Isolation Constraints
@@ -89,7 +89,7 @@
 ```powershell
 # Authoritative full-stack gate (defined in root package.json)
 npm run verify                                           # Full stack: verify:fe + test:rust + check:rust + check:docs
-npm run verify:fe                                        # Frontend & Sidecar: typecheck + test:fe + test:sidecar + test:integration + check:cycles + vite build
+npm run verify:fe                                        # Frontend & Sidecar: typecheck + test:fe + test:sidecar + test:integration + check:cycles + check:file-size + vite build
 
 # Targeted gates
 npm run typecheck                                        # Frontend tsc + Sidecar tsc type checks
@@ -99,6 +99,7 @@ npm run test:integration                                 # Sidecar build + cross
 npm run test:rust                                        # cargo test (unit tests + G1-G4, ODXML, numbering fixtures)
 npm run check:rust                                       # cargo fmt --check + cargo clippy --all-targets -- -D warnings (zero warnings)
 npm run check:cycles                                     # Frontend acyclic DAG check (0 cycles / 0 violations)
+npm run check:file-size                                  # Repo-wide 800-physical-line hard cap + anti-rot allowlist gate
 npm run check:docs                                       # node scripts/verify-docs.mjs (INV-1..8; --write syncs AUTO-GEN blocks)
 ```
 
