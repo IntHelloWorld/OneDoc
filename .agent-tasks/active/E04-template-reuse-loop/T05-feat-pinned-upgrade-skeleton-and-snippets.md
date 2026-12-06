@@ -57,15 +57,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
+- **Claimant / Session**：`swarm/t05-author` (`task/E04-T05-pinned-upgrade-skeleton-and-snippets`)
+- **Claimed At**：`2026-12-06T21:10:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/E04-T05-pinned-upgrade-skeleton-and-snippets` from `73bf98c` (Swarm `share` worktree)
 - **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Last Green Command**：`npm run check:docs` (baseline `main` @ `73bf98c`)
 - **Blocker**：-
-- **Next First Action**：等待 `E04-T04` 完成后，落地快照钉死机制、显式重读升级事务与单 item 骨架/纯文表片段流。
+- **Next First Action**：Implement snapshot pinning, edit-copy reload/diff confirm transaction, single-item `customXml` skeleton/snippets, new-from-template, and safe save-as-template; pass `npm run verify`.
 - **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item；含图片段与资产随行延后至 `E04` 之后独立立项；按 `T01` 裁决编辑副本采用 `.docx`（避开 Windows `.dotx` `New` 默认动词），重读事务校验 `~$` 占用锁/`ERROR_SHARING_VIOLATION` 与 `SHA-256`/`mtime` 变化，并在 `docProps/custom.xml` 标明 OneDoc 归属但 `customXml` 缺失/损坏时快速失败报错。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
+- `2026-12-06T21:10:00+08:00`：认领并启动 `E04-T05` 实施（基于 `main` @ `73bf98c`，由 Swarm `t05-author` 在独立 `share` 工作树 `task/E04-T05-pinned-upgrade-skeleton-and-snippets` 开发）。
