@@ -34,6 +34,12 @@ const mockAgentEngine = vi.hoisted(() => ({
 const mockRuntime = vi.hoisted(() => ({
   isTauriRuntime: vi.fn(() => false),
   pickWorkspaceFolder: vi.fn(async () => null as string | null),
+  minimizeAppWindow: vi.fn(async () => {}),
+  toggleMaximizeAppWindow: vi.fn(async () => {}),
+  closeAppWindow: vi.fn(async () => {}),
+  subscribeAppWindowMaximized: vi.fn(
+    async (_onChange: (maximized: boolean) => void) => () => {}
+  ),
 }));
 
 vi.mock("../../lib/agent", () => mockAgentEngine);
@@ -43,6 +49,10 @@ vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
     ...actual,
     isTauriRuntime: mockRuntime.isTauriRuntime,
     pickWorkspaceFolder: mockRuntime.pickWorkspaceFolder,
+    minimizeAppWindow: mockRuntime.minimizeAppWindow,
+    toggleMaximizeAppWindow: mockRuntime.toggleMaximizeAppWindow,
+    closeAppWindow: mockRuntime.closeAppWindow,
+    subscribeAppWindowMaximized: mockRuntime.subscribeAppWindowMaximized,
   };
 });
 
@@ -379,4 +389,68 @@ describe("Porcelain Azure v2 TitleBar, Sidebar & Canvas Chrome (E06-T02)", () =>
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByPlaceholderText("描述写作目标、文档大纲或排版调整...")).toBeTruthy();
   });
+
+  it("renders drag-region and integrated desktop WindowControls only in Tauri runtime and excludes popovers from drag", () => {
+    const webRender = render(<TitleBar />);
+    const webHeader = webRender.container.querySelector("header")!;
+    expect(webHeader.getAttribute("data-tauri-drag-region")).toBe("deep");
+    expect(screen.queryByLabelText("最小化")).toBeNull();
+    expect(screen.queryByLabelText("最大化")).toBeNull();
+    expect(screen.queryByLabelText("关闭窗口")).toBeNull();
+    webRender.unmount();
+
+    let onMaximizedChange: ((maximized: boolean) => void) | undefined;
+    mockRuntime.isTauriRuntime.mockReturnValue(true);
+    mockRuntime.subscribeAppWindowMaximized.mockImplementationOnce(async (cb) => {
+      onMaximizedChange = cb;
+      return () => {};
+    });
+
+    const desktopRender = render(<TitleBar />);
+    const desktopHeader = desktopRender.container.querySelector("header")!;
+    expect(desktopHeader.getAttribute("data-tauri-drag-region")).toBe("deep");
+    expect(desktopHeader.className).toContain("pr-0");
+
+    const minBtn = screen.getByLabelText("最小化");
+    const maxBtn = screen.getByLabelText("最大化");
+    const closeBtn = screen.getByLabelText("关闭窗口");
+    expect(minBtn.parentElement?.getAttribute("data-tauri-drag-region")).toBe(
+      "false"
+    );
+
+    fireEvent.click(minBtn);
+    fireEvent.click(maxBtn);
+    fireEvent.click(closeBtn);
+    expect(mockRuntime.minimizeAppWindow).toHaveBeenCalledTimes(1);
+    expect(mockRuntime.toggleMaximizeAppWindow).toHaveBeenCalledTimes(1);
+    expect(mockRuntime.closeAppWindow).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      onMaximizedChange?.(true);
+    });
+    expect(screen.getByLabelText("还原窗口")).toBeTruthy();
+
+    // Open each TitleBar popover and ensure its menu excludes dragging.
+    fireEvent.click(screen.getByLabelText("切换样式"));
+    expect(
+      screen
+        .getByRole("menu", { name: "切换样式模板" })
+        .getAttribute("data-tauri-drag-region")
+    ).toBe("false");
+
+    fireEvent.click(screen.getByLabelText("更多导出格式"));
+    expect(
+      screen
+        .getByRole("menu", { name: "导出格式菜单" })
+        .getAttribute("data-tauri-drag-region")
+    ).toBe("false");
+
+    fireEvent.click(screen.getByLabelText("更多操作"));
+    expect(
+      screen
+        .getByRole("menu", { name: "更多工作台操作" })
+        .getAttribute("data-tauri-drag-region")
+    ).toBe("false");
+  });
+
 });

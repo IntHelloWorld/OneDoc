@@ -123,6 +123,7 @@ export function ExportMenuPopover({
     <div
       role="menu"
       aria-label="导出格式菜单"
+      data-tauri-drag-region="false"
       className="animate-float-in absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation p-1.5 z-40"
     >
       <button
@@ -226,6 +227,7 @@ export function StylePresetPopover({
     <div
       role="menu"
       aria-label="切换样式模板"
+      data-tauri-drag-region="false"
       className="animate-float-in absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation p-1.5 z-40"
     >
       <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#94A3B8]">
@@ -381,6 +383,7 @@ export function TitleBarOverflowMenu({
     <div
       role="menu"
       aria-label="更多工作台操作"
+      data-tauri-drag-region="false"
       className="animate-float-in absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation p-1.5 z-40"
     >
       {!isReadOnlyExternal && (

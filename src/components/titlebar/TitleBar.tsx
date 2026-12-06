@@ -7,6 +7,7 @@ import {
   Search,
   Undo2,
 } from "lucide-react";
+import { isTauriRuntime } from "../../lib/tauri/runtime";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
@@ -18,6 +19,7 @@ import {
   TitleBarOverflowMenu,
   useTitleBarPopoverDismiss,
 } from "./TitleBarPopovers";
+import { WindowControls } from "./WindowControls";
 
 export interface TitleBarProps {
   agentPanelOpen?: boolean;
@@ -169,16 +171,22 @@ export function TitleBar({
       : templateSnapshot.name;
   const needsSaveAttention =
     isDirty || activeFileDeletedOnDisk || activeFileSyncUncertain;
+  const desktopMode = isTauriRuntime();
 
   return (
-    <header className="no-print h-11 shrink-0 bg-[var(--surface-shell)] border-b border-[var(--border-hairline)] px-3 flex items-center justify-between gap-2 select-none relative z-30">
+    <header
+      data-tauri-drag-region="deep"
+      className={`no-print h-11 shrink-0 bg-[var(--surface-shell)] border-b border-[var(--border-hairline)] ${
+        desktopMode ? "pl-3 pr-0" : "px-3"
+      } flex items-center justify-between gap-2 select-none relative z-30`}
+    >
       {/* Cluster 1 & 2: Brand Emblem + Breadcrumb + Undo/Redo */}
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <OneDocBrandLogo size={24} title="OneDoc" />
           <nav
             aria-label="当前工作区与文档"
-            className="flex items-center gap-1.5 text-xs min-w-0"
+            className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden"
           >
             <button
               type="button"
@@ -188,7 +196,7 @@ export function TitleBar({
                   ? `${workspacePath}（点击切换工作区）`
                   : "打开本地工作区文件夹"
               }
-              className="text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] px-1.5 py-0.5 rounded-md font-medium transition-colors duration-150 max-w-[96px] xl:max-w-[136px] truncate cursor-pointer"
+              className="text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] px-1.5 py-0.5 rounded-md font-medium transition-colors duration-150 min-w-0 max-w-[88px] xl:max-w-[136px] truncate cursor-pointer"
             >
               {folderName}
             </button>
@@ -196,7 +204,7 @@ export function TitleBar({
               ›
             </span>
             <span
-              className={`truncate font-semibold text-[13px] tracking-[-0.01em] max-w-[120px] xl:max-w-[180px] ${
+              className={`truncate font-semibold text-[13px] tracking-[-0.01em] min-w-0 max-w-[108px] xl:max-w-[180px] ${
                 activeFileDeletedOnDisk
                   ? "line-through text-[#C2253A] decoration-[#C2253A]/80"
                   : "text-[#0F172A]"
@@ -288,7 +296,7 @@ export function TitleBar({
       </div>
 
       {/* Cluster 4, 5 & 6: Search, Style Pill, Save State, Export CTA, AI Toggle & Overflow */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1.5 h-full shrink-0">
         {/* Cluster 4: Search Trigger Pill */}
         <button
           type="button"
@@ -325,7 +333,7 @@ export function TitleBar({
                 ? `当前模板：${templateSnapshot.name}（已微调 ${overrideCount} 项，点击打开样式工作室）`
                 : `当前模板：${templateSnapshot.name}（点击打开样式工作室）`
             }
-            className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-medium text-[#0F172A] tabular-nums max-w-[152px] xl:max-w-[184px] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-medium text-[#0F172A] tabular-nums max-w-[128px] xl:max-w-[184px] cursor-pointer whitespace-nowrap"
           >
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -519,6 +527,8 @@ export function TitleBar({
             />
           </div>
         </div>
+
+        {desktopMode && <WindowControls />}
       </div>
     </header>
   );

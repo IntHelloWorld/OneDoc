@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 export function isTauriRuntime(): boolean {
@@ -5,6 +6,85 @@ export function isTauriRuntime(): boolean {
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)
   );
+}
+
+function getSafeCurrentWindow() {
+  if (!isTauriRuntime()) return null;
+  try {
+    return getCurrentWindow();
+  } catch {
+    return null;
+  }
+}
+
+export async function minimizeAppWindow(): Promise<void> {
+  const win = getSafeCurrentWindow();
+  if (!win) return;
+  await win.minimize();
+}
+
+export async function toggleMaximizeAppWindow(): Promise<void> {
+  const win = getSafeCurrentWindow();
+  if (!win) return;
+  await win.toggleMaximize();
+}
+
+export async function closeAppWindow(): Promise<void> {
+  const win = getSafeCurrentWindow();
+  if (!win) return;
+  await win.close();
+}
+
+export async function isAppWindowMaximized(): Promise<boolean> {
+  const win = getSafeCurrentWindow();
+  if (!win) return false;
+  try {
+    return await win.isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeAppWindowMaximized(
+  onChange: (maximized: boolean) => void
+): Promise<() => void> {
+  const win = getSafeCurrentWindow();
+  if (!win) return () => {};
+
+  let disposed = false;
+  let lastValue: boolean | null = null;
+
+  const sync = async () => {
+    try {
+      const next = await win.isMaximized();
+      if (disposed || next === lastValue) return;
+      lastValue = next;
+      onChange(next);
+    } catch {
+      // Ignore query failures if the window is closing or internals are unavailable.
+    }
+  };
+
+  await sync();
+  if (disposed) return () => {};
+
+  try {
+    const unlisten = await win.onResized(() => {
+      void sync();
+    });
+    if (disposed) {
+      unlisten();
+      return () => {};
+    }
+    return () => {
+      disposed = true;
+      unlisten();
+    };
+  } catch {
+    return () => {
+      disposed = true;
+    };
+  }
 }
 
 function formatSaveDefaultPath(

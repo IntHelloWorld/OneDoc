@@ -230,7 +230,7 @@ async function loadRealAgentEngineHarness({ isDesktop }) {
           }));
           build.onLoad({ filter: /.*/, namespace: "stub-tauri-pkg" }, () => ({
             contents:
-              "export async function invoke() {} export async function listen() { return () => {}; } export async function open() { return null; } export async function save() { return null; }",
+              "export async function invoke() {} export async function listen() { return () => {}; } export async function open() { return null; } export async function save() { return null; } export function getCurrentWindow() { return { minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {}, isMaximized: async () => false, onResized: async () => () => {} }; }",
             loader: "js",
           }));
         },
@@ -3024,6 +3024,15 @@ test("CB-P0-02: busy prompt rejects with [AGENT_BUSY] (0 steers to old model B),
                 export async function listen() { return () => {}; }
                 export async function open() { return null; }
                 export async function save() { return null; }
+                export function getCurrentWindow() {
+                  return {
+                    minimize: async () => {},
+                    toggleMaximize: async () => {},
+                    close: async () => {},
+                    isMaximized: async () => false,
+                    onResized: async () => () => {},
+                  };
+                }
               `,
               loader: "js",
             }));
