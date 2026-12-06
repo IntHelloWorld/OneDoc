@@ -50,23 +50,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `src/lib/providerUtils.ts`、`src/lib/odxml/converter.ts`、`src-tauri/src/pdf_exporter/engines.rs` 及所有新建兄弟模块均 `<= 800` 物理行。
-- [ ] `npm run check:cycles` 报告 `0 cycles / 0 violations`，`tests/contracts/odxmlFixtures.golden.test.ts` 与 `cargo test` 全部 PASS。
-- [ ] **Tier 0** 全量门禁 `npm run verify`（含 `cargo clippy --all-targets -- -D warnings`）退出码 `0`。
+- [x] `src/lib/providerUtils.ts`、`src/lib/odxml/converter.ts`、`src-tauri/src/pdf_exporter/engines.rs` 及所有新建兄弟模块均 `<= 800` 物理行。
+- [x] `npm run check:cycles` 报告 `0 cycles / 0 violations`，`tests/contracts/odxmlFixtures.golden.test.ts` 与 `cargo test` 全部 PASS。
+- [x] **Tier 0** 全量门禁 `npm run verify`（含 `cargo clippy --all-targets -- -D warnings`）退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：从 `main` 切出 `task/E07-T03-split-oversized-prod`，阅读三个目标文件的调用方与测试引用后分文件完成内聚拆解。
-- **Decisions**：`providerUtils.ts` 保留 `localStorage` 入口并用同级文件提取纯辅助；`engines.rs` 保留 `pub(super)` 契约以免阻塞 `T08`。
+- **Claimant / Session**：`DONE (2dbe6d3)`
+- **Claimed At**：`2026-12-06T10:25:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`2dbe6d3` from `0e1b27b`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T03` 已落地 `main`，下游 `E07-T08` 依赖已解除。
+- **Decisions**：`providerUtils.ts`（373L）保留 `localStorage` 入口并拆出同级纯模块 `providerValidation.ts`（344L）与 `providerCatalog.ts`（251L）；`odxml/converter.ts`（474L）拆出 `blockConverters.ts`（440L）；`pdf_exporter/engines.rs`（150L）拆出 `word_com.rs`（384L）、`external_engines.rs`（280L）与 `process_utils.rs`（98L）并保留 `pub(super)` 测试契约。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t03-split-oversized-prod` 完成 3 个生产逻辑模块拆解并经独立审查后合入 `main`（`2dbe6d3 [refactor] split oversized providerUtils, odxml converter, and pdf_exporter engines`）。`npm run verify` 全绿（Vitest 37 文件 / 250 用例、`check:cycles` 188 模块 0 环/0 违规、`cargo test` 144 单元 + 16 集成、`clippy` 0 警告、`check:docs` `INV-1`–`INV-8` 全通）。
