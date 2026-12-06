@@ -50,23 +50,24 @@ Rust 侧除核心文档模块（由 `T07` 负责）外，还有 4 个测试文�
 
 ## 5. 验收标准与验证命令
 
-- [ ] `render_service/tests/`、`pdf_exporter/tests/`、`src-tauri/tests/` 及 `common/` 下所有 `.rs` 文件均 `<= 800` 物理行。
-- [ ] `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 零警告，`cargo test` 用例数 1:1 守恒全通。
-- [ ] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
+- [x] `render_service/tests/`、`pdf_exporter/tests/`、`src-tauri/tests/` 及 `common/` 下所有 `.rs` 文件均 `<= 800` 物理行。
+- [x] `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 零警告，`cargo test` 用例数 1:1 守恒全通。
+- [x] **Tier 0** 全量门禁 `npm run verify` 退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：等待 `E07-T01` 与 `E07-T03` 落地 `main` 后，切出 `task/E07-T08-split-rust-render-golden`，记录 `cargo test` 基线，按两步 `git mv` 拆分 `render_service` 并重组其余 3 份测试。
-- **Decisions**：`ipc_contract.rs` 与 `docx_inspector_golden.rs` 优先通过抽离 `src-tauri/tests/common/` 构造器瘦身以保留原入口路径和文档链接。
+- **Claimant / Session**：`DONE (7e7b283)`
+- **Claimed At**：`2026-12-06T10:49:33+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`7e7b283` via `3083759` from `f5d9c25`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T08` 已落地 `main`，`E07-T02`..`T08` 全部就绪，立即启动 `E07-T09` 落地全仓 800 行硬门禁。
+- **Decisions**：`render_service/tests/` 与 `pdf_exporter/tests/` 升级为 `{mod.rs, helpers.rs, *_tests.rs}`（零 `pub(crate)` 扩张）；`ipc_contract.rs` 与 `docx_inspector_golden.rs` 通过 `#[path = "common/..."]` 抽离构造器（避免 `common/mod.rs` 触发跨靶 `dead_code` clippy 警告），单文件最大 587L，31 个目标用例 / 378 条断言 1:1 守恒。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t08-split-rust-render-golden` 完成两步 `git mv` 与构造器抽离并经独立审查后合入 `main`（`3083759` 纯移动 + `7e7b283 [refactor] split Rust render/export unit tests and golden test builders`）。主工作区全栈 `npm run verify` 全绿（`cargo test` 144 单元 + 16 集成 1:1 守恒、`clippy` 0 警告、`testLayout.test.ts` 6/6、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
