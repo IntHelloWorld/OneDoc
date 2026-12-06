@@ -3,18 +3,22 @@ import { test } from "vitest";
 import type { ProviderCatalogItem } from "../../types/agent";
 import {
   completeLegacyBuiltinMigration,
-  type CustomEndpointDraft,
   DEFAULT_PROVIDER_CONFIG,
+  parseStoredProviderConfig,
+} from "../providerCatalog";
+import {
+  type CustomEndpointDraft,
   describeActiveProvider,
   loadSavedCustomEndpointDraft,
-  parseStoredProviderConfig,
   saveCustomEndpointDraft,
   scrubLegacyCustomDraftApiKey,
   STORAGE_CUSTOM_ENDPOINT_DRAFT_KEY,
   type StorageLike,
+} from "../providerUtils";
+import {
   validateHttpBaseUrl,
   validateProviderExecution,
-} from "../providerUtils";
+} from "../providerValidation";
 
 function createMemoryStorage(
   initial: Record<string, string> = {}

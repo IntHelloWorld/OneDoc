@@ -1,11 +1,13 @@
+import { getCatalogModelsForMode } from "../../lib/providerCatalog";
 import {
   areProviderConfigsEqual,
   type CustomEndpointDraft,
-  getCatalogModelsForMode,
-  isCustomApiProtocol,
   loadSavedCustomEndpointDraft,
-  validateProviderExecution,
 } from "../../lib/providerUtils";
+import {
+  isCustomApiProtocol,
+  validateProviderExecution,
+} from "../../lib/providerValidation";
 import type {
   CustomApiProtocol,
   ModelApiProtocol,

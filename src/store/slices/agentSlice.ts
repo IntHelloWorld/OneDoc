@@ -1,9 +1,9 @@
 import {
   STORAGE_PROVIDER_KEY,
-  isCustomApiProtocol,
   saveCustomEndpointDraft,
   scrubLegacyCustomDraftApiKey,
 } from "../../lib/providerUtils";
+import { isCustomApiProtocol } from "../../lib/providerValidation";
 import type { ProviderConfig } from "../../types/agent";
 import type { AppState, StoreGet, StoreSet } from "../types";
 import { loadProviderConfig } from "../services/workspaceHelpers";

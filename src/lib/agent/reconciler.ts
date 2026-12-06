@@ -1,5 +1,5 @@
 import { useAppStore } from "../../store/useAppStore";
-import { isModelApiProtocol } from "../providerUtils";
+import { isModelApiProtocol } from "../providerValidation";
 import { isTauriRuntime, piStartSidecar } from "../tauri";
 import type {
   ModelApiProtocol,

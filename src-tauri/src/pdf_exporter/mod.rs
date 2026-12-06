@@ -1,5 +1,8 @@
 mod engines;
+mod external_engines;
 mod html_renderer;
+mod process_utils;
+mod word_com;
 
 use serde::{Deserialize, Serialize};
 

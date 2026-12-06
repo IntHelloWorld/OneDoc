@@ -1,6 +1,6 @@
 import { toOpenAiToolSchemas } from "@onedoc/agent-protocol";
 import { useAppStore } from "../../store/useAppStore";
-import { validateProviderExecution } from "../providerUtils";
+import { validateProviderExecution } from "../providerValidation";
 import { isPlainJsonActive } from "./executors/shared";
 import { isStoredLegacyMigrationPending } from "./runtimeState";
 

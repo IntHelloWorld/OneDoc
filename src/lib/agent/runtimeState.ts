@@ -1,8 +1,8 @@
 import {
   DEFAULT_PROVIDER_CONFIG,
   isLegacyProviderMigrationPending,
-  STORAGE_PROVIDER_KEY,
-} from "../providerUtils";
+} from "../providerCatalog";
+import { STORAGE_PROVIDER_KEY } from "../providerUtils";
 import type { ProviderConfig } from "../../types/agent";
 import type {
   ActiveLoginIntent,

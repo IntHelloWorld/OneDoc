@@ -4,8 +4,8 @@ import {
   DEFAULT_PROVIDER_CONFIG,
   getCatalogModelsForMode,
   isLegacyProviderMigrationPending,
-  isProviderConfigReady,
-} from "../providerUtils";
+} from "../providerCatalog";
+import { isProviderConfigReady } from "../providerUtils";
 import type {
   AgentMessage,
   ProviderCatalogItem,

@@ -1,9 +1,9 @@
+import type { CustomEndpointDraft } from "../../lib/providerUtils";
 import {
-  type CustomEndpointDraft,
   isBrowserSupportedCustomApi,
   isCustomApiProtocol,
   isLocalCustomUrl,
-} from "../../lib/providerUtils";
+} from "../../lib/providerValidation";
 import type { ThinkingLevel } from "../../types/agent";
 import { UI_BTN_SECONDARY_CLS } from "../common/FormControls";
 import {

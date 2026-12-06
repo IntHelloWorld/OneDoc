@@ -1,7 +1,9 @@
 import {
   DEFAULT_PROVIDER_CONFIG as BASE_DEFAULT_PROVIDER_CONFIG,
-  STORAGE_PROVIDER_KEY,
   parseStoredProviderConfig,
+} from "../../lib/providerCatalog";
+import {
+  STORAGE_PROVIDER_KEY,
   scrubLegacyCustomDraftApiKey,
 } from "../../lib/providerUtils";
 import { pathsEqual } from "../../lib/pathUtils";

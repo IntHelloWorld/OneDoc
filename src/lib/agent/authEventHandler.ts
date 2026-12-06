@@ -1,5 +1,5 @@
 import { useAppStore } from "../../store/useAppStore";
-import { getCatalogModelsForMode } from "../providerUtils";
+import { getCatalogModelsForMode } from "../providerCatalog";
 import { isTauriRuntime, openExternalUrl } from "../tauri";
 import type {
   AuthPromptUi,
