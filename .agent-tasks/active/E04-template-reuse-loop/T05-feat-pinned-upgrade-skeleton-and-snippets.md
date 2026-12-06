@@ -48,25 +48,26 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 单元测试与集成测试覆盖：未点确认升级前修改库模板不影响已绑定 `.od` 的预览/保存/导出；重读时遭遇占用锁/损坏文件完整回退旧版；单 item 2 MiB 上限与含图片段拒收生效；“另存为模板”默认剥离客户字段值。
-- [ ] 运行以下验证与桌面验收全绿（**Tier 1**）：
-  - `npm run verify`
-  - `npm run tauri dev` WebView2 CDP 验证 Word 编辑副本热重载、取消/确认升级、按模板新建与另存为模板交互全流程。
+- [x] 单元测试与集成测试覆盖：未点确认升级前修改库模板不影响已绑定 `.od` 的预览/保存/导出（`pin_and_payload_tests.rs`、`template_ops_tests.rs`、`templateEditLoop.test.ts`）；重读时遭遇占用锁/损坏文件完整回退旧版（`dotx_diff_and_guard_tests.rs`、`dotx_shell_tests.rs`）；单 item 2 MiB 上限与含图片段拒收生效（`payload_limits.rs`、`templatePayload.test.ts`）；“另存为模板”默认剥离客户字段值。
+- [x] 运行以下验证与桌面验收全绿（**Tier 1**）：
+  - `npm run verify`（exit `0` on `c92e27d`：`49` FE files / `298` tests, `33` Sidecar + RPC smoke, `53` integration, `0` DAG cycles, `<=800L`, `vite build`, `175` Rust unit + `18` Golden/integration = `193` passed, `fmt` + `clippy -D warnings`, `check:docs` `INV-1..8` across `56` Tauri commands）
+  - Isolated WebView2 CDP verification on `target/release/onedoc.exe` (`--remote-debugging-port=9230`, `.agent-acceptance/2026-12-06-E04-T05/`): `0` console/page/IPC errors, `5` screenshots (`01`–`05`), single-`customXml` check, `~$` lock rejection, cancel/confirm upgrade, pinned `v1` `.od` export check, and zero-leak save-as-template verified.
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm/t05-author` (`task/E04-T05-pinned-upgrade-skeleton-and-snippets`)
+- **Claimant / Session**：`-` (`DONE` @ `c92e27d`)
 - **Claimed At**：`2026-12-06T21:10:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/E04-T05-pinned-upgrade-skeleton-and-snippets` from `73bf98c` (Swarm `share` worktree)
-- **Modified / Uncommitted**：-
-- **Last Green Command**：`npm run check:docs` (baseline `main` @ `73bf98c`)
+- **Branch / Base SHA / Worktree**：`main` @ `c92e27d`（fast-forward landed & pushed）
+- **Modified / Uncommitted**：clean
+- **Last Green Command**：`npm run verify` + isolated WebView2 CDP Tier 1 suite (`.agent-acceptance/2026-12-06-E04-T05/run_tier1.mjs`, exit `0`)
 - **Blocker**：-
-- **Next First Action**：Implement snapshot pinning, edit-copy reload/diff confirm transaction, single-item `customXml` skeleton/snippets, new-from-template, and safe save-as-template; pass `npm run verify`.
-- **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item；含图片段与资产随行延后至 `E04` 之后独立立项；按 `T01` 裁决编辑副本采用 `.docx`（避开 Windows `.dotx` `New` 默认动词），重读事务校验 `~$` 占用锁/`ERROR_SHARING_VIOLATION` 与 `SHA-256`/`mtime` 变化，并在 `docProps/custom.xml` 标明 OneDoc 归属但 `customXml` 缺失/损坏时快速失败报错。
+- **Next First Action**：`E04` pre-archival **Tier 2** acceptance (heavy real samples + Word 16.0 / WPS 12.1 + 12-step smoke checklist) & archive.
+- **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item（`<= 64` snippets、`<= 256 KiB` / 条、`<= 2 MiB` 扩展总荷载、`DocBlock::Image` 穷尽拒绝）；`list_dotx_templates_inner` 严格只读不自动回写；`resolve_native_shell_bytes_pinned` 按 `.od` 内嵌 -> `_pinned` -> 本机库（hash 不符快速失败）钉死；按 `T01` 裁决编辑副本采用 `.docx`，重读校验 `~$` 占用锁/`ERROR_SHARING_VIOLATION` 与 `SHA-256`/`mtime` 变化，并在 `docProps/custom.xml` 标明 OneDoc 归属但 `customXml` 缺失/损坏/版本未知时快速失败报错。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
 - `2026-12-06T21:10:00+08:00`：认领并启动 `E04-T05` 实施（基于 `main` @ `73bf98c`，由 Swarm `t05-author` 在独立 `share` 工作树 `task/E04-T05-pinned-upgrade-skeleton-and-snippets` 开发）。
+- `2026-12-06T22:21:00+08:00`：`DONE` — `c92e27d feat(template): add snapshot pinning, edit-copy diff transaction, and template reuse payload` 已合入 `main` 并推送 `origin/main`（`t05-reviewer` 独立复审 `[PASS]`，主仓 `npm run verify` 全绿；隔离 WebView2 CDP Tier 1 实机验收全绿并留存 `.agent-acceptance/2026-12-06-E04-T05/` 报告与 `01`–`05` 截图，覆盖单 `customXml/item1.xml` 初始纲要与常用内容保存、按模板新建与片段插入、`~$` 占用锁拦截、编辑副本热重载 Diff 取消/确认升级、旧文档 `v1` 钉死隔离导出及安全另存为模板去客户字段与正文剥离）。
