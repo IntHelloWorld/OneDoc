@@ -4,9 +4,12 @@ use super::state::{
     cancelled_result, degraded_result, QueuedJob, RenderServiceInner, TempFileCleanup,
     WorkerExecOutcome,
 };
-use super::transport::{prepare_docx_bytes_offloaded, PreparedDocx, WorkerSession};
+use super::transport::{
+    prepare_docx_bytes_offloaded, PreparedDocx, RenderSourceInput, WorkerSession,
+};
 use super::{DetectedRenderEngine, RenderDocxPdfResult, RenderEngineKind, RenderStage};
 use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,24 +46,64 @@ impl RenderServiceInner {
             active_engine.as_ref().map(|e| e.kind),
         );
 
+        let resolved_external_path: Option<PathBuf> = match &job.source {
+            RenderSourceInput::ExternalDocx { path } => {
+                let p = PathBuf::from(path);
+                let res = tokio::select! {
+                    _ = cancel_notify.notified() => {
+                        self.emit_terminal_cancelled(
+                            &job.doc_key,
+                            job.request_id,
+                            active_engine.as_ref().map(|e| e.kind),
+                            started.elapsed().as_millis() as u64,
+                        );
+                        return Ok(cancelled_result(job.request_id, false, None));
+                    }
+                    r = self.ensure_docx_from_word_file_with_options(
+                        &p,
+                        job.preferred_engine,
+                        job.timeout_ms,
+                        || self.kill_and_clear_session(session),
+                    ) => r,
+                };
+                match res {
+                    Ok(converted) => Some(converted.docx_path),
+                    Err(err) => {
+                        self.emit_terminal_failed(
+                            &job.doc_key,
+                            job.request_id,
+                            active_engine.as_ref().map(|e| e.kind),
+                            started.elapsed().as_millis() as u64,
+                            err.clone(),
+                        );
+                        return Err(err);
+                    }
+                }
+            }
+            RenderSourceInput::OdCompiled(_) => None,
+        };
+
         let templates_dir = self
             .templates_dir
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let prepared = match prepare_docx_bytes_offloaded(&job.source, templates_dir).await {
-            Ok(p) => p,
-            Err(err) => {
-                self.emit_terminal_failed(
-                    &job.doc_key,
-                    job.request_id,
-                    active_engine.as_ref().map(|e| e.kind),
-                    started.elapsed().as_millis() as u64,
-                    err.clone(),
-                );
-                return Err(err);
-            }
-        };
+        let prepared =
+            match prepare_docx_bytes_offloaded(&job.source, resolved_external_path, templates_dir)
+                .await
+            {
+                Ok(p) => p,
+                Err(err) => {
+                    self.emit_terminal_failed(
+                        &job.doc_key,
+                        job.request_id,
+                        active_engine.as_ref().map(|e| e.kind),
+                        started.elapsed().as_millis() as u64,
+                        err.clone(),
+                    );
+                    return Err(err);
+                }
+            };
 
         if self.is_active_cancelled(&job.doc_key, job.request_id) {
             self.emit_terminal_cancelled(
@@ -247,6 +290,8 @@ impl RenderServiceInner {
             engine: Some(engine_info.kind),
             docx_path: Some(input_docx_path.to_string_lossy().to_string()),
             pdf_path: Some(staging_pdf.to_string_lossy().to_string()),
+            input_path: None,
+            output_docx_path: None,
             markup: Some(job.markup),
             fields: Some(job.fields),
             timeout_ms: Some(job.timeout_ms),

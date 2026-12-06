@@ -204,8 +204,10 @@ fn validate_local_open_path(path: &str) -> Result<&Path, String> {
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    if !matches!(ext.as_str(), "docx" | "dotx" | "pdf" | "od") {
-        return Err("仅支持通过系统关联程序打开 .docx / .dotx / .pdf / .od 文档文件".to_string());
+    if !matches!(ext.as_str(), "docx" | "doc" | "dotx" | "pdf" | "od") {
+        return Err(
+            "仅支持通过系统关联程序打开 .docx / .doc / .dotx / .pdf / .od 文档文件".to_string(),
+        );
     }
     if !p.is_file() {
         return Err(format!("目标文件不存在或不是常规文件: {trimmed}"));
@@ -319,10 +321,12 @@ mod tests {
     fn test_validate_local_open_path() {
         let tmp = TempTestDir::new("onedoc_cmd_open_local_file");
         let docx_path = tmp.path().join("sample.DOCX");
+        let doc_path = tmp.path().join("legacy.doc");
         let pdf_path = tmp.path().join("sample.pdf");
         let exe_path = tmp.path().join("payload.exe");
         let ps1_path = tmp.path().join("script.ps1");
         std::fs::write(&docx_path, b"PK\x03\x04").unwrap();
+        std::fs::write(&doc_path, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1").unwrap();
         std::fs::write(&pdf_path, b"%PDF-1.7").unwrap();
         std::fs::write(&exe_path, b"MZ").unwrap();
         std::fs::write(&ps1_path, b"echo hi").unwrap();
@@ -336,6 +340,7 @@ mod tests {
         assert!(validate_local_open_path(&exe_path.to_string_lossy()).is_err());
         assert!(validate_local_open_path(&ps1_path.to_string_lossy()).is_err());
         assert!(validate_local_open_path(&docx_path.to_string_lossy()).is_ok());
+        assert!(validate_local_open_path(&doc_path.to_string_lossy()).is_ok());
         assert!(validate_local_open_path(&pdf_path.to_string_lossy()).is_ok());
 
         assert!(open_local_file(

@@ -3,6 +3,7 @@ mod cache;
 mod com_disp;
 #[cfg(target_os = "windows")]
 mod com_win;
+mod doc_convert;
 mod engines;
 mod manager;
 mod pipeline;
@@ -207,6 +208,7 @@ pub struct RenderProgressEvent {
     pub message: Option<String>,
 }
 
+pub use doc_convert::ConvertedDocxResult;
 pub use engines::resolve_engine_executable;
 pub use manager::RenderServiceManager;
 pub use worker::run_render_worker_from_stdio;

@@ -32,7 +32,7 @@ pub(super) type PidKiller = Arc<dyn Fn(&[u32]) + Send + Sync>;
 pub(super) const DEFAULT_RENDER_TIMEOUT_MS: u64 = 25_000;
 const MIN_RENDER_TIMEOUT_MS: u64 = 50;
 const MAX_RENDER_TIMEOUT_MS: u64 = 120_000;
-const MAX_EXTERNAL_DOCX_BYTES: u64 = 128 * 1024 * 1024;
+pub(super) const MAX_EXTERNAL_DOCX_BYTES: u64 = 128 * 1024 * 1024;
 const GRACEFUL_STOP_WAIT_MS: u64 = 4_200;
 
 pub(super) trait WorkerSession: Send {
@@ -339,11 +339,12 @@ pub(super) fn validate_render_request(
 
 pub(super) async fn prepare_docx_bytes_offloaded(
     source: &RenderSourceInput,
+    resolved_external_path: Option<PathBuf>,
     templates_dir: Option<PathBuf>,
 ) -> Result<PreparedDocx, String> {
     match source {
         RenderSourceInput::ExternalDocx { path } => {
-            let p = PathBuf::from(path);
+            let p = resolved_external_path.unwrap_or_else(|| PathBuf::from(path));
             tokio::task::spawn_blocking(move || {
                 let meta = fs::metadata(&p)
                     .map_err(|e| format!("无法访问源 .docx 文件 {}: {e}", p.to_string_lossy()))?;

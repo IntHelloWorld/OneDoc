@@ -372,4 +372,59 @@ describe("DocxPreviewPane & Render Engine Selection (E01-T05)", () => {
       );
     }
   });
+
+  it("shows clear Chinese guidance for OLE2 .doc in degraded approx preview while rendering ZIP-disguised .doc", async () => {
+    pdfViewerMocks.tauriMocks.getRenderEngines.mockResolvedValue({
+      available: false,
+      engines: [],
+      truthPreviewSupported: false,
+      circuitBroken: false,
+      fallbackHint: "未检测到 Microsoft Word、WPS Office 或 LibreOffice，已使用近似预览",
+    } as never);
+
+    try {
+      // 1. Real OLE2 .doc (D0 CF 11 E0) -> shows clear Chinese guidance instead of cryptic ZIP error.
+      pdfViewerMocks.tauriMocks.readFileBase64.mockResolvedValueOnce(
+        btoa("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1legacy-doc")
+      );
+
+      render(
+        <DocxPreviewPane
+          filePath={"C:\\ws\\legacy.doc"}
+          fileName="legacy.doc"
+        />
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/检测到旧版二进制 Word 文档 \(\.doc\)/)
+        ).toBeTruthy();
+        expect(
+          screen.getByText(/请安装 Microsoft Word、WPS Office 或 LibreOffice/)
+        ).toBeTruthy();
+      });
+      expect(pdfViewerMocks.approxMocks.renderAsync).not.toHaveBeenCalled();
+
+      // 2. ZIP-disguised .doc (50 4B 03 04) -> renders cleanly through approx preview.
+      cleanup();
+      pdfViewerMocks.tauriMocks.readFileBase64.mockResolvedValueOnce(
+        btoa("PK\x03\x04disguised-docx-bytes")
+      );
+
+      render(
+        <DocxPreviewPane
+          filePath={"C:\\ws\\fake_zip.doc"}
+          fileName="fake_zip.doc"
+        />
+      );
+
+      await waitFor(() => {
+        expect(pdfViewerMocks.approxMocks.renderAsync).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      pdfViewerMocks.tauriMocks.getRenderEngines.mockResolvedValue(
+        createDefaultRenderEnginesStatus()
+      );
+    }
+  });
 });

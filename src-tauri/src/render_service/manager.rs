@@ -20,7 +20,7 @@ use tokio::sync::{oneshot, Notify};
 
 #[derive(Clone)]
 pub struct RenderServiceManager {
-    inner: Arc<RenderServiceInner>,
+    pub(super) inner: Arc<RenderServiceInner>,
 }
 
 impl Default for RenderServiceManager {
@@ -75,6 +75,7 @@ impl RenderServiceManager {
                 cache: Mutex::new(cache),
                 templates_dir: Mutex::new(None),
                 progress_sink: Mutex::new(progress_sink),
+                doc_convert_lock: tokio::sync::Mutex::new(()),
                 instance_seq: AtomicU64::new(0),
                 worker_req_seq: AtomicU64::new(1),
                 spawner,

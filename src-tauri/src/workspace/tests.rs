@@ -480,3 +480,40 @@ fn test_search_workspace_across_supported_types_and_ignores_excluded() {
     let cs_md = cs_hits.iter().find(|h| h.kind == "md").unwrap();
     assert_eq!(cs_md.match_count, 1);
 }
+
+#[test]
+fn test_legacy_doc_recognized_as_docx_kind_and_searchable_when_zip_disguised() {
+    let tmp_dir = TempTestDir::new("onedoc_workspace_doc_ext");
+    let dir = tmp_dir.path();
+    let style = sample_gbt9704_style();
+    let doc = DocDocument {
+        id: "d-doc".to_string(),
+        title: "历史文档测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-06T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("LegacyDocSearchToken in disguised doc.")],
+            indent: None,
+            align: None,
+        }],
+    };
+    let zip_doc = dir.join("zip_disguised.DOC");
+    compile_docx_to_file(&doc, &style, &zip_doc.to_string_lossy()).unwrap();
+    let ole2_doc = dir.join("legacy_binary.doc");
+    fs::write(&ole2_doc, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+
+    let tree = scan_workspace(&dir.to_string_lossy()).expect("scan_workspace failed");
+    assert_eq!(tree.len(), 2);
+    assert!(tree.iter().all(|n| !n.is_dir && n.kind == "docx"));
+
+    let meta = read_workspace_file(&ole2_doc.to_string_lossy()).expect("read_workspace_file .doc");
+    assert_eq!(meta.kind, "docx");
+    assert!(meta.content.is_empty());
+
+    let hits = search_workspace(&dir.to_string_lossy(), "LegacyDocSearchToken", None, None)
+        .expect("search_workspace with .doc files should not fail");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "zip_disguised.DOC");
+    assert_eq!(hits[0].kind, "docx");
+}

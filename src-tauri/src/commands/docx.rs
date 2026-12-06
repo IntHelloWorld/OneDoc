@@ -2,6 +2,7 @@ use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::docx_inspector::{self, DocxStyleAnalysis};
 use crate::docx_patcher;
 use crate::models::{DocDocument, ExtractedStyleResult, StyleProfile};
+use crate::render_service::RenderServiceManager;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -46,26 +47,60 @@ pub async fn export_docx_redline(
     .map_err(|e| format!("红线修订导出任务失败: {e}"))?
 }
 
-#[tauri::command]
-pub async fn extract_docx_style_profile(
+async fn resolve_word_path_string(
+    manager: &RenderServiceManager,
+    path: &str,
+) -> Result<String, String> {
+    let converted = manager.ensure_docx_from_word_file(Path::new(path)).await?;
+    Ok(converted.docx_path.to_string_lossy().to_string())
+}
+
+async fn extract_docx_style_profile_inner(
+    manager: &RenderServiceManager,
     path: String,
     base_profile: StyleProfile,
 ) -> Result<ExtractedStyleResult, String> {
+    let resolved = resolve_word_path_string(manager, &path).await?;
     tokio::task::spawn_blocking(move || {
-        docx_inspector::extract_docx_style_profile(&path, base_profile)
+        docx_inspector::extract_docx_style_profile(&resolved, base_profile)
     })
     .await
     .map_err(|e| format!("提取 DOCX 样式规范任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub async fn analyze_docx_styles(
+pub async fn extract_docx_style_profile(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, RenderServiceManager>,
+    path: String,
+    base_profile: StyleProfile,
+) -> Result<ExtractedStyleResult, String> {
+    manager.bind_app_cache_if_unset(&app)?;
+    extract_docx_style_profile_inner(&manager, path, base_profile).await
+}
+
+async fn analyze_docx_styles_inner(
+    manager: &RenderServiceManager,
     path: String,
     base_profile: StyleProfile,
 ) -> Result<DocxStyleAnalysis, String> {
-    tokio::task::spawn_blocking(move || docx_inspector::analyze_docx_styles(&path, base_profile))
-        .await
-        .map_err(|e| format!("DOCX 样式分析任务失败: {e}"))?
+    let resolved = resolve_word_path_string(manager, &path).await?;
+    tokio::task::spawn_blocking(move || {
+        docx_inspector::analyze_docx_styles(&resolved, base_profile)
+    })
+    .await
+    .map_err(|e| format!("DOCX 样式分析任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn analyze_docx_styles(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, RenderServiceManager>,
+    path: String,
+    base_profile: StyleProfile,
+) -> Result<DocxStyleAnalysis, String> {
+    manager.bind_app_cache_if_unset(&app)?;
+    analyze_docx_styles_inner(&manager, path, base_profile).await
 }
 
 #[tauri::command]
@@ -76,15 +111,16 @@ pub fn apply_role_mapping_to_profile(
     docx_inspector::apply_role_mapping_to_profile(&analysis, &mapping)
 }
 
-#[tauri::command]
-pub async fn import_docx_to_ast_with_mapping(
+async fn import_docx_to_ast_with_mapping_inner(
+    manager: &RenderServiceManager,
     path: String,
     style_profile_id: String,
     role_overrides: Option<HashMap<String, String>>,
 ) -> Result<DocDocument, String> {
+    let resolved = resolve_word_path_string(manager, &path).await?;
     tokio::task::spawn_blocking(move || {
         docx_inspector::import_docx_to_ast_with_mapping(
-            &path,
+            &resolved,
             &style_profile_id,
             role_overrides.as_ref(),
         )
@@ -94,10 +130,35 @@ pub async fn import_docx_to_ast_with_mapping(
 }
 
 #[tauri::command]
-pub async fn extract_docx_text(path: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || docx_inspector::extract_docx_text(&path))
+pub async fn import_docx_to_ast_with_mapping(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, RenderServiceManager>,
+    path: String,
+    style_profile_id: String,
+    role_overrides: Option<HashMap<String, String>>,
+) -> Result<DocDocument, String> {
+    manager.bind_app_cache_if_unset(&app)?;
+    import_docx_to_ast_with_mapping_inner(&manager, path, style_profile_id, role_overrides).await
+}
+
+async fn extract_docx_text_inner(
+    manager: &RenderServiceManager,
+    path: String,
+) -> Result<String, String> {
+    let resolved = resolve_word_path_string(manager, &path).await?;
+    tokio::task::spawn_blocking(move || docx_inspector::extract_docx_text(&resolved))
         .await
         .map_err(|e| format!("提取 DOCX 文本任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn extract_docx_text(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, RenderServiceManager>,
+    path: String,
+) -> Result<String, String> {
+    manager.bind_app_cache_if_unset(&app)?;
+    extract_docx_text_inner(&manager, path).await
 }
 
 #[cfg(test)]
@@ -141,21 +202,59 @@ mod tests {
                 },
             ],
         };
+        let manager = RenderServiceManager::default();
         let path_str = docx_path.to_string_lossy().to_string();
         compile_docx_to_file(&doc, &style, &path_str).expect("compile sample docx");
 
-        let extracted_text = extract_docx_text(path_str.clone())
+        let extracted_text = extract_docx_text_inner(&manager, path_str.clone())
             .await
             .expect("async extract_docx_text should succeed");
         assert!(extracted_text.contains("异步解析验证正文段落内容"));
 
-        let extracted_style = extract_docx_style_profile(path_str, style)
+        let extracted_style = extract_docx_style_profile_inner(&manager, path_str, style)
             .await
             .expect("async extract_docx_style_profile should succeed");
         assert!(!extracted_style.profile.id.is_empty());
 
-        let missing =
-            extract_docx_text(tmp.path().join("nope.docx").to_string_lossy().to_string()).await;
+        let missing = extract_docx_text_inner(
+            &manager,
+            tmp.path().join("nope.docx").to_string_lossy().to_string(),
+        )
+        .await;
         assert!(missing.is_err(), "missing docx must propagate error");
+
+        // ZIP-disguised .doc must route through extract_docx_text, analyze_docx_styles, and import_docx_to_ast_with_mapping.
+        let disguised_doc = tmp.path().join("disguised.doc");
+        std::fs::copy(&docx_path, &disguised_doc).unwrap();
+        let disguised_str = disguised_doc.to_string_lossy().to_string();
+
+        let doc_text = extract_docx_text_inner(&manager, disguised_str.clone())
+            .await
+            .expect("extract_docx_text should support ZIP-disguised .doc");
+        assert!(doc_text.contains("异步解析验证正文段落内容"));
+
+        let doc_analysis =
+            analyze_docx_styles_inner(&manager, disguised_str.clone(), preset_gov_gbt9704())
+                .await
+                .expect("analyze_docx_styles should support ZIP-disguised .doc");
+        assert!(!doc_analysis.clusters.is_empty());
+
+        let imported = import_docx_to_ast_with_mapping_inner(
+            &manager,
+            disguised_str,
+            "gov-gbt9704".to_string(),
+            None,
+        )
+        .await
+        .expect("import_docx_to_ast_with_mapping should support ZIP-disguised .doc");
+        assert!(!imported.blocks.is_empty());
+
+        // OLE2 .docx must still be rejected as [ENCRYPTED_DOCX].
+        let enc_docx = tmp.path().join("locked.docx");
+        std::fs::write(&enc_docx, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+        let enc_err = extract_docx_text_inner(&manager, enc_docx.to_string_lossy().to_string())
+            .await
+            .unwrap_err();
+        assert!(enc_err.contains("[ENCRYPTED_DOCX]"));
     }
 }

@@ -230,24 +230,47 @@ pub async fn list_dotx_templates(app: tauri::AppHandle) -> Result<Vec<DotxTempla
         .map_err(|e| format!("读取 .dotx 母版列表任务失败: {e}"))?
 }
 
-#[tauri::command]
-pub async fn import_dotx_template(
-    app: tauri::AppHandle,
-    source_path: String,
+const MAX_LEGACY_DOC_IMPORT_BYTES: u64 = template_pkg::MAX_DOTX_ARCHIVE_BYTES * 4;
+
+async fn import_dotx_template_inner(
+    manager: &crate::render_service::RenderServiceManager,
+    templates_dir: &Path,
+    source_path: &str,
     name_override: Option<String>,
 ) -> Result<DotxTemplateEntry, String> {
-    let templates_dir = app_templates_dir(&app)?;
+    let src = PathBuf::from(source_path);
+    let meta = fs::metadata(&src).map_err(|e| format!("读取 .dotx 模板文件失败: {e}"))?;
+    if !meta.is_file() {
+        return Err("指定的 .dotx 路径不是普通文件".to_string());
+    }
+    let is_legacy_ext = src
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("doc") || e.eq_ignore_ascii_case("dot"));
+    if !is_legacy_ext && meta.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：导入 .dotx 模板文件超过 8 MiB 上限".to_string());
+    }
+    if is_legacy_ext && meta.len() > MAX_LEGACY_DOC_IMPORT_BYTES {
+        return Err("安全拦截：导入 .doc/.dot 模板源文件超过 32 MiB 上限".to_string());
+    }
+
+    let converted = manager.ensure_docx_from_word_file(&src).await?;
+    let resolved_path = converted.docx_path;
+    let templates_dir_owned = templates_dir.to_path_buf();
+    let source_path_owned = source_path.to_string();
+
     tokio::task::spawn_blocking(move || {
-        let src = Path::new(&source_path);
-        let meta = fs::metadata(src).map_err(|e| format!("读取 .dotx 模板文件失败: {e}"))?;
-        if !meta.is_file() {
-            return Err("指定的 .dotx 路径不是普通文件".to_string());
+        let resolved_meta =
+            fs::metadata(&resolved_path).map_err(|e| format!("读取解析后模板文件失败: {e}"))?;
+        if !resolved_meta.is_file() {
+            return Err("解析后的模板路径不是普通文件".to_string());
         }
-        if meta.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
+        if resolved_meta.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
             return Err("安全拦截：导入 .dotx 模板文件超过 8 MiB 上限".to_string());
         }
-        let raw = fs::read(src).map_err(|e| format!("读取 .dotx 文件失败: {e}"))?;
-        let name_hint = src
+        let raw = fs::read(&resolved_path).map_err(|e| format!("读取 .dotx 文件失败: {e}"))?;
+        let orig = Path::new(&source_path_owned);
+        let name_hint = orig
             .file_stem()
             .and_then(|s| s.to_str())
             .filter(|s| !s.trim().is_empty())
@@ -256,15 +279,27 @@ pub async fn import_dotx_template(
             &raw,
             &preset_gov_gbt9704(),
             name_hint,
-            Some(&templates_dir),
-            Some(src),
+            Some(&templates_dir_owned),
+            Some(&resolved_path),
             name_override.as_deref(),
         )?;
-        template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
+        template_pkg::save_dotx_template(&templates_dir_owned, &entry.id, &clean_bytes)?;
         Ok(entry)
     })
     .await
     .map_err(|e| format!("导入 .dotx 母版任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn import_dotx_template(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, crate::render_service::RenderServiceManager>,
+    source_path: String,
+    name_override: Option<String>,
+) -> Result<DotxTemplateEntry, String> {
+    manager.bind_app_cache_if_unset(&app)?;
+    let templates_dir = app_templates_dir(&app)?;
+    import_dotx_template_inner(&manager, &templates_dir, &source_path, name_override).await
 }
 
 #[tauri::command]
@@ -393,5 +428,62 @@ mod tests {
             resolve_native_shell_for_export(Some(&templates_dir), "custom-ods-1", Some(""), None)
                 .unwrap();
         assert!(resolved_optout.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_import_dotx_template_accepts_zip_doc_preserves_stem_and_guards_encrypted_or_oversized(
+    ) {
+        let tmp = TempTestDir::new("onedoc_cmd_import_doc");
+        let templates_dir = tmp.path().join("templates");
+        let manager = crate::render_service::RenderServiceManager::default();
+
+        // 1. Oversized .dotx (> 8 MiB) must be blocked before reading/converting.
+        let huge_dotx = tmp.path().join("huge.dotx");
+        let mut huge_bytes = vec![0x50, 0x4B, 0x03, 0x04];
+        huge_bytes.resize((template_pkg::MAX_DOTX_ARCHIVE_BYTES as usize) + 64, b'A');
+        fs::write(&huge_dotx, &huge_bytes).unwrap();
+        let huge_err = import_dotx_template_inner(
+            &manager,
+            &templates_dir,
+            &huge_dotx.to_string_lossy(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(huge_err.contains("8 MiB"));
+
+        // 2. Encrypted .docx (OLE2 magic) must still fail fast as [ENCRYPTED_DOCX].
+        let enc_docx = tmp.path().join("locked.docx");
+        fs::write(&enc_docx, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+        let enc_err =
+            import_dotx_template_inner(&manager, &templates_dir, &enc_docx.to_string_lossy(), None)
+                .await
+                .unwrap_err();
+        assert!(enc_err.contains("[ENCRYPTED_DOCX]"));
+
+        // 3. ZIP-disguised .doc passes through zero-Office, preserves original stem, and saves .dotx.
+        let zip_doc = tmp.path().join("高校报告模板.doc");
+        let doc = crate::models::DocDocument {
+            id: "doc-zip-tpl".to_string(),
+            title: "高校模板".to_string(),
+            style_profile_id: preset_gov_gbt9704().id,
+            updated_at: "2026-12-06T00:00:00Z".to_string(),
+            blocks: vec![crate::models::DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![crate::models::TextRun::plain("模板正文")],
+                align: None,
+                indent: None,
+            }],
+        };
+        let compiled =
+            crate::docx_compiler::compile_docx_bytes(&doc, &preset_gov_gbt9704()).unwrap();
+        fs::write(&zip_doc, compiled).unwrap();
+
+        let entry =
+            import_dotx_template_inner(&manager, &templates_dir, &zip_doc.to_string_lossy(), None)
+                .await
+                .expect("ZIP-disguised .doc template import should succeed");
+        assert_eq!(entry.name, "高校报告模板");
+        assert!(templates_dir.join(format!("{}.dotx", entry.id)).is_file());
     }
 }

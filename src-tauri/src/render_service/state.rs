@@ -100,6 +100,7 @@ pub(super) struct RenderServiceInner {
     pub(super) cache: Mutex<Option<Arc<RenderCache>>>,
     pub(super) templates_dir: Mutex<Option<PathBuf>>,
     pub(super) progress_sink: Mutex<Option<ProgressSink>>,
+    pub(super) doc_convert_lock: tokio::sync::Mutex<()>,
     pub(super) instance_seq: AtomicU64,
     pub(super) worker_req_seq: AtomicU64,
     pub(super) spawner: Arc<dyn WorkerSpawner>,

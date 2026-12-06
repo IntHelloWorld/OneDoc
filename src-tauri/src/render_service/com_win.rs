@@ -1,7 +1,9 @@
 use super::com_disp::{pump_sta_messages, ComVariant, DispObj, StaGuard};
-use super::protocol::REJECT_PASSWORD_SENTINEL;
+use super::protocol::{validate_docx_zip_output, REJECT_PASSWORD_SENTINEL};
 use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode};
+use crate::common::fs_io::strip_verbatim_prefix;
 use std::collections::HashSet;
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -255,13 +257,7 @@ impl OfficeComHost {
         self.owned_pids.first().copied()
     }
 
-    pub(super) fn render_docx_to_pdf(
-        &self,
-        uuid_docx_path: &Path,
-        pdf_path: &Path,
-        markup: RenderMarkupMode,
-        fields: RenderFieldsMode,
-    ) -> Result<(), String> {
+    fn open_readonly_document(&self, src_path: &Path) -> Result<DocCloseGuard, String> {
         let app = self
             .app
             .as_ref()
@@ -271,11 +267,10 @@ impl OfficeComHost {
             .as_dispatch()
             .ok_or_else(|| "无法获取 Documents 集合".to_string())?;
 
-        let docx_str = uuid_docx_path.to_string_lossy().to_string();
-        let pdf_str = pdf_path.to_string_lossy().to_string();
-
+        let src_clean = strip_verbatim_prefix(src_path);
+        let src_str = src_clean.to_string_lossy().to_string();
         let mut open_args = [
-            ComVariant::from_str(&docx_str),
+            ComVariant::from_str(&src_str),
             ComVariant::from_bool(false),
             ComVariant::from_bool(true),
             ComVariant::from_bool(false),
@@ -289,16 +284,19 @@ impl OfficeComHost {
             .call("Open", &mut open_args)?
             .as_dispatch()
             .ok_or_else(|| "Documents.Open 未返回 Document 对象".to_string())?;
+        Ok(DocCloseGuard(doc))
+    }
 
-        struct DocCloseGuard(DispObj);
-        impl Drop for DocCloseGuard {
-            fn drop(&mut self) {
-                let mut save_changes = ComVariant::from_i32(0);
-                let mut args = [ComVariant::byref_variant(&mut save_changes)];
-                let _ = self.0.call("Close", &mut args);
-            }
-        }
-        let doc_guard = DocCloseGuard(doc);
+    pub(super) fn render_docx_to_pdf(
+        &self,
+        uuid_docx_path: &Path,
+        pdf_path: &Path,
+        markup: RenderMarkupMode,
+        fields: RenderFieldsMode,
+    ) -> Result<(), String> {
+        let doc_guard = self.open_readonly_document(uuid_docx_path)?;
+        let pdf_clean = strip_verbatim_prefix(pdf_path);
+        let pdf_str = pdf_clean.to_string_lossy().to_string();
 
         if fields == RenderFieldsMode::Toc {
             if let Ok(tocs_v) = doc_guard.0.get_prop("TablesOfContents") {
@@ -346,6 +344,40 @@ impl OfficeComHost {
         Ok(())
     }
 
+    pub(super) fn convert_doc_to_docx(
+        &self,
+        clean_src_path: &Path,
+        dst_docx_path: &Path,
+    ) -> Result<(), String> {
+        if let Some(parent) = dst_docx_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建转换输出目录失败: {e}"))?;
+            }
+        }
+        let dst_clean = strip_verbatim_prefix(dst_docx_path);
+        let dst_str = dst_clean.to_string_lossy().to_string();
+
+        {
+            let doc_guard = self.open_readonly_document(clean_src_path)?;
+            // wdFormatDocumentDefault = 16 (verified on Word 16.0 & WPS 12.1 in E04-T01 Track E).
+            let mut save_args = [ComVariant::from_str(&dst_str), ComVariant::from_i32(16)];
+            if let Err(err2) = doc_guard.0.call("SaveAs2", &mut save_args) {
+                let mut fallback_args = [ComVariant::from_str(&dst_str), ComVariant::from_i32(16)];
+                doc_guard
+                    .0
+                    .call("SaveAs", &mut fallback_args)
+                    .map_err(|err1| {
+                        format!("SaveAs2 失败 ({err2}); 回退 SaveAs 也失败 ({err1})")
+                    })?;
+            }
+            pump_sta_messages();
+            // Close the saved document before checking the output file header to avoid sharing locks.
+        }
+        pump_sta_messages();
+        validate_docx_zip_output(dst_docx_path)?;
+        Ok(())
+    }
+
     pub(super) fn shutdown(&mut self) {
         if let Some(app) = self.app.take() {
             if !self.owned_pids.is_empty() {
@@ -375,6 +407,16 @@ impl OfficeComHost {
 impl Drop for OfficeComHost {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+struct DocCloseGuard(DispObj);
+
+impl Drop for DocCloseGuard {
+    fn drop(&mut self) {
+        let mut save_changes = ComVariant::from_i32(0);
+        let mut args = [ComVariant::byref_variant(&mut save_changes)];
+        let _ = self.0.call("Close", &mut args);
     }
 }
 

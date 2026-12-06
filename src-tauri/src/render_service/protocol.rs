@@ -17,6 +17,7 @@ pub(super) const REJECT_PASSWORD_SENTINEL: &str = "__onedoc_reject_pw__";
 #[serde(rename_all = "camelCase")]
 pub(super) enum WorkerOp {
     Render,
+    ConvertDocToDocx,
     Shutdown,
 }
 
@@ -31,6 +32,10 @@ pub(super) struct WorkerRequest {
     pub(super) docx_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pdf_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) input_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) output_docx_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) markup: Option<RenderMarkupMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +124,70 @@ pub(super) fn inspect_docx_file_header(path: &Path) -> Result<DocxMagicKind, Str
         .read(&mut buf)
         .map_err(|e| format!("读取 .docx 文件头失败: {e}"))?;
     inspect_docx_magic_bytes(&buf[..n])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WordContainerMagicKind {
+    ZipOoxml,
+    Ole2Legacy,
+}
+
+/// Inspects leading container magic bytes FIRST (never ZIP-footer scanning),
+/// because real OLE2 `.doc` files can contain an embedded theme ZIP stream.
+pub(super) fn inspect_word_container_magic(head: &[u8]) -> Result<WordContainerMagicKind, String> {
+    if head.len() >= ZIP_LOCAL_MAGIC.len() && head[..ZIP_LOCAL_MAGIC.len()] == ZIP_LOCAL_MAGIC {
+        return Ok(WordContainerMagicKind::ZipOoxml);
+    }
+    if head.len() >= OLE2_MAGIC.len() && head[..OLE2_MAGIC.len()] == OLE2_MAGIC {
+        return Ok(WordContainerMagicKind::Ole2Legacy);
+    }
+    Err("[INVALID_WORD_DOC] 文件不是有效的 Word (.docx/.dotx/.doc/.dot) 容器".to_string())
+}
+
+pub(super) fn inspect_word_file_magic(path: &Path) -> Result<WordContainerMagicKind, String> {
+    let mut f = File::open(path)
+        .map_err(|e| format!("无法打开源 Word 文件 {}: {e}", path.to_string_lossy()))?;
+    let mut buf = [0u8; 8];
+    let n = f
+        .read(&mut buf)
+        .map_err(|e| format!("读取 Word 文件头失败: {e}"))?;
+    inspect_word_container_magic(&buf[..n])
+}
+
+pub(super) fn validate_docx_zip_output(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!(
+            "转换输出 .docx 文件不存在: {}",
+            path.to_string_lossy()
+        ));
+    }
+    let mut f = File::open(path).map_err(|e| {
+        format!(
+            "无法打开转换输出 .docx 文件 {}: {e}",
+            path.to_string_lossy()
+        )
+    })?;
+    let mut buf = [0u8; 4];
+    f.read_exact(&mut buf)
+        .map_err(|e| format!("读取转换输出 .docx 文件头失败: {e}"))?;
+    if buf != ZIP_LOCAL_MAGIC {
+        return Err("转换输出文件不是有效的 OOXML (.docx) ZIP 容器".to_string());
+    }
+    Ok(())
+}
+
+/// Rewrites raw file bytes to a fresh path (NEVER `fs::copy`) so Windows NTFS
+/// `Zone.Identifier` Alternate Data Streams are stripped cleanly.
+pub(super) fn copy_bytes_stripping_ads(src: &Path, dst: &Path) -> Result<(), String> {
+    let bytes = fs::read(src)
+        .map_err(|e| format!("读取源文件以剥离备用流失败 {}: {e}", src.to_string_lossy()))?;
+    if let Some(parent) = dst.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建临时目录失败: {e}"))?;
+        }
+    }
+    fs::write(dst, &bytes)
+        .map_err(|e| format!("写入干净临时副本失败 {}: {e}", dst.to_string_lossy()))
 }
 
 pub(super) fn read_and_validate_pdf(path: &Path) -> Result<(Vec<u8>, Option<u32>), String> {

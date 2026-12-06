@@ -28,7 +28,7 @@ type StyleSourceMode = "template" | "analyze";
 
 function stripDocxExtension(name: string): string {
   const trimmed = name.trim();
-  const stripped = trimmed.replace(/\.docx$/i, "");
+  const stripped = trimmed.replace(/\.(docx|doc)$/i, "");
   return stripped || "转换文档";
 }
 

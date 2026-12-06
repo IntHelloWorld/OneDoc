@@ -87,7 +87,7 @@ export function StyleRoleMappingModal() {
       initialMap[cluster.clusterId] = cluster.suggestedRole || "body";
     }
     const baseName = getBaseName(pending.sourcePath);
-    const stem = baseName.replace(/\.docx$/i, "") || "转换文档";
+    const stem = baseName.replace(/\.(docx|doc)$/i, "") || "转换文档";
     const hintedOutput =
       pending.mode === "convert"
         ? consumePendingConvertOutputHint(pending.sourcePath)

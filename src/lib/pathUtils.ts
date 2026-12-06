@@ -9,7 +9,7 @@ const TRACKED_IGNORE_NAMES = new Set([
   "yarn.lock",
 ]);
 
-const TRACKED_EXT_RE = /\.(od|docx|pdf|md|markdown|txt|json)$/i;
+const TRACKED_EXT_RE = /\.(od|docx|doc|pdf|md|markdown|txt|json)$/i;
 export const MAX_WORKSPACE_TREE_COMPONENTS = 7;
 
 /**

@@ -14,7 +14,7 @@ pub(super) fn detect_kind(path: &Path) -> Option<&'static str> {
         .as_deref()
     {
         Some("od") => Some("od"),
-        Some("docx") => Some("docx"),
+        Some("docx") | Some("doc") => Some("docx"),
         Some("pdf") => Some("pdf"),
         Some("md") | Some("markdown") => Some("md"),
         Some("txt") | Some("json") => Some("txt"),

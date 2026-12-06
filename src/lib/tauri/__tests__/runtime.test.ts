@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   save: dialogMocks.save,
 }));
 
-import { pickWorkspaceFolder } from "../runtime";
+import { pickDocxFile, pickImportDotxFile, pickWorkspaceFolder } from "../runtime";
 
 describe("tauri runtime pickWorkspaceFolder", () => {
   beforeEach(() => {
@@ -50,5 +50,27 @@ describe("tauri runtime pickWorkspaceFolder", () => {
       multiple: false,
       title: "选择 OneDoc 文档工作区目录",
     });
+  });
+
+  it("includes .doc and .dot filters in pickImportDotxFile and pickDocxFile", async () => {
+    dialogMocks.open.mockResolvedValueOnce("C:\\tpl\\legacy.dot");
+    const tpl = await pickImportDotxFile();
+    expect(tpl).toBe("C:\\tpl\\legacy.dot");
+    expect(dialogMocks.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        multiple: false,
+        filters: [{ name: "Word 模板 / 文档", extensions: ["dotx", "docx", "doc", "dot"] }],
+      })
+    );
+
+    dialogMocks.open.mockResolvedValueOnce("C:\\ws\\legacy.doc");
+    const doc = await pickDocxFile();
+    expect(doc).toBe("C:\\ws\\legacy.doc");
+    expect(dialogMocks.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        multiple: false,
+        filters: [{ name: "Word 文档", extensions: ["docx", "doc"] }],
+      })
+    );
   });
 });

@@ -220,8 +220,8 @@ export function createDocxImportActions(
 
       const ws = get().workspacePath;
       const stem =
-        getBaseName(docxPath).replace(/\.docx$/i, "") || "转换文档";
-      const rawOut = (outputName?.trim() || stem).replace(/\.docx$/i, "");
+        getBaseName(docxPath).replace(/\.(docx|doc)$/i, "") || "转换文档";
+      const rawOut = (outputName?.trim() || stem).replace(/\.(docx|doc)$/i, "");
       const isAbsOut = isAbsoluteFsPath(rawOut);
 
       let targetOdPath: string;

@@ -1,10 +1,11 @@
 use super::engines::{find_libreoffice_binary, libreoffice_profile_dir, path_to_file_url};
 use super::protocol::{
-    inspect_docx_file_header, read_and_validate_pdf, WorkerOp, WorkerPidsEvent, WorkerRequest,
-    WorkerResponse,
+    copy_bytes_stripping_ads, inspect_docx_file_header, inspect_word_file_magic,
+    read_and_validate_pdf, validate_docx_zip_output, WordContainerMagicKind, WorkerOp,
+    WorkerPidsEvent, WorkerRequest, WorkerResponse,
 };
 use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode};
-use crate::common::fs_io::hidden_command;
+use crate::common::fs_io::{atomic_write, hidden_command};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -19,11 +20,13 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn render_with_libreoffice(
-    docx_path: &Path,
-    pdf_path: &Path,
+fn run_libreoffice_convert(
+    src_path: &Path,
+    input_file_name: &str,
+    target_ext: &str,
+    out_file_name: &str,
     timeout_ms: u64,
-) -> Result<Option<u32>, String> {
+) -> Result<(TempDirGuard, PathBuf), String> {
     let soffice = find_libreoffice_binary()
         .ok_or_else(|| "未找到 LibreOffice (soffice) 可执行文件".to_string())?;
     let profile_dir = libreoffice_profile_dir();
@@ -32,10 +35,10 @@ fn render_with_libreoffice(
 
     let tmp_dir = std::env::temp_dir().join(format!("onedoc_rw_lo_{}", Uuid::new_v4()));
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建 LibreOffice 临时目录失败: {e}"))?;
-    let _tmp_guard = TempDirGuard(tmp_dir.clone());
+    let tmp_guard = TempDirGuard(tmp_dir.clone());
 
-    let tmp_docx = tmp_dir.join("render_input.docx");
-    fs::copy(docx_path, &tmp_docx).map_err(|e| format!("复制临时 .docx 失败: {e}"))?;
+    let tmp_input = tmp_dir.join(input_file_name);
+    copy_bytes_stripping_ads(src_path, &tmp_input)?;
 
     let user_inst = format!("-env:UserInstallation={}", path_to_file_url(&profile_dir));
     let mut cmd = hidden_command(&soffice);
@@ -45,11 +48,11 @@ fn render_with_libreoffice(
         "--nofirststartwizard",
         &user_inst,
         "--convert-to",
-        "pdf",
+        target_ext,
         "--outdir",
     ])
     .arg(&tmp_dir)
-    .arg(&tmp_docx);
+    .arg(&tmp_input);
 
     let mut child = cmd
         .stdin(std::process::Stdio::null())
@@ -66,7 +69,7 @@ fn render_with_libreoffice(
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("LibreOffice 渲染超时 ({timeout_ms}ms)"));
+                    return Err(format!("LibreOffice 转换超时 ({timeout_ms}ms)"));
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
@@ -75,16 +78,62 @@ fn render_with_libreoffice(
     };
 
     if !ok {
-        return Err("LibreOffice 转换 PDF 退出失败".to_string());
+        return Err(format!("LibreOffice 转换 {target_ext} 退出失败"));
     }
 
-    let generated = tmp_dir.join("render_input.pdf");
-    let (_, pages) = read_and_validate_pdf(&generated)?;
-    if let Some(parent) = pdf_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    fs::copy(&generated, pdf_path).map_err(|e| format!("复制 LibreOffice PDF 输出失败: {e}"))?;
+    let generated = tmp_dir.join(out_file_name);
+    Ok((tmp_guard, generated))
+}
+
+fn render_with_libreoffice(
+    docx_path: &Path,
+    pdf_path: &Path,
+    timeout_ms: u64,
+) -> Result<Option<u32>, String> {
+    let (_tmp_guard, generated) = run_libreoffice_convert(
+        docx_path,
+        "render_input.docx",
+        "pdf",
+        "render_input.pdf",
+        timeout_ms,
+    )?;
+    let (bytes, pages) = read_and_validate_pdf(&generated)?;
+    atomic_write(pdf_path, &bytes)?;
     Ok(pages)
+}
+
+fn convert_doc_with_libreoffice(
+    src_doc: &Path,
+    dst_docx: &Path,
+    timeout_ms: u64,
+) -> Result<(), String> {
+    let ext = legacy_word_extension(src_doc);
+    let input_name = format!("legacy_input.{ext}");
+    let (_tmp_guard, generated) = run_libreoffice_convert(
+        src_doc,
+        &input_name,
+        "docx",
+        "legacy_input.docx",
+        timeout_ms,
+    )?;
+    validate_docx_zip_output(&generated)?;
+    let bytes =
+        fs::read(&generated).map_err(|e| format!("读取 LibreOffice .docx 输出失败: {e}"))?;
+    atomic_write(dst_docx, &bytes)?;
+    validate_docx_zip_output(dst_docx)?;
+    Ok(())
+}
+
+fn legacy_word_extension(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("dot") => "dot",
+        _ => "doc",
+    }
 }
 
 fn write_json_line<T: serde::Serialize>(out: &mut impl Write, val: &T) {
@@ -163,50 +212,76 @@ impl WorkerComSession {
         Ok(self.host.as_ref().expect("host initialized"))
     }
 
+    fn with_warm_com_retry<F>(
+        &mut self,
+        engine: RenderEngineKind,
+        req_id: u64,
+        out: &mut impl Write,
+        mut op: F,
+    ) -> Result<(Option<String>, Option<u32>), String>
+    where
+        F: FnMut(&super::com_win::OfficeComHost) -> Result<(), String>,
+    {
+        let had_warm = self.host.as_ref().is_some_and(|h| h.engine == engine);
+        let first_attempt = {
+            let host = self.ensure_host(engine, req_id, out)?;
+            let ver = host.version.clone();
+            let pid = host.primary_pid();
+            op(host).map(|()| (ver, pid))
+        };
+
+        match first_attempt {
+            Ok(meta) => Ok(meta),
+            Err(err) if had_warm && super::com_win::is_recoverable_com_disconnect(&err) => {
+                // Dead warm COM server: drop cleanly and respawn once.
+                self.shutdown();
+                let host = self.ensure_host(engine, req_id, out)?;
+                let ver = host.version.clone();
+                let pid = host.primary_pid();
+                op(host)?;
+                Ok((ver, pid))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     fn render(
         &mut self,
         params: ComRenderParams<'_>,
         out: &mut impl Write,
     ) -> Result<WorkerRenderOutcome, String> {
-        let had_warm = self
-            .host
-            .as_ref()
-            .is_some_and(|h| h.engine == params.engine);
-        let first_attempt = {
-            let host = self.ensure_host(params.engine, params.req_id, out)?;
-            let ver = host.version.clone();
-            let pid = host.primary_pid();
-            host.render_docx_to_pdf(
-                params.uuid_docx_path,
-                params.pdf_path,
-                params.markup,
-                params.fields,
-            )
-            .map(|()| (ver, pid))
-        };
-
-        let (engine_version, word_pid) = match first_attempt {
-            Ok(meta) => meta,
-            Err(err) if had_warm && super::com_win::is_recoverable_com_disconnect(&err) => {
-                // Dead warm COM server: drop cleanly and respawn once.
-                self.shutdown();
-                let host = self.ensure_host(params.engine, params.req_id, out)?;
-                let ver = host.version.clone();
-                let pid = host.primary_pid();
+        let (engine_version, word_pid) =
+            self.with_warm_com_retry(params.engine, params.req_id, out, |host| {
                 host.render_docx_to_pdf(
                     params.uuid_docx_path,
                     params.pdf_path,
                     params.markup,
                     params.fields,
-                )?;
-                (ver, pid)
-            }
-            Err(err) => return Err(err),
-        };
+                )
+            })?;
 
         let (_, pages) = read_and_validate_pdf(params.pdf_path)?;
         Ok(WorkerRenderOutcome {
             pages,
+            engine_version,
+            word_pid,
+        })
+    }
+
+    fn convert_doc_to_docx(
+        &mut self,
+        engine: RenderEngineKind,
+        req_id: u64,
+        clean_src_path: &Path,
+        dst_docx_path: &Path,
+        out: &mut impl Write,
+    ) -> Result<WorkerRenderOutcome, String> {
+        let (engine_version, word_pid) = self.with_warm_com_retry(engine, req_id, out, |host| {
+            host.convert_doc_to_docx(clean_src_path, dst_docx_path)
+        })?;
+        validate_docx_zip_output(dst_docx_path)?;
+        Ok(WorkerRenderOutcome {
+            pages: None,
             engine_version,
             word_pid,
         })
@@ -282,67 +357,132 @@ pub fn run_render_worker_from_stdio() -> i32 {
         let fields = req.fields.unwrap_or_default();
         let timeout_ms = req.timeout_ms.unwrap_or(25_000);
 
-        let result: Result<WorkerRenderOutcome, String> = (|| {
-            let docx_str = req
-                .docx_path
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| "缺少 docxPath".to_string())?;
-            let pdf_str = req
-                .pdf_path
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| "缺少 pdfPath".to_string())?;
-            let src_docx = Path::new(docx_str);
-            let dst_pdf = Path::new(pdf_str);
+        let result: Result<WorkerRenderOutcome, String> = match req.op {
+            WorkerOp::Shutdown => unreachable!("shutdown handled above"),
+            WorkerOp::Render => (|| {
+                let docx_str = req
+                    .docx_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "缺少 docxPath".to_string())?;
+                let pdf_str = req
+                    .pdf_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "缺少 pdfPath".to_string())?;
+                let src_docx = Path::new(docx_str);
+                let dst_pdf = Path::new(pdf_str);
 
-            inspect_docx_file_header(src_docx)?;
-            if let Some(parent) = dst_pdf.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {e}"))?;
-            }
+                inspect_docx_file_header(src_docx)?;
+                if let Some(parent) = dst_pdf.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {e}"))?;
+                }
 
-            if engine == RenderEngineKind::LibreOffice {
-                com_session.shutdown();
-                let pages = render_with_libreoffice(src_docx, dst_pdf, timeout_ms)?;
-                return Ok(WorkerRenderOutcome {
-                    pages,
-                    engine_version: None,
-                    word_pid: None,
-                });
-            }
+                if engine == RenderEngineKind::LibreOffice {
+                    com_session.shutdown();
+                    let pages = render_with_libreoffice(src_docx, dst_pdf, timeout_ms)?;
+                    return Ok(WorkerRenderOutcome {
+                        pages,
+                        engine_version: None,
+                        word_pid: None,
+                    });
+                }
 
-            #[cfg(target_os = "windows")]
-            {
-                // Always copy to a fresh UUID temp path to evade Word Resiliency crash dialogs.
+                #[cfg(target_os = "windows")]
+                {
+                    // Always copy to a fresh UUID temp path to evade Word Resiliency crash dialogs.
+                    let tmp_dir =
+                        std::env::temp_dir().join(format!("onedoc_rw_doc_{}", Uuid::new_v4()));
+                    fs::create_dir_all(&tmp_dir)
+                        .map_err(|e| format!("创建临时文档目录失败: {e}"))?;
+                    let _guard = TempDirGuard(tmp_dir.clone());
+                    let uuid_docx = tmp_dir.join(format!("{}.docx", Uuid::new_v4()));
+                    fs::copy(src_docx, &uuid_docx)
+                        .map_err(|e| format!("复制 UUID 临时 .docx 失败: {e}"))?;
+
+                    com_session.render(
+                        ComRenderParams {
+                            engine,
+                            req_id: req.id,
+                            uuid_docx_path: &uuid_docx,
+                            pdf_path: dst_pdf,
+                            markup,
+                            fields,
+                        },
+                        &mut out,
+                    )
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = (markup, fields);
+                    Err(format!(
+                        "当前操作系统不支持 {} COM 渲染",
+                        engine.display_name()
+                    ))
+                }
+            })(),
+            WorkerOp::ConvertDocToDocx => (|| {
+                let input_str = req
+                    .input_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "缺少 inputPath".to_string())?;
+                let out_str = req
+                    .output_docx_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "缺少 outputDocxPath".to_string())?;
+                let src_doc = Path::new(input_str);
+                let dst_docx = Path::new(out_str);
+
+                match inspect_word_file_magic(src_doc)? {
+                    WordContainerMagicKind::Ole2Legacy => {}
+                    WordContainerMagicKind::ZipOoxml => {
+                        return Err("输入文件已是 OOXML ZIP 容器，无需走 OLE2 转换通道".to_string());
+                    }
+                }
+
+                if let Some(parent) = dst_docx.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {e}"))?;
+                    }
+                }
+
+                // Rewrite raw bytes into a fresh UUID temp file (NEVER fs::copy) to strip Windows ADS.
                 let tmp_dir =
-                    std::env::temp_dir().join(format!("onedoc_rw_doc_{}", Uuid::new_v4()));
-                fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时文档目录失败: {e}"))?;
+                    std::env::temp_dir().join(format!("onedoc_rw_conv_{}", Uuid::new_v4()));
+                fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时转换目录失败: {e}"))?;
                 let _guard = TempDirGuard(tmp_dir.clone());
-                let uuid_docx = tmp_dir.join(format!("{}.docx", Uuid::new_v4()));
-                fs::copy(src_docx, &uuid_docx)
-                    .map_err(|e| format!("复制 UUID 临时 .docx 失败: {e}"))?;
+                let ext = legacy_word_extension(src_doc);
+                let clean_src = tmp_dir.join(format!("{}.{}", Uuid::new_v4(), ext));
+                copy_bytes_stripping_ads(src_doc, &clean_src)?;
 
-                com_session.render(
-                    ComRenderParams {
-                        engine,
-                        req_id: req.id,
-                        uuid_docx_path: &uuid_docx,
-                        pdf_path: dst_pdf,
-                        markup,
-                        fields,
-                    },
-                    &mut out,
-                )
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = (markup, fields);
-                Err(format!(
-                    "当前操作系统不支持 {} COM 渲染",
-                    engine.display_name()
-                ))
-            }
-        })();
+                let outcome = if engine == RenderEngineKind::LibreOffice {
+                    com_session.shutdown();
+                    convert_doc_with_libreoffice(&clean_src, dst_docx, timeout_ms)?;
+                    WorkerRenderOutcome {
+                        pages: None,
+                        engine_version: None,
+                        word_pid: None,
+                    }
+                } else {
+                    #[cfg(target_os = "windows")]
+                    {
+                        com_session
+                            .convert_doc_to_docx(engine, req.id, &clean_src, dst_docx, &mut out)?
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        return Err(format!(
+                            "当前操作系统不支持 {} COM 转换",
+                            engine.display_name()
+                        ));
+                    }
+                };
+                validate_docx_zip_output(dst_docx)?;
+                Ok(outcome)
+            })(),
+        };
 
         let elapsed = started.elapsed().as_millis() as u64;
         let resp = match result {

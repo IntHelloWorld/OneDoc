@@ -127,8 +127,8 @@ export async function pickDocxFile(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({
     multiple: false,
-    title: "选择参考 .docx 范文文件",
-    filters: [{ name: "Word 文档", extensions: ["docx"] }],
+    title: "选择参考 Word 文档 (.docx/.doc)",
+    filters: [{ name: "Word 文档", extensions: ["docx", "doc"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -207,8 +207,8 @@ export async function pickImportDotxFile(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({
     multiple: false,
-    title: "导入 Word 原生母版 (.dotx)",
-    filters: [{ name: "Word 模板", extensions: ["dotx"] }],
+    title: "导入 Word 原生母版 (.dotx/.docx/.doc/.dot)",
+    filters: [{ name: "Word 模板 / 文档", extensions: ["dotx", "docx", "doc", "dot"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

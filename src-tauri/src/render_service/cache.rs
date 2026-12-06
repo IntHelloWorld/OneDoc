@@ -178,7 +178,6 @@ impl RenderCache {
         Ok(pdf_path)
     }
 
-    #[cfg(test)]
     pub(super) fn dir(&self) -> &Path {
         &self.dir
     }

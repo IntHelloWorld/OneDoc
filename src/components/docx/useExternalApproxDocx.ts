@@ -14,6 +14,16 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+function isOle2Header(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0
+  );
+}
+
 export interface UseExternalApproxDocxOptions {
   active: boolean;
   filePath: string;
@@ -83,8 +93,22 @@ export function useExternalApproxDocx({
         const b64 = await readFileBase64(filePath);
         if (cancelled || !hostRef.current) return;
 
+        const bytes = base64ToUint8Array(b64);
+        if (isOle2Header(bytes)) {
+          if (/\.(doc|dot)$/i.test(filePath)) {
+            setError(
+              "检测到旧版二进制 Word 文档 (.doc)，近似预览引擎仅支持 OOXML (.docx)；请安装 Microsoft Word、WPS Office 或 LibreOffice 以启用真值预览，或在 Word/WPS 中手动将其另存为 .docx 后再打开。"
+            );
+            return;
+          }
+          setError(
+            "检测到受密码保护或旧版 OLE2 封装的 .docx 文档，近似预览无法直接解析。"
+          );
+          return;
+        }
+
         const result = await renderApproxDocxIntoTarget(
-          base64ToUint8Array(b64),
+          bytes,
           hostRef.current,
           () => cancelled || !hostRef.current
         );

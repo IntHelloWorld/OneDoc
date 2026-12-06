@@ -1,9 +1,11 @@
-use super::super::protocol::{WorkerPidsEvent, WorkerRequest, WorkerResponse};
+use super::super::protocol::{WorkerOp, WorkerPidsEvent, WorkerRequest, WorkerResponse};
 use super::super::transport::{
     BoxFuture, EngineProber, ShutdownHandler, WorkerSession, WorkerSpawner,
 };
 use super::super::*;
+use crate::docx_compiler::compile_docx_bytes;
 use crate::models::{DocBlock, DocDocument, TextRun};
+use crate::style_store::presets::preset_modern_report;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -12,6 +14,12 @@ use std::time::Duration;
 
 pub(super) fn minimal_pdf_bytes(marker: &str) -> Vec<u8> {
     format!("%PDF-1.4\n% {marker}\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n").into_bytes()
+}
+
+pub(super) fn minimal_docx_bytes(marker: &str) -> Vec<u8> {
+    let style = preset_modern_report();
+    let doc = sample_doc("doc-mock-conv", marker);
+    compile_docx_bytes(&doc, &style).expect("compile minimal mock docx")
 }
 
 pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
@@ -177,12 +185,26 @@ impl WorkerSession for ScriptedSession {
                     if delay_ms > 0 {
                         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                     }
-                    let pdf_path = PathBuf::from(req.pdf_path.as_deref().unwrap());
-                    fs::write(&pdf_path, minimal_pdf_bytes("ok")).unwrap();
+                    let pages_out = match req.op {
+                        WorkerOp::ConvertDocToDocx => {
+                            let out_docx = PathBuf::from(req.output_docx_path.as_deref().unwrap());
+                            if let Some(parent) = out_docx.parent() {
+                                let _ = fs::create_dir_all(parent);
+                            }
+                            fs::write(&out_docx, minimal_docx_bytes("converted")).unwrap();
+                            None
+                        }
+                        WorkerOp::Render => {
+                            let pdf_path = PathBuf::from(req.pdf_path.as_deref().unwrap());
+                            fs::write(&pdf_path, minimal_pdf_bytes("ok")).unwrap();
+                            Some(pages)
+                        }
+                        WorkerOp::Shutdown => None,
+                    };
                     Ok(WorkerResponse {
                         id: req.id,
                         ok: true,
-                        pages: Some(pages),
+                        pages: pages_out,
                         ms: delay_ms,
                         engine,
                         engine_version: Some("16.0".to_string()),

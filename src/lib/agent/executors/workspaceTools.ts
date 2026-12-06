@@ -40,7 +40,7 @@ export async function executeReadWorkspaceFile(
     const lower = resolved.toLowerCase();
     const text = lower.endsWith(".od")
       ? await extractOdText(resolved)
-      : lower.endsWith(".docx")
+      : lower.endsWith(".docx") || lower.endsWith(".doc")
       ? await extractDocxText(resolved)
       : lower.endsWith(".pdf")
       ? await extractPdfText(resolved)
