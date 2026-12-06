@@ -12,6 +12,7 @@ export interface OdPreviewKeyParams {
   assets?: Record<string, string>;
   assetsKey?: string;
   nativeTemplateId?: string | null;
+  nativeShellHash?: string | null;
   headingNumberingMode?: string | null;
 }
 
@@ -78,20 +79,27 @@ export function buildOdPreviewCacheKey(params: OdPreviewKeyParams): string {
   const assetsPart = params.assetsKey ?? buildAssetsCacheKey(params.assets);
   const baseKey = `${pathPart}|${params.docContentVersion}|${params.styleVersion}|${assetsPart}`;
   const nativePart = params.nativeTemplateId?.trim() || "";
+  const hashPart = params.nativeShellHash?.trim() || "";
   const modePart = params.headingNumberingMode?.trim() || "";
-  if (!nativePart && !modePart) return baseKey;
-  return `${baseKey}|${nativePart}|${modePart}`;
+  if (!nativePart && !hashPart && !modePart) return baseKey;
+  return hashPart
+    ? `${baseKey}|${nativePart}@${hashPart}|${modePart}`
+    : `${baseKey}|${nativePart}|${modePart}`;
 }
 
 async function defaultCompilePreviewBytes(
   req: OdPreviewCompileRequest
 ): Promise<Uint8Array> {
   const nativeTemplateId = req.nativeTemplateId?.trim() || undefined;
+  const nativeShellHash = req.nativeShellHash?.trim() || undefined;
   const headingNumberingMode = req.headingNumberingMode?.trim() || undefined;
   const opts =
-    nativeTemplateId !== undefined || headingNumberingMode !== undefined
+    nativeTemplateId !== undefined ||
+    nativeShellHash !== undefined ||
+    headingNumberingMode !== undefined
       ? {
           ...(nativeTemplateId ? { nativeTemplateId } : {}),
+          ...(nativeShellHash ? { nativeShellHash } : {}),
           ...(headingNumberingMode ? { headingNumberingMode } : {}),
         }
       : undefined;

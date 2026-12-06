@@ -147,6 +147,8 @@ fn test_e04_t02_heavy_multisection_roundtrip_preserves_prefix_suffix_and_prunes_
         fields: Some(shell.fields.clone()),
         diagnostics: None,
         custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
     };
     let written = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
     let written_doc = read_zip_text(&written, "word/document.xml");
@@ -523,6 +525,8 @@ fn test_e04_t02_shell_hash_v2_xml_space_preserve_deterministic_itemid_v1_compat_
         fields: None,
         diagnostics: None,
         custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
     };
     let p1 = build_custom_xml_parts(&meta).unwrap();
     let p2 = build_custom_xml_parts(&meta).unwrap();

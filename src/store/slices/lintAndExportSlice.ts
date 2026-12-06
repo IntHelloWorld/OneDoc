@@ -60,12 +60,19 @@ function buildMissingRequiredFieldsExportWarning(
 function buildNativeExportOpts(
   get: StoreGet,
   styleId: string
-): { nativeTemplateId?: string; headingNumberingMode?: string } | undefined {
+):
+  | {
+      nativeTemplateId?: string;
+      nativeShellHash?: string;
+      headingNumberingMode?: string;
+    }
+  | undefined {
   const activeNative = get().activeNativeTemplate;
   if (!activeNative || activeNative.id !== styleId) return undefined;
   const hnChoice = activeNative.doubleNumbering?.recommendedChoice;
   return {
     nativeTemplateId: activeNative.id,
+    nativeShellHash: activeNative.shellHash,
     ...(hnChoice === "native" || hnChoice === "suppress"
       ? { headingNumberingMode: hnChoice }
       : {}),

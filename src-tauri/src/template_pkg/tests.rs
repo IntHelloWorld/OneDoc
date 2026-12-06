@@ -237,6 +237,8 @@ fn test_e02_t06_dual_channel_customxml_namespace_scan_wps_quirks_and_shell_hash(
         fields: None,
         diagnostics: None,
         custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
     };
     let built_parts = build_custom_xml_parts(&meta).unwrap();
     let item_xml = built_parts.item_xml;

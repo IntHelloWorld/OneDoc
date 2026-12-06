@@ -22,8 +22,14 @@ import type {
   DocStyleOverrides,
   DotxTemplateEntry,
   DocxStyleAnalysis,
+  SaveAsTemplateRequest,
   StyleOverrideConflict,
   StyleProfile,
+  TemplateEditCopySessionInfo,
+  TemplateFieldSchemaDiff,
+  TemplateReloadDiff,
+  TemplateSkeleton,
+  TemplateSnippet,
 } from "../types/style";
 import type { FileKind, FileTreeNode, ViewMode } from "../types/workspace";
 import type { ChangedNumberReferenceHit } from "../lib/numbering";
@@ -49,6 +55,9 @@ export interface TemplateUpgradeBanner {
   templateName: string;
   conflicts: StyleOverrideConflict[];
   shellHashChanged?: boolean;
+  fieldDiff?: TemplateFieldSchemaDiff;
+  skeletonChanged?: boolean;
+  snippetsChanged?: boolean;
   dotxEntry?: DotxTemplateEntry;
 }
 
@@ -98,6 +107,10 @@ export interface AppState {
   dotxTemplates: DotxTemplateEntry[];
   activeNativeTemplate: DotxTemplateEntry | null;
   pendingDoubleNumbering: DotxTemplateEntry | null;
+  pendingClearDotxOnSave: boolean;
+  activeEditCopySession: TemplateEditCopySessionInfo | null;
+  pendingTemplateReloadDiff: TemplateReloadDiff | null;
+  saveAsTemplateModalOpen: boolean;
   templateSnapshot: StyleProfile;
   docOverrides: DocStyleOverrides;
   /** Atomically derived effective style (`templateSnapshot` + `docOverrides`). */
@@ -205,6 +218,27 @@ export interface AppState {
     mode: "native" | "suppress"
   ) => Promise<void>;
   clearPendingDoubleNumbering: () => void;
+  setSaveAsTemplateModalOpen: (open: boolean) => void;
+  startEditDotxInWord: (
+    templateId?: string
+  ) => Promise<TemplateEditCopySessionInfo | null>;
+  reloadDotxEditCopySession: () => Promise<TemplateReloadDiff | null>;
+  confirmDotxUpgradeDiff: (
+    resolutions?: Record<string, "override" | "template">
+  ) => Promise<DotxTemplateEntry | null>;
+  cancelPendingTemplateReload: () => Promise<void>;
+  cancelActiveEditCopySession: () => Promise<void>;
+  updateDotxPayload: (params: {
+    templateId: string;
+    skeleton?: TemplateSkeleton;
+    clearSkeleton?: boolean;
+    snippets?: TemplateSnippet[];
+    clearSnippets?: boolean;
+  }) => Promise<DotxTemplateEntry | null>;
+  saveCurrentDocAsDotxTemplate: (
+    request: SaveAsTemplateRequest
+  ) => Promise<DotxTemplateEntry | null>;
+  insertTemplateSnippet: (snippet: TemplateSnippet) => boolean;
   extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
   startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
   startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;
@@ -264,7 +298,8 @@ export interface AppState {
   confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
   createNewDocumentFile: (
     name: string,
-    kind?: "od" | "md" | "txt"
+    kind?: "od" | "md" | "txt",
+    opts?: { templateId?: string }
   ) => Promise<void>;
   writeManagedOdFile: (params: {
     targetPath: string;

@@ -1,0 +1,349 @@
+use super::*;
+use crate::models::{DocBlock, TextRun};
+use crate::style_store::presets::preset_gov_gbt9704;
+use crate::test_support::TempTestDir;
+use std::io::{Cursor, Read, Write};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+fn write_minimal_source_dotx(templates_dir: &Path, name_override: &str) -> DotxTemplateEntry {
+    let ct = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let doc_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>红头文件 {{doc_no}}</w:t></w:r></w:p><w:sdt><w:sdtPr><w:tag w:val=\"od:body\"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>";
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>";
+    let mut cur = Cursor::new(Vec::new());
+    {
+        let mut w = ZipWriter::new(&mut cur);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (k, v) in [
+            ("[Content_Types].xml", ct.as_bytes()),
+            ("_rels/.rels", rels.as_bytes()),
+            ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+            ("word/document.xml", doc.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ] {
+            w.start_file(k, opts).unwrap();
+            w.write_all(v).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    let (clean, entry) = docx_inspector::import_or_refresh_dotx_package(
+        &cur.into_inner(),
+        &preset_gov_gbt9704(),
+        name_override,
+        Some(templates_dir),
+        None,
+        Some(name_override),
+    )
+    .unwrap();
+    template_pkg::save_dotx_template(templates_dir, &entry.id, &clean).unwrap();
+    template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean).unwrap();
+    entry
+}
+
+fn rewrite_docx_file(path: &Path, mut transform: impl FnMut(&str, Vec<u8>) -> Option<Vec<u8>>) {
+    let raw = fs::read(path).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(raw)).unwrap();
+    let mut entries = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        let name = f.name().to_string();
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).unwrap();
+        if let Some(next) = transform(&name, buf) {
+            entries.push((name, next));
+        }
+    }
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut w = ZipWriter::new(&mut out);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, buf) in entries {
+            w.start_file(name, opts).unwrap();
+            w.write_all(&buf).unwrap();
+        }
+        w.finish().unwrap();
+    }
+    fs::write(path, out.into_inner()).unwrap();
+}
+
+#[test]
+fn test_edit_copy_reload_cancel_and_commit_transaction() {
+    let dir = TempTestDir::new("onedoc_tpl_ops_tx");
+    let templates_dir = dir.path().join("templates");
+    let edit_dir = dir.path().join("template-edits");
+    let mgr = TemplateEditSessionManager::default();
+
+    let base_entry = write_minimal_source_dotx(&templates_dir, "事务母版");
+    let orig_lib_bytes = template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+        .unwrap()
+        .unwrap();
+
+    // 1. Export edit copy (without external launch)
+    let session = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_entry.id,
+        None,
+        Some(&base_entry.shell_hash),
+        false,
+    )
+    .unwrap();
+    let copy_path = PathBuf::from(&session.edit_copy_path);
+    assert!(copy_path.is_file());
+
+    // 2. Reload immediately before saving changes -> fail fast
+    assert!(reload_dotx_edit_copy_inner(&templates_dir, &mgr, &session.session_id, None).is_err());
+
+    // 3.WPS stripping customXml fails fast and keeps library untouched
+    rewrite_docx_file(&copy_path, |name, buf| {
+        if name.to_ascii_lowercase().starts_with("customxml/") {
+            None
+        } else {
+            Some(buf)
+        }
+    });
+    assert!(reload_dotx_edit_copy_inner(&templates_dir, &mgr, &session.session_id, None).is_err());
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+            .unwrap()
+            .unwrap(),
+        orig_lib_bytes
+    );
+
+    // 4. Cancel removes temp file & leaves library untouched
+    assert!(cancel_dotx_edit_copy_inner(&mgr, &session.session_id).unwrap());
+    assert!(!copy_path.exists());
+
+    // 5. Full commit transaction
+    let session2 = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_entry.id,
+        None,
+        Some(&base_entry.shell_hash),
+        false,
+    )
+    .unwrap();
+    let copy_path2 = PathBuf::from(&session2.edit_copy_path);
+    rewrite_docx_file(&copy_path2, |name, buf| {
+        if name == "word/document.xml" {
+            Some(
+                String::from_utf8(buf)
+                    .unwrap()
+                    .replace(
+                        "红头文件 {{doc_no}}",
+                        "正式升级红头 {{doc_no}} {{extra_no}}",
+                    )
+                    .into_bytes(),
+            )
+        } else {
+            Some(buf)
+        }
+    });
+
+    let mut doc_fields = HashMap::new();
+    doc_fields.insert("doc_no".to_string(), "发字〔2026〕8号".to_string());
+    let diff = reload_dotx_edit_copy_inner(
+        &templates_dir,
+        &mgr,
+        &session2.session_id,
+        Some(&doc_fields),
+    )
+    .unwrap();
+    assert!(diff.prefix_changed);
+    assert_eq!(diff.field_diff.added.len(), 1);
+    // Staging only: library MUST still equal orig_lib_bytes before commit
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+            .unwrap()
+            .unwrap(),
+        orig_lib_bytes
+    );
+
+    // Stale expected_base_shell_hash rejected
+    assert!(commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &session2.session_id,
+        &diff.candidate_token,
+        "0000000000000000",
+        true,
+    )
+    .is_err());
+
+    // Wrong candidate_token rejected
+    assert!(commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &session2.session_id,
+        "cand-wrong",
+        &session2.base_shell_hash,
+        true,
+    )
+    .is_err());
+
+    // Valid commit updates library + pins BOTH old and new hashes
+    let committed = commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &session2.session_id,
+        &diff.candidate_token,
+        &session2.base_shell_hash,
+        true,
+    )
+    .unwrap();
+    assert!(!copy_path2.exists());
+    assert_ne!(committed.shell_hash, base_entry.shell_hash);
+    assert!(template_pkg::load_pinned_dotx_snapshot(
+        &templates_dir,
+        &base_entry.id,
+        &base_entry.shell_hash
+    )
+    .unwrap()
+    .is_some());
+    assert!(template_pkg::load_pinned_dotx_snapshot(
+        &templates_dir,
+        &committed.id,
+        &committed.shell_hash
+    )
+    .unwrap()
+    .is_some());
+}
+
+#[test]
+fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
+    let dir = TempTestDir::new("onedoc_tpl_payload_save_as");
+    let templates_dir = dir.path().join("templates");
+    let base_entry = write_minimal_source_dotx(&templates_dir, "基础模板");
+
+    let skel = TemplateSkeleton {
+        version: 1,
+        blocks: vec![DocBlock::Title {
+            id: "t1".to_string(),
+            text: "通用汇报模板".to_string(),
+        }],
+    };
+    let snips = vec![TemplateSnippet {
+        id: "sn-1".to_string(),
+        title: "标准落款".to_string(),
+        description: None,
+        blocks: vec![DocBlock::Paragraph {
+            id: "p-1".to_string(),
+            runs: vec![TextRun::plain("特此报告。")],
+            indent: None,
+            align: None,
+        }],
+    }];
+
+    let updated = update_dotx_template_payload_inner(
+        &templates_dir,
+        &base_entry.id,
+        Some(skel.clone()),
+        false,
+        Some(snips.clone()),
+        false,
+    )
+    .unwrap();
+    assert_eq!(updated.skeleton, Some(skel));
+    assert_eq!(updated.snippets, Some(snips));
+
+    // Built-in document save-as-template mints new tpl-* and rejects images
+    let mut prof = preset_gov_gbt9704();
+    prof.id = "builtin_gov_official".to_string();
+    let img_req = SaveAsTemplateRequest {
+        name: "含图报错模板".to_string(),
+        description: None,
+        category: "custom".to_string(),
+        style_profile: prof.clone(),
+        source_od_path: None,
+        source_native_template_id: None,
+        source_native_shell_hash: None,
+        include_skeleton_blocks: Some(vec![DocBlock::Image {
+            id: "i1".to_string(),
+            src: "assets/secret.png".to_string(),
+            alt: None,
+            caption: None,
+            width_mm: None,
+            align: None,
+        }]),
+        include_snippets: None,
+    };
+    assert!(save_document_as_dotx_template_inner(&templates_dir, img_req).is_err());
+
+    // Bound .od save-as-template keeps structure-only shell and strips customer field values
+    let od_path = dir.path().join("client.od");
+    let mut doc = crate::models::DocDocument {
+        id: "doc-c1".to_string(),
+        title: "机密合同".to_string(),
+        style_profile_id: base_entry.id.clone(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "cp1".to_string(),
+            runs: vec![TextRun::plain("绝密客户商业金额 999999 元")],
+            indent: None,
+            align: None,
+        }],
+        fields: Some({
+            let mut m = std::collections::BTreeMap::new();
+            m.insert("doc_no".to_string(), "绝密合同号-CLIENT-888".to_string());
+            m
+        }),
+        updated_at: "2026-12-06T00:00:00Z".to_string(),
+    };
+    doc.title = "机密客户文档".to_string();
+    let lib_dotx_bytes = template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+        .unwrap()
+        .unwrap();
+    od_format::write_od_file_with_template(
+        &od_path,
+        &doc,
+        &base_entry.profile,
+        &Default::default(),
+        &od_format::OdWriteOptions {
+            existing_or_workspace_root: None,
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: true,
+        },
+        od_format::OdTemplateDotxWrite::Embed(&lib_dotx_bytes),
+    )
+    .unwrap();
+
+    let saved_tpl = save_document_as_dotx_template_inner(
+        &templates_dir,
+        SaveAsTemplateRequest {
+            name: "另存企业红头".to_string(),
+            description: Some("复用壳体".to_string()),
+            category: "gov".to_string(),
+            style_profile: base_entry.profile,
+            source_od_path: Some(od_path.to_string_lossy().to_string()),
+            source_native_template_id: Some(base_entry.id.clone()),
+            source_native_shell_hash: Some(base_entry.shell_hash.clone()),
+            include_skeleton_blocks: Some(vec![DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "一、总体情况".to_string(),
+                num_prefix: None,
+                numbered: None,
+            }]),
+            include_snippets: None,
+        },
+    )
+    .unwrap();
+    assert!(saved_tpl.id.starts_with("tpl-"));
+    assert_ne!(saved_tpl.id, base_entry.id);
+    let saved_dotx_bytes = template_pkg::load_dotx_bytes(&templates_dir, &saved_tpl.id)
+        .unwrap()
+        .unwrap();
+    let mut saved_zip = ZipArchive::new(Cursor::new(&saved_dotx_bytes)).unwrap();
+    for i in 0..saved_zip.len() {
+        let mut f = saved_zip.by_index(i).unwrap();
+        let mut text = String::new();
+        let _ = f.read_to_string(&mut text);
+        assert!(!text.contains("CLIENT-888"));
+        assert!(!text.contains("999999"));
+    }
+}

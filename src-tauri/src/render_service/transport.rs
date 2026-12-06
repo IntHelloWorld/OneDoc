@@ -257,6 +257,7 @@ pub(super) struct OdCompileSource {
     pub(super) workspace_root: Option<String>,
     pub(super) od_path: Option<String>,
     pub(super) native_template_id: Option<String>,
+    pub(super) native_shell_hash: Option<String>,
     pub(super) heading_numbering_mode: Option<String>,
 }
 
@@ -320,6 +321,7 @@ pub(super) fn validate_render_request(
                 workspace_root: req.workspace_root,
                 od_path: req.od_path,
                 native_template_id: req.native_template_id,
+                native_shell_hash: req.native_shell_hash,
                 heading_numbering_mode: req.heading_numbering_mode,
             })),
             req.fields.unwrap_or(RenderFieldsMode::None),
@@ -380,6 +382,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             let ws_c = inner.workspace_root.clone();
             let od_c = inner.od_path.clone();
             let native_id_c = inner.native_template_id.clone();
+            let native_hash_c = inner.native_shell_hash.clone();
             let heading_mode_c = inner.heading_numbering_mode.clone();
             tokio::task::spawn_blocking(move || {
                 let od_file = od_c
@@ -391,15 +394,14 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
                     _ => None,
                 };
-                let native_dotx = template_pkg::resolve_native_shell_bytes(
+                let native_dotx = template_pkg::resolve_native_shell_bytes_pinned(
                     templates_dir.as_deref(),
                     &style_c.id,
                     native_id_c.as_deref(),
-                    || {
-                        od_file
-                            .as_deref()
-                            .filter(|p| p.is_file())
-                            .and_then(|p| od_format::load_od_template_dotx(p).ok().flatten())
+                    native_hash_c.as_deref(),
+                    || match od_file.as_deref().filter(|p| p.is_file()) {
+                        Some(p) => od_format::load_od_template_dotx(p),
+                        None => Ok(None),
                     },
                 )?;
                 let base_dir = ws_c

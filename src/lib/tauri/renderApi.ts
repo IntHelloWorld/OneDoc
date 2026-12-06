@@ -27,6 +27,9 @@ function stripUndefinedFields(
   if (request.nativeTemplateId !== undefined) {
     clean.nativeTemplateId = request.nativeTemplateId;
   }
+  if (request.nativeShellHash !== undefined) {
+    clean.nativeShellHash = request.nativeShellHash;
+  }
   if (request.headingNumberingMode !== undefined) {
     clean.headingNumberingMode = request.headingNumberingMode;
   }

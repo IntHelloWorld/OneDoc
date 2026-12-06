@@ -3,7 +3,12 @@ import type {
   DocxStyleAnalysis,
   DotxTemplateEntry,
   ExtractedStyleResult,
+  SaveAsTemplateRequest,
   StyleProfile,
+  TemplateEditCopySessionInfo,
+  TemplateReloadDiff,
+  TemplateSkeleton,
+  TemplateSnippet,
 } from "../../types/style";
 
 export async function listInstalledStyles(): Promise<StyleProfile[]> {
@@ -110,5 +115,81 @@ export async function updateDotxHeadingNumberingMode(
   return invoke<DotxTemplateEntry>("update_dotx_heading_numbering_mode", {
     templateId,
     mode,
+  });
+}
+
+export async function exportDotxEditCopy(
+  templateId: string,
+  opts?: {
+    odPath?: string | null;
+    expectedShellHash?: string;
+    openExternally?: boolean;
+  }
+): Promise<TemplateEditCopySessionInfo> {
+  return invoke<TemplateEditCopySessionInfo>("export_dotx_edit_copy", {
+    templateId,
+    ...(opts?.odPath !== undefined ? { odPath: opts.odPath } : {}),
+    ...(opts?.expectedShellHash !== undefined
+      ? { expectedShellHash: opts.expectedShellHash }
+      : {}),
+    ...(opts?.openExternally !== undefined
+      ? { openExternally: opts.openExternally }
+      : {}),
+  });
+}
+
+export async function reloadDotxEditCopy(
+  sessionId: string,
+  currentDocFields?: Record<string, string>
+): Promise<TemplateReloadDiff> {
+  return invoke<TemplateReloadDiff>("reload_dotx_edit_copy", {
+    sessionId,
+    ...(currentDocFields !== undefined ? { currentDocFields } : {}),
+  });
+}
+
+export async function commitDotxUpgrade(
+  sessionId: string,
+  candidateToken: string,
+  expectedBaseShellHash: string,
+  applyToLibrary = true
+): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("commit_dotx_upgrade", {
+    sessionId,
+    candidateToken,
+    expectedBaseShellHash,
+    applyToLibrary,
+  });
+}
+
+export async function cancelDotxEditCopy(sessionId: string): Promise<boolean> {
+  return invoke<boolean>("cancel_dotx_edit_copy", { sessionId });
+}
+
+export async function updateDotxTemplatePayload(params: {
+  templateId: string;
+  skeleton?: TemplateSkeleton;
+  clearSkeleton?: boolean;
+  snippets?: TemplateSnippet[];
+  clearSnippets?: boolean;
+}): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("update_dotx_template_payload", {
+    templateId: params.templateId,
+    ...(params.skeleton !== undefined ? { skeleton: params.skeleton } : {}),
+    ...(params.clearSkeleton !== undefined
+      ? { clearSkeleton: params.clearSkeleton }
+      : {}),
+    ...(params.snippets !== undefined ? { snippets: params.snippets } : {}),
+    ...(params.clearSnippets !== undefined
+      ? { clearSnippets: params.clearSnippets }
+      : {}),
+  });
+}
+
+export async function saveDocumentAsDotxTemplate(
+  request: SaveAsTemplateRequest
+): Promise<DotxTemplateEntry> {
+  return invoke<DotxTemplateEntry>("save_document_as_dotx_template", {
+    request,
   });
 }

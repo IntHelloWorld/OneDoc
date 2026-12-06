@@ -14,7 +14,7 @@ import type {
   OdRecoveryDraft,
   TemplateUpgradeBanner,
 } from "../../store/types";
-import type { StyleProfile } from "../../types/style";
+import type { StyleProfile, TemplateEditCopySessionInfo } from "../../types/style";
 import type { ViewMode } from "../../types/workspace";
 
 function formatRecoveryTimestamp(iso: string): string {
@@ -57,6 +57,9 @@ export interface CanvasBannersProps {
   installingEmbedded: boolean;
   onInstallEmbeddedTemplate: () => void;
   onDismissEmbeddedBanner: () => void;
+  activeEditCopySession?: TemplateEditCopySessionInfo | null;
+  onReloadEditCopy?: () => void;
+  onCancelEditCopy?: () => void;
 }
 
 export function CanvasBanners({
@@ -74,6 +77,9 @@ export function CanvasBanners({
   installingEmbedded,
   onInstallEmbeddedTemplate,
   onDismissEmbeddedBanner,
+  activeEditCopySession,
+  onReloadEditCopy,
+  onCancelEditCopy,
 }: CanvasBannersProps) {
   const [conflictsExpanded, setConflictsExpanded] = useState(true);
   const [conflictResolutions, setConflictResolutions] = useState<
@@ -166,10 +172,48 @@ export function CanvasBanners({
         </div>
       )}
 
+      {activeEditCopySession && (
+        <div
+          data-testid="edit-copy-session-banner"
+          className="no-print shrink-0 bg-[#EFF6FF] border-b border-[#BFDBFE] px-3.5 py-2 flex items-center justify-between gap-3 text-xs text-[#0F172A]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <RefreshCw className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.6} />
+            <span className="truncate">
+              正在外部 Word/WPS 编辑《
+              <strong className="font-semibold">
+                {activeEditCopySession.templateName}
+              </strong>
+              》的 Word 原生固定区（修改保存并关闭后请点击「重新读取」）
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onCancelEditCopy && (
+              <button
+                type="button"
+                onClick={onCancelEditCopy}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white hover:bg-[#FAFBFC] text-[#475569] border border-[rgba(15,23,42,0.10)] cursor-pointer"
+              >
+                放弃编辑
+              </button>
+            )}
+            {onReloadEditCopy && (
+              <button
+                type="button"
+                onClick={onReloadEditCopy}
+                className="onedoc-cobalt-cta px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+              >
+                重新读取
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {templateUpgradeBanner && (
         <div className="no-print shrink-0 bg-[#EFF6FF] border-b border-[#BFDBFE] px-3.5 py-2 text-xs text-[#0F172A]">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <RefreshCw
                 className="w-3.5 h-3.5 text-[#2563EB] shrink-0"
                 strokeWidth={1.5}
@@ -182,7 +226,31 @@ export function CanvasBanners({
                 》已更新
                 {templateUpgradeBanner.shellHashChanged && (
                   <span className="text-[#1D4ED8] ml-1">
-                    （检测到 .dotx 原生母版壳体变动）
+                    （检测到 Word 原生固定区或母版版本变更）
+                  </span>
+                )}
+                {templateUpgradeBanner.fieldDiff &&
+                  (templateUpgradeBanner.fieldDiff.added.length > 0 ||
+                    templateUpgradeBanner.fieldDiff.removed.length > 0 ||
+                    templateUpgradeBanner.fieldDiff.modified.length > 0) && (
+                    <span className="text-[#1D4ED8] ml-1">
+                      （文档字段：+{templateUpgradeBanner.fieldDiff.added.length} / -
+                      {templateUpgradeBanner.fieldDiff.removed.length} / ~
+                      {templateUpgradeBanner.fieldDiff.modified.length}
+                      {templateUpgradeBanner.fieldDiff.affectedFilledKeys.length > 0
+                        ? `，受影响已填字段 ${templateUpgradeBanner.fieldDiff.affectedFilledKeys.join("、")}`
+                        : ""}
+                      ）
+                    </span>
+                  )}
+                {templateUpgradeBanner.skeletonChanged && (
+                  <span className="text-[#1D4ED8] ml-1">
+                    （新建时的初始内容已更新）
+                  </span>
+                )}
+                {templateUpgradeBanner.snippetsChanged && (
+                  <span className="text-[#1D4ED8] ml-1">
+                    （常用内容已更新）
                   </span>
                 )}
                 {templateUpgradeBanner.conflicts.length > 0 && (

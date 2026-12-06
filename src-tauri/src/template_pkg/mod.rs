@@ -1,30 +1,43 @@
 pub mod body_regions;
 pub mod body_sanitize;
+pub mod edit_copy;
 pub mod field_markers;
 pub mod migrate;
 pub mod package;
+pub mod payload_limits;
 pub mod sanitizer;
 pub mod shell_hash;
+pub mod snapshot_pin;
 pub mod xml_doc_parts;
 pub mod xml_meta;
 pub mod xml_sanitize;
 
 pub use body_regions::SlotExtractionRequest;
+pub use edit_copy::{build_editable_docx_from_dotx, check_office_lock_and_read_copy};
 pub use migrate::migrate_ods_dir_to_dotx;
 pub use package::{
-    build_builtin_dotx_from_parts, delete_dotx_template, load_dotx_bytes,
-    read_dotx_entry_from_bytes, resolve_native_shell_bytes, save_dotx_template,
-    validate_template_dotx_bytes, validate_template_id, write_sanitized_dotx_bytes,
-    BuiltinShellSeed,
+    build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
+    delete_dotx_template, load_dotx_bytes, read_dotx_entry_from_bytes, resolve_native_shell_bytes,
+    save_dotx_template, validate_template_dotx_bytes, validate_template_id,
+    write_sanitized_dotx_bytes, BuiltinShellSeed,
+};
+pub use payload_limits::{
+    validate_blocks_pure_text_table, validate_custom_xml_extension_size, validate_template_payload,
+    validate_template_skeleton, validate_template_snippets, MAX_CUSTOM_XML_EXTENSION_BYTES,
+    MAX_TEMPLATE_SNIPPETS, MAX_TEMPLATE_SNIPPET_BYTES, SUPPORTED_SKELETON_VERSION,
 };
 pub use sanitizer::{
     extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes, sanitize_dotx_file, SanitizedDotxShell,
     SanitizedRel,
 };
 pub use shell_hash::compute_shell_hash;
+pub use snapshot_pin::{
+    load_pinned_dotx_snapshot, pin_dotx_snapshot, resolve_native_shell_bytes_pinned,
+    MAX_PINNED_SNAPSHOTS, PINNED_DIR_NAME, PINNED_HASH_MISMATCH_ERR,
+};
 pub use xml_meta::{
     derive_custom_xml_item_id, read_doc_props_custom, scan_custom_xml_for_onedoc,
-    scan_custom_xml_with_item_id, ForeignCustomProp,
+    scan_custom_xml_strict, scan_custom_xml_with_item_id, ForeignCustomProp,
 };
 
 pub const ONEDOC_TEMPLATE_NS_V1: &str = "urn:onedoc:template:v1";
@@ -35,5 +48,7 @@ pub const MAX_DOTX_ENTRIES: usize = 64;
 
 #[cfg(test)]
 mod fixed_zones_tests;
+#[cfg(test)]
+mod pin_and_payload_tests;
 #[cfg(test)]
 mod tests;

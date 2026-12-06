@@ -191,7 +191,8 @@ export function createFileOpenActions(
           docOverrides,
           get().getAllStyles(),
           get().dotxTemplates,
-          effectiveNative
+          effectiveNative,
+          loadedDoc.fields
         );
 
         const historyPatch = ctx.historyManager.clear();
@@ -206,6 +207,7 @@ export function createFileOpenActions(
           activeStyleId: templateSnapshot.id,
           templateSnapshot,
           activeNativeTemplate: effectiveNative,
+          pendingClearDotxOnSave: false,
           docOverrides,
           effectiveStyle,
           odManifest: payload.manifest,

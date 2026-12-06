@@ -1,0 +1,254 @@
+import type { DocBlock } from "../types/document";
+import type {
+  TemplateFieldDef,
+  TemplateFieldModification,
+  TemplateFieldSchemaDiff,
+  TemplateSkeleton,
+  TemplateSnippet,
+} from "../types/style";
+import { assertNever } from "./assertNever";
+
+export const SUPPORTED_SKELETON_VERSION = 1;
+export const MAX_TEMPLATE_SNIPPETS = 64;
+export const MAX_TEMPLATE_SNIPPET_BYTES = 256 * 1024;
+export const IMAGE_BLOCK_TEMPLATE_ERR =
+  "模板初始内容与常用内容暂不支持包含图片区块";
+
+let freshIdSeq = 0;
+
+function nextFreshBlockId(prefix: string): string {
+  freshIdSeq = (freshIdSeq + 1) % 1_000_000;
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix}_${Date.now().toString(36)}_${freshIdSeq}_${rand}`;
+}
+
+/**
+ * Validates that every `DocBlock` in a template skeleton or snippet is pure text, table,
+ * or structural markup (no images). Exhaustively matches all 13 `DocBlock` variants.
+ */
+export function validateBlocksForTemplatePayload(
+  blocks: readonly DocBlock[],
+  contextLabel = "模板内容"
+): string | null {
+  for (const block of blocks) {
+    switch (block.type) {
+      case "title":
+      case "subtitle":
+      case "heading":
+      case "paragraph":
+      case "list":
+      case "quote":
+      case "code_block":
+      case "table":
+      case "toc":
+      case "section_break":
+      case "divider":
+      case "page_break":
+        break;
+      case "image":
+        return `${IMAGE_BLOCK_TEMPLATE_ERR}（${contextLabel}）`;
+      default:
+        return assertNever(block, "validateBlocksForTemplatePayload");
+    }
+  }
+  return null;
+}
+
+function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
+  switch (block.type) {
+    case "title":
+      return { ...block, id };
+    case "subtitle":
+      return { ...block, id };
+    case "heading":
+      return { ...block, id };
+    case "paragraph":
+      return {
+        ...block,
+        id,
+        runs: block.runs.map((r) => ({ ...r })),
+      };
+    case "list":
+      return {
+        ...block,
+        id,
+        items: block.items.map((item) => item.map((r) => ({ ...r }))),
+      };
+    case "quote":
+      return { ...block, id };
+    case "code_block":
+      return { ...block, id };
+    case "table":
+      return {
+        ...block,
+        id,
+        headers: [...block.headers],
+        rows: block.rows.map((row) => [...row]),
+        ...(block.colWidths ? { colWidths: [...block.colWidths] } : {}),
+        ...(block.colAligns ? { colAligns: [...block.colAligns] } : {}),
+        ...(block.headerRuns
+          ? {
+              headerRuns: block.headerRuns.map((cell) =>
+                cell.map((r) => ({ ...r }))
+              ),
+            }
+          : {}),
+        ...(block.rowRuns
+          ? {
+              rowRuns: block.rowRuns.map((row) =>
+                row.map((cell) => cell.map((r) => ({ ...r })))
+              ),
+            }
+          : {}),
+      };
+    case "image":
+      return { ...block, id };
+    case "toc":
+      return { ...block, id };
+    case "section_break":
+      return { ...block, id };
+    case "divider":
+      return { ...block, id };
+    case "page_break":
+      return { ...block, id };
+    default:
+      return assertNever(block, "cloneBlockWithId");
+  }
+}
+
+export function cloneBlocksWithFreshIds(
+  blocks: readonly DocBlock[],
+  seedPrefix = "tplblk"
+): DocBlock[] {
+  return blocks.map((b) => cloneBlockWithId(b, nextFreshBlockId(seedPrefix)));
+}
+
+/**
+ * Extracts a privacy-safe structure-only skeleton from document blocks.
+ * By default strips prose, tables, code blocks, quotes, and images, preserving only
+ * structural outline blocks (title, subtitle, headings, TOC, section/page breaks, dividers).
+ */
+export function extractStructureOnlySkeleton(
+  blocks: readonly DocBlock[],
+  opts?: { includeProseAndTables?: boolean; seedPrefix?: string }
+): DocBlock[] {
+  const includeProseAndTables = opts?.includeProseAndTables ?? false;
+  const seedPrefix = opts?.seedPrefix ?? "skel";
+  const kept: DocBlock[] = [];
+  for (const block of blocks) {
+    switch (block.type) {
+      case "title":
+      case "subtitle":
+      case "heading":
+      case "toc":
+      case "section_break":
+      case "divider":
+      case "page_break":
+        kept.push(block);
+        break;
+      case "paragraph":
+      case "list":
+      case "quote":
+      case "code_block":
+      case "table":
+        if (includeProseAndTables) {
+          kept.push(block);
+        }
+        break;
+      case "image":
+        // Always omit images from template initial/snippet payloads
+        break;
+      default:
+        return assertNever(block, "extractStructureOnlySkeleton");
+    }
+  }
+  return cloneBlocksWithFreshIds(kept, seedPrefix);
+}
+
+function areStringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  if (left.length !== right.length) return false;
+  return left.every((val, i) => val === right[i]);
+}
+
+function areFieldDefsEqual(a: TemplateFieldDef, b: TemplateFieldDef): boolean {
+  return (
+    a.key === b.key &&
+    a.label === b.label &&
+    a.sourceKind === b.sourceKind &&
+    a.required === b.required &&
+    a.hasFallbackCoverage === b.hasFallbackCoverage &&
+    areStringArraysEqual(a.locations, b.locations)
+  );
+}
+
+export function computeFieldSchemaDiff(
+  beforeFields?: readonly TemplateFieldDef[],
+  afterFields?: readonly TemplateFieldDef[],
+  currentDocFields?: Record<string, string>
+): TemplateFieldSchemaDiff {
+  const beforeList = beforeFields ?? [];
+  const afterList = afterFields ?? [];
+  const beforeMap = new Map<string, TemplateFieldDef>(
+    beforeList.map((f) => [f.key, f])
+  );
+  const afterMap = new Map<string, TemplateFieldDef>(
+    afterList.map((f) => [f.key, f])
+  );
+
+  const added: TemplateFieldDef[] = [];
+  const modified: TemplateFieldModification[] = [];
+  const removed: TemplateFieldDef[] = [];
+  const affectedKeys = new Set<string>();
+
+  for (const afterDef of afterList) {
+    const prev = beforeMap.get(afterDef.key);
+    if (!prev) {
+      added.push(afterDef);
+    } else if (!areFieldDefsEqual(prev, afterDef)) {
+      modified.push({ key: afterDef.key, before: prev, after: afterDef });
+      affectedKeys.add(afterDef.key);
+    }
+  }
+
+  for (const prev of beforeList) {
+    if (!afterMap.has(prev.key)) {
+      removed.push(prev);
+      affectedKeys.add(prev.key);
+    }
+  }
+
+  const affectedFilledKeys = Object.entries(currentDocFields ?? {})
+    .filter(([k, v]) => affectedKeys.has(k) && v.trim().length > 0)
+    .map(([k]) => k)
+    .sort();
+
+  return {
+    added,
+    removed,
+    modified,
+    affectedFilledKeys,
+  };
+}
+
+export function areSkeletonsEqual(
+  a?: TemplateSkeleton | null,
+  b?: TemplateSkeleton | null
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function areSnippetsEqual(
+  a?: readonly TemplateSnippet[] | null,
+  b?: readonly TemplateSnippet[] | null
+): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return JSON.stringify(left) === JSON.stringify(right);
+}

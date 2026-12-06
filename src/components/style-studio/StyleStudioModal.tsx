@@ -14,6 +14,7 @@ import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StyleSpecimenPreview } from "./StyleSpecimenPreview";
 import { StyleStudioHeader } from "./StyleStudioHeader";
 import { StyleTemplateSidebar } from "./StyleTemplateSidebar";
+import { TemplateContentTab } from "./TemplateContentTab";
 import { TypographyTab } from "./TypographyTab";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
 
@@ -175,10 +176,19 @@ function StyleStudioModalBody() {
                 />
               )}
 
-              <StyleSpecimenPreview
-                draft={studio.draft}
-                specimenHeadingNumbers={studio.specimenHeadingNumbers}
-              />
+              {studio.tab === "content" && (
+                <TemplateContentTab
+                  matchedNativeTemplate={studio.matchedDraftNativeTemplate}
+                  onCloseStudio={() => studio.setOpen(false)}
+                />
+              )}
+
+              {studio.tab !== "content" && (
+                <StyleSpecimenPreview
+                  draft={studio.draft}
+                  specimenHeadingNumbers={studio.specimenHeadingNumbers}
+                />
+              )}
             </div>
           </div>
         </div>

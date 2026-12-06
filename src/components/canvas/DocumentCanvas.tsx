@@ -63,6 +63,14 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const customStyles = useAppStore((s) => s.customStyles);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
+  const activeEditCopySession = useAppStore((s) => s.activeEditCopySession);
+  const startEditDotxInWord = useAppStore((s) => s.startEditDotxInWord);
+  const reloadDotxEditCopySession = useAppStore(
+    (s) => s.reloadDotxEditCopySession
+  );
+  const cancelActiveEditCopySession = useAppStore(
+    (s) => s.cancelActiveEditCopySession
+  );
 
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
   const [activeFindBlockId, setActiveFindBlockId] = useState<string | null>(
@@ -228,8 +236,18 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
           truthState={truthState}
           isDesktopRuntime={desktopRuntime}
           openingInWord={openingWordRef}
+          hasActiveEditCopySession={Boolean(
+            activeEditCopySession &&
+              activeEditCopySession.templateId === matchedNativeTemplate.id
+          )}
           onOpenDocxPreview={() => setViewMode("docx_preview")}
           onOpenInWord={() => void handleOpenInWordReference()}
+          onEditFixedZones={
+            desktopRuntime
+              ? () => void startEditDotxInWord(matchedNativeTemplate.id)
+              : undefined
+          }
+          onReloadEditCopy={() => void reloadDotxEditCopySession()}
         />
       )}
       <div
@@ -257,8 +275,18 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
           truthState={truthState}
           isDesktopRuntime={desktopRuntime}
           openingInWord={openingWordRef}
+          hasActiveEditCopySession={Boolean(
+            activeEditCopySession &&
+              activeEditCopySession.templateId === matchedNativeTemplate.id
+          )}
           onOpenDocxPreview={() => setViewMode("docx_preview")}
           onOpenInWord={() => void handleOpenInWordReference()}
+          onEditFixedZones={
+            desktopRuntime
+              ? () => void startEditDotxInWord(matchedNativeTemplate.id)
+              : undefined
+          }
+          onReloadEditCopy={() => void reloadDotxEditCopySession()}
         />
       </div>
     ) : undefined;
@@ -280,6 +308,9 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         installingEmbedded={installingEmbedded}
         onInstallEmbeddedTemplate={() => void handleInstallEmbeddedTemplate()}
         onDismissEmbeddedBanner={() => setDismissedEmbeddedKey(embeddedBannerKey)}
+        activeEditCopySession={activeEditCopySession}
+        onReloadEditCopy={() => void reloadDotxEditCopySession()}
+        onCancelEditCopy={() => void cancelActiveEditCopySession()}
       />
 
       <FindReplaceBar

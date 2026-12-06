@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Eye, FileStack, Loader2, Lock } from "lucide-react";
+import { ExternalLink, Eye, FilePenLine, FileStack, Loader2, Lock, RefreshCw } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import { buildFixedZonePageCacheKey } from "../../lib/templateFields";
 import type { DotxTemplateEntry } from "../../types/style";
-import { UI_BTN_GHOST_CLS, UI_BTN_SECONDARY_CLS } from "../common/FormControls";
+import { UI_BTN_COBALT_CLS, UI_BTN_GHOST_CLS, UI_BTN_SECONDARY_CLS } from "../common/FormControls";
 import { destroyPdfDocument, resolvePdfSourceUrl } from "../pdf/PdfJsSurface";
 import type { LiveOdTruthStateSnapshot } from "./LiveOdDocxPreview";
 
@@ -37,8 +37,11 @@ export interface FixedZonePreviewBandProps {
   truthState: LiveOdTruthStateSnapshot | null;
   isDesktopRuntime: boolean;
   openingInWord?: boolean;
+  hasActiveEditCopySession?: boolean;
   onOpenDocxPreview: () => void;
   onOpenInWord?: () => void;
+  onEditFixedZones?: () => void;
+  onReloadEditCopy?: () => void;
 }
 
 export function FixedZonePreviewBand({
@@ -48,8 +51,11 @@ export function FixedZonePreviewBand({
   truthState,
   isDesktopRuntime,
   openingInWord = false,
+  hasActiveEditCopySession = false,
   onOpenDocxPreview,
   onOpenInWord,
+  onEditFixedZones,
+  onReloadEditCopy,
 }: FixedZonePreviewBandProps) {
   const isPrefix = position === "prefix";
   const slotMeta = nativeTemplate.slotMeta;
@@ -246,6 +252,26 @@ export function FixedZonePreviewBand({
             <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>打开真实 DOCX 预览</span>
           </button>
+          {onEditFixedZones && (
+            <button
+              type="button"
+              onClick={onEditFixedZones}
+              className={`${UI_BTN_SECONDARY_CLS} px-2.5 py-1 text-[11.5px]`}
+            >
+              <FilePenLine className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
+              <span>在 Word 中编辑固定区</span>
+            </button>
+          )}
+          {hasActiveEditCopySession && onReloadEditCopy && (
+            <button
+              type="button"
+              onClick={onReloadEditCopy}
+              className={`${UI_BTN_COBALT_CLS} px-2.5 py-1 text-[11.5px]`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span>重新读取</span>
+            </button>
+          )}
           {onOpenInWord && (
             <button
               type="button"

@@ -376,6 +376,11 @@ export function TitleBar({
               switchDocumentTemplate(id);
             }}
             onOpenStyleStudio={() => setStyleStudioOpen(true)}
+            onSaveAsTemplate={
+              !isReadOnlyExternal && !isPlainTextJson
+                ? () => useAppStore.getState().setSaveAsTemplateModalOpen(true)
+                : undefined
+            }
             onClose={closeMenu}
           />
         </div>

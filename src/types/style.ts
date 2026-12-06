@@ -1,3 +1,5 @@
+import type { DocBlock } from "./document";
+
 export interface PageSetup {
   size: "A4" | "B5" | "Letter" | string;
   widthMm: number;
@@ -258,6 +260,18 @@ export interface TemplateFieldDiagnostic {
   rawToken?: string;
 }
 
+export interface TemplateSkeleton {
+  version: number;
+  blocks: DocBlock[];
+}
+
+export interface TemplateSnippet {
+  id: string;
+  title: string;
+  description?: string;
+  blocks: DocBlock[];
+}
+
 export interface DotxTemplateEntry {
   id: string;
   name: string;
@@ -274,4 +288,64 @@ export interface DotxTemplateEntry {
   slotMeta?: TemplateSlotMeta;
   fields?: TemplateFieldDef[];
   diagnostics?: TemplateFieldDiagnostic[];
+  skeleton?: TemplateSkeleton;
+  snippets?: TemplateSnippet[];
+}
+
+export interface TemplateEditCopySessionInfo {
+  sessionId: string;
+  templateId: string;
+  templateName: string;
+  baseShellHash: string;
+  editCopyPath: string;
+  initialFileSha256: string;
+  initialMtimeMs: number;
+}
+
+export interface TemplateFieldModification {
+  key: string;
+  before: TemplateFieldDef;
+  after: TemplateFieldDef;
+}
+
+export interface TemplateFieldSchemaDiff {
+  added: TemplateFieldDef[];
+  removed: TemplateFieldDef[];
+  modified: TemplateFieldModification[];
+  affectedFilledKeys: string[];
+}
+
+export interface TemplateReloadDiff {
+  sessionId: string;
+  candidateToken: string;
+  templateId: string;
+  baseShellHash: string;
+  candidateShellHash: string;
+  prefixChanged: boolean;
+  suffixChanged: boolean;
+  slotKindBefore?: TemplateSlotKind;
+  slotKindAfter?: TemplateSlotKind;
+  prefixFlowBefore?: TemplateSlotFlowMode;
+  prefixFlowAfter?: TemplateSlotFlowMode;
+  suffixFlowBefore?: TemplateSlotFlowMode;
+  suffixFlowAfter?: TemplateSlotFlowMode;
+  styleChanged: boolean;
+  styleDiffSummary: string[];
+  fieldDiff: TemplateFieldSchemaDiff;
+  skeletonChanged: boolean;
+  snippetsChanged: boolean;
+  warnings: string[];
+  candidateEntry: DotxTemplateEntry;
+}
+
+export interface SaveAsTemplateRequest {
+  name: string;
+  description?: string;
+  category: string;
+  styleProfile: StyleProfile;
+  sourceOdPath?: string;
+  sourceNativeTemplateId?: string;
+  sourceNativeShellHash?: string;
+  includeSkeletonBlocks?: DocBlock[];
+  includeSnippets?: TemplateSnippet[];
 }

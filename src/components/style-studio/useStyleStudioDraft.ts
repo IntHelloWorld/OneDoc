@@ -254,13 +254,13 @@ export function useStyleStudioDraft() {
   });
 
   const matchedDraftNativeTemplate = useMemo(() => {
+    if (activeNativeTemplate && activeNativeTemplate.id === draft.id) {
+      return activeNativeTemplate;
+    }
     const byId = dotxTemplates.find(
       (d) => d.id === draft.id && d.sourceKind === "external_dotx"
     );
     if (byId) return byId;
-    if (activeNativeTemplate && activeNativeTemplate.id === draft.id) {
-      return activeNativeTemplate;
-    }
     return null;
   }, [dotxTemplates, activeNativeTemplate, draft.id]);
 

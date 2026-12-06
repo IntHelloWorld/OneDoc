@@ -4,7 +4,7 @@ use super::body_sanitize::{
 };
 use super::field_markers::scan_template_fields;
 use super::xml_doc_parts::sanitize_font_table_xml;
-use super::xml_meta::{read_doc_props_custom, scan_custom_xml_with_item_id, DocPropsCustomState};
+use super::xml_meta::{read_doc_props_custom, scan_custom_xml_strict, DocPropsCustomState};
 use super::xml_sanitize::sanitize_ooxml_xml;
 use super::{MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES};
 use crate::common::image::sniff_image_format;
@@ -58,7 +58,7 @@ pub struct SanitizedDotxShell {
     pub warnings: Vec<String>,
 }
 
-fn dotx_zip_limits() -> ZipLimits {
+pub(crate) fn dotx_zip_limits() -> ZipLimits {
     ZipLimits {
         max_entries: MAX_DOTX_ENTRIES,
         max_entry_bytes: MAX_DOTX_ARCHIVE_BYTES,
@@ -323,7 +323,7 @@ pub fn extract_and_sanitize_dotx_bytes(
         .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
     let entries = read_archive_ordered_entries_safely(&mut zip, ".dotx", dotx_zip_limits())?;
 
-    let (existing_meta, scanned_item_id) = scan_custom_xml_with_item_id(&entries);
+    let (existing_meta, scanned_item_id) = scan_custom_xml_strict(&entries)?;
     let existing_item_id = scanned_item_id.or_else(|| {
         existing_meta
             .as_ref()
@@ -672,6 +672,13 @@ pub fn extract_and_sanitize_dotx_bytes(
         },
         None => DocPropsCustomState::default(),
     };
+    if (doc_props_custom.template_id.is_some() || doc_props_custom.meta_version.is_some())
+        && existing_meta.is_none()
+    {
+        return Err(
+            "检测到模板 customXml 扩展元数据已缺失或被外部编辑器剥离，已拒绝覆盖原模板".to_string(),
+        );
+    }
 
     let (fields, field_diags) = scan_template_fields(&prefix_xml, &suffix_xml, &headers, &footers);
     diagnostics.extend(field_diags);

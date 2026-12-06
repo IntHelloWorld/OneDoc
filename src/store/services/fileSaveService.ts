@@ -154,7 +154,12 @@ export function createFileSaveActions(
               const activeNative = beforeWrite.activeNativeTemplate;
               const writeOpts =
                 activeNative && activeNative.id === writeTemplate.id
-                  ? { nativeTemplateId: activeNative.id }
+                  ? {
+                      nativeTemplateId: activeNative.id,
+                      nativeShellHash: activeNative.shellHash,
+                    }
+                  : beforeWrite.pendingClearDotxOnSave
+                  ? { nativeTemplateId: "" }
                   : undefined;
               const saved = await writeOdFile(
                 savePath,
@@ -232,6 +237,7 @@ export function createFileSaveActions(
                     ),
                     odCorruptError: null,
                     pendingOdRecoveryDraft: null,
+                    pendingClearDotxOnSave: false,
                     docContentVersion: state.docContentVersion + 1,
                     isDirty: false,
                     lastSavedAt: new Date().toISOString(),
@@ -375,7 +381,12 @@ export function createFileSaveActions(
             const activeNative = beforeWrite.activeNativeTemplate;
             const writeOpts =
               activeNative && activeNative.id === writeTemplate.id
-                ? { nativeTemplateId: activeNative.id }
+                ? {
+                    nativeTemplateId: activeNative.id,
+                    nativeShellHash: activeNative.shellHash,
+                  }
+                : beforeWrite.pendingClearDotxOnSave
+                ? { nativeTemplateId: "" }
                 : undefined;
             const saved = await writeOdFile(
               targetPath,
@@ -425,6 +436,7 @@ export function createFileSaveActions(
                   pendingOdRecoveryDraft: null,
                   activeFileDeletedOnDisk: false,
                   activeFileSyncUncertain: false,
+                  pendingClearDotxOnSave: false,
                   isDirty: false,
                   lastSavedAt: new Date().toISOString(),
                 });
@@ -473,6 +485,7 @@ export function createFileSaveActions(
                   pendingOdRecoveryDraft: null,
                   activeFileDeletedOnDisk: false,
                   activeFileSyncUncertain: false,
+                  pendingClearDotxOnSave: false,
                   isDirty: false,
                   lastSavedAt: new Date().toISOString(),
                   ...(contentChanged

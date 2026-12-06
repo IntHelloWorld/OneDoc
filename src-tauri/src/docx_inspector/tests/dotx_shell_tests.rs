@@ -340,14 +340,15 @@ fn test_e02_t06_import_or_refresh_dotx_steps_a_b_c_d() {
     assert_eq!(entry_b.shell_refreshed, Some(true));
     assert_eq!(entry_b.profile.typography.body.font_zh, "华文楷体");
 
-    // Step C: customXml stripped, docProps/custom.xml retained -> recover templateId from library
+    // Strict fail-fast guard: when docProps/custom.xml claims OneDoc ownership
+    // but customXml/* was stripped by an external editor, reject instead of silently rebuilding.
     let no_cxml_refs: Vec<(&str, &[u8])> = mutated_entries
         .iter()
         .filter(|(k, _)| !k.starts_with("customXml/"))
         .map(|(k, v)| (k.as_str(), v.as_slice()))
         .collect();
     let dirty_c = write_synthetic_zip_bytes(&no_cxml_refs);
-    let (_, entry_c) = import_or_refresh_dotx_package(
+    let err_c = import_or_refresh_dotx_package(
         &dirty_c,
         &sample_gbt9704_style(),
         "ignored",
@@ -355,7 +356,9 @@ fn test_e02_t06_import_or_refresh_dotx_steps_a_b_c_d() {
         None,
         None,
     )
-    .unwrap();
-    assert_eq!(entry_c.id, entry_d.id);
-    assert_eq!(entry_c.shell_refreshed, Some(true));
+    .unwrap_err();
+    assert!(
+        err_c.contains("customXml") || err_c.contains("剥离") || err_c.contains("缺失"),
+        "expected fail-fast error when customXml is stripped, got: {err_c}"
+    );
 }

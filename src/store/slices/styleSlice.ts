@@ -47,6 +47,7 @@ import {
   normalizeProfileSchema,
 } from "../services/styleHelpers";
 import { createStyleLibraryActions } from "../services/styleLibraryService";
+import { createTemplateEditActions } from "../services/templateEditService";
 
 export type StyleSlice = Pick<
   AppState,
@@ -56,6 +57,10 @@ export type StyleSlice = Pick<
   | "dotxTemplates"
   | "activeNativeTemplate"
   | "pendingDoubleNumbering"
+  | "pendingClearDotxOnSave"
+  | "activeEditCopySession"
+  | "pendingTemplateReloadDiff"
+  | "saveAsTemplateModalOpen"
   | "templateSnapshot"
   | "docOverrides"
   | "effectiveStyle"
@@ -81,6 +86,15 @@ export type StyleSlice = Pick<
   | "deleteDotxTemplateItem"
   | "resolveDoubleNumberingChoice"
   | "clearPendingDoubleNumbering"
+  | "setSaveAsTemplateModalOpen"
+  | "startEditDotxInWord"
+  | "reloadDotxEditCopySession"
+  | "confirmDotxUpgradeDiff"
+  | "cancelPendingTemplateReload"
+  | "cancelActiveEditCopySession"
+  | "updateDotxPayload"
+  | "saveCurrentDocAsDotxTemplate"
+  | "insertTemplateSnippet"
   | "extractStyleFromDocxDialog"
   | "startAnalyzeDocxForStyle"
   | "startAnalyzeDocxForConvert"
@@ -104,6 +118,10 @@ export function createStyleSlice(
     dotxTemplates: [],
     activeNativeTemplate: null,
     pendingDoubleNumbering: null,
+    pendingClearDotxOnSave: false,
+    activeEditCopySession: null,
+    pendingTemplateReloadDiff: null,
+    saveAsTemplateModalOpen: false,
     templateSnapshot: initial.initialTemplateSnapshot,
     docOverrides: {},
     effectiveStyle: initial.initialTemplateSnapshot,
@@ -211,7 +229,8 @@ export function createStyleSlice(
               state.docOverrides,
               allStyles,
               dotxList,
-              state.activeNativeTemplate
+              state.activeNativeTemplate,
+              state.document.fields
             )
           : state.templateUpgradeBanner;
 
@@ -310,11 +329,14 @@ export function createStyleSlice(
       get().dotxTemplates.find(
         (d) => d.id === styleId && d.sourceKind === "external_dotx"
       ) ?? null;
+    const hadNativeDotx =
+      get().activeNativeTemplate !== null || get().pendingClearDotxOnSave;
 
     set({
       activeStyleId: nextSnap.id,
       templateSnapshot: nextSnap,
       activeNativeTemplate: matchedNativeDotx,
+      pendingClearDotxOnSave: matchedNativeDotx === null ? hadNativeDotx : false,
       docOverrides: nextOverrides,
       effectiveStyle: effective,
       templateUpgradeBanner: null,
@@ -607,5 +629,6 @@ export function createStyleSlice(
 
     ...createStyleLibraryActions(set, get),
     ...createDocxImportActions(set, get, ctx),
+    ...createTemplateEditActions(set, get, ctx),
   };
 }

@@ -17,6 +17,7 @@ pub mod style_store;
 pub mod template_pkg;
 pub mod workspace;
 
+use commands::template_ops::TemplateEditSessionManager;
 use pi_sidecar::PiSidecarManager;
 use render_service::RenderServiceManager;
 use tauri::Manager;
@@ -28,6 +29,7 @@ pub fn run() {
         .manage(PiSidecarManager::default())
         .manage(RenderServiceManager::default())
         .manage(WorkspaceWatcherManager::default())
+        .manage(TemplateEditSessionManager::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::workspace::scan_workspace,
@@ -61,6 +63,12 @@ pub fn run() {
             commands::style::delete_dotx_template,
             commands::style::install_embedded_dotx_from_od,
             commands::style::update_dotx_heading_numbering_mode,
+            commands::template_ops::export_dotx_edit_copy,
+            commands::template_ops::reload_dotx_edit_copy,
+            commands::template_ops::commit_dotx_upgrade,
+            commands::template_ops::cancel_dotx_edit_copy,
+            commands::template_ops::update_dotx_template_payload,
+            commands::template_ops::save_document_as_dotx_template,
             commands::od::read_od_file,
             commands::od::write_od_file,
             commands::od::create_od_file,
@@ -92,6 +100,8 @@ pub fn run() {
             watcher_mgr.stop_sync();
             let render_mgr = app_handle.state::<RenderServiceManager>();
             render_mgr.stop_sync();
+            let tpl_edit_mgr = app_handle.state::<TemplateEditSessionManager>();
+            tpl_edit_mgr.stop_sync();
         }
     });
 }

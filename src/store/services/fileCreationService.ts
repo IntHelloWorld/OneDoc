@@ -12,6 +12,10 @@ import {
 import { getBaseName, getParentDir, joinFsPath, pathsEqual } from "../../lib/pathUtils";
 import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
+  cloneBlocksWithFreshIds,
+  validateBlocksForTemplatePayload,
+} from "../../lib/templatePayload";
+import {
   isTauriRuntime,
   writeOdFile,
   writeTextFile,
@@ -44,7 +48,7 @@ export function createFileCreationActions(
   ctx: WorkspaceRuntimeContext
 ): FileCreationActions {
   return {
-  createNewDocumentFile: async (rawName, kind = "od") => {
+  createNewDocumentFile: async (rawName, kind = "od", opts) => {
     const cleanBase = rawName.trim().replace(/[\\/:*?"<>|]/g, "_") || "新文档";
     const isExplicitJson =
       kind === "txt" && cleanBase.toLowerCase().endsWith(".json");
@@ -108,19 +112,39 @@ export function createFileCreationActions(
     };
 
     const allStyles = before.getAllStyles();
+    const requestedTplId = opts?.templateId?.trim() || undefined;
+    const matchedNativeDotx =
+      kind === "od" && requestedTplId
+        ? before.dotxTemplates.find(
+            (d) => d.id === requestedTplId && d.sourceKind === "external_dotx"
+          ) ?? null
+        : kind === "od" && !requestedTplId && before.activeNativeTemplate?.id === before.activeStyleId
+        ? before.activeNativeTemplate
+        : null;
     const baseStyle =
+      (requestedTplId ? allStyles.find((s) => s.id === requestedTplId) : undefined) ??
+      matchedNativeDotx?.profile ??
       allStyles.find((s) => s.id === before.activeStyleId) ??
       before.templateSnapshot ??
       BUILTIN_STYLE_PRESETS[0];
     const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
+    const skeletonBlocks = matchedNativeDotx?.skeleton?.blocks;
+    let initialBlocks = null;
+    if (kind === "od" && skeletonBlocks && skeletonBlocks.length > 0) {
+      const err = validateBlocksForTemplatePayload(skeletonBlocks, "新建时的初始内容");
+      if (!err) {
+        initialBlocks = cloneBlocksWithFreshIds(skeletonBlocks, "skel");
+      }
+    }
+
     const rawNewDoc: DocDocument = {
       id: createUniqueDocId("doc"),
       title: docTitle,
       styleProfileId: templateSnap.id,
       updatedAt: new Date().toISOString(),
-      blocks: [
+      blocks: initialBlocks ?? [
         {
           type: "title",
           id: "ttl1",
@@ -169,6 +193,12 @@ export function createFileCreationActions(
             execute: () =>
               writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
                 createNew: true,
+                ...(matchedNativeDotx
+                  ? {
+                      nativeTemplateId: matchedNativeDotx.id,
+                      nativeShellHash: matchedNativeDotx.shellHash,
+                    }
+                  : {}),
               }),
           });
           await get().refreshFileTree();
@@ -208,6 +238,8 @@ export function createFileCreationActions(
             rawText: "",
             activeStyleId: templateSnap.id,
             templateSnapshot: templateSnap,
+            activeNativeTemplate: matchedNativeDotx,
+            pendingClearDotxOnSave: false,
             docOverrides: {},
             effectiveStyle: templateSnap,
             odManifest: saved.manifest,
@@ -248,6 +280,8 @@ export function createFileCreationActions(
           rawText: "",
           activeStyleId: templateSnap.id,
           templateSnapshot: templateSnap,
+          activeNativeTemplate: matchedNativeDotx,
+          pendingClearDotxOnSave: false,
           docOverrides: {},
           effectiveStyle: templateSnap,
           odManifest: null,

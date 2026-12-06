@@ -169,6 +169,12 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const deleteDotxTemplate = async () => false;
             export const installEmbeddedDotxFromOd = async () => { throw new Error("unused"); };
             export const updateDotxHeadingNumberingMode = async () => { throw new Error("unused"); };
+            export const exportDotxEditCopy = async () => { throw new Error("unused"); };
+            export const reloadDotxEditCopy = async () => { throw new Error("unused"); };
+            export const commitDotxUpgrade = async () => { throw new Error("unused"); };
+            export const cancelDotxEditCopy = async () => false;
+            export const updateDotxTemplatePayload = async () => { throw new Error("unused"); };
+            export const saveDocumentAsDotxTemplate = async () => { throw new Error("unused"); };
             export const exportDocx = (...args) => b().exportDocx(...args);
             export const exportDocxRedline = async () => "";
             export const exportPdf = async () => ({ ok: false, message: "unused" });

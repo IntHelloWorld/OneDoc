@@ -43,6 +43,7 @@ export function FileTreeSidebar({
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<"od" | "md" | "txt">("od");
+  const [newTemplateId, setNewTemplateId] = useState<string>("");
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
@@ -55,6 +56,11 @@ export function FileTreeSidebar({
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const sidebarTab = useAppStore((s) => s.sidebarTab);
   const lintReport = useAppStore((s) => s.lintReport);
+  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
+  const nativeDotxTemplates = useMemo(
+    () => dotxTemplates.filter((d) => d.sourceKind === "external_dotx"),
+    [dotxTemplates]
+  );
 
   const displayFileTree = useMemo(
     () =>
@@ -96,8 +102,13 @@ export function FileTreeSidebar({
 
   const handleCreate = async () => {
     if (!newName.trim()) return;
-    await createNewDocumentFile(newName.trim(), newKind);
+    await createNewDocumentFile(
+      newName.trim(),
+      newKind,
+      newKind === "od" && newTemplateId ? { templateId: newTemplateId } : undefined
+    );
     setNewName("");
+    setNewTemplateId("");
     setCreating(false);
   };
 
@@ -262,9 +273,11 @@ export function FileTreeSidebar({
               <div className="flex items-center justify-between gap-1.5">
                 <select
                   value={newKind}
-                  onChange={(e) =>
-                    setNewKind(e.target.value as "od" | "md" | "txt")
-                  }
+                  onChange={(e) => {
+                    const k = e.target.value as "od" | "md" | "txt";
+                    setNewKind(k);
+                    if (k !== "od") setNewTemplateId("");
+                  }}
                   className="text-[11px] font-medium text-[#0F172A] border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 bg-[#FAFBFC] outline-none cursor-pointer focus:border-[#2563EB]"
                 >
                   <option value="od">.od (OneDoc)</option>
@@ -288,6 +301,24 @@ export function FileTreeSidebar({
                   </button>
                 </div>
               </div>
+              {newKind === "od" && nativeDotxTemplates.length > 0 && (
+                <div>
+                  <select
+                    aria-label="选择新建模板"
+                    value={newTemplateId}
+                    onChange={(e) => setNewTemplateId(e.target.value)}
+                    className="w-full text-[11px] text-[#334155] border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 bg-[#FAFBFC] outline-none cursor-pointer focus:border-[#2563EB]"
+                  >
+                    <option value="">模板：跟随当前文档样式</option>
+                    {nativeDotxTemplates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        模板：{tpl.name}
+                        {tpl.skeleton?.blocks.length ? "（含初始内容）" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 

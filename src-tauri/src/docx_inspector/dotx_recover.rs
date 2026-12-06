@@ -2,8 +2,7 @@ use super::dotx_inspect::inspect_sanitized_dotx_shell;
 use super::style_analysis::analyze_docx_styles;
 use crate::models::{DotxMetadata, DotxTemplateEntry, StyleProfile};
 use crate::template_pkg::{
-    compute_shell_hash, load_dotx_bytes, read_dotx_entry_from_bytes, sanitize_dotx_bytes,
-    validate_template_id, write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
+    compute_shell_hash, sanitize_dotx_bytes, write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
 };
 use std::path::Path;
 use uuid::Uuid;
@@ -40,19 +39,21 @@ fn meta_to_entry(
         slot_meta: meta.slot_meta,
         fields: meta.fields,
         diagnostics: meta.diagnostics,
+        skeleton: meta.skeleton,
+        snippets: meta.snippets,
     }
 }
 
-/// Imports or re-syncs a `.dotx` / `.docx` package following E02-T05 4-step dual-channel recovery:
-/// (A) `customXml` found & `shellHash` matches -> use directly;
-/// (B) `customXml` found & `shellHash` drifted -> re-run `docx_inspector` (`w:name` resolution) and update;
-/// (C) `customXml` missing & `docProps/custom.xml` has `onedocTemplateId` -> recover from library or re-analyze;
+/// Imports or re-syncs a `.dotx` / `.docx` package following dual-channel rules:
+/// (A) `customXml` found & `shellHash` matches -> use directly (preserving skeleton & snippets);
+/// (B) `customXml` found & `shellHash` drifted -> re-run `docx_inspector` (`w:name` resolution) and update (preserving skeleton & snippets);
+/// (C) `customXml` missing while `docProps/custom.xml` shows OneDoc ownership -> fail fast rather than overwriting;
 /// (D) Fresh external template -> analyze via `docx_inspector`, mint ID, and emit dual-channel `.dotx`.
 pub fn import_or_refresh_dotx_package(
     raw_bytes: &[u8],
     base_fallback: &StyleProfile,
     name_hint: &str,
-    templates_dir: Option<&Path>,
+    _templates_dir: Option<&Path>,
     raw_source_path: Option<&Path>,
     name_override: Option<&str>,
 ) -> Result<(Vec<u8>, DotxTemplateEntry), String> {
@@ -129,92 +130,16 @@ pub fn import_or_refresh_dotx_package(
                 fields: live_fields,
                 diagnostics: live_diags,
                 custom_xml_item_id: inherited_item_id,
+                skeleton: existing.skeleton,
+                snippets: existing.snippets,
             }
         }
-    } else if let Some(ref tid) = shell.doc_props_custom.template_id {
-        // Step C: customXml stripped, fallback to docProps/custom.xml + local templates library
-        let clean_tid = validate_template_id(tid)
-            .map(str::to_string)
-            .unwrap_or_else(|_| format!("tpl-{}", &Uuid::new_v4().to_string()[..8]));
-        let prev_bytes =
-            templates_dir.and_then(|dir| load_dotx_bytes(dir, &clean_tid).ok().flatten());
-        let recovered = prev_bytes
-            .as_deref()
-            .and_then(|bytes| read_dotx_entry_from_bytes(bytes).ok());
-        let prev_item_id = prev_bytes
-            .as_deref()
-            .and_then(|bytes| sanitize_dotx_bytes(bytes).ok())
-            .and_then(|s| {
-                s.existing_item_id
-                    .or_else(|| s.existing_meta.and_then(|m| m.custom_xml_item_id))
-            });
-        let inherited_item_id = shell.existing_item_id.clone().or(prev_item_id);
-
-        if let Some(prev) = recovered {
-            if prev.shell_hash == live_hash {
-                refreshed_flag = Some(true);
-                DotxMetadata {
-                    template_id: clean_tid,
-                    shell_hash: live_hash,
-                    meta_version: ONEDOC_META_VERSION,
-                    source_kind: if prev.source_kind == "ods_migrated" {
-                        "external_dotx".to_string()
-                    } else {
-                        prev.source_kind
-                    },
-                    profile: prev.profile,
-                    role_map: prev.role_map,
-                    fonts: prev.fonts,
-                    double_numbering: prev.double_numbering,
-                    slot_meta: prev.slot_meta.or(live_slot_meta),
-                    fields: prev.fields.or(live_fields),
-                    diagnostics: prev.diagnostics.or(live_diags),
-                    custom_xml_item_id: inherited_item_id,
-                }
-            } else {
-                let inspected = inspect_sanitized_dotx_shell(&shell, &prev.profile, &prev.name)?;
-                let mut prof = inspected.profile;
-                warnings.extend(inspected.warnings);
-                prof.id = clean_tid.clone();
-                prof.name = prev.name;
-                prof.description = prev.description;
-                refreshed_flag = Some(true);
-                DotxMetadata {
-                    template_id: clean_tid,
-                    shell_hash: live_hash,
-                    meta_version: ONEDOC_META_VERSION,
-                    source_kind: "external_dotx".to_string(),
-                    profile: prof,
-                    role_map: inspected.role_map,
-                    fonts: inspected.fonts,
-                    double_numbering: Some(inspected.double_numbering),
-                    slot_meta: live_slot_meta,
-                    fields: live_fields,
-                    diagnostics: live_diags,
-                    custom_xml_item_id: inherited_item_id,
-                }
-            }
-        } else {
-            let inspected = inspect_sanitized_dotx_shell(&shell, base_fallback, name_hint)?;
-            let mut prof = inspected.profile;
-            warnings.extend(inspected.warnings);
-            prof.id = clean_tid.clone();
-            refreshed_flag = Some(true);
-            DotxMetadata {
-                template_id: clean_tid,
-                shell_hash: live_hash,
-                meta_version: ONEDOC_META_VERSION,
-                source_kind: "external_dotx".to_string(),
-                profile: prof,
-                role_map: inspected.role_map,
-                fonts: inspected.fonts,
-                double_numbering: Some(inspected.double_numbering),
-                slot_meta: live_slot_meta,
-                fields: live_fields,
-                diagnostics: live_diags,
-                custom_xml_item_id: inherited_item_id,
-            }
-        }
+    } else if shell.doc_props_custom.template_id.is_some()
+        || shell.doc_props_custom.meta_version.is_some()
+    {
+        return Err(
+            "检测到模板 customXml 扩展元数据已缺失或被外部编辑器剥离，已拒绝覆盖原模板".to_string(),
+        );
     } else {
         // Step D: Brand-new external template import
         let minted_id = format!("tpl-{}", &Uuid::new_v4().to_string()[..8]);
@@ -242,6 +167,8 @@ pub fn import_or_refresh_dotx_package(
             fields: live_fields,
             diagnostics: live_diags,
             custom_xml_item_id: shell.existing_item_id.clone(),
+            skeleton: None,
+            snippets: None,
         }
     };
 

@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from "react";
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
   FileDown,
   FileText,
@@ -204,6 +205,7 @@ export interface StylePresetPopoverProps {
   overrideCount: number;
   onSelectTemplate: (styleId: string) => void;
   onOpenStyleStudio: () => void;
+  onSaveAsTemplate?: () => void;
   onClose: () => void;
 }
 
@@ -219,6 +221,7 @@ export function StylePresetPopover({
   overrideCount,
   onSelectTemplate,
   onOpenStyleStudio,
+  onSaveAsTemplate,
   onClose,
 }: StylePresetPopoverProps) {
   if (!open) return null;
@@ -315,6 +318,20 @@ export function StylePresetPopover({
           </span>
         )}
       </button>
+      {onSaveAsTemplate && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            onSaveAsTemplate();
+          }}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
+        >
+          <BookmarkPlus className="w-3.5 h-3.5 text-[#64748B] shrink-0" strokeWidth={1.5} />
+          <span>另存为模板...</span>
+        </button>
+      )}
     </div>
   );
 }

@@ -17,6 +17,7 @@ pub async fn export_docx_redline(
     author: Option<String>,
     od_path: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -30,6 +31,7 @@ pub async fn export_docx_redline(
             templates_dir.as_deref(),
             &style.id,
             native_template_id.as_deref(),
+            native_shell_hash.as_deref(),
             od_file,
         )?;
         docx_patcher::export_docx_redline_with_shell(

@@ -1,10 +1,11 @@
+use super::payload_limits::{validate_custom_xml_extension_size, validate_template_payload};
 use super::{ONEDOC_META_VERSION, ONEDOC_TEMPLATE_NS, ONEDOC_TEMPLATE_NS_V1};
 use crate::common::crypto::sha256_hex;
 use crate::common::xml::{attr_val, escape_xml_attr, escape_xml_text, local_name_str};
 use crate::common::zip_guard::{resolve_ooxml_target, SafeZipEntry};
 use crate::models::{
     DotxMetadata, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateFieldDef,
-    TemplateFieldDiagnostic, TemplateSlotMeta,
+    TemplateFieldDiagnostic, TemplateSkeleton, TemplateSlotMeta, TemplateSnippet,
 };
 use quick_xml::events::Event;
 use quick_xml::{Reader, Writer};
@@ -264,7 +265,11 @@ fn find_item_props_path_from_rels(rels_xml: &str) -> Option<String> {
     None
 }
 
-fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
+const ONEDOC_TEMPLATE_NS_PREFIX: &str = "urn:onedoc:template:";
+
+fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, String> {
+    let looks_like_onedoc =
+        xml.contains("onedocTemplate") || xml.contains(ONEDOC_TEMPLATE_NS_PREFIX);
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut root_matched = false;
@@ -282,6 +287,8 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
     let mut slot_meta_json = String::new();
     let mut fields_json = String::new();
     let mut diagnostics_json = String::new();
+    let mut skeleton_json = String::new();
+    let mut snippets_json = String::new();
     let mut custom_xml_item_id_raw = String::new();
 
     loop {
@@ -290,21 +297,40 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                 let local = local_name_str(e.name().as_ref());
                 if !root_matched {
                     if local != "onedocTemplate" {
-                        return None;
+                        return Ok(None);
                     }
-                    let ns_matches = e.attributes().flatten().any(|attr| {
+                    let mut has_supported_ns = false;
+                    let mut unsupported_ns: Option<String> = None;
+                    for attr in e.attributes().flatten() {
                         let k = String::from_utf8_lossy(attr.key.as_ref());
                         let v = String::from_utf8_lossy(&attr.value);
-                        (k == "xmlns" || k.starts_with("xmlns:"))
-                            && (v == ONEDOC_TEMPLATE_NS || v == ONEDOC_TEMPLATE_NS_V1)
-                    });
-                    if !ns_matches {
-                        return None;
+                        if k == "xmlns" || k.starts_with("xmlns:") {
+                            if v == ONEDOC_TEMPLATE_NS || v == ONEDOC_TEMPLATE_NS_V1 {
+                                has_supported_ns = true;
+                            } else if v.starts_with(ONEDOC_TEMPLATE_NS_PREFIX) {
+                                unsupported_ns = Some(v.into_owned());
+                            }
+                        }
+                    }
+                    if let Some(bad_ns) = unsupported_ns {
+                        return Err(format!(
+                            "不支持的模板元数据命名空间版本 ({bad_ns})，请升级 OneDoc 后重试"
+                        ));
+                    }
+                    if !has_supported_ns {
+                        return Ok(None);
                     }
                     root_matched = true;
-                    if let Some(mv) = attr_val(e, "metaVersion").and_then(|v| v.parse::<u32>().ok())
-                    {
-                        meta_version = mv;
+                    if let Some(raw_mv) = attr_val(e, "metaVersion") {
+                        let parsed = raw_mv.trim().parse::<u32>().map_err(|_| {
+                            format!("模板 customXml metaVersion 无效: {}", raw_mv.trim())
+                        })?;
+                        if parsed == 0 || parsed > ONEDOC_META_VERSION {
+                            return Err(format!(
+                                "不支持的模板元数据版本 metaVersion={parsed}，请升级 OneDoc 后重试"
+                            ));
+                        }
+                        meta_version = parsed;
                     }
                     if let Some(sk) = attr_val(e, "sourceKind") {
                         if !sk.trim().is_empty() {
@@ -317,10 +343,13 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                if !root_matched {
-                    return None;
-                }
                 let local = local_name_str(e.name().as_ref());
+                if !root_matched {
+                    if local == "onedocTemplate" && looks_like_onedoc {
+                        return Err("模板 customXml 元数据为空，缺少必填字段".to_string());
+                    }
+                    return Ok(None);
+                }
                 if local == "font" {
                     if let Some(name) = attr_val(e, "name") {
                         fonts.push(name);
@@ -344,9 +373,10 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                 }
             }
             Ok(Event::Text(ref t)) if cur_tag.is_some() => {
-                if let Ok(decoded) = t.unescape() {
-                    text_buf.push_str(&decoded);
-                }
+                let decoded = t
+                    .unescape()
+                    .map_err(|e| format!("模板 customXml XML 文本转义损坏: {e}"))?;
+                text_buf.push_str(&decoded);
             }
             Ok(Event::CData(ref c)) if cur_tag.is_some() => {
                 text_buf.push_str(&String::from_utf8_lossy(c.as_ref()));
@@ -364,6 +394,8 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                         Some("slotMetaJson") => slot_meta_json = text_buf.trim().to_string(),
                         Some("fieldsJson") => fields_json = text_buf.trim().to_string(),
                         Some("diagnosticsJson") => diagnostics_json = text_buf.trim().to_string(),
+                        Some("skeletonJson") => skeleton_json = text_buf.trim().to_string(),
+                        Some("snippetsJson") => snippets_json = text_buf.trim().to_string(),
                         Some("customXmlItemId") => {
                             custom_xml_item_id_raw = text_buf.trim().to_string();
                         }
@@ -374,43 +406,85 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                     }
                 }
             }
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                if root_matched || looks_like_onedoc {
+                    return Err(format!("模板扩展数据 customXml XML 损坏: {e}"));
+                }
+                return Ok(None);
+            }
             _ => {}
         }
         buf.clear();
     }
 
-    if !root_matched || template_id.is_empty() || profile_json.is_empty() {
-        return None;
+    if !root_matched {
+        if looks_like_onedoc {
+            return Err("模板扩展数据 customXml XML 缺少有效根节点".to_string());
+        }
+        return Ok(None);
     }
-    let profile: StyleProfile = serde_json::from_str(&profile_json).ok()?;
+    if template_id.is_empty() || profile_json.is_empty() {
+        return Err("模板 customXml 元数据缺少必填字段 templateId 或 profileJson".to_string());
+    }
+    let profile: StyleProfile = serde_json::from_str(&profile_json)
+        .map_err(|e| format!("模板 profileJson 解析失败: {e}"))?;
     let double_numbering: Option<DoubleNumberingReport> = if double_num_json.is_empty() {
         None
     } else {
-        serde_json::from_str(&double_num_json).ok()
+        Some(
+            serde_json::from_str(&double_num_json)
+                .map_err(|e| format!("模板 doubleNumberingJson 解析失败: {e}"))?,
+        )
     };
     let slot_meta: Option<TemplateSlotMeta> = if slot_meta_json.is_empty() {
         None
     } else {
-        serde_json::from_str(&slot_meta_json).ok()
+        Some(
+            serde_json::from_str(&slot_meta_json)
+                .map_err(|e| format!("模板 slotMetaJson 解析失败: {e}"))?,
+        )
     };
     let fields: Option<Vec<TemplateFieldDef>> = if fields_json.is_empty() {
         None
     } else {
-        serde_json::from_str(&fields_json).ok()
+        Some(
+            serde_json::from_str(&fields_json)
+                .map_err(|e| format!("模板 fieldsJson 解析失败: {e}"))?,
+        )
     };
     let diagnostics: Option<Vec<TemplateFieldDiagnostic>> = if diagnostics_json.is_empty() {
         None
     } else {
-        serde_json::from_str(&diagnostics_json).ok()
+        Some(
+            serde_json::from_str(&diagnostics_json)
+                .map_err(|e| format!("模板 diagnosticsJson 解析失败: {e}"))?,
+        )
     };
+    let skeleton: Option<TemplateSkeleton> = if skeleton_json.is_empty() {
+        None
+    } else {
+        Some(
+            serde_json::from_str(&skeleton_json)
+                .map_err(|e| format!("模板 skeletonJson 解析失败: {e}"))?,
+        )
+    };
+    let snippets: Option<Vec<TemplateSnippet>> = if snippets_json.is_empty() {
+        None
+    } else {
+        Some(
+            serde_json::from_str(&snippets_json)
+                .map_err(|e| format!("模板 snippetsJson 解析失败: {e}"))?,
+        )
+    };
+    validate_template_payload(skeleton.as_ref(), snippets.as_deref())?;
     let custom_xml_item_id = if custom_xml_item_id_raw.is_empty() {
         None
     } else {
         normalize_custom_xml_item_id(&custom_xml_item_id_raw)
     };
 
-    Some(DotxMetadata {
+    Ok(Some(DotxMetadata {
         template_id,
         shell_hash,
         meta_version,
@@ -423,20 +497,24 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
         fields,
         diagnostics,
         custom_xml_item_id,
-    })
+        skeleton,
+        snippets,
+    }))
 }
 
-/// Discovers OneDoc's `urn:onedoc:template:v2` or legacy `urn:onedoc:template:v1` payload
-/// across ALL `customXml/item*.xml` entries directly by root namespace (never via
-/// `itemProps*.xml` `<ds:schemaRef>`, which WPS strips), and extracts matching `ds:itemID`.
-pub fn scan_custom_xml_with_item_id(
+/// Strictly discovers OneDoc's `urn:onedoc:template:v2` or legacy `urn:onedoc:template:v1` payload
+/// across ALL `customXml/item*.xml` entries directly by root namespace, failing fast on corrupt
+/// OneDoc XML/JSON, duplicate OneDoc `customXml` items, or unsupported future schema versions.
+pub fn scan_custom_xml_strict(
     entries: &[SafeZipEntry],
-) -> (Option<DotxMetadata>, Option<String>) {
+) -> Result<(Option<DotxMetadata>, Option<String>), String> {
     let by_lower: HashMap<String, &[u8]> = entries
         .iter()
         .filter(|e| !e.is_dir)
         .map(|e| (e.name.to_ascii_lowercase(), e.bytes.as_slice()))
         .collect();
+
+    let mut matched: Option<(DotxMetadata, Option<String>)> = None;
 
     for entry in entries {
         if entry.is_dir {
@@ -447,32 +525,62 @@ pub fn scan_custom_xml_with_item_id(
             && !lower.contains("itemprops")
             && lower.ends_with(".xml")
         {
-            if let Ok(xml) = std::str::from_utf8(&entry.bytes) {
-                if let Some(meta) = parse_onedoc_custom_xml(xml) {
-                    let file_name = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-                    let rels_key =
-                        format!("customxml/_rels/{}.rels", file_name.to_ascii_lowercase());
-                    let props_target = by_lower
-                        .get(&rels_key)
-                        .and_then(|b| std::str::from_utf8(b).ok())
-                        .and_then(find_item_props_path_from_rels)
-                        .map(|p| p.to_ascii_lowercase())
-                        .or_else(|| {
-                            lower
-                                .strip_prefix("customxml/item")
-                                .map(|suffix| format!("customxml/itemprops{suffix}"))
-                        });
-                    let props_id = props_target
-                        .and_then(|pk| by_lower.get(&pk))
-                        .and_then(|b| std::str::from_utf8(b).ok())
-                        .and_then(parse_item_props_id)
-                        .or_else(|| meta.custom_xml_item_id.clone());
-                    return (Some(meta), props_id);
+            let looks_like_onedoc = entry
+                .bytes
+                .windows(b"onedocTemplate".len())
+                .any(|w| w == b"onedocTemplate")
+                || entry
+                    .bytes
+                    .windows(ONEDOC_TEMPLATE_NS_PREFIX.len())
+                    .any(|w| w == ONEDOC_TEMPLATE_NS_PREFIX.as_bytes());
+            if looks_like_onedoc {
+                validate_custom_xml_extension_size(&entry.bytes)?;
+            }
+            let xml = match std::str::from_utf8(&entry.bytes) {
+                Ok(s) => s,
+                Err(_) => {
+                    if looks_like_onedoc {
+                        return Err(format!("模板元数据文件 {} UTF-8 编码损坏", entry.name));
+                    }
+                    continue;
                 }
+            };
+            if let Some(meta) = parse_onedoc_custom_xml_strict(xml)? {
+                validate_custom_xml_extension_size(&entry.bytes)?;
+                if matched.is_some() {
+                    return Err(
+                        "模板包内存在多个 OneDoc customXml 元数据条目，已拒绝加载以避免覆盖"
+                            .to_string(),
+                    );
+                }
+                let file_name = entry.name.rsplit('/').next().unwrap_or(&entry.name);
+                let rels_key = format!("customxml/_rels/{}.rels", file_name.to_ascii_lowercase());
+                let props_target = by_lower
+                    .get(&rels_key)
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .and_then(find_item_props_path_from_rels)
+                    .map(|p| p.to_ascii_lowercase())
+                    .or_else(|| {
+                        lower
+                            .strip_prefix("customxml/item")
+                            .map(|suffix| format!("customxml/itemprops{suffix}"))
+                    });
+                let props_id = props_target
+                    .and_then(|pk| by_lower.get(&pk))
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .and_then(parse_item_props_id)
+                    .or_else(|| meta.custom_xml_item_id.clone());
+                matched = Some((meta, props_id));
             }
         }
     }
-    (None, None)
+    Ok(matched.map_or((None, None), |(m, id)| (Some(m), id)))
+}
+
+pub fn scan_custom_xml_with_item_id(
+    entries: &[SafeZipEntry],
+) -> (Option<DotxMetadata>, Option<String>) {
+    scan_custom_xml_strict(entries).unwrap_or((None, None))
 }
 
 pub fn scan_custom_xml_for_onedoc(entries: &[SafeZipEntry]) -> Option<DotxMetadata> {
@@ -502,6 +610,13 @@ pub fn build_custom_xml_parts_with_inherited_id(
     meta: &DotxMetadata,
     inherited_item_id: Option<&str>,
 ) -> Result<BuiltCustomXmlParts, String> {
+    if meta.meta_version == 0 || meta.meta_version > ONEDOC_META_VERSION {
+        return Err(format!(
+            "不支持的模板元数据版本 metaVersion={}",
+            meta.meta_version
+        ));
+    }
+    validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
     let profile_json = serde_json::to_string(&meta.profile)
         .map_err(|e| format!("序列化模板 Profile 元数据失败: {e}"))?;
     let mut item_xml = String::new();
@@ -573,6 +688,22 @@ pub fn build_custom_xml_parts_with_inherited_id(
             escape_xml_text(&diags_json)
         ));
     }
+    if let Some(ref skeleton) = meta.skeleton {
+        let skeleton_json =
+            serde_json::to_string(skeleton).map_err(|e| format!("序列化模板初始内容失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<skeletonJson>{}</skeletonJson>",
+            escape_xml_text(&skeleton_json)
+        ));
+    }
+    if let Some(ref snippets) = meta.snippets {
+        let snippets_json =
+            serde_json::to_string(snippets).map_err(|e| format!("序列化模板常用内容失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<snippetsJson>{}</snippetsJson>",
+            escape_xml_text(&snippets_json)
+        ));
+    }
 
     let explicit_item_id = meta
         .custom_xml_item_id
@@ -586,6 +717,8 @@ pub fn build_custom_xml_parts_with_inherited_id(
         ));
     }
     item_xml.push_str("</onedocTemplate>");
+    let item_xml_bytes = item_xml.into_bytes();
+    validate_custom_xml_extension_size(&item_xml_bytes)?;
 
     let guid = explicit_item_id.unwrap_or_else(|| derive_custom_xml_item_id(&meta.template_id));
     let props_xml = format!(
@@ -602,7 +735,7 @@ pub fn build_custom_xml_parts_with_inherited_id(
         .to_string();
 
     Ok(BuiltCustomXmlParts {
-        item_xml: item_xml.into_bytes(),
+        item_xml: item_xml_bytes,
         item_props_xml: props_xml.into_bytes(),
         item_rels_xml: item_rels_xml.into_bytes(),
     })

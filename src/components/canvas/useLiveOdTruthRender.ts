@@ -35,6 +35,7 @@ export interface UseLiveOdTruthRenderParams {
   odPath: string | null;
   workspacePath: string | null;
   nativeTemplateId?: string;
+  nativeShellHash?: string;
   headingNumberingMode?: string;
   targetCacheKey: string;
   docIdentityKey: string;
@@ -60,6 +61,7 @@ export function useLiveOdTruthRender({
   odPath,
   workspacePath,
   nativeTemplateId,
+  nativeShellHash,
   headingNumberingMode,
   targetCacheKey,
   docIdentityKey,
@@ -118,6 +120,7 @@ export function useLiveOdTruthRender({
     odPath,
     workspacePath,
     nativeTemplateId,
+    nativeShellHash,
     headingNumberingMode,
     isAgentRunning,
     corruptError,
@@ -133,6 +136,7 @@ export function useLiveOdTruthRender({
     odPath,
     workspacePath,
     nativeTemplateId,
+    nativeShellHash,
     headingNumberingMode,
     isAgentRunning,
     corruptError,
@@ -273,6 +277,9 @@ export function useLiveOdTruthRender({
           odPath: latest.odPath ?? undefined,
           ...(latest.nativeTemplateId
             ? { nativeTemplateId: latest.nativeTemplateId }
+            : {}),
+          ...(latest.nativeShellHash
+            ? { nativeShellHash: latest.nativeShellHash }
             : {}),
           ...(latest.headingNumberingMode
             ? { headingNumberingMode: latest.headingNumberingMode }

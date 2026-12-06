@@ -29,6 +29,7 @@ pub async fn write_od_file(
     source_od_path: Option<String>,
     fallback_assets: Option<BTreeMap<String, String>>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
 ) -> Result<OdSaveResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
@@ -47,13 +48,18 @@ pub async fn write_od_file(
             fallback_assets: fallback_assets.as_ref(),
             create_new: false,
         };
+        let target_path = Path::new(&path);
         let dotx_mode = resolve_od_dotx_write_mode(
             templates_dir.as_deref(),
             &template_snapshot.id,
             native_template_id.as_deref(),
-        );
+            native_shell_hash.as_deref(),
+            Some(target_path),
+            src_od.as_deref(),
+            false,
+        )?;
         od_format::write_od_file_with_template(
-            Path::new(&path),
+            target_path,
             &doc,
             &template_snapshot,
             &overrides,
@@ -75,6 +81,7 @@ pub async fn create_od_file(
     doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
     workspace_root: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
 ) -> Result<OdSaveResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
@@ -89,13 +96,18 @@ pub async fn create_od_file(
             fallback_assets: None,
             create_new: true,
         };
+        let target_path = Path::new(&path);
         let dotx_mode = resolve_od_dotx_write_mode(
             templates_dir.as_deref(),
             &template_snapshot.id,
             native_template_id.as_deref(),
-        );
+            native_shell_hash.as_deref(),
+            Some(target_path),
+            None,
+            true,
+        )?;
         od_format::write_od_file_with_template(
-            Path::new(&path),
+            target_path,
             &doc,
             &template_snapshot,
             &overrides,
@@ -107,6 +119,7 @@ pub async fn create_od_file(
     .map_err(|e| format!("新建 .od 文档任务失败: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_od_preview_base64_inner(
     templates_dir: Option<&Path>,
     doc: &DocDocument,
@@ -114,14 +127,20 @@ fn compile_od_preview_base64_inner(
     od_path: Option<&Path>,
     workspace_root: Option<&Path>,
     native_template_id: Option<&str>,
+    native_shell_hash: Option<&str>,
     heading_numbering_mode: Option<&str>,
 ) -> Result<String, String> {
     let assets_map = match od_path {
         Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
         _ => None,
     };
-    let native_dotx =
-        resolve_native_shell_for_export(templates_dir, &style.id, native_template_id, od_path)?;
+    let native_dotx = resolve_native_shell_for_export(
+        templates_dir,
+        &style.id,
+        native_template_id,
+        native_shell_hash,
+        od_path,
+    )?;
     let docx_bytes = if let Some(dotx_bytes) = native_dotx {
         let (bytes, _) = docx_compiler::compile_docx_with_native_shell_and_ledger(
             doc,
@@ -145,6 +164,7 @@ fn compile_od_preview_base64_inner(
     Ok(STANDARD.encode(docx_bytes))
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn compile_od_preview_base64(
     app: tauri::AppHandle,
@@ -153,6 +173,7 @@ pub async fn compile_od_preview_base64(
     od_path: Option<String>,
     workspace_root: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -172,6 +193,7 @@ pub async fn compile_od_preview_base64(
             od.as_deref(),
             ws.as_deref(),
             native_template_id.as_deref(),
+            native_shell_hash.as_deref(),
             heading_numbering_mode.as_deref(),
         )
     })
@@ -322,6 +344,7 @@ mod tests {
             &loaded.template_snapshot,
             Some(&od_path),
             Some(dir),
+            None,
             None,
             None,
         )

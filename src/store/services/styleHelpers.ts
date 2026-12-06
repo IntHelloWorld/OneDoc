@@ -4,6 +4,11 @@ import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
 } from "../../lib/style";
+import {
+  areSkeletonsEqual,
+  areSnippetsEqual,
+  computeFieldSchemaDiff,
+} from "../../lib/templatePayload";
 import type {
   DocStyleOverrides,
   DotxTemplateEntry,
@@ -101,7 +106,8 @@ export function computeTemplateUpgradeBanner(
   overrides: DocStyleOverrides,
   allStyles: StyleProfile[],
   dotxTemplates?: DotxTemplateEntry[],
-  currentNativeTemplate?: DotxTemplateEntry | null
+  currentNativeTemplate?: DotxTemplateEntry | null,
+  currentDocFields?: Record<string, string>
 ): TemplateUpgradeBanner | null {
   const matchedDotx = dotxTemplates?.find((d) => d.id === snapshot.id);
   const installed = allStyles.find((s) => s.id === snapshot.id) ?? matchedDotx?.profile;
@@ -110,13 +116,43 @@ export function computeTemplateUpgradeBanner(
   const snapFp = computeStyleFingerprint(normalizeProfileSchema(snapshot));
   const instFp = computeStyleFingerprint(normalizeProfileSchema(installed));
   const fpChanged = snapFp !== instFp;
+  const sameNativeDotx =
+    Boolean(matchedDotx) &&
+    Boolean(currentNativeTemplate) &&
+    matchedDotx!.id === currentNativeTemplate!.id;
   const shellChanged = Boolean(
-    matchedDotx &&
-      currentNativeTemplate &&
-      matchedDotx.id === currentNativeTemplate.id &&
-      matchedDotx.shellHash !== currentNativeTemplate.shellHash
+    sameNativeDotx && matchedDotx!.shellHash !== currentNativeTemplate!.shellHash
   );
-  if (!fpChanged && !shellChanged) return null;
+  const fieldDiff = sameNativeDotx
+    ? computeFieldSchemaDiff(
+        currentNativeTemplate!.fields,
+        matchedDotx!.fields,
+        currentDocFields
+      )
+    : undefined;
+  const hasFieldDiff = Boolean(
+    fieldDiff &&
+      (fieldDiff.added.length > 0 ||
+        fieldDiff.removed.length > 0 ||
+        fieldDiff.modified.length > 0)
+  );
+  const skeletonChanged = Boolean(
+    sameNativeDotx &&
+      !areSkeletonsEqual(currentNativeTemplate!.skeleton, matchedDotx!.skeleton)
+  );
+  const snippetsChanged = Boolean(
+    sameNativeDotx &&
+      !areSnippetsEqual(currentNativeTemplate!.snippets, matchedDotx!.snippets)
+  );
+  if (
+    !fpChanged &&
+    !shellChanged &&
+    !hasFieldDiff &&
+    !skeletonChanged &&
+    !snippetsChanged
+  ) {
+    return null;
+  }
 
   const conflicts = fpChanged
     ? detectTemplateUpgradeConflicts(snapshot, installed, overrides)
@@ -126,6 +162,9 @@ export function computeTemplateUpgradeBanner(
     templateName: installed.name,
     conflicts,
     ...(shellChanged ? { shellHashChanged: true } : {}),
+    ...(hasFieldDiff && fieldDiff ? { fieldDiff } : {}),
+    ...(skeletonChanged ? { skeletonChanged: true } : {}),
+    ...(snippetsChanged ? { snippetsChanged: true } : {}),
     ...(matchedDotx ? { dotxEntry: matchedDotx } : {}),
   };
 }

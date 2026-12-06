@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::document::DocBlock;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageSetup {
@@ -299,6 +301,27 @@ pub struct DotxMetadata {
     pub diagnostics: Option<Vec<TemplateFieldDiagnostic>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_xml_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton: Option<TemplateSkeleton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippets: Option<Vec<TemplateSnippet>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSkeleton {
+    pub version: u32,
+    pub blocks: Vec<DocBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSnippet {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub blocks: Vec<DocBlock>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -324,4 +347,88 @@ pub struct DotxTemplateEntry {
     pub fields: Option<Vec<TemplateFieldDef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Vec<TemplateFieldDiagnostic>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton: Option<TemplateSkeleton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippets: Option<Vec<TemplateSnippet>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateEditCopySessionInfo {
+    pub session_id: String,
+    pub template_id: String,
+    pub template_name: String,
+    pub base_shell_hash: String,
+    pub edit_copy_path: String,
+    pub initial_file_sha256: String,
+    pub initial_mtime_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateFieldModification {
+    pub key: String,
+    pub before: TemplateFieldDef,
+    pub after: TemplateFieldDef,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateFieldSchemaDiff {
+    pub added: Vec<TemplateFieldDef>,
+    pub removed: Vec<TemplateFieldDef>,
+    pub modified: Vec<TemplateFieldModification>,
+    pub affected_filled_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateReloadDiff {
+    pub session_id: String,
+    pub candidate_token: String,
+    pub template_id: String,
+    pub base_shell_hash: String,
+    pub candidate_shell_hash: String,
+    pub prefix_changed: bool,
+    pub suffix_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_kind_before: Option<TemplateSlotKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_kind_after: Option<TemplateSlotKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_flow_before: Option<TemplateSlotFlowMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_flow_after: Option<TemplateSlotFlowMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix_flow_before: Option<TemplateSlotFlowMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix_flow_after: Option<TemplateSlotFlowMode>,
+    pub style_changed: bool,
+    pub style_diff_summary: Vec<String>,
+    pub field_diff: TemplateFieldSchemaDiff,
+    pub skeleton_changed: bool,
+    pub snippets_changed: bool,
+    pub warnings: Vec<String>,
+    pub candidate_entry: DotxTemplateEntry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAsTemplateRequest {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub category: String,
+    pub style_profile: StyleProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_od_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_native_template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_native_shell_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_skeleton_blocks: Option<Vec<DocBlock>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_snippets: Option<Vec<TemplateSnippet>>,
 }

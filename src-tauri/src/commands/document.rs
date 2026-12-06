@@ -14,6 +14,7 @@ async fn export_docx_inner(
     workspace_root: Option<String>,
     od_path: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
@@ -34,6 +35,7 @@ async fn export_docx_inner(
             templates_dir.as_deref(),
             &style.id,
             native_template_id.as_deref(),
+            native_shell_hash.as_deref(),
             od_file,
         )?;
         if let Some(dotx_bytes) = native_dotx {
@@ -70,6 +72,7 @@ pub async fn export_docx(
     workspace_root: Option<String>,
     od_path: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -81,6 +84,7 @@ pub async fn export_docx(
         workspace_root,
         od_path,
         native_template_id,
+        native_shell_hash,
         heading_numbering_mode,
     )
     .await
@@ -97,6 +101,7 @@ pub async fn export_pdf(
     html_content: Option<String>,
     od_path: Option<String>,
     native_template_id: Option<String>,
+    native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<PdfExportResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -110,6 +115,7 @@ pub async fn export_pdf(
             templates_dir.as_deref(),
             &style.id,
             native_template_id.as_deref(),
+            native_shell_hash.as_deref(),
             od_file,
         )?;
         pdf_exporter::export_pdf_with_shell(
@@ -392,6 +398,7 @@ mod tests {
             style,
             out_docx.to_string_lossy().to_string(),
             Some(tmp.path().to_string_lossy().to_string()),
+            None,
             None,
             None,
             None,

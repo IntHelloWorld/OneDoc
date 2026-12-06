@@ -45,43 +45,94 @@ pub(crate) fn resolve_native_shell_for_export(
     templates_dir: Option<&Path>,
     style_id: &str,
     native_template_id: Option<&str>,
+    expected_shell_hash: Option<&str>,
     od_path: Option<&Path>,
 ) -> Result<Option<Vec<u8>>, String> {
-    template_pkg::resolve_native_shell_bytes(templates_dir, style_id, native_template_id, || {
-        od_path
-            .filter(|p| p.is_file())
-            .and_then(|p| od_format::load_od_template_dotx(p).ok().flatten())
-    })
+    template_pkg::resolve_native_shell_bytes_pinned(
+        templates_dir,
+        style_id,
+        native_template_id,
+        expected_shell_hash,
+        || match od_path.filter(|p| p.is_file()) {
+            Some(p) => od_format::load_od_template_dotx(p),
+            None => Ok(None),
+        },
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_od_dotx_write_mode(
     templates_dir: Option<&Path>,
     snapshot_id: &str,
     native_template_id: Option<&str>,
-) -> OwnedOdDotxWrite {
+    native_shell_hash: Option<&str>,
+    target_od_path: Option<&Path>,
+    source_od_path: Option<&Path>,
+    create_new: bool,
+) -> Result<OwnedOdDotxWrite, String> {
     if let Some(raw) = native_template_id {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return OwnedOdDotxWrite::Clear;
+        if raw.trim().is_empty() {
+            return Ok(OwnedOdDotxWrite::Clear);
         }
-        if let Some(dir) = templates_dir {
-            if let Ok(Some(bytes)) = template_pkg::load_dotx_bytes(dir, trimmed) {
-                return OwnedOdDotxWrite::Embed(bytes);
-            }
-        }
-        return OwnedOdDotxWrite::InheritExisting;
     }
 
-    if let Some(dir) = templates_dir {
-        if let Ok(Some(bytes)) = template_pkg::load_dotx_bytes(dir, snapshot_id) {
-            if let Ok(entry) = template_pkg::read_dotx_entry_from_bytes(&bytes) {
-                if entry.source_kind == "external_dotx" {
-                    return OwnedOdDotxWrite::Embed(bytes);
+    let explicit_native_id = native_template_id.map(str::trim).filter(|s| !s.is_empty());
+    let target_id = explicit_native_id.unwrap_or_else(|| snapshot_id.trim());
+    if target_id.is_empty() {
+        return Ok(OwnedOdDotxWrite::InheritExisting);
+    }
+
+    let desired_hash = native_shell_hash
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+
+    if !create_new {
+        let embedded_cand = target_od_path
+            .filter(|p| p.is_file())
+            .or_else(|| source_od_path.filter(|p| p.is_file()));
+        if let Some(od_file) = embedded_cand {
+            if let Some(embedded_bytes) = od_format::load_od_template_dotx(od_file)? {
+                if let Ok(embedded_entry) =
+                    template_pkg::read_dotx_entry_from_bytes(&embedded_bytes)
+                {
+                    if embedded_entry.id == target_id {
+                        match desired_hash.as_deref() {
+                            None => return Ok(OwnedOdDotxWrite::InheritExisting),
+                            Some(exp) if embedded_entry.shell_hash.eq_ignore_ascii_case(exp) => {
+                                return Ok(OwnedOdDotxWrite::InheritExisting);
+                            }
+                            Some(upgraded_hash) => {
+                                let exact_bytes = template_pkg::resolve_native_shell_bytes_pinned(
+                                    templates_dir,
+                                    snapshot_id,
+                                    native_template_id,
+                                    Some(upgraded_hash),
+                                    || Ok(None),
+                                )?
+                                .ok_or_else(|| {
+                                    "未找到已确认升级的母版快照，无法更新文档内嵌模板".to_string()
+                                })?;
+                                return Ok(OwnedOdDotxWrite::Embed(exact_bytes));
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    OwnedOdDotxWrite::InheritExisting
+
+    let resolved = template_pkg::resolve_native_shell_bytes_pinned(
+        templates_dir,
+        snapshot_id,
+        native_template_id,
+        desired_hash.as_deref(),
+        || Ok(None),
+    )?;
+    match resolved {
+        Some(bytes) => Ok(OwnedOdDotxWrite::Embed(bytes)),
+        None => Ok(OwnedOdDotxWrite::InheritExisting),
+    }
 }
 
 #[tauri::command]
@@ -183,7 +234,7 @@ fn list_dotx_templates_inner(
         .collect();
     files.sort();
 
-    let fallback = preset_gov_gbt9704();
+    // Strictly read-only listing: parse entries directly without rewriting templates_dir/*.dotx.
     let mut entries = Vec::new();
     for path in files {
         let Ok(meta_fs) = fs::metadata(&path) else {
@@ -195,26 +246,8 @@ fn list_dotx_templates_inner(
         let Ok(raw_bytes) = fs::read(&path) else {
             continue;
         };
-        let hint = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("template");
-        match docx_inspector::import_or_refresh_dotx_package(
-            &raw_bytes,
-            &fallback,
-            hint,
-            Some(templates_dir),
-            Some(&path),
-            None,
-        ) {
-            Ok((clean_bytes, entry)) => {
-                if entry.shell_refreshed == Some(true) {
-                    let _ =
-                        template_pkg::save_dotx_template(templates_dir, &entry.id, &clean_bytes);
-                }
-                entries.push(entry);
-            }
-            Err(_) => continue,
+        if let Ok(entry) = template_pkg::read_dotx_entry_from_bytes(&raw_bytes) {
+            entries.push(entry);
         }
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
@@ -284,6 +317,12 @@ async fn import_dotx_template_inner(
             name_override.as_deref(),
         )?;
         template_pkg::save_dotx_template(&templates_dir_owned, &entry.id, &clean_bytes)?;
+        template_pkg::pin_dotx_snapshot(
+            &templates_dir_owned,
+            &entry.id,
+            &entry.shell_hash,
+            &clean_bytes,
+        )?;
         Ok(entry)
     })
     .await
@@ -342,6 +381,12 @@ pub async fn install_embedded_dotx_from_od(
         if existing.is_none() || overwrite.unwrap_or(true) {
             template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
         }
+        template_pkg::pin_dotx_snapshot(
+            &templates_dir,
+            &entry.id,
+            &entry.shell_hash,
+            &clean_bytes,
+        )?;
         Ok(entry)
     })
     .await
@@ -372,7 +417,14 @@ pub async fn update_dotx_heading_numbering_mode(
         }
         let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
         template_pkg::save_dotx_template(&templates_dir, &template_id, &clean_bytes)?;
-        template_pkg::read_dotx_entry_from_bytes(&clean_bytes)
+        let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+        template_pkg::pin_dotx_snapshot(
+            &templates_dir,
+            &entry.id,
+            &entry.shell_hash,
+            &clean_bytes,
+        )?;
+        Ok(entry)
     })
     .await
     .map_err(|e| format!("更新母版标题编号策略失败: {e}"))?
@@ -421,12 +473,18 @@ mod tests {
             "custom-ods-1",
             Some("custom-ods-1"),
             None,
+            None,
         )
         .unwrap();
         assert!(resolved_explicit.is_some());
-        let resolved_optout =
-            resolve_native_shell_for_export(Some(&templates_dir), "custom-ods-1", Some(""), None)
-                .unwrap();
+        let resolved_optout = resolve_native_shell_for_export(
+            Some(&templates_dir),
+            "custom-ods-1",
+            Some(""),
+            None,
+            None,
+        )
+        .unwrap();
         assert!(resolved_optout.is_none());
     }
 
@@ -486,5 +544,103 @@ mod tests {
                 .expect("ZIP-disguised .doc template import should succeed");
         assert_eq!(entry.name, "高校报告模板");
         assert!(templates_dir.join(format!("{}.dotx", entry.id)).is_file());
+        assert!(template_pkg::load_pinned_dotx_snapshot(
+            &templates_dir,
+            &entry.id,
+            &entry.shell_hash
+        )
+        .unwrap()
+        .is_some());
+    }
+
+    #[test]
+    fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
+        let tmp = TempTestDir::new("onedoc_cmd_style_pin_ro");
+        let styles_dir = tmp.path().join("styles");
+        let templates_dir = tmp.path().join("templates");
+        fs::create_dir_all(&styles_dir).unwrap();
+        fs::create_dir_all(&templates_dir).unwrap();
+
+        let p1 = preset_gov_gbt9704();
+        let seed = docx_compiler::build_builtin_shell_seed(&p1).unwrap();
+        let bytes_v1 =
+            template_pkg::build_builtin_dotx_from_parts(seed, "external_dotx", None).unwrap();
+        let entry_v1 = template_pkg::read_dotx_entry_from_bytes(&bytes_v1).unwrap();
+        let dotx_path = templates_dir.join(format!("{}.dotx", entry_v1.id));
+        fs::write(&dotx_path, &bytes_v1).unwrap();
+
+        let mut p2 = p1.clone();
+        p2.typography.body.size_pt = 18.0;
+        let seed2 = docx_compiler::build_builtin_shell_seed(&p2).unwrap();
+        let bytes_v2 =
+            template_pkg::build_builtin_dotx_from_parts(seed2, "external_dotx", None).unwrap();
+        let entry_v2 = template_pkg::read_dotx_entry_from_bytes(&bytes_v2).unwrap();
+        assert_ne!(entry_v1.shell_hash, entry_v2.shell_hash);
+
+        let od_path = tmp.path().join("doc.od");
+        let doc = crate::models::DocDocument {
+            id: "doc-ro".to_string(),
+            title: "T".to_string(),
+            style_profile_id: entry_v1.id.clone(),
+            blocks: Vec::new(),
+            fields: None,
+            updated_at: "2026-12-06T00:00:00Z".to_string(),
+        };
+        od_format::write_od_file_with_template(
+            &od_path,
+            &doc,
+            &p1,
+            &Default::default(),
+            &od_format::OdWriteOptions {
+                existing_or_workspace_root: None,
+                source_od_path: None,
+                fallback_assets: None,
+                create_new: true,
+            },
+            od_format::OdTemplateDotxWrite::Embed(&bytes_v1),
+        )
+        .unwrap();
+
+        fs::write(&dotx_path, &bytes_v2).unwrap();
+        let before_disk = fs::read(&dotx_path).unwrap();
+        let listed = list_dotx_templates_inner(&styles_dir, &templates_dir).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(fs::read(&dotx_path).unwrap(), before_disk);
+
+        let mode_keep = resolve_od_dotx_write_mode(
+            Some(&templates_dir),
+            &entry_v1.id,
+            Some(&entry_v1.id),
+            Some(&entry_v1.shell_hash),
+            Some(&od_path),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(mode_keep, OwnedOdDotxWrite::InheritExisting));
+
+        let mode_upgrade = resolve_od_dotx_write_mode(
+            Some(&templates_dir),
+            &entry_v1.id,
+            Some(&entry_v1.id),
+            Some(&entry_v2.shell_hash),
+            Some(&od_path),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(mode_upgrade, OwnedOdDotxWrite::Embed(ref b) if b == &bytes_v2));
+
+        let mode_clear = resolve_od_dotx_write_mode(
+            Some(&templates_dir),
+            "classic",
+            Some(""),
+            None,
+            Some(&od_path),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(mode_clear, OwnedOdDotxWrite::Clear));
     }
 }

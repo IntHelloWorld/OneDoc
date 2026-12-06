@@ -103,6 +103,7 @@ export function LiveOdDocxPreview({
     styleVersion: styleFingerprint,
     assetsKey,
     nativeTemplateId,
+    nativeShellHash,
     headingNumberingMode,
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
@@ -119,6 +120,7 @@ export function LiveOdDocxPreview({
     odPath,
     workspacePath,
     nativeTemplateId,
+    nativeShellHash,
     headingNumberingMode,
     targetCacheKey,
     docIdentityKey,
@@ -136,6 +138,7 @@ export function LiveOdDocxPreview({
     odPath,
     workspacePath,
     nativeTemplateId,
+    nativeShellHash,
     headingNumberingMode,
     contentFingerprint,
     styleFingerprint,

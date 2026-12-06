@@ -299,6 +299,7 @@ export interface RenderDocxPdfRequest {
   workspaceRoot?: string;
   odPath?: string;
   nativeTemplateId?: string;
+  nativeShellHash?: string;
   headingNumberingMode?: string;
   markup?: RenderMarkupMode;
   fields?: RenderFieldsMode;

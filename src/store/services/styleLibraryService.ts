@@ -469,13 +469,17 @@ export function createStyleLibraryActions(
               state.docOverrides,
               allStyles,
               list,
-              state.activeNativeTemplate
+              state.activeNativeTemplate,
+              state.document.fields
             )
           : state.templateUpgradeBanner;
+      const shouldSyncSameHash =
+        state.activeNativeTemplate?.id === entry.id &&
+        state.activeNativeTemplate.shellHash === entry.shellHash;
       set({
         dotxTemplates: list,
         templateUpgradeBanner: banner,
-        ...(state.activeNativeTemplate?.id === entry.id
+        ...(shouldSyncSameHash
           ? {
               activeNativeTemplate: entry,
               styleVersion: state.styleVersion + 1,
@@ -539,17 +543,35 @@ export function createStyleLibraryActions(
       }
     }
     if (updated) {
-      set((state) => ({
-        dotxTemplates: state.dotxTemplates.map((d) =>
+      set((state) => {
+        const nextList = state.dotxTemplates.map((d) =>
           d.id === templateId ? updated! : d
-        ),
-        activeNativeTemplate:
-          state.activeNativeTemplate?.id === templateId
-            ? updated
-            : state.activeNativeTemplate,
-        pendingDoubleNumbering: null,
-        styleVersion: state.styleVersion + 1,
-      }));
+        );
+        const shouldSyncSameHash =
+          state.activeNativeTemplate?.id === templateId &&
+          state.activeNativeTemplate.shellHash === updated.shellHash;
+        const nextActiveNative = shouldSyncSameHash
+          ? updated
+          : state.activeNativeTemplate;
+        const banner =
+          state.activeFileKind === "od"
+            ? computeTemplateUpgradeBanner(
+                state.templateSnapshot,
+                state.docOverrides,
+                state.getAllStyles(),
+                nextList,
+                nextActiveNative,
+                state.document.fields
+              )
+            : state.templateUpgradeBanner;
+        return {
+          dotxTemplates: nextList,
+          activeNativeTemplate: nextActiveNative,
+          templateUpgradeBanner: banner,
+          pendingDoubleNumbering: null,
+          styleVersion: state.styleVersion + 1,
+        };
+      });
       get().showToast(
         "success",
         mode === "native"

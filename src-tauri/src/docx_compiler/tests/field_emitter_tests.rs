@@ -31,7 +31,6 @@ fn t4_wps_5run_rpr_propagation_static_unlink_and_clean_custom_props() {
     let custom_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" \
 xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
-<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"2\" name=\"onedocTemplateId\"><vt:lpwstr>secret-id</vt:lpwstr></property>\
 <property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"3\" name=\"onedocShellHash\"><vt:lpwstr>deadbeef</vt:lpwstr></property>\
 <property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"4\" name=\"shellHash\"><vt:lpwstr>cafebabe</vt:lpwstr></property>\
 <property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"5\" name=\"CompanyLegacy\"><vt:lpwstr>KeepLegacy</vt:lpwstr></property>\
@@ -143,7 +142,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
     let internal_only = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" \
 xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
-<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"2\" name=\"onedocTemplateId\"><vt:lpwstr>only-internal</vt:lpwstr></property>\
+<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"2\" name=\"onedocShellHash\"><vt:lpwstr>only-internal</vt:lpwstr></property>\
 </Properties>";
     let raw_internal = write_test_dotx(&[
         (
@@ -181,6 +180,8 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
                 fields: None,
                 diagnostics: None,
                 custom_xml_item_id: None,
+                skeleton: None,
+                snippets: None,
             },
         )
         .unwrap(),

@@ -20,12 +20,16 @@ export async function writeOdFile(
   workspaceRoot?: string | null,
   sourceOdPath?: string | null,
   fallbackAssets?: Record<string, string> | null,
-  opts?: { createNew?: boolean; nativeTemplateId?: string }
+  opts?: { createNew?: boolean; nativeTemplateId?: string; nativeShellHash?: string }
 ): Promise<OdSaveResult> {
-  const nativeExtra =
-    opts?.nativeTemplateId !== undefined
+  const nativeExtra = {
+    ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
-      : {};
+      : {}),
+    ...(opts?.nativeShellHash !== undefined
+      ? { nativeShellHash: opts.nativeShellHash }
+      : {}),
+  };
   if (opts?.createNew) {
     return invoke<OdSaveResult>("create_od_file", {
       path,
@@ -53,7 +57,11 @@ export async function compileOdPreviewBase64(
   style: StyleProfile,
   odPath?: string | null,
   workspaceRoot?: string | null,
-  opts?: { nativeTemplateId?: string; headingNumberingMode?: string }
+  opts?: {
+    nativeTemplateId?: string;
+    nativeShellHash?: string;
+    headingNumberingMode?: string;
+  }
 ): Promise<string> {
   return invoke<string>("compile_od_preview_base64", {
     doc,
@@ -62,6 +70,9 @@ export async function compileOdPreviewBase64(
     workspaceRoot: workspaceRoot ?? null,
     ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
+      : {}),
+    ...(opts?.nativeShellHash !== undefined
+      ? { nativeShellHash: opts.nativeShellHash }
       : {}),
     ...(opts?.headingNumberingMode !== undefined
       ? { headingNumberingMode: opts.headingNumberingMode }
@@ -93,7 +104,11 @@ export async function exportDocx(
   outputPath: string,
   workspaceRoot?: string | null,
   odPath?: string | null,
-  opts?: { nativeTemplateId?: string; headingNumberingMode?: string }
+  opts?: {
+    nativeTemplateId?: string;
+    nativeShellHash?: string;
+    headingNumberingMode?: string;
+  }
 ): Promise<string> {
   return invoke<string>("export_docx", {
     doc,
@@ -103,6 +118,9 @@ export async function exportDocx(
     odPath: odPath ?? null,
     ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
+      : {}),
+    ...(opts?.nativeShellHash !== undefined
+      ? { nativeShellHash: opts.nativeShellHash }
       : {}),
     ...(opts?.headingNumberingMode !== undefined
       ? { headingNumberingMode: opts.headingNumberingMode }
@@ -117,7 +135,11 @@ export async function exportDocxRedline(
   outputPath: string,
   author?: string,
   odPath?: string | null,
-  opts?: { nativeTemplateId?: string; headingNumberingMode?: string }
+  opts?: {
+    nativeTemplateId?: string;
+    nativeShellHash?: string;
+    headingNumberingMode?: string;
+  }
 ): Promise<string> {
   return invoke<string>("export_docx_redline", {
     baseDoc,
@@ -128,6 +150,9 @@ export async function exportDocxRedline(
     odPath: odPath ?? null,
     ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
+      : {}),
+    ...(opts?.nativeShellHash !== undefined
+      ? { nativeShellHash: opts.nativeShellHash }
       : {}),
     ...(opts?.headingNumberingMode !== undefined
       ? { headingNumberingMode: opts.headingNumberingMode }
@@ -142,7 +167,11 @@ export async function exportPdf(
   workspaceRoot?: string | null,
   htmlContent?: string | null,
   odPath?: string | null,
-  opts?: { nativeTemplateId?: string; headingNumberingMode?: string }
+  opts?: {
+    nativeTemplateId?: string;
+    nativeShellHash?: string;
+    headingNumberingMode?: string;
+  }
 ): Promise<PdfExportResult> {
   return invoke<PdfExportResult>("export_pdf", {
     doc,
@@ -153,6 +182,9 @@ export async function exportPdf(
     odPath: odPath ?? null,
     ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
+      : {}),
+    ...(opts?.nativeShellHash !== undefined
+      ? { nativeShellHash: opts.nativeShellHash }
       : {}),
     ...(opts?.headingNumberingMode !== undefined
       ? { headingNumberingMode: opts.headingNumberingMode }

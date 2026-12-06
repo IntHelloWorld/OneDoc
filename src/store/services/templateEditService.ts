@@ -1,0 +1,446 @@
+import { cloneStyleProfile } from "../../presets/stylePresets";
+import {
+  isEditableDocumentKind,
+  isNonSemanticDocument,
+} from "../../lib/docUtils";
+import {
+  applyStyleOverrides,
+  detectTemplateUpgradeConflicts,
+  diffStyleToOverrides,
+} from "../../lib/style";
+import {
+  cloneBlocksWithFreshIds,
+  validateBlocksForTemplatePayload,
+} from "../../lib/templatePayload";
+import {
+  cancelDotxEditCopy,
+  commitDotxUpgrade,
+  exportDotxEditCopy,
+  isTauriRuntime,
+  reloadDotxEditCopy,
+  saveDocumentAsDotxTemplate,
+  updateDotxTemplatePayload,
+} from "../../lib/tauri";
+import type {
+  DotxTemplateEntry,
+  SaveAsTemplateRequest,
+  TemplateEditCopySessionInfo,
+  TemplateReloadDiff,
+  TemplateSkeleton,
+  TemplateSnippet,
+} from "../../types/style";
+import type {
+  AppState,
+  StoreGet,
+  StoreSet,
+  WorkspaceRuntimeContext,
+} from "../types";
+import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
+import { deriveDocumentRepresentations } from "./documentHelpers";
+import {
+  IDENTITY_OVERRIDE_POINTERS,
+  computeTemplateUpgradeBanner,
+  deriveEffectiveStyle,
+  filterDocumentOverrides,
+  normalizeProfileSchema,
+} from "./styleHelpers";
+
+export type TemplateEditActions = Pick<
+  AppState,
+  | "setSaveAsTemplateModalOpen"
+  | "startEditDotxInWord"
+  | "reloadDotxEditCopySession"
+  | "confirmDotxUpgradeDiff"
+  | "cancelPendingTemplateReload"
+  | "cancelActiveEditCopySession"
+  | "updateDotxPayload"
+  | "saveCurrentDocAsDotxTemplate"
+  | "insertTemplateSnippet"
+>;
+
+export function createTemplateEditActions(
+  set: StoreSet,
+  get: StoreGet,
+  _ctx: WorkspaceRuntimeContext
+): TemplateEditActions {
+  return {
+    setSaveAsTemplateModalOpen: (open) => set({ saveAsTemplateModalOpen: open }),
+
+    startEditDotxInWord: async (explicitTemplateId) => {
+      if (!isTauriRuntime()) {
+        get().showToast("info", "请在 Tauri 桌面端中使用 Word/WPS 编辑固定区");
+        return null;
+      }
+      const state = get();
+      const targetId =
+        explicitTemplateId?.trim() ||
+        state.activeNativeTemplate?.id ||
+        state.activeStyleId;
+      const matched =
+        (state.activeNativeTemplate?.id === targetId
+          ? state.activeNativeTemplate
+          : null) ??
+        state.dotxTemplates.find((d) => d.id === targetId) ??
+        null;
+      if (!matched) {
+        get().showToast(
+          "error",
+          "请先绑定或安装 Word 原生母版 (.dotx) 后再编辑固定区"
+        );
+        return null;
+      }
+      const odPath =
+        state.activeFileKind === "od" &&
+        state.activeNativeTemplate?.id === targetId
+          ? state.activeFilePath
+          : null;
+      try {
+        const info: TemplateEditCopySessionInfo = await exportDotxEditCopy(
+          targetId,
+          {
+            odPath,
+            expectedShellHash: matched.shellHash,
+            openExternally: true,
+          }
+        );
+        set({ activeEditCopySession: info, pendingTemplateReloadDiff: null });
+        get().showToast(
+          "info",
+          "已导出可编辑副本并在外部应用中打开；修改保存并关闭后，请返回点击「重新读取」"
+        );
+        return info;
+      } catch (err) {
+        get().showToast("error", `导出模板编辑副本失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    reloadDotxEditCopySession: async () => {
+      if (!isTauriRuntime()) {
+        get().showToast("info", "请在 Tauri 桌面端中重新读取编辑副本");
+        return null;
+      }
+      const session = get().activeEditCopySession;
+      if (!session) {
+        get().showToast("info", "当前没有进行中的模板编辑副本会话");
+        return null;
+      }
+      try {
+        const currentFields = get().document.fields;
+        const diff: TemplateReloadDiff = await reloadDotxEditCopy(
+          session.sessionId,
+          currentFields
+        );
+        if (get().activeEditCopySession?.sessionId !== session.sessionId) {
+          return null;
+        }
+        set({ pendingTemplateReloadDiff: diff });
+        return diff;
+      } catch (err) {
+        get().showToast("error", `重新读取编辑副本失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    confirmDotxUpgradeDiff: async (resolutions) => {
+      const stateBefore = get();
+      const diff = stateBefore.pendingTemplateReloadDiff;
+      if (!diff) return null;
+
+      const beforeDocId = stateBefore.document.id;
+      const beforePath = stateBefore.activeFilePath;
+
+      try {
+        const upgraded: DotxTemplateEntry = await commitDotxUpgrade(
+          diff.sessionId,
+          diff.candidateToken,
+          diff.baseShellHash,
+          true
+        );
+
+        const latest = get();
+        const nextDotxTemplates = [
+          ...latest.dotxTemplates.filter((d) => d.id !== upgraded.id),
+          upgraded,
+        ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+
+        const sameDocStillBound =
+          latest.document.id === beforeDocId &&
+          latest.activeFilePath === beforePath &&
+          (latest.templateSnapshot.id === upgraded.id ||
+            latest.activeNativeTemplate?.id === upgraded.id);
+
+        if (!sameDocStillBound) {
+          set({
+            dotxTemplates: nextDotxTemplates,
+            activeEditCopySession: null,
+            pendingTemplateReloadDiff: null,
+            styleVersion: latest.styleVersion + 1,
+          });
+          get().showToast(
+            "success",
+            `已确认升级本机母版「${upgraded.name}」（其他文档保持原快照直至手动同步）`
+          );
+          return upgraded;
+        }
+
+        const nextSnap = cloneStyleProfile(
+          normalizeProfileSchema(upgraded.profile)
+        );
+        const conflicts = detectTemplateUpgradeConflicts(
+          latest.templateSnapshot,
+          nextSnap,
+          latest.docOverrides
+        );
+        const candidateOverrides = { ...latest.docOverrides };
+        for (const c of conflicts) {
+          const choice = resolutions?.[c.pointer] ?? "override";
+          if (choice === "template") {
+            delete candidateOverrides[c.pointer];
+          }
+        }
+        const probe = applyStyleOverrides(nextSnap, candidateOverrides);
+        const orphanSet = new Set(probe.orphanPointers);
+        const pruned: typeof candidateOverrides = {};
+        for (const [k, v] of Object.entries(candidateOverrides)) {
+          if (!orphanSet.has(k) && !IDENTITY_OVERRIDE_POINTERS.has(k)) {
+            pruned[k] = v;
+          }
+        }
+        const minimalOverrides = filterDocumentOverrides(
+          diffStyleToOverrides(
+            nextSnap,
+            deriveEffectiveStyle(nextSnap, pruned)
+          )
+        );
+        const nextEffective = deriveEffectiveStyle(nextSnap, minimalOverrides);
+
+        const kind = latest.activeFileKind;
+        const skipDocMutation = isNonSemanticDocument(kind, latest.activeFileName);
+        // Preserve 100% of customer blocks and filled fields on upgrade.
+        const repr = skipDocMutation
+          ? { rawText: latest.rawText, odDocXml: latest.odDocXml }
+          : deriveDocumentRepresentations({
+              doc: latest.document,
+              kind,
+              fileName: latest.activeFileName,
+              activeStyle: nextEffective,
+              prevRawText: latest.rawText,
+              overrideRawText: latest.rawText,
+            });
+
+        set({
+          dotxTemplates: nextDotxTemplates,
+          templateSnapshot: nextSnap,
+          activeNativeTemplate: upgraded,
+          activeStyleId: upgraded.id,
+          docOverrides: minimalOverrides,
+          effectiveStyle: nextEffective,
+          odDocXml: repr.odDocXml,
+          rawText: repr.rawText,
+          templateUpgradeBanner: null,
+          activeEditCopySession: null,
+          pendingTemplateReloadDiff: null,
+          styleVersion: latest.styleVersion + 1,
+          ...(!skipDocMutation ? { editRevision: latest.editRevision + 1 } : {}),
+          isDirty:
+            !skipDocMutation && isEditableDocumentKind(kind)
+              ? true
+              : latest.isDirty,
+        });
+        if (!skipDocMutation) {
+          scheduleAutoSaveIfNeeded(get);
+        }
+        get().showToast(
+          "success",
+          `已确认升级母版「${upgraded.name}」，正文内容与已填写字段已完整保留`
+        );
+        return upgraded;
+      } catch (err) {
+        get().showToast("error", `提交母版升级失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    cancelPendingTemplateReload: async () => {
+      const sessionId =
+        get().pendingTemplateReloadDiff?.sessionId ??
+        get().activeEditCopySession?.sessionId ??
+        null;
+      set({ pendingTemplateReloadDiff: null, activeEditCopySession: null });
+      if (sessionId && isTauriRuntime()) {
+        try {
+          await cancelDotxEditCopy(sessionId);
+        } catch {
+          // ignore cleanup failures
+        }
+      }
+      get().showToast("info", "已取消本次母版升级，原版本快照保持不变");
+    },
+
+    cancelActiveEditCopySession: async () => {
+      const sessionId = get().activeEditCopySession?.sessionId ?? null;
+      set({ pendingTemplateReloadDiff: null, activeEditCopySession: null });
+      if (sessionId && isTauriRuntime()) {
+        try {
+          await cancelDotxEditCopy(sessionId);
+        } catch {
+          // ignore cleanup failures
+        }
+      }
+    },
+
+    updateDotxPayload: async (params: {
+      templateId: string;
+      skeleton?: TemplateSkeleton;
+      clearSkeleton?: boolean;
+      snippets?: TemplateSnippet[];
+      clearSnippets?: boolean;
+    }) => {
+      if (params.skeleton) {
+        const err = validateBlocksForTemplatePayload(
+          params.skeleton.blocks,
+          "新建时的初始内容"
+        );
+        if (err) {
+          get().showToast("error", err);
+          return null;
+        }
+      }
+      if (params.snippets) {
+        for (const snip of params.snippets) {
+          const err = validateBlocksForTemplatePayload(
+            snip.blocks,
+            `常用内容「${snip.title}」`
+          );
+          if (err) {
+            get().showToast("error", err);
+            return null;
+          }
+        }
+      }
+      if (!isTauriRuntime()) {
+        get().showToast("info", "请在 Tauri 桌面端中保存模板扩展内容");
+        return null;
+      }
+      try {
+        const updated = await updateDotxTemplatePayload(params);
+        const latest = get();
+        const nextList = [
+          ...latest.dotxTemplates.filter((d) => d.id !== updated.id),
+          updated,
+        ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+        const shouldSyncSameHash =
+          latest.activeNativeTemplate?.id === updated.id &&
+          latest.activeNativeTemplate.shellHash === updated.shellHash;
+        const nextActiveNative = shouldSyncSameHash
+          ? updated
+          : latest.activeNativeTemplate;
+        const nextBanner =
+          latest.activeFileKind === "od"
+            ? computeTemplateUpgradeBanner(
+                latest.templateSnapshot,
+                latest.docOverrides,
+                latest.getAllStyles(),
+                nextList,
+                nextActiveNative,
+                latest.document.fields
+              )
+            : latest.templateUpgradeBanner;
+        set({
+          dotxTemplates: nextList,
+          activeNativeTemplate: nextActiveNative,
+          templateUpgradeBanner: nextBanner,
+          styleVersion: latest.styleVersion + 1,
+        });
+        get().showToast("success", `已保存模板「${updated.name}」的复用内容`);
+        return updated;
+      } catch (err) {
+        get().showToast("error", `保存模板复用内容失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    saveCurrentDocAsDotxTemplate: async (request: SaveAsTemplateRequest) => {
+      if (request.includeSkeletonBlocks) {
+        const err = validateBlocksForTemplatePayload(
+          request.includeSkeletonBlocks,
+          "新建时的初始内容"
+        );
+        if (err) {
+          get().showToast("error", err);
+          return null;
+        }
+      }
+      if (request.includeSnippets) {
+        for (const snip of request.includeSnippets) {
+          const err = validateBlocksForTemplatePayload(
+            snip.blocks,
+            `常用内容「${snip.title}」`
+          );
+          if (err) {
+            get().showToast("error", err);
+            return null;
+          }
+        }
+      }
+      if (!isTauriRuntime()) {
+        get().showToast("info", "请在 Tauri 桌面端中另存为 .dotx 模板");
+        return null;
+      }
+      try {
+        const created = await saveDocumentAsDotxTemplate(request);
+        const latest = get();
+        const nextList = [
+          ...latest.dotxTemplates.filter((d) => d.id !== created.id),
+          created,
+        ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+        set({
+          dotxTemplates: nextList,
+          saveAsTemplateModalOpen: false,
+          styleVersion: latest.styleVersion + 1,
+        });
+        get().showToast(
+          "success",
+          `已将当前文档结构另存为模板「${created.name}」`
+        );
+        return created;
+      } catch (err) {
+        get().showToast("error", `另存为文档模板失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    insertTemplateSnippet: (snippet) => {
+      const err = validateBlocksForTemplatePayload(
+        snippet.blocks,
+        `常用内容「${snippet.title}」`
+      );
+      if (err) {
+        get().showToast("error", err);
+        return false;
+      }
+      const cloned = cloneBlocksWithFreshIds(snippet.blocks, "snip");
+      if (cloned.length === 0) {
+        get().showToast("info", `常用内容「${snippet.title}」为空`);
+        return false;
+      }
+      const curDoc = get().document;
+      const selected = get().selectedBlockIds;
+      let insertIdx = curDoc.blocks.length;
+      if (selected.length > 0) {
+        const lastSelected = selected[selected.length - 1];
+        const foundIdx = curDoc.blocks.findIndex((b) => b.id === lastSelected);
+        if (foundIdx >= 0) {
+          insertIdx = foundIdx + 1;
+        }
+      }
+      const nextBlocks = [...curDoc.blocks];
+      nextBlocks.splice(insertIdx, 0, ...cloned);
+      get().updateDocument({ ...curDoc, blocks: nextBlocks }, true);
+      set({ selectedBlockIds: [cloned[0].id] });
+      get().showToast("success", `已插入常用内容「${snippet.title}」`);
+      return true;
+    },
+  };
+}

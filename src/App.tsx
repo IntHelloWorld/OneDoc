@@ -6,7 +6,9 @@ import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import { FileTreeSidebar } from "./components/sidebar/FileTreeSidebar";
+import { SaveAsTemplateModal } from "./components/style-studio/SaveAsTemplateModal";
 import { StyleStudioModal } from "./components/style-studio/StyleStudioModal";
+import { TemplateUpgradeDiffModal } from "./components/style-studio/TemplateUpgradeDiffModal";
 import { TitleBar } from "./components/titlebar/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
@@ -101,6 +103,8 @@ export default function App() {
       </div>
 
       <StyleStudioModal />
+      <TemplateUpgradeDiffModal />
+      <SaveAsTemplateModal />
       <StyleRoleMappingModal />
       <SettingsModal />
       <UnsavedChangesModal />

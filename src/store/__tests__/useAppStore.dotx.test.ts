@@ -176,6 +176,7 @@ describe("useAppStore .dotx NativeShell binding, double-numbering, and shellHash
     expect(mockBridge.exportDocxCalls).toHaveLength(1);
     expect(mockBridge.exportDocxCalls[0][5]).toEqual({
       nativeTemplateId: "tpl-corp-1",
+      nativeShellHash: "hash-v1",
       headingNumberingMode: "suppress",
     });
 

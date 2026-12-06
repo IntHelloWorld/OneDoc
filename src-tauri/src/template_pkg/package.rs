@@ -426,10 +426,12 @@ pub fn write_sanitized_dotx_bytes(
     write_dotx_zip(&entries)
 }
 
-pub fn build_builtin_dotx_from_parts(
+pub fn build_builtin_dotx_from_parts_with_payload(
     seed: BuiltinShellSeed,
     source_kind: &str,
     double_numbering: Option<DoubleNumberingReport>,
+    skeleton: Option<crate::models::TemplateSkeleton>,
+    snippets: Option<Vec<crate::models::TemplateSnippet>>,
 ) -> Result<Vec<u8>, String> {
     let doc_rels: Vec<SanitizedRel> = seed
         .doc_rels
@@ -540,8 +542,18 @@ pub fn build_builtin_dotx_from_parts(
         fields: None,
         diagnostics: None,
         custom_xml_item_id: None,
+        skeleton,
+        snippets,
     };
     write_sanitized_dotx_bytes(&shell, &meta)
+}
+
+pub fn build_builtin_dotx_from_parts(
+    seed: BuiltinShellSeed,
+    source_kind: &str,
+    double_numbering: Option<DoubleNumberingReport>,
+) -> Result<Vec<u8>, String> {
+    build_builtin_dotx_from_parts_with_payload(seed, source_kind, double_numbering, None, None)
 }
 
 pub fn validate_template_dotx_bytes(bytes: &[u8]) -> Result<(), String> {
@@ -605,6 +617,8 @@ pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, Str
         } else {
             live_diags
         },
+        skeleton: meta.skeleton,
+        snippets: meta.snippets,
     })
 }
 
@@ -644,7 +658,7 @@ pub fn delete_dotx_template(templates_dir: &Path, template_id: &str) -> Result<b
 }
 
 /// Shared L1 helper resolving the active sanitized `.dotx` NativeShell archive bytes
-/// using explicit `native_template_id` override or fallback `.od` / library resolution.
+/// using embedded `.od` priority first and optional library fallback.
 pub fn resolve_native_shell_bytes<F>(
     templates_dir: Option<&Path>,
     style_id: &str,
@@ -654,41 +668,11 @@ pub fn resolve_native_shell_bytes<F>(
 where
     F: FnOnce() -> Option<Vec<u8>>,
 {
-    if let Some(raw) = native_template_id {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Ok(None);
-        }
-        if let Some(dir) = templates_dir {
-            if let Ok(Some(bytes)) = load_dotx_bytes(dir, trimmed) {
-                return Ok(Some(bytes));
-            }
-        }
-        if let Some(bytes) = load_od_dotx() {
-            if let Ok(entry) = read_dotx_entry_from_bytes(&bytes) {
-                if entry.id == trimmed {
-                    return Ok(Some(bytes));
-                }
-            }
-        }
-        return Ok(None);
-    }
-
-    if let Some(bytes) = load_od_dotx() {
-        if let Ok(entry) = read_dotx_entry_from_bytes(&bytes) {
-            if entry.id == style_id {
-                return Ok(Some(bytes));
-            }
-        }
-    }
-    if let Some(dir) = templates_dir {
-        if let Ok(Some(bytes)) = load_dotx_bytes(dir, style_id) {
-            if let Ok(entry) = read_dotx_entry_from_bytes(&bytes) {
-                if entry.source_kind == "external_dotx" {
-                    return Ok(Some(bytes));
-                }
-            }
-        }
-    }
-    Ok(None)
+    super::snapshot_pin::resolve_native_shell_bytes_pinned(
+        templates_dir,
+        style_id,
+        native_template_id,
+        None,
+        || Ok(load_od_dotx()),
+    )
 }

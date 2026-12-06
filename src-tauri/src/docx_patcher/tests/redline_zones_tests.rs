@@ -145,7 +145,6 @@ fn build_zone_test_dotx(style: &StyleProfile) -> Vec<u8> {
     let custom_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" \
 xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
-<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"2\" name=\"onedocTemplateId\"><vt:lpwstr>tpl-x</vt:lpwstr></property>\
 <property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"3\" name=\"LegacyClient\"><vt:lpwstr>KeepMe</vt:lpwstr></property>\
 </Properties>";
     let ct = format!(
@@ -195,6 +194,8 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
             fields: None,
             diagnostics: None,
             custom_xml_item_id: None,
+            skeleton: None,
+            snippets: None,
         },
     )
     .unwrap()

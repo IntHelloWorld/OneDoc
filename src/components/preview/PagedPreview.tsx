@@ -56,6 +56,8 @@ export function PagedPreview({
 
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
+  const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
+  const insertTemplateSnippet = useAppStore((s) => s.insertTemplateSnippet);
   const acceptDiffEntry = useAppStore((s) => s.acceptDiffEntry);
   const rejectDiffEntry = useAppStore((s) => s.rejectDiffEntry);
   const acceptAllDiffs = useAppStore((s) => s.acceptAllDiffs);
@@ -521,12 +523,18 @@ export function PagedPreview({
                         <InsertToolbar
                           manualImageOpen={actions.manualImageOpen}
                           manualImageSrc={actions.manualImageSrc}
+                          snippets={
+                            activeNativeTemplate?.id === style.id
+                              ? activeNativeTemplate.snippets
+                              : undefined
+                          }
                           onInsertParagraph={actions.handleInsertParagraph}
                           onInsertImage={() => void actions.handleInsertImage()}
                           onInsertToc={actions.handleInsertToc}
                           onInsertSectionBreak={
                             actions.handleInsertSectionBreak
                           }
+                          onInsertSnippet={insertTemplateSnippet}
                           onManualImageSrcChange={actions.setManualImageSrc}
                           onConfirmManualImage={
                             actions.handleConfirmManualImage

@@ -1,7 +1,9 @@
+import { useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   ImagePlus,
+  ListPlus,
   ListTree,
   Pilcrow,
   Plus,
@@ -9,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import type { TemplateSnippet } from "../../types/style";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
 import {
   pageNumberStyleLabel,
@@ -120,24 +123,29 @@ export function SectionDividerPill({
 export function InsertToolbar({
   manualImageOpen,
   manualImageSrc,
+  snippets,
   onInsertParagraph,
   onInsertImage,
   onInsertToc,
   onInsertSectionBreak,
+  onInsertSnippet,
   onManualImageSrcChange,
   onConfirmManualImage,
   onCloseManualImage,
 }: {
   manualImageOpen: boolean;
   manualImageSrc: string;
+  snippets?: TemplateSnippet[];
   onInsertParagraph: () => void;
   onInsertImage: () => void;
   onInsertToc: () => void;
   onInsertSectionBreak: (orientation: "portrait" | "landscape") => void;
+  onInsertSnippet?: (snippet: TemplateSnippet) => void;
   onManualImageSrcChange: (val: string) => void;
   onConfirmManualImage: () => void;
   onCloseManualImage: () => void;
 }) {
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
   return (
     <div
       onClick={(e) => e.stopPropagation()}
@@ -188,6 +196,52 @@ export function InsertToolbar({
           <SeparatorHorizontal className="w-3 h-3" strokeWidth={1.5} />
           <span>横向宽表节</span>
         </button>
+        {snippets && snippets.length > 0 && onInsertSnippet && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSnippetsOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors duration-150 cursor-pointer"
+            >
+              <ListPlus className="w-3 h-3" strokeWidth={1.5} />
+              <span>插入常用内容</span>
+            </button>
+            {snippetsOpen && (
+              <div
+                role="menu"
+                aria-label="常用内容列表"
+                className="animate-float-in absolute bottom-full left-0 mb-1.5 w-60 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation p-1.5 z-30 text-left"
+              >
+                <div className="px-2 py-1 text-[10.5px] font-medium text-[#94A3B8]">
+                  选择要插入的常用内容
+                </div>
+                <div className="max-h-52 overflow-y-auto space-y-0.5">
+                  {snippets.map((snip) => (
+                    <button
+                      key={snip.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSnippetsOpen(false);
+                        onInsertSnippet(snip);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+                    >
+                      <div className="text-[11.5px] font-medium text-[#0F172A] truncate">
+                        {snip.title}
+                      </div>
+                      {snip.description && (
+                        <div className="text-[10px] text-[#64748B] truncate">
+                          {snip.description}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {manualImageOpen && (

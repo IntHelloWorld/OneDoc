@@ -1,4 +1,4 @@
-import { FileText, Hash, Loader2, Lock, Trash2, Type } from "lucide-react";
+import { FileText, Hash, Layers, Loader2, Lock, Trash2, Type } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import type { StudioTab } from "./styleStudioHelpers";
@@ -24,6 +24,7 @@ const STUDIO_TABS = [
   { id: "typography", label: "字体与段落规范", icon: Type },
   { id: "page", label: "页面与页眉页脚", icon: FileText },
   { id: "numbering", label: "多级编号与表格", icon: Hash },
+  { id: "content", label: "初始内容与常用内容", icon: Layers },
 ] as const;
 
 export function StyleTemplateSidebar({
