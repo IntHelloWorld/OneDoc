@@ -59,15 +59,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
+- **Claimant / Session**：`- (swarm:t02-author, landed on main)`
+- **Claimed At**：`2026-12-06T17:47:30+08:00`
+- **Branch / Base SHA / Worktree**：`main` @ `709f937` (merged `--ff-only`, task branch deleted)
 - **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Last Green Command**：`npm run verify` (`709f937`) + `npm run check:docs`
 - **Blocker**：-
-- **Next First Action**：等待 `E04-T01` Spike 裁决后，在 `template_pkg/` 新增 `body_regions.rs` 与 `field_markers.rs` 开始实施单插槽提取与净化扩展。
+- **Next First Action**：None (`E04-T02` DONE; unlocks `E04-T03`).
 - **Decisions**：`prefix`/`suffix` 必须在原始 `.dotx`/`.docx` 导入时提取；不从已坍缩成空 `<w:p/>` 的老库恢复；L1 绝不反向调用 L2 或前端 `imagePolicy`；按 `T01` 实测强制剥离悬空 `w:footnoteReference`/`w:endnoteReference`（防 Word `0x800A16A0`），并兼容 `customXml/item*.xml` 重编号与缺失 `encoding="UTF-8"`/`ds:schemaRef`。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
+- `2026-12-06`：完成 L1 固定区保留净化、单 `od:body` 插槽、全容器字段扫描、确定性 `itemID` 与 `shellHash` v2；通过独立代码评审与 `npm run verify`（Tier 0），已落地 `main`（`709f937 [feat] preserve L1 fixed zones, single od:body slot, field scan and shellHash v2`）。
