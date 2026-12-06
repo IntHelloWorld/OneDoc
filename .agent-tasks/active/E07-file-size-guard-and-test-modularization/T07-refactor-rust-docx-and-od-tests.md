@@ -52,23 +52,24 @@ Rust 文档核心层有 4 个 co-located `tests.rs` 文件已突破 1,000 物理
 
 ## 5. 验收标准与验证命令
 
-- [ ] 4 个模块的 `tests/` 目录下全部 `.rs` 文件均 `<= 800` 物理行。
-- [ ] 无任何新增 `pub(crate)`/`pub` 生产代码可见性改动，1:1 测试用例数完全一致。
-- [ ] **Tier 0** 全量门禁 `npm run verify`（含 `test:rust`、`check:rust` 与 `testLayout.test.ts`）退出码 `0`。
+- [x] 4 个模块的 `tests/` 目录下全部 `.rs` 文件均 `<= 800` 物理行。
+- [x] 无任何新增 `pub(crate)`/`pub` 生产代码可见性改动，1:1 测试用例数完全一致。
+- [x] **Tier 0** 全量门禁 `npm run verify`（含 `test:rust`、`check:rust` 与 `testLayout.test.ts`）退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：`E07-T01` 落地后，从 `main` 切出 `task/E07-T07-split-rust-core-tests`，先记录 `cargo test` 基线总数，提交纯 `git mv <mod>/tests.rs <mod>/tests/mod.rs`，随后按专题拆出 `helpers.rs` 与 `*_tests.rs`。
-- **Decisions**：通过 `tests/mod.rs` 子模块 + `use super::super::*;` 严格保留白盒测试边界且零扩大 `pub(crate)`。
+- **Claimant / Session**：`DONE (5152b75)`
+- **Claimed At**：`2026-12-06T10:42:55+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`5152b75` via `a0c6007` from `ae6cec5`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T07` 已落地 `main`，继续落地 `E07-T08`。
+- **Decisions**：4 个模块均升级为 `tests/{mod.rs, helpers.rs, *_tests.rs}` 并以 `use super::super::*;` 访问宿主私有项（零 `pub(crate)` 扩张），单文件最大 662L，55 个单测 / 659 断言 1:1 守恒。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t07-split-rust-core-tests` 完成两步 `git mv` 升级并经独立审查后合入 `main`（`a0c6007` 纯移动 + `5152b75 [refactor] split oversized Rust doc-core tests into topic submodules`）。主工作区全栈 `npm run verify` 全绿（`cargo test` 144 单元 + 16 集成 1:1 守恒、`clippy` 0 警告、`testLayout.test.ts` 6/6、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
