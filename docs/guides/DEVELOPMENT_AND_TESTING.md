@@ -135,8 +135,12 @@ The default Vitest environment is lightweight `node` backed by deterministic in-
 
 Built on Node's native `node:test` + `node:assert/strict` (zero external test runner dependencies and strictly isolated from frontend `src/`), executed via glob discovery by `npm run test:sidecar`:
 - **Unit suites (`unit/`):** [protocol.test.mjs](../../agent-sidecar/test/unit/protocol.test.mjs), [runtime.test.mjs](../../agent-sidecar/test/unit/runtime.test.mjs), and [transport.test.mjs](../../agent-sidecar/test/unit/transport.test.mjs).
-- **Integration suites (`integration/`):** [credential-store.test.mjs](../../agent-sidecar/test/integration/credential-store.test.mjs), [auth-channels.test.mjs](../../agent-sidecar/test/integration/auth-channels.test.mjs), and [tools-and-compaction.test.mjs](../../agent-sidecar/test/integration/tools-and-compaction.test.mjs).
-- **End-to-end process smoke (`smoke/`):** [rpc-smoke.mjs](../../agent-sidecar/test/smoke/rpc-smoke.mjs) spawns `dist/server.js` as a real child process and exercises JSONL RPC handshake, configuration, tool callback round-trips, and clean shutdown.
+- **Integration suites (`integration/`):**
+  - Credential store locking & atomic persistence: [credential-store-locking.test.mjs](../../agent-sidecar/test/integration/credential-store-locking.test.mjs), [credential-store-lock-safety.test.mjs](../../agent-sidecar/test/integration/credential-store-lock-safety.test.mjs), [credential-store-atomic-replace.test.mjs](../../agent-sidecar/test/integration/credential-store-atomic-replace.test.mjs), and [credential-store-validation-and-auth.test.mjs](../../agent-sidecar/test/integration/credential-store-validation-and-auth.test.mjs).
+  - Channel routing & isolation: [auth-channels-catalog.test.mjs](../../agent-sidecar/test/integration/auth-channels-catalog.test.mjs), [auth-channels-routing.test.mjs](../../agent-sidecar/test/integration/auth-channels-routing.test.mjs), and [auth-channels-compaction-binding.test.mjs](../../agent-sidecar/test/integration/auth-channels-compaction-binding.test.mjs).
+  - Tools & compaction: [tools-and-compaction.test.mjs](../../agent-sidecar/test/integration/tools-and-compaction.test.mjs).
+- **Shared Sidecar test helpers (`helpers/`):** [credentialStoreHelper.mjs](../../agent-sidecar/test/helpers/credentialStoreHelper.mjs), [authChannelsHelper.mjs](../../agent-sidecar/test/helpers/authChannelsHelper.mjs), and [rpcSmokeHarness.mjs](../../agent-sidecar/test/helpers/rpcSmokeHarness.mjs).
+- **End-to-end process smoke (`smoke/`):** [rpc-smoke.mjs](../../agent-sidecar/test/smoke/rpc-smoke.mjs) spawns `dist/server.js` as a real child process via [rpcSmokeHarness.mjs](../../agent-sidecar/test/helpers/rpcSmokeHarness.mjs) and exercises JSONL RPC handshake, configuration, tool callback round-trips, and clean shutdown.
 
 ### 3.4 Rust Cargo Tests (`src-tauri/`)
 
