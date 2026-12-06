@@ -151,7 +151,7 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
   - [docx_patcher_golden.rs](../../src-tauri/tests/docx_patcher_golden.rs) (G4: AST Track Changes redline export across lists, tables, and mixed blocks)
   - [odxml_fixtures.rs](../../src-tauri/tests/odxml_fixtures.rs) (16 profile-less shared ODXML fixtures)
   - [numbering_fixtures_contract.rs](../../src-tauri/tests/numbering_fixtures_contract.rs) (5 shared `fixtures/numbering/*.json` heading numbering fixtures)
-- **Co-located unit suites:** Sibling `tests.rs` modules (`#[cfg(test)] mod tests;`, including `style_store/tests.rs`, `od_format/tests.rs`, `docx_compiler/tests.rs`, `pdf_exporter/tests.rs`, `workspace/watcher_tests.rs`, `pi_sidecar/tests.rs`, `common/fs_io_tests.rs`) preserving private module access via `use super::*`.
+- **Co-located unit suites:** Flat `tests.rs` / `*_tests.rs` modules (`style_store/tests.rs`, `pdf_exporter/tests.rs`, `workspace/watcher_tests.rs`, `pi_sidecar/tests.rs`, `common/fs_io_tests.rs` via `use super::*`) and `tests/{mod.rs, helpers.rs, *_tests.rs}` submodule directories (`docx_inspector/tests/`, `docx_compiler/tests/`, `od_format/tests/`, `docx_patcher/tests/` via `use super::super::*`), each anchored by `#[cfg(test)] mod tests;` in its host module to preserve private access without widening `pub(crate)` visibility.
 
 ---
 

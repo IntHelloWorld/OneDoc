@@ -1,0 +1,656 @@
+use super::super::*;
+use super::helpers::{assert_all_xml_valid, read_zip_string, TINY_PNG_B64};
+use crate::common::image::{parse_image_dimensions, sniff_image_format};
+use crate::common::xml::local_name_bytes;
+use crate::models::{DocBlock, DocDocument, TextRun};
+use crate::ooxml::spec::mm_to_twips;
+use crate::style_store::presets::preset_gov_gbt9704 as sample_gbt9704_style;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use std::collections::HashMap;
+use std::io::Cursor;
+use zip::ZipArchive;
+
+#[test]
+fn test_ordered_lists_get_distinct_num_ids_with_restart() {
+    let style = sample_gbt9704_style();
+    let doc = DocDocument {
+        id: "doc-lists".to_string(),
+        title: "列表编号重启测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-26".to_string(),
+        blocks: vec![
+            DocBlock::List {
+                id: "l1".to_string(),
+                ordered: true,
+                items: vec![
+                    vec![TextRun::plain("第一项")],
+                    vec![TextRun::plain("第二项")],
+                ],
+            },
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("中间分隔段落")],
+                indent: None,
+                align: None,
+            },
+            DocBlock::List {
+                id: "l2".to_string(),
+                ordered: true,
+                items: vec![
+                    vec![TextRun::plain("新列表第一项")],
+                    vec![TextRun::plain("新列表第二项")],
+                ],
+            },
+            DocBlock::List {
+                id: "l3".to_string(),
+                ordered: false,
+                items: vec![vec![TextRun::plain("无序项目")]],
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile failed");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("invalid zip");
+    assert_all_xml_valid(&mut archive);
+
+    let numbering = read_zip_string(&mut archive, "word/numbering.xml");
+    assert!(numbering.contains("w:numId=\"1\""));
+    assert!(numbering.contains("w:numId=\"2\""));
+    assert!(numbering.contains("w:numId=\"3\""));
+    assert_eq!(
+        numbering.matches("<w:startOverride w:val=\"1\"/>").count(),
+        2
+    );
+
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    assert!(doc_xml.contains("<w:numId w:val=\"2\"/>"));
+    assert!(doc_xml.contains("<w:numId w:val=\"3\"/>"));
+    assert!(doc_xml.contains("<w:numId w:val=\"1\"/>"));
+}
+
+#[test]
+fn test_image_dimensions_and_embedding() {
+    // PNG header: 120x80
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend_from_slice(&13u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&120u32.to_be_bytes());
+    png.extend_from_slice(&80u32.to_be_bytes());
+    png.extend_from_slice(&[8, 2, 0, 0, 0]);
+    assert_eq!(parse_image_dimensions(&png), (120, 80));
+
+    // GIF89a header: 320x240
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&320u16.to_le_bytes());
+    gif.extend_from_slice(&240u16.to_le_bytes());
+    assert_eq!(parse_image_dimensions(&gif), (320, 240));
+
+    // JPEG SOF0 header: 800x600
+    let jpg = vec![
+        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x02, 0x58, 0x03, 0x20, 0x03, 0x01, 0x11, 0x00,
+        0xFF, 0xD9,
+    ];
+    assert_eq!(parse_image_dimensions(&jpg), (800, 600));
+
+    // WebP VP8L header: 64x32
+    let bits: u32 = (64 - 1) | ((32 - 1) << 14);
+    let mut webp = Vec::new();
+    webp.extend_from_slice(b"RIFF");
+    webp.extend_from_slice(&20u32.to_le_bytes());
+    webp.extend_from_slice(b"WEBP");
+    webp.extend_from_slice(b"VP8L");
+    webp.extend_from_slice(&5u32.to_le_bytes());
+    webp.push(0x2F);
+    webp.extend_from_slice(&bits.to_le_bytes());
+    assert_eq!(parse_image_dimensions(&webp), (64, 32));
+
+    // Fallback
+    assert_eq!(parse_image_dimensions(b"not-an-image"), (640, 400));
+
+    let style = sample_gbt9704_style();
+    let mut extra_assets = HashMap::new();
+    extra_assets.insert("assets/0123456789abcdef.gif".to_string(), gif.clone());
+
+    let doc = DocDocument {
+        id: "doc-img".to_string(),
+        title: "图片测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-26".to_string(),
+        blocks: vec![
+            DocBlock::Image {
+                id: "img1".to_string(),
+                src: format!("data:image/png;base64,{}", TINY_PNG_B64),
+                alt: Some("架构示意图".to_string()),
+                caption: Some("图1 架构示意图".to_string()),
+                width_mm: Some(100.0),
+                align: Some("center".to_string()),
+            },
+            DocBlock::Image {
+                id: "img2".to_string(),
+                src: "assets/0123456789abcdef.gif".to_string(),
+                alt: Some("内嵌图表".to_string()),
+                caption: None,
+                width_mm: Some(400.0), // exceeds A4 content width 156mm -> clamped
+                align: Some("left".to_string()),
+            },
+            // Local / UNC / file:// paths MUST be rejected by compile-time security policy
+            DocBlock::Image {
+                id: "img3".to_string(),
+                src: r"\\evil-host\share\leak.png".to_string(),
+                alt: Some("非法UNC".to_string()),
+                caption: None,
+                width_mm: Some(80.0),
+                align: Some("center".to_string()),
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes_with_assets(&doc, &style, None, Some(&extra_assets))
+        .expect("compile_docx_bytes_with_assets failed");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("invalid zip");
+    assert_all_xml_valid(&mut archive);
+
+    assert!(archive.by_name("word/media/image1.png").is_ok());
+    assert!(archive.by_name("word/media/image2.gif").is_ok());
+    assert!(archive.by_name("word/media/image3.png").is_err());
+
+    let ct = read_zip_string(&mut archive, "[Content_Types].xml");
+    assert!(ct.contains("Extension=\"png\" ContentType=\"image/png\""));
+    assert!(ct.contains("Extension=\"gif\" ContentType=\"image/gif\""));
+
+    let rels = read_zip_string(&mut archive, "word/_rels/document.xml.rels");
+    assert!(rels.contains("relationships/image"));
+    assert!(rels.contains("Target=\"media/image1.png\""));
+    assert!(rels.contains("Target=\"media/image2.gif\""));
+
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    assert!(doc_xml.contains("<w:drawing>"));
+    assert!(doc_xml.contains("<wp:inline"));
+    assert!(doc_xml.contains("cx=\"3600000\"")); // 100mm * 36000
+    assert!(doc_xml.contains("cx=\"5616000\"")); // clamped 156mm * 36000
+    assert!(doc_xml.contains("图1 架构示意图"));
+    assert!(doc_xml.contains("安全拦截"));
+}
+
+#[test]
+fn test_toc_emits_settings_update_fields_and_toc_field() {
+    let style = sample_gbt9704_style();
+    let doc = DocDocument {
+        id: "doc-toc".to_string(),
+        title: "目录测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-26".to_string(),
+        blocks: vec![
+            DocBlock::Toc {
+                id: "toc1".to_string(),
+                title: Some("目 录".to_string()),
+                max_level: Some(2),
+            },
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "背景概述".to_string(),
+                num_prefix: Some("一、".to_string()),
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "h2".to_string(),
+                level: 2,
+                text: "技术路径".to_string(),
+                num_prefix: Some("（一）".to_string()),
+                numbered: None,
+            },
+            DocBlock::Heading {
+                id: "h3".to_string(),
+                level: 3,
+                text: "三级细节".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile failed");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("invalid zip");
+    assert_all_xml_valid(&mut archive);
+
+    let settings = read_zip_string(&mut archive, "word/settings.xml");
+    assert!(settings.contains("<w:updateFields w:val=\"true\"/>"));
+
+    let ct = read_zip_string(&mut archive, "[Content_Types].xml");
+    assert!(ct.contains("/word/settings.xml"));
+
+    let rels = read_zip_string(&mut archive, "word/_rels/document.xml.rels");
+    assert!(rels.contains("relationships/settings"));
+    assert!(rels.contains("Target=\"settings.xml\""));
+
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    assert!(doc_xml.contains("目 录"));
+    assert!(doc_xml.contains("w:fldCharType=\"begin\" w:dirty=\"true\""));
+    assert!(doc_xml.contains("TOC \\o \"1-2\" \\h \\z \\u"));
+    assert!(doc_xml.contains("w:fldCharType=\"separate\""));
+    assert!(doc_xml.contains("w:fldCharType=\"end\""));
+    assert!(doc_xml.contains("一、背景概述"));
+    assert!(doc_xml.contains("（一）技术路径"));
+    // Level 3 heading must only appear in body, not twice (TOC max_level=2)
+    assert_eq!(doc_xml.matches("三级细节").count(), 1);
+}
+
+#[test]
+fn test_table_weighted_col_widths_aligns_and_rich_runs() {
+    let style = sample_gbt9704_style();
+    let doc = DocDocument {
+        id: "doc-tbl".to_string(),
+        title: "表格测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-26".to_string(),
+        blocks: vec![DocBlock::Table {
+            id: "t1".to_string(),
+            caption: Some("表1 权重表格".to_string()),
+            headers: vec!["序号".to_string(), "内容".to_string(), "金额".to_string()],
+            rows: vec![vec![
+                "1".to_string(),
+                "**核心**模块与`SDK`".to_string(),
+                "*100万*".to_string(),
+            ]],
+            col_widths: Some(vec![1.0, 3.0, 2.0]),
+            col_aligns: Some(vec![
+                "center".to_string(),
+                "left".to_string(),
+                "right".to_string(),
+            ]),
+            header_runs: Some(vec![
+                vec![TextRun {
+                    text: "序号".to_string(),
+                    bold: Some(true),
+                    italic: None,
+                    underline: None,
+                    code: None,
+                    color: Some("#CC0000".to_string()),
+                }],
+                vec![TextRun::plain("内容")],
+                vec![TextRun::plain("金额")],
+            ]),
+            row_runs: None,
+        }],
+    };
+
+    let bytes = compile_docx_bytes(&doc, &style).expect("compile failed");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("invalid zip");
+    assert_all_xml_valid(&mut archive);
+
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    let content_twips = mm_to_twips(210.0) - mm_to_twips(28.0) - mm_to_twips(26.0);
+    assert_eq!(content_twips, 8845);
+    // 1:3:2 weights of 8845 -> 1474, 4423, 2948
+    assert!(doc_xml.contains("<w:gridCol w:w=\"1474\"/>"));
+    assert!(doc_xml.contains("<w:gridCol w:w=\"4423\"/>"));
+    assert!(doc_xml.contains("<w:gridCol w:w=\"2948\"/>"));
+    assert!(doc_xml.contains("<w:tcW w:w=\"4423\" w:type=\"dxa\"/>"));
+    assert!(doc_xml.contains("<w:jc w:val=\"right\"/>"));
+    assert!(doc_xml.contains("w:val=\"CC0000\""));
+    assert!(doc_xml.contains("Consolas"));
+    assert!(doc_xml.contains("核心"));
+    assert!(doc_xml.contains("100万"));
+}
+
+#[test]
+fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
+    // 1. Standard BITMAPINFOHEADER (40 bytes): 320 x 240
+    let mut bmp_info = vec![0u8; 54];
+    bmp_info[0..2].copy_from_slice(b"BM");
+    bmp_info[14..18].copy_from_slice(&40u32.to_le_bytes());
+    bmp_info[18..22].copy_from_slice(&320i32.to_le_bytes());
+    bmp_info[22..26].copy_from_slice(&240i32.to_le_bytes());
+    assert_eq!(sniff_image_format(&bmp_info), Some(("bmp", "image/bmp")));
+    assert_eq!(parse_image_dimensions(&bmp_info), (320, 240));
+
+    // 2. Top-down BITMAPINFOHEADER with negative height (-180)
+    let mut bmp_topdown = bmp_info.clone();
+    bmp_topdown[22..26].copy_from_slice(&(-180i32).to_le_bytes());
+    assert_eq!(parse_image_dimensions(&bmp_topdown), (320, 180));
+
+    // 3. OS/2 BITMAPCOREHEADER (12 bytes): 64 x 32
+    let mut bmp_core = vec![0u8; 26];
+    bmp_core[0..2].copy_from_slice(b"BM");
+    bmp_core[14..18].copy_from_slice(&12u32.to_le_bytes());
+    bmp_core[18..20].copy_from_slice(&64u16.to_le_bytes());
+    bmp_core[20..22].copy_from_slice(&32u16.to_le_bytes());
+    assert_eq!(sniff_image_format(&bmp_core), Some(("bmp", "image/bmp")));
+    assert_eq!(parse_image_dimensions(&bmp_core), (64, 32));
+
+    // 4. End-to-end DOCX compile with both BMP data URI and BMP .od asset
+    let style = sample_gbt9704_style();
+    let mut assets = HashMap::new();
+    assets.insert("assets/sample_diagram.bmp".to_string(), bmp_info.clone());
+
+    let doc = DocDocument {
+        id: "doc-bmp".to_string(),
+        title: "BMP 图片编译测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-11-29T00:00:00Z".to_string(),
+        blocks: vec![
+            DocBlock::Image {
+                id: "bmp1".to_string(),
+                src: format!("data:image/bmp;base64,{}", STANDARD.encode(&bmp_topdown)),
+                alt: Some("数据URI位图".to_string()),
+                caption: None,
+                width_mm: Some(100.0),
+                align: Some("center".to_string()),
+            },
+            DocBlock::Image {
+                id: "bmp2".to_string(),
+                src: "assets/sample_diagram.bmp".to_string(),
+                alt: Some("资产位图".to_string()),
+                caption: None,
+                width_mm: Some(80.0),
+                align: Some("left".to_string()),
+            },
+        ],
+    };
+
+    let bytes = compile_docx_bytes_with_assets(&doc, &style, None, Some(&assets))
+        .expect("compile BMP docx failed");
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert!(archive.by_name("word/media/image1.bmp").is_ok());
+    assert!(archive.by_name("word/media/image2.bmp").is_ok());
+
+    let ct = read_zip_string(&mut archive, "[Content_Types].xml");
+    assert!(ct.contains("Extension=\"bmp\" ContentType=\"image/bmp\""));
+
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    assert_eq!(doc_xml.matches("<w:drawing>").count(), 2);
+    // 100mm x (180/320) = 56.25mm -> cx=3600000, cy=2025000
+    assert!(doc_xml.contains("cx=\"3600000\" cy=\"2025000\""));
+    // 80mm x (240/320) = 60mm -> cx=2880000, cy=2160000
+    assert!(doc_xml.contains("cx=\"2880000\" cy=\"2160000\""));
+}
+
+#[test]
+fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
+    let mut style = sample_gbt9704_style();
+    style.numbering.enabled = true;
+
+    let doc = DocDocument {
+        id: "doc-ledger-13".to_string(),
+        title: "Ledger 全块覆盖测试".to_string(),
+        style_profile_id: style.id.clone(),
+        updated_at: "2026-12-05T00:00:00Z".to_string(),
+        blocks: vec![
+            // 0: Leading SectionBreak merges into Section 0 -> empty range (0..0, None)
+            DocBlock::SectionBreak {
+                id: "sb0".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("lowerRoman".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(true),
+                header_text: Some("封面页眉".to_string()),
+                footer_text: None,
+                label: Some("封面节".to_string()),
+            },
+            // 1: Title -> 1 element (0..1, Some(0))
+            DocBlock::Title {
+                id: "ttl1".to_string(),
+                text: "主标题".to_string(),
+            },
+            // 2: Subtitle -> 1 element (1..2, Some(1))
+            DocBlock::Subtitle {
+                id: "sub1".to_string(),
+                text: "副标题".to_string(),
+            },
+            // 3: Toc with 2 headings in body (H1 + H2, max_level=2) -> title + begin + 2 entries + end = 5 elems
+            DocBlock::Toc {
+                id: "toc1".to_string(),
+                title: Some("目 录".to_string()),
+                max_level: Some(2),
+            },
+            // 4: Divider -> 1 element
+            DocBlock::Divider {
+                id: "div1".to_string(),
+                style: Some("double_red".to_string()),
+            },
+            // 5: PageBreak -> 1 element
+            DocBlock::PageBreak {
+                id: "pb1".to_string(),
+            },
+            // 6: Non-leading SectionBreak -> 1 inline sectPr paragraph
+            DocBlock::SectionBreak {
+                id: "sb1".to_string(),
+                break_type: Some("nextPage".to_string()),
+                orientation: Some("portrait".to_string()),
+                page_number_style: Some("decimal".to_string()),
+                page_number_start: Some(1),
+                different_first_page: Some(false),
+                header_text: Some("正文页眉".to_string()),
+                footer_text: None,
+                label: Some("正文节".to_string()),
+            },
+            // 7: Heading level 1
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "一级标题".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            // 8: Heading level 2
+            DocBlock::Heading {
+                id: "h2".to_string(),
+                level: 2,
+                text: "二级标题".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+            // 9: Paragraph -> 1 element
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("测试段落。")],
+                indent: None,
+                align: None,
+            },
+            // 10: List (3 items) -> 3 elements
+            DocBlock::List {
+                id: "l1".to_string(),
+                ordered: true,
+                items: vec![
+                    vec![TextRun::plain("项一")],
+                    vec![TextRun::plain("项二")],
+                    vec![TextRun::plain("项三")],
+                ],
+            },
+            // 11: Empty list -> 0 elements, None anchor
+            DocBlock::List {
+                id: "l-empty".to_string(),
+                ordered: false,
+                items: vec![],
+            },
+            // 12: Quote -> 1 element
+            DocBlock::Quote {
+                id: "q1".to_string(),
+                title: Some("提示".to_string()),
+                text: "引文内容".to_string(),
+                variant: None,
+            },
+            // 13: CodeBlock -> 1 element
+            DocBlock::CodeBlock {
+                id: "cb1".to_string(),
+                language: Some("rust".to_string()),
+                code: "let x = 1;".to_string(),
+            },
+            // 14: Image with caption -> 2 elements (drawing <w:p> + caption <w:p>)
+            DocBlock::Image {
+                id: "img-cap".to_string(),
+                src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                alt: Some("图1".to_string()),
+                caption: Some("图1 说明".to_string()),
+                width_mm: Some(50.0),
+                align: Some("center".to_string()),
+            },
+            // 15: Image without caption -> 1 element
+            DocBlock::Image {
+                id: "img-nocap".to_string(),
+                src: format!("data:image/png;base64,{TINY_PNG_B64}"),
+                alt: Some("图2".to_string()),
+                caption: None,
+                width_mm: Some(50.0),
+                align: None,
+            },
+            // 16: Table with caption -> 3 elements (caption <w:p> + <w:tbl> + spacer <w:p>)
+            DocBlock::Table {
+                id: "tbl-cap".to_string(),
+                caption: Some("表1 含题注".to_string()),
+                headers: vec!["列A".to_string()],
+                rows: vec![vec!["值A".to_string()]],
+                col_widths: None,
+                col_aligns: None,
+                header_runs: None,
+                row_runs: None,
+            },
+            // 17: Table without caption -> 2 elements (<w:tbl> + spacer <w:p>)
+            DocBlock::Table {
+                id: "tbl-nocap".to_string(),
+                caption: None,
+                headers: vec!["列B".to_string()],
+                rows: vec![vec!["值B".to_string()]],
+                col_widths: None,
+                col_aligns: None,
+                header_runs: None,
+                row_runs: None,
+            },
+        ],
+    };
+
+    let direct_bytes =
+        compile_docx_bytes_with_assets(&doc, &style, None, None).expect("direct compile failed");
+    let (ledger_bytes, ledger) =
+        compile_docx_with_ledger(&doc, &style, None, None).expect("ledger compile failed");
+    assert_eq!(ledger_bytes, direct_bytes);
+    assert_eq!(ledger.spans.len(), doc.blocks.len());
+
+    // Extract actual top-level <w:body> elements (excluding trailing <w:sectPr>) from word/document.xml
+    let mut archive = ZipArchive::new(Cursor::new(ledger_bytes)).expect("valid zip");
+    let doc_xml = read_zip_string(&mut archive, "word/document.xml");
+    let body_start = doc_xml.find("<w:body>").unwrap() + "<w:body>".len();
+    let body_end = doc_xml.rfind("</w:body>").unwrap();
+    let body_inner = &doc_xml[body_start..body_end];
+
+    let mut reader = Reader::from_str(body_inner);
+    let mut depth = 0usize;
+    let mut cur_start = None;
+    let mut cur_tag = String::new();
+    let mut top_elems: Vec<(String, String)> = Vec::new();
+    loop {
+        let before = reader.buffer_position() as usize;
+        let ev = reader.read_event().unwrap();
+        let after = reader.buffer_position() as usize;
+        match ev {
+            Event::Start(ref e) => {
+                if depth == 0 {
+                    cur_start = Some(before);
+                    cur_tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                }
+                depth += 1;
+            }
+            Event::Empty(ref e) => {
+                if depth == 0 && local_name_bytes(e.name().as_ref()) != b"sectPr" {
+                    top_elems.push((
+                        String::from_utf8_lossy(e.name().as_ref()).to_string(),
+                        body_inner[before..after].to_string(),
+                    ));
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    if let Some(s) = cur_start.take() {
+                        if cur_tag != "w:sectPr" {
+                            top_elems.push((cur_tag.clone(), body_inner[s..after].to_string()));
+                        }
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    // Verify spans partition 0..top_elems.len() contiguously and accurately
+    let expected_specs: &[(&str, &str, usize, bool)] = &[
+        ("sb0", "section_break", 0, false),
+        ("ttl1", "title", 1, true),
+        ("sub1", "subtitle", 1, true),
+        ("toc1", "toc", 5, true),
+        ("div1", "divider", 1, true),
+        ("pb1", "page_break", 1, true),
+        ("sb1", "section_break", 1, true),
+        ("h1", "heading", 1, true),
+        ("h2", "heading", 1, true),
+        ("p1", "paragraph", 1, true),
+        ("l1", "list", 3, true),
+        ("l-empty", "list", 0, false),
+        ("q1", "quote", 1, true),
+        ("cb1", "code_block", 1, true),
+        ("img-cap", "image", 2, true),
+        ("img-nocap", "image", 1, true),
+        ("tbl-cap", "table", 3, true),
+        ("tbl-nocap", "table", 2, true),
+    ];
+
+    let mut cursor = 0usize;
+    for (idx, (span, (exp_id, exp_kind, exp_len, has_anchor))) in
+        ledger.spans.iter().zip(expected_specs.iter()).enumerate()
+    {
+        assert_eq!(span.block_id, *exp_id, "span[{idx}] id mismatch");
+        assert_eq!(span.kind, *exp_kind, "span[{idx}] kind mismatch");
+        assert_eq!(
+            span.elem_range,
+            cursor..(cursor + exp_len),
+            "span[{idx}] range mismatch"
+        );
+        if *has_anchor {
+            assert_eq!(span.anchor_elem, Some(cursor));
+        } else {
+            assert_eq!(span.anchor_elem, None);
+        }
+        cursor += exp_len;
+    }
+    assert_eq!(cursor, top_elems.len());
+
+    // Spot-check anchor & slice element semantics against real XML
+    let toc_span = &ledger.spans[3];
+    let toc_anchor_xml = &top_elems[toc_span.anchor_elem.unwrap()].1;
+    assert!(toc_anchor_xml.contains("目 录"));
+    assert!(!toc_anchor_xml.contains("w:fldChar"));
+    assert!(top_elems[toc_span.elem_range.end - 1]
+        .1
+        .contains("w:fldCharType=\"end\""));
+
+    let sb1_span = &ledger.spans[6];
+    assert!(top_elems[sb1_span.elem_range.start]
+        .1
+        .contains("<w:sectPr>"));
+
+    let img_cap_span = &ledger.spans[14];
+    assert!(top_elems[img_cap_span.elem_range.start]
+        .1
+        .contains("<w:drawing>"));
+    assert!(top_elems[img_cap_span.elem_range.start + 1]
+        .1
+        .contains("图1 说明"));
+
+    let tbl_cap_span = &ledger.spans[16];
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start].0, "w:p");
+    assert!(top_elems[tbl_cap_span.elem_range.start]
+        .1
+        .contains("表1 含题注"));
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start + 1].0, "w:tbl");
+    assert_eq!(top_elems[tbl_cap_span.elem_range.start + 2].0, "w:p");
+
+    let tbl_nocap_span = &ledger.spans[17];
+    assert_eq!(top_elems[tbl_nocap_span.elem_range.start].0, "w:tbl");
+    assert_eq!(top_elems[tbl_nocap_span.elem_range.start + 1].0, "w:p");
+}
