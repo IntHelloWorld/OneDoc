@@ -101,6 +101,16 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       ? activeNativeTemplate
       : null;
 
+  const desktopRuntime = isTauriRuntime();
+  const keepBackgroundDocxPreviewMounted =
+    activeFileKind === "od" && desktopRuntime;
+
+  useEffect(() => {
+    if (!keepBackgroundDocxPreviewMounted) {
+      setTruthState(null);
+    }
+  }, [keepBackgroundDocxPreviewMounted]);
+
   if (activeFileKind === "docx" && activeFilePath) {
     return (
       <DocxPreviewPane filePath={activeFilePath} fileName={activeFileName} />
@@ -113,7 +123,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     );
   }
 
-  const desktopRuntime = isTauriRuntime();
   const isRichSemanticDoc =
     activeFileKind === "od" || activeFileKind === "welcome";
   const isPlainTextJson =
@@ -176,15 +185,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       setInstallingEmbedded(false);
     }
   };
-
-  const keepBackgroundDocxPreviewMounted =
-    activeFileKind === "od" && desktopRuntime;
-
-  useEffect(() => {
-    if (!keepBackgroundDocxPreviewMounted) {
-      setTruthState(null);
-    }
-  }, [keepBackgroundDocxPreviewMounted]);
 
   const hasNativePrefix = Boolean(matchedNativeTemplate?.slotMeta?.hasPrefix);
   const hasNativeSuffix = Boolean(matchedNativeTemplate?.slotMeta?.hasSuffix);

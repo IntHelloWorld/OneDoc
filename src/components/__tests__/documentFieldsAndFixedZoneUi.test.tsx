@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -26,7 +27,11 @@ vi.mock("pdfjs-dist", () => ({
 }));
 
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
-  EventBus: class {},
+  EventBus: class {
+    on() {}
+    off() {}
+    dispatch() {}
+  },
   FindState: { PENDING: 1, NOT_FOUND: 2 },
   GenericL10n: class {},
   PDFFindController: class {},
@@ -35,7 +40,11 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
     setViewer() {}
   },
   PDFViewer: class {
+    currentScaleValue = "page-width";
+    currentScale = 1;
     setDocument() {}
+    cleanup() {}
+    update() {}
   },
 }));
 
@@ -366,5 +375,59 @@ describe("Deliverable C MVP UI: DocumentFieldsForm, FixedZonePreviewBand, Docume
       screen.getByTestId("style-studio-fixed-zone-linkage-notice")
     ).toBeTruthy();
     expect(screen.getByText(/已联动 Word 原生固定区 共享样式/)).toBeTruthy();
+  });
+
+  it("switches DocumentCanvas across od -> docx -> pdf -> od without violating Rules of Hooks", () => {
+    const template = makeGovFixedZoneEntry();
+    act(() => {
+      useAppStore.setState({
+        activeFileKind: "od",
+        activeFileName: "a.od",
+        activeFilePath: "E:/demo/a.od",
+        viewMode: "preview",
+        activeStyleId: template.id,
+        templateSnapshot: cloneStyleProfile(template.profile),
+        effectiveStyle: cloneStyleProfile(template.profile),
+        dotxTemplates: [template],
+        activeNativeTemplate: template,
+        document: {
+          id: "doc-switch-1",
+          title: "切换测试",
+          styleProfileId: template.id,
+          updatedAt: "2026-12-06T00:00:00Z",
+          blocks: [{ type: "paragraph", id: "p1", runs: [{ text: "正文" }] }],
+        },
+      });
+    });
+
+    render(<DocumentCanvas />);
+    expect(screen.getByRole("status", { name: "文档状态栏" })).toBeTruthy();
+
+    act(() => {
+      useAppStore.setState({
+        activeFileKind: "docx",
+        activeFilePath: "E:/demo/b.doc",
+        activeFileName: "b.doc",
+      });
+    });
+    expect(screen.getByText("b.doc")).toBeTruthy();
+
+    act(() => {
+      useAppStore.setState({
+        activeFileKind: "pdf",
+        activeFilePath: "E:/demo/c.pdf",
+        activeFileName: "c.pdf",
+      });
+    });
+    expect(screen.getByText("c.pdf")).toBeTruthy();
+
+    act(() => {
+      useAppStore.setState({
+        activeFileKind: "od",
+        activeFilePath: "E:/demo/a.od",
+        activeFileName: "a.od",
+      });
+    });
+    expect(screen.getByRole("status", { name: "文档状态栏" })).toBeTruthy();
   });
 });
