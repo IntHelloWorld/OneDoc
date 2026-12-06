@@ -1,7 +1,12 @@
+use super::redline_part_rels::{
+    build_redline_root_rels, copy_part_rels_and_media, is_custom_xml_rel, parse_rels,
+    part_and_rels_match, serialize_rels, PartRelsCopyCtx, RelsEntry,
+};
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::SafeZipEntry;
 use crate::ooxml::spec::{
-    CT_SETTINGS, PKG_CONTENT_TYPES_NS, PKG_RELS_NS, REL_NUMBERING, REL_SETTINGS, REL_STYLES, W_NS,
+    CT_CUSTOM_PROPS, CT_SETTINGS, PKG_CONTENT_TYPES_NS, REL_NUMBERING, REL_SETTINGS, REL_STYLES,
+    W_NS,
 };
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_xml_decl,
@@ -13,14 +18,6 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-#[derive(Clone)]
-struct RelsEntry {
-    id: String,
-    rel_type: String,
-    target: String,
-    target_mode: Option<String>,
-}
-
 struct ContentTypes {
     defaults: Vec<(String, String)>,
     overrides: Vec<(String, String)>,
@@ -31,6 +28,7 @@ pub(super) struct RedlinePackageUnion {
     base_entries: Vec<SafeZipEntry>,
     updated_parts: HashMap<String, Vec<u8>>,
     added_parts: Vec<(String, Vec<u8>)>,
+    removed_base_parts: HashSet<String>,
     merged_rels_xml: Vec<u8>,
     merged_ct_xml: Vec<u8>,
 }
@@ -62,6 +60,11 @@ impl RedlinePackageUnion {
 
         let mut wrote_doc_xml = false;
         for entry in self.base_entries {
+            if entry.name.to_ascii_lowercase().starts_with("customxml/")
+                || self.removed_base_parts.contains(&entry.name)
+            {
+                continue;
+            }
             if entry.is_dir {
                 zip_out
                     .add_directory(&entry.name, opts)
@@ -97,55 +100,6 @@ impl RedlinePackageUnion {
 
         Ok(zip_out.finish().map_err(|e| e.to_string())?.into_inner())
     }
-}
-
-fn parse_document_rels(xml: &str) -> Result<Vec<RelsEntry>, String> {
-    let mut reader = Reader::from_str(xml);
-    let mut entries = Vec::new();
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                if local_name_bytes(e.name().as_ref()) == b"Relationship" {
-                    let id = attr_val(e, "Id")
-                        .ok_or_else(|| "word/_rels/document.xml.rels 缺少 Id".to_string())?;
-                    let rel_type = attr_val(e, "Type")
-                        .ok_or_else(|| "word/_rels/document.xml.rels 缺少 Type".to_string())?;
-                    let target = attr_val(e, "Target")
-                        .ok_or_else(|| "word/_rels/document.xml.rels 缺少 Target".to_string())?;
-                    let target_mode = attr_val(e, "TargetMode");
-                    entries.push(RelsEntry {
-                        id,
-                        rel_type,
-                        target,
-                        target_mode,
-                    });
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(format!("解析 word/_rels/document.xml.rels 失败: {e}")),
-            _ => {}
-        }
-    }
-    Ok(entries)
-}
-
-fn serialize_document_rels(entries: &[RelsEntry]) -> Result<Vec<u8>, String> {
-    let mut w = new_writer();
-    write_xml_decl(&mut w)?;
-    start_el(&mut w, "Relationships", &[("xmlns", PKG_RELS_NS)])?;
-    for rel in entries {
-        let mut attrs = vec![
-            ("Id", rel.id.as_str()),
-            ("Type", rel.rel_type.as_str()),
-            ("Target", rel.target.as_str()),
-        ];
-        if let Some(ref mode) = rel.target_mode {
-            attrs.push(("TargetMode", mode.as_str()));
-        }
-        write_empty(&mut w, "Relationship", &attrs)?;
-    }
-    end_el(&mut w, "Relationships")?;
-    finish_writer(w)
 }
 
 fn parse_content_types(xml: &str) -> Result<ContentTypes, String> {
@@ -274,7 +228,10 @@ fn alloc_rid(used_rids: &mut HashSet<String>, next_rid_num: &mut u64, preferred:
     }
 }
 
-fn allocate_unique_zip_target(rel_target: &str, existing_paths: &HashSet<String>) -> String {
+pub(super) fn allocate_unique_zip_target(
+    rel_target: &str,
+    existing_paths: &HashSet<String>,
+) -> String {
     let normalized = rel_target.trim_start_matches('/');
     let initial_zip = format!("word/{normalized}");
     if !existing_paths.contains(&initial_zip) {
@@ -327,17 +284,16 @@ fn read_entry_str<'a>(
 pub(super) fn prepare_redline_package_union(
     base_entries: Vec<SafeZipEntry>,
     prop_entries: &[SafeZipEntry],
+    sanitized_custom: Option<Vec<u8>>,
 ) -> Result<RedlinePackageUnion, String> {
-    let base_rels = parse_document_rels(read_entry_str(
-        &base_entries,
+    let base_rels = parse_rels(
+        read_entry_str(&base_entries, "word/_rels/document.xml.rels", "基准 .docx")?,
         "word/_rels/document.xml.rels",
-        "基准 .docx",
-    )?)?;
-    let prop_rels = parse_document_rels(read_entry_str(
-        prop_entries,
+    )?;
+    let prop_rels = parse_rels(
+        read_entry_str(prop_entries, "word/_rels/document.xml.rels", "修订版 .docx")?,
         "word/_rels/document.xml.rels",
-        "修订版 .docx",
-    )?)?;
+    )?;
     let base_ct = parse_content_types(read_entry_str(
         &base_entries,
         "[Content_Types].xml",
@@ -364,6 +320,10 @@ pub(super) fn prepare_redline_package_union(
         .collect();
 
     let mut merged_ct = base_ct;
+    merged_ct.overrides.retain(|(pn, _)| {
+        let lower = pn.to_ascii_lowercase();
+        !lower.starts_with("/customxml/") && lower != "/docprops/custom.xml"
+    });
     let mut seen_exts: HashSet<String> = merged_ct
         .defaults
         .iter()
@@ -381,7 +341,10 @@ pub(super) fn prepare_redline_package_union(
         .collect();
     let prop_override_map: HashMap<String, String> = prop_ct.overrides.into_iter().collect();
 
-    let mut merged_rels = base_rels;
+    let mut merged_rels: Vec<RelsEntry> = base_rels
+        .into_iter()
+        .filter(|r| !is_custom_xml_rel(&r.rel_type, &r.target))
+        .collect();
     let mut used_rids: HashSet<String> = merged_rels.iter().map(|r| r.id.clone()).collect();
     let mut next_rid_num = merged_rels
         .iter()
@@ -393,8 +356,12 @@ pub(super) fn prepare_redline_package_union(
     let mut updated_parts: HashMap<String, Vec<u8>> = HashMap::new();
     let mut added_parts: Vec<(String, Vec<u8>)> = Vec::new();
     let mut prop_rid_map: HashMap<String, String> = HashMap::new();
+    let mut visited_part_sources: HashSet<String> = HashSet::new();
 
     for p_rel in prop_rels {
+        if is_custom_xml_rel(&p_rel.rel_type, &p_rel.target) {
+            continue;
+        }
         if p_rel.target_mode.as_deref() == Some("External") {
             if let Some(existing) = merged_rels.iter().find(|r| {
                 r.rel_type == p_rel.rel_type
@@ -455,12 +422,17 @@ pub(super) fn prepare_redline_package_union(
             }
         }
 
-        // Reuse existing identical part with the same relationship type when bytes match.
+        // Reuse existing identical part (including its part rels and referenced media) when matching.
         if let Some(existing) = merged_rels.iter().find(|r| {
+            let b_zip_path = format!("word/{}", r.target.trim_start_matches('/'));
             r.rel_type == p_rel.rel_type
-                && base_bytes_by_name
-                    .get(&format!("word/{}", r.target.trim_start_matches('/')))
-                    .is_some_and(|b| b.as_slice() == p_bytes)
+                && part_and_rels_match(
+                    &b_zip_path,
+                    &p_zip_path,
+                    p_bytes,
+                    &base_bytes_by_name,
+                    &prop_bytes_by_name,
+                )
         }) {
             prop_rid_map.insert(p_rel.id, existing.id.clone());
             continue;
@@ -472,7 +444,7 @@ pub(super) fn prepare_redline_package_union(
 
         existing_zip_paths.insert(new_zip_path.clone());
         base_bytes_by_name.insert(new_zip_path.clone(), p_bytes.to_vec());
-        added_parts.push((new_zip_path, p_bytes.to_vec()));
+        added_parts.push((new_zip_path.clone(), p_bytes.to_vec()));
         merged_rels.push(RelsEntry {
             id: new_rid.clone(),
             rel_type: p_rel.rel_type.clone(),
@@ -492,10 +464,52 @@ pub(super) fn prepare_redline_package_union(
             }
         }
 
+        copy_part_rels_and_media(
+            &p_zip_path,
+            &new_zip_path,
+            &mut PartRelsCopyCtx {
+                existing_zip_paths: &mut existing_zip_paths,
+                base_bytes_by_name: &mut base_bytes_by_name,
+                prop_bytes_by_name: &prop_bytes_by_name,
+                prop_override_map: &prop_override_map,
+                seen_overrides: &mut seen_overrides,
+                merged_ct_overrides: &mut merged_ct.overrides,
+                added_parts: &mut added_parts,
+                visited_sources: &mut visited_part_sources,
+            },
+        )?;
+
         prop_rid_map.insert(p_rel.id, new_rid);
     }
 
-    let merged_rels_xml = serialize_document_rels(&merged_rels)?;
+    let has_custom_props = sanitized_custom.is_some();
+    let mut removed_base_parts: HashSet<String> = HashSet::new();
+    if let Some(custom_bytes) = sanitized_custom {
+        if base_bytes_by_name.contains_key("docProps/custom.xml") {
+            updated_parts.insert("docProps/custom.xml".to_string(), custom_bytes);
+        } else {
+            existing_zip_paths.insert("docProps/custom.xml".to_string());
+            added_parts.push(("docProps/custom.xml".to_string(), custom_bytes));
+        }
+        if seen_overrides.insert("/docProps/custom.xml".to_string()) {
+            merged_ct.overrides.push((
+                "/docProps/custom.xml".to_string(),
+                CT_CUSTOM_PROPS.to_string(),
+            ));
+        }
+    } else if base_bytes_by_name.contains_key("docProps/custom.xml") {
+        removed_base_parts.insert("docProps/custom.xml".to_string());
+    }
+
+    let base_root_rels = base_bytes_by_name.get("_rels/.rels").map(|v| v.as_slice());
+    let root_rels_bytes = build_redline_root_rels(base_root_rels, has_custom_props)?;
+    if base_bytes_by_name.contains_key("_rels/.rels") {
+        updated_parts.insert("_rels/.rels".to_string(), root_rels_bytes);
+    } else {
+        added_parts.push(("_rels/.rels".to_string(), root_rels_bytes));
+    }
+
+    let merged_rels_xml = serialize_rels(&merged_rels)?;
     let merged_ct_xml = serialize_content_types(&merged_ct)?;
 
     Ok(RedlinePackageUnion {
@@ -503,6 +517,7 @@ pub(super) fn prepare_redline_package_union(
         base_entries,
         updated_parts,
         added_parts,
+        removed_base_parts,
         merged_rels_xml,
         merged_ct_xml,
     })

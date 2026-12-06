@@ -25,6 +25,8 @@ pub const REL_FONT_TABLE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
 pub const REL_IMAGE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+pub const REL_CUSTOM_PROPS: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
 
 pub const CT_RELATIONSHIPS: &str = "application/vnd.openxmlformats-package.relationships+xml";
 pub const CT_DOCUMENT: &str =
@@ -42,6 +44,8 @@ pub const CT_SETTINGS: &str =
 pub const CT_THEME: &str = "application/vnd.openxmlformats-officedocument.theme+xml";
 pub const CT_FONT_TABLE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml";
+pub const CT_CUSTOM_PROPS: &str =
+    "application/vnd.openxmlformats-officedocument.custom-properties+xml";
 
 pub fn mm_to_twips(mm: f64) -> i64 {
     (mm * 56.6929133858).round() as i64

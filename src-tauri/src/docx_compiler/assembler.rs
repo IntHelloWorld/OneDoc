@@ -86,6 +86,70 @@ fn assemble_document_xml(
     finish_writer(w)
 }
 
+/// Writes slotted `<w:document><w:body>` containing fixed prefix, editable sections,
+/// optional body-closing inline section break, fixed suffix, and single trailing `<w:sectPr>`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_slotted_body_sections_to_writer(
+    w: &mut quick_xml::Writer<Cursor<Vec<u8>>>,
+    doc_root_attrs: &[(&str, &str)],
+    body_attrs: &[(&str, &str)],
+    prefix_elements: &[String],
+    sections: &[BodySection],
+    image_bindings: &[(String, String)],
+    section_sect_prs: &[String],
+    emit_body_closing_sect_break: bool,
+    suffix_elements: &[String],
+    trailing_sect_pr: &str,
+) -> Result<(), String> {
+    write_xml_decl(w)?;
+    start_el(w, "w:document", doc_root_attrs)?;
+    start_el(w, "w:body", body_attrs)?;
+
+    for raw in prefix_elements {
+        w.get_mut()
+            .write_all(raw.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+
+    for (s_idx, sec) in sections.iter().enumerate() {
+        for elem in &sec.elements {
+            match elem {
+                BodyElement::RawXml(bytes) => {
+                    w.get_mut().write_all(bytes).map_err(|e| e.to_string())?;
+                }
+                BodyElement::Image(img) => {
+                    let (ref rid, ref filename) = image_bindings[img.image_idx];
+                    write_prepared_image_xml(w, img, rid, filename)?;
+                }
+            }
+        }
+
+        if s_idx + 1 < sections.len() || emit_body_closing_sect_break {
+            start_el(w, "w:p", &[])?;
+            start_el(w, "w:pPr", &[])?;
+            w.get_mut()
+                .write_all(section_sect_prs[s_idx].as_bytes())
+                .map_err(|e| e.to_string())?;
+            end_el(w, "w:pPr")?;
+            end_el(w, "w:p")?;
+        }
+    }
+
+    for raw in suffix_elements {
+        w.get_mut()
+            .write_all(raw.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+
+    w.get_mut()
+        .write_all(trailing_sect_pr.as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    end_el(w, "w:body")?;
+    end_el(w, "w:document")?;
+    Ok(())
+}
+
 /// Combines `ShellPackage` and `BodyFragment` into final deterministic `.docx` ZIP bytes.
 pub(super) fn assemble_docx_bytes(
     shell: ShellPackage,

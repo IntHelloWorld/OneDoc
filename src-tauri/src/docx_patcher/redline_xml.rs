@@ -14,9 +14,15 @@ pub(super) enum BodyEl {
     Other { xml: String },
 }
 
-pub(super) fn extract_body_elements(
+pub(super) fn body_el_xml(el: &BodyEl) -> &str {
+    match el {
+        BodyEl::Para { xml } | BodyEl::Table { xml } | BodyEl::Other { xml } => xml.as_str(),
+    }
+}
+
+pub(super) fn extract_body_parts(
     doc_xml: &str,
-) -> Result<(String, Vec<BodyEl>, String), String> {
+) -> Result<(String, Vec<BodyEl>, String, String), String> {
     let body_open_idx = doc_xml
         .find("<w:body>")
         .or_else(|| doc_xml.find("<w:body "))
@@ -94,6 +100,14 @@ pub(super) fn extract_body_elements(
         }
     }
 
+    Ok((prefix, elements, trailing_sect_pr, suffix))
+}
+
+#[allow(dead_code)]
+pub(super) fn extract_body_elements(
+    doc_xml: &str,
+) -> Result<(String, Vec<BodyEl>, String), String> {
+    let (prefix, elements, trailing_sect_pr, suffix) = extract_body_parts(doc_xml)?;
     Ok((prefix, elements, format!("{trailing_sect_pr}{suffix}")))
 }
 

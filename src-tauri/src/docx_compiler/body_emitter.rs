@@ -112,10 +112,19 @@ pub(crate) struct BlockEmissionSpan {
     pub(crate) anchor_elem: Option<usize>,
 }
 
+/// Contiguous `<w:body>` child-element ranges separating fixed prefix, editable body, and fixed suffix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BodyZoneRanges {
+    pub(crate) prefix_range: Range<usize>,
+    pub(crate) editable_range: Range<usize>,
+    pub(crate) suffix_range: Range<usize>,
+}
+
 /// Authoritative per-block emission index mapping `DocDocument.blocks` to `<w:body>` child indices.
 #[derive(Debug, Clone)]
 pub(crate) struct EmissionLedger {
     pub(crate) spans: Vec<BlockEmissionSpan>,
+    pub(crate) zones: BodyZoneRanges,
 }
 
 fn doc_block_meta(block: &DocBlock) -> (&str, &'static str) {
@@ -261,7 +270,14 @@ pub(super) fn emit_body_fragment_with_mode(
             ordered_list_count,
             has_toc,
         },
-        EmissionLedger { spans },
+        EmissionLedger {
+            spans,
+            zones: BodyZoneRanges {
+                prefix_range: 0..0,
+                editable_range: 0..cursor,
+                suffix_range: cursor..cursor,
+            },
+        },
     ))
 }
 

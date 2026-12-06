@@ -7,38 +7,84 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashSet;
 
-#[derive(Debug, Default)]
-pub(super) struct ShellIdScan {
-    pub(super) max_doc_pr_id: usize,
-    pub(super) max_bookmark_id: usize,
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShellIdScan {
+    pub(crate) max_doc_pr_id: u64,
+    pub(crate) max_cnv_pr_id: u64,
+    pub(crate) max_bookmark_id: u64,
+    pub(crate) max_sdt_id: u64,
+    pub(crate) max_track_change_id: u64,
 }
 
-pub(super) fn scan_shell_max_ids(xml_blobs: &[&str]) -> ShellIdScan {
+impl ShellIdScan {
+    pub(crate) fn package_max_id(&self) -> u64 {
+        self.max_doc_pr_id
+            .max(self.max_cnv_pr_id)
+            .max(self.max_bookmark_id)
+            .max(self.max_sdt_id)
+            .max(self.max_track_change_id)
+    }
+
+    pub(crate) fn safe_next_object_id(&self) -> usize {
+        let all_max = self.package_max_id();
+        // `wp:docPr/@id` is xsd:unsignedInt (`<= u32::MAX`); keep strictly above all IDs while staying u32-safe.
+        let seeded = if all_max < (u32::MAX as u64).saturating_sub(10_000) {
+            all_max.saturating_add(1)
+        } else {
+            self.max_doc_pr_id
+                .max(self.max_cnv_pr_id)
+                .max(self.max_bookmark_id)
+                .max(self.max_track_change_id)
+                .saturating_add(1)
+        };
+        usize::try_from(seeded).unwrap_or(usize::MAX)
+    }
+
+    pub(crate) fn safe_next_track_change_id(&self) -> u64 {
+        let all_max = self.package_max_id();
+        if all_max < (i32::MAX as u64).saturating_sub(10_000) {
+            all_max.saturating_add(1)
+        } else {
+            self.max_doc_pr_id
+                .max(self.max_cnv_pr_id)
+                .max(self.max_bookmark_id)
+                .max(self.max_track_change_id)
+                .saturating_add(1)
+        }
+    }
+}
+
+fn parse_nonneg_id(raw: &str) -> Option<u64> {
+    let val = raw.trim().parse::<i64>().ok()?;
+    if val >= 0 {
+        Some(val as u64)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn scan_shell_max_ids(xml_blobs: &[&str]) -> ShellIdScan {
     let mut scan = ShellIdScan::default();
     for xml in xml_blobs {
+        if xml.is_empty() {
+            continue;
+        }
         let mut reader = Reader::from_str(xml);
         let mut buf = Vec::new();
+        let mut stack: Vec<String> = Vec::new();
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                Ok(Event::Start(ref e)) => {
                     let local = local_name_str(e.name().as_ref());
-                    match local.as_str() {
-                        "docPr" | "cNvPr" => {
-                            if let Some(id) =
-                                attr_val(e, "id").and_then(|s| s.parse::<usize>().ok())
-                            {
-                                scan.max_doc_pr_id = scan.max_doc_pr_id.max(id);
-                            }
-                        }
-                        "bookmarkStart" | "bookmarkEnd" => {
-                            if let Some(id) =
-                                attr_val(e, "w:id").and_then(|s| s.parse::<usize>().ok())
-                            {
-                                scan.max_bookmark_id = scan.max_bookmark_id.max(id);
-                            }
-                        }
-                        _ => {}
-                    }
+                    record_id_event(&mut scan, e, &local, &stack);
+                    stack.push(local);
+                }
+                Ok(Event::Empty(ref e)) => {
+                    let local = local_name_str(e.name().as_ref());
+                    record_id_event(&mut scan, e, &local, &stack);
+                }
+                Ok(Event::End(_)) => {
+                    stack.pop();
                 }
                 Ok(Event::Eof) | Err(_) => break,
                 _ => {}
@@ -47,6 +93,42 @@ pub(super) fn scan_shell_max_ids(xml_blobs: &[&str]) -> ShellIdScan {
         }
     }
     scan
+}
+
+fn record_id_event(
+    scan: &mut ShellIdScan,
+    e: &quick_xml::events::BytesStart<'_>,
+    local: &str,
+    stack: &[String],
+) {
+    match local {
+        "docPr" => {
+            if let Some(id) = attr_val(e, "id").and_then(|s| parse_nonneg_id(&s)) {
+                scan.max_doc_pr_id = scan.max_doc_pr_id.max(id);
+            }
+        }
+        "cNvPr" => {
+            if let Some(id) = attr_val(e, "id").and_then(|s| parse_nonneg_id(&s)) {
+                scan.max_cnv_pr_id = scan.max_cnv_pr_id.max(id);
+            }
+        }
+        "bookmarkStart" | "bookmarkEnd" => {
+            if let Some(id) = attr_val(e, "w:id").and_then(|s| parse_nonneg_id(&s)) {
+                scan.max_bookmark_id = scan.max_bookmark_id.max(id);
+            }
+        }
+        "id" if stack.last().is_some_and(|p| p == "sdtPr") => {
+            if let Some(id) = attr_val(e, "w:val").and_then(|s| parse_nonneg_id(&s)) {
+                scan.max_sdt_id = scan.max_sdt_id.max(id);
+            }
+        }
+        "ins" | "del" => {
+            if let Some(id) = attr_val(e, "w:id").and_then(|s| parse_nonneg_id(&s)) {
+                scan.max_track_change_id = scan.max_track_change_id.max(id);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) struct ContainerSplit {
@@ -137,7 +219,7 @@ pub(super) fn split_direct_children(container_xml: &str) -> Result<ContainerSpli
     })
 }
 
-fn ct_sectpr_order(local: &str) -> usize {
+pub(super) fn ct_sectpr_order(local: &str) -> usize {
     match local {
         "headerReference" => 1,
         "footerReference" => 2,
@@ -390,19 +472,48 @@ pub(super) fn patch_sect_pr_xml(
             );
         }
         if cfg.page_number_style.is_some() || cfg.page_number_start.is_some() {
-            let fmt = cfg.page_number_style.as_deref().and_then(|s| {
-                match s.to_ascii_lowercase().as_str() {
-                    "decimal" => Some("decimal"),
-                    "lowerroman" | "lower_roman" => Some("lowerRoman"),
-                    "upperroman" | "upper_roman" => Some("upperRoman"),
-                    _ => None,
+            let existing_pg = split
+                .children
+                .iter()
+                .find(|(n, _)| n == "pgNumType")
+                .map(|(_, xml)| xml.as_str());
+            let mut existing_fmt = None;
+            let mut existing_start = None;
+            if let Some(pg_xml) = existing_pg {
+                let mut rdr = Reader::from_str(pg_xml);
+                let mut b = Vec::new();
+                while let Ok(ev) = rdr.read_event_into(&mut b) {
+                    match ev {
+                        Event::Start(ref e) | Event::Empty(ref e) => {
+                            existing_fmt = attr_val(e, "w:fmt");
+                            existing_start = attr_val(e, "w:start");
+                            break;
+                        }
+                        Event::Eof => break,
+                        _ => {}
+                    }
+                    b.clear();
                 }
-            });
+            }
+            let fmt = cfg
+                .page_number_style
+                .as_deref()
+                .and_then(|s| match s.to_ascii_lowercase().as_str() {
+                    "decimal" => Some("decimal".to_string()),
+                    "lowerroman" | "lower_roman" => Some("lowerRoman".to_string()),
+                    "upperroman" | "upper_roman" => Some("upperRoman".to_string()),
+                    _ => None,
+                })
+                .or(existing_fmt);
+            let start_val = cfg
+                .page_number_start
+                .map(|s| s.to_string())
+                .or(existing_start);
             let mut attrs = Vec::new();
             if let Some(f) = fmt {
                 attrs.push(format!("w:fmt=\"{f}\""));
             }
-            if let Some(st) = cfg.page_number_start {
+            if let Some(st) = start_val {
                 attrs.push(format!("w:start=\"{st}\""));
             }
             if !attrs.is_empty() {
@@ -520,19 +631,21 @@ pub(super) fn patch_settings_xml(
     .into_bytes())
 }
 
-/// Ensures non-colliding `rIdOd{n}`, `odHeader{n}.xml`, `odFooter{n}.xml`, and `media/od_{idx}_{hash8}.{ext}` names.
+/// Ensures non-colliding `rIdOd{n}`, `odHeader{n}.xml`, `odFooter{n}.xml`, and object/track IDs.
 pub(super) struct OdIdAllocator {
     used_rids: HashSet<String>,
     used_parts: HashSet<String>,
     next_rid: usize,
     next_hdr: usize,
     next_ftr: usize,
+    next_object_id: u64,
 }
 
 impl OdIdAllocator {
-    pub(super) fn from_existing(
+    pub(super) fn from_existing_with_scan(
         rels: &[crate::template_pkg::SanitizedRel],
         existing_paths: &[String],
+        id_scan: &ShellIdScan,
     ) -> Self {
         let used_rids = rels.iter().map(|r| r.id.clone()).collect();
         let used_parts = existing_paths.iter().cloned().collect();
@@ -542,7 +655,15 @@ impl OdIdAllocator {
             next_rid: 1,
             next_hdr: 1,
             next_ftr: 1,
+            next_object_id: id_scan.safe_next_object_id() as u64,
         }
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn next_object_id(&mut self) -> u64 {
+        let id = self.next_object_id;
+        self.next_object_id = self.next_object_id.saturating_add(1);
+        id
     }
 
     pub(super) fn alloc_rid(&mut self) -> String {

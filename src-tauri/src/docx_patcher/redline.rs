@@ -3,21 +3,103 @@ use super::diff::format_text_body_runs;
 use super::read_docx_entries_safely;
 use super::redline_pkg::prepare_redline_package_union;
 use super::redline_xml::{
-    diff_para_xml, diff_table_xml, extract_body_elements, mark_para_xml_as_track,
+    body_el_xml, diff_para_xml, diff_table_xml, extract_body_parts, mark_para_xml_as_track,
     mark_table_xml_as_track, remap_rids_in_xml, BodyEl,
 };
 use crate::common::crypto::current_iso_utc;
 use crate::common::xml::escape_xml_attr;
+use crate::common::zip_guard::SafeZipEntry;
 use crate::docx_compiler::{
-    compile_docx_with_ledger, compile_docx_with_native_shell_and_ledger, BlockEmissionSpan,
+    compile_docx_with_ledger, compile_docx_with_native_shell_and_ledger_with_options,
+    sanitize_deliverable_custom_props_bytes, scan_shell_max_ids, BlockEmissionSpan, EmissionLedger,
+    FieldOutputMode, NativeShellCompileOptions,
 };
 use crate::models::{DocDocument, StyleProfile};
 use crate::numbering::compute_heading_display;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
-use zip::ZipArchive;
+use zip::{CompressionMethod, ZipArchive};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FixedZoneRedlinePolicy {
+    /// Emit updated fixed-zone prefix/suffix/properties from the proposed build with zero Track Changes.
+    #[default]
+    UseProposed,
+    /// Preserve base fixed-zone prefix/suffix/properties verbatim with zero Track Changes.
+    UseBase,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RedlineExportOptions<'a> {
+    pub field_output_mode: FieldOutputMode,
+    pub field_values: BTreeMap<String, String>,
+    pub base_field_values: Option<BTreeMap<String, String>>,
+    pub fixed_zone_policy: FixedZoneRedlinePolicy,
+    pub heading_numbering_mode: Option<&'a str>,
+}
+
+fn validate_redline_zones(
+    ledger: &EmissionLedger,
+    elements_len: usize,
+    label: &str,
+) -> Result<(), String> {
+    let z = &ledger.zones;
+    if z.prefix_range.start != 0
+        || z.prefix_range.end != z.editable_range.start
+        || z.editable_range.end != z.suffix_range.start
+        || z.suffix_range.end != elements_len
+        || z.editable_range.start > z.editable_range.end
+    {
+        return Err(format!(
+            "{label} BodyZoneRanges 与 <w:body> 子元素范围不一致"
+        ));
+    }
+    for span in &ledger.spans {
+        if span.elem_range.start < z.editable_range.start
+            || span.elem_range.end > z.editable_range.end
+        {
+            return Err(format!(
+                "{label} EmissionLedger span({}) 越出可编辑区 {:?}",
+                span.block_id, z.editable_range
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn scan_packages_next_track_change_id(
+    base_entries: &[SafeZipEntry],
+    prop_entries: &[SafeZipEntry],
+) -> u64 {
+    let xml_strs: Vec<&str> = base_entries
+        .iter()
+        .chain(prop_entries.iter())
+        .filter(|e| !e.is_dir && e.name.to_ascii_lowercase().ends_with(".xml"))
+        .filter_map(|e| std::str::from_utf8(&e.bytes).ok())
+        .collect();
+    scan_shell_max_ids(&xml_strs).safe_next_track_change_id()
+}
+
+fn sanitize_redline_custom_props(
+    base_entries: &[SafeZipEntry],
+    prop_entries: &[SafeZipEntry],
+    policy: FixedZoneRedlinePolicy,
+) -> Result<Option<Vec<u8>>, String> {
+    let entries = match policy {
+        FixedZoneRedlinePolicy::UseProposed => prop_entries,
+        FixedZoneRedlinePolicy::UseBase => base_entries,
+    };
+    let raw_opt = entries
+        .iter()
+        .find(|e| !e.is_dir && e.name == "docProps/custom.xml")
+        .map(|e| e.bytes.as_slice());
+    match raw_opt {
+        Some(bytes) => sanitize_deliverable_custom_props_bytes(bytes),
+        None => Ok(None),
+    }
+}
 
 fn emit_deleted_span(
     span: &BlockEmissionSpan,
@@ -224,34 +306,74 @@ pub fn export_docx_redline_with_shell(
     native_dotx: Option<&[u8]>,
     heading_numbering_mode: Option<&str>,
 ) -> Result<String, String> {
+    export_docx_redline_with_shell_and_options(
+        base_doc,
+        proposed_doc,
+        style,
+        output_path,
+        author,
+        od_path,
+        native_dotx,
+        RedlineExportOptions {
+            heading_numbering_mode,
+            ..Default::default()
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_docx_redline_with_shell_and_options(
+    base_doc: &DocDocument,
+    proposed_doc: &DocDocument,
+    style: &StyleProfile,
+    output_path: &str,
+    author: Option<String>,
+    od_path: Option<String>,
+    native_dotx: Option<&[u8]>,
+    options: RedlineExportOptions<'_>,
+) -> Result<String, String> {
     let assets_map = match od_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) if Path::new(p).is_file() => {
             Some(crate::od_format::load_od_assets_map(Path::new(p))?)
         }
         _ => None,
     };
+    let base_fields_ref = options
+        .base_field_values
+        .as_ref()
+        .unwrap_or(&options.field_values);
+    let base_compile_opts = NativeShellCompileOptions {
+        heading_numbering_override: options.heading_numbering_mode,
+        field_values: (!base_fields_ref.is_empty()).then_some(base_fields_ref),
+        field_output_mode: options.field_output_mode,
+        compression: CompressionMethod::Deflated,
+    };
+    let prop_compile_opts = NativeShellCompileOptions {
+        heading_numbering_override: options.heading_numbering_mode,
+        field_values: (!options.field_values.is_empty()).then_some(&options.field_values),
+        field_output_mode: options.field_output_mode,
+        compression: CompressionMethod::Deflated,
+    };
     let (base_bytes, base_ledger) = if let Some(dotx) = native_dotx {
-        compile_docx_with_native_shell_and_ledger(
+        compile_docx_with_native_shell_and_ledger_with_options(
             base_doc,
             style,
             dotx,
-            heading_numbering_mode,
             None,
             assets_map.as_ref(),
-            zip::CompressionMethod::Deflated,
+            &base_compile_opts,
         )?
     } else {
         compile_docx_with_ledger(base_doc, style, None, assets_map.as_ref())?
     };
     let (prop_bytes, prop_ledger) = if let Some(dotx) = native_dotx {
-        compile_docx_with_native_shell_and_ledger(
+        compile_docx_with_native_shell_and_ledger_with_options(
             proposed_doc,
             style,
             dotx,
-            heading_numbering_mode,
             None,
             assets_map.as_ref(),
-            zip::CompressionMethod::Deflated,
+            &prop_compile_opts,
         )?
     } else {
         compile_docx_with_ledger(proposed_doc, style, None, assets_map.as_ref())?
@@ -285,9 +407,15 @@ pub fn export_docx_redline_with_shell(
                 .map_err(|err| format!("读取修订版 word/document.xml 失败: {err}"))
         })?;
 
-    let (body_prefix, base_elements, _) = extract_body_elements(&base_xml)?;
-    let (_, prop_elements, prop_suffix) = extract_body_elements(&prop_xml)?;
-    let union_pkg = prepare_redline_package_union(base_entries, &prop_entries)?;
+    let (body_prefix, base_elements, base_trailing_sect_pr, _) = extract_body_parts(&base_xml)?;
+    let (_, prop_elements, prop_trailing_sect_pr, prop_doc_tail) = extract_body_parts(&prop_xml)?;
+    validate_redline_zones(&base_ledger, base_elements.len(), "基准")?;
+    validate_redline_zones(&prop_ledger, prop_elements.len(), "修订版")?;
+
+    let mut next_id = scan_packages_next_track_change_id(&base_entries, &prop_entries);
+    let sanitized_custom =
+        sanitize_redline_custom_props(&base_entries, &prop_entries, options.fixed_zone_policy)?;
+    let union_pkg = prepare_redline_package_union(base_entries, &prop_entries, sanitized_custom)?;
 
     let base_heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&base_doc.blocks, &style.numbering))
@@ -327,11 +455,25 @@ pub fn export_docx_redline_with_shell(
         .filter(|s| !s.is_empty())
         .unwrap_or("OneDoc AI");
     let date = current_iso_utc();
-    let mut next_id = 1u64;
 
     let mut body_out = String::new();
     body_out.push_str(&body_prefix);
 
+    // Zone 1: Fixed prefix (emitted once, immutable, zero Track Changes).
+    match options.fixed_zone_policy {
+        FixedZoneRedlinePolicy::UseProposed => {
+            for el in &prop_elements[prop_ledger.zones.prefix_range.clone()] {
+                body_out.push_str(&remap_rids_in_xml(body_el_xml(el), &union_pkg.prop_rid_map));
+            }
+        }
+        FixedZoneRedlinePolicy::UseBase => {
+            for el in &base_elements[base_ledger.zones.prefix_range.clone()] {
+                body_out.push_str(body_el_xml(el));
+            }
+        }
+    }
+
+    // Zone 2: Editable body diff strictly within ledger editable_range.
     for entry in aligned {
         match entry {
             AlignedBlock::Unchanged(bi) => {
@@ -500,7 +642,30 @@ pub fn export_docx_redline_with_shell(
         }
     }
 
-    body_out.push_str(&remap_rids_in_xml(&prop_suffix, &union_pkg.prop_rid_map));
+    // Zone 3: Fixed suffix (emitted once, immutable, zero Track Changes).
+    // Zone 4: Trailing w:sectPr and closing tags.
+    match options.fixed_zone_policy {
+        FixedZoneRedlinePolicy::UseProposed => {
+            for el in &prop_elements[prop_ledger.zones.suffix_range.clone()] {
+                body_out.push_str(&remap_rids_in_xml(body_el_xml(el), &union_pkg.prop_rid_map));
+            }
+            if !prop_trailing_sect_pr.is_empty() {
+                body_out.push_str(&remap_rids_in_xml(
+                    &prop_trailing_sect_pr,
+                    &union_pkg.prop_rid_map,
+                ));
+            }
+        }
+        FixedZoneRedlinePolicy::UseBase => {
+            for el in &base_elements[base_ledger.zones.suffix_range.clone()] {
+                body_out.push_str(body_el_xml(el));
+            }
+            if !base_trailing_sect_pr.is_empty() {
+                body_out.push_str(&base_trailing_sect_pr);
+            }
+        }
+    }
+    body_out.push_str(&prop_doc_tail);
 
     let final_bytes = union_pkg.write_zip(body_out.as_bytes())?;
     let out_p = Path::new(output_path);

@@ -1,25 +1,26 @@
-use super::assembler::write_body_sections_to_writer;
+use super::assembler::write_slotted_body_sections_to_writer;
 use super::body_emitter::{
     emit_body_fragment_with_mode, EmissionLedger, EmissionMode, StyleRefContext,
 };
 use super::builtin_shell::build_root_rels;
+use super::deliverable_props::build_deliverable_custom_props_xml;
+use super::field_emitter::{apply_fixed_zone_fields, FieldOutputMode};
 use super::numbering_xml::{
     build_footer_xml_with_opts, build_header_xml_with_text, merge_numbering_xml,
 };
-use super::ooxml_patch::{
-    patch_sect_pr_xml, patch_settings_xml, scan_shell_max_ids, OdIdAllocator,
-};
+use super::ooxml_patch::{patch_settings_xml, scan_shell_max_ids, OdIdAllocator};
 use super::sections::{SectionConfig, SectionHeaderFooterRefs};
+use super::slot_plan::build_slot_assembly_plan;
 use super::style_builder::build_styles_xml;
 use super::styles_patch::patch_styles_xml_diff;
 use crate::common::crypto::sha256_hex;
 use crate::common::xml::escape_xml_attr;
 use crate::models::{DocBlock, DocDocument, DotxRoleMap, StyleProfile};
 use crate::ooxml::spec::{
-    A_NS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_RELATIONSHIPS,
-    CT_SETTINGS, CT_STYLES, CT_THEME, PIC_NS, PKG_CONTENT_TYPES_NS, PKG_RELS_NS, REL_FONT_TABLE,
-    REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME, R_NS,
-    WP_NS, W_NS,
+    A_NS, CT_CUSTOM_PROPS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING,
+    CT_RELATIONSHIPS, CT_SETTINGS, CT_STYLES, CT_THEME, PIC_NS, PKG_CONTENT_TYPES_NS, PKG_RELS_NS,
+    REL_CUSTOM_PROPS, REL_FONT_TABLE, REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING,
+    REL_OFFICE_DOCUMENT, REL_SETTINGS, REL_STYLES, REL_THEME, R_NS, WP_NS, W_NS,
 };
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use crate::template_pkg::{sanitize_dotx_bytes, SanitizedRel};
@@ -221,18 +222,77 @@ fn alloc_od_header_footer(
     })
 }
 
-/// Compiles `doc` into a `.docx` ZIP by referencing and minimally patching the `.dotx` native shell.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_docx_with_native_shell_and_ledger(
+fn build_native_root_rels(has_custom_props: bool) -> Result<Vec<u8>, String> {
+    if !has_custom_props {
+        return build_root_rels();
+    }
+    let rels = [
+        SanitizedRel {
+            id: "rId1".to_string(),
+            rel_type: REL_OFFICE_DOCUMENT.to_string(),
+            target: "word/document.xml".to_string(),
+        },
+        SanitizedRel {
+            id: "rId2".to_string(),
+            rel_type: REL_CUSTOM_PROPS.to_string(),
+            target: "docProps/custom.xml".to_string(),
+        },
+    ];
+    Ok(build_rels_bytes(&rels))
+}
+
+fn ensure_media_ext_mime(exts: &mut BTreeMap<String, String>, path: &str) {
+    let Some(ext) = path.rsplit('.').next() else {
+        return;
+    };
+    let lower = ext.to_ascii_lowercase();
+    let mime = match lower.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    };
+    if let Some(m) = mime {
+        exts.entry(lower).or_insert_with(|| m.to_string());
+    }
+}
+
+/// Options controlling `NativeShell` `.docx` deliverable compilation.
+#[derive(Debug, Clone)]
+pub struct NativeShellCompileOptions<'a> {
+    pub heading_numbering_override: Option<&'a str>,
+    pub field_values: Option<&'a BTreeMap<String, String>>,
+    pub field_output_mode: FieldOutputMode,
+    pub compression: CompressionMethod,
+}
+
+impl Default for NativeShellCompileOptions<'_> {
+    fn default() -> Self {
+        Self {
+            heading_numbering_override: None,
+            field_values: None,
+            field_output_mode: FieldOutputMode::NativeDocProperty,
+            compression: CompressionMethod::Deflated,
+        }
+    }
+}
+
+/// Compiles `doc` into a `.docx` ZIP with explicit options and returns its `EmissionLedger`.
+pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     doc: &DocDocument,
     effective_style: &StyleProfile,
     dotx_bytes: &[u8],
-    heading_numbering_override: Option<&str>,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
-    compression: CompressionMethod,
+    options: &NativeShellCompileOptions<'_>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let compression = options.compression;
     let shell = sanitize_dotx_bytes(dotx_bytes)?;
+    let transformed =
+        apply_fixed_zone_fields(&shell, options.field_values, options.field_output_mode)?;
+
     let meta_opt = shell.existing_meta.as_ref();
     let snapshot = meta_opt.map(|m| &m.profile).unwrap_or(effective_style);
     let role_map: DotxRoleMap = meta_opt.map(|m| m.role_map.clone()).unwrap_or_default();
@@ -241,7 +301,8 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         .map(|d| d.has_native_heading_numbering)
         .unwrap_or(false);
 
-    let heading_numbering_mode = heading_numbering_override
+    let heading_numbering_mode = options
+        .heading_numbering_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or_else(|| {
@@ -254,11 +315,16 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         .to_string();
     let suppress_heading_roles = has_native_dn && heading_numbering_mode == "suppress";
 
-    let mut xml_blobs: Vec<&str> = vec![&shell.sect_pr_xml];
-    for xml in shell.headers.values() {
+    let mut xml_blobs: Vec<&str> = vec![
+        &transformed.prefix_xml,
+        &transformed.suffix_xml,
+        &shell.slot_sect_pr_xml,
+        &shell.sect_pr_xml,
+    ];
+    for xml in transformed.headers.values() {
         xml_blobs.push(xml.as_str());
     }
-    for xml in shell.footers.values() {
+    for xml in transformed.footers.values() {
         xml_blobs.push(xml.as_str());
     }
     let id_scan = scan_shell_max_ids(&xml_blobs);
@@ -278,12 +344,12 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         role_map: role_map.clone(),
         heading_numbering_mode,
         suppress_heading_roles,
-        base_doc_pr_id: id_scan.max_doc_pr_id + id_scan.max_bookmark_id + 1,
+        base_doc_pr_id: id_scan.safe_next_object_id(),
         list_bullet_num_id: merged_num.bullet_num_id,
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
     };
 
-    let (body, ledger) = emit_body_fragment_with_mode(
+    let (body, mut ledger) = emit_body_fragment_with_mode(
         doc,
         effective_style,
         base_dir,
@@ -295,13 +361,15 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
     let mut overrides: BTreeMap<String, String> = BTreeMap::new();
     let mut exts = shell.media_exts.clone();
     let mut doc_rels = shell.doc_rels.clone();
+    doc_rels.retain(|r| !r.rel_type.to_ascii_lowercase().ends_with("/customxml"));
 
     let mut existing_paths: Vec<String> = Vec::new();
-    existing_paths.extend(shell.headers.keys().cloned());
-    existing_paths.extend(shell.footers.keys().cloned());
+    existing_paths.extend(transformed.headers.keys().cloned());
+    existing_paths.extend(transformed.footers.keys().cloned());
     existing_paths.extend(shell.media.keys().cloned());
     existing_paths.extend(shell.theme_entries.keys().cloned());
-    let mut alloc = OdIdAllocator::from_existing(&doc_rels, &existing_paths);
+    existing_paths.extend(shell.part_rels.keys().cloned());
+    let mut alloc = OdIdAllocator::from_existing_with_scan(&doc_rels, &existing_paths, &id_scan);
 
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());
@@ -336,6 +404,11 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         .header_footer
         .different_odd_even
         .unwrap_or(false);
+    let need_even_odd_active = need_even_odd
+        || shell
+            .settings_xml
+            .as_deref()
+            .is_some_and(|s| s.contains("evenAndOddHeaders"));
     let settings_bytes =
         patch_settings_xml(shell.settings_xml.as_deref(), body.has_toc, need_even_odd)?;
     entries.insert(
@@ -345,7 +418,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
     overrides.insert("/word/settings.xml".to_string(), CT_SETTINGS.to_string());
     ensure_shell_rel(&mut doc_rels, &mut alloc, REL_SETTINGS, "settings.xml");
 
-    // Preserve shell fontTable, theme, headers, footers, part rels, and media verbatim
+    // Preserve shell fontTable, theme, headers, footers, part rels, and media
     if let Some(ref ft) = shell.font_table_xml {
         entries.insert(
             "word/fontTable.xml".to_string(),
@@ -361,11 +434,11 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
             ensure_shell_rel(&mut doc_rels, &mut alloc, REL_THEME, target);
         }
     }
-    for (path, xml) in &shell.headers {
+    for (path, xml) in &transformed.headers {
         entries.insert(path.clone(), (xml.as_bytes().to_vec(), compression));
         overrides.insert(format!("/{path}"), CT_HEADER.to_string());
     }
-    for (path, xml) in &shell.footers {
+    for (path, xml) in &transformed.footers {
         entries.insert(path.clone(), (xml.as_bytes().to_vec(), compression));
         overrides.insert(format!("/{path}"), CT_FOOTER.to_string());
     }
@@ -373,6 +446,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         entries.insert(path.clone(), (build_rels_bytes(rels), compression));
     }
     for (path, bytes) in &shell.media {
+        ensure_media_ext_mime(&mut exts, path);
         entries.insert(path.clone(), (bytes.clone(), CompressionMethod::Stored));
     }
 
@@ -400,48 +474,31 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         image_bindings.push((rid, filename));
     }
 
-    // Build per-section sectPr XML preserving shell section 0 header/footer unless overridden
-    let hf_override_global = effective_style.header_footer != snapshot.header_footer;
-    let mut section_sect_prs = Vec::with_capacity(body.sections.len());
-    for (s_idx, sec) in body.sections.iter().enumerate() {
-        let sec_has_hf_override = sec.cfg.header_text.is_some()
-            || sec.cfg.footer_text.is_some()
-            || sec.cfg.different_first_page.is_some()
-            || (s_idx == 0 && hf_override_global);
-        let hf_refs = if sec_has_hf_override {
-            Some(alloc_od_header_footer(
+    let plan = build_slot_assembly_plan(
+        &shell,
+        &transformed.prefix_xml,
+        &transformed.suffix_xml,
+        &body.sections,
+        snapshot,
+        effective_style,
+        need_even_odd_active,
+        compression,
+        &mut alloc,
+        &mut doc_rels,
+        &mut entries,
+        &mut overrides,
+        &mut ledger,
+        |_s_idx, cfg, alloc_ref, rels_ref, entries_ref, overrides_ref| {
+            alloc_od_header_footer(
                 effective_style,
-                &sec.cfg,
-                &mut alloc,
-                &mut doc_rels,
-                &mut entries,
-                &mut overrides,
-            )?)
-        } else {
-            None
-        };
-        let force_title_pg = hf_refs
-            .as_ref()
-            .map(|r| r.different_first_page)
-            .or(sec.cfg.different_first_page);
-        let patched_sect = patch_sect_pr_xml(
-            &shell.sect_pr_xml,
-            Some(&snapshot.page),
-            &sec.geom,
-            hf_refs.as_ref(),
-            force_title_pg,
-            if s_idx == 0
-                && !sec_has_hf_override
-                && sec.cfg.page_number_style.is_none()
-                && sec.cfg.page_number_start.is_none()
-            {
-                None
-            } else {
-                Some(&sec.cfg)
-            },
-        )?;
-        section_sect_prs.push(patched_sect);
-    }
+                cfg,
+                alloc_ref,
+                rels_ref,
+                entries_ref,
+                overrides_ref,
+            )
+        },
+    )?;
 
     // Prepare root <w:document> attributes ensuring drawing/relationship namespaces exist
     let mut doc_attrs = shell.doc_root_attrs.clone();
@@ -467,26 +524,47 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         .collect();
 
     let mut w = new_writer();
-    write_body_sections_to_writer(
+    write_slotted_body_sections_to_writer(
         &mut w,
         &doc_attr_refs,
         &body_attr_refs,
+        &plan.prefix_elements,
         &body.sections,
         &image_bindings,
-        |writer, s_idx| {
-            writer
-                .get_mut()
-                .write_all(section_sect_prs[s_idx].as_bytes())
-                .map_err(|e| e.to_string())
-        },
+        &plan.section_sect_prs,
+        plan.emit_body_closing_sect_break,
+        &plan.suffix_elements,
+        &plan.trailing_sect_pr,
     )?;
     let doc_xml = finish_writer(w)?;
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));
+
+    let custom_props_opt = build_deliverable_custom_props_xml(
+        &shell.doc_props_custom,
+        &transformed.deliverable_custom_props,
+    )?;
+    let has_custom_props = if let Some(custom_bytes) = custom_props_opt {
+        entries.insert(
+            "docProps/custom.xml".to_string(),
+            (custom_bytes, compression),
+        );
+        overrides.insert(
+            "/docProps/custom.xml".to_string(),
+            CT_CUSTOM_PROPS.to_string(),
+        );
+        true
+    } else {
+        false
+    };
+
     entries.insert(
         "word/_rels/document.xml.rels".to_string(),
         (build_rels_bytes(&doc_rels), compression),
     );
-    entries.insert("_rels/.rels".to_string(), (build_root_rels()?, compression));
+    entries.insert(
+        "_rels/.rels".to_string(),
+        (build_native_root_rels(has_custom_props)?, compression),
+    );
     entries.insert(
         "[Content_Types].xml".to_string(),
         (build_native_content_types(&exts, &overrides), compression),
@@ -504,6 +582,52 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
     }
     let cursor = zip.finish().map_err(|e| e.to_string())?;
     Ok((cursor.into_inner(), ledger))
+}
+
+/// Compiles `doc` into a `.docx` ZIP by referencing and minimally patching the `.dotx` native shell.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_docx_with_native_shell_and_ledger(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    dotx_bytes: &[u8],
+    heading_numbering_override: Option<&str>,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    compression: CompressionMethod,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let options = NativeShellCompileOptions {
+        heading_numbering_override,
+        field_values: None,
+        field_output_mode: FieldOutputMode::NativeDocProperty,
+        compression,
+    };
+    compile_docx_with_native_shell_and_ledger_with_options(
+        doc,
+        effective_style,
+        dotx_bytes,
+        base_dir,
+        extra_assets,
+        &options,
+    )
+}
+
+pub fn compile_docx_with_native_shell_and_options(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    dotx_bytes: &[u8],
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &NativeShellCompileOptions<'_>,
+) -> Result<Vec<u8>, String> {
+    let (bytes, _) = compile_docx_with_native_shell_and_ledger_with_options(
+        doc,
+        effective_style,
+        dotx_bytes,
+        base_dir,
+        extra_assets,
+        options,
+    )?;
+    Ok(bytes)
 }
 
 #[allow(dead_code)]

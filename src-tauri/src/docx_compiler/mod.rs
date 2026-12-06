@@ -2,11 +2,15 @@ mod assembler;
 mod block_emitters;
 mod body_emitter;
 mod builtin_shell;
+mod deliverable_props;
+mod field_emitter;
+mod field_xml;
 mod media_renderer;
 mod native_shell;
 mod numbering_xml;
 mod ooxml_patch;
 mod sections;
+mod slot_plan;
 mod style_builder;
 mod styles_patch;
 mod table_renderer;
@@ -14,10 +18,17 @@ mod table_renderer;
 use crate::models::{DocDocument, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
 pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
-pub(crate) use native_shell::compile_docx_with_native_shell_and_ledger;
+pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;
+pub use field_emitter::FieldOutputMode;
 pub use native_shell::{
     compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
+    compile_docx_with_native_shell_and_options, NativeShellCompileOptions,
 };
+pub(crate) use native_shell::{
+    compile_docx_with_native_shell_and_ledger,
+    compile_docx_with_native_shell_and_ledger_with_options,
+};
+pub(crate) use ooxml_patch::scan_shell_max_ids;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
