@@ -16,6 +16,10 @@ import {
   type RawBatchEditInput,
 } from "../../odxml/index";
 import {
+  areDocumentFieldsEqual,
+  normalizeDocumentFields,
+} from "../../templateFields";
+import {
   checkEditableDocumentOwnership,
   collectBaselineBlockIds,
   getCanonicalCurrentOdXml,
@@ -256,7 +260,12 @@ export function executeOdEdit(
       ? titleBlock.text
       : undefined;
   const summary = String(args.summary ?? "局部编辑文档 XML");
-  store.applyAgentProposal(summary, batchRes.proposedBlocks, newTitle);
+  store.applyAgentProposal(
+    summary,
+    batchRes.proposedBlocks,
+    newTitle,
+    batchRes.fieldsChanged ? batchRes.proposedFields : undefined
+  );
 
   return toolOk({
     ok: true,
@@ -307,6 +316,8 @@ export function executeOdWrite(
 
   let proposedBlocks: DocBlock[];
   let warnings: unknown[];
+  let effectiveFields = normalizeDocumentFields(snapshot.fields);
+  let proposedFields: Record<string, string> | undefined;
 
   if (sectionId) {
     const slice = snapshot.corruptError
@@ -449,6 +460,13 @@ export function executeOdWrite(
     });
     proposedBlocks = reconcileBlockIds(snapshot.blocks, normalized.blocks);
     warnings = parsed.warnings;
+    if (parsed.hasFieldsElement) {
+      const nextFields = normalizeDocumentFields(parsed.fields);
+      effectiveFields = nextFields;
+      if (!areDocumentFieldsEqual(snapshot.fields, nextFields)) {
+        proposedFields = nextFields ?? {};
+      }
+    }
   }
 
   const { headingNumberChanges, staleReferences } = buildChangedReferenceSummary(
@@ -459,6 +477,7 @@ export function executeOdWrite(
 
   const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
     profile: activeStyle,
+    ...(effectiveFields ? { fields: effectiveFields } : {}),
   });
   const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
   let finalSectionRevision: string | undefined;
@@ -483,7 +502,7 @@ export function executeOdWrite(
   const summary = String(
     args.summary ?? (sectionId ? `整章重写 ${sectionId}` : "起草/重写整篇文档")
   );
-  store.applyAgentProposal(summary, proposedBlocks, newTitle);
+  store.applyAgentProposal(summary, proposedBlocks, newTitle, proposedFields);
 
   return toolOk({
     ok: true,

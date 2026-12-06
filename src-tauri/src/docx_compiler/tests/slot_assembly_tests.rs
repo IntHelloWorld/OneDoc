@@ -68,6 +68,7 @@ pub(super) fn make_doc(style: &StyleProfile, blocks: Vec<DocBlock>) -> DocDocume
         title: "Main Title".to_string(),
         style_profile_id: style.id.clone(),
         blocks,
+        fields: None,
         updated_at: "2026-12-06T00:00:00Z".to_string(),
     }
 }

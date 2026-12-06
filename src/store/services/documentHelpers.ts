@@ -7,6 +7,7 @@ import {
   normalizeBlocksAgainstProfile,
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
+import { normalizeDocumentFields } from "../../lib/templateFields";
 import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { FileKind } from "../../types/workspace";
@@ -138,11 +139,15 @@ export function deriveDocumentRepresentations(opts: {
     };
   }
   if (kind === "od") {
+    const fields = normalizeDocumentFields(doc.fields);
     return {
       rawText: "",
       odDocXml:
         opts.overrideOdDocXml ??
-        serializeBlocksWithLineMap(doc.blocks, { profile: activeStyle }).xml,
+        serializeBlocksWithLineMap(doc.blocks, {
+          profile: activeStyle,
+          ...(fields ? { fields } : {}),
+        }).xml,
     };
   }
   if (kind === "md" || kind === "txt") {
@@ -152,11 +157,15 @@ export function deriveDocumentRepresentations(opts: {
     };
   }
   if (kind === "welcome") {
+    const fields = normalizeDocumentFields(doc.fields);
     return {
       rawText: opts.overrideRawText ?? serializeDocumentToRawText(doc, kind),
       odDocXml:
         opts.overrideOdDocXml ??
-        serializeBlocksWithLineMap(doc.blocks, { profile: activeStyle }).xml,
+        serializeBlocksWithLineMap(doc.blocks, {
+          profile: activeStyle,
+          ...(fields ? { fields } : {}),
+        }).xml,
     };
   }
   return {
@@ -178,8 +187,10 @@ export function createInitialDocumentBundle(): InitialDocumentBundle {
     blocks: initialNormalized.blocks,
   };
   const initialRaw = astToMarkdown(initialDoc);
+  const initialFields = normalizeDocumentFields(initialDoc.fields);
   const initialOdXml = serializeBlocksWithLineMap(initialDoc.blocks, {
     profile: initialTemplateSnapshot,
+    ...(initialFields ? { fields: initialFields } : {}),
   }).xml;
   return { initialTemplateSnapshot, initialDoc, initialRaw, initialOdXml };
 }

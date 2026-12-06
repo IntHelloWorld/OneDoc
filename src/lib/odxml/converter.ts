@@ -14,11 +14,78 @@ import {
 } from "./blockConverters";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
 import { blocksToOdXml } from "./serializer";
+import { normalizeDocumentFields } from "../templateFields";
 import {
   parseXmlTree,
   type XmlElementNode,
   type XmlNode,
 } from "./xmlParser";
+
+function extractFieldsFromSection(
+  fieldsEl: XmlElementNode,
+  fieldsMap: Map<string, string>,
+  warnings: XmlNormalizeWarning[]
+): void {
+  checkElementAttributes(fieldsEl, warnings);
+  for (const child of fieldsEl.children) {
+    if (child.kind === "text") {
+      if (child.text.trim().length > 0) {
+        warnings.push({
+          kind: "syntax-recovered",
+          line: child.line,
+          message: `第 ${child.line} 行 <od-fields> 内包含非空白自由文本，已自动忽略`,
+        });
+      }
+      continue;
+    }
+
+    if (child.tag !== "od-field") {
+      warnings.push({
+        kind: "stripped-tag",
+        line: child.startLine,
+        detail: child.tag,
+        message: `第 ${child.startLine} 行 <od-fields> 内仅允许 <od-field>，已忽略 <${child.tag}>`,
+      });
+      continue;
+    }
+
+    checkElementAttributes(child, warnings);
+    const key = (child.attrs.get("key") ?? "").trim();
+    if (!key) {
+      warnings.push({
+        kind: "stripped-attribute",
+        line: child.startLine,
+        detail: "key",
+        message: `第 ${child.startLine} 行 <od-field> 缺少或为空 key 属性，已忽略`,
+      });
+      continue;
+    }
+
+    let value = "";
+    for (const sub of child.children) {
+      if (sub.kind === "text") {
+        value += sub.text;
+      } else {
+        warnings.push({
+          kind: "stripped-tag",
+          line: sub.startLine,
+          detail: sub.tag,
+          message: `第 ${sub.startLine} 行 <od-field> 不允许嵌套元素 <${sub.tag}>，已忽略`,
+        });
+      }
+    }
+
+    if (fieldsMap.has(key)) {
+      warnings.push({
+        kind: "stripped-attribute",
+        line: child.startLine,
+        detail: key,
+        message: `第 ${child.startLine} 行文档字段 key="${key}" 重复，已使用后者覆盖`,
+      });
+    }
+    fieldsMap.set(key, value);
+  }
+}
 
 function flattenTopLevelElements(
   children: XmlNode[],
@@ -69,6 +136,8 @@ export interface OdXmlParseOptions {
 
 export interface OdXmlParseResult {
   blocks: DocBlock[];
+  fields?: Record<string, string>;
+  hasFieldsElement?: boolean;
   normalizedXml: string;
   warnings: XmlNormalizeWarning[];
   error?: string;
@@ -405,6 +474,8 @@ export function parseOdXmlInternal(
   opts?: OdXmlParseOptions
 ): {
   items: ParsedBlockWithLines[];
+  fields?: Record<string, string>;
+  hasFieldsElement?: boolean;
   warnings: XmlNormalizeWarning[];
   error?: string;
   errorLine?: number;
@@ -430,9 +501,30 @@ export function parseOdXmlInternal(
   }
 
   checkElementAttributes(parsed.root, warnings);
-  const topElements = flattenTopLevelElements(parsed.root.children, warnings);
+  const rawFields = new Map<string, string>();
+  let hasFieldsElement = false;
+  const nonFieldsChildren: XmlNode[] = [];
+  for (const child of parsed.root.children) {
+    if (child.kind === "element" && child.tag === "od-fields") {
+      hasFieldsElement = true;
+      extractFieldsFromSection(child, rawFields, warnings);
+    } else {
+      nonFieldsChildren.push(child);
+    }
+  }
+  const fields =
+    rawFields.size > 0
+      ? normalizeDocumentFields(Object.fromEntries(rawFields))
+      : undefined;
+
+  const topElements = flattenTopLevelElements(nonFieldsChildren, warnings);
   const items = convertTopLevelElementsToBlocks(topElements, opts, warnings);
-  return { items, warnings };
+  return {
+    items,
+    ...(fields ? { fields } : {}),
+    ...(hasFieldsElement ? { hasFieldsElement: true } : {}),
+    warnings,
+  };
 }
 
 /**
@@ -462,12 +554,18 @@ export function odXmlToBlocks(
   }
 
   const blocks = res.items.map((x) => x.block);
-  const normalizedXml = blocksToOdXml(
-    blocks,
-    opts?.profile ? { profile: opts.profile } : undefined
-  );
+  const serializeOpts =
+    opts?.profile || res.fields
+      ? {
+          ...(opts?.profile ? { profile: opts.profile } : {}),
+          ...(res.fields ? { fields: res.fields } : {}),
+        }
+      : undefined;
+  const normalizedXml = blocksToOdXml(blocks, serializeOpts);
   return {
     blocks,
+    ...(res.fields ? { fields: res.fields } : {}),
+    ...(res.hasFieldsElement ? { hasFieldsElement: true } : {}),
     normalizedXml,
     warnings: res.warnings,
   };

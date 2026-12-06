@@ -595,9 +595,10 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     compression: CompressionMethod,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let doc_fields = doc.fields.as_ref().filter(|m| !m.is_empty());
     let options = NativeShellCompileOptions {
         heading_numbering_override,
-        field_values: None,
+        field_values: doc_fields,
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression,
     };

@@ -55,7 +55,7 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 - **Read-only & JSON ownership guard (`checkEditableDocumentOwnership`):** When the active tab is an external `.docx`, `.pdf`, or `.json` file (`activeFileKind === "txt"` ending in `.json`), all `od_*` tools and `lint_document` immediately fail with `isError: true` and direct the model to `read_workspace_file` (or converting external `.docx`/`.pdf` files into `.od` in the UI; open `.od`, `.md`, and `.txt` documents remain editable via `od_*`).
 - **Working snapshot resolution (`getCanonicalCurrentOdXml`):**
-  - If `pendingDiff` exists on the canvas, canonical XML and `lineMap` serialize from `pendingDiff.proposedBlocks` so multi-step edits build cumulatively instead of overwriting earlier proposals.
+  - If `pendingDiff` exists on the canvas, canonical XML and `lineMap` serialize from `pendingDiff.proposedBlocks` and `pendingDiff.proposedFields ?? document.fields` so multi-step edits build cumulatively instead of overwriting earlier proposals.
   - If the document is in `odCorruptError` state with no `pendingDiff`, raw `odDocXml` serves as the snapshot so the Agent can inspect and repair XML syntax errors.
 
 ### 3.2 Optimistic Locking (`docRevision` & Section `revision`)
@@ -81,11 +81,13 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
    - Splices edits in descending `start` order to build `candidateXml`.
    - Parses via `odXmlToBlocks(..., { allowGenericSafe: true, existingIds })`, seeding `existingIds` from `document.blocks`, `pendingDiff.baseBlocks`, and `pendingDiff.proposedBlocks` so newly inserted blocks never collide with recently deleted IDs in Diff view.
    - Normalizes manual prefixes (`normalizeBlocksAgainstProfile(..., { migrateLegacyNum: true })`), stabilizes unchanged block IDs via `reconcileBlockIds`, computes `headingNumberChanges` and `staleReferences[]` via `buildChangedReferenceSummary` when auto-numbering is active, and submits via `store.applyAgentProposal` (applying immediately when the document was empty, or staging `PendingDiff` otherwise).
+   - **Document fields anti-loss:** `sectionId`-scoped `od_edit` always preserves `snapshot.fields`; whole-document `od_edit` passes `proposedFields` (`{}` when `<od-fields>` was explicitly cleared) only when `<od-fields>` changed, keeping effective `fields` in `finalSerialized` so `docRevision` stays exact.
 
 ### 3.4 Full-Document Drafting & Section Rewrites (`od_write`)
 
-- **Full-document mode (omitted `sectionId`):** Wraps raw XML fragments missing `<od-doc` automatically in `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n...\n</od-doc>\n`, parses, normalizes, runs `reconcileBlockIds`, checks cross-references, and submits to `PendingDiff`.
+- **Full-document mode (omitted `sectionId`):** Wraps raw XML fragments missing `<od-doc` automatically in `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n...\n</od-doc>\n`, parses, normalizes, runs `reconcileBlockIds`, checks cross-references, preserves `snapshot.fields` whenever the incoming fragment omits an explicit `<od-fields>` element (passing `proposedFields` only when an explicit `<od-fields>` changes values), and submits to `PendingDiff` (or applies directly while retaining `document.fields` if `document.blocks` is empty).
 - **Section mode (with `sectionId`):**
+  - Preserves `snapshot.fields` unconditionally (and reflects them in returned `docRevision` / `sectionRevision`).
   - Strips redundant outer `<od-doc>` wrappers from incoming fragments.
   - **Protected section heading:** If the target section starts with an `<h1>`–`<h4>` heading and the replacement fragment's first block is not a matching-level heading, preserves the original heading line at the top and emits a `preserved-section-heading` warning.
   - Preserves the original `sectionId` across replacement when leading heading level and pre-heading structure match cleanly, keeping Diff alignment and subsequent edits anchored.
@@ -101,7 +103,7 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 $$\text{score} = \max\bigl(0,\;\min(100,\;100 - 15 \times \text{errors} - 6 \times \text{warnings} - 2 \times \text{infos})\bigr)$$
 
-- `autoFixLintIssues(doc, style, issueIds?)` fixes either specified `issueIds` or all `autoFixable: true` issues, refreshing `doc.updatedAt` when changes occur and returning `{ doc, fixedCount }`.
+- `lintDocument(doc, style, opts?)` accepts optional `fontChecks?: FontCheckResult[]` and `nativeTemplate?: DotxTemplateEntry | null`. `autoFixLintIssues(doc, style, issueIds?, opts?)` fixes either specified `issueIds` or all `autoFixable: true` issues, refreshing `doc.updatedAt` when changes occur and returning `{ doc, fixedCount }`.
 
 ### 4.2 Complete Ruleset (11 Rules)
 
@@ -115,6 +117,6 @@ $$\text{score} = \max\bigl(0,\;\min(100,\;100 - 15 \times \text{errors} - 6 \tim
 | `heading-numbering-mismatch` | Stale/mismatched heading prefix while `!style.numbering.enabled` (via `checkHeadingNumberingCompliance`) | `warning` / `info` | **Yes** | Recomputes prefixes deterministically via shared `renumberDocumentHeadings` state machine |
 | `stale-cross-reference` | Paragraph, quote, list, or table references a non-existent section number (ignores external citations adjacent to `《...》`) | `warning` | No | Flags target block & matched reference text for update |
 | `toc-recommended` | Document has `>= 6` section headings and no `toc` block | `info` | **Yes** | Inserts `{ type: "toc", title: "目 录", maxLevel: 3 }` before the first `heading` |
-| `gov-compliance` | When `style.category === "gov"`, checks GB/T 9704 margins (`37/35/28/26 mm` ± `1 mm`), body Chinese font containing `"仿宋"`, `16pt` size (± `0.5pt`), exact `28pt` spacing (± `1pt`), indent `>= 2` chars, presence of `title` (`warning`), and double-red `divider(double_red)` (`info`) | `warning` / `info` | No | Prompts adjustment in Style Studio or inserting double-red divider |
+| `gov-compliance` | When `style.category === "gov"`, checks GB/T 9704 margins (`37/35/28/26 mm` ± `1 mm`), body Chinese font containing `"仿宋"`, `16pt` size (± `0.5pt`), exact `28pt` spacing (± `1pt`), indent `>= 2` chars, presence of `title` (`warning`), and double-red `divider(double_red)` (`info`; suppressed **only** when `style.category === "gov"` and `opts.nativeTemplate` matches `id === style.id`, `sourceKind === "external_dotx"`, `category === "gov"`, and `slotMeta.hasPrefix === true`) | `warning` / `info` | No | Prompts adjustment in Style Studio or inserting double-red divider |
 | `missing-font` | When `opts.fontChecks` (from `check_installed_fonts`) is supplied, reports deduplicated style-referenced fonts with `status === "missing"` or `installed === false` | `warning` | No | Prompts installing missing fonts or switching to installed fonts |
 | `alias-font` | When `opts.fontChecks` (from `check_installed_fonts`) is supplied, reports deduplicated style-referenced fonts with `status === "alias"`, naming `resolvedFamily` and warning of subtle layout drift | `info` | No | Prompts installing the exact font or switching Style Studio to `resolvedFamily` |

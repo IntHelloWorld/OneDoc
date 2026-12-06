@@ -5,7 +5,7 @@ import type {
   LintIssue,
   LintReport,
 } from "../types/document";
-import type { StyleProfile } from "../types/style";
+import type { DotxTemplateEntry, StyleProfile } from "../types/style";
 import { assertNever } from "./assertNever";
 import {
   checkHeadingNumberingCompliance,
@@ -22,10 +22,15 @@ function isFontEquivalent(actual: string, expectedPart: string): boolean {
   return a === e || a.startsWith(e);
 }
 
+export interface LintDocumentOptions {
+  fontChecks?: FontCheckResult[];
+  nativeTemplate?: DotxTemplateEntry | null;
+}
+
 export function lintDocument(
   doc: DocDocument,
   style: StyleProfile,
-  opts?: { fontChecks?: FontCheckResult[] }
+  opts?: LintDocumentOptions
 ): LintReport {
   const issues: LintIssue[] = [];
   const blocks = doc.blocks;
@@ -377,6 +382,13 @@ export function lintDocument(
       });
     }
 
+    const nt = opts?.nativeTemplate;
+    const hasNativeGovPrefix =
+      style.category === "gov" &&
+      nt?.id === style.id &&
+      nt?.sourceKind === "external_dotx" &&
+      nt?.category === "gov" &&
+      nt?.slotMeta?.hasPrefix === true;
     const titleBlock = blocks.find((b) => b.type === "title");
     if (!titleBlock) {
       issues.push({
@@ -387,7 +399,10 @@ export function lintDocument(
         message: "公文缺少主标题 (title) 区块",
         suggestion: "在文档开头添加公文主标题",
       });
-    } else if (!blocks.some((b) => b.type === "divider" && b.style === "double_red")) {
+    } else if (
+      !hasNativeGovPrefix &&
+      !blocks.some((b) => b.type === "divider" && b.style === "double_red")
+    ) {
       issues.push({
         id: "gov-compliance-redline-divider",
         severity: "info",
@@ -450,9 +465,10 @@ export function lintDocument(
 export function autoFixLintIssues(
   doc: DocDocument,
   style: StyleProfile,
-  issueIds?: string[]
+  issueIds?: string[],
+  opts?: Pick<LintDocumentOptions, "nativeTemplate">
 ): { doc: DocDocument; fixedCount: number } {
-  const report = lintDocument(doc, style);
+  const report = lintDocument(doc, style, opts);
   const targetSet =
     issueIds && issueIds.length > 0
       ? new Set(issueIds)

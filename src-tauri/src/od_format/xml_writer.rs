@@ -4,6 +4,7 @@ use crate::common::xml::{
     format_clean_f64, is_safe_color_value,
 };
 use crate::models::{DocBlock, TextRun};
+use std::collections::BTreeMap;
 
 fn serialize_runs_xml(runs: &[TextRun]) -> String {
     let mut out = String::new();
@@ -44,9 +45,38 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
 }
 
 pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
-    let mut out = String::with_capacity(blocks.len() * 128 + 64);
+    document_to_od_xml(blocks, None)
+}
+
+pub fn document_to_od_xml(
+    blocks: &[DocBlock],
+    fields: Option<&BTreeMap<String, String>>,
+) -> String {
+    let mut normalized_fields: BTreeMap<&str, &str> = BTreeMap::new();
+    if let Some(raw) = fields {
+        for (k, v) in raw {
+            let trimmed = k.trim();
+            if !trimmed.is_empty() {
+                normalized_fields.insert(trimmed, v.as_str());
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(blocks.len() * 128 + normalized_fields.len() * 64 + 64);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str("<od-doc version=\"1\">\n");
+
+    if !normalized_fields.is_empty() {
+        out.push_str("  <od-fields>\n");
+        for (k, v) in normalized_fields {
+            out.push_str(&format!(
+                "    <od-field key=\"{}\">{}</od-field>\n",
+                escape_xml_attr(k),
+                escape_xml_text(v),
+            ));
+        }
+        out.push_str("  </od-fields>\n");
+    }
 
     for block in blocks {
         match block {

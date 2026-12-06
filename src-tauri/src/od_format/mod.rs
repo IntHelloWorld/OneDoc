@@ -21,8 +21,8 @@ pub use container::{
     write_od_file_with_options, write_od_file_with_source, write_od_file_with_template,
     OdTemplateDotxWrite, OdWriteOptions,
 };
-pub use xml_parser::od_xml_to_blocks;
-pub use xml_writer::blocks_to_od_xml;
+pub use xml_parser::{od_xml_to_blocks, od_xml_to_document, ParsedOdDocument};
+pub use xml_writer::{blocks_to_od_xml, document_to_od_xml};
 
 #[cfg(test)]
 mod tests;

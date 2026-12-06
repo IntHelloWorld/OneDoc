@@ -15,6 +15,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
         id: "doc-rt".to_string(),
         title: "年度工作总结报告".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-23".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -90,6 +91,7 @@ fn test_import_embedded_image_and_extract_text_new_variants() {
         id: "doc-img".to_string(),
         title: "含图文档".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![
             DocBlock::Title {

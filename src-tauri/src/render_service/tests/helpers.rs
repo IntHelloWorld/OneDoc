@@ -27,6 +27,7 @@ pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
         id: id.to_string(),
         title: "渲染测试文档".to_string(),
         style_profile_id: "modern-report".to_string(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),

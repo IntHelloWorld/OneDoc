@@ -6,6 +6,7 @@ import {
   odXmlToBlocks,
   readOdXmlSlice,
   reconcileBlockIds,
+  serializeBlocksWithLineMap,
 } from "../../src/lib/odxml";
 import type { DocBlock } from "../../src/types/document";
 import {
@@ -68,6 +69,80 @@ describe("odXmlCodec golden: all 16 cross-language fixtures (01..16, no-profile 
       expect(reparsed.error).toBeUndefined();
       expect(reparsed.warnings).toEqual([]);
       expect(blocksToOdXml(reparsed.blocks)).toBe(expectedXml);
+    });
+  }
+});
+
+const DOC_FIXTURE_DIR_PARTS = [
+  "src-tauri",
+  "tests",
+  "fixtures",
+  "odxml",
+  "doc",
+] as const;
+const docInFiles = listRepoDir(...DOC_FIXTURE_DIR_PARTS)
+  .filter((f) => f.endsWith(".in.xml"))
+  .sort();
+
+describe("odXmlCodec golden: document-level <od-fields> fixtures (doc/01..03)", () => {
+  it("discovers all 3 document-level ODXML fixture pairs", () => {
+    expect(docInFiles).toHaveLength(3);
+  });
+
+  for (const inFile of docInFiles) {
+    const outFile = inFile.replace(/\.in\.xml$/, ".out.xml");
+
+    it(`matches Rust canonical output, parsed fields, lineMap offset & idempotency for doc/${inFile}`, () => {
+      expect(repoPathExists(...DOC_FIXTURE_DIR_PARTS, outFile)).toBe(true);
+
+      const inputXml = normalizeLf(readRepoTextFile(...DOC_FIXTURE_DIR_PARTS, inFile));
+      const expectedXml = normalizeLf(readRepoTextFile(...DOC_FIXTURE_DIR_PARTS, outFile));
+
+      const parsed = odXmlToBlocks(inputXml);
+      expect(parsed.error).toBeUndefined();
+
+      if (inFile === "01-fields-with-blocks.in.xml") {
+        expect(parsed.fields).toEqual({
+          alpha: "A < B > C",
+          empty_field: "",
+          issuer: "办公厅",
+          z_dept: "研发中心 & 架构组",
+        });
+        expect(parsed.blocks).toHaveLength(2);
+        const withFields = serializeBlocksWithLineMap(parsed.blocks, {
+          fields: parsed.fields,
+        });
+        const withoutFields = serializeBlocksWithLineMap(parsed.blocks);
+        expect(withFields.lineMap.get(parsed.blocks[0].id)).toEqual([9, 9]);
+        expect(withFields.lineMap.get(parsed.blocks[1].id)).toEqual([10, 10]);
+        expect(withoutFields.lineMap.get(parsed.blocks[0].id)).toEqual([3, 3]);
+      } else if (inFile === "02-fields-only-empty-body.in.xml") {
+        expect(parsed.blocks).toEqual([]);
+        expect(parsed.fields).toEqual({
+          doc_no: "国发〔2026〕1号",
+          recipient: "国务院各部委",
+        });
+      } else if (inFile === "03-empty-fields-omitted.in.xml") {
+        expect(parsed.blocks).toHaveLength(1);
+        expect(parsed.fields).toBeUndefined();
+      }
+
+      const actualXml = blocksToOdXml(
+        parsed.blocks,
+        parsed.fields ? { fields: parsed.fields } : undefined
+      );
+      expect(actualXml).toBe(expectedXml);
+
+      const reparsed = odXmlToBlocks(actualXml);
+      expect(reparsed.error).toBeUndefined();
+      expect(reparsed.warnings).toEqual([]);
+      expect(reparsed.fields).toEqual(parsed.fields);
+      expect(
+        blocksToOdXml(
+          reparsed.blocks,
+          reparsed.fields ? { fields: reparsed.fields } : undefined
+        )
+      ).toBe(expectedXml);
     });
   }
 });

@@ -111,4 +111,81 @@ describe("docLinter: 3-state font check reporting (exact / alias / missing)", ()
     expect(aliasIssue?.message).toContain("楷体_GB2312");
     expect(aliasIssue?.message).toContain("漂移");
   });
+
+  it("suppresses ONLY gov-compliance-redline-divider when bound external gov dotx provides fixed prefix", () => {
+    const govStyle = BUILTIN_STYLE_PRESETS.find((s) => s.category === "gov");
+    expect(govStyle).toBeDefined();
+    if (!govStyle) return;
+
+    const makeGovEntry = (overrides?: Partial<import("../../types/style").DotxTemplateEntry>): import("../../types/style").DotxTemplateEntry => ({
+      id: govStyle.id,
+      name: govStyle.name,
+      description: govStyle.description,
+      category: "gov",
+      shellHash: "hash-gov",
+      sourceKind: "external_dotx",
+      profile: govStyle,
+      roleMap: {},
+      fonts: [],
+      warnings: [],
+      slotMeta: {
+        kind: "bodyTag",
+        hasPrefix: true,
+        hasSuffix: false,
+        slotSectionIndex: 0,
+      },
+      fields: [],
+      diagnostics: [],
+      ...overrides,
+    });
+
+    const docWithTitle: import("../../types/document").DocDocument = {
+      id: "doc-gov-1",
+      title: "关于规范管理的通知",
+      styleProfileId: govStyle.id,
+      updatedAt: "2026-12-06T00:00:00Z",
+      blocks: [
+        { type: "title", id: "ttl1", text: "关于规范管理的通知" },
+        { type: "paragraph", id: "p1", runs: [{ text: "正文内容。" }] },
+      ],
+    };
+
+    // Baseline without nativeTemplate -> emits gov-compliance-redline-divider
+    expect(
+      lintDocument(docWithTitle, govStyle).issues.some(
+        (i) => i.id === "gov-compliance-redline-divider"
+      )
+    ).toBe(true);
+
+    // Matching external gov dotx with hasPrefix=true -> suppresses redline divider
+    expect(
+      lintDocument(docWithTitle, govStyle, { nativeTemplate: makeGovEntry() }).issues.some(
+        (i) => i.id === "gov-compliance-redline-divider"
+      )
+    ).toBe(false);
+
+    // Missing title still triggers gov-compliance-missing-title even with native prefix
+    const docMissingTitle = { ...docWithTitle, blocks: [docWithTitle.blocks[1]] };
+    const missingTitleReport = lintDocument(docMissingTitle, govStyle, {
+      nativeTemplate: makeGovEntry(),
+    });
+    expect(
+      missingTitleReport.issues.some((i) => i.id === "gov-compliance-missing-title")
+    ).toBe(true);
+
+    // Any failing condition must NOT suppress gov-compliance-redline-divider
+    for (const partial of [
+      { id: "other-id" },
+      { sourceKind: "builtin_generated" as const },
+      { category: "report" as const },
+      { slotMeta: { kind: "bodyTag" as const, hasPrefix: false, hasSuffix: true, slotSectionIndex: 0 } },
+    ]) {
+      const report = lintDocument(docWithTitle, govStyle, {
+        nativeTemplate: makeGovEntry(partial),
+      });
+      expect(
+        report.issues.some((i) => i.id === "gov-compliance-redline-divider")
+      ).toBe(true);
+    }
+  });
 });

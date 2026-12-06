@@ -1,0 +1,223 @@
+import { useMemo, useState } from "react";
+import { AlertCircle, ChevronDown, ChevronRight, FileInput } from "lucide-react";
+import {
+  collectFieldLocationBadges,
+  collectMissingRequiredFields,
+  compareCodePoint,
+  normalizeDocumentFields,
+} from "../../lib/templateFields";
+import type { DocDocument } from "../../types/document";
+import type { DotxTemplateEntry, TemplateFieldDef } from "../../types/style";
+import { UI_INPUT_CLS } from "../common/FormControls";
+
+export interface DocumentFieldsFormProps {
+  doc: DocDocument;
+  nativeTemplate?: DotxTemplateEntry | null;
+  compactFluid?: boolean;
+  readOnly?: boolean;
+  onChangeField: (key: string, value: string) => void;
+}
+
+interface MergedFieldRow {
+  key: string;
+  label: string;
+  required: boolean;
+  badges: string[];
+  hasFallbackCoverage?: boolean;
+  isOrphanValue: boolean;
+}
+
+export function DocumentFieldsForm({
+  doc,
+  nativeTemplate,
+  compactFluid = false,
+  readOnly = false,
+  onChangeField,
+}: DocumentFieldsFormProps) {
+  const [collapsed, setCollapsed] = useState(false);
+
+  const matchedTemplate =
+    nativeTemplate && nativeTemplate.id === doc.styleProfileId
+      ? nativeTemplate
+      : null;
+
+  const templateFields = matchedTemplate?.fields ?? [];
+  const docFields = useMemo(
+    () => normalizeDocumentFields(doc.fields) ?? {},
+    [doc.fields]
+  );
+
+  const rows = useMemo<MergedFieldRow[]>(() => {
+    const out: MergedFieldRow[] = [];
+    const seenKeys = new Set<string>();
+    for (const def of templateFields) {
+      const key = def.key.trim();
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      out.push({
+        key,
+        label: def.label || key,
+        required: def.required,
+        badges: collectFieldLocationBadges(def.locations),
+        hasFallbackCoverage: def.hasFallbackCoverage,
+        isOrphanValue: false,
+      });
+    }
+    const extraKeys = Object.keys(docFields)
+      .map((k) => k.trim())
+      .filter((k) => k.length > 0 && !seenKeys.has(k))
+      .sort(compareCodePoint);
+    for (const key of extraKeys) {
+      out.push({
+        key,
+        label: key,
+        required: false,
+        badges: ["文档附加字段"],
+        isOrphanValue: true,
+      });
+    }
+    return out;
+  }, [templateFields, docFields]);
+
+  const missingRequired = useMemo<TemplateFieldDef[]>(
+    () => collectMissingRequiredFields(templateFields, docFields),
+    [templateFields, docFields]
+  );
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const filledCount = rows.filter(
+    (r) => (docFields[r.key] ?? "").trim().length > 0
+  ).length;
+  const diagnostics = matchedTemplate?.diagnostics ?? [];
+
+  return (
+    <section
+      aria-label="文档字段表单"
+      data-testid="document-fields-form"
+      className={`no-print w-full ${
+        compactFluid ? "" : "max-w-[794px]"
+      } rounded-xl border border-[rgba(15,23,42,0.08)] bg-white onedoc-sheet-shadow overflow-hidden mb-3`}
+    >
+      <button
+        type="button"
+        onClick={() => setCollapsed((v) => !v)}
+        aria-expanded={!collapsed}
+        className="w-full px-4 py-2.5 flex items-center justify-between gap-3 bg-[#F8FAFC] hover:bg-[#F1F5F9] transition-colors cursor-pointer text-left"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {collapsed ? (
+            <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" strokeWidth={1.5} />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-[#64748B] shrink-0" strokeWidth={1.5} />
+          )}
+          <FileInput className="w-4 h-4 text-[#2563EB] shrink-0" strokeWidth={1.5} />
+          <span className="text-xs font-semibold text-[#0F172A]">文档字段</span>
+          <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
+            {filledCount}/{rows.length} 已填
+          </span>
+          {missingRequired.length > 0 && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] text-[10.5px] font-medium">
+              <AlertCircle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+              <span>草稿未填 {missingRequired.length} 项必填</span>
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] text-[#64748B] hidden sm:inline shrink-0">
+          自动同步至 Word 原生固定区
+        </span>
+      </button>
+
+      {!collapsed && (
+        <div className="px-4 py-3 space-y-3 border-t border-[rgba(15,23,42,0.06)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {rows.map((row) => {
+              const currentValue = docFields[row.key] ?? "";
+              const isEmptyRequired = row.required && currentValue.trim().length === 0;
+              const inputId = `od-doc-field-${row.key}`;
+              return (
+                <div key={row.key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label
+                      htmlFor={inputId}
+                      className="text-[11.5px] font-medium text-[#0F172A] flex items-center gap-1"
+                    >
+                      <span>{row.label}</span>
+                      {row.required && (
+                        <span
+                          className="text-[#DC2626] font-semibold"
+                          title="必填文档字段（草稿阶段不阻塞保存与导出）"
+                        >
+                          *
+                        </span>
+                      )}
+                      {row.label !== row.key && (
+                        <span className="text-[10px] font-mono text-[#94A3B8]">
+                          ({row.key})
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {row.badges.map((badge) => (
+                        <span
+                          key={badge}
+                          className={`px-1.5 py-0.2 rounded text-[10px] font-medium ${
+                            row.isOrphanValue
+                              ? "bg-[#F1F5F9] text-[#475569]"
+                              : "bg-[#EFF6FF] text-[#1D4ED8]"
+                          }`}
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    id={inputId}
+                    type="text"
+                    readOnly={readOnly}
+                    disabled={readOnly}
+                    value={currentValue}
+                    onChange={(e) => onChangeField(row.key, e.target.value)}
+                    placeholder={
+                      row.required
+                        ? `输入${row.label}（草稿可暂留空）`
+                        : `输入${row.label}（选填）`
+                    }
+                    className={`${UI_INPUT_CLS} ${
+                      isEmptyRequired
+                        ? "border-[#F59E0B]/70 focus:border-[#D97706]"
+                        : ""
+                    }`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {diagnostics.length > 0 && (
+            <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 space-y-1">
+              <div className="text-[11px] font-medium text-[#92400E]">
+                母版字段诊断提示（{diagnostics.length}）
+              </div>
+              {diagnostics.slice(0, 4).map((diag, idx) => (
+                <p
+                  key={`${diag.code}-${idx}`}
+                  className="text-[11px] text-[#B45309] leading-relaxed"
+                >
+                  {diag.message}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11px] text-[#64748B] leading-relaxed">
+            草稿允许留空保存，导出时给出字段诊断；已填内容会随 `.od` 文档 `&lt;od-fields&gt;` 持久化，导出 `.docx`/`.pdf` 时自动写入 Word 原生固定区。
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}

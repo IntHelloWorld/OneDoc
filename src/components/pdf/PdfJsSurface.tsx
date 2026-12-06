@@ -176,7 +176,7 @@ function createViewerSlot(
   };
 }
 
-function destroyPdfDocument(
+export function destroyPdfDocument(
   doc: pdfjsLib.PDFDocumentProxy | null | undefined
 ): void {
   if (!doc) return;

@@ -192,6 +192,7 @@ pub fn golden_doc_document() -> DocDocument {
         id: "doc-ipc-golden-01".to_string(),
         title: "OneDoc IPC 黄金契约样张".to_string(),
         style_profile_id: "gov-gbt9704".to_string(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {

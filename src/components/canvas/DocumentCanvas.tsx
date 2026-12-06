@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FileText, Minus, Plus } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
-import { isTauriRuntime } from "../../lib/tauri";
+import { isTauriRuntime, openLocalFile } from "../../lib/tauri";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";
@@ -11,7 +11,12 @@ import { FindReplaceBar } from "../FindReplaceBar";
 import { PagedPreview } from "../preview/PagedPreview";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
 import { CanvasBanners } from "./CanvasBanners";
-import { LiveOdDocxPreview } from "./LiveOdDocxPreview";
+import { DocumentFieldsForm } from "./DocumentFieldsForm";
+import { FixedZonePreviewBand } from "./FixedZonePreviewBand";
+import {
+  LiveOdDocxPreview,
+  type LiveOdTruthStateSnapshot,
+} from "./LiveOdDocxPreview";
 
 interface DocumentCanvasProps {
   onFocusPromptForBlock?: (blockId: string) => void;
@@ -43,6 +48,9 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
 
   const updateRawText = useAppStore((s) => s.updateRawText);
   const updateOdDocXml = useAppStore((s) => s.updateOdDocXml);
+  const updateDocumentField = useAppStore((s) => s.updateDocumentField);
+  const exportActiveDocx = useAppStore((s) => s.exportActiveDocx);
+  const showToast = useAppStore((s) => s.showToast);
   const restoreOdRecoveryDraft = useAppStore((s) => s.restoreOdRecoveryDraft);
   const discardOdRecoveryDraft = useAppStore((s) => s.discardOdRecoveryDraft);
   const syncUpgradedTemplate = useAppStore((s) => s.syncUpgradedTemplate);
@@ -64,6 +72,10 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const [dismissedEmbeddedKey, setDismissedEmbeddedKey] = useState<
     string | null
   >(null);
+  const [truthState, setTruthState] = useState<LiveOdTruthStateSnapshot | null>(
+    null
+  );
+  const [openingWordRef, setOpeningWordRef] = useState(false);
 
   const allStyles = useMemo(() => {
     const base = [...BUILTIN_STYLE_PRESETS, ...customStyles];
@@ -160,6 +172,97 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const keepBackgroundDocxPreviewMounted =
     activeFileKind === "od" && desktopRuntime;
 
+  useEffect(() => {
+    if (!keepBackgroundDocxPreviewMounted) {
+      setTruthState(null);
+    }
+  }, [keepBackgroundDocxPreviewMounted]);
+
+  const hasNativePrefix = Boolean(matchedNativeTemplate?.slotMeta?.hasPrefix);
+  const hasNativeSuffix = Boolean(matchedNativeTemplate?.slotMeta?.hasSuffix);
+  const showFieldsForm =
+    isRichSemanticDoc &&
+    Boolean(
+      (matchedNativeTemplate?.fields?.length ?? 0) > 0 ||
+        Object.keys(doc.fields ?? {}).length > 0
+    );
+  const showEditableBodyBoundary =
+    isRichSemanticDoc &&
+    (showFieldsForm ||
+      Boolean(matchedNativeTemplate && (hasNativePrefix || hasNativeSuffix)));
+
+  const handleOpenInWordReference = async () => {
+    if (!desktopRuntime) {
+      showToast("info", "请在 Tauri 桌面端中导出并在 Word 中打开参考文档");
+      return;
+    }
+    if (openingWordRef) return;
+    setOpeningWordRef(true);
+    try {
+      const written = await exportActiveDocx();
+      if (written) {
+        await openLocalFile(written);
+      }
+    } catch (err) {
+      showToast("error", `在 Word 中打开参考失败: ${String(err)}`);
+    } finally {
+      setOpeningWordRef(false);
+    }
+  };
+
+  const previewTopSlot = showEditableBodyBoundary ? (
+    <div className="w-full flex flex-col items-center">
+      {showFieldsForm && (
+        <DocumentFieldsForm
+          doc={doc}
+          nativeTemplate={matchedNativeTemplate}
+          compactFluid={effectiveViewMode === "split"}
+          onChangeField={updateDocumentField}
+        />
+      )}
+      {matchedNativeTemplate && hasNativePrefix && (
+        <FixedZonePreviewBand
+          position="prefix"
+          nativeTemplate={matchedNativeTemplate}
+          compactFluid={effectiveViewMode === "split"}
+          truthState={truthState}
+          isDesktopRuntime={desktopRuntime}
+          openingInWord={openingWordRef}
+          onOpenDocxPreview={() => setViewMode("docx_preview")}
+          onOpenInWord={() => void handleOpenInWordReference()}
+        />
+      )}
+      <div
+        data-testid="onedoc-editable-body-divider"
+        className={`no-print w-full ${
+          effectiveViewMode === "split" ? "" : "max-w-[794px]"
+        } flex items-center gap-2.5 my-2 text-[11px] font-medium text-[#64748B] select-none`}
+      >
+        <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
+        <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#475569] border border-[rgba(15,23,42,0.06)]">
+          OneDoc 可编辑正文
+        </span>
+        <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
+      </div>
+    </div>
+  ) : undefined;
+
+  const previewBottomSlot =
+    isRichSemanticDoc && matchedNativeTemplate && hasNativeSuffix ? (
+      <div className="w-full flex flex-col items-center mt-2">
+        <FixedZonePreviewBand
+          position="suffix"
+          nativeTemplate={matchedNativeTemplate}
+          compactFluid={effectiveViewMode === "split"}
+          truthState={truthState}
+          isDesktopRuntime={desktopRuntime}
+          openingInWord={openingWordRef}
+          onOpenDocxPreview={() => setViewMode("docx_preview")}
+          onOpenInWord={() => void handleOpenInWordReference()}
+        />
+      </div>
+    ) : undefined;
+
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--surface-canvas)]">
       <CanvasBanners
@@ -202,6 +305,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
             isAgentRunning={isAgentRunning}
             corruptError={odCorruptError}
             onSwitchToSource={() => setViewMode("source")}
+            onTruthStateChange={setTruthState}
           />
         )}
 
@@ -299,6 +403,8 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
                     onFocusPromptForBlock={onFocusPromptForBlock}
                     findCaseSensitive={findCaseSensitive}
                     activeFindBlockId={activeFindBlockId}
+                    topSlot={previewTopSlot}
+                    bottomSlot={previewBottomSlot}
                   />
                 </div>
               )}

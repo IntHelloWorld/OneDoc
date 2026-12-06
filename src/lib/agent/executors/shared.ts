@@ -8,6 +8,7 @@ import {
   serializeBlocksWithLineMap,
   type CanonicalOdXmlState,
 } from "../../odxml/index";
+import { normalizeDocumentFields } from "../../templateFields";
 import type { DocBlock } from "../../../types/document";
 import type { FileTreeNode } from "../../../types/workspace";
 
@@ -68,22 +69,38 @@ function getWorkingDocumentBlocks(): DocBlock[] {
     : state.document.blocks;
 }
 
+function getWorkingDocumentFields(): Record<string, string> | undefined {
+  const state = useAppStore.getState();
+  return normalizeDocumentFields(
+    state.pendingDiff?.proposedFields ?? state.document.fields
+  );
+}
+
 export function getCanonicalCurrentOdXml(): CanonicalOdXmlState {
   const state = useAppStore.getState();
   const activeStyle = state.effectiveStyle;
   const blocks = getWorkingDocumentBlocks();
+  const fields = getWorkingDocumentFields();
   if (state.odCorruptError && !state.pendingDiff) {
     return {
       xml: state.odDocXml,
       lineMap: new Map(),
       blocks,
+      ...(fields ? { fields } : {}),
       corruptError: state.odCorruptError,
     };
   }
   const { xml, lineMap } = serializeBlocksWithLineMap(blocks, {
     profile: activeStyle,
+    ...(fields ? { fields } : {}),
   });
-  return { xml, lineMap, blocks, corruptError: null };
+  return {
+    xml,
+    lineMap,
+    blocks,
+    ...(fields ? { fields } : {}),
+    corruptError: null,
+  };
 }
 
 export function flattenTree(

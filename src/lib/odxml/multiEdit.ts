@@ -5,6 +5,10 @@ import {
   diffHeadingNumbers,
   findReferencesToChangedNumbers,
 } from "../numbering/index";
+import {
+  areDocumentFieldsEqual,
+  normalizeDocumentFields,
+} from "../templateFields";
 import { odXmlToBlocks } from "./converter";
 import { normalizeBlocksAgainstProfile } from "./normalizer";
 import {
@@ -19,6 +23,7 @@ export interface CanonicalOdXmlState {
   xml: string;
   lineMap: Map<string, [number, number]>;
   blocks: DocBlock[];
+  fields?: Record<string, string>;
   corruptError: string | null;
 }
 
@@ -135,6 +140,8 @@ export function applyAtomicBatchXmlEdits(params: {
       ok: true;
       appliedEdits: number;
       proposedBlocks: DocBlock[];
+      fieldsChanged: boolean;
+      proposedFields?: Record<string, string>;
       warnings: unknown[];
       docRevision: string;
       sectionRevision?: string;
@@ -430,8 +437,17 @@ export function applyAtomicBatchXmlEdits(params: {
     activeStyle.numbering
   );
 
+  const snapshotFields = normalizeDocumentFields(snapshot.fields);
+  const parsedFields = normalizeDocumentFields(parsed.fields);
+  const effectiveFields = sectionId ? snapshotFields : parsedFields;
+  const fieldsChanged = sectionId
+    ? false
+    : !areDocumentFieldsEqual(snapshotFields, parsedFields);
+  const proposedFields = fieldsChanged ? (parsedFields ?? {}) : undefined;
+
   const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
     profile: activeStyle,
+    ...(effectiveFields ? { fields: effectiveFields } : {}),
   });
   const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
   let finalSectionRevision: string | undefined;
@@ -452,6 +468,8 @@ export function applyAtomicBatchXmlEdits(params: {
     ok: true,
     appliedEdits: resolved.length,
     proposedBlocks,
+    fieldsChanged,
+    ...(proposedFields !== undefined ? { proposedFields } : {}),
     warnings: parsed.warnings,
     docRevision: finalDocRevision,
     ...(finalSectionRevision ? { sectionRevision: finalSectionRevision } : {}),

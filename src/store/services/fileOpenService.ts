@@ -6,6 +6,7 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
 import { pathsEqual } from "../../lib/pathUtils";
+import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
   isTauriRuntime,
   readOdFile,
@@ -119,13 +120,19 @@ export function createFileOpenActions(
               payload.document.blocks,
               norm.blocks
             );
+            const fields = normalizeDocumentFields(
+              parsed.fields ?? payload.document.fields
+            );
+            const { fields: _dropFields, ...restPayloadDoc } = payload.document;
             legacyNumMismatches = norm.legacyNumMismatches;
             loadedDoc = {
-              ...payload.document,
+              ...restPayloadDoc,
               blocks: reconciled,
+              ...(fields ? { fields } : {}),
             };
             loadedXml = serializeBlocksWithLineMap(reconciled, {
               profile: effectiveStyle,
+              ...(fields ? { fields } : {}),
             }).xml;
           } else {
             const norm = normalizeBlocksAgainstProfile(
@@ -133,13 +140,17 @@ export function createFileOpenActions(
               effectiveStyle,
               { migrateLegacyNum: true }
             );
+            const fields = normalizeDocumentFields(payload.document.fields);
+            const { fields: _dropFields, ...restPayloadDoc } = payload.document;
             legacyNumMismatches = norm.legacyNumMismatches;
             loadedDoc = {
-              ...payload.document,
+              ...restPayloadDoc,
               blocks: norm.blocks,
+              ...(fields ? { fields } : {}),
             };
             loadedXml = serializeBlocksWithLineMap(norm.blocks, {
               profile: effectiveStyle,
+              ...(fields ? { fields } : {}),
             }).xml;
           }
         }

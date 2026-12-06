@@ -371,6 +371,7 @@ fn test_search_workspace_across_supported_types_and_ignores_excluded() {
         id: "d1".to_string(),
         title: "技术方案".to_string(),
         style_profile_id: "gov-gbt9704".to_string(),
+        fields: None,
         updated_at: "2026-11-27T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
@@ -490,6 +491,7 @@ fn test_legacy_doc_recognized_as_docx_kind_and_searchable_when_zip_disguised() {
         id: "d-doc".to_string(),
         title: "历史文档测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),

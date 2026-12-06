@@ -229,6 +229,8 @@ export interface AppState {
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
+  updateDocumentField: (key: string, value: string) => void;
+  updateDocumentFields: (fields: Record<string, string>, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
   updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;
   flushOdRecoveryDraft: () => void;
@@ -240,7 +242,8 @@ export interface AppState {
   applyAgentProposal: (
     summary: string,
     proposedBlocks: DocBlock[],
-    newTitle?: string
+    newTitle?: string,
+    proposedFields?: Record<string, string>
   ) => void;
   acceptDiffEntry: (key: string) => void;
   rejectDiffEntry: (key: string) => void;

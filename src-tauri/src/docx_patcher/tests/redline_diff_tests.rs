@@ -23,6 +23,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
         id: "doc".to_string(),
         title: "方案".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-27T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -47,6 +48,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
         id: "doc".to_string(),
         title: "方案".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-27T01:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -103,6 +105,7 @@ fn test_export_docx_redline_leading_section_break_and_toc() {
         id: "doc-sb".to_string(),
         title: "分节红线".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-27T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::SectionBreak {
@@ -274,6 +277,7 @@ fn test_od3b_export_docx_redline_embeds_od_assets_images() {
         id: "doc-od-redline".to_string(),
         title: "带图红线测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -359,6 +363,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
         id: "doc-od1-rl".to_string(),
         title: "原生编号红线修订测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -398,6 +403,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
         id: "doc-od1-rl".to_string(),
         title: "原生编号红线修订测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:01:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -509,6 +515,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
         id: "doc-edge-1".to_string(),
         title: "红线边界测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -531,6 +538,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
         id: "doc-edge-1".to_string(),
         title: "红线边界测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:01:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -600,6 +608,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
         id: "doc-edge-2".to_string(),
         title: "手动编号红线".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Heading {
             id: "h1".to_string(),
@@ -613,6 +622,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
         id: "doc-edge-2".to_string(),
         title: "手动编号红线".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-30T00:01:00Z".to_string(),
         blocks: vec![DocBlock::Heading {
             id: "h1".to_string(),

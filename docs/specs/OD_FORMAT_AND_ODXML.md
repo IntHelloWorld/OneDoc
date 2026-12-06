@@ -88,6 +88,17 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 - ODXML **MUST NOT** carry visual presentation markup. Readers strip `<font>`, `<center>`, `<big>`, `<small>`, `<strike>`, `<s>`, and `<mark>` while preserving inner plain text and emitting a warning.
 - **Attribute sanitization:** Writers strictly drop 15 forbidden style attributes (`style`, `class`, `font`, `face`, `size`, `bgcolor`, `width`, `height`, `background`, `border`, `cellpadding`, `cellspacing`, `valign`, `color`, `align` outside allowed semantic attributes) and validate `<span color>` against `^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$` or 3–20 alphabetic CSS color names. Readers follow read-lenient / write-strict rules and emit structured warnings.
 
+### 2.4 Document-Level Template Fields (`<od-fields>` & `DocDocument.fields`)
+- **Model & zero-`null` IPC:** `DocDocument` carries optional document-level template field values (`Option<BTreeMap<String, String>>` with `#[serde(default, skip_serializing_if = "Option::is_none")]` in Rust; `fields?: Record<string, string>` in TypeScript).
+- **Canonical writer semantics (`document_to_od_xml` / `serializeBlocksWithLineMap`):** When normalized `fields` is non-empty, writers emit `<od-fields>` **first** inside `<od-doc version="1">` (before body blocks) with trimmed keys sorted lexicographically by Unicode code point (`a < b ? -1 : a > b ? 1 : 0`, matching Rust `BTreeMap` UTF-8 byte order):
+  ```xml
+  <od-fields>
+    <od-field key="issuer">...</od-field>
+  </od-fields>
+  ```
+  Empty field maps omit `<od-fields>` completely; non-empty `fields` still emit `<od-fields>` even when `blocks` is empty, and `serializeBlocksWithLineMap` shifts all block `[startLine, endLine]` entries past `<od-fields>`.
+- **Read-lenient parser & ID prescan isolation:** `od_xml_to_document` (Rust) and `parseOdXmlInternal` / `odXmlToBlocks` (TypeScript) extract root-level `<od-fields>` prior to block conversion and virtual-outline extraction, and `prescan_declared_block_ids` ignores depth-1 `<od-fields>` and descendants. Self-closing `<od-fields/>` and `<od-field key="..."/>` are accepted; keys are trimmed, missing/empty keys and unexpected sibling/nested elements emit warnings, and duplicate keys apply last-write-wins. `write_od_file_with_template` normalizes whitespace keys away and collapses empty maps to `None`.
+
 ---
 
 ## 3. Cross-Boundary Consistency Contract
@@ -144,3 +155,5 @@ All shared fixtures reside in [src-tauri/tests/fixtures/odxml](../../src-tauri/t
 | **14** | `14-empty-list` | Canonical formatting for empty `<ul>`/`<ol>` (`  <ul>\n  </ul>`) | **Aligned to Rust behavior** (Rust & TS passing) |
 | **15** | `15-image-src-policy` | Image whitelist (`png\|jpeg\|jpg\|gif\|webp\|bmp` + single-segment `assets/`) & read-lenient warnings | **Writer-aligned + read-lenient** (Rust & TS passing) |
 | **16** | `16-empty-attrs-and-jagged-table` | (a) Jagged rows padded to `.max(header_cols)` (**Rust**); (b) empty decorative attributes omitted (**Rust**); (c) `SectionBreak` `header-text=""` / `footer-text=""` preserved (**TS**, distinguishing `Some("")` vs `None`); (d) 15 forbidden attrs & `<span color>` aligned | **Per-item canonical ruling** (Rust & TS passing) |
+
+In addition to the 16 block fixtures `01..16`, [src-tauri/tests/fixtures/odxml/doc](../../src-tauri/tests/fixtures/odxml/doc) maintains 3 document-level `<od-fields>` Golden pairs (`01-fields-with-blocks`, `02-fields-only-empty-body`, `03-empty-fields-omitted`) verified across Rust and TypeScript for canonical byte equality, parsed `fields` parity, `lineMap` offset shifts, 0-warning idempotency, and `.od` container round-trip stability.

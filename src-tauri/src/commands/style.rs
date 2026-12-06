@@ -467,6 +467,7 @@ mod tests {
             id: "doc-zip-tpl".to_string(),
             title: "高校模板".to_string(),
             style_profile_id: preset_gov_gbt9704().id,
+            fields: None,
             updated_at: "2026-12-06T00:00:00Z".to_string(),
             blocks: vec![crate::models::DocBlock::Paragraph {
                 id: "p1".to_string(),

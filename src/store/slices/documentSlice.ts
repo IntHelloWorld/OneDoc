@@ -14,6 +14,10 @@ import {
   reconcileBlockIds,
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
+import {
+  areDocumentFieldsEqual,
+  normalizeDocumentFields,
+} from "../../lib/templateFields";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type {
   AppState,
@@ -64,6 +68,8 @@ export type DocumentSlice = Pick<
   | "clearSelection"
   | "insertBlockAfterSelected"
   | "updateDocument"
+  | "updateDocumentField"
+  | "updateDocumentFields"
   | "updateRawText"
   | "updateOdDocXml"
   | "flushOdRecoveryDraft"
@@ -345,6 +351,58 @@ export function createDocumentSlice(
     scheduleAutoSaveIfNeeded(get);
   },
 
+  updateDocumentField: (key, value) => {
+    const trimmedKey = key.trim();
+    if (!trimmedKey) return;
+    const curDoc = get().document;
+    const nextMap: Record<string, string> = {
+      ...(normalizeDocumentFields(curDoc.fields) ?? {}),
+    };
+    if (value === "") {
+      delete nextMap[trimmedKey];
+    } else {
+      nextMap[trimmedKey] = value;
+    }
+    get().updateDocumentFields(nextMap, false);
+  },
+
+  updateDocumentFields: (fields, pushUndo = false) => {
+    const state = get();
+    const curDoc = state.document;
+    const nextFields = normalizeDocumentFields(fields);
+    if (areDocumentFieldsEqual(curDoc.fields, nextFields)) return;
+    const activeStyle = state.getActiveStyle();
+    const { fields: _omitFields, ...restDoc } = curDoc;
+    const nextDoc: DocDocument = {
+      ...restDoc,
+      ...(nextFields ? { fields: nextFields } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    const historyPatch = ctx.historyManager.record(curDoc, {
+      kind: pushUndo ? "discrete" : "typing-fields",
+    });
+    const repr = deriveDocumentRepresentations({
+      doc: nextDoc,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+      overrideOdDocXml: state.odCorruptError ? state.odDocXml : undefined,
+    });
+    set({
+      document: nextDoc,
+      odDocXml: repr.odDocXml,
+      undoStack: historyPatch.undoStack,
+      redoStack: historyPatch.redoStack,
+      docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
+      isDirty: isEditableDocumentKind(state.activeFileKind)
+        ? true
+        : state.isDirty,
+    });
+    scheduleAutoSaveIfNeeded(get);
+  },
+
   updateRawText: (text) => {
     const state = get();
     const kind = state.activeFileKind;
@@ -415,7 +473,12 @@ export function createDocumentSlice(
       migrateLegacyNum: true,
     });
     const blocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
-    const finalDoc: DocDocument = { ...parsed, blocks };
+    const curFields = normalizeDocumentFields(curDoc.fields);
+    const finalDoc: DocDocument = {
+      ...parsed,
+      blocks,
+      ...(curFields ? { fields: curFields } : {}),
+    };
     const repr = deriveDocumentRepresentations({
       doc: finalDoc,
       kind,
@@ -472,8 +535,12 @@ export function createDocumentSlice(
       migrateLegacyNum: true,
     });
     const reconciledBlocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
+    const nextFields = normalizeDocumentFields(parsed.fields);
     const canonicalXml = opts?.normalize
-      ? serializeBlocksWithLineMap(reconciledBlocks, { profile: activeStyle }).xml
+      ? serializeBlocksWithLineMap(reconciledBlocks, {
+          profile: activeStyle,
+          ...(nextFields ? { fields: nextFields } : {}),
+        }).xml
       : nextXml;
 
     const titleBlock = reconciledBlocks.find((b) => b.type === "title");
@@ -481,10 +548,12 @@ export function createDocumentSlice(
       titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
         ? titleBlock.text
         : curDoc.title;
+    const { fields: _omitFields, ...restCurDoc } = curDoc;
     const nextDoc: DocDocument = {
-      ...curDoc,
+      ...restCurDoc,
       title: nextTitle,
       blocks: reconciledBlocks,
+      ...(nextFields ? { fields: nextFields } : {}),
       updatedAt: new Date().toISOString(),
     };
     const historyPatch = ctx.historyManager.record(curDoc, {

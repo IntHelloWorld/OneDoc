@@ -178,6 +178,7 @@ mod tests {
             id: "doc-async-inspect".to_string(),
             title: "异步提取验证".to_string(),
             style_profile_id: style.id.clone(),
+            fields: None,
             updated_at: "2026-11-30T00:00:00Z".to_string(),
             blocks: vec![
                 DocBlock::Heading {

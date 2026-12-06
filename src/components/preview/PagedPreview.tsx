@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -31,6 +32,8 @@ export interface PagedPreviewProps {
   onFocusPromptForBlock?: (blockId: string) => void;
   findCaseSensitive?: boolean;
   activeFindBlockId?: string | null;
+  topSlot?: ReactNode;
+  bottomSlot?: ReactNode;
 }
 
 export function PagedPreview({
@@ -38,6 +41,8 @@ export function PagedPreview({
   onFocusPromptForBlock,
   findCaseSensitive = false,
   activeFindBlockId = null,
+  topSlot,
+  bottomSlot,
 }: PagedPreviewProps) {
   const doc = useAppStore((s) => s.document);
   const style = useActiveStyle();
@@ -456,6 +461,7 @@ export function PagedPreview({
                   : "w-fit flex flex-col items-center"
               }
             >
+              {topSlot}
               {docSections.map((sec, secIdx) => {
                 const sb = sec.breakBlock;
                 const secStartNum = sb?.pageNumberStart ?? runningPageNum;
@@ -542,6 +548,7 @@ export function PagedPreview({
                   </SectionSheetChrome>
                 );
               })}
+              {bottomSlot}
 
               <div className="no-print mt-3.5 inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-[11px] text-[#94A3B8] tabular-nums select-none">
                 <span>

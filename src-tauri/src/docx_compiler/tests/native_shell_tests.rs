@@ -67,6 +67,7 @@ fn test_e02_t06_native_shell_logo_header_docpr_offset_and_part_collision_guard()
         id: "doc-logo".to_string(),
         title: "Logo 碰撞测试".to_string(),
         style_profile_id: entry.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Image {
             id: "img1".to_string(),
@@ -147,6 +148,7 @@ fn test_e02_t06_native_shell_numbering_merge_max_plus_1_and_schema_order() {
         id: "doc-num".to_string(),
         title: "Numbering Merge".to_string(),
         style_profile_id: entry.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::List {
@@ -236,6 +238,7 @@ fn test_e02_t06_native_shell_styleref_diff_patch_preserves_snaptogrid_and_kinsok
         id: "doc-diff".to_string(),
         title: "Diff Patch".to_string(),
         style_profile_id: entry.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -342,6 +345,7 @@ fn test_e02_t06_native_shell_heading_numbering_native_vs_suppress_and_builtin_do
         id: "doc-dn".to_string(),
         title: "Double Num".to_string(),
         style_profile_id: entry.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Heading {
             id: "h1".to_string(),
@@ -411,4 +415,78 @@ fn test_e02_t06_patch_settings_xml_enforces_ecma376_ct_settings_order() {
     assert!(tab_pos < eo_pos);
     assert!(eo_pos < upd_pos);
     assert!(upd_pos < compat_pos && compat_pos < lang_pos);
+}
+
+#[test]
+fn test_e04_t04_native_shell_compile_passes_doc_fields_automatically() {
+    let doc_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>{{issuer}}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let styles_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style>
+</w:styles>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+    let raw_dotx = write_test_dotx(&[
+        ("word/document.xml", doc_xml),
+        ("word/styles.xml", styles_xml),
+        ("word/_rels/document.xml.rels", doc_rels),
+    ]);
+    let style = sample_gbt9704_style();
+    let (clean_dotx, entry) = crate::docx_inspector::import_or_refresh_dotx_package(
+        &raw_dotx,
+        &style,
+        "FieldPassThroughDotx",
+        None,
+        None,
+        None,
+    )
+    .expect("import_or_refresh_dotx_package failed");
+    assert!(entry
+        .fields
+        .as_ref()
+        .is_some_and(|fs| fs.iter().any(|f| f.key == "issuer")));
+
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("issuer".to_string(), "国务院办公厅".to_string());
+    let doc = DocDocument {
+        id: "doc-field-pass".to_string(),
+        title: "字段透传测试".to_string(),
+        style_profile_id: entry.id.clone(),
+        fields: Some(fields),
+        updated_at: "2026-12-06T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("正文测试")],
+            align: None,
+            indent: None,
+        }],
+    };
+
+    let (compiled_bytes, _ledger) = compile_docx_with_native_shell_and_ledger(
+        &doc,
+        &style,
+        &clean_dotx,
+        None,
+        None,
+        None,
+        zip::CompressionMethod::Deflated,
+    )
+    .expect("compile_docx_with_native_shell_and_ledger failed");
+
+    let mut arc = ZipArchive::new(Cursor::new(compiled_bytes)).unwrap();
+    let compiled_doc_xml = read_zip_string(&mut arc, "word/document.xml");
+    assert!(compiled_doc_xml.contains("国务院办公厅"));
+    assert!(!compiled_doc_xml.contains("{{issuer}}"));
+    let custom_props = read_zip_string(&mut arc, "docProps/custom.xml");
+    assert!(custom_props.contains("国务院办公厅"));
 }

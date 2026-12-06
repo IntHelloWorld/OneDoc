@@ -77,6 +77,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
         id: id.to_string(),
         title: "Redline Zones Doc".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         blocks: vec![DocBlock::Paragraph {
             id: "p-main".to_string(),
             runs: vec![TextRun {
@@ -417,6 +418,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
         id: "base-branches".to_string(),
         title: "Branches Redline".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         blocks: vec![
             DocBlock::Heading {
                 id: "h-keep".to_string(),
@@ -452,6 +454,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
         id: "prop-branches".to_string(),
         title: "Branches Redline".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         blocks: vec![
             DocBlock::Heading {
                 id: "h-keep".to_string(),

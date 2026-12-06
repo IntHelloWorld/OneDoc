@@ -338,19 +338,32 @@ pub fn export_docx_redline_with_shell_and_options(
         }
         _ => None,
     };
-    let base_fields_ref = options
-        .base_field_values
-        .as_ref()
-        .unwrap_or(&options.field_values);
+    let prop_fields_ref: Option<&BTreeMap<String, String>> = if !options.field_values.is_empty() {
+        Some(&options.field_values)
+    } else {
+        proposed_doc.fields.as_ref().filter(|m| !m.is_empty())
+    };
+    let base_fields_ref: Option<&BTreeMap<String, String>> =
+        if let Some(ref base_explicit) = options.base_field_values {
+            (!base_explicit.is_empty()).then_some(base_explicit)
+        } else if !options.field_values.is_empty() {
+            Some(&options.field_values)
+        } else {
+            base_doc
+                .fields
+                .as_ref()
+                .filter(|m| !m.is_empty())
+                .or(prop_fields_ref)
+        };
     let base_compile_opts = NativeShellCompileOptions {
         heading_numbering_override: options.heading_numbering_mode,
-        field_values: (!base_fields_ref.is_empty()).then_some(base_fields_ref),
+        field_values: base_fields_ref,
         field_output_mode: options.field_output_mode,
         compression: CompressionMethod::Deflated,
     };
     let prop_compile_opts = NativeShellCompileOptions {
         heading_numbering_override: options.heading_numbering_mode,
-        field_values: (!options.field_values.is_empty()).then_some(&options.field_values),
+        field_values: prop_fields_ref,
         field_output_mode: options.field_output_mode,
         compression: CompressionMethod::Deflated,
     };

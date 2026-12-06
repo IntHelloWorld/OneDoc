@@ -15,6 +15,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
         id: "sample-report-01".to_string(),
         title: "OneDoc 智能文档工程平台建设方案".to_string(),
         style_profile_id: report_style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -109,6 +110,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
         id: "sample-gov-02".to_string(),
         title: "关于开展全员数字化公文规范试点的通知".to_string(),
         style_profile_id: gov_style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {

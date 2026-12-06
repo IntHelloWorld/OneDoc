@@ -17,6 +17,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
         id: "doc-1".to_string(),
         title: "关于推进数字化办公的通知".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-23T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -153,6 +154,7 @@ fn test_multi_section_cover_roman_arabic_and_landscape_table() {
         id: "doc-sec".to_string(),
         title: "多节排版方案".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![
             // Section 0: Cover with differentFirstPage
@@ -277,6 +279,7 @@ fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
         id: "doc-num".to_string(),
         title: "编号策略测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -343,6 +346,7 @@ fn test_baseline_ooxml_parts_compatibility_lang_and_font_table() {
         id: "doc-baseline-ooxml".to_string(),
         title: "OOXML 基线测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
@@ -413,6 +417,7 @@ fn test_sect_pr_schema_order_configurable_pg_mar_and_doc_grid() {
         id: "doc-docgrid".to_string(),
         title: "网格与页边距测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -496,6 +501,7 @@ fn test_at_least_line_spacing_in_styles_and_paragraphs() {
         id: "doc-atleast".to_string(),
         title: "最小行距测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -544,6 +550,7 @@ fn test_gbt9704_preset_odd_even_footers_and_page_number_typography() {
         id: "doc-gbt9704-footer".to_string(),
         title: "公文页码奇偶对齐测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),

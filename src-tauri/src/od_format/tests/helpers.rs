@@ -20,6 +20,7 @@ pub(super) fn simple_para_doc(
         id: id.to_string(),
         title: title.to_string(),
         style_profile_id: style_profile_id.to_string(),
+        fields: None,
         updated_at: updated_at.to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),

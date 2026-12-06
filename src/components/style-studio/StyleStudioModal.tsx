@@ -115,6 +115,27 @@ function StyleStudioModalBody() {
 
             {/* Inspector Scrollable Content */}
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+              {studio.hasFixedZoneStyleLinkage && (
+                <div
+                  role="note"
+                  data-testid="style-studio-fixed-zone-linkage-notice"
+                  className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E40AF] flex items-start gap-2.5"
+                >
+                  <AlertTriangle className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" strokeWidth={1.5} />
+                  <div className="space-y-0.5 leading-relaxed">
+                    <div className="font-semibold">
+                      已联动 Word 原生固定区 共享样式（{studio.matchedDraftNativeTemplate?.name}）
+                    </div>
+                    <p className="text-[11.5px] text-[#1D4ED8]/90">
+                      当前模板包含外部 .dotx 原生固定区；调整这里的 正文 (Normal) 字体/字号/配色等共享角色与页边距参数时，将同时作用于 Word 原生固定区 与 OneDoc 可编辑正文
+                      {studio.overrideCount > 0
+                        ? `（当前已覆写 ${studio.overrideCount} 项共享样式参数）。`
+                        : "，不会仅改动正文。"}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {studio.tab === "typography" && (
                 <TypographyTab
                   draft={studio.draft}

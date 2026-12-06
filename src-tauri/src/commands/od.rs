@@ -275,6 +275,7 @@ mod tests {
             id: "doc-od-preview".to_string(),
             title: "内嵌资源预览编译".to_string(),
             style_profile_id: style.id.clone(),
+            fields: None,
             updated_at: "2026-11-28T00:00:00Z".to_string(),
             blocks: vec![
                 DocBlock::Heading {

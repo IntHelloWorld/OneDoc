@@ -226,22 +226,27 @@ pub(super) fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
     reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
     let mut depth: usize = 0;
+    let mut fields_skip_depth: Option<usize> = None;
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
-                if depth == 1 {
-                    for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == b"id" {
-                            let val = attr
-                                .unescape_value()
-                                .map(|c| c.into_owned())
-                                .unwrap_or_else(|_| {
-                                    String::from_utf8_lossy(&attr.value).to_string()
-                                });
-                            let trimmed = val.trim();
-                            if !trimmed.is_empty() {
-                                reserved.insert(trimmed.to_string());
+                if fields_skip_depth.is_none() && depth == 1 {
+                    if e.name().as_ref() == b"od-fields" {
+                        fields_skip_depth = Some(depth);
+                    } else {
+                        for attr in e.attributes().flatten() {
+                            if attr.key.as_ref() == b"id" {
+                                let val = attr
+                                    .unescape_value()
+                                    .map(|c| c.into_owned())
+                                    .unwrap_or_else(|_| {
+                                        String::from_utf8_lossy(&attr.value).to_string()
+                                    });
+                                let trimmed = val.trim();
+                                if !trimmed.is_empty() {
+                                    reserved.insert(trimmed.to_string());
+                                }
                             }
                         }
                     }
@@ -249,7 +254,7 @@ pub(super) fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
                 depth += 1;
             }
             Ok(Event::Empty(ref e)) => {
-                if depth == 1 {
+                if fields_skip_depth.is_none() && depth == 1 && e.name().as_ref() != b"od-fields" {
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"id" {
                             let val = attr
@@ -268,6 +273,9 @@ pub(super) fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {
             }
             Ok(Event::End(_)) => {
                 depth = depth.saturating_sub(1);
+                if fields_skip_depth == Some(depth) {
+                    fields_skip_depth = None;
+                }
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}

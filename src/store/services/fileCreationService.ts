@@ -10,6 +10,7 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
 import { getBaseName, getParentDir, joinFsPath, pathsEqual } from "../../lib/pathUtils";
+import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
   isTauriRuntime,
   writeOdFile,
@@ -148,8 +149,10 @@ export function createFileCreationActions(
       { migrateLegacyNum: true }
     );
     const newDoc: DocDocument = { ...rawNewDoc, blocks: normNew.blocks };
+    const newDocFields = normalizeDocumentFields(newDoc.fields);
     const canonicalNewXml = serializeBlocksWithLineMap(newDoc.blocks, {
       profile: templateSnap,
+      ...(newDocFields ? { fields: newDocFields } : {}),
     }).xml;
 
     if (kind === "od") {
@@ -181,12 +184,18 @@ export function createFileCreationActions(
             newDoc.blocks,
             savedNorm.blocks
           );
+          const savedFields = normalizeDocumentFields(
+            saved.document.fields ?? newDoc.fields
+          );
+          const { fields: _dropFields, ...restSavedDoc } = saved.document;
           const finalSavedDoc: DocDocument = {
-            ...saved.document,
+            ...restSavedDoc,
             blocks: reconciled,
+            ...(savedFields ? { fields: savedFields } : {}),
           };
           const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
             profile: templateSnap,
+            ...(savedFields ? { fields: savedFields } : {}),
           }).xml;
           const historyPatch = ctx.historyManager.clear();
           set((state) => ({
@@ -441,8 +450,10 @@ export function createFileCreationActions(
 
       cancelAutoSaveTimer();
       cancelOdRecoveryTimer();
+      const nextFields = normalizeDocumentFields(nextDoc.fields);
       const canonicalXml = serializeBlocksWithLineMap(nextDoc.blocks, {
         profile: activeStyle,
+        ...(nextFields ? { fields: nextFields } : {}),
       }).xml;
       const historyPatch = ctx.historyManager.clear();
       set((prev) => ({

@@ -3,7 +3,12 @@ import type { DocDocument } from "../../types/document";
 export const MAX_UNDO_STEPS = 50;
 export const DEFAULT_UNDO_COALESCE_MS = 800;
 
-export type HistoryRecordKind = "discrete" | "typing-raw" | "typing-xml";
+export type HistoryRecordKind =
+  | "discrete"
+  | "typing-raw"
+  | "typing-xml"
+  | "typing-fields";
+type HistoryCoalesceKind = Exclude<HistoryRecordKind, "discrete">;
 
 export interface HistoryRecordOptions {
   kind: HistoryRecordKind;
@@ -29,7 +34,7 @@ export class HistoryManager {
   private readonly coalesceWindowMs: number;
   private undoStack: DocDocument[] = [];
   private redoStack: DocDocument[] = [];
-  private lastCoalesceKind: "typing-raw" | "typing-xml" | null = null;
+  private lastCoalesceKind: HistoryCoalesceKind | null = null;
   private lastCoalesceAt = 0;
   private lastCoalesceDocId: string | null = null;
 
@@ -65,7 +70,7 @@ export class HistoryManager {
     this.redoStack = [];
 
     if (isTyping) {
-      this.lastCoalesceKind = opts.kind as "typing-raw" | "typing-xml";
+      this.lastCoalesceKind = opts.kind as HistoryCoalesceKind;
       this.lastCoalesceAt = now;
       this.lastCoalesceDocId = prevDoc.id;
     } else {

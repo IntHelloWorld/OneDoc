@@ -102,12 +102,17 @@ export async function executeLintDocument(
 
   const curDoc = useAppStore.getState().document;
   const curStyle = useAppStore.getState().getActiveStyle();
+  const activeNative = useAppStore.getState().activeNativeTemplate;
+  const nativeTemplate =
+    activeNative && activeNative.id === curStyle.id ? activeNative : null;
   let fixedCount = 0;
   let targetDoc = curDoc;
   let staleReferences: { blockId: string; referenceText: string; message: string }[] = [];
 
   if (autoFix) {
-    const fixed = autoFixLintIssues(curDoc, curStyle);
+    const fixed = autoFixLintIssues(curDoc, curStyle, undefined, {
+      nativeTemplate,
+    });
     fixedCount = fixed.fixedCount;
     if (fixedCount > 0) {
       targetDoc = fixed.doc;
@@ -159,7 +164,10 @@ export async function executeLintDocument(
     }
   }
 
-  const report = lintDocument(targetDoc, curStyle, { fontChecks });
+  const report = lintDocument(targetDoc, curStyle, {
+    fontChecks,
+    nativeTemplate,
+  });
   useAppStore.setState({ lintReport: report });
   return toolOk({
     ok: true,

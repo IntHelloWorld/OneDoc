@@ -101,6 +101,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
         id: "doc-resil".to_string(),
         title: "容错保存测试".to_string(),
         style_profile_id: bad_style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -253,6 +254,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
         id: "doc-near-64m".to_string(),
         title: "接近 64MB 上限测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: near_blocks,
     };
@@ -387,6 +389,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
         id: "doc-count-limit".to_string(),
         title: "条目数量限制".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: many_blocks,
     };

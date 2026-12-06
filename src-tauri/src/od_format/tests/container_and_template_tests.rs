@@ -24,6 +24,7 @@ fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
         id: "doc-od-1".to_string(),
         title: "内嵌资源测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -134,6 +135,7 @@ fn test_od_save_as_asset_inheritance_and_unclosed_xml_rejection() {
         id: "doc-saveas-1".to_string(),
         title: "另存为测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Heading {
@@ -209,6 +211,7 @@ fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_by
         id: "doc-recover-1".to_string(),
         title: "外删恢复保存测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -316,6 +319,7 @@ fn test_od_recovery_save_rejects_missing_or_invalid_fallback_assets_without_writ
         id: "doc-recover-err".to_string(),
         title: "缺失资源拒写测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Image {
             id: "img1".to_string(),

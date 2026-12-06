@@ -5,6 +5,7 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
 import { getBaseName, pathsEqual } from "../../lib/pathUtils";
+import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
   isTauriRuntime,
   pickSaveOdPath,
@@ -201,12 +202,18 @@ export function createFileSaveActions(
                     writeDoc.blocks,
                     norm.blocks
                   );
+                  const fields = normalizeDocumentFields(
+                    saved.document.fields ?? writeDoc.fields
+                  );
+                  const { fields: _dropFields, ...restSavedDoc } = saved.document;
                   const nextDoc: DocDocument = {
-                    ...saved.document,
+                    ...restSavedDoc,
                     blocks: reconciled,
+                    ...(fields ? { fields } : {}),
                   };
                   const nextXml = serializeBlocksWithLineMap(reconciled, {
                     profile: activeStyle,
+                    ...(fields ? { fields } : {}),
                   }).xml;
 
                   set((state) => ({
@@ -432,16 +439,23 @@ export function createFileSaveActions(
                   latest.document.blocks,
                   norm.blocks
                 );
+                const fields = normalizeDocumentFields(saved.document.fields);
+                const { fields: _dropFields, ...restSavedDoc } = saved.document;
                 const nextXml =
                   saved.docXml === latest.odDocXml
                     ? latest.odDocXml
                     : serializeBlocksWithLineMap(reconciled, {
                         profile: latestStyle,
+                        ...(fields ? { fields } : {}),
                       }).xml;
-                const nextDoc =
+                const nextDoc: DocDocument =
                   saved.docXml === latest.odDocXml
                     ? latest.document
-                    : { ...saved.document, blocks: reconciled };
+                    : {
+                        ...restSavedDoc,
+                        blocks: reconciled,
+                        ...(fields ? { fields } : {}),
+                      };
                 const nextAssets = reconcileSavedOdAssets(
                   latest.odAssets,
                   saved.assets,

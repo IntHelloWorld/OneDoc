@@ -19,6 +19,7 @@ pub(super) fn sample_pdf_doc(
         id: id.to_string(),
         title: title.to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: updated_at.to_string(),
         blocks,
     }

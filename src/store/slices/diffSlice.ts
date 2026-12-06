@@ -9,6 +9,10 @@ import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
 } from "../../lib/odxml";
+import {
+  areDocumentFieldsEqual,
+  normalizeDocumentFields,
+} from "../../lib/templateFields";
 import type { DocDocument } from "../../types/document";
 import type {
   AppState,
@@ -41,7 +45,7 @@ export function createDiffSlice(
   return {
     pendingDiff: null,
 
-  applyAgentProposal: (summary, proposedBlocks, newTitle) => {
+  applyAgentProposal: (summary, proposedBlocks, newTitle, proposedFields) => {
     const state = get();
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
@@ -50,14 +54,31 @@ export function createDiffSlice(
     const norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, {
       migrateLegacyNum: true,
     });
+    const curFields = normalizeDocumentFields(cur.fields);
+    const normalizedProposedFields =
+      proposedFields !== undefined
+        ? normalizeDocumentFields(proposedFields)
+        : undefined;
+    const hasExplicitFieldChange =
+      proposedFields !== undefined &&
+      !areDocumentFieldsEqual(curFields, normalizedProposedFields);
+    const { fields: _omitCurFields, ...curWithoutFields } = cur;
+    const preservedPendingFields = state.pendingDiff?.proposedFields;
+    const directTargetFields =
+      proposedFields !== undefined
+        ? normalizedProposedFields
+        : preservedPendingFields !== undefined
+        ? normalizeDocumentFields(preservedPendingFields)
+        : curFields;
 
     // If current document is virtually empty, apply directly and record undo
     if (cur.blocks.length === 0) {
       state.updateDocument(
         {
-          ...cur,
+          ...curWithoutFields,
           title: nextTitle,
           blocks: norm.blocks,
+          ...(directTargetFields ? { fields: directTargetFields } : {}),
         },
         true
       );
@@ -65,7 +86,16 @@ export function createDiffSlice(
     }
 
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
-    const diff = createPendingDiff(summary, cur.blocks, reconciled);
+    const baseDiff = createPendingDiff(summary, cur.blocks, reconciled);
+    const effectiveProposedFields = hasExplicitFieldChange
+      ? normalizedProposedFields ?? {}
+      : proposedFields === undefined
+      ? preservedPendingFields
+      : undefined;
+    const diff =
+      effectiveProposedFields !== undefined
+        ? { ...baseDiff, proposedFields: effectiveProposedFields }
+        : baseDiff;
     set({
       pendingDiff: diff,
       document: newTitle ? { ...cur, title: nextTitle } : cur,
@@ -86,15 +116,26 @@ export function createDiffSlice(
     const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, true);
+    const nextRemaining =
+      remaining && diff.proposedFields !== undefined
+        ? { ...remaining, proposedFields: diff.proposedFields }
+        : remaining;
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
       migrateLegacyNum: true,
     });
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
+    const applyProposedFields =
+      !nextRemaining && diff.proposedFields !== undefined;
+    const resolvedFields = applyProposedFields
+      ? normalizeDocumentFields(diff.proposedFields)
+      : normalizeDocumentFields(cur.fields);
+    const { fields: _omitCurFields, ...curWithoutFields } = cur;
     const nextDoc: DocDocument = {
-      ...cur,
+      ...curWithoutFields,
       blocks: reconciled,
+      ...(resolvedFields ? { fields: resolvedFields } : {}),
       updatedAt: new Date().toISOString(),
     };
     const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
@@ -111,7 +152,7 @@ export function createDiffSlice(
             state.odAssets,
             collectLiveDocumentBlockLists({
               document: nextDoc,
-              pendingDiff: remaining,
+              pendingDiff: nextRemaining,
               undoStack: historyPatch.undoStack,
               redoStack: historyPatch.redoStack,
             })
@@ -125,7 +166,7 @@ export function createDiffSlice(
       odDocXml: repr.odDocXml,
       odAssets: nextAssets,
       odCorruptError: null,
-      pendingDiff: remaining,
+      pendingDiff: nextRemaining,
       docContentVersion: state.docContentVersion + 1,
       editRevision: state.editRevision + 1,
       isDirty: isEditableDocumentKind(state.activeFileKind)
@@ -140,6 +181,10 @@ export function createDiffSlice(
     const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, false);
+    const nextRemaining =
+      remaining && diff.proposedFields !== undefined
+        ? { ...remaining, proposedFields: diff.proposedFields }
+        : remaining;
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
@@ -167,7 +212,7 @@ export function createDiffSlice(
             state.odAssets,
             collectLiveDocumentBlockLists({
               document: nextDoc,
-              pendingDiff: remaining,
+              pendingDiff: nextRemaining,
               undoStack: state.undoStack,
               redoStack: state.redoStack,
             })
@@ -178,7 +223,7 @@ export function createDiffSlice(
       rawText: repr.rawText,
       odDocXml: repr.odDocXml,
       odAssets: nextAssets,
-      pendingDiff: remaining,
+      pendingDiff: nextRemaining,
       ...(changed
         ? {
             docContentVersion: state.docContentVersion + 1,
@@ -199,9 +244,15 @@ export function createDiffSlice(
       migrateLegacyNum: true,
     });
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
+    const resolvedFields =
+      diff.proposedFields !== undefined
+        ? normalizeDocumentFields(diff.proposedFields)
+        : normalizeDocumentFields(cur.fields);
+    const { fields: _omitCurFields, ...curWithoutFields } = cur;
     const nextDoc: DocDocument = {
-      ...cur,
+      ...curWithoutFields,
       blocks: reconciled,
+      ...(resolvedFields ? { fields: resolvedFields } : {}),
       updatedAt: new Date().toISOString(),
     };
     const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });

@@ -17,6 +17,7 @@ import {
   getStylePointerLabel,
   validateStyleProfile,
 } from "../../lib/style";
+import { hasSharedStyleOverridesForFixedZones } from "../../lib/templateFields";
 import { useAppStore } from "../../store/useAppStore";
 import type {
   HeadingNumbering,
@@ -51,6 +52,7 @@ export function useStyleStudioDraft() {
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const customStyles = useAppStore((s) => s.customStyles);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
+  const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
   const pendingDoubleNumbering = useAppStore((s) => s.pendingDoubleNumbering);
   const resolveDoubleNumberingChoice = useAppStore(
     (s) => s.resolveDoubleNumberingChoice
@@ -250,6 +252,22 @@ export function useStyleStudioDraft() {
     isInstalledCustomDraft,
     isBuiltinDraft,
   });
+
+  const matchedDraftNativeTemplate = useMemo(() => {
+    const byId = dotxTemplates.find(
+      (d) => d.id === draft.id && d.sourceKind === "external_dotx"
+    );
+    if (byId) return byId;
+    if (activeNativeTemplate && activeNativeTemplate.id === draft.id) {
+      return activeNativeTemplate;
+    }
+    return null;
+  }, [dotxTemplates, activeNativeTemplate, draft.id]);
+
+  const hasFixedZoneStyleLinkage = useMemo(
+    () => hasSharedStyleOverridesForFixedZones(matchedDraftNativeTemplate),
+    [matchedDraftNativeTemplate]
+  );
 
   const updateSpec = (patch: Partial<TextStyleSpec>) => {
     setDraft((prev) => ({
@@ -456,6 +474,8 @@ export function useStyleStudioDraft() {
     isPreviewingDifferentTemplate,
     canResetToBase,
     statusBadge,
+    matchedDraftNativeTemplate,
+    hasFixedZoneStyleLinkage,
     updateSpec,
     updateNumbering,
     handleToggleNumberingEnabled,

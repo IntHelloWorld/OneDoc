@@ -334,6 +334,8 @@ export function normalizeBlocksAgainstProfile(
 
 const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   "od-doc": new Set(["version"]),
+  "od-fields": new Set([]),
+  "od-field": new Set(["key"]),
   "od-title": new Set(["id"]),
   "od-subtitle": new Set(["id"]),
   h1: new Set(["id", "numbered"]),

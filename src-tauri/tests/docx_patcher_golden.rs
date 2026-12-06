@@ -1,12 +1,14 @@
 mod common;
 
 use common::{assert_valid_xml, sample_gbt9704_style, TempTestDir};
-use onedoc_lib::docx_patcher::export_docx_redline;
+use onedoc_lib::docx_inspector::import_or_refresh_dotx_package;
+use onedoc_lib::docx_patcher::{export_docx_redline, export_docx_redline_with_shell};
 use onedoc_lib::models::{DocBlock, DocDocument, TextRun};
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
-use zip::ZipArchive;
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 fn read_zip_xml(path: &Path, entry_name: &str) -> String {
     let mut zip = ZipArchive::new(File::open(path).expect("open docx")).expect("valid zip");
@@ -40,6 +42,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
         id: "redline-base".to_string(),
         title: "红线对比基准".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -116,6 +119,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
         id: "redline-prop".to_string(),
         title: "红线对比基准".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T13:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
@@ -239,4 +243,98 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
             .count()
             >= 2
     );
+}
+
+#[test]
+fn test_e04_t04_redline_export_defaults_doc_fields_when_options_omitted() {
+    let doc_xml_tpl = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>{{issuer}}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let styles_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style>
+</w:styles>"#;
+    let rels_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in [
+            ("[Content_Types].xml", br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#.as_slice()),
+            ("word/document.xml", doc_xml_tpl.as_slice()),
+            ("word/styles.xml", styles_xml.as_slice()),
+            ("word/_rels/document.xml.rels", rels_xml.as_slice()),
+        ] {
+            zw.start_file(name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    let style = sample_gbt9704_style();
+    let (clean_dotx, entry) =
+        import_or_refresh_dotx_package(buf.get_ref(), &style, "RedlineFieldsTpl", None, None, None)
+            .expect("import_or_refresh_dotx_package failed");
+
+    let base_doc = DocDocument {
+        id: "rl-fields".to_string(),
+        title: "字段红线".to_string(),
+        style_profile_id: entry.id.clone(),
+        fields: Some(BTreeMap::from([(
+            "issuer".to_string(),
+            "旧办公室".to_string(),
+        )])),
+        updated_at: "2026-12-06T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("原有正文内容")],
+            indent: None,
+            align: None,
+        }],
+    };
+    let proposed_doc = DocDocument {
+        id: "rl-fields".to_string(),
+        title: "字段红线".to_string(),
+        style_profile_id: entry.id.clone(),
+        fields: Some(BTreeMap::from([(
+            "issuer".to_string(),
+            "办公厅新".to_string(),
+        )])),
+        updated_at: "2026-12-06T01:00:00Z".to_string(),
+        blocks: vec![DocBlock::Paragraph {
+            id: "p1".to_string(),
+            runs: vec![TextRun::plain("修订后正文内容")],
+            indent: None,
+            align: None,
+        }],
+    };
+
+    let tmp = TempTestDir::new("onedoc_redline_doc_fields");
+    let out_path = tmp.path().join("redline_fields.docx");
+    export_docx_redline_with_shell(
+        &base_doc,
+        &proposed_doc,
+        &style,
+        &out_path.to_string_lossy(),
+        None,
+        None,
+        Some(&clean_dotx),
+        None,
+    )
+    .expect("export_docx_redline_with_shell failed");
+
+    assert_all_zip_xml_valid(&out_path);
+    let doc_xml = read_zip_xml(&out_path, "word/document.xml");
+    assert!(doc_xml.contains("办公厅新"));
+    let custom_xml = read_zip_xml(&out_path, "docProps/custom.xml");
+    assert!(custom_xml.contains("办公厅新"));
 }

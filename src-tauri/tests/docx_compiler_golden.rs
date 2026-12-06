@@ -115,6 +115,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
         id: "doc-g2-full".to_string(),
         title: "G2 全特性编译黄金样张".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             // Leading SectionBreak merges into Section 0 (critical docx_patcher::redline invariant!)
@@ -529,6 +530,7 @@ fn test_g2_three_table_styles_ooxml_golden_comparison() {
         id: "doc-tbl".to_string(),
         title: "表格风格对照".to_string(),
         style_profile_id: "test".to_string(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![DocBlock::Table {
             id: "t1".to_string(),
@@ -602,6 +604,7 @@ fn test_g2_table_inline_markdown_and_explicit_runs_precedence() {
         id: "doc-md-tbl".to_string(),
         title: "表格行内格式".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![DocBlock::Table {
             id: "t-md".to_string(),

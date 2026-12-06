@@ -3,6 +3,7 @@ import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
+import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
 import {
   isDefaultImageAlign,
   isDefaultParagraphAlign,
@@ -18,6 +19,24 @@ import { escapeCdata, escapeXmlAttr, escapeXmlText } from "./xmlParser";
 export interface SerializeOdXmlOptions {
   profile?: StyleProfile;
   includeIds?: boolean;
+  fields?: Record<string, string>;
+}
+
+function serializeFieldsBlock(fields?: Record<string, string>): string | null {
+  const normalized = normalizeDocumentFields(fields);
+  if (!normalized) {
+    return null;
+  }
+  const lines = ["  <od-fields>"];
+  for (const [key, value] of Object.entries(normalized).sort(([a], [b]) =>
+    compareCodePoint(a, b)
+  )) {
+    lines.push(
+      `    <od-field key="${escapeXmlAttr(key)}">${escapeXmlText(value)}</od-field>`
+    );
+  }
+  lines.push("  </od-fields>");
+  return lines.join("\n");
 }
 
 export interface SerializeOdXmlResult {
@@ -344,15 +363,21 @@ export function serializeBlocksWithLineMap(
   options?: SerializeOdXmlOptions
 ): SerializeOdXmlResult {
   const lineMap = new Map<string, [number, number]>();
+  const fieldsChunk = serializeFieldsBlock(options?.fields);
   if (blocks.length === 0) {
+    const body = fieldsChunk ? `${fieldsChunk}\n` : "";
     return {
-      xml: `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n</od-doc>\n`,
+      xml: `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${body}</od-doc>\n`,
       lineMap,
     };
   }
 
   let curLine = 3; // Line 1: XML declaration, Line 2: <od-doc version="1">
   const chunks: string[] = [];
+  if (fieldsChunk) {
+    chunks.push(fieldsChunk);
+    curLine += fieldsChunk.split("\n").length;
+  }
   for (const block of blocks) {
     const chunk = serializeBlock(block, options);
     const lineCount = chunk.split("\n").length;

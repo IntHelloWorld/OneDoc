@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Loader2 } from "lucide-react";
 import {
   buildAssetsCacheKey,
@@ -21,8 +21,21 @@ import {
   LiveOdDocxToolbar,
 } from "./LiveOdDocxChrome";
 import { useApproxDocxFallback } from "./useApproxDocxFallback";
-import { useLiveOdTruthRender } from "./useLiveOdTruthRender";
+import {
+  useLiveOdTruthRender,
+  type TruthPdfState,
+} from "./useLiveOdTruthRender";
 import "../docx-preview.css";
+
+export interface LiveOdTruthStateSnapshot {
+  effectiveMode: "truth" | "approx";
+  truthPdf: TruthPdfState | null;
+  truthLoading: boolean;
+  truthUpdating: boolean;
+  truthError: string | null;
+  truthCacheKey: string;
+  degradedReason: string | null;
+}
 
 export interface LiveOdDocxPreviewProps {
   visible: boolean;
@@ -39,6 +52,7 @@ export interface LiveOdDocxPreviewProps {
   isAgentRunning: boolean;
   corruptError: string | null;
   onSwitchToSource: () => void;
+  onTruthStateChange?: (state: LiveOdTruthStateSnapshot) => void;
 }
 
 export function LiveOdDocxPreview({
@@ -56,6 +70,7 @@ export function LiveOdDocxPreview({
   isAgentRunning,
   corruptError,
   onSwitchToSource,
+  onTruthStateChange,
 }: LiveOdDocxPreviewProps) {
   const assetsKey = useMemo(() => buildAssetsCacheKey(odAssets), [odAssets]);
   const contentFingerprint = useMemo(
@@ -148,6 +163,28 @@ export function LiveOdDocxPreview({
     : {};
 
   const isTruth = truth.effectiveMode === "truth";
+  const currentTruthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}`;
+
+  useEffect(() => {
+    onTruthStateChange?.({
+      effectiveMode: truth.effectiveMode,
+      truthPdf: truth.truthPdf,
+      truthLoading: truth.truthLoading,
+      truthUpdating: truth.truthUpdating,
+      truthError: truth.truthError,
+      truthCacheKey: currentTruthCacheKey,
+      degradedReason: truth.degradedReason,
+    });
+  }, [
+    onTruthStateChange,
+    truth.effectiveMode,
+    truth.truthPdf,
+    truth.truthLoading,
+    truth.truthUpdating,
+    truth.truthError,
+    truth.degradedReason,
+    currentTruthCacheKey,
+  ]);
   const expectedEngine =
     renderEnginePreference !== "auto"
       ? renderEnginePreference

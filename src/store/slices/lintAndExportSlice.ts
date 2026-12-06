@@ -3,6 +3,10 @@ import {
   collectStyleFontList,
   extractHeadingRenumberChanges,
 } from "../../lib/docUtils";
+import {
+  collectMissingRequiredFields,
+  normalizeDocumentFields,
+} from "../../lib/templateFields";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
 import {
   checkInstalledFonts,
@@ -31,6 +35,27 @@ export type LintAndExportSlice = Pick<
   | "exportActivePdf"
   | "exportActiveRedlineDocx"
 >;
+
+function getMatchedNativeTemplate(get: StoreGet, styleId: string) {
+  const activeNative = get().activeNativeTemplate;
+  return activeNative && activeNative.id === styleId ? activeNative : null;
+}
+
+function buildMissingRequiredFieldsExportWarning(
+  get: StoreGet,
+  styleId: string,
+  fields?: Record<string, string>
+): string | null {
+  const activeNative = getMatchedNativeTemplate(get, styleId);
+  const missing = collectMissingRequiredFields(activeNative?.fields, fields);
+  if (missing.length === 0) return null;
+  const preview = missing
+    .slice(0, 3)
+    .map((f) => f.label || f.key)
+    .join("、");
+  const suffix = missing.length > 3 ? ` 等 ${missing.length} 项` : "";
+  return `文档仍有未填必填文档字段（${preview}${suffix}），固定区已保留原模板占位文本`;
+}
 
 function buildNativeExportOpts(
   get: StoreGet,
@@ -71,12 +96,16 @@ export function createLintAndExportSlice(
         }
       }
 
-      const report = lintDocument(doc, style, { fontChecks });
+      const nativeTemplate = getMatchedNativeTemplate(get, style.id);
+      const report = lintDocument(doc, style, { fontChecks, nativeTemplate });
       set({ lintReport: report, lintRunning: false });
       return report;
     } catch (e) {
       set({ lintRunning: false });
-      const fallback = lintDocument(get().document, get().getActiveStyle());
+      const fallbackStyle = get().getActiveStyle();
+      const fallback = lintDocument(get().document, fallbackStyle, {
+        nativeTemplate: getMatchedNativeTemplate(get, fallbackStyle.id),
+      });
       set({ lintReport: fallback });
       get().showToast("error", `规范检查异常: ${String(e)}`);
       return fallback;
@@ -86,10 +115,12 @@ export function createLintAndExportSlice(
   applyLintAutoFix: (issueIds) => {
     const curDoc = get().document;
     const curStyle = get().getActiveStyle();
+    const nativeTemplate = getMatchedNativeTemplate(get, curStyle.id);
     const { doc: fixedDoc, fixedCount } = autoFixLintIssues(
       curDoc,
       curStyle,
-      issueIds
+      issueIds,
+      { nativeTemplate }
     );
     if (fixedCount > 0) {
       const headingChanges = extractHeadingRenumberChanges(
@@ -101,7 +132,7 @@ export function createLintAndExportSlice(
           ? findReferencesToChangedNumbers(fixedDoc.blocks, headingChanges)
           : [];
       get().updateDocument(fixedDoc, true);
-      const nextReport = lintDocument(fixedDoc, curStyle);
+      const nextReport = lintDocument(fixedDoc, curStyle, { nativeTemplate });
       set({ lintReport: nextReport, lastRenumberRefHits: refHits });
       if (refHits.length > 0) {
         get().showToast(
@@ -147,7 +178,19 @@ export function createLintAndExportSlice(
         ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
-      get().showToast("success", `已编译导出规范 Word 文档：${written}`);
+      const missingNotice = buildMissingRequiredFieldsExportWarning(
+        get,
+        style.id,
+        document.fields
+      );
+      if (missingNotice) {
+        get().showToast(
+          "info",
+          `已编译导出规范 Word 文档：${written}（${missingNotice}）`
+        );
+      } else {
+        get().showToast("success", `已编译导出规范 Word 文档：${written}`);
+      }
       return written;
     } catch (e) {
       get().showToast("error", `导出 .docx 失败: ${String(e)}`);
@@ -193,7 +236,19 @@ export function createLintAndExportSlice(
       );
       if (res.ok) {
         await get().refreshFileTree();
-        get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
+        const missingNotice = buildMissingRequiredFieldsExportWarning(
+          get,
+          style.id,
+          document.fields
+        );
+        if (missingNotice) {
+          get().showToast(
+            "info",
+            `${res.message || `已导出 PDF 文档：${res.outputPath}`}（${missingNotice}）`
+          );
+        } else {
+          get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
+        }
       } else if (res.fallbackPrint) {
         get().triggerPrintFallback();
         if (typeof window !== "undefined" && typeof window.print === "function") {
@@ -238,7 +293,16 @@ export function createLintAndExportSlice(
     if (!outputPath) return null;
     try {
       const baseDoc: DocDocument = { ...document, blocks: diff.baseBlocks };
-      const proposedDoc: DocDocument = { ...document, blocks: diff.proposedBlocks };
+      const nextFields =
+        diff.proposedFields !== undefined
+          ? normalizeDocumentFields(diff.proposedFields)
+          : normalizeDocumentFields(document.fields);
+      const { fields: _dropFields, ...docWithoutFields } = document;
+      const proposedDoc: DocDocument = {
+        ...docWithoutFields,
+        blocks: diff.proposedBlocks,
+        ...(nextFields ? { fields: nextFields } : {}),
+      };
       const odPath = activeFileKind === "od" ? activeFilePath : null;
       const exportOpts = buildNativeExportOpts(get, style.id);
       const written = await exportDocxRedline(
@@ -251,7 +315,19 @@ export function createLintAndExportSlice(
         ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
-      get().showToast("success", `已导出修订对比 Word 文档：${written}`);
+      const missingNotice = buildMissingRequiredFieldsExportWarning(
+        get,
+        style.id,
+        nextFields
+      );
+      if (missingNotice) {
+        get().showToast(
+          "info",
+          `已导出修订对比 Word 文档：${written}（${missingNotice}）`
+        );
+      } else {
+        get().showToast("success", `已导出修订对比 Word 文档：${written}`);
+      }
       return written;
     } catch (e) {
       get().showToast("error", `导出修订对比 .docx 失败: ${String(e)}`);

@@ -2,8 +2,8 @@ use super::assets::{
     collect_and_rewrite_doc_assets, load_existing_od_assets, read_archive_entries_safely,
     validate_zip_entries_for_write,
 };
-use super::xml_parser::od_xml_to_blocks;
-use super::xml_writer::blocks_to_od_xml;
+use super::xml_parser::od_xml_to_document;
+use super::xml_writer::document_to_od_xml;
 use super::{OD_FORMAT, OD_SCHEMA_VERSION};
 use crate::common::crypto::current_iso_utc;
 use crate::common::fs_io::write_exclusive_new_file;
@@ -58,10 +58,16 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?
         .to_string();
 
-    let (blocks, mut warnings, parse_error) = match od_xml_to_blocks(&doc_xml) {
-        Ok((b, w)) => (b, w, None),
+    let (blocks, fields, mut warnings, parse_error) = match od_xml_to_document(&doc_xml) {
+        Ok(parsed) => (
+            parsed.blocks,
+            (!parsed.fields.is_empty()).then_some(parsed.fields),
+            parsed.warnings,
+            None,
+        ),
         Err(err) => (
             Vec::new(),
+            None,
             vec![format!("doc.xml 解析失败（已回退为源码模式修复）: {err}")],
             Some(err),
         ),
@@ -97,6 +103,7 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         title: manifest.title.clone(),
         style_profile_id: manifest.template_id.clone(),
         blocks,
+        fields,
         updated_at: manifest.updated_at.clone(),
     };
 
@@ -258,6 +265,16 @@ pub fn write_od_file_with_template(
         saved_doc.updated_at = current_iso_utc();
     }
     saved_doc.style_profile_id = template_snapshot.id.clone();
+    saved_doc.fields = saved_doc.fields.take().and_then(|raw_fields| {
+        let mut normalized = BTreeMap::new();
+        for (k, v) in raw_fields {
+            let trimmed = k.trim();
+            if !trimmed.is_empty() {
+                normalized.insert(trimmed.to_string(), v);
+            }
+        }
+        (!normalized.is_empty()).then_some(normalized)
+    });
 
     let final_assets = collect_and_rewrite_doc_assets(
         &mut saved_doc,
@@ -286,7 +303,7 @@ pub fn write_od_file_with_template(
         updated_at: saved_doc.updated_at.clone(),
     };
 
-    let doc_xml = blocks_to_od_xml(&saved_doc.blocks);
+    let doc_xml = document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref());
     let mut manifest_json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {e}"))?;
     manifest_json.push('\n');
@@ -413,7 +430,7 @@ pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
         .ok_or_else(|| "无效的 .od 文件：缺少 doc.xml".to_string())?;
     let doc_xml = std::str::from_utf8(doc_xml_bytes)
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?;
-    let (blocks, _) = od_xml_to_blocks(doc_xml)?;
+    let blocks = od_xml_to_document(doc_xml)?.blocks;
 
     let mut lines = Vec::new();
     for block in blocks {

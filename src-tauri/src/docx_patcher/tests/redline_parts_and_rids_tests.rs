@@ -21,6 +21,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
         id: "doc-sb-base".to_string(),
         title: "分节红线测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Toc {
@@ -41,6 +42,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
         id: "doc-sb-prop".to_string(),
         title: "分节红线测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:01:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
@@ -133,6 +135,7 @@ fn test_e02_t02_redline_single_section_break_header_collision_toc_and_numbering_
         id: "doc-col-base".to_string(),
         title: "碰撞并集测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::SectionBreak {
@@ -158,6 +161,7 @@ fn test_e02_t02_redline_single_section_break_header_collision_toc_and_numbering_
         id: "doc-col-prop".to_string(),
         title: "碰撞并集测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:01:00Z".to_string(),
         blocks: vec![
             DocBlock::SectionBreak {

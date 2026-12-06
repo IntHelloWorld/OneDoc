@@ -284,6 +284,7 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
         id: "doc-render-dotx".to_string(),
         title: "Render Dotx".to_string(),
         style_profile_id: entry.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Heading {
             id: "h1".to_string(),

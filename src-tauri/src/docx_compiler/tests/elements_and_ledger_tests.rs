@@ -20,6 +20,7 @@ fn test_ordered_lists_get_distinct_num_ids_with_restart() {
         id: "doc-lists".to_string(),
         title: "列表编号重启测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![
             DocBlock::List {
@@ -118,6 +119,7 @@ fn test_image_dimensions_and_embedding() {
         id: "doc-img".to_string(),
         title: "图片测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![
             DocBlock::Image {
@@ -182,6 +184,7 @@ fn test_toc_emits_settings_update_fields_and_toc_field() {
         id: "doc-toc".to_string(),
         title: "目录测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![
             DocBlock::Toc {
@@ -246,6 +249,7 @@ fn test_table_weighted_col_widths_aligns_and_rich_runs() {
         id: "doc-tbl".to_string(),
         title: "表格测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-26".to_string(),
         blocks: vec![DocBlock::Table {
             id: "t1".to_string(),
@@ -331,6 +335,7 @@ fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
         id: "doc-bmp".to_string(),
         title: "BMP 图片编译测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Image {
@@ -378,6 +383,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
         id: "doc-ledger-13".to_string(),
         title: "Ledger 全块覆盖测试".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             // 0: Leading SectionBreak merges into Section 0 -> empty range (0..0, None)

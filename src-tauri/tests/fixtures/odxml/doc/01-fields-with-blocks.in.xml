@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<od-doc version="1">
+  <od-fields>
+    <od-field key="z_dept">研发中心 &amp; 架构组</od-field>
+    <od-field key="  issuer  ">第一版</od-field>
+    <od-field key="alpha">A &lt; B &gt; C</od-field>
+    <od-field key="empty_field"/>
+    <od-field key="   ">ignored_blank_key</od-field>
+    <od-field key="issuer">办公厅</od-field>
+  </od-fields>
+  <od-title>工作通知</od-title>
+  <p>正文第一段</p>
+</od-doc>

@@ -86,6 +86,7 @@ export interface DocDocument {
   title: string;
   styleProfileId: string;
   blocks: DocBlock[];
+  fields?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -200,6 +201,7 @@ export interface PendingDiff {
   summary: string;
   baseBlocks: DocBlock[];
   proposedBlocks: DocBlock[];
+  proposedFields?: Record<string, string>;
   entries: BlockDiffEntry[];
 }
 

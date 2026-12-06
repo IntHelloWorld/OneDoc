@@ -6,7 +6,39 @@ use super::xml_parser_state::{
 use crate::models::DocBlock;
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Debug, Clone)]
+pub struct ParsedOdDocument {
+    pub blocks: Vec<DocBlock>,
+    pub fields: BTreeMap<String, String>,
+    pub warnings: Vec<String>,
+}
+
+struct ActiveFieldEntry {
+    key: Option<String>,
+    value: String,
+    nested_depth: usize,
+}
+
+struct ActiveFieldsSection {
+    active_field: Option<ActiveFieldEntry>,
+    unexpected_child_depth: usize,
+}
+
+fn record_parsed_field(
+    fields: &mut BTreeMap<String, String>,
+    key: Option<String>,
+    value: String,
+    warnings: &mut Vec<String>,
+) {
+    if let Some(k) = key {
+        if fields.contains_key(&k) {
+            warnings.push(format!("存在重复文档字段 key=\"{k}\"，已使用后者覆盖"));
+        }
+        fields.insert(k, value);
+    }
+}
 
 fn parse_section_break(id: String, attrs: &HashMap<String, String>) -> DocBlock {
     DocBlock::SectionBreak {
@@ -235,6 +267,10 @@ fn open_top_level_block(
 }
 
 pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), String> {
+    od_xml_to_document(xml).map(|doc| (doc.blocks, doc.warnings))
+}
+
+pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let cleaned = sanitize_loose_ampersands(xml.trim_start_matches('\u{feff}'));
     let mut ids = BlockIdAllocator::new(prescan_declared_block_ids(&cleaned));
     let mut reader = Reader::from_str(&cleaned);
@@ -242,11 +278,13 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocBlock> = Vec::new();
+    let mut fields: BTreeMap<String, String> = BTreeMap::new();
     let mut warnings: Vec<String> = Vec::new();
 
     let mut seen_root = false;
     let mut closed_root = false;
     let mut active: Option<ActiveBlock> = None;
+    let mut active_fields: Option<ActiveFieldsSection> = None;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -264,8 +302,38 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                     }
                 }
 
-                if let Some(ref mut blk) = active {
+                if let Some(ref mut sec) = active_fields {
+                    if sec.unexpected_child_depth > 0 {
+                        sec.unexpected_child_depth += 1;
+                    } else if let Some(ref mut entry) = sec.active_field {
+                        entry.nested_depth += 1;
+                        if entry.nested_depth == 1 {
+                            warnings.push(format!("<od-field> 不允许嵌套元素 <{tag}>，已忽略"));
+                        }
+                    } else if tag == "od-field" {
+                        let key = attrs
+                            .get("key")
+                            .map(|k| k.trim().to_string())
+                            .filter(|k| !k.is_empty());
+                        if key.is_none() {
+                            warnings.push("忽略缺少或空 key 的 <od-field> 元素".to_string());
+                        }
+                        sec.active_field = Some(ActiveFieldEntry {
+                            key,
+                            value: String::new(),
+                            nested_depth: 0,
+                        });
+                    } else {
+                        sec.unexpected_child_depth = 1;
+                        warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}>"));
+                    }
+                } else if let Some(ref mut blk) = active {
                     blk.handle_start(&tag, &attrs, &mut warnings);
+                } else if tag == "od-fields" {
+                    active_fields = Some(ActiveFieldsSection {
+                        active_field: None,
+                        unexpected_child_depth: 0,
+                    });
                 } else {
                     active =
                         open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings);
@@ -286,8 +354,28 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                     }
                 }
 
-                if let Some(ref mut blk) = active {
+                if let Some(ref mut sec) = active_fields {
+                    if sec.unexpected_child_depth > 0 {
+                        // inside skipped unexpected sibling
+                    } else if sec.active_field.is_some() {
+                        warnings.push(format!("<od-field> 不允许嵌套元素 <{tag}/>，已忽略"));
+                    } else if tag == "od-field" {
+                        let key = attrs
+                            .get("key")
+                            .map(|k| k.trim().to_string())
+                            .filter(|k| !k.is_empty());
+                        if key.is_some() {
+                            record_parsed_field(&mut fields, key, String::new(), &mut warnings);
+                        } else {
+                            warnings.push("忽略缺少或空 key 的 <od-field> 元素".to_string());
+                        }
+                    } else {
+                        warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}/>"));
+                    }
+                } else if let Some(ref mut blk) = active {
                     blk.handle_empty(&tag, &attrs, &mut warnings);
+                } else if tag == "od-fields" {
+                    // Self-closing <od-fields/> is valid and represents zero fields.
                 } else if let Some(void_block) =
                     parse_void_top_level_block(&tag, &attrs, &mut ids, &mut warnings)
                 {
@@ -310,29 +398,64 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
                 let txt = e
                     .unescape()
                     .map_err(|err| format!("解析 doc.xml 文本实体失败: {err}"))?;
-                if let Some(ref mut blk) = active {
+                if let Some(ref mut sec) = active_fields {
+                    if sec.unexpected_child_depth == 0 {
+                        if let Some(ref mut entry) = sec.active_field {
+                            if entry.nested_depth == 0 {
+                                entry.value.push_str(&txt);
+                            }
+                        } else if !txt.trim().is_empty() {
+                            warnings.push("<od-fields> 内包含非空白自由文本，已忽略".to_string());
+                        }
+                    }
+                } else if let Some(ref mut blk) = active {
                     blk.handle_text(&txt);
                 }
             }
             Ok(Event::CData(ref e)) => {
                 let txt = String::from_utf8_lossy(e.as_ref()).to_string();
-                if let Some(ref mut blk) = active {
+                if let Some(ref mut sec) = active_fields {
+                    if sec.unexpected_child_depth == 0 {
+                        if let Some(ref mut entry) = sec.active_field {
+                            if entry.nested_depth == 0 {
+                                entry.value.push_str(&txt);
+                            }
+                        } else if !txt.trim().is_empty() {
+                            warnings.push("<od-fields> 内包含非空白自由文本，已忽略".to_string());
+                        }
+                    }
+                } else if let Some(ref mut blk) = active {
                     blk.handle_cdata(&txt);
                 }
             }
             Ok(Event::End(ref e)) => {
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let should_close_active = active
-                    .as_mut()
-                    .map(|blk| blk.handle_end(&tag))
-                    .unwrap_or(false);
-
-                if should_close_active {
-                    if let Some(blk) = active.take() {
-                        blocks.push(blk.finalize());
+                if let Some(ref mut sec) = active_fields {
+                    if sec.unexpected_child_depth > 0 {
+                        sec.unexpected_child_depth -= 1;
+                    } else if let Some(mut entry) = sec.active_field.take() {
+                        if entry.nested_depth > 0 {
+                            entry.nested_depth -= 1;
+                            sec.active_field = Some(entry);
+                        } else {
+                            record_parsed_field(&mut fields, entry.key, entry.value, &mut warnings);
+                        }
+                    } else if tag == "od-fields" {
+                        active_fields = None;
                     }
-                } else if active.is_none() && tag == "od-doc" {
-                    closed_root = true;
+                } else {
+                    let should_close_active = active
+                        .as_mut()
+                        .map(|blk| blk.handle_end(&tag))
+                        .unwrap_or(false);
+
+                    if should_close_active {
+                        if let Some(blk) = active.take() {
+                            blocks.push(blk.finalize());
+                        }
+                    } else if active.is_none() && tag == "od-doc" {
+                        closed_root = true;
+                    }
                 }
             }
             Ok(Event::Eof) => break,
@@ -350,9 +473,13 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
     if !seen_root {
         return Err("doc.xml 缺少根元素 <od-doc>".to_string());
     }
-    if active.is_some() || !closed_root {
+    if active.is_some() || active_fields.is_some() || !closed_root {
         return Err("解析 doc.xml 语法错误：存在未闭合的 XML 标签".to_string());
     }
 
-    Ok((blocks, warnings))
+    Ok(ParsedOdDocument {
+        blocks,
+        fields,
+        warnings,
+    })
 }

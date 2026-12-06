@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,5 +213,7 @@ pub struct DocDocument {
     pub title: String,
     pub style_profile_id: String,
     pub blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
     pub updated_at: String,
 }

@@ -396,6 +396,7 @@ pub fn import_docx_to_ast_with_mapping(
         title: doc_title,
         style_profile_id: style_profile_id.to_string(),
         blocks,
+        fields: None,
         updated_at: String::new(),
     })
 }

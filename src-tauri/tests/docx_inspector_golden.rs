@@ -22,6 +22,7 @@ fn test_g3_class1_gbt9704_official_document() {
         id: "doc-g3-gov".to_string(),
         title: "关于推进智能公文标准化建设的通知".to_string(),
         style_profile_id: style.id.clone(),
+        fields: None,
         updated_at: "2026-11-28T12:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Title {
