@@ -50,25 +50,26 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 新增文档级 ODXML 成对测试通过，原有 `01`–`16` 块级 Golden 测试零修改通过。
-- [ ] 在“无正文仅填字段”、“表单填写 + AI 行编辑并发 + 拒绝/接受 Diff”、“保存重开与崩溃恢复”场景下字段 100% 不丢失；`Style Studio` 改共享样式（如 `Normal`）时对封面联动给出清晰提示。
-- [ ] 运行以下验证与桌面验收全绿（**Tier 1**）：
-  - `npm run verify`
-  - `npm run tauri dev` WebView2 CDP 定向界面交互与预览/导出验收（零 console/IPC 错误，留存本地 `.agent-acceptance/` 截图）。
+- [x] 新增文档级 ODXML 成对测试通过，原有 `01`–`16` 块级 Golden 测试零修改通过（成对夹具置于 `src-tauri/tests/fixtures/odxml/doc/01..03.{in,out}.xml`，Rust `odxml_fixtures` 与 TS `odxmlFixtures.golden.test.ts` 双端验证通过）。
+- [x] 在“无正文仅填字段”、“表单填写 + AI 行编辑并发 + 拒绝/接受 Diff”、“保存重开与崩溃恢复”场景下字段 100% 不丢失；`Style Studio` 改共享样式（如 `Normal`）时对封面联动给出清晰提示（`style-studio-fixed-zone-linkage-notice`）。
+- [x] 运行以下验证与桌面验收全绿（**Tier 1**）：
+  - `npm run verify`（exit `0` on `12943d1`：`46` FE files / `283` tests, `33` Sidecar + RPC smoke, `53` integration, `0` DAG cycles, `<=800L`, `vite build`, `165` Rust unit + Golden/IPC/numbering/odxml fixtures, `fmt` + `clippy -D warnings`, `check:docs` `INV-1..8`）
+  - Isolated WebView2 CDP verification on `target/release/onedoc.exe` (`--remote-debugging-port=9230`, `.agent-acceptance/2026-12-06-E04-T04/`): `0` console/page/IPC errors, `5` screenshots (`01`–`05`), deliverable `.docx` check & gov redhead `inlineFlow` + `LintPanel` verified.
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：-
-- **Claimed At**：-
-- **Branch / Base SHA / Worktree**：-
-- **Modified / Uncommitted**：-
-- **Last Green Command**：-
+- **Claimant / Session**：`-` (`DONE` @ `12943d1`)
+- **Claimed At**：`2026-12-06T20:10:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` @ `12943d1`（fast-forward landed & pushed）
+- **Modified / Uncommitted**：clean
+- **Last Green Command**：`npm run verify` + isolated WebView2 CDP Tier 1 suite (`.agent-acceptance/2026-12-06-E04-T04/run_tier1.mjs`, exit `0`)
 - **Blocker**：-
-- **Next First Action**：等待 `E04-T03` 完成后，落地文档级 `<od-fields>` 编解码、Store 保护与 `DocumentFieldsForm` / 预览闭环。
-- **Decisions**：首版延后正文内联 `<od-field/>` 与封面热点跳转；`<od-fields>` 不计入 `DocBlock`。
+- **Next First Action**：`E04-T05`（快照钉死、编辑副本显式重读升级、单 item 骨架与纯文表片段）。
+- **Decisions**：首版延后正文内联 `<od-field/>` 与封面热点跳转；`<od-fields>` 作为 `DocDocument` 根级元数据序列化且按 UTF-8 码点升序排序（TS 与 Rust `BTreeMap` 字节确定性一致）；文件与 Diff 状态保护确保零块草稿及并发 AI 编辑不丢字段；文档级 Golden 夹具独立存放于 `src-tauri/tests/fixtures/odxml/doc/`，保持 `01`–`16` 零改动。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
+- `2026-12-06T21:02:55+08:00`：`DONE` — `12943d1 [feat]: add .od document-level <od-fields> codec, anti-loss lifecycle, and fixed-zone MVP UI` 已合入 `main` 并推送 `origin/main`（`t04-reviewer` 独立复审 `PASS`，主仓 `npm run verify` 全绿；隔离 WebView2 CDP Tier 1 实机验收全绿并留存 `.agent-acceptance/2026-12-06-E04-T04/` 报告与 `01`–`05` 截图，覆盖零正文仅填字段 `<od-fields>` 往返、Undo/Redo 与崩溃恢复、`StyleStudioModal` 共享样式联动警告、真值 PDF 封面页首页复用与交付 `.docx` 去身份检查、公文红头同节混排摘要与 `docLinter` 精准抑制）。
