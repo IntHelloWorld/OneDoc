@@ -49,23 +49,24 @@
 
 ## 5. 验收标准与验证命令
 
-- [ ] `tests/integration/` 与 `tests/integration/helpers/` 下所有 `.mjs` 文件均 `<= 800` 物理行。
-- [ ] `npm run test:integration` 全部通过且总通过测试数与拆分前基线 1:1 相等。
-- [ ] **Tier 0** 全量门禁 `npm run verify`（含 `testLayout.test.ts` 与 `INV-4`）退出码 `0`。
+- [x] `tests/integration/` 与 `tests/integration/helpers/` 下所有 `.mjs` 文件均 `<= 800` 物理行。
+- [x] `npm run test:integration` 全部通过且总通过测试数与拆分前基线 1:1 相等。
+- [x] **Tier 0** 全量门禁 `npm run verify`（含 `testLayout.test.ts` 与 `INV-4`）退出码 `0`。
 
 ---
 
 ## 6. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`-`
-- **Next First Action**：`E07-T01` 落地后，从 `main` 切出 `task/E07-T04-split-integration-tests`，记录 `npm run test:integration` 基线用例数，先执行 `git mv` 再拆分两套集成测试。
-- **Decisions**：将约 300–385L 的公共夹具沉淀至 `tests/integration/helpers/`，各用例按专题拆分为多个独立 `node:test` 文件。
+- **Claimant / Session**：`DONE (79176d9)`
+- **Claimed At**：`2026-12-06T10:42:53+08:00`
+- **Branch / Base SHA / Worktree**：`main` (`79176d9` via `240604c` from `162f5ec`)
+- **Modified / Uncommitted**：无（已合入 `main`）
+- **Last Green Command**：`npm run verify`（PASS）
+- **Blocker**：无
+- **Next First Action**：`E07-T04` 已落地 `main`，继续落地 `E07-T05`、`E07-T07` 与 `E07-T08`。
+- **Decisions**：抽离 `tests/integration/helpers/agentEngineHarness.mjs`（332L）与 `workspaceSyncHarness.mjs`（363L），将 `agent-engine-*` 拆为 8 个文件（18 测试）、`workspace-sync-*` 拆为 6 个文件（35 测试），总计 53/53 1:1 守恒，单文件最大 616L。
 
 ## 7. 进度日志（追加写）
 
 - `2026-12-06`：任务建档（从 `E07-file-size-guard-and-test-modularization` 展开）。
+- `2026-12-06`：在 `task/e07-t04-split-integration-tests` 完成两步 `git mv` 拆分并经独立审查后合入 `main`（`240604c` 纯移动 + `79176d9 [refactor] split oversized integration tests into modular suites and helpers`）。主工作区全栈 `npm run verify` 全绿（`test:integration` 14 文件 / 53 用例 1:1 守恒、`test:fe` 40 文件 / 250 用例、`test:sidecar` 33 + RPC smoke、`cargo test` 144 + 16、`check:docs` `INV-1`–`INV-8` 8/8 PASS）。
