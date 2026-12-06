@@ -21,12 +21,12 @@
 
 ## 2. 按需门控清单（展开时须按独立纯 PR 拆建）
 
-> 以下 6 项高度解耦；启动任一项时从本清单拉出独立 `T0Y-*.md` 并写入 `BOARD.md`：
+> 以下 7 项高度解耦；启动任一项时从本清单拉出独立 `T0Y-*.md` 并写入 `BOARD.md`：
 
-1. **`P1 [feat]` Word 原生多级标题编号（前置依赖：`E02-T06`, `E04` roles/lint）**：
+1. **`P1 [feat]` Word 原生多级标题编号（前置依赖：`E02-T06`）**：
    - 补齐 `docs/specs/STYLE_AND_OOXML.md` §4.2 `HeadingNumbering` 规范中未实现的 `HeadingNumbering.exportMode: "native"`：按 Word/Pandoc 标准生成链接 `Heading1..4` 的 `multilevel` `abstractNum`（`decimal`/`chineseCounting`/`isLgl`）、不编号项写 `<w:numId w:val="0"/>` 抑制、对超出 OOXML `w:lvlText` 表达力的规则显式报错拒绝静默降级；在 `docx_compiler` 复用 `NativeShell` 多级编号时不重复注入标题文本前缀。
    - **纯 Rust `lvlText` 求值器**：独立解析编译后的 `numbering.xml` + `styles.xml` + `document.xml`，断言对 5 个 `ADR-0004` 共享 numbering 夹具的输出与 `compute_heading_display` 100% 一致；严格维持 `One DOCX`（预览/导出同源）。
-2. **`P2 [feat]` ODXML 富文本行内扩展、嵌套列表、脚注与 SEQ 题注（建议拆为 2 个小 PR；前置依赖：`E04` fields/slots）**：
+2. **`P2 [feat]` ODXML 富文本行内扩展、嵌套列表、脚注与 SEQ 题注（建议拆为 2 个小 PR；前置依赖：`E04` `<od-fields>`/slots）**：
    - 行内/列表：`TextRun` 可选扩展 `superscript`/`subscript`（互斥）/`strike`/`href`（仅放行 `http://`/`https://`/`mailto:`/`#anchor`，剥除 `javascript:`/`file:`/UNC），以及多级 `List` `level 0..3`；**动手前必先核查 Golden Fixture 05 与 `docs/specs/OD_FORMAT_AND_ODXML.md` 中关于剥除历史表现型行内标签的规范**（确认是否改用专有 `<od-strike>` 以零破坏 `01`–`18` 夹具）。
    - 学术/专业：`word/footnotes.xml` 脚注 `<fn>` 与 `SEQ` 域自动题注（配合 `E03` `fieldCacheHints` 收敛真实序号）；新增 Fixture `19` / `20`，保持 `DocBlock` 13 变体锁定（或走完整 `INV-3` 变更流程）。
 3. **`P3 [feat]` 表格合并单元格 `colspan` / `rowspan` 全链路（松弛前置依赖：仅需 `E02-T01`）**：
@@ -38,6 +38,9 @@
 6. **`P6 [feat]` 本地 `check:fidelity` 语料与 `docx-preview` 4 项定向收口（前置依赖：`E03` LayoutMap）**：
    - 新增开发者脚本 `scripts/check-fidelity.mjs`（`npm run check:fidelity`，不捆绑进无头基础 CI）：统计 8–10 份语料对比本机 Word `LayoutMap` 的总页数一致率与块页码命中率。
    - **严格限额 4 项 `docx-preview` 小补丁**：`parseFont` `eastAsiaTheme`/`hAnsi`、修复 `atLeast` 行距 `min-height`、外部只读 `.docx` `ignoreLastRenderedPageBreak: false`、透传 `experimental` / `renderChanges` / `renderComments`；**`src/lib/paginator/` 保持冻结**；设置页提供可选便携 LibreOffice/WPS 路径探测（绝不打入安装包）。
+7. **`P7 [feat]` 从 `E04` 延后的模板高阶表达项（独立按需拆立；前置依赖：`E04` MVP 及真实多模板痛点样本）**：
+   - **模板段落样式（精简版 `<p role="...">`）**：仅在至少 2 份真实业务模板证实需在自由正文内反复新增专属用途段落（如主送机关、落款、附件说明）时立项；UI 统一叫“段落样式”（不暴露 `role` 术语），采用封闭语义词表经 `DotxRoleMap` 映射至模板原生 `w:name`（支持重名歧义提示与重绑，不改动 `StyleProfile` 与 `compute_style_hash`，不预占 18 号块级夹具）。
+   - **正文内联动态字段 `<od-field/>`、带图片段（`snippets` 内嵌 `assets/*` 资产随行）与多插槽中间固定原生页**：正文中间插入原生固定页须另立多插槽/逻辑锚点 ADR，不绑死物理页码。
 
 ---
 

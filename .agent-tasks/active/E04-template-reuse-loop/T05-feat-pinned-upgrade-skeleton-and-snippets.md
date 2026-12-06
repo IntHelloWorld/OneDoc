@@ -1,0 +1,71 @@
+# E04-T05：`[feat]` 快照钉死、编辑副本显式重读升级、单 item 骨架与纯文表片段
+
+- **子任务 ID**：`E04-T05`
+- **所属主任务**：[E04-template-reuse-loop](./EPIC.md)
+- **PR 类型**：`[feat]`
+- **前置依赖**：`E04-T04`
+
+---
+
+## 1. 目标与背景
+
+完成 `.dotx` 模板在 OneDoc 与 Word/WPS 之间安全往返编辑的工程闭环：修复目前绑库模板可能绕过用户确认悄悄换壳的优先级缺陷，建立显式可控的“编辑副本 → 重读比对 → 确认升级”事务，并在**单一受管 OneDoc `customXml` item** 内落地模板骨架（按模板新建的初始正文）与纯文表片段复用。
+
+---
+
+## 2. 涉及文件与符号
+
+- `src-tauri/src/template_pkg/`:
+  - `package.rs`（`resolve_native_shell_bytes`、`write_sanitized_dotx_bytes`）；
+  - `xml_meta.rs`（`urn:onedoc:template:v2` 单一 item 扩展负载读写与版本号校验）。
+- `src-tauri/src/docx_inspector/dotx_recover.rs`（`import_or_refresh_dotx_package` 恢复与差异报告）；
+- `src-tauri/src/commands/style.rs`（`resolve_od_dotx_write_mode`、`list_dotx_templates_inner` 与模板重读/按模板新建/另存为模板命令）；
+- `src/store/services/styleHelpers.ts`（`computeTemplateUpgradeBanner` 扩展字段 schema 与骨架差异）；
+- `src/lib/tauri/` & 前端模板管理/新建/片段弹窗；
+- `docs/specs/IPC_AND_SIDECAR_RPC.md`、`docs/specs/STYLE_AND_OOXML.md`、`docs/architecture/OVERVIEW.md`。
+
+---
+
+## 3. 详细技术规格
+
+1. **修复存储优先级与快照钉死（P0 必改）**：
+   - 修改 `resolve_native_shell_bytes` 与 `resolve_od_dotx_write_mode`：已绑定模板的 `.od` 文档（含新建未保存选择模板的文档）**钉死于当前已接受的嵌入快照或对应检验过的版本**；绝不允许仅仅因为传了 `native_template_id` 就绕过 `.od` 内嵌快照偷偷拿本机库新版去预览或导出；
+   - `list_dotx_templates_inner` 与候选差异比较解耦，避免列表扫描时对绑定文档产生非预期覆盖副作用。
+2. **显式“编辑副本 → 重读 → 差异确认”热重载事务**：
+   - 用户点击“在 Word/WPS 中编辑固定区与样式”时导出独立编辑副本（按 `T01` 实测最优路径打开或提示副本路径，绝不用双击新建式打开）；
+   - 用户保存后主动点击**“重新读取”**（如后续挂接 `notify` 仅作去抖提示横幅，**绝不自动提交**）：对稳定字节执行净化与 Step B 重检（遭遇文件锁或半写入 ZIP 报错并保留旧版）；
+   - 向用户展示详细差异（固定区/样式变更、字段 schema 增删改名、骨架变更及受影响的已填字段值）；
+   - 用户点击“确认升级”时验证文档与候选快照未再次变动，**用刚才审阅过的确定字节提交替换**（取消或失败时 100% 保持原快照、不丢已填字段值、绝不覆盖已编辑正文）；确保预览、保存、导出与 Redline 全流程严格使用同一选定版本。
+3. **单一受管 `customXml` item 携带版本化 `skeleton` 与纯文表 `snippets`**：
+   - 将模板初始骨架（对外叫“新建时的初始内容”）与常用片段（对外叫“常用内容”）统一纳入唯一的 `urn:onedoc:template:v2` `customXml` payload（不创建 `customXml/skeleton.xml` 或 `customXml/snippets/*.xml` 多目录）；
+   - 实施严格体积与数量封顶：**片段 `<= 64` 条、单条 `<= 256 KiB`、单 item 扩展负载总量 `<= 2 MiB`**（整体仍受 `.dotx` 8 MiB / 64 条目限额管控）；
+   - 已识别为 OneDoc 内部模板但 payload 损坏、重复或版本号未知时**显式报错并保底原件**，绝不当作普通外部模板静默重建覆盖；
+   - **首版边界**：骨架与片段仅限文本与表格等受控纯块内容，**显式拒绝含图片（`assets/*`）的片段**（不伪造可移植素材路径）；
+   - 实现“按模板新建文档”（仅新建时复制骨架为可编辑块，后续模板升级不重写已写正文）与“另存为模板”（默认仅抽结构、剥除客户业务实值与敏感正文并提供导出前结构预览）。
+4. **文档与 IPC 同步**：如有新增模板操作/重读 IPC 命令，同步 Rust `generate_handler!`、TS `invoke()` 封装与 `node scripts/verify-docs.mjs --write`（`INV-1`）。
+
+---
+
+## 4. 验收标准与验证命令
+
+- [ ] 单元测试与集成测试覆盖：未点确认升级前修改库模板不影响已绑定 `.od` 的预览/保存/导出；重读时遭遇占用锁/损坏文件完整回退旧版；单 item 2 MiB 上限与含图片段拒收生效；“另存为模板”默认剥离客户字段值。
+- [ ] 运行以下验证与桌面验收全绿（**Tier 1**）：
+  - `npm run verify`
+  - `npm run tauri dev` WebView2 CDP 验证 Word 编辑副本热重载、取消/确认升级、按模板新建与另存为模板交互全流程。
+
+---
+
+## 5. 接力现场（Handoff，暂停时覆盖写）
+
+- **Claimant / Session**：-
+- **Claimed At**：-
+- **Branch / Base SHA / Worktree**：-
+- **Modified / Uncommitted**：-
+- **Last Green Command**：-
+- **Blocker**：-
+- **Next First Action**：等待 `E04-T04` 完成后，落地快照钉死机制、显式重读升级事务与单 item 骨架/纯文表片段流。
+- **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item；含图片段与资产随行延后至 `E04` 之后独立立项。
+
+## 6. 进度日志（追加写）
+
+- `2026-12-06`：根据多模型评审与重型样本实测需求拆建任务规格。
