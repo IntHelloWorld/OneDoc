@@ -1,7 +1,8 @@
 use super::sanitizer::{sanitize_dotx_bytes, SanitizedDotxShell, SanitizedRel};
+use super::shell_hash::compute_shell_hash;
 use super::xml_doc_parts::format_open_tag;
 use super::xml_meta::{
-    build_custom_xml_parts, build_doc_props_custom_xml, compute_shell_hash, DocPropsCustomState,
+    build_custom_xml_parts_with_inherited_id, build_doc_props_custom_xml, DocPropsCustomState,
 };
 use super::{MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES, ONEDOC_META_VERSION};
 use crate::common::fs_io::{atomic_write, is_windows_reserved_name};
@@ -9,6 +10,7 @@ use crate::common::xml::escape_xml_attr;
 use crate::common::zip_guard::{validate_archive_entry_count, validate_zip_entry_path};
 use crate::models::{
     DotxMetadata, DotxRoleMap, DotxTemplateEntry, DoubleNumberingReport, StyleProfile,
+    TemplateSlotKind, TemplateSlotMeta,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -175,12 +177,53 @@ fn write_dotx_zip(
     Ok(cursor.into_inner())
 }
 
+pub(super) fn canonicalize_shell_doc_rels<'a>(
+    base_rels: &[SanitizedRel],
+    has_styles: bool,
+    has_numbering: bool,
+    has_settings: bool,
+    has_font_table: bool,
+    theme_paths: impl Iterator<Item = &'a str>,
+) -> Vec<SanitizedRel> {
+    let mut doc_rels = base_rels.to_vec();
+    let mut used_rids: HashSet<String> = doc_rels.iter().map(|r| r.id.clone()).collect();
+    if has_styles {
+        ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_STYLES, "styles.xml");
+    }
+    if has_numbering {
+        ensure_rel_entry(
+            &mut doc_rels,
+            &mut used_rids,
+            REL_NUMBERING,
+            "numbering.xml",
+        );
+    }
+    if has_settings {
+        ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_SETTINGS, "settings.xml");
+    }
+    if has_font_table {
+        ensure_rel_entry(
+            &mut doc_rels,
+            &mut used_rids,
+            REL_FONT_TABLE,
+            "fontTable.xml",
+        );
+    }
+    for path in theme_paths {
+        if let Some(target) = path.strip_prefix("word/") {
+            ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_THEME, target);
+        }
+    }
+    doc_rels
+}
+
 pub fn write_sanitized_dotx_bytes(
     shell: &SanitizedDotxShell,
     meta: &DotxMetadata,
 ) -> Result<Vec<u8>, String> {
     validate_template_id(&meta.template_id)?;
-    let custom_parts = build_custom_xml_parts(meta)?;
+    let custom_parts =
+        build_custom_xml_parts_with_inherited_id(meta, shell.existing_item_id.as_deref())?;
     let item_xml = custom_parts.item_xml;
     let item_props_xml = custom_parts.item_props_xml;
     let item_rels_xml = custom_parts.item_rels_xml;
@@ -214,25 +257,47 @@ pub fn write_sanitized_dotx_bytes(
     }
     let body_open = format_open_tag("w:body", &shell.body_attrs);
     let doc_open = format_open_tag("w:document", &doc_attrs);
+    let has_fixed_zones = shell.slot_meta.kind != TemplateSlotKind::StyleOnly
+        || !shell.prefix_xml.is_empty()
+        || !shell.suffix_xml.is_empty();
+    let body_inner = if has_fixed_zones {
+        let sdt_para = if shell.slot_had_inline_sect_pr && !shell.suffix_xml.is_empty() {
+            format!(
+                "<w:p><w:pPr>{}</w:pPr><w:r><w:t>{{{{body}}}}</w:t></w:r></w:p>",
+                shell.slot_sect_pr_xml
+            )
+        } else {
+            "<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>".to_string()
+        };
+        format!(
+            "{}<w:sdt><w:sdtPr><w:tag w:val=\"od:body\"/></w:sdtPr><w:sdtContent>{sdt_para}</w:sdtContent></w:sdt>{}{}",
+            shell.prefix_xml, shell.suffix_xml, shell.sect_pr_xml
+        )
+    } else {
+        format!("<w:p/>{}", shell.sect_pr_xml)
+    };
     let doc_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{doc_open}{body_open}<w:p/>{}</w:body></w:document>",
-        shell.sect_pr_xml
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{doc_open}{body_open}{body_inner}</w:body></w:document>"
     );
     entries.insert(
         "word/document.xml".to_string(),
         (doc_xml.into_bytes(), CompressionMethod::Deflated),
     );
 
-    let mut doc_rels = shell.doc_rels.clone();
-    let mut used_rids: HashSet<String> = doc_rels.iter().map(|r| r.id.clone()).collect();
-
+    let doc_rels = canonicalize_shell_doc_rels(
+        &shell.doc_rels,
+        shell.styles_xml.is_some(),
+        shell.numbering_xml.is_some(),
+        shell.settings_xml.is_some(),
+        shell.font_table_xml.is_some(),
+        shell.theme_entries.keys().map(String::as_str),
+    );
     if let Some(ref xml) = shell.styles_xml {
         entries.insert(
             "word/styles.xml".to_string(),
             (xml.as_bytes().to_vec(), CompressionMethod::Deflated),
         );
         overrides.push(("/word/styles.xml".to_string(), CT_STYLES.to_string()));
-        ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_STYLES, "styles.xml");
     }
     if let Some(ref xml) = shell.numbering_xml {
         entries.insert(
@@ -240,12 +305,6 @@ pub fn write_sanitized_dotx_bytes(
             (xml.as_bytes().to_vec(), CompressionMethod::Deflated),
         );
         overrides.push(("/word/numbering.xml".to_string(), CT_NUMBERING.to_string()));
-        ensure_rel_entry(
-            &mut doc_rels,
-            &mut used_rids,
-            REL_NUMBERING,
-            "numbering.xml",
-        );
     }
     if let Some(ref xml) = shell.settings_xml {
         entries.insert(
@@ -253,7 +312,6 @@ pub fn write_sanitized_dotx_bytes(
             (xml.as_bytes().to_vec(), CompressionMethod::Deflated),
         );
         overrides.push(("/word/settings.xml".to_string(), CT_SETTINGS.to_string()));
-        ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_SETTINGS, "settings.xml");
     }
     if let Some(ref xml) = shell.font_table_xml {
         entries.insert(
@@ -261,19 +319,10 @@ pub fn write_sanitized_dotx_bytes(
             (xml.as_bytes().to_vec(), CompressionMethod::Deflated),
         );
         overrides.push(("/word/fontTable.xml".to_string(), CT_FONT_TABLE.to_string()));
-        ensure_rel_entry(
-            &mut doc_rels,
-            &mut used_rids,
-            REL_FONT_TABLE,
-            "fontTable.xml",
-        );
     }
     for (path, bytes) in &shell.theme_entries {
         entries.insert(path.clone(), (bytes.clone(), CompressionMethod::Deflated));
         overrides.push((format!("/{path}"), CT_THEME.to_string()));
-        if let Some(target) = path.strip_prefix("word/") {
-            ensure_rel_entry(&mut doc_rels, &mut used_rids, REL_THEME, target);
-        }
     }
     for (path, xml) in &shell.headers {
         entries.insert(
@@ -299,6 +348,8 @@ pub fn write_sanitized_dotx_bytes(
         entries.insert(path.clone(), (bytes.clone(), CompressionMethod::Stored));
     }
 
+    let mut used_rids: HashSet<String> = doc_rels.iter().map(|r| r.id.clone()).collect();
+    let mut doc_rels = doc_rels;
     ensure_rel_entry(
         &mut doc_rels,
         &mut used_rids,
@@ -406,13 +457,26 @@ pub fn build_builtin_dotx_from_parts(
     let mut theme_entries = BTreeMap::new();
     theme_entries.insert("word/theme/theme1.xml".to_string(), seed.theme_xml);
 
-    let shell = SanitizedDotxShell {
+    let slot_meta = TemplateSlotMeta {
+        kind: TemplateSlotKind::StyleOnly,
+        prefix_flow: None,
+        suffix_flow: None,
+        has_prefix: false,
+        has_suffix: false,
+        slot_section_index: 0,
+    };
+    let mut shell = SanitizedDotxShell {
         doc_root_attrs: vec![
             ("xmlns:w".to_string(), W_NS.to_string()),
             ("xmlns:r".to_string(), R_NS.to_string()),
         ],
         body_attrs: Vec::new(),
+        prefix_xml: String::new(),
+        suffix_xml: String::new(),
+        slot_sect_pr_xml: seed.sect_pr_xml.clone(),
         sect_pr_xml: seed.sect_pr_xml,
+        slot_had_inline_sect_pr: false,
+        slot_meta: slot_meta.clone(),
         styles_xml: Some(
             String::from_utf8(seed.styles_xml).map_err(|e| format!("styles UTF-8 错误: {e}"))?,
         ),
@@ -438,8 +502,19 @@ pub fn build_builtin_dotx_from_parts(
         fonts: seed.fonts,
         doc_props_custom: DocPropsCustomState::default(),
         existing_meta: None,
+        existing_item_id: None,
+        fields: Vec::new(),
+        diagnostics: Vec::new(),
         warnings: Vec::new(),
     };
+    shell.doc_rels = canonicalize_shell_doc_rels(
+        &shell.doc_rels,
+        shell.styles_xml.is_some(),
+        shell.numbering_xml.is_some(),
+        shell.settings_xml.is_some(),
+        shell.font_table_xml.is_some(),
+        shell.theme_entries.keys().map(String::as_str),
+    );
     let shell_hash = compute_shell_hash(&shell);
     let meta = DotxMetadata {
         template_id: seed.profile.id.clone(),
@@ -461,6 +536,10 @@ pub fn build_builtin_dotx_from_parts(
         },
         fonts: shell.fonts.clone(),
         double_numbering,
+        slot_meta: Some(slot_meta),
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
     };
     write_sanitized_dotx_bytes(&shell, &meta)
 }
@@ -476,10 +555,20 @@ pub fn validate_template_dotx_bytes(bytes: &[u8]) -> Result<(), String> {
 pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
     let shell = sanitize_dotx_bytes(bytes)?;
     let live_hash = compute_shell_hash(&shell);
-    let Some(meta) = shell.existing_meta else {
-        return Err("模板包缺少 urn:onedoc:template:v1 元数据，需要重新导入分析".to_string());
+    let Some(meta) = shell.existing_meta.clone() else {
+        return Err("模板包缺少 urn:onedoc:template 元数据，需要重新导入分析".to_string());
     };
     let drifted = !meta.shell_hash.is_empty() && meta.shell_hash != live_hash;
+    let live_fields = if shell.fields.is_empty() {
+        None
+    } else {
+        Some(shell.fields.clone())
+    };
+    let live_diags = if shell.diagnostics.is_empty() {
+        None
+    } else {
+        Some(shell.diagnostics.clone())
+    };
     Ok(DotxTemplateEntry {
         id: meta.template_id,
         name: meta.profile.name.clone(),
@@ -501,6 +590,21 @@ pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, Str
         warnings: shell.warnings,
         double_numbering: meta.double_numbering,
         shell_refreshed: if drifted { Some(true) } else { None },
+        slot_meta: if !drifted {
+            meta.slot_meta.or(Some(shell.slot_meta))
+        } else {
+            Some(shell.slot_meta)
+        },
+        fields: if !drifted {
+            meta.fields.or(live_fields)
+        } else {
+            live_fields
+        },
+        diagnostics: if !drifted {
+            meta.diagnostics.or(live_diags)
+        } else {
+            live_diags
+        },
     })
 }
 

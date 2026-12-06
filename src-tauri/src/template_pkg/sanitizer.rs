@@ -1,14 +1,18 @@
-use super::xml_doc_parts::{extract_document_shell_parts, sanitize_font_table_xml};
-use super::xml_meta::{read_doc_props_custom, scan_custom_xml_for_onedoc, DocPropsCustomState};
+use super::body_regions::{extract_body_regions, SlotExtractionRequest};
+use super::body_sanitize::{
+    collect_bookmark_names, collect_referenced_rids_ns, sanitize_story_xml, StorySanitizeContext,
+};
+use super::field_markers::scan_template_fields;
+use super::xml_doc_parts::sanitize_font_table_xml;
+use super::xml_meta::{read_doc_props_custom, scan_custom_xml_with_item_id, DocPropsCustomState};
 use super::xml_sanitize::sanitize_ooxml_xml;
 use super::{MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES};
 use crate::common::image::sniff_image_format;
-use crate::common::xml::attr_val;
-use crate::common::xml::local_name_bytes;
+use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, resolve_ooxml_target, SafeZipEntry, ZipLimits,
 };
-use crate::models::DotxMetadata;
+use crate::models::{DotxMetadata, TemplateFieldDef, TemplateFieldDiagnostic, TemplateSlotMeta};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,7 +32,12 @@ pub struct SanitizedRel {
 pub struct SanitizedDotxShell {
     pub doc_root_attrs: Vec<(String, String)>,
     pub body_attrs: Vec<(String, String)>,
+    pub prefix_xml: String,
+    pub suffix_xml: String,
+    pub slot_sect_pr_xml: String,
     pub sect_pr_xml: String,
+    pub slot_had_inline_sect_pr: bool,
+    pub slot_meta: TemplateSlotMeta,
     pub styles_xml: Option<String>,
     pub numbering_xml: Option<String>,
     pub settings_xml: Option<String>,
@@ -43,6 +52,9 @@ pub struct SanitizedDotxShell {
     pub fonts: Vec<String>,
     pub doc_props_custom: DocPropsCustomState,
     pub existing_meta: Option<DotxMetadata>,
+    pub existing_item_id: Option<String>,
+    pub fields: Vec<TemplateFieldDef>,
+    pub diagnostics: Vec<TemplateFieldDiagnostic>,
     pub warnings: Vec<String>,
 }
 
@@ -54,9 +66,20 @@ fn dotx_zip_limits() -> ZipLimits {
     }
 }
 
+fn is_diagram_rel_type(rel_type: &str) -> bool {
+    let lower = rel_type.to_ascii_lowercase();
+    lower.contains("/diagrams/")
+        || lower.ends_with("/diagramdata")
+        || lower.ends_with("/diagramlayout")
+        || lower.ends_with("/diagramcolors")
+        || lower.ends_with("/diagramquickstyle")
+        || lower.ends_with("/diagramdrawing")
+}
+
 fn is_unsafe_rel_type(rel_type: &str) -> bool {
     let lower = rel_type.to_ascii_lowercase();
-    lower.ends_with("/vbaproject")
+    is_diagram_rel_type(rel_type)
+        || lower.ends_with("/vbaproject")
         || lower.ends_with("/control")
         || lower.ends_with("/oleobject")
         || lower.ends_with("/package")
@@ -94,6 +117,8 @@ fn is_dangerous_entry_name(name: &str) -> Option<&'static str> {
         Some("ActiveX 控件")
     } else if lower.starts_with("word/embeddings/") {
         Some("OLE 内嵌对象")
+    } else if lower.starts_with("word/diagrams/") {
+        Some("SmartArt 图示部件")
     } else if lower.starts_with("word/glossary/") {
         Some("术语库部件")
     } else if lower.starts_with("word/comments") || lower.starts_with("word/people") {
@@ -122,7 +147,8 @@ fn is_unsafe_external_target(target: &str) -> bool {
 struct ParsedRelsOutcome {
     safe_rels: Vec<SanitizedRel>,
     unsafe_rids: HashSet<String>,
-    referenced_media: HashSet<String>,
+    smartart_rids: HashSet<String>,
+    rel_media_paths: HashMap<String, String>,
 }
 
 fn sanitize_rels_xml(
@@ -153,6 +179,14 @@ fn sanitize_rels_xml(
                 let target = attr_val(e, "Target").unwrap_or_default();
                 let target_mode = attr_val(e, "TargetMode").unwrap_or_default();
                 if id.is_empty() || rel_type.is_empty() || target.is_empty() {
+                    buf.clear();
+                    continue;
+                }
+
+                if is_diagram_rel_type(&rel_type) {
+                    warnings.push(format!("安全清理：已移除 SmartArt/图示关系 ({rel_type})"));
+                    out.smartart_rids.insert(id.clone());
+                    out.unsafe_rids.insert(id);
                     buf.clear();
                     continue;
                 }
@@ -194,7 +228,7 @@ fn sanitize_rels_xml(
 
                 if rel_type.to_ascii_lowercase().ends_with("/image") {
                     if valid_media.contains(&resolved) {
-                        out.referenced_media.insert(resolved);
+                        out.rel_media_paths.insert(id.clone(), resolved);
                         out.safe_rels.push(SanitizedRel {
                             id,
                             rel_type,
@@ -224,6 +258,35 @@ fn sanitize_rels_xml(
     Ok(out)
 }
 
+fn filter_surviving_rels(
+    rels: Vec<SanitizedRel>,
+    referenced_rids: &HashSet<String>,
+    rel_media_paths: &HashMap<String, String>,
+    used_media_paths: &mut HashSet<String>,
+    prune_unreferenced_images: bool,
+) -> Vec<SanitizedRel> {
+    let mut out = Vec::with_capacity(rels.len());
+    for rel in rels {
+        let lower_t = rel.rel_type.to_ascii_lowercase();
+        if lower_t.ends_with("/customxml") {
+            continue;
+        }
+        if lower_t.ends_with("/hyperlink") && !referenced_rids.contains(&rel.id) {
+            continue;
+        }
+        if lower_t.ends_with("/image") {
+            if prune_unreferenced_images && !referenced_rids.contains(&rel.id) {
+                continue;
+            }
+            if let Some(path) = rel_media_paths.get(&rel.id) {
+                used_media_paths.insert(path.clone());
+            }
+        }
+        out.push(rel);
+    }
+    out
+}
+
 pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
         if ext.eq_ignore_ascii_case("docm") || ext.eq_ignore_ascii_case("dotm") {
@@ -249,13 +312,26 @@ pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
 }
 
 pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
+    extract_and_sanitize_dotx_bytes(bytes, SlotExtractionRequest::AutoCompat)
+}
+
+pub fn extract_and_sanitize_dotx_bytes(
+    bytes: &[u8],
+    mode: SlotExtractionRequest,
+) -> Result<SanitizedDotxShell, String> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
     let entries = read_archive_ordered_entries_safely(&mut zip, ".dotx", dotx_zip_limits())?;
 
-    let existing_meta = scan_custom_xml_for_onedoc(&entries);
+    let (existing_meta, scanned_item_id) = scan_custom_xml_with_item_id(&entries);
+    let existing_item_id = scanned_item_id.or_else(|| {
+        existing_meta
+            .as_ref()
+            .and_then(|m| m.custom_xml_item_id.clone())
+    });
 
     let mut warnings = Vec::new();
+    let mut diagnostics = Vec::new();
     let mut seen_danger_labels = HashSet::new();
     let mut entry_map: HashMap<String, Vec<u8>> = HashMap::new();
     let mut available_entries: HashSet<String> = HashSet::new();
@@ -280,7 +356,6 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         entry_map.insert(name, bytes);
     }
 
-    // Reject spoofed macro packages via [Content_Types].xml if no styles/doc, or strip macro markers
     if let Some(ct_bytes) = entry_map.get("[Content_Types].xml") {
         let ct_str = String::from_utf8_lossy(ct_bytes);
         if (ct_str.contains("macroEnabled") || ct_str.contains("vbaProject"))
@@ -298,10 +373,10 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         .ok_or_else(|| "无效模板：缺少 word/document.xml".to_string())?;
     let doc_xml = std::str::from_utf8(doc_bytes)
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
-    let doc_shell = extract_document_shell_parts(doc_xml)?;
-    let mut doc_root_attrs = doc_shell.doc_root_attrs;
-    let body_attrs = doc_shell.body_attrs;
-    let raw_sect_pr = doc_shell.sect_pr_xml;
+
+    let regions = extract_body_regions(doc_xml, mode)?;
+    let mut doc_root_attrs = regions.doc_root_attrs;
+    let body_attrs = regions.body_attrs;
     if !doc_root_attrs.iter().any(|(k, _)| k == "xmlns:w") {
         doc_root_attrs.insert(
             0,
@@ -317,8 +392,9 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships".to_string(),
         ));
     }
+    let mut doc_and_body_xmlns = doc_root_attrs.clone();
+    doc_and_body_xmlns.extend(body_attrs.clone());
 
-    // Validate all word/media/* entries against common::image raster magic-bytes policy
     let mut candidate_media: BTreeMap<String, (Vec<u8>, &'static str, &'static str)> =
         BTreeMap::new();
     let mut valid_media_paths: HashSet<String> = HashSet::new();
@@ -333,7 +409,6 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         }
     }
 
-    // Sanitize word/_rels/document.xml.rels
     let doc_rels_parsed = match entry_map.get("word/_rels/document.xml.rels") {
         Some(raw) => {
             let xml = std::str::from_utf8(raw)
@@ -350,14 +425,84 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         None => ParsedRelsOutcome::default(),
     };
 
-    let sect_pr_xml = sanitize_ooxml_xml(
-        &raw_sect_pr,
-        &doc_rels_parsed.unsafe_rids,
-        false,
-        &mut warnings,
-    )?;
+    let mut surviving_bookmarks = regions.surviving_bookmarks.clone();
+    for (path, data) in &entry_map {
+        let is_hf = (path.starts_with("word/header") || path.starts_with("word/footer"))
+            && path.ends_with(".xml");
+        if is_hf {
+            if let Ok(xml) = std::str::from_utf8(data) {
+                surviving_bookmarks.extend(collect_bookmark_names(xml));
+            }
+        }
+    }
+    for removed in &regions.removed_body_bookmarks {
+        surviving_bookmarks.remove(removed);
+    }
 
-    let mut used_media_paths: HashSet<String> = doc_rels_parsed.referenced_media.clone();
+    let sect_ctx = StorySanitizeContext {
+        part_name: "word/document.xml",
+        is_fragment: true,
+        root_xmlns: &doc_and_body_xmlns,
+        unsafe_rids: &doc_rels_parsed.unsafe_rids,
+        smartart_rids: &doc_rels_parsed.smartart_rids,
+        surviving_bookmarks: &surviving_bookmarks,
+        removed_body_bookmarks: &regions.removed_body_bookmarks,
+        strip_dangling_footnotes: false,
+        strip_stale_fields: false,
+        strip_wps_custom_data: false,
+    };
+    let sect_pr_xml = sanitize_story_xml(
+        &regions.trailing_sect_pr_xml,
+        &sect_ctx,
+        &mut warnings,
+        &mut diagnostics,
+    )?;
+    let slot_sect_pr_xml = if regions.slot_sect_pr_xml == regions.trailing_sect_pr_xml {
+        sect_pr_xml.clone()
+    } else {
+        sanitize_story_xml(
+            &regions.slot_sect_pr_xml,
+            &sect_ctx,
+            &mut warnings,
+            &mut diagnostics,
+        )?
+    };
+
+    let prefix_xml = if regions.prefix_xml.is_empty() {
+        String::new()
+    } else {
+        let ctx = StorySanitizeContext {
+            part_name: "prefix",
+            is_fragment: true,
+            root_xmlns: &doc_and_body_xmlns,
+            unsafe_rids: &doc_rels_parsed.unsafe_rids,
+            smartart_rids: &doc_rels_parsed.smartart_rids,
+            surviving_bookmarks: &surviving_bookmarks,
+            removed_body_bookmarks: &regions.removed_body_bookmarks,
+            strip_dangling_footnotes: true,
+            strip_stale_fields: true,
+            strip_wps_custom_data: false,
+        };
+        sanitize_story_xml(&regions.prefix_xml, &ctx, &mut warnings, &mut diagnostics)?
+    };
+
+    let suffix_xml = if regions.suffix_xml.is_empty() {
+        String::new()
+    } else {
+        let ctx = StorySanitizeContext {
+            part_name: "suffix",
+            is_fragment: true,
+            root_xmlns: &doc_and_body_xmlns,
+            unsafe_rids: &doc_rels_parsed.unsafe_rids,
+            smartart_rids: &doc_rels_parsed.smartart_rids,
+            surviving_bookmarks: &surviving_bookmarks,
+            removed_body_bookmarks: &regions.removed_body_bookmarks,
+            strip_dangling_footnotes: true,
+            strip_stale_fields: true,
+            strip_wps_custom_data: false,
+        };
+        sanitize_story_xml(&regions.suffix_xml, &ctx, &mut warnings, &mut diagnostics)?
+    };
 
     let styles_xml = match entry_map.get("word/styles.xml") {
         Some(raw) => {
@@ -413,7 +558,6 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         None => None,
     };
 
-    // Theme files (`word/theme/theme*.xml` + safe `.rels`)
     let mut theme_entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (path, data) in &entry_map {
         if path.starts_with("word/theme/") && path.ends_with(".xml") {
@@ -423,7 +567,33 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         }
     }
 
-    // Headers & Footers referenced cleanly or matching standard word/header*.xml / word/footer*.xml
+    let mut used_media_paths: HashSet<String> = HashSet::new();
+    let mut doc_referenced_rids = collect_referenced_rids_ns(&prefix_xml, &doc_and_body_xmlns);
+    doc_referenced_rids.extend(collect_referenced_rids_ns(&suffix_xml, &doc_and_body_xmlns));
+    doc_referenced_rids.extend(collect_referenced_rids_ns(
+        &sect_pr_xml,
+        &doc_and_body_xmlns,
+    ));
+    doc_referenced_rids.extend(collect_referenced_rids_ns(
+        &slot_sect_pr_xml,
+        &doc_and_body_xmlns,
+    ));
+    let raw_doc_rels = filter_surviving_rels(
+        doc_rels_parsed.safe_rels,
+        &doc_referenced_rids,
+        &doc_rels_parsed.rel_media_paths,
+        &mut used_media_paths,
+        true,
+    );
+    let doc_rels = super::package::canonicalize_shell_doc_rels(
+        &raw_doc_rels,
+        styles_xml.is_some(),
+        numbering_xml.is_some(),
+        settings_xml.is_some(),
+        font_table_xml.is_some(),
+        theme_entries.keys().map(String::as_str),
+    );
+
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     let mut footers: BTreeMap<String, String> = BTreeMap::new();
     let mut part_rels: BTreeMap<String, Vec<SanitizedRel>> = BTreeMap::new();
@@ -452,13 +622,31 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
             }
             None => ParsedRelsOutcome::default(),
         };
-        used_media_paths.extend(parsed_part_rels.referenced_media.iter().cloned());
-        if !parsed_part_rels.safe_rels.is_empty() {
-            part_rels.insert(rels_zip_path, parsed_part_rels.safe_rels);
-        }
 
-        let clean_hf =
-            sanitize_ooxml_xml(xml, &parsed_part_rels.unsafe_rids, false, &mut warnings)?;
+        let hf_ctx = StorySanitizeContext {
+            part_name: path,
+            is_fragment: false,
+            root_xmlns: &[],
+            unsafe_rids: &parsed_part_rels.unsafe_rids,
+            smartart_rids: &parsed_part_rels.smartart_rids,
+            surviving_bookmarks: &surviving_bookmarks,
+            removed_body_bookmarks: &regions.removed_body_bookmarks,
+            strip_dangling_footnotes: true,
+            strip_stale_fields: true,
+            strip_wps_custom_data: false,
+        };
+        let clean_hf = sanitize_story_xml(xml, &hf_ctx, &mut warnings, &mut diagnostics)?;
+        let part_referenced_rids = collect_referenced_rids_ns(&clean_hf, &[]);
+        let kept_part_rels = filter_surviving_rels(
+            parsed_part_rels.safe_rels,
+            &part_referenced_rids,
+            &parsed_part_rels.rel_media_paths,
+            &mut used_media_paths,
+            false,
+        );
+        if !kept_part_rels.is_empty() {
+            part_rels.insert(rels_zip_path, kept_part_rels);
+        }
         if is_hdr {
             headers.insert(path.clone(), clean_hf);
         } else {
@@ -466,7 +654,6 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         }
     }
 
-    // Retain only sanitized raster media actually referenced by surviving shell rels
     let mut media: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut media_exts: BTreeMap<String, String> = BTreeMap::new();
     for path in used_media_paths {
@@ -486,18 +673,18 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         None => DocPropsCustomState::default(),
     };
 
-    // Filter `doc_rels` to remove `image` targets that weren't kept (already checked via valid_media_paths,
-    // and remove customXml rels since package builder emits canonical item1.xml rel cleanly).
-    let doc_rels: Vec<SanitizedRel> = doc_rels_parsed
-        .safe_rels
-        .into_iter()
-        .filter(|r| !r.rel_type.to_ascii_lowercase().ends_with("/customxml"))
-        .collect();
+    let (fields, field_diags) = scan_template_fields(&prefix_xml, &suffix_xml, &headers, &footers);
+    diagnostics.extend(field_diags);
 
     Ok(SanitizedDotxShell {
         doc_root_attrs,
         body_attrs,
+        prefix_xml,
+        suffix_xml,
+        slot_sect_pr_xml,
         sect_pr_xml,
+        slot_had_inline_sect_pr: regions.slot_had_inline_sect_pr,
+        slot_meta: regions.slot_meta,
         styles_xml,
         numbering_xml,
         settings_xml,
@@ -512,6 +699,9 @@ pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
         fonts: extracted_fonts,
         doc_props_custom,
         existing_meta,
+        existing_item_id,
+        fields,
+        diagnostics,
         warnings,
     })
 }

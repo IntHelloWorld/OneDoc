@@ -1,7 +1,8 @@
 use super::package::{build_builtin_dotx_from_parts, read_dotx_entry_from_bytes, BuiltinShellSeed};
 use super::sanitizer::{sanitize_dotx_bytes, sanitize_dotx_file};
+use super::shell_hash::compute_shell_hash;
 use super::xml_meta::{
-    build_custom_xml_parts, build_doc_props_custom_xml, compute_shell_hash, read_doc_props_custom,
+    build_custom_xml_parts, build_doc_props_custom_xml, read_doc_props_custom,
     scan_custom_xml_for_onedoc,
 };
 use super::{migrate_ods_dir_to_dotx, MAX_DOTX_ARCHIVE_BYTES};
@@ -232,6 +233,10 @@ fn test_e02_t06_dual_channel_customxml_namespace_scan_wps_quirks_and_shell_hash(
         },
         fonts: vec!["宋体".to_string()],
         double_numbering: None,
+        slot_meta: None,
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
     };
     let built_parts = build_custom_xml_parts(&meta).unwrap();
     let item_xml = built_parts.item_xml;

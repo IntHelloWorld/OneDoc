@@ -213,6 +213,72 @@ pub struct DoubleNumberingReport {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TemplateSlotFlowMode {
+    IndependentPage,
+    InlineFlow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TemplateSlotKind {
+    BodyTag,
+    BodyPlaceholder,
+    UserSelectedRange,
+    StyleOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSlotMeta {
+    pub kind: TemplateSlotKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_flow: Option<TemplateSlotFlowMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix_flow: Option<TemplateSlotFlowMode>,
+    pub has_prefix: bool,
+    pub has_suffix: bool,
+    pub slot_section_index: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TemplateFieldLocation {
+    PrefixBody,
+    PrefixTable,
+    SuffixBody,
+    SuffixTable,
+    Header,
+    Footer,
+    TextboxChoice,
+    TextboxFallback,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateFieldDef {
+    pub key: String,
+    pub label: String,
+    pub source_kind: String,
+    pub locations: Vec<TemplateFieldLocation>,
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_fallback_coverage: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateFieldDiagnostic {
+    pub severity: String,
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_token: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DotxMetadata {
@@ -225,6 +291,14 @@ pub struct DotxMetadata {
     pub fonts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_numbering: Option<DoubleNumberingReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_meta: Option<TemplateSlotMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<TemplateFieldDef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<TemplateFieldDiagnostic>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_xml_item_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,4 +318,10 @@ pub struct DotxTemplateEntry {
     pub double_numbering: Option<DoubleNumberingReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_refreshed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_meta: Option<TemplateSlotMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<TemplateFieldDef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<TemplateFieldDiagnostic>>,
 }

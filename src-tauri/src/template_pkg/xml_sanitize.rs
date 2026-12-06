@@ -1,20 +1,10 @@
+use super::body_sanitize::{sanitize_story_xml, StorySanitizeContext};
 use crate::common::xml::{attr_val, local_name_str};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::models::TemplateFieldDiagnostic;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashSet;
 use std::io::Cursor;
-
-enum BufferedFieldToken {
-    Run(Vec<u8>),
-    Structural(Vec<u8>),
-}
-
-#[derive(Debug, Clone)]
-enum ElemAction {
-    Emit,
-    SkipSubtree,
-    UnwrapTag,
-}
 
 pub fn is_dangerous_field_instruction(instr: &str) -> bool {
     let trimmed = instr.trim();
@@ -43,7 +33,70 @@ pub fn is_dangerous_field_instruction(instr: &str) -> bool {
     )
 }
 
-fn is_unsafe_link_target(target: &str) -> bool {
+pub fn parse_field_instruction(instr: &str) -> Option<(String, Option<String>)> {
+    let trimmed = instr.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut chars = trimmed.char_indices().peekable();
+    let mut cmd_end = trimmed.len();
+    while let Some(&(idx, ch)) = chars.peek() {
+        if ch.is_whitespace() || ch == '\\' {
+            cmd_end = idx;
+            break;
+        }
+        chars.next();
+    }
+    let cmd = trimmed[..cmd_end].trim().to_ascii_uppercase();
+    if cmd.is_empty() {
+        return None;
+    }
+
+    let rest = trimmed[cmd_end..].trim_start();
+    if rest.is_empty() || rest.starts_with('\\') {
+        return Some((cmd, None));
+    }
+
+    let arg = if let Some(after_quote) = rest.strip_prefix('"') {
+        let mut out = String::new();
+        let mut it = after_quote.chars().peekable();
+        while let Some(c) = it.next() {
+            if c == '\\' {
+                if let Some(&next_c) = it.peek() {
+                    if next_c == '"' || next_c == '\\' {
+                        out.push(next_c);
+                        it.next();
+                        continue;
+                    }
+                }
+            }
+            if c == '"' {
+                break;
+            }
+            out.push(c);
+        }
+        let cleaned = out.trim().to_string();
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(cleaned)
+        }
+    } else {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '\\')
+            .unwrap_or(rest.len());
+        let tok = rest[..end].trim().to_string();
+        if tok.is_empty() {
+            None
+        } else {
+            Some(tok)
+        }
+    };
+
+    Some((cmd, arg))
+}
+
+pub(super) fn is_unsafe_link_target(target: &str) -> bool {
     let trimmed = target.trim();
     if trimmed.is_empty() {
         return false;
@@ -57,7 +110,7 @@ fn is_unsafe_link_target(target: &str) -> bool {
         || trimmed.starts_with("//")
 }
 
-fn should_skip_subtree_tag(local: &str) -> bool {
+pub(super) fn should_skip_subtree_tag(local: &str) -> bool {
     matches!(
         local,
         "vbaProject"
@@ -91,11 +144,11 @@ fn should_skip_subtree_tag(local: &str) -> bool {
     )
 }
 
-fn should_skip_settings_subtree_tag(local: &str) -> bool {
+pub(super) fn should_skip_settings_subtree_tag(local: &str) -> bool {
     matches!(local, "footnotePr" | "endnotePr" | "mailMerge")
 }
 
-fn is_wps_alternate_choice(e: &BytesStart<'_>) -> bool {
+pub(super) fn is_wps_alternate_choice(e: &BytesStart<'_>) -> bool {
     if local_name_str(e.name().as_ref()) != "Choice" {
         return false;
     }
@@ -127,30 +180,110 @@ pub(super) fn collect_attrs(e: &BytesStart<'_>, drop_wps_ns: bool) -> Vec<(Strin
     attrs
 }
 
-fn start_with_attrs(name: &[u8], attrs: &[(String, String)]) -> BytesStart<'static> {
-    let tag = String::from_utf8_lossy(name).to_string();
-    let mut el = BytesStart::new(tag);
-    for (k, v) in attrs {
-        el.push_attribute((k.as_str(), v.as_str()));
-    }
-    el
+pub(super) enum FieldAction {
+    Keep,
+    Dangerous,
+    StaleToc,
+    StalePageRef,
 }
 
-fn references_unsafe_rid(e: &BytesStart<'_>, unsafe_rids: &HashSet<String>) -> bool {
-    if unsafe_rids.is_empty() {
-        return false;
+pub(super) fn classify_field(instr: &str, ctx: &StorySanitizeContext<'_>) -> FieldAction {
+    if is_dangerous_field_instruction(instr) {
+        return FieldAction::Dangerous;
     }
-    for attr_name in ["r:id", "r:embed", "r:link", "o:relid"] {
-        if let Some(val) = attr_val(e, attr_name) {
-            if unsafe_rids.contains(&val) {
-                return true;
+    if !ctx.strip_stale_fields {
+        return FieldAction::Keep;
+    }
+    let Some((cmd, arg)) = parse_field_instruction(instr) else {
+        return FieldAction::Keep;
+    };
+    if cmd == "TOC" {
+        return FieldAction::StaleToc;
+    }
+    if cmd == "REF" || cmd == "PAGEREF" {
+        let stale = match arg.as_deref() {
+            Some(target) => {
+                ctx.removed_body_bookmarks.contains(target)
+                    || !ctx.surviving_bookmarks.contains(target)
             }
+            None => true,
+        };
+        if stale {
+            return FieldAction::StalePageRef;
         }
     }
-    false
+    FieldAction::Keep
 }
 
-fn write_ev(dst: &mut Vec<u8>, ev: Event<'_>) -> Result<(), String> {
+pub(super) fn push_diag(
+    diags: &mut Vec<TemplateFieldDiagnostic>,
+    seen: &mut HashSet<(String, String, Option<String>)>,
+    code: &str,
+    severity: &str,
+    message: String,
+    part: &str,
+    raw_token: Option<String>,
+) {
+    let key = (code.to_string(), part.to_string(), raw_token.clone());
+    if seen.insert(key) {
+        diags.push(TemplateFieldDiagnostic {
+            severity: severity.to_string(),
+            code: code.to_string(),
+            message,
+            part: Some(part.to_string()),
+            raw_token,
+        });
+    }
+}
+
+pub(super) fn handle_fld_simple_action(
+    action: FieldAction,
+    instr: &str,
+    ctx: &StorySanitizeContext<'_>,
+    warnings: &mut Vec<String>,
+    diags: &mut Vec<TemplateFieldDiagnostic>,
+    diag_seen: &mut HashSet<(String, String, Option<String>)>,
+) {
+    match action {
+        FieldAction::Dangerous => warnings.push(format!(
+            "安全清理：已剥离危险 fldSimple 域 ({})",
+            instr.trim()
+        )),
+        FieldAction::StaleToc => {
+            warnings.push(format!(
+                "固定区清理：已移除失效 fldSimple 目录域 TOC ({})",
+                ctx.part_name
+            ));
+            push_diag(
+                diags,
+                diag_seen,
+                "stale_toc_detected",
+                "warning",
+                format!("已从 {} 移除失效 TOC 目录域", ctx.part_name),
+                ctx.part_name,
+                Some(instr.trim().to_string()),
+            );
+        }
+        FieldAction::StalePageRef => {
+            warnings.push(format!(
+                "固定区清理：已移除失效 fldSimple 引用域 ({})",
+                instr.trim()
+            ));
+            push_diag(
+                diags,
+                diag_seen,
+                "stale_pageref_detected",
+                "warning",
+                format!("已从 {} 移除失效 REF/PAGEREF 域", ctx.part_name),
+                ctx.part_name,
+                Some(instr.trim().to_string()),
+            );
+        }
+        FieldAction::Keep => {}
+    }
+}
+
+pub(super) fn write_ev(dst: &mut Vec<u8>, ev: Event<'_>) -> Result<(), String> {
     let mut w = Writer::new(Cursor::new(Vec::new()));
     w.write_event(ev)
         .map_err(|e| format!("XML 写入失败: {e}"))?;
@@ -158,27 +291,35 @@ fn write_ev(dst: &mut Vec<u8>, ev: Event<'_>) -> Result<(), String> {
     Ok(())
 }
 
+enum BufferedFieldToken {
+    Run(Vec<u8>),
+    HyperlinkTag(Vec<u8>),
+    Structural(Vec<u8>),
+}
+
+struct FieldFrame {
+    tokens: Vec<BufferedFieldToken>,
+    instr: String,
+    seen_separate: bool,
+}
+
 fn flush_field_tokens(
     tokens: Vec<BufferedFieldToken>,
-    instr: &str,
-    dangerous: bool,
-    fld_stack: &mut [(Vec<BufferedFieldToken>, String)],
+    strip_runs: bool,
+    fld_stack: &mut [FieldFrame],
     out: &mut Vec<u8>,
 ) {
     for tok in tokens {
-        match (dangerous, tok) {
-            (true, BufferedFieldToken::Run(_)) => {}
+        match (strip_runs, tok) {
+            (true, BufferedFieldToken::Run(_) | BufferedFieldToken::HyperlinkTag(_)) => {}
             (_, kept) => {
-                if let Some((parent_tokens, parent_instr)) = fld_stack.last_mut() {
-                    if !dangerous && !instr.is_empty() {
-                        parent_instr.push_str(instr);
-                    }
-                    parent_tokens.push(kept);
+                if let Some(parent) = fld_stack.last_mut() {
+                    parent.tokens.push(kept);
                 } else {
                     match kept {
-                        BufferedFieldToken::Run(bytes) | BufferedFieldToken::Structural(bytes) => {
-                            out.extend_from_slice(&bytes);
-                        }
+                        BufferedFieldToken::Run(b)
+                        | BufferedFieldToken::HyperlinkTag(b)
+                        | BufferedFieldToken::Structural(b) => out.extend_from_slice(&b),
                     }
                 }
             }
@@ -186,16 +327,19 @@ fn flush_field_tokens(
     }
 }
 
-/// Strips dangerous complex Word fields (`DDE`, `DDEAUTO`, `LINK`, `INCLUDEPICTURE`,
-/// `INCLUDETEXT`, `file:`, `\\` UNC) cleanly from `<w:r>` complex field sequences while
-/// preserving non-`<w:r>` structural elements across paragraph boundaries.
-fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Result<String, String> {
+pub(super) fn strip_fields_pass(
+    xml: &str,
+    ctx: &StorySanitizeContext<'_>,
+    warnings: &mut Vec<String>,
+    diags: &mut Vec<TemplateFieldDiagnostic>,
+    diag_seen: &mut HashSet<(String, String, Option<String>)>,
+) -> Result<String, String> {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut out = Vec::new();
 
     let mut run_buf: Option<Vec<u8>> = None;
-    let mut fld_stack: Vec<(Vec<BufferedFieldToken>, String)> = Vec::new();
+    let mut fld_stack: Vec<FieldFrame> = Vec::new();
     let mut run_depth = 0usize;
     let mut in_instr_text = false;
     let mut cur_instr = String::new();
@@ -227,10 +371,14 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                         }
                     }
                     write_ev(raw, Event::Start(e.to_owned()))?;
-                } else if let Some((ref mut runs, _)) = fld_stack.last_mut() {
+                } else if let Some(top) = fld_stack.last_mut() {
                     let mut raw = Vec::new();
                     write_ev(&mut raw, Event::Start(e.to_owned()))?;
-                    runs.push(BufferedFieldToken::Structural(raw));
+                    if local == "hyperlink" {
+                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
+                    } else {
+                        top.tokens.push(BufferedFieldToken::Structural(raw));
+                    }
                 } else {
                     write_ev(&mut out, Event::Start(e.to_owned()))?;
                 }
@@ -244,10 +392,14 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                         }
                     }
                     write_ev(raw, Event::Empty(e.to_owned()))?;
-                } else if let Some((ref mut runs, _)) = fld_stack.last_mut() {
+                } else if let Some(top) = fld_stack.last_mut() {
                     let mut raw = Vec::new();
                     write_ev(&mut raw, Event::Empty(e.to_owned()))?;
-                    runs.push(BufferedFieldToken::Structural(raw));
+                    if local == "hyperlink" {
+                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
+                    } else {
+                        top.tokens.push(BufferedFieldToken::Structural(raw));
+                    }
                 } else {
                     write_ev(&mut out, Event::Empty(e.to_owned()))?;
                 }
@@ -264,24 +416,70 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                     }
                     if run_depth == 0 {
                         match run_fld_kind.as_deref() {
-                            Some("begin") => {
-                                fld_stack
-                                    .push((vec![BufferedFieldToken::Run(raw)], cur_instr.clone()));
+                            Some("begin") => fld_stack.push(FieldFrame {
+                                tokens: vec![BufferedFieldToken::Run(raw)],
+                                instr: cur_instr.clone(),
+                                seen_separate: false,
+                            }),
+                            Some("separate") => {
+                                if let Some(top) = fld_stack.last_mut() {
+                                    top.seen_separate = true;
+                                    top.tokens.push(BufferedFieldToken::Run(raw));
+                                } else {
+                                    out.extend_from_slice(&raw);
+                                }
                             }
                             Some("end") => {
-                                if let Some((mut runs, instr)) = fld_stack.pop() {
-                                    runs.push(BufferedFieldToken::Run(raw));
-                                    let dangerous = is_dangerous_field_instruction(&instr);
-                                    if dangerous {
-                                        warnings.push(format!(
+                                if let Some(mut frame) = fld_stack.pop() {
+                                    frame.tokens.push(BufferedFieldToken::Run(raw));
+                                    let action = classify_field(&frame.instr, ctx);
+                                    let strip = !matches!(action, FieldAction::Keep);
+                                    match action {
+                                        FieldAction::Dangerous => warnings.push(format!(
                                             "安全清理：已剥离危险 Word 域 ({})",
-                                            instr.trim()
-                                        ));
+                                            frame.instr.trim()
+                                        )),
+                                        FieldAction::StaleToc => {
+                                            warnings.push(format!(
+                                                "固定区清理：已移除失效目录域 TOC ({})",
+                                                ctx.part_name
+                                            ));
+                                            push_diag(
+                                                diags,
+                                                diag_seen,
+                                                "stale_toc_detected",
+                                                "warning",
+                                                format!(
+                                                    "已从 {} 移除失效 TOC 目录域及旧页码缓存",
+                                                    ctx.part_name
+                                                ),
+                                                ctx.part_name,
+                                                Some(frame.instr.trim().to_string()),
+                                            );
+                                        }
+                                        FieldAction::StalePageRef => {
+                                            warnings.push(format!(
+                                                "固定区清理：已移除指向已移除/缺失书签的域 ({})",
+                                                frame.instr.trim()
+                                            ));
+                                            push_diag(
+                                                diags,
+                                                diag_seen,
+                                                "stale_pageref_detected",
+                                                "warning",
+                                                format!(
+                                                    "已从 {} 移除指向缺失或已移除正文书签的交叉引用/页码域",
+                                                    ctx.part_name
+                                                ),
+                                                ctx.part_name,
+                                                Some(frame.instr.trim().to_string()),
+                                            );
+                                        }
+                                        FieldAction::Keep => {}
                                     }
                                     flush_field_tokens(
-                                        runs,
-                                        &instr,
-                                        dangerous,
+                                        frame.tokens,
+                                        strip,
                                         &mut fld_stack,
                                         &mut out,
                                     );
@@ -290,11 +488,10 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                                 }
                             }
                             _ => {
-                                if let Some((ref mut runs, ref mut instr)) = fld_stack.last_mut() {
-                                    runs.push(BufferedFieldToken::Run(raw));
-                                    if !cur_instr.is_empty() {
-                                        instr.push(' ');
-                                        instr.push_str(&cur_instr);
+                                if let Some(top) = fld_stack.last_mut() {
+                                    top.tokens.push(BufferedFieldToken::Run(raw));
+                                    if !top.seen_separate && !cur_instr.is_empty() {
+                                        top.instr.push_str(&cur_instr);
                                     }
                                 } else {
                                     out.extend_from_slice(&raw);
@@ -304,10 +501,14 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                     } else {
                         run_buf = Some(raw);
                     }
-                } else if let Some((ref mut runs, _)) = fld_stack.last_mut() {
+                } else if let Some(top) = fld_stack.last_mut() {
                     let mut raw = Vec::new();
                     write_ev(&mut raw, Event::End(e.to_owned()))?;
-                    runs.push(BufferedFieldToken::Structural(raw));
+                    if local == "hyperlink" {
+                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
+                    } else {
+                        top.tokens.push(BufferedFieldToken::Structural(raw));
+                    }
                 } else {
                     write_ev(&mut out, Event::End(e.to_owned()))?;
                 }
@@ -318,10 +519,10 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
                 }
                 if let Some(ref mut raw) = run_buf {
                     write_ev(raw, Event::Text(t.to_owned()))?;
-                } else if let Some((ref mut runs, _)) = fld_stack.last_mut() {
+                } else if let Some(top) = fld_stack.last_mut() {
                     let mut raw = Vec::new();
                     write_ev(&mut raw, Event::Text(t.to_owned()))?;
-                    runs.push(BufferedFieldToken::Structural(raw));
+                    top.tokens.push(BufferedFieldToken::Structural(raw));
                 } else {
                     write_ev(&mut out, Event::Text(t.to_owned()))?;
                 }
@@ -329,10 +530,10 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
             other => {
                 if let Some(ref mut raw) = run_buf {
                     write_ev(raw, other.into_owned())?;
-                } else if let Some((ref mut runs, _)) = fld_stack.last_mut() {
+                } else if let Some(top) = fld_stack.last_mut() {
                     let mut raw = Vec::new();
                     write_ev(&mut raw, other.into_owned())?;
-                    runs.push(BufferedFieldToken::Structural(raw));
+                    top.tokens.push(BufferedFieldToken::Structural(raw));
                 } else {
                     write_ev(&mut out, other.into_owned())?;
                 }
@@ -341,14 +542,17 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
         buf.clear();
     }
 
-    for (runs, instr) in fld_stack {
-        let dangerous = is_dangerous_field_instruction(&instr);
-        for tok in runs {
-            match (dangerous, tok) {
-                (true, BufferedFieldToken::Run(_)) => {}
-                (_, BufferedFieldToken::Run(b) | BufferedFieldToken::Structural(b)) => {
-                    out.extend_from_slice(&b);
-                }
+    for frame in fld_stack {
+        let strip = !matches!(classify_field(&frame.instr, ctx), FieldAction::Keep);
+        for tok in frame.tokens {
+            match (strip, tok) {
+                (true, BufferedFieldToken::Run(_) | BufferedFieldToken::HyperlinkTag(_)) => {}
+                (
+                    _,
+                    BufferedFieldToken::Run(b)
+                    | BufferedFieldToken::HyperlinkTag(b)
+                    | BufferedFieldToken::Structural(b),
+                ) => out.extend_from_slice(&b),
             }
         }
     }
@@ -359,245 +563,31 @@ fn strip_dangerous_complex_fields(xml: &str, warnings: &mut Vec<String>) -> Resu
     String::from_utf8(out).map_err(|e| format!("模板 XML UTF-8 编码错误: {e}"))
 }
 
-fn strip_containers_referencing_unsafe_rids(
-    xml: &str,
-    unsafe_rids: &HashSet<String>,
-) -> Result<String, String> {
-    if unsafe_rids.is_empty() {
-        return Ok(xml.to_string());
-    }
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
-    let mut out = Vec::new();
-    let mut container_depth = 0usize;
-    let mut container_buf: Vec<u8> = Vec::new();
-    let mut container_has_unsafe = false;
-
-    loop {
-        let ev = reader
-            .read_event_into(&mut buf)
-            .map_err(|e| format!("模板 XML 解析失败: {e}"))?;
-        match ev {
-            Event::Eof => break,
-            Event::Start(ref e) => {
-                let local = local_name_str(e.name().as_ref());
-                if container_depth == 0 && matches!(local.as_str(), "drawing" | "pict") {
-                    container_depth = 1;
-                    container_buf.clear();
-                    container_has_unsafe = references_unsafe_rid(e, unsafe_rids);
-                    write_ev(&mut container_buf, Event::Start(e.to_owned()))?;
-                } else if container_depth > 0 {
-                    container_depth += 1;
-                    if references_unsafe_rid(e, unsafe_rids) {
-                        container_has_unsafe = true;
-                    }
-                    write_ev(&mut container_buf, Event::Start(e.to_owned()))?;
-                } else {
-                    write_ev(&mut out, Event::Start(e.to_owned()))?;
-                }
-            }
-            Event::Empty(ref e) => {
-                if container_depth > 0 {
-                    if references_unsafe_rid(e, unsafe_rids) {
-                        container_has_unsafe = true;
-                    }
-                    write_ev(&mut container_buf, Event::Empty(e.to_owned()))?;
-                } else {
-                    write_ev(&mut out, Event::Empty(e.to_owned()))?;
-                }
-            }
-            Event::End(ref e) => {
-                if container_depth > 0 {
-                    write_ev(&mut container_buf, Event::End(e.to_owned()))?;
-                    container_depth -= 1;
-                    if container_depth == 0 {
-                        if !container_has_unsafe {
-                            out.extend_from_slice(&container_buf);
-                        }
-                        container_buf.clear();
-                    }
-                } else {
-                    write_ev(&mut out, Event::End(e.to_owned()))?;
-                }
-            }
-            other => {
-                if container_depth > 0 {
-                    write_ev(&mut container_buf, other.into_owned())?;
-                } else {
-                    write_ev(&mut out, other.into_owned())?;
-                }
-            }
-        }
-        buf.clear();
-    }
-
-    if !container_buf.is_empty() && !container_has_unsafe {
-        out.extend_from_slice(&container_buf);
-    }
-    String::from_utf8(out).map_err(|e| format!("模板 XML UTF-8 编码错误: {e}"))
-}
-
-/// Sanitizes an arbitrary WordprocessingML XML part (`header*`, `footer*`, `styles.xml`,
-/// `settings.xml`, `numbering.xml`, or extracted `sectPr`).
-/// When `strip_wps_custom_data` is true (`word/settings.xml`), also strips dangling
-/// `settings.xml`-only `footnotePr`, `endnotePr`, and `mailMerge` elements whose target parts
-/// (`footnotes.xml`, `endnotes.xml`, external mail-merge sources) are not retained.
+/// Sanitizes an arbitrary WordprocessingML XML part (`styles.xml`, `settings.xml`, `numbering.xml`,
+/// `theme*.xml`, `header*`, `footer*`, or extracted `sectPr`).
 pub fn sanitize_ooxml_xml(
     xml: &str,
     unsafe_rids: &HashSet<String>,
     strip_wps_custom_data: bool,
     warnings: &mut Vec<String>,
 ) -> Result<String, String> {
-    let field_clean = strip_dangerous_complex_fields(xml, warnings)?;
-    let media_clean = strip_containers_referencing_unsafe_rids(&field_clean, unsafe_rids)?;
-    let mut reader = Reader::from_str(&media_clean);
-    let mut writer = Writer::new(Cursor::new(Vec::new()));
-    let mut buf = Vec::new();
-    let mut stack: Vec<ElemAction> = Vec::new();
-    let mut skip_depth = 0usize;
-
-    loop {
-        let ev = reader
-            .read_event_into(&mut buf)
-            .map_err(|e| format!("模板 XML 校验失败: {e}"))?;
-        match ev {
-            Event::Eof => break,
-            Event::Start(ref e) => {
-                if skip_depth > 0 {
-                    skip_depth += 1;
-                    stack.push(ElemAction::SkipSubtree);
-                    buf.clear();
-                    continue;
-                }
-                let local = local_name_str(e.name().as_ref());
-                if should_skip_subtree_tag(&local)
-                    || (strip_wps_custom_data
-                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
-                {
-                    skip_depth = 1;
-                    stack.push(ElemAction::SkipSubtree);
-                    buf.clear();
-                    continue;
-                }
-                if local == "fldSimple" {
-                    let instr = attr_val(e, "w:instr").unwrap_or_default();
-                    if is_dangerous_field_instruction(&instr) {
-                        warnings.push(format!(
-                            "安全清理：已剥离危险 fldSimple 域 ({})",
-                            instr.trim()
-                        ));
-                        skip_depth = 1;
-                        stack.push(ElemAction::SkipSubtree);
-                        buf.clear();
-                        continue;
-                    }
-                }
-                if matches!(local.as_str(), "drawing" | "pict" | "blip" | "imagedata")
-                    && references_unsafe_rid(e, unsafe_rids)
-                {
-                    skip_depth = 1;
-                    stack.push(ElemAction::SkipSubtree);
-                    buf.clear();
-                    continue;
-                }
-                if local == "ins"
-                    || (local == "hyperlink"
-                        && (references_unsafe_rid(e, unsafe_rids)
-                            || attr_val(e, "w:anchor")
-                                .as_deref()
-                                .is_some_and(is_unsafe_link_target)))
-                    || (strip_wps_custom_data
-                        && matches!(local.as_str(), "AlternateContent" | "Fallback"))
-                {
-                    stack.push(ElemAction::UnwrapTag);
-                    buf.clear();
-                    continue;
-                }
-
-                stack.push(ElemAction::Emit);
-                let attrs = collect_attrs(e, strip_wps_custom_data);
-                let clean_el = start_with_attrs(e.name().as_ref(), &attrs);
-                writer
-                    .write_event(Event::Start(clean_el))
-                    .map_err(|err| format!("写入清理后 XML 失败: {err}"))?;
-            }
-            Event::Empty(ref e) => {
-                if skip_depth > 0 {
-                    buf.clear();
-                    continue;
-                }
-                let local = local_name_str(e.name().as_ref());
-                if should_skip_subtree_tag(&local)
-                    || (strip_wps_custom_data
-                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
-                {
-                    buf.clear();
-                    continue;
-                }
-                if local == "fldSimple" {
-                    let instr = attr_val(e, "w:instr").unwrap_or_default();
-                    if is_dangerous_field_instruction(&instr) {
-                        warnings.push(format!(
-                            "安全清理：已剥离危险 fldSimple 域 ({})",
-                            instr.trim()
-                        ));
-                        buf.clear();
-                        continue;
-                    }
-                }
-                if matches!(local.as_str(), "blip" | "imagedata" | "drawing" | "pict")
-                    && references_unsafe_rid(e, unsafe_rids)
-                {
-                    buf.clear();
-                    continue;
-                }
-                let attrs = collect_attrs(e, strip_wps_custom_data);
-                let clean_el = start_with_attrs(e.name().as_ref(), &attrs);
-                writer
-                    .write_event(Event::Empty(clean_el))
-                    .map_err(|err| format!("写入清理后 XML 失败: {err}"))?;
-            }
-            Event::End(ref e) => {
-                let action = stack.pop().unwrap_or(ElemAction::Emit);
-                match action {
-                    ElemAction::SkipSubtree => {
-                        skip_depth = skip_depth.saturating_sub(1);
-                    }
-                    ElemAction::UnwrapTag => {}
-                    ElemAction::Emit => {
-                        let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                        writer
-                            .write_event(Event::End(BytesEnd::new(tag)))
-                            .map_err(|err| format!("写入清理后 XML 失败: {err}"))?;
-                    }
-                }
-            }
-            Event::Text(ref t) => {
-                if skip_depth == 0 {
-                    writer
-                        .write_event(Event::Text(t.to_owned()))
-                        .map_err(|err| format!("写入清理后 XML 失败: {err}"))?;
-                }
-            }
-            Event::CData(ref c) => {
-                if skip_depth == 0 {
-                    writer
-                        .write_event(Event::CData(c.to_owned()))
-                        .map_err(|err| format!("写入清理后 XML 失败: {err}"))?;
-                }
-            }
-            Event::Decl(_) => {
-                writer
-                    .write_event(Event::Text(BytesText::from_escaped(
-                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
-                    )))
-                    .map_err(|err| format!("写入 XML 声明失败: {err}"))?;
-            }
-            Event::Comment(_) | Event::PI(_) | Event::DocType(_) => {}
-        }
-        buf.clear();
-    }
-
-    String::from_utf8(writer.into_inner().into_inner())
-        .map_err(|e| format!("清理后 XML 非合法 UTF-8: {e}"))
+    let empty = HashSet::new();
+    let mut diags = Vec::new();
+    let ctx = StorySanitizeContext {
+        part_name: if strip_wps_custom_data {
+            "word/settings.xml"
+        } else {
+            "ooxml_part"
+        },
+        is_fragment: false,
+        root_xmlns: &[],
+        unsafe_rids,
+        smartart_rids: &empty,
+        surviving_bookmarks: &empty,
+        removed_body_bookmarks: &empty,
+        strip_dangling_footnotes: false,
+        strip_stale_fields: false,
+        strip_wps_custom_data,
+    };
+    sanitize_story_xml(xml, &ctx, warnings, &mut diags)
 }

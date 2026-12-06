@@ -8,6 +8,17 @@ use crate::template_pkg::{
 use std::path::Path;
 use uuid::Uuid;
 
+fn non_empty_vec<T>(items: &[T]) -> Option<Vec<T>>
+where
+    T: Clone,
+{
+    if items.is_empty() {
+        None
+    } else {
+        Some(items.to_vec())
+    }
+}
+
 fn meta_to_entry(
     meta: DotxMetadata,
     warnings: Vec<String>,
@@ -26,6 +37,9 @@ fn meta_to_entry(
         warnings,
         double_numbering: meta.double_numbering,
         shell_refreshed,
+        slot_meta: meta.slot_meta,
+        fields: meta.fields,
+        diagnostics: meta.diagnostics,
     }
 }
 
@@ -45,10 +59,17 @@ pub fn import_or_refresh_dotx_package(
     let shell = sanitize_dotx_bytes(raw_bytes)?;
     let live_hash = compute_shell_hash(&shell);
     let mut warnings = shell.warnings.clone();
+    let live_slot_meta = Some(shell.slot_meta.clone());
+    let live_fields = non_empty_vec(&shell.fields);
+    let live_diags = non_empty_vec(&shell.diagnostics);
 
     let mut refreshed_flag: Option<bool> = None;
 
     let mut meta: DotxMetadata = if let Some(existing) = shell.existing_meta.clone() {
+        let inherited_item_id = existing
+            .custom_xml_item_id
+            .clone()
+            .or_else(|| shell.existing_item_id.clone());
         if existing.shell_hash == live_hash {
             // Step A: customXml intact & shellHash unchanged
             if existing.double_numbering.is_none() {
@@ -65,10 +86,20 @@ pub fn import_or_refresh_dotx_package(
                         existing.fonts
                     },
                     double_numbering: Some(inspected.double_numbering),
+                    slot_meta: existing.slot_meta.or(live_slot_meta),
+                    fields: existing.fields.or(live_fields),
+                    diagnostics: existing.diagnostics.or(live_diags),
+                    custom_xml_item_id: inherited_item_id,
                     ..existing
                 }
             } else {
-                existing
+                DotxMetadata {
+                    slot_meta: existing.slot_meta.or(live_slot_meta),
+                    fields: existing.fields.or(live_fields),
+                    diagnostics: existing.diagnostics.or(live_diags),
+                    custom_xml_item_id: inherited_item_id,
+                    ..existing
+                }
             }
         } else {
             // Step B: shellHash changed (Word/WPS edit) -> re-run inspector (w:name mapping!)
@@ -94,6 +125,10 @@ pub fn import_or_refresh_dotx_package(
                 role_map: inspected.role_map,
                 fonts: inspected.fonts,
                 double_numbering: Some(inspected.double_numbering),
+                slot_meta: live_slot_meta,
+                fields: live_fields,
+                diagnostics: live_diags,
+                custom_xml_item_id: inherited_item_id,
             }
         }
     } else if let Some(ref tid) = shell.doc_props_custom.template_id {
@@ -101,9 +136,19 @@ pub fn import_or_refresh_dotx_package(
         let clean_tid = validate_template_id(tid)
             .map(str::to_string)
             .unwrap_or_else(|_| format!("tpl-{}", &Uuid::new_v4().to_string()[..8]));
-        let recovered = templates_dir
-            .and_then(|dir| load_dotx_bytes(dir, &clean_tid).ok().flatten())
-            .and_then(|bytes| read_dotx_entry_from_bytes(&bytes).ok());
+        let prev_bytes =
+            templates_dir.and_then(|dir| load_dotx_bytes(dir, &clean_tid).ok().flatten());
+        let recovered = prev_bytes
+            .as_deref()
+            .and_then(|bytes| read_dotx_entry_from_bytes(bytes).ok());
+        let prev_item_id = prev_bytes
+            .as_deref()
+            .and_then(|bytes| sanitize_dotx_bytes(bytes).ok())
+            .and_then(|s| {
+                s.existing_item_id
+                    .or_else(|| s.existing_meta.and_then(|m| m.custom_xml_item_id))
+            });
+        let inherited_item_id = shell.existing_item_id.clone().or(prev_item_id);
 
         if let Some(prev) = recovered {
             if prev.shell_hash == live_hash {
@@ -121,6 +166,10 @@ pub fn import_or_refresh_dotx_package(
                     role_map: prev.role_map,
                     fonts: prev.fonts,
                     double_numbering: prev.double_numbering,
+                    slot_meta: prev.slot_meta.or(live_slot_meta),
+                    fields: prev.fields.or(live_fields),
+                    diagnostics: prev.diagnostics.or(live_diags),
+                    custom_xml_item_id: inherited_item_id,
                 }
             } else {
                 let inspected = inspect_sanitized_dotx_shell(&shell, &prev.profile, &prev.name)?;
@@ -139,6 +188,10 @@ pub fn import_or_refresh_dotx_package(
                     role_map: inspected.role_map,
                     fonts: inspected.fonts,
                     double_numbering: Some(inspected.double_numbering),
+                    slot_meta: live_slot_meta,
+                    fields: live_fields,
+                    diagnostics: live_diags,
+                    custom_xml_item_id: inherited_item_id,
                 }
             }
         } else {
@@ -156,6 +209,10 @@ pub fn import_or_refresh_dotx_package(
                 role_map: inspected.role_map,
                 fonts: inspected.fonts,
                 double_numbering: Some(inspected.double_numbering),
+                slot_meta: live_slot_meta,
+                fields: live_fields,
+                diagnostics: live_diags,
+                custom_xml_item_id: inherited_item_id,
             }
         }
     } else {
@@ -181,6 +238,10 @@ pub fn import_or_refresh_dotx_package(
             role_map: inspected.role_map,
             fonts: inspected.fonts,
             double_numbering: Some(inspected.double_numbering),
+            slot_meta: live_slot_meta,
+            fields: live_fields,
+            diagnostics: live_diags,
+            custom_xml_item_id: shell.existing_item_id.clone(),
         }
     };
 

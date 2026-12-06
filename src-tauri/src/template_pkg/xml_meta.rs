@@ -1,14 +1,15 @@
-use super::sanitizer::SanitizedDotxShell;
-use super::{ONEDOC_META_VERSION, ONEDOC_TEMPLATE_NS};
+use super::{ONEDOC_META_VERSION, ONEDOC_TEMPLATE_NS, ONEDOC_TEMPLATE_NS_V1};
 use crate::common::crypto::sha256_hex;
 use crate::common::xml::{attr_val, escape_xml_attr, escape_xml_text, local_name_str};
-use crate::common::zip_guard::SafeZipEntry;
-use crate::models::{DotxMetadata, DotxRoleMap, DoubleNumberingReport, StyleProfile};
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use crate::common::zip_guard::{resolve_ooxml_target, SafeZipEntry};
+use crate::models::{
+    DotxMetadata, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateFieldDef,
+    TemplateFieldDiagnostic, TemplateSlotMeta,
+};
+use quick_xml::events::Event;
 use quick_xml::{Reader, Writer};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashMap;
 use std::io::Cursor;
-use uuid::Uuid;
 
 const CUSTOM_PROPS_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties";
@@ -190,6 +191,79 @@ pub fn build_doc_props_custom_xml(
     Ok(xml.into_bytes())
 }
 
+pub fn derive_custom_xml_item_id(template_id: &str) -> String {
+    let hex =
+        sha256_hex(format!("onedoc:customxml:v2:{template_id}").as_bytes()).to_ascii_uppercase();
+    format!(
+        "{{{}-{}-{}-{}-{}}}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn normalize_custom_xml_item_id(raw: &str) -> Option<String> {
+    let inner = raw
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim();
+    if inner.is_empty()
+        || inner
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '&' | '\0'))
+    {
+        return None;
+    }
+    Some(format!("{{{inner}}}"))
+}
+
+fn parse_item_props_id(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                if local_name_str(e.name().as_ref()) == "datastoreItem" {
+                    if let Some(raw) = attr_val(e, "ds:itemID") {
+                        return normalize_custom_xml_item_id(&raw);
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    None
+}
+
+fn find_item_props_path_from_rels(rels_xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(rels_xml);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                if local_name_str(e.name().as_ref()) == "Relationship" {
+                    let rel_type = attr_val(e, "Type").unwrap_or_default();
+                    let target = attr_val(e, "Target").unwrap_or_default();
+                    if rel_type.to_ascii_lowercase().ends_with("/customxmlprops")
+                        && !target.trim().is_empty()
+                    {
+                        return resolve_ooxml_target("customXml", &target);
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    None
+}
+
 fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
@@ -205,6 +279,10 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
     let mut fonts = Vec::new();
     let mut role_map = DotxRoleMap::default();
     let mut double_num_json = String::new();
+    let mut slot_meta_json = String::new();
+    let mut fields_json = String::new();
+    let mut diagnostics_json = String::new();
+    let mut custom_xml_item_id_raw = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -217,7 +295,8 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                     let ns_matches = e.attributes().flatten().any(|attr| {
                         let k = String::from_utf8_lossy(attr.key.as_ref());
                         let v = String::from_utf8_lossy(&attr.value);
-                        (k == "xmlns" || k.starts_with("xmlns:")) && v == ONEDOC_TEMPLATE_NS
+                        (k == "xmlns" || k.starts_with("xmlns:"))
+                            && (v == ONEDOC_TEMPLATE_NS || v == ONEDOC_TEMPLATE_NS_V1)
                     });
                     if !ns_matches {
                         return None;
@@ -280,7 +359,13 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
                         Some("shellHash") => shell_hash = text_buf.trim().to_string(),
                         Some("profileJson") => profile_json = text_buf.trim().to_string(),
                         Some("doubleNumberingJson") => {
-                            double_num_json = text_buf.trim().to_string()
+                            double_num_json = text_buf.trim().to_string();
+                        }
+                        Some("slotMetaJson") => slot_meta_json = text_buf.trim().to_string(),
+                        Some("fieldsJson") => fields_json = text_buf.trim().to_string(),
+                        Some("diagnosticsJson") => diagnostics_json = text_buf.trim().to_string(),
+                        Some("customXmlItemId") => {
+                            custom_xml_item_id_raw = text_buf.trim().to_string();
                         }
                         Some("font") if !text_buf.trim().is_empty() => {
                             fonts.push(text_buf.trim().to_string());
@@ -304,6 +389,26 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
     } else {
         serde_json::from_str(&double_num_json).ok()
     };
+    let slot_meta: Option<TemplateSlotMeta> = if slot_meta_json.is_empty() {
+        None
+    } else {
+        serde_json::from_str(&slot_meta_json).ok()
+    };
+    let fields: Option<Vec<TemplateFieldDef>> = if fields_json.is_empty() {
+        None
+    } else {
+        serde_json::from_str(&fields_json).ok()
+    };
+    let diagnostics: Option<Vec<TemplateFieldDiagnostic>> = if diagnostics_json.is_empty() {
+        None
+    } else {
+        serde_json::from_str(&diagnostics_json).ok()
+    };
+    let custom_xml_item_id = if custom_xml_item_id_raw.is_empty() {
+        None
+    } else {
+        normalize_custom_xml_item_id(&custom_xml_item_id_raw)
+    };
 
     Some(DotxMetadata {
         template_id,
@@ -314,13 +419,25 @@ fn parse_onedoc_custom_xml(xml: &str) -> Option<DotxMetadata> {
         role_map,
         fonts,
         double_numbering,
+        slot_meta,
+        fields,
+        diagnostics,
+        custom_xml_item_id,
     })
 }
 
-/// Discovers OneDoc's `urn:onedoc:template:v1` payload across ALL `customXml/item*.xml`
-/// entries directly by root namespace (never via `itemProps*.xml` `<ds:schemaRef>`, which
-/// WPS strips).
-pub fn scan_custom_xml_for_onedoc(entries: &[SafeZipEntry]) -> Option<DotxMetadata> {
+/// Discovers OneDoc's `urn:onedoc:template:v2` or legacy `urn:onedoc:template:v1` payload
+/// across ALL `customXml/item*.xml` entries directly by root namespace (never via
+/// `itemProps*.xml` `<ds:schemaRef>`, which WPS strips), and extracts matching `ds:itemID`.
+pub fn scan_custom_xml_with_item_id(
+    entries: &[SafeZipEntry],
+) -> (Option<DotxMetadata>, Option<String>) {
+    let by_lower: HashMap<String, &[u8]> = entries
+        .iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| (e.name.to_ascii_lowercase(), e.bytes.as_slice()))
+        .collect();
+
     for entry in entries {
         if entry.is_dir {
             continue;
@@ -332,12 +449,34 @@ pub fn scan_custom_xml_for_onedoc(entries: &[SafeZipEntry]) -> Option<DotxMetada
         {
             if let Ok(xml) = std::str::from_utf8(&entry.bytes) {
                 if let Some(meta) = parse_onedoc_custom_xml(xml) {
-                    return Some(meta);
+                    let file_name = entry.name.rsplit('/').next().unwrap_or(&entry.name);
+                    let rels_key =
+                        format!("customxml/_rels/{}.rels", file_name.to_ascii_lowercase());
+                    let props_target = by_lower
+                        .get(&rels_key)
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                        .and_then(find_item_props_path_from_rels)
+                        .map(|p| p.to_ascii_lowercase())
+                        .or_else(|| {
+                            lower
+                                .strip_prefix("customxml/item")
+                                .map(|suffix| format!("customxml/itemprops{suffix}"))
+                        });
+                    let props_id = props_target
+                        .and_then(|pk| by_lower.get(&pk))
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                        .and_then(parse_item_props_id)
+                        .or_else(|| meta.custom_xml_item_id.clone());
+                    return (Some(meta), props_id);
                 }
             }
         }
     }
-    None
+    (None, None)
+}
+
+pub fn scan_custom_xml_for_onedoc(entries: &[SafeZipEntry]) -> Option<DotxMetadata> {
+    scan_custom_xml_with_item_id(entries).0
 }
 
 fn push_role_tag(out: &mut String, role: &str, sid: Option<&str>) {
@@ -356,8 +495,13 @@ pub struct BuiltCustomXmlParts {
     pub item_rels_xml: Vec<u8>,
 }
 
-/// Builds `customXml/item1.xml`, `customXml/itemProps1.xml`, and `customXml/_rels/item1.xml.rels`.
-pub fn build_custom_xml_parts(meta: &DotxMetadata) -> Result<BuiltCustomXmlParts, String> {
+/// Builds `customXml/item1.xml`, `customXml/itemProps1.xml`, and `customXml/_rels/item1.xml.rels`,
+/// inheriting `meta.custom_xml_item_id` or `inherited_item_id` on refresh, or deterministically
+/// deriving `{GUID}` from `sha256_hex("onedoc:customxml:v2:" + template_id)` on creation.
+pub fn build_custom_xml_parts_with_inherited_id(
+    meta: &DotxMetadata,
+    inherited_item_id: Option<&str>,
+) -> Result<BuiltCustomXmlParts, String> {
     let profile_json = serde_json::to_string(&meta.profile)
         .map_err(|e| format!("序列化模板 Profile 元数据失败: {e}"))?;
     let mut item_xml = String::new();
@@ -405,14 +549,51 @@ pub fn build_custom_xml_parts(meta: &DotxMetadata) -> Result<BuiltCustomXmlParts
             escape_xml_text(&dn_json)
         ));
     }
+    if let Some(ref sm) = meta.slot_meta {
+        let sm_json =
+            serde_json::to_string(sm).map_err(|e| format!("序列化插槽元数据失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<slotMetaJson>{}</slotMetaJson>",
+            escape_xml_text(&sm_json)
+        ));
+    }
+    if let Some(ref fields) = meta.fields {
+        let fields_json =
+            serde_json::to_string(fields).map_err(|e| format!("序列化字段定义失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<fieldsJson>{}</fieldsJson>",
+            escape_xml_text(&fields_json)
+        ));
+    }
+    if let Some(ref diags) = meta.diagnostics {
+        let diags_json =
+            serde_json::to_string(diags).map_err(|e| format!("序列化诊断清单失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<diagnosticsJson>{}</diagnosticsJson>",
+            escape_xml_text(&diags_json)
+        ));
+    }
+
+    let explicit_item_id = meta
+        .custom_xml_item_id
+        .as_deref()
+        .or(inherited_item_id)
+        .and_then(normalize_custom_xml_item_id);
+    if let Some(ref eid) = explicit_item_id {
+        item_xml.push_str(&format!(
+            "<customXmlItemId>{}</customXmlItemId>",
+            escape_xml_text(eid)
+        ));
+    }
     item_xml.push_str("</onedocTemplate>");
 
-    let guid = Uuid::new_v4().as_hyphenated().to_string().to_uppercase();
+    let guid = explicit_item_id.unwrap_or_else(|| derive_custom_xml_item_id(&meta.template_id));
     let props_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\
-         <ds:datastoreItem ds:itemID=\"{{{guid}}}\" xmlns:ds=\"{CUSTOM_XML_DS_NS}\">\
+         <ds:datastoreItem ds:itemID=\"{}\" xmlns:ds=\"{CUSTOM_XML_DS_NS}\">\
          <ds:schemaRefs><ds:schemaRef ds:uri=\"{ONEDOC_TEMPLATE_NS}\"/></ds:schemaRefs>\
-         </ds:datastoreItem>"
+         </ds:datastoreItem>",
+        escape_xml_attr(&guid)
     );
     let item_rels_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
@@ -427,197 +608,6 @@ pub fn build_custom_xml_parts(meta: &DotxMetadata) -> Result<BuiltCustomXmlParts
     })
 }
 
-fn is_volatile_hash_attr(key: &str) -> bool {
-    let local = key.rsplit(':').next().unwrap_or(key);
-    local.starts_with("rsid")
-        || key.eq_ignore_ascii_case("w14:paraId")
-        || key.eq_ignore_ascii_case("w14:textId")
-        || matches!(
-            key,
-            "xmlns:w14"
-                | "xmlns:w15"
-                | "xmlns:w16"
-                | "xmlns:w16se"
-                | "xmlns:w16cid"
-                | "xmlns:w16cex"
-        )
-}
-
-/// Strips volatile metadata (`w:rsids`, `w14:docId`, `w15:docId`, `w:rsid*`, `w14:paraId`,
-/// `_GoBack` bookmarks) so harmless Word/WPS re-saves do not trigger false shell drift.
-fn canonicalize_xml_for_shell_hash(xml: &str) -> Vec<u8> {
-    let mut reader = Reader::from_str(xml);
-    let mut writer = Writer::new(Cursor::new(Vec::new()));
-    let mut buf = Vec::new();
-    let mut skip_depth = 0usize;
-    let mut goback_ids: HashSet<String> = HashSet::new();
-
-    // Pre-scan `_GoBack` bookmark IDs
-    let mut pre = Reader::from_str(xml);
-    let mut pbuf = Vec::new();
-    loop {
-        match pre.read_event_into(&mut pbuf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                if local_name_str(e.name().as_ref()) == "bookmarkStart"
-                    && attr_val(e, "w:name").as_deref() == Some("_GoBack")
-                {
-                    if let Some(id) = attr_val(e, "w:id") {
-                        goback_ids.insert(id);
-                    }
-                }
-            }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => {}
-        }
-        pbuf.clear();
-    }
-
-    fn clean_start<'a>(e: &BytesStart<'a>) -> BytesStart<'static> {
-        let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-        let mut attrs: Vec<(String, String)> = e
-            .attributes()
-            .flatten()
-            .filter_map(|a| {
-                let k = String::from_utf8_lossy(a.key.as_ref()).to_string();
-                if is_volatile_hash_attr(&k) {
-                    None
-                } else {
-                    Some((k, String::from_utf8_lossy(&a.value).to_string()))
-                }
-            })
-            .collect();
-        attrs.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut out = BytesStart::new(name);
-        for (k, v) in attrs {
-            out.push_attribute((k.as_str(), v.as_str()));
-        }
-        out
-    }
-
-    fn should_drop_volatile_node(e: &BytesStart<'_>, goback_ids: &HashSet<String>) -> bool {
-        let local = local_name_str(e.name().as_ref());
-        if matches!(local.as_str(), "rsids" | "rsidRoot" | "rsid" | "docId") {
-            return true;
-        }
-        if matches!(local.as_str(), "bookmarkStart" | "bookmarkEnd") {
-            if let Some(id) = attr_val(e, "w:id") {
-                return goback_ids.contains(&id);
-            }
-        }
-        false
-    }
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Eof) | Err(_) => break,
-            Ok(Event::Start(ref e)) => {
-                if skip_depth > 0 {
-                    skip_depth += 1;
-                } else if should_drop_volatile_node(e, &goback_ids) {
-                    skip_depth = 1;
-                } else {
-                    let _ = writer.write_event(Event::Start(clean_start(e)));
-                }
-            }
-            Ok(Event::Empty(ref e)) => {
-                if skip_depth == 0 && !should_drop_volatile_node(e, &goback_ids) {
-                    let _ = writer.write_event(Event::Empty(clean_start(e)));
-                }
-            }
-            Ok(Event::End(ref e)) => {
-                if skip_depth > 0 {
-                    skip_depth -= 1;
-                } else {
-                    let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                    let _ = writer.write_event(Event::End(BytesEnd::new(tag)));
-                }
-            }
-            Ok(Event::Text(ref t)) => {
-                if skip_depth == 0 {
-                    if let Ok(decoded) = t.unescape() {
-                        let trimmed = decoded.trim();
-                        if !trimmed.is_empty() {
-                            let _ = writer.write_event(Event::Text(BytesText::new(trimmed)));
-                        }
-                    }
-                }
-            }
-            Ok(Event::CData(ref c)) if skip_depth == 0 => {
-                let _ = writer.write_event(Event::CData(c.to_owned()));
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    writer.into_inner().into_inner()
-}
-
-pub fn compute_shell_hash(shell: &SanitizedDotxShell) -> String {
-    let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-
-    if let Some(ref s) = shell.styles_xml {
-        parts.insert(
-            "word/styles.xml".to_string(),
-            canonicalize_xml_for_shell_hash(s),
-        );
-    }
-    if let Some(ref n) = shell.numbering_xml {
-        parts.insert(
-            "word/numbering.xml".to_string(),
-            canonicalize_xml_for_shell_hash(n),
-        );
-    }
-    if let Some(ref st) = shell.settings_xml {
-        parts.insert(
-            "word/settings.xml".to_string(),
-            canonicalize_xml_for_shell_hash(st),
-        );
-    }
-    if let Some(ref ft) = shell.font_table_xml {
-        parts.insert(
-            "word/fontTable.xml".to_string(),
-            canonicalize_xml_for_shell_hash(ft),
-        );
-    }
-    for (path, bytes) in &shell.theme_entries {
-        if let Ok(xml) = std::str::from_utf8(bytes) {
-            parts.insert(path.clone(), canonicalize_xml_for_shell_hash(xml));
-        } else {
-            parts.insert(path.clone(), bytes.clone());
-        }
-    }
-    for (path, xml) in &shell.headers {
-        parts.insert(path.clone(), canonicalize_xml_for_shell_hash(xml));
-    }
-    for (path, xml) in &shell.footers {
-        parts.insert(path.clone(), canonicalize_xml_for_shell_hash(xml));
-    }
-    for (path, bytes) in &shell.media {
-        parts.insert(path.clone(), bytes.clone());
-    }
-    parts.insert(
-        "__sectPr__".to_string(),
-        canonicalize_xml_for_shell_hash(&shell.sect_pr_xml),
-    );
-    let mut root_meta = shell.doc_root_attrs.clone();
-    root_meta.sort();
-    parts.insert(
-        "__docAttrs__".to_string(),
-        root_meta
-            .into_iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into_bytes(),
-    );
-
-    let mut payload = Vec::new();
-    for (k, v) in parts {
-        payload.extend_from_slice(&(k.len() as u64).to_le_bytes());
-        payload.extend_from_slice(k.as_bytes());
-        payload.extend_from_slice(&(v.len() as u64).to_le_bytes());
-        payload.extend_from_slice(&v);
-    }
-    sha256_hex(&payload)
+pub fn build_custom_xml_parts(meta: &DotxMetadata) -> Result<BuiltCustomXmlParts, String> {
+    build_custom_xml_parts_with_inherited_id(meta, None)
 }

@@ -214,6 +214,50 @@ export interface DoubleNumberingReport {
   summary: string;
 }
 
+export type TemplateSlotFlowMode = "independentPage" | "inlineFlow";
+
+export type TemplateSlotKind =
+  | "bodyTag"
+  | "bodyPlaceholder"
+  | "userSelectedRange"
+  | "styleOnly";
+
+export interface TemplateSlotMeta {
+  kind: TemplateSlotKind;
+  prefixFlow?: TemplateSlotFlowMode;
+  suffixFlow?: TemplateSlotFlowMode;
+  hasPrefix: boolean;
+  hasSuffix: boolean;
+  slotSectionIndex: number;
+}
+
+export type TemplateFieldLocation =
+  | "prefixBody"
+  | "prefixTable"
+  | "suffixBody"
+  | "suffixTable"
+  | "header"
+  | "footer"
+  | "textboxChoice"
+  | "textboxFallback";
+
+export interface TemplateFieldDef {
+  key: string;
+  label: string;
+  sourceKind: string;
+  locations: TemplateFieldLocation[];
+  required: boolean;
+  hasFallbackCoverage?: boolean;
+}
+
+export interface TemplateFieldDiagnostic {
+  severity: string;
+  code: string;
+  message: string;
+  part?: string;
+  rawToken?: string;
+}
+
 export interface DotxTemplateEntry {
   id: string;
   name: string;
@@ -227,4 +271,7 @@ export interface DotxTemplateEntry {
   warnings: string[];
   doubleNumbering?: DoubleNumberingReport;
   shellRefreshed?: boolean;
+  slotMeta?: TemplateSlotMeta;
+  fields?: TemplateFieldDef[];
+  diagnostics?: TemplateFieldDiagnostic[];
 }
