@@ -32,14 +32,14 @@
 1. **统一节计划装配（禁止直接字符串拼接 XML）**：
    - 正文首节继承**插槽所在节**的基底 `sectPr`（不无条件拿来源文档最后一节）；保留前后固定区内既有段内 `w:pPr/w:sectPr`；
    - 若 `suffix` 需要独立成页（如独立封底），自动将可编辑正文末节写为段内 `sectPr`，由 `suffix` 尾端承载整份文档唯一的 body 直属末节 `sectPr`；若为同节流动签署栏，则与正文最后一节融合，防止多余空页；
-   - 检查无显式 `headerReference` 时是否会意外继承前一节页眉，必要时补充独立节引用或抑制策略以防页眉串节（按 `T01` 实测结果落实）。
+   - 检查无显式 `headerReference` 时是否会意外继承前一节页眉，必要时补充独立节引用或抑制策略以防页眉串节（`T01` B1 已实证省略会导致双宿主串节：正文节**必须显式写入 `headerReference`/`footerReference`**，无页眉时指向空页眉部件并设置 `<w:pgNumType w:start="1"/>`）。
 2. **part 级关系重映射与全包对象 ID 避让**：
    - 保持按所属 part（`document.xml`、`header*.xml`、`footer*.xml`）分别维护关系映射表（避免将页眉内部的 `r:embed` 与主文档的 `r:id` 混成同一张表）；
    - 扩展 `scan_shell_max_ids` 扫描范围至 `prefix_xml`、`suffix_xml`、所有 `w:txbxContent` 及 `mc:AlternateContent` Choice/Fallback 两支，按各自 ID 域（`wp:docPr`/`pic:cNvPr`、`w:bookmarkStart/End`、`w:sdt` 等）避让分配，防止 ID 冲突导致 Word/WPS 弹窗修复。
 3. **字段输出器与独立交付属性写入器（按 `T01` 结论落地）**：
    - 模板源文件始终保留 `{{key}}` 字面量，仅对编译出的交付 `.docx`（及预览流）执行字段注入：
    - 共用一套跨 run、同容器、Choice/Fallback 双支同步定位的替换定位器（保留首个命中 run `rPr` 及前后文本与有效空格）；
-   - 按 `T01` 双宿主实验结论：在验证通过的场景写入带已填缓存 run 的原生 `DOCPROPERTY` 复杂域（或静态文本降级策略，不得用静态输出顶替原生验收），并新建**交付件专用 `docProps/custom.xml` 写入器**（处理唯一 `pid`、XML 转义、`[Content_Types].xml`、包根 `_rels/.rels`），**严禁复用 `template_pkg/xml_meta.rs::build_doc_props_custom_xml`**，绝不把 `onedocTemplateId`、`shellHash` 或模板 `customXml` 负载带入客户交付件；
+   - 按 `T01` 双宿主实验结论：**默认导出带匹配缓存 `<w:t>` 的原生 `DOCPROPERTY` 复杂域**（并提供显式静态文本导出开关），且**必须将占位符 `<w:rPr>` 同步传播至 `begin`/`instrText`/`separate` 结构 run**（防 WPS 12.1 在 `\* MERGEFORMAT` 更新时剥离缓存 run 格式）；新建**交付件专用 `docProps/custom.xml` 写入器**（处理唯一 `pid`、XML 转义、`[Content_Types].xml`、包根 `_rels/.rels`），**严禁复用 `template_pkg/xml_meta.rs::build_doc_props_custom_xml`**，绝不把 `onedocTemplateId`、`shellHash` 或模板 `customXml` 负载带入客户交付件；
    - 识别母版原本自带的 `DOCPROPERTY` / core 域并同步刷新缓存或按导入选择解除链接，绝不留旧缓存值。
 4. **Redline 区域所有权隔离（P0 重点）**：
    - 在 `EmissionLedger` 与 `export_docx_redline_with_shell` 中显式建模四段所有权：`prefix_xml` / 可编辑正文 `elem_range` / `suffix_xml` / 末节 `sectPr`；
@@ -67,7 +67,7 @@
 - **Last Green Command**：-
 - **Blocker**：-
 - **Next First Action**：等待 `E04-T02` 完成后，落地节计划装配、part 级重映射与 `docx_patcher::redline` 区域所有权隔离。
-- **Decisions**：严禁将 `template_pkg/xml_meta.rs` 身份写入器直接用于客户交付件；静态输出与原生 `DOCPROPERTY` 开关遵循 `E04-T01` 实测裁决。
+- **Decisions**：严禁将 `template_pkg/xml_meta.rs` 身份写入器直接用于客户交付件；按 `E04-T01` 实测裁决默认导出原生 `DOCPROPERTY` + 匹配缓存 + 样式 `<w:rPr>` 传播至结构 run（兼支持显式静态纯文本开关），且正文节强制显式写 `headerReference`/`footerReference`（空部件防串节）+ `<w:pgNumType w:start="1"/>`。
 
 ## 6. 进度日志（追加写）
 

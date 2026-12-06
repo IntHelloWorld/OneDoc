@@ -32,14 +32,14 @@
    - 修改 `resolve_native_shell_bytes` 与 `resolve_od_dotx_write_mode`：已绑定模板的 `.od` 文档（含新建未保存选择模板的文档）**钉死于当前已接受的嵌入快照或对应检验过的版本**；绝不允许仅仅因为传了 `native_template_id` 就绕过 `.od` 内嵌快照偷偷拿本机库新版去预览或导出；
    - `list_dotx_templates_inner` 与候选差异比较解耦，避免列表扫描时对绑定文档产生非预期覆盖副作用。
 2. **显式“编辑副本 → 重读 → 差异确认”热重载事务**：
-   - 用户点击“在 Word/WPS 中编辑固定区与样式”时导出独立编辑副本（按 `T01` 实测最优路径打开或提示副本路径，绝不用双击新建式打开）；
-   - 用户保存后主动点击**“重新读取”**（如后续挂接 `notify` 仅作去抖提示横幅，**绝不自动提交**）：对稳定字节执行净化与 Step B 重检（遭遇文件锁或半写入 ZIP 报错并保留旧版）；
+   - 用户点击“在 Word/WPS 中编辑固定区与样式”时**导出为 `.docx` 独立编辑副本**（`T01` D 已证实 Windows `.dotx` 默认动词为 `New`/`new` 会新建 `Document1`，而 `.docx` 默认为 `Open`/`open` 原地编辑；若使用 `.dotx` 必须走显式 `open` 动词或 COM `Documents.Open`）；
+   - 用户保存后主动点击**“重新读取”**（如后续挂接 `notify` 仅作去抖提示横幅，**绝不自动提交**）：重读时检查 `~$...` 锁文件与 `ERROR_SHARING_VIOLATION` 占用锁并校验副本 `SHA-256`/`mtime` 是否确实变更（`T01` D 证实另存改名后原副本哈希与时间戳不变），对稳定字节执行净化与 Step B 重检（遭遇文件锁或半写入 ZIP 报错并保留旧版）；
    - 向用户展示详细差异（固定区/样式变更、字段 schema 增删改名、骨架变更及受影响的已填字段值）；
    - 用户点击“确认升级”时验证文档与候选快照未再次变动，**用刚才审阅过的确定字节提交替换**（取消或失败时 100% 保持原快照、不丢已填字段值、绝不覆盖已编辑正文）；确保预览、保存、导出与 Redline 全流程严格使用同一选定版本。
 3. **单一受管 `customXml` item 携带版本化 `skeleton` 与纯文表 `snippets`**：
    - 将模板初始骨架（对外叫“新建时的初始内容”）与常用片段（对外叫“常用内容”）统一纳入唯一的 `urn:onedoc:template:v2` `customXml` payload（不创建 `customXml/skeleton.xml` 或 `customXml/snippets/*.xml` 多目录）；
    - 实施严格体积与数量封顶：**片段 `<= 64` 条、单条 `<= 256 KiB`、单 item 扩展负载总量 `<= 2 MiB`**（整体仍受 `.dotx` 8 MiB / 64 条目限额管控）；
-   - 已识别为 OneDoc 内部模板但 payload 损坏、重复或版本号未知时**显式报错并保底原件**，绝不当作普通外部模板静默重建覆盖；
+   - 已识别为 OneDoc 内部模板（例如 `docProps/custom.xml` 含 OneDoc 身份键）但 `customXml` payload 丢失、损坏（`T01` C3 实证 Word 拒开 / WPS 保存静默丢弃）、重复或版本号未知时**显式报错并保底原件**，绝不当作普通外部模板静默重建覆盖；
    - **首版边界**：骨架与片段仅限文本与表格等受控纯块内容，**显式拒绝含图片（`assets/*`）的片段**（不伪造可移植素材路径）；
    - 实现“按模板新建文档”（仅新建时复制骨架为可编辑块，后续模板升级不重写已写正文）与“另存为模板”（默认仅抽结构、剥除客户业务实值与敏感正文并提供导出前结构预览）。
 4. **文档与 IPC 同步**：如有新增模板操作/重读 IPC 命令，同步 Rust `generate_handler!`、TS `invoke()` 封装与 `node scripts/verify-docs.mjs --write`（`INV-1`）。
@@ -64,7 +64,7 @@
 - **Last Green Command**：-
 - **Blocker**：-
 - **Next First Action**：等待 `E04-T04` 完成后，落地快照钉死机制、显式重读升级事务与单 item 骨架/纯文表片段流。
-- **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item；含图片段与资产随行延后至 `E04` 之后独立立项。
+- **Decisions**：全量片段与骨架收纳在单个 OneDoc `customXml` item；含图片段与资产随行延后至 `E04` 之后独立立项；按 `T01` 裁决编辑副本采用 `.docx`（避开 Windows `.dotx` `New` 默认动词），重读事务校验 `~$` 占用锁/`ERROR_SHARING_VIOLATION` 与 `SHA-256`/`mtime` 变化，并在 `docProps/custom.xml` 标明 OneDoc 归属但 `customXml` 缺失/损坏时快速失败报错。
 
 ## 6. 进度日志（追加写）
 

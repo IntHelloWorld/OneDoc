@@ -17,7 +17,7 @@
 
 - `src-tauri/src/render_service/`:
   - `protocol.rs`（新增 `WorkerOp::ConvertDocToDocx` 请求与响应契约）；
-  - `com_win.rs`（复用同一安全 STA COM 会话，增加 `convert_doc_to_docx`：`Documents.Open` + `SaveAs2(16)` / 按 `T01` 实测结果适配 WPS `SaveAs`）；
+  - `com_win.rs`（复用同一安全 STA COM 会话，增加 `convert_doc_to_docx`：`Documents.Open` + `SaveAs2(outPath, 16)` 主调用与 `SaveAs(outPath, 16)` 回退，按 `T01` Track E 双宿主实测定案）；
   - `worker.rs`（增加 LibreOffice headless `--convert-to docx` 分支及进程超时强杀）；
   - `manager.rs` & `pipeline.rs`（封装带哈希缓存与错误分类的 `.doc` 转 `.docx` 调用入口）。
 - `src-tauri/src/commands/`:
@@ -31,13 +31,13 @@
 
 ## 3. 详细技术规格
 
-1. **魔数分流（不迷信文件扩展名）**：
-   - 读取前 4 字节魔数：
+1. **魔数分流（不迷信文件扩展名，严查文件首部字节）**：
+   - 仅读取文件首部字节（`T01` Track E 已证实真 `.doc` 内嵌主题 ZIP 流会导致全文件扫描 `is_zipfile` 误判为 `true`）：
      - **`50 4B 03 04`（披着 `.doc` 后缀的 OOXML ZIP）**：零开销直通现有 `.docx`/`.dotx` 解析与净化路径，无需本地安装 Office；
-     - **`D0 CF 11 E0`（真 OLE2 二进制 `.doc`/`.dot`）**：进入隔离转换通道；
+     - **`D0 CF 11 E0`（真 OLE2 二进制 `.doc`/`.dot`）**：仅当扩展名为 `.doc`/`.dot` 时进入隔离转换通道；**`.docx`/`.dotx` 呈 `D0 CF 11 E0` 魔数时继续按 `[ENCRYPTED_DOCX]` 拒收**（保持 E01 加密文档拦截）；
      - 其他未知格式：边界立即报错拒收。
-2. **剥离 `Zone.Identifier` 与进程隔离防弹窗（已验证痛点）**：
-   - 将原文件原始字节**重新写入** `<app_data_dir>/render-cache/tmp/<uuid>.doc` 干净临时副本（天然剥除 Windows 下载自带的 `Zone.Identifier` 备用流，防止触发 Word“受保护视图”导致 COM 挂起），绝不修改用户源文件；
+2. **原始字节剥离 `Zone.Identifier` 与进程隔离防弹窗（已验证痛点）**：
+   - 必须通过 `fs::read` + `fs::write` 将原始字节**重新写入** `<app_data_dir>/render-cache/tmp/<uuid>.doc` 干净临时副本（**禁止使用会保留 Windows NTFS `Zone.Identifier` 备用流的 `fs::copy`**），绝不修改用户源文件；
    - 沿用现有 `render_service` 安全防线：独立 worker 子进程、`AutomationSecurity=3`（强制禁宏）、`REJECT_PASSWORD_SENTINEL`（密码保护文档立即拒收不弹框）、超时强杀与 PID 清理；
    - 无可用 Word / WPS / LibreOffice 时，返回清晰中文提示引导用户手动另存为 `.docx` 后再导入。
 3. **安全边界与入口集成**：
@@ -66,7 +66,7 @@
 - **Last Green Command**：-
 - **Blocker**：-
 - **Next First Action**：等待 `E04-T01` 实验 E 完成 WPS 12.1 转换实测后，在 `render_service/` 新增 `ConvertDocToDocx` 操作并接入前端/导入入口。
-- **Decisions**：仅做导入/打开期一次性隔离转 `.docx`，绝不引入 C/C++ 解析库，绝不支持写回 `.doc`。
+- **Decisions**：仅做导入/打开期一次性隔离转 `.docx`，绝不引入 C/C++ 解析库，绝不支持写回 `.doc`；按 `T01` Track E 裁决强制首字节魔数分流（防 OLE2 内嵌 ZIP 流误判且保留 `.docx` `[ENCRYPTED_DOCX]` 拦截）、使用 `fs::read`+`fs::write` 剥离 `Zone.Identifier`（禁用 `fs::copy`），COM 转换采用 `SaveAs2(outPath, 16)` 为主、`SaveAs(outPath, 16)` 为回退并必过 `template_pkg` 净化。
 
 ## 6. 进度日志（追加写）
 

@@ -36,7 +36,7 @@
    - **自动判定排版流向**：根据 `prefix` 末尾与 `suffix` 开头是否存在显式分页符或非连续分节符，标记 `independent_page` vs `inline_flow`（连续分节 `w:type[@w:val="continuous"]` 不误判为独立分页），供导入预览让用户确认。
 2. **正文固定区深化安全清洗**：
    - **关系与资源核查**：按关系所属 part 与完整 XML 命名空间校验引用；覆盖 SmartArt 的 `r:dm`/`r:lo`/`r:qs`/`r:cs` 与 `diagrams` 关系（禁止仅用不校验命名空间的 `attr_val` local-name 模糊删 `r:*`）；保留安全内联 `w:drawing` 媒体，剥离 ActiveX/OLE/外链/VBA/批注。
-   - **脚注引用处理**：检查 `w:footnoteReference`/`endnoteReference`——若未保留 `footnotes.xml`/`endnotes.xml` 部件，不得留下悬空引用或悄悄删掉合同脚注后宣称无损，必须显式剥离并告警（或按 `T01` 决定保留范围）。
+   - **脚注引用处理（`T01` B3 裁决）**：检查 `w:footnoteReference`/`w:endnoteReference`——当剥离 `footnotes.xml`/`endnotes.xml` 部件时，**必须同步剥离固定区及页眉页脚内全部悬空引用并记录诊断告警**（Word 16.0 `OpenAndRepair=$false` 遇到悬空 `footnoteReference` 会报 `0x800A16A0`“文件可能已经损坏。”）。
    - **陈旧域与锚点整域分析（禁止按“目录/摘要”文字启发式替换）**：对 `prefix`/`suffix`/`header`/`footer` 中的 `fldSimple` 与 `fldChar begin/separate/end` 复杂域按完整指令与缓存整体解析；仅针对指向已切走正文区或丢失书签目标的旧 `TOC`/`REF`/`PAGEREF` 与悬空 `w:hyperlink/@w:anchor` 给出清晰诊断与清洗/解除选项（绝不留存看似正确的错误旧页码）。
 3. **固定区与页眉页脚字段位置扫描**：
    - 仅在固定区（`prefix`/`suffix`、表格单元格、页眉页脚、以及 `T01` 确认支持的 `w:txbxContent` 分支）**同一 story、同一段落、同一文本容器**内跨相邻 `w:t` 合并识别 `{{key}}`（不跨越超链接、`w:sdt`、既有域、单元格或嵌套文本框边界；`{{body}}` 除外）；
@@ -44,7 +44,7 @@
    - 检测并提示全角 `｛｛...｝｝` 与不能唯一映射为 ASCII key 的中文键（首版采用稳定 ASCII 机器键 + 中文显示标签）；单独识别母版中已存在的原生 `DOCPROPERTY` / core 属性域。
 4. **`shellHash` v2 与确定性 itemID**：
    - `compute_shell_hash` 升级：纳入净化后的 `prefix_xml` / `suffix_xml`、插槽边界、相关关系语义，并修正 `canonicalize_xml_for_shell_hash` 对 `xml:space="preserve"` 节点误 `trim()` 导致漏报有效空白变更的问题；排除易变编辑 ID 与用户业务实值；
-   - `build_custom_xml_parts` 新建模板时从 `template_id` SHA-256 确定性派生 itemID（替代随机 `Uuid::new_v4()`），刷新已有模板时继承原 itemID。
+   - `build_custom_xml_parts` 新建模板时从 `template_id` SHA-256 确定性派生 itemID（替代随机 `Uuid::new_v4()`），刷新已有模板时继承原 itemID；`scan_custom_xml_for_onedoc` 兼容扫描全部 `customXml/item*.xml`（支持 `item2->item1` 重编号、缺失 `encoding="UTF-8"` 与 WPS 剥离 `<ds:schemaRef/>`）。
 
 ---
 
@@ -66,7 +66,7 @@
 - **Last Green Command**：-
 - **Blocker**：-
 - **Next First Action**：等待 `E04-T01` Spike 裁决后，在 `template_pkg/` 新增 `body_regions.rs` 与 `field_markers.rs` 开始实施单插槽提取与净化扩展。
-- **Decisions**：`prefix`/`suffix` 必须在原始 `.dotx`/`.docx` 导入时提取；不从已坍缩成空 `<w:p/>` 的老库恢复；L1 绝不反向调用 L2 或前端 `imagePolicy`。
+- **Decisions**：`prefix`/`suffix` 必须在原始 `.dotx`/`.docx` 导入时提取；不从已坍缩成空 `<w:p/>` 的老库恢复；L1 绝不反向调用 L2 或前端 `imagePolicy`；按 `T01` 实测强制剥离悬空 `w:footnoteReference`/`w:endnoteReference`（防 Word `0x800A16A0`），并兼容 `customXml/item*.xml` 重编号与缺失 `encoding="UTF-8"`/`ds:schemaRef`。
 
 ## 6. 进度日志（追加写）
 
