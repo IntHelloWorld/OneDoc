@@ -10,143 +10,10 @@ import {
   within,
 } from "@testing-library/react";
 
-const mocks = vi.hoisted(() => {
-  const viewerInstances: Array<{
-    container: HTMLDivElement;
-    l10nArg: unknown;
-    currentScale: number;
-    currentScaleValue: string;
-    currentPageNumber: number;
-    docs: unknown[];
-    eventBus: {
-      listeners: Map<string, Set<(evt: Record<string, unknown>) => void>>;
-      on: (name: string, fn: (evt: Record<string, unknown>) => void) => void;
-      off: (name: string, fn: (evt: Record<string, unknown>) => void) => void;
-      dispatch: (name: string, evt: Record<string, unknown>) => void;
-    };
-  }> = [];
-
-  const getDocumentCalls: Array<{ url: string }> = [];
-  const dispatchedEvents: Array<{ name: string; detail: Record<string, unknown> }> = [];
-  const docLoadQueue: Array<{
-    promise: Promise<{
-      numPages: number;
-      loadingTask: { destroy: () => Promise<void> };
-    }>;
-  }> = [];
-
-  const convertFileSrc = vi.fn(
-    (p: string) => `http://asset.localhost/${encodeURIComponent(p)}`
-  );
-  const globalWorkerOptions = { workerSrc: "" };
-
-  const getDocument = vi.fn((opts: { url: string }) => {
-    getDocumentCalls.push(opts);
-    const queued = docLoadQueue.shift();
-    if (queued) {
-      return {
-        promise: queued.promise,
-        destroy: vi.fn(async () => {}),
-      };
-    }
-    return {
-      promise: Promise.resolve({
-        numPages: 3,
-        loadingTask: { destroy: vi.fn(async () => {}) },
-      }),
-      destroy: vi.fn(async () => {}),
-    };
-  });
-
-  const tauriState = {
-    isTauri: true,
-    renderProgressHandler: null as
-      | ((ev: Record<string, unknown>) => void)
-      | null,
-  };
-
-  const tauriMocks = {
-    isTauriRuntime: vi.fn(() => tauriState.isTauri),
-    getRenderEngines: vi.fn(async () => ({
-      available: true,
-      activeEngine: {
-        kind: "word",
-        displayName: "Microsoft Word",
-        version: "16.0.1",
-        isTruthGrade: true,
-        isDefaultDocxHost: true,
-      },
-      engines: [
-        {
-          kind: "word",
-          displayName: "Microsoft Word",
-          version: "16.0.1",
-          isTruthGrade: true,
-          isDefaultDocxHost: true,
-        },
-      ],
-      truthPreviewSupported: true,
-      circuitBroken: false,
-    })),
-    renderDocxPdf: vi.fn(async (_request: Record<string, unknown>) => ({
-      ok: true,
-      pdfPath: "C:\\temp\\truth-render.pdf",
-      cached: false,
-      engine: "word",
-      engineVersion: "16.0.1",
-      pages: 3,
-      durationMs: 1200,
-    })),
-    cancelRender: vi.fn(async () => ({
-      docKey: "doc",
-      cancelledQueued: false,
-      cancelledActive: false,
-    })),
-    subscribeRenderProgress: vi.fn(
-      async (cb: (ev: Record<string, unknown>) => void) => {
-        tauriState.renderProgressHandler = cb;
-        return () => {
-          if (tauriState.renderProgressHandler === cb) {
-            tauriState.renderProgressHandler = null;
-          }
-        };
-      }
-    ),
-    openLocalFile: vi.fn(async () => {}),
-    openExternalUrl: vi.fn(async () => {}),
-    readFileBase64: vi.fn(async () => btoa("PK\x03\x04mock-docx")),
-    compileOdPreviewBase64: vi.fn(async () => btoa("PK\x03\x04mock-od-docx")),
-  };
-
-  const approxMocks = {
-    renderAsync: vi.fn(async (_buf: ArrayBuffer, host: HTMLElement) => {
-      host.innerHTML =
-        '<div class="docx-wrapper"><section class="docx">Approx Page</section></div>';
-    }),
-    waitForDocxResources: vi.fn(async () => {}),
-    paginateDocxContainer: vi.fn(() => ({
-      pageCount: 2,
-      pageWidthPx: 794,
-    })),
-  };
-
-  return {
-    viewerInstances,
-    getDocumentCalls,
-    dispatchedEvents,
-    docLoadQueue,
-    convertFileSrc,
-    globalWorkerOptions,
-    getDocument,
-    tauriState,
-    tauriMocks,
-    approxMocks,
-  };
+vi.mock("@tauri-apps/api/core", async () => {
+  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
+  return { convertFileSrc: pdfViewerMocks.convertFileSrc };
 });
-
-vi.mock("@tauri-apps/api/core", () => ({
-  convertFileSrc: mocks.convertFileSrc,
-}));
 
 vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
   default: "/assets/pdf.worker.min.mjs",
@@ -154,168 +21,46 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 
 vi.mock("pdfjs-dist/web/pdf_viewer.css", () => ({}));
 
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: mocks.globalWorkerOptions,
-  getDocument: mocks.getDocument,
-}));
-
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => {
-  class MockEventBus {
-    listeners = new Map<string, Set<(evt: Record<string, unknown>) => void>>();
-
-    on(
-      name: string,
-      fn: (evt: Record<string, unknown>) => void,
-      options?: { once?: boolean }
-    ) {
-      let set = this.listeners.get(name);
-      if (!set) {
-        set = new Set();
-        this.listeners.set(name, set);
-      }
-      if (options?.once) {
-        const wrapper = (evt: Record<string, unknown>) => {
-          set?.delete(wrapper);
-          fn(evt);
-        };
-        set.add(wrapper);
-      } else {
-        set.add(fn);
-      }
-    }
-
-    off(name: string, fn: (evt: Record<string, unknown>) => void) {
-      this.listeners.get(name)?.delete(fn);
-    }
-
-    dispatch(name: string, evt: Record<string, unknown>) {
-      mocks.dispatchedEvents.push({ name, detail: evt });
-      const handlers = [...(this.listeners.get(name) ?? [])];
-      for (const h of handlers) {
-        h(evt);
-      }
-    }
-  }
-
-  class MockPDFLinkService {
-    setViewer() {}
-    setDocument() {}
-  }
-
-  class MockPDFFindController {
-    setDocument() {}
-  }
-
-  class MockGenericL10n {
-    lang: unknown;
-    constructor(lang: unknown) {
-      this.lang = lang;
-    }
-  }
-
-  class MockPDFViewer {
-    container: HTMLDivElement;
-    viewer: HTMLDivElement;
-    eventBus: MockEventBus;
-    currentScale = 1;
-    currentScaleValue = "page-width";
-    currentPageNumber = 1;
-    #l10nArg: unknown;
-    #docs: unknown[] = [];
-
-    constructor(opts: {
-      container: HTMLDivElement;
-      viewer: HTMLDivElement;
-      eventBus: MockEventBus;
-      l10n?: { lang: unknown };
-    }) {
-      if (getComputedStyle(opts.container).position !== "absolute") {
-        throw new Error("The container must be absolutely positioned.");
-      }
-      this.container = opts.container;
-      this.viewer = opts.viewer;
-      this.eventBus = opts.eventBus;
-      this.#l10nArg = opts.l10n?.lang;
-      mocks.viewerInstances.push({
-        container: opts.container,
-        l10nArg: this.#l10nArg,
-        currentScale: this.currentScale,
-        currentScaleValue: this.currentScaleValue,
-        currentPageNumber: this.currentPageNumber,
-        docs: this.#docs,
-        eventBus: opts.eventBus,
-      });
-    }
-
-    setDocument(doc: { numPages: number } | null) {
-      this.#docs.push(doc);
-      if (!doc) {
-        this.viewer.innerHTML = "";
-        return;
-      }
-      const pageEl = document.createElement("div");
-      pageEl.className = "page";
-      const canvas = document.createElement("canvas");
-      canvas.width = 600;
-      canvas.height = 800;
-      pageEl.appendChild(canvas);
-      this.viewer.replaceChildren(pageEl);
-
-      queueMicrotask(() => {
-        this.eventBus.dispatch("pagesinit", { source: this });
-        this.eventBus.dispatch("pagesloaded", {
-          source: this,
-          pagesCount: doc.numPages,
-        });
-      });
-    }
-  }
-
+vi.mock("pdfjs-dist", async () => {
+  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
   return {
-    EventBus: MockEventBus,
-    FindState: {
-      FOUND: 0,
-      NOT_FOUND: 1,
-      WRAPPED: 2,
-      PENDING: 3,
-    },
-    GenericL10n: MockGenericL10n,
-    PDFFindController: MockPDFFindController,
-    PDFLinkService: MockPDFLinkService,
-    PDFViewer: MockPDFViewer,
+    GlobalWorkerOptions: pdfViewerMocks.globalWorkerOptions,
+    getDocument: pdfViewerMocks.getDocument,
   };
 });
 
-vi.mock("docx-preview", () => ({
-  renderAsync: mocks.approxMocks.renderAsync,
-}));
+vi.mock("pdfjs-dist/web/pdf_viewer.mjs", async () => {
+  const { createPdfJsViewerModuleMock } = await import(
+    "./helpers/pdfViewerMocks"
+  );
+  return createPdfJsViewerModuleMock();
+});
 
-vi.mock("../../lib/paginator", () => ({
-  waitForDocxResources: mocks.approxMocks.waitForDocxResources,
-  paginateDocxContainer: mocks.approxMocks.paginateDocxContainer,
-}));
+vi.mock("docx-preview", async () => {
+  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
+  return { renderAsync: pdfViewerMocks.approxMocks.renderAsync };
+});
+
+vi.mock("../../lib/paginator", async () => {
+  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
+  return {
+    waitForDocxResources: pdfViewerMocks.approxMocks.waitForDocxResources,
+    paginateDocxContainer: pdfViewerMocks.approxMocks.paginateDocxContainer,
+  };
+});
 
 vi.mock("../../lib/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/tauri")>();
-  return {
-    ...actual,
-    isTauriRuntime: mocks.tauriMocks.isTauriRuntime,
-    getRenderEngines: mocks.tauriMocks.getRenderEngines,
-    renderDocxPdf: mocks.tauriMocks.renderDocxPdf,
-    cancelRender: mocks.tauriMocks.cancelRender,
-    subscribeRenderProgress: mocks.tauriMocks.subscribeRenderProgress,
-    openLocalFile: mocks.tauriMocks.openLocalFile,
-    openExternalUrl: mocks.tauriMocks.openExternalUrl,
-    readFileBase64: mocks.tauriMocks.readFileBase64,
-    compileOdPreviewBase64: mocks.tauriMocks.compileOdPreviewBase64,
-  };
+  const { createTauriModuleMock } = await import("./helpers/pdfViewerMocks");
+  return createTauriModuleMock(actual);
 });
 
 vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/tauri/runtime")>();
+  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
   return {
     ...actual,
-    isTauriRuntime: mocks.tauriMocks.isTauriRuntime,
+    isTauriRuntime: pdfViewerMocks.tauriMocks.isTauriRuntime,
   };
 });
 
@@ -327,25 +72,16 @@ import { DocxPreviewPane } from "../docx/DocxPreviewPane";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { TitleBar } from "../titlebar/TitleBar";
+import { pdfViewerMocks, resetPdfViewerMocks } from "./helpers/pdfViewerMocks";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
-function resetMocksAndStore() {
-  vi.clearAllMocks();
-  localStorage.removeItem("onedoc.renderEnginePreference.v1");
-  mocks.tauriState.isTauri = true;
-  mocks.viewerInstances.length = 0;
-  mocks.getDocumentCalls.length = 0;
-  mocks.dispatchedEvents.length = 0;
-  mocks.docLoadQueue.length = 0;
+beforeEach(() => {
+  resetPdfViewerMocks();
   useAppStore.setState(
     { ...INITIAL_STORE_STATE, renderEnginePreference: "auto" },
     true
   );
-}
-
-beforeEach(() => {
-  resetMocksAndStore();
 });
 
 afterEach(() => {
@@ -353,10 +89,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
+describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () => {
   it("configures offline PDF.js worker, resolves local paths via convertFileSrc, and double-buffers swaps", async () => {
-    expect(mocks.globalWorkerOptions.workerSrc).toBe("/assets/pdf.worker.min.mjs");
-    expect(mocks.globalWorkerOptions.workerSrc).not.toMatch(/^https?:/i);
+    expect(pdfViewerMocks.globalWorkerOptions.workerSrc).toBe(
+      "/assets/pdf.worker.min.mjs"
+    );
+    expect(pdfViewerMocks.globalWorkerOptions.workerSrc).not.toMatch(
+      /^https?:/i
+    );
 
     let resolveSecond!: (doc: {
       numPages: number;
@@ -369,7 +109,7 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       resolveSecond = res;
     });
     const firstDestroy = vi.fn(async () => {});
-    mocks.docLoadQueue.push(
+    pdfViewerMocks.docLoadQueue.push(
       {
         promise: Promise.resolve({
           numPages: 2,
@@ -401,15 +141,19 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       expect(onPagesCountChange).toHaveBeenLastCalledWith(2);
     });
 
-    expect(mocks.convertFileSrc).toHaveBeenCalledWith("C:\\docs\\first.pdf");
-    expect(mocks.getDocumentCalls[0].url).toBe(
+    expect(pdfViewerMocks.convertFileSrc).toHaveBeenCalledWith(
+      "C:\\docs\\first.pdf"
+    );
+    expect(pdfViewerMocks.getDocumentCalls[0].url).toBe(
       "http://asset.localhost/C%3A%5Cdocs%5Cfirst.pdf"
     );
-    expect(mocks.viewerInstances).toHaveLength(2);
-    expect(mocks.viewerInstances[0].l10nArg).toBeUndefined();
+    expect(pdfViewerMocks.viewerInstances).toHaveLength(2);
+    expect(pdfViewerMocks.viewerInstances[0].l10nArg).toBeUndefined();
 
     // First slot (index 0) holds first.pdf visually active while second.pdf loads on standby slot (index 1).
-    const surface = container.querySelector<HTMLDivElement>(".onedoc-pdf-surface");
+    const surface = container.querySelector<HTMLDivElement>(
+      ".onedoc-pdf-surface"
+    );
     expect(surface?.getAttribute("data-active-slot")).toBe("0");
     const slots = container.querySelectorAll<HTMLDivElement>(".onedoc-pdf-slot");
     expect(slots).toHaveLength(2);
@@ -452,160 +196,10 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
     expect(slots[1].style.opacity).toBe("1");
     expect(slots[0].style.opacity).toBe("0");
 
-    const findDispatch = mocks.dispatchedEvents.find(
+    const findDispatch = pdfViewerMocks.dispatchedEvents.find(
       (e) => e.name === "find" && e.detail.query === "关键词"
     );
     expect(findDispatch).toBeDefined();
-  });
-
-  it("LiveOdDocxPreview debounces background truth render (1500ms), skips while agent runs, and degrades cleanly when engine missing", async () => {
-    vi.useFakeTimers();
-
-    const doc: DocDocument = {
-      id: "doc-1",
-      title: "测试文档",
-      styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
-      updatedAt: "2026-12-05T00:00:00Z",
-      blocks: [
-        { id: "toc_1", type: "toc", title: "目录", maxLevel: 3 },
-        {
-          id: "p_1",
-          type: "paragraph",
-          runs: [{ text: "正文内容" }],
-        },
-      ],
-    };
-
-    const props = {
-      visible: false,
-      doc,
-      odDocXml: "<document><p id='p_1'>正文内容</p></document>",
-      activeStyle: BUILTIN_STYLE_PRESETS[0],
-      odPath: "C:\\ws\\report.od",
-      workspacePath: "C:\\ws",
-      fileName: "report.od",
-      docContentVersion: 1,
-      styleVersion: 1,
-      odAssets: {},
-      isAgentRunning: true,
-      corruptError: null,
-      onSwitchToSource: vi.fn(),
-    };
-
-    const { rerender } = render(<LiveOdDocxPreview {...props} />);
-
-    // Must not start background truth render while agent is actively streaming edits.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2500);
-    });
-    expect(mocks.tauriMocks.renderDocxPdf).not.toHaveBeenCalled();
-
-    // Stop agent -> schedules 1500ms background idle debounce.
-    rerender(<LiveOdDocxPreview {...props} isAgentRunning={false} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1400);
-    });
-    expect(mocks.tauriMocks.renderDocxPdf).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(1);
-    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledWith(
-      expect.objectContaining({
-        docKey: "od:C:\\ws\\report.od",
-        markup: "final",
-        fields: "toc",
-      })
-    );
-
-    vi.useRealTimers();
-    await waitFor(() => {
-      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-    });
-
-    // Unavailable engines degrade smoothly to approx fallback ("近似预览").
-    cleanup();
-    mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-      available: false,
-      engines: [],
-      truthPreviewSupported: false,
-      circuitBroken: false,
-      fallbackHint: "未检测到本地 Word 或 LibreOffice，已切换近似预览",
-    } as never);
-
-    try {
-      render(
-        <LiveOdDocxPreview {...props} visible={true} isAgentRunning={false} />
-      );
-      await waitFor(() => {
-        expect(screen.getByText("近似预览")).toBeTruthy();
-      });
-      expect(
-        screen.getByText(/未检测到本地 Word 或 LibreOffice，已切换近似预览/)
-      ).toBeTruthy();
-    } finally {
-      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-        available: true,
-        activeEngine: {
-          kind: "word",
-          displayName: "Microsoft Word",
-          version: "16.0.1",
-          isTruthGrade: true,
-          isDefaultDocxHost: true,
-        },
-        engines: [
-          {
-            kind: "word",
-            displayName: "Microsoft Word",
-            version: "16.0.1",
-            isTruthGrade: true,
-            isDefaultDocxHost: true,
-          },
-        ],
-        truthPreviewSupported: true,
-        circuitBroken: false,
-      });
-    }
-  });
-
-  it("DocxPreviewPane defaults to truth render with fields='none' and opens external files via openLocalFile", async () => {
-    render(
-      <DocxPreviewPane
-        filePath={"C:\\ws\\contract.docx"}
-        fileName="contract.docx"
-      />
-    );
-
-    await waitFor(() => {
-      expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledWith(
-        expect.objectContaining({
-          docKey: "docx:C:\\ws\\contract.docx",
-          docxPath: "C:\\ws\\contract.docx",
-          markup: "final",
-          fields: "none",
-        })
-      );
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByText("在 Word 中打开"));
-    await waitFor(() => {
-      expect(mocks.tauriMocks.openLocalFile).toHaveBeenCalledWith(
-        "C:\\ws\\contract.docx"
-      );
-    });
-    expect(mocks.tauriMocks.openExternalUrl).not.toHaveBeenCalled();
-
-    // Switching manually to approximate fallback invokes docx-preview paginator.
-    fireEvent.click(screen.getByText("近似"));
-    await waitFor(() => {
-      expect(screen.getByText("近似预览")).toBeTruthy();
-      expect(mocks.approxMocks.renderAsync).toHaveBeenCalledTimes(1);
-    });
   });
 
   it("PdfPreviewPane renders PdfJsSurface, wires search/actions, and omits parsePdfPages plain text cards", async () => {
@@ -630,7 +224,7 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
 
     await waitFor(() => {
       expect(
-        mocks.dispatchedEvents.some(
+        pdfViewerMocks.dispatchedEvents.some(
           (e) => e.name === "find" && e.detail.query === "字体"
         )
       ).toBe(true);
@@ -638,15 +232,18 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
 
     // Simulate PDF.js find match count update and verify counter UI + next/prev dispatch.
     act(() => {
-      mocks.viewerInstances[0].eventBus.dispatch("updatefindmatchescount", {
-        matchesCount: { current: 2, total: 5 },
-      });
+      pdfViewerMocks.viewerInstances[0].eventBus.dispatch(
+        "updatefindmatchescount",
+        {
+          matchesCount: { current: 2, total: 5 },
+        }
+      );
     });
     expect(screen.getByText("2/5")).toBeTruthy();
 
     fireEvent.click(screen.getByTitle("下一匹配"));
     expect(
-      mocks.dispatchedEvents.some(
+      pdfViewerMocks.dispatchedEvents.some(
         (e) =>
           e.name === "find" &&
           e.detail.type === "again" &&
@@ -654,14 +251,18 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       )
     ).toBe(true);
 
-    fireEvent.click(screen.getByTitle("将此 PDF 引用为右侧 AI Agent 的参考资料"));
+    fireEvent.click(
+      screen.getByTitle("将此 PDF 引用为右侧 AI Agent 的参考资料")
+    );
     expect(attachContextFile).toHaveBeenCalledWith({
       path: "C:\\ws\\spec.pdf",
       name: "spec.pdf",
       kind: "pdf",
     });
 
-    fireEvent.click(screen.getByTitle("将 PDF 提取文本导入为可编辑的 OneDoc 文档"));
+    fireEvent.click(
+      screen.getByTitle("将 PDF 提取文本导入为可编辑的 OneDoc 文档")
+    );
     expect(importPdfAsEditableOd).toHaveBeenCalledWith({
       filePath: "C:\\ws\\spec.pdf",
       fileName: "spec.pdf",
@@ -688,257 +289,6 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
 
     fireEvent.click(screen.getByText("页面"));
     expect(setViewMode).toHaveBeenCalledWith("docx_preview");
-  });
-
-  it("LiveOdDocxPreview clears stale truthError on switch back and gates surface reloads via pdfVisualNonce", async () => {
-    const doc: DocDocument = {
-      id: "doc-err",
-      title: "容错测试",
-      styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
-      updatedAt: "2026-12-05T00:00:00Z",
-      blocks: [
-        {
-          id: "p_1",
-          type: "paragraph",
-          runs: [{ text: "测试段落" }],
-        },
-      ],
-    };
-
-    const failingPromise = Promise.reject(new Error("Corrupt PDF cache"));
-    failingPromise.catch(() => {});
-    mocks.docLoadQueue.push({ promise: failingPromise });
-
-    render(
-      <LiveOdDocxPreview
-        visible={true}
-        doc={doc}
-        odDocXml="<document><p id='p_1'>测试段落</p></document>"
-        activeStyle={BUILTIN_STYLE_PRESETS[0]}
-        odPath={"C:\\ws\\retry.od"}
-        workspacePath={"C:\\ws"}
-        fileName="retry.od"
-        docContentVersion={1}
-        styleVersion={1}
-        odAssets={{}}
-        isAgentRunning={false}
-        corruptError={null}
-        onSwitchToSource={vi.fn()}
-      />
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("近似预览")).toBeTruthy();
-      expect(screen.getByText(/Corrupt PDF cache/)).toBeTruthy();
-    });
-    expect(mocks.getDocumentCalls).toHaveLength(1);
-
-    // Clicking "真值" clears stale error and reloads cleanly once after renderDocxPdf resolves.
-    fireEvent.click(screen.getByText("真值"));
-    await waitFor(() => {
-      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-    });
-    expect(screen.queryByText(/Corrupt PDF cache/)).toBeNull();
-    expect(mocks.getDocumentCalls).toHaveLength(2);
-
-    // Triggering Refresh must NOT reload the old PDF before renderDocxPdf resolves.
-    let resolveSlowRefresh!: (val: {
-      ok: boolean;
-      pdfPath: string;
-      cached: boolean;
-      engine: string;
-      engineVersion: string;
-      pages: number;
-      durationMs: number;
-    }) => void;
-    mocks.tauriMocks.renderDocxPdf.mockImplementationOnce(
-      () =>
-        new Promise((res) => {
-          resolveSlowRefresh = res as typeof resolveSlowRefresh;
-        })
-    );
-
-    fireEvent.click(screen.getByTitle("立即重新渲染页面预览"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(mocks.getDocumentCalls).toHaveLength(2);
-
-    await act(async () => {
-      resolveSlowRefresh({
-        ok: true,
-        pdfPath: "C:\\temp\\truth-render.pdf",
-        cached: false,
-        engine: "word",
-        engineVersion: "16.0.1",
-        pages: 3,
-        durationMs: 900,
-      });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    await waitFor(() => {
-      expect(mocks.getDocumentCalls).toHaveLength(3);
-    });
-  });
-
-  it("DocxPreviewPane falls back to approx on PdfJsSurface error, recovers on toggle, and hides toggle when engines unavailable", async () => {
-    const failingPromise = Promise.reject(new Error("Asset protocol blocked"));
-    failingPromise.catch(() => {});
-    mocks.docLoadQueue.push({ promise: failingPromise });
-
-    render(
-      <DocxPreviewPane
-        filePath={"C:\\ws\\broken.docx"}
-        fileName="broken.docx"
-      />
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("近似预览")).toBeTruthy();
-      expect(screen.getByText(/Asset protocol blocked/)).toBeTruthy();
-      expect(mocks.approxMocks.renderAsync).toHaveBeenCalledTimes(1);
-    });
-
-    // Engines are available, so user can retry returning to truth mode cleanly.
-    fireEvent.click(screen.getByText("真值"));
-    await waitFor(() => {
-      expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-    });
-    expect(screen.queryByText(/Asset protocol blocked/)).toBeNull();
-
-    // When no truth engines are available, the truth/approx toggle must be hidden.
-    cleanup();
-    mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-      available: false,
-      engines: [],
-      truthPreviewSupported: false,
-      circuitBroken: false,
-      fallbackHint: "未检测到本地 Office 引擎",
-    } as never);
-
-    try {
-      render(
-        <DocxPreviewPane
-          filePath={"C:\\ws\\no-engine.docx"}
-          fileName="no-engine.docx"
-        />
-      );
-      await waitFor(() => {
-        expect(screen.getByText("近似预览")).toBeTruthy();
-      });
-      expect(screen.queryByText("真值")).toBeNull();
-      expect(screen.queryByText("近似")).toBeNull();
-    } finally {
-      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-        available: true,
-        activeEngine: {
-          kind: "word",
-          displayName: "Microsoft Word",
-          version: "16.0.1",
-          isTruthGrade: true,
-          isDefaultDocxHost: true,
-        },
-        engines: [
-          {
-            kind: "word",
-            displayName: "Microsoft Word",
-            version: "16.0.1",
-            isTruthGrade: true,
-            isDefaultDocxHost: true,
-          },
-        ],
-        truthPreviewSupported: true,
-        circuitBroken: false,
-      });
-    }
-  });
-
-  it("LiveOdDocxPreview forwards activeNativeTemplate + headingNumberingMode and invalidates truth cache on switch", async () => {
-    const corpProfile = {
-      ...BUILTIN_STYLE_PRESETS[0],
-      id: "tpl-corp-preview",
-      name: "企业模板",
-    };
-    const nativeEntry = {
-      id: "tpl-corp-preview",
-      name: "企业模板",
-      description: "Corp dotx",
-      category: "custom" as const,
-      shellHash: "hash-corp-1",
-      sourceKind: "external_dotx" as const,
-      profile: corpProfile,
-      roleMap: { body: "Normal", h1: "Heading1" },
-      fonts: ["仿宋"],
-      warnings: [],
-      doubleNumbering: {
-        hasNativeHeadingNumbering: true,
-        affectedRoles: [],
-        recommendedChoice: "native" as const,
-        summary: "h1 native",
-      },
-    };
-    const baseProps = {
-      visible: true,
-      doc: {
-        id: "doc-dotx-preview",
-        title: "Dotx Preview",
-        styleProfileId: corpProfile.id,
-        updatedAt: "2026-12-05T00:00:00Z",
-        blocks: [
-          { id: "h1", type: "heading" as const, level: 1 as const, text: "章节", numbered: true },
-        ],
-      },
-      odDocXml: "<document><heading level=\"1\">章节</heading></document>",
-      activeStyle: corpProfile,
-      activeNativeTemplate: nativeEntry,
-      odPath: "C:\\ws\\corp.od",
-      workspacePath: "C:\\ws",
-      fileName: "corp.od",
-      docContentVersion: 1,
-      styleVersion: 1,
-      odAssets: {},
-      isAgentRunning: false,
-      corruptError: null,
-      onSwitchToSource: vi.fn(),
-    };
-
-    const { rerender } = render(<LiveOdDocxPreview {...baseProps} />);
-    await waitFor(() => {
-      expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(1);
-    });
-    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        nativeTemplateId: "tpl-corp-preview",
-        headingNumberingMode: "native",
-      })
-    );
-
-    const updatedEntry = {
-      ...nativeEntry,
-      doubleNumbering: {
-        ...nativeEntry.doubleNumbering,
-        recommendedChoice: "suppress" as const,
-      },
-    };
-    rerender(
-      <LiveOdDocxPreview
-        {...baseProps}
-        activeNativeTemplate={updatedEntry}
-        styleVersion={2}
-      />
-    );
-    await waitFor(() => {
-      expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(2);
-    });
-    expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        nativeTemplateId: "tpl-corp-preview",
-        headingNumberingMode: "suppress",
-      })
-    );
   });
 
   it("PdfPreviewPane renders adaptive search container with bordered match counter and DocxPreviewPane defers duplicate fileName below 1080px", async () => {
@@ -968,222 +318,6 @@ describe("PdfJsSurface & Preview Panes (E01-T05)", () => {
       'span[title="external-sample.docx"]'
     ) as HTMLElement;
     expect(fileLabel.className).toContain("@min-[1080px]:inline");
-  });
-
-  it("allows selecting Word/WPS/LibreOffice engines in DocxPreviewPane & LiveOdDocxPreview and opening in chosen external app", async () => {
-    const multiEngineStatus = {
-      available: true,
-      activeEngine: {
-        kind: "word",
-        displayName: "Microsoft Word",
-        version: "16.0.1",
-        isTruthGrade: true,
-        isDefaultDocxHost: true,
-      },
-      engines: [
-        {
-          kind: "word",
-          displayName: "Microsoft Word",
-          version: "16.0.1",
-          isTruthGrade: true,
-          isDefaultDocxHost: true,
-        },
-        {
-          kind: "wps",
-          displayName: "WPS Office",
-          version: "12.1.0",
-          isTruthGrade: true,
-          isDefaultDocxHost: false,
-        },
-      ],
-      truthPreviewSupported: true,
-      circuitBroken: false,
-    };
-    const rectSpy = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        top: 40,
-        left: 120,
-        right: 260,
-        bottom: 72,
-        width: 140,
-        height: 32,
-        x: 120,
-        y: 40,
-        toJSON: () => ({}),
-      });
-    mocks.tauriMocks.getRenderEngines.mockResolvedValue(
-      multiEngineStatus as never
-    );
-
-    try {
-      const { unmount } = render(
-        <DocxPreviewPane
-          filePath={"C:\\ws\\multi.docx"}
-          fileName="multi.docx"
-        />
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-      });
-
-      // Open external split menu -> LibreOffice is disabled (uninstalled), WPS opens via app="wps".
-      fireEvent.click(screen.getByLabelText("选择外部打开方式"));
-      const menu = await screen.findByRole("menu", { name: "外部打开方式" });
-      expect(menu).toBeTruthy();
-      const loItem = screen
-        .getByText("LibreOffice")
-        .closest("button") as HTMLButtonElement;
-      expect(loItem.disabled).toBe(true);
-
-      fireEvent.click(screen.getByText("WPS Office"));
-      await waitFor(() => {
-        expect(mocks.tauriMocks.openLocalFile).toHaveBeenCalledWith(
-          "C:\\ws\\multi.docx",
-          "wps"
-        );
-      });
-
-      // Switch truth rendering engine from auto (Word) to WPS -> persists in store & passes engine="wps".
-      mocks.tauriMocks.renderDocxPdf.mockResolvedValueOnce({
-        ok: true,
-        pdfPath: "C:\\temp\\wps-render.pdf",
-        cached: false,
-        engine: "wps",
-        engineVersion: "12.1.0",
-        pages: 3,
-        durationMs: 800,
-      });
-
-      fireEvent.click(screen.getByText("Word 16 · 1.2s"));
-      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
-      fireEvent.click(screen.getByText("WPS Office"));
-
-      await waitFor(() => {
-        expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            docKey: "docx:C:\\ws\\multi.docx",
-            engine: "wps",
-          })
-        );
-      });
-      await waitFor(() => {
-        expect(screen.getByText("WPS · 0.8s")).toBeTruthy();
-      });
-      expect(useAppStore.getState().renderEnginePreference).toBe("wps");
-
-      // Switch back to system default -> omits explicit engine field.
-      fireEvent.click(screen.getByText("WPS · 0.8s"));
-      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
-      fireEvent.click(screen.getByText("跟随系统默认"));
-
-      await waitFor(() => {
-        const lastCall = mocks.tauriMocks.renderDocxPdf.mock.calls.at(-1)?.[0];
-        expect(lastCall).toBeTruthy();
-        expect("engine" in (lastCall ?? {})).toBe(false);
-      });
-      expect(useAppStore.getState().renderEnginePreference).toBe("auto");
-
-      unmount();
-
-      // Verify LiveOdDocxPreview also exposes engine selection and forwards LibreOffice when installed.
-      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-        ...multiEngineStatus,
-        engines: [
-          ...multiEngineStatus.engines,
-          {
-            kind: "libreOffice",
-            displayName: "LibreOffice",
-            version: "24.8",
-            isTruthGrade: false,
-            isDefaultDocxHost: false,
-          },
-        ],
-      } as never);
-
-      const doc: DocDocument = {
-        id: "doc-engine-switch",
-        title: "引擎切换测试",
-        styleProfileId: BUILTIN_STYLE_PRESETS[0].id,
-        updatedAt: "2026-12-05T00:00:00Z",
-        blocks: [
-          { id: "p1", type: "paragraph", runs: [{ text: "正文" }] },
-        ],
-      };
-
-      render(
-        <LiveOdDocxPreview
-          visible={true}
-          doc={doc}
-          odDocXml="<document><p id='p1'>正文</p></document>"
-          activeStyle={BUILTIN_STYLE_PRESETS[0]}
-          odPath={"C:\\ws\\switch.od"}
-          workspacePath={"C:\\ws"}
-          fileName="switch.od"
-          docContentVersion={1}
-          styleVersion={1}
-          odAssets={{}}
-          isAgentRunning={false}
-          corruptError={null}
-          onSwitchToSource={vi.fn()}
-        />
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("Word 16 · 1.2s")).toBeTruthy();
-      });
-
-      mocks.tauriMocks.renderDocxPdf.mockResolvedValueOnce({
-        ok: true,
-        pdfPath: "C:\\temp\\lo-render.pdf",
-        cached: false,
-        engine: "libreOffice",
-        engineVersion: "24.8",
-        pages: 2,
-        durationMs: 1500,
-      });
-
-      fireEvent.click(screen.getByText("Word 16 · 1.2s"));
-      await screen.findByRole("menu", { name: "选择真值渲染引擎" });
-      fireEvent.click(screen.getByText("LibreOffice"));
-
-      await waitFor(() => {
-        expect(mocks.tauriMocks.renderDocxPdf).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            docKey: "od:C:\\ws\\switch.od",
-            engine: "libreOffice",
-          })
-        );
-      });
-      await waitFor(() => {
-        expect(screen.getByText("LibreOffice · 1.5s")).toBeTruthy();
-      });
-      expect(useAppStore.getState().renderEnginePreference).toBe("libreOffice");
-    } finally {
-      rectSpy.mockRestore();
-      mocks.tauriMocks.getRenderEngines.mockResolvedValue({
-        available: true,
-        activeEngine: {
-          kind: "word",
-          displayName: "Microsoft Word",
-          version: "16.0.1",
-          isTruthGrade: true,
-          isDefaultDocxHost: true,
-        },
-        engines: [
-          {
-            kind: "word",
-            displayName: "Microsoft Word",
-            version: "16.0.1",
-            isTruthGrade: true,
-            isDefaultDocxHost: true,
-          },
-        ],
-        truthPreviewSupported: true,
-        circuitBroken: false,
-      });
-    }
   });
 
   it("center preview toolbars isolate left overflow, allow engine badge shrinking, and compact labels on narrow widths", async () => {

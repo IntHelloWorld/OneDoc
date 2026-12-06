@@ -1,0 +1,299 @@
+import { vi } from "vitest";
+
+export interface MockViewerInstance {
+  container: HTMLDivElement;
+  l10nArg: unknown;
+  currentScale: number;
+  currentScaleValue: string;
+  currentPageNumber: number;
+  docs: unknown[];
+  eventBus: {
+    listeners: Map<string, Set<(evt: Record<string, unknown>) => void>>;
+    on: (name: string, fn: (evt: Record<string, unknown>) => void) => void;
+    off: (name: string, fn: (evt: Record<string, unknown>) => void) => void;
+    dispatch: (name: string, evt: Record<string, unknown>) => void;
+  };
+}
+
+export interface QueuedPdfDocLoad {
+  promise: Promise<{
+    numPages: number;
+    loadingTask: { destroy: () => Promise<void> };
+  }>;
+}
+
+export function createDefaultRenderEnginesStatus() {
+  return {
+    available: true,
+    activeEngine: {
+      kind: "word",
+      displayName: "Microsoft Word",
+      version: "16.0.1",
+      isTruthGrade: true,
+      isDefaultDocxHost: true,
+    },
+    engines: [
+      {
+        kind: "word",
+        displayName: "Microsoft Word",
+        version: "16.0.1",
+        isTruthGrade: true,
+        isDefaultDocxHost: true,
+      },
+    ],
+    truthPreviewSupported: true,
+    circuitBroken: false,
+  };
+}
+
+function createPdfViewerMocks() {
+  const viewerInstances: MockViewerInstance[] = [];
+  const getDocumentCalls: Array<{ url: string }> = [];
+  const dispatchedEvents: Array<{
+    name: string;
+    detail: Record<string, unknown>;
+  }> = [];
+  const docLoadQueue: QueuedPdfDocLoad[] = [];
+
+  const convertFileSrc = vi.fn(
+    (p: string) => `http://asset.localhost/${encodeURIComponent(p)}`
+  );
+  const globalWorkerOptions = { workerSrc: "" };
+
+  const getDocument = vi.fn((opts: { url: string }) => {
+    getDocumentCalls.push(opts);
+    const queued = docLoadQueue.shift();
+    if (queued) {
+      return {
+        promise: queued.promise,
+        destroy: vi.fn(async () => {}),
+      };
+    }
+    return {
+      promise: Promise.resolve({
+        numPages: 3,
+        loadingTask: { destroy: vi.fn(async () => {}) },
+      }),
+      destroy: vi.fn(async () => {}),
+    };
+  });
+
+  const tauriState = {
+    isTauri: true,
+    renderProgressHandler: null as
+      | ((ev: Record<string, unknown>) => void)
+      | null,
+  };
+
+  const tauriMocks = {
+    isTauriRuntime: vi.fn(() => tauriState.isTauri),
+    getRenderEngines: vi.fn(async () => createDefaultRenderEnginesStatus()),
+    renderDocxPdf: vi.fn(async (_request: Record<string, unknown>) => ({
+      ok: true,
+      pdfPath: "C:\\temp\\truth-render.pdf",
+      cached: false,
+      engine: "word",
+      engineVersion: "16.0.1",
+      pages: 3,
+      durationMs: 1200,
+    })),
+    cancelRender: vi.fn(async () => ({
+      docKey: "doc",
+      cancelledQueued: false,
+      cancelledActive: false,
+    })),
+    subscribeRenderProgress: vi.fn(
+      async (cb: (ev: Record<string, unknown>) => void) => {
+        tauriState.renderProgressHandler = cb;
+        return () => {
+          if (tauriState.renderProgressHandler === cb) {
+            tauriState.renderProgressHandler = null;
+          }
+        };
+      }
+    ),
+    openLocalFile: vi.fn(async () => {}),
+    openExternalUrl: vi.fn(async () => {}),
+    readFileBase64: vi.fn(async () => btoa("PK\x03\x04mock-docx")),
+    compileOdPreviewBase64: vi.fn(async () => btoa("PK\x03\x04mock-od-docx")),
+  };
+
+  const approxMocks = {
+    renderAsync: vi.fn(async (_buf: ArrayBuffer, host: HTMLElement) => {
+      host.innerHTML =
+        '<div class="docx-wrapper"><section class="docx">Approx Page</section></div>';
+    }),
+    waitForDocxResources: vi.fn(async () => {}),
+    paginateDocxContainer: vi.fn(() => ({
+      pageCount: 2,
+      pageWidthPx: 794,
+    })),
+  };
+
+  return {
+    viewerInstances,
+    getDocumentCalls,
+    dispatchedEvents,
+    docLoadQueue,
+    convertFileSrc,
+    globalWorkerOptions,
+    getDocument,
+    tauriState,
+    tauriMocks,
+    approxMocks,
+  };
+}
+
+export const pdfViewerMocks = createPdfViewerMocks();
+
+export function resetPdfViewerMocks(): void {
+  vi.clearAllMocks();
+  localStorage.removeItem("onedoc.renderEnginePreference.v1");
+  pdfViewerMocks.tauriState.isTauri = true;
+  pdfViewerMocks.viewerInstances.length = 0;
+  pdfViewerMocks.getDocumentCalls.length = 0;
+  pdfViewerMocks.dispatchedEvents.length = 0;
+  pdfViewerMocks.docLoadQueue.length = 0;
+}
+
+export function createPdfJsViewerModuleMock() {
+  class MockEventBus {
+    listeners = new Map<string, Set<(evt: Record<string, unknown>) => void>>();
+
+    on(
+      name: string,
+      fn: (evt: Record<string, unknown>) => void,
+      options?: { once?: boolean }
+    ) {
+      let set = this.listeners.get(name);
+      if (!set) {
+        set = new Set();
+        this.listeners.set(name, set);
+      }
+      if (options?.once) {
+        const wrapper = (evt: Record<string, unknown>) => {
+          set?.delete(wrapper);
+          fn(evt);
+        };
+        set.add(wrapper);
+      } else {
+        set.add(fn);
+      }
+    }
+
+    off(name: string, fn: (evt: Record<string, unknown>) => void) {
+      this.listeners.get(name)?.delete(fn);
+    }
+
+    dispatch(name: string, evt: Record<string, unknown>) {
+      pdfViewerMocks.dispatchedEvents.push({ name, detail: evt });
+      const handlers = [...(this.listeners.get(name) ?? [])];
+      for (const h of handlers) {
+        h(evt);
+      }
+    }
+  }
+
+  class MockPDFLinkService {
+    setViewer() {}
+    setDocument() {}
+  }
+
+  class MockPDFFindController {
+    setDocument() {}
+  }
+
+  class MockGenericL10n {
+    lang: unknown;
+    constructor(lang: unknown) {
+      this.lang = lang;
+    }
+  }
+
+  class MockPDFViewer {
+    container: HTMLDivElement;
+    viewer: HTMLDivElement;
+    eventBus: MockEventBus;
+    currentScale = 1;
+    currentScaleValue = "page-width";
+    currentPageNumber = 1;
+    #l10nArg: unknown;
+    #docs: unknown[] = [];
+
+    constructor(opts: {
+      container: HTMLDivElement;
+      viewer: HTMLDivElement;
+      eventBus: MockEventBus;
+      l10n?: { lang: unknown };
+    }) {
+      if (getComputedStyle(opts.container).position !== "absolute") {
+        throw new Error("The container must be absolutely positioned.");
+      }
+      this.container = opts.container;
+      this.viewer = opts.viewer;
+      this.eventBus = opts.eventBus;
+      this.#l10nArg = opts.l10n?.lang;
+      pdfViewerMocks.viewerInstances.push({
+        container: opts.container,
+        l10nArg: this.#l10nArg,
+        currentScale: this.currentScale,
+        currentScaleValue: this.currentScaleValue,
+        currentPageNumber: this.currentPageNumber,
+        docs: this.#docs,
+        eventBus: opts.eventBus,
+      });
+    }
+
+    setDocument(doc: { numPages: number } | null) {
+      this.#docs.push(doc);
+      if (!doc) {
+        this.viewer.innerHTML = "";
+        return;
+      }
+      const pageEl = document.createElement("div");
+      pageEl.className = "page";
+      const canvas = document.createElement("canvas");
+      canvas.width = 600;
+      canvas.height = 800;
+      pageEl.appendChild(canvas);
+      this.viewer.replaceChildren(pageEl);
+
+      queueMicrotask(() => {
+        this.eventBus.dispatch("pagesinit", { source: this });
+        this.eventBus.dispatch("pagesloaded", {
+          source: this,
+          pagesCount: doc.numPages,
+        });
+      });
+    }
+  }
+
+  return {
+    EventBus: MockEventBus,
+    FindState: {
+      FOUND: 0,
+      NOT_FOUND: 1,
+      WRAPPED: 2,
+      PENDING: 3,
+    },
+    GenericL10n: MockGenericL10n,
+    PDFFindController: MockPDFFindController,
+    PDFLinkService: MockPDFLinkService,
+    PDFViewer: MockPDFViewer,
+  };
+}
+
+export function createTauriModuleMock<T extends object>(actual: T) {
+  return {
+    ...actual,
+    isTauriRuntime: pdfViewerMocks.tauriMocks.isTauriRuntime,
+    getRenderEngines: pdfViewerMocks.tauriMocks.getRenderEngines,
+    renderDocxPdf: pdfViewerMocks.tauriMocks.renderDocxPdf,
+    cancelRender: pdfViewerMocks.tauriMocks.cancelRender,
+    subscribeRenderProgress: pdfViewerMocks.tauriMocks.subscribeRenderProgress,
+    openLocalFile: pdfViewerMocks.tauriMocks.openLocalFile,
+    openExternalUrl: pdfViewerMocks.tauriMocks.openExternalUrl,
+    readFileBase64: pdfViewerMocks.tauriMocks.readFileBase64,
+    compileOdPreviewBase64: pdfViewerMocks.tauriMocks.compileOdPreviewBase64,
+  };
+}
