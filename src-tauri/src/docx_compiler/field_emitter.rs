@@ -1,7 +1,10 @@
 use super::deliverable_props::is_onedoc_internal_prop;
 use super::field_xml::transform_xml_fragment_inner;
 use crate::common::crypto::sha256_hex;
-use crate::common::xml::{escape_xml_attr, escape_xml_text};
+use crate::common::xml::{
+    emit_raw_seq_item, emit_unmatched_text_segment, escape_xml_attr, escape_xml_text,
+    flatten_text_atoms, XmlRunSeqItem,
+};
 use crate::template_pkg::field_markers::is_valid_ascii_field_key;
 use crate::template_pkg::xml_sanitize::parse_field_instruction;
 use crate::template_pkg::SanitizedDotxShell;
@@ -38,41 +41,6 @@ enum NativeFieldKind {
         value: Option<String>,
     },
     Other,
-}
-
-pub(super) enum SeqItem {
-    TextAtom {
-        r_open: String,
-        rpr: Option<String>,
-        t_open: String,
-        text: String,
-        raw_if_whole_run: Option<String>,
-    },
-    FldBegin {
-        raw: String,
-        rpr: Option<String>,
-        fld_char_xml: String,
-    },
-    FldSeparate {
-        raw: String,
-    },
-    FldEnd {
-        raw: String,
-    },
-    InstrText {
-        raw: String,
-        rpr: Option<String>,
-        text: String,
-    },
-    ProofErr(String),
-    Marker(String),
-    FldSimple {
-        instr: String,
-        first_rpr: Option<String>,
-        cached_text: String,
-        raw: String,
-    },
-    Barrier(String),
 }
 
 fn deterministic_field_key(prefix: &str, raw: &str) -> String {
@@ -211,39 +179,7 @@ fn find_ascii_placeholders(text: &str) -> Vec<(usize, usize, String)> {
     out
 }
 
-fn emit_raw_seq_item(item: &SeqItem, out: &mut String) {
-    match item {
-        SeqItem::TextAtom {
-            raw_if_whole_run: Some(raw),
-            ..
-        } => out.push_str(raw),
-        SeqItem::TextAtom {
-            r_open,
-            rpr,
-            t_open,
-            text,
-            raw_if_whole_run: None,
-        } => {
-            out.push_str(r_open);
-            if let Some(rp) = rpr {
-                out.push_str(rp);
-            }
-            out.push_str(t_open);
-            out.push_str(&escape_xml_text(text));
-            out.push_str("</w:t></w:r>");
-        }
-        SeqItem::FldBegin { raw, .. }
-        | SeqItem::FldSeparate { raw }
-        | SeqItem::FldEnd { raw }
-        | SeqItem::InstrText { raw, .. }
-        | SeqItem::ProofErr(raw)
-        | SeqItem::Marker(raw)
-        | SeqItem::FldSimple { raw, .. }
-        | SeqItem::Barrier(raw) => out.push_str(raw),
-    }
-}
-
-fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<'_>) {
+fn flush_text_slice(items: &[XmlRunSeqItem], out: &mut String, ctx: &mut FieldEmitCtx<'_>) {
     if items.is_empty() {
         return;
     }
@@ -252,37 +188,7 @@ fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<
         return;
     };
 
-    struct AtomSpan<'a> {
-        byte_start: usize,
-        byte_end: usize,
-        r_open: &'a str,
-        rpr: Option<&'a str>,
-        t_open: &'a str,
-    }
-    let mut combined = String::new();
-    let mut atoms: Vec<AtomSpan<'_>> = Vec::new();
-    let mut item_byte_pos: Vec<usize> = Vec::with_capacity(items.len());
-    for item in items {
-        item_byte_pos.push(combined.len());
-        if let SeqItem::TextAtom {
-            r_open,
-            rpr,
-            t_open,
-            text,
-            ..
-        } = item
-        {
-            let start = combined.len();
-            combined.push_str(text);
-            atoms.push(AtomSpan {
-                byte_start: start,
-                byte_end: combined.len(),
-                r_open,
-                rpr: rpr.as_deref(),
-                t_open,
-            });
-        }
-    }
+    let (combined, atoms, item_byte_pos) = flatten_text_atoms(items);
 
     let mapped_hits: Vec<(usize, usize, String, String)> = find_ascii_placeholders(&combined)
         .into_iter()
@@ -295,29 +201,6 @@ fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<
         return;
     }
 
-    let emit_unmatched_segment = |seg_start: usize, seg_end: usize, out: &mut String| {
-        if seg_start >= seg_end {
-            return;
-        }
-        for atom in &atoms {
-            let (ov_s, ov_e) = (seg_start.max(atom.byte_start), seg_end.min(atom.byte_end));
-            if ov_s < ov_e {
-                out.push_str(atom.r_open);
-                if let Some(rp) = atom.rpr {
-                    out.push_str(rp);
-                }
-                let t_open_pres = if atom.t_open.contains("xml:space") {
-                    atom.t_open
-                } else {
-                    "<w:t xml:space=\"preserve\">"
-                };
-                out.push_str(t_open_pres);
-                out.push_str(&escape_xml_text(&combined[ov_s..ov_e]));
-                out.push_str("</w:t></w:r>");
-            }
-        }
-    };
-
     let mut emitted_non_text = vec![false; items.len()];
     let mut flush_non_text_up_to =
         |pos: usize, drop_proof_after: Option<usize>, out: &mut String| {
@@ -326,11 +209,11 @@ fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<
                     continue;
                 }
                 match item {
-                    SeqItem::Marker(raw) => {
+                    XmlRunSeqItem::Marker(raw) => {
                         out.push_str(raw);
                         emitted_non_text[idx] = true;
                     }
-                    SeqItem::ProofErr(raw) => {
+                    XmlRunSeqItem::ProofErr(raw) => {
                         let drop = drop_proof_after
                             .is_some_and(|s| item_byte_pos[idx] > s && item_byte_pos[idx] < pos);
                         if !drop {
@@ -347,7 +230,7 @@ fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<
     for (m_start, m_end, prop_name, val) in mapped_hits {
         flush_non_text_up_to(m_start, None, out);
         if m_start > cursor {
-            emit_unmatched_segment(cursor, m_start, out);
+            emit_unmatched_text_segment(&atoms, &combined, cursor, m_start, out);
         }
         let first_rpr = atoms
             .iter()
@@ -366,15 +249,15 @@ fn flush_text_slice(items: &[SeqItem], out: &mut String, ctx: &mut FieldEmitCtx<
         cursor = m_end;
     }
     if cursor < combined.len() {
-        emit_unmatched_segment(cursor, combined.len(), out);
+        emit_unmatched_text_segment(&atoms, &combined, cursor, combined.len(), out);
     }
     flush_non_text_up_to(combined.len(), None, out);
 }
 
-pub(super) fn process_seq_items(items: Vec<SeqItem>, ctx: &mut FieldEmitCtx<'_>) -> String {
+pub(super) fn process_seq_items(items: Vec<XmlRunSeqItem>, ctx: &mut FieldEmitCtx<'_>) -> String {
     let mut out = String::new();
-    let mut text_buf: Vec<SeqItem> = Vec::new();
-    let flush_buf = |buf: &mut Vec<SeqItem>, out: &mut String, ctx: &mut FieldEmitCtx<'_>| {
+    let mut text_buf: Vec<XmlRunSeqItem> = Vec::new();
+    let flush_buf = |buf: &mut Vec<XmlRunSeqItem>, out: &mut String, ctx: &mut FieldEmitCtx<'_>| {
         if !buf.is_empty() {
             let drained = std::mem::take(buf);
             flush_text_slice(&drained, out, ctx);
@@ -384,10 +267,10 @@ pub(super) fn process_seq_items(items: Vec<SeqItem>, ctx: &mut FieldEmitCtx<'_>)
     let mut iter = items.into_iter();
     while let Some(item) = iter.next() {
         match item {
-            SeqItem::TextAtom { .. } | SeqItem::ProofErr(_) | SeqItem::Marker(_) => {
-                text_buf.push(item)
-            }
-            SeqItem::FldSimple {
+            XmlRunSeqItem::TextAtom { .. }
+            | XmlRunSeqItem::ProofErr(_)
+            | XmlRunSeqItem::Marker(_) => text_buf.push(item),
+            XmlRunSeqItem::FldSimple {
                 instr,
                 first_rpr,
                 cached_text,
@@ -433,13 +316,13 @@ pub(super) fn process_seq_items(items: Vec<SeqItem>, ctx: &mut FieldEmitCtx<'_>)
                     _ => out.push_str(&raw),
                 }
             }
-            SeqItem::FldBegin {
+            XmlRunSeqItem::FldBegin {
                 raw: begin_raw,
                 rpr: begin_rpr,
                 fld_char_xml,
             } => {
                 flush_buf(&mut text_buf, &mut out, ctx);
-                let mut frame_items = vec![SeqItem::FldBegin {
+                let mut frame_items = vec![XmlRunSeqItem::FldBegin {
                     raw: begin_raw,
                     rpr: begin_rpr.clone(),
                     fld_char_xml: fld_char_xml.clone(),
@@ -449,24 +332,24 @@ pub(super) fn process_seq_items(items: Vec<SeqItem>, ctx: &mut FieldEmitCtx<'_>)
                     (String::new(), None, None, String::new());
                 for next_it in iter.by_ref() {
                     match &next_it {
-                        SeqItem::FldBegin { .. } => {
+                        XmlRunSeqItem::FldBegin { .. } => {
                             depth += 1;
                             has_nested = true;
                         }
-                        SeqItem::FldSeparate { .. } if depth == 1 => seen_sep = true,
-                        SeqItem::InstrText { text, rpr, .. } if depth == 1 && !seen_sep => {
+                        XmlRunSeqItem::FldSeparate { .. } if depth == 1 => seen_sep = true,
+                        XmlRunSeqItem::InstrText { text, rpr, .. } if depth == 1 && !seen_sep => {
                             instr.push_str(text);
                             if instr_rpr.is_none() {
                                 instr_rpr = rpr.clone();
                             }
                         }
-                        SeqItem::TextAtom { text, rpr, .. } if depth == 1 && seen_sep => {
+                        XmlRunSeqItem::TextAtom { text, rpr, .. } if depth == 1 && seen_sep => {
                             cached_text.push_str(text);
                             if cached_rpr.is_none() {
                                 cached_rpr = rpr.clone();
                             }
                         }
-                        SeqItem::FldEnd { .. } => {
+                        XmlRunSeqItem::FldEnd { .. } => {
                             depth -= 1;
                             frame_items.push(next_it);
                             if depth == 0 {

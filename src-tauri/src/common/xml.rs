@@ -121,3 +121,11 @@ pub fn is_safe_color_value(raw: &str) -> bool {
         (3..=20).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphabetic())
     }
 }
+
+pub use super::xml_runs::{
+    advance_to_matching_end, emit_raw_seq_item, emit_unmatched_text_segment,
+    extract_first_rpr_and_text, extract_single_attr, flatten_text_atoms, has_direct_block_child,
+    parse_run_into_items_with, parse_seq_container_with, split_text_el,
+    transform_paragraph_or_inline_branch_with, transform_xml_fragment_with, TextAtomSpan,
+    XmlRunSeqItem,
+};
