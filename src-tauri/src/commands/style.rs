@@ -58,6 +58,7 @@ pub(crate) fn resolve_od_dotx_write_mode(
     snapshot_id: &str,
     native_template_id: Option<&str>,
     native_shell_hash: Option<&str>,
+    native_template_revision: Option<&str>,
     target_od_path: Option<&Path>,
     source_od_path: Option<&Path>,
     create_new: bool,
@@ -78,6 +79,10 @@ pub(crate) fn resolve_od_dotx_write_mode(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_lowercase());
+    let desired_rev = native_template_revision
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
 
     if !create_new {
         let embedded_cand = target_od_path
@@ -89,6 +94,29 @@ pub(crate) fn resolve_od_dotx_write_mode(
                     template_pkg::read_dotx_entry_from_bytes(&embedded_bytes)
                 {
                     if embedded_entry.id == target_id {
+                        if let Some(target_rev) = desired_rev.as_deref() {
+                            let rev_matches =
+                                template_pkg::compute_template_revision(&embedded_bytes)
+                                    .eq_ignore_ascii_case(target_rev);
+                            let hash_matches = desired_hash.as_deref().is_none_or(|exp| {
+                                embedded_entry.shell_hash.eq_ignore_ascii_case(exp)
+                            });
+                            if rev_matches && hash_matches {
+                                return Ok(OwnedOdDotxWrite::InheritExisting);
+                            }
+                            let exact_bytes = template_pkg::resolve_native_shell_bytes_by_revision(
+                                templates_dir,
+                                snapshot_id,
+                                native_template_id,
+                                desired_hash.as_deref(),
+                                Some(target_rev),
+                                || Ok(None),
+                            )?
+                            .ok_or_else(|| {
+                                "未找到已确认升级的母版快照，无法更新文档内嵌模板".to_string()
+                            })?;
+                            return Ok(OwnedOdDotxWrite::Embed(exact_bytes));
+                        }
                         match desired_hash.as_deref() {
                             None => return Ok(OwnedOdDotxWrite::InheritExisting),
                             Some(exp) if embedded_entry.shell_hash.eq_ignore_ascii_case(exp) => {
@@ -114,11 +142,12 @@ pub(crate) fn resolve_od_dotx_write_mode(
         }
     }
 
-    let resolved = template_pkg::resolve_native_shell_bytes_pinned(
+    let resolved = template_pkg::resolve_native_shell_bytes_by_revision(
         templates_dir,
         snapshot_id,
         native_template_id,
         desired_hash.as_deref(),
+        desired_rev.as_deref(),
         || Ok(None),
     )?;
     match resolved {
@@ -196,8 +225,10 @@ fn pin_and_save_dotx_template(
     entry: &DotxTemplateEntry,
     clean_bytes: &[u8],
 ) -> Result<(), String> {
-    template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, clean_bytes)?;
-    template_pkg::save_dotx_template(templates_dir, &entry.id, clean_bytes)
+    template_pkg::with_template_write_lock(&entry.id, || {
+        template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, clean_bytes)?;
+        template_pkg::save_dotx_template(templates_dir, &entry.id, clean_bytes)
+    })
 }
 
 fn remap_builtin_id_in_shell(
@@ -369,7 +400,9 @@ pub async fn delete_dotx_template(
 ) -> Result<bool, String> {
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
-        template_pkg::delete_dotx_template(&templates_dir, &template_id)
+        template_pkg::with_template_write_lock(&template_id, || {
+            template_pkg::delete_dotx_template(&templates_dir, &template_id)
+        })
     })
     .await
     .map_err(|e| format!("删除 .dotx 母版任务失败: {e}"))?
@@ -398,36 +431,40 @@ pub async fn install_embedded_dotx_from_od(
             None,
             None,
         )?;
-        template_pkg::pin_dotx_snapshot(
-            &templates_dir,
-            &entry.id,
-            &entry.shell_hash,
-            &clean_bytes,
-        )?;
-        let existing = template_pkg::load_dotx_bytes(&templates_dir, &entry.id)?;
-        if existing.is_none() || overwrite.unwrap_or(true) {
-            template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
-        }
+        template_pkg::with_template_write_lock(&entry.id, || {
+            template_pkg::pin_dotx_snapshot(
+                &templates_dir,
+                &entry.id,
+                &entry.shell_hash,
+                &clean_bytes,
+            )?;
+            let existing = template_pkg::load_dotx_bytes(&templates_dir, &entry.id)?;
+            if existing.is_none() || overwrite.unwrap_or(true) {
+                template_pkg::save_dotx_template(&templates_dir, &entry.id, &clean_bytes)?;
+            }
+            Ok(())
+        })?;
         Ok(entry)
     })
     .await
     .map_err(|e| format!("安装 .od 内嵌母版任务失败: {e}"))?
 }
 
-#[tauri::command]
-pub async fn update_dotx_heading_numbering_mode(
-    app: tauri::AppHandle,
-    template_id: String,
-    mode: String,
+pub(crate) fn update_dotx_heading_numbering_mode_inner(
+    templates_dir: &Path,
+    template_id: &str,
+    mode: &str,
+    expected_revision: Option<&str>,
 ) -> Result<DotxTemplateEntry, String> {
-    let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let trimmed = mode.trim();
-        if trimmed != "native" && trimmed != "suppress" && trimmed != "none" {
-            return Err("非法标题编号模式，仅支持 native / suppress / none".to_string());
-        }
-        let raw_bytes = template_pkg::load_dotx_bytes(&templates_dir, &template_id)?
-            .ok_or_else(|| format!("未找到母版模板: {template_id}"))?;
+    let trimmed = mode.trim();
+    if trimmed != "native" && trimmed != "suppress" && trimmed != "none" {
+        return Err("非法标题编号模式，仅支持 native / suppress / none".to_string());
+    }
+    let valid_id = template_pkg::validate_template_id(template_id)?;
+    template_pkg::with_template_write_lock(valid_id, || {
+        let raw_bytes =
+            template_pkg::verify_disk_template_cas(templates_dir, valid_id, expected_revision)?
+                .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
         let shell = template_pkg::sanitize_dotx_bytes(&raw_bytes)?;
         let mut meta = shell
             .existing_meta
@@ -438,14 +475,27 @@ pub async fn update_dotx_heading_numbering_mode(
         }
         let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
         let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
-        template_pkg::pin_dotx_snapshot(
-            &templates_dir,
-            &entry.id,
-            &entry.shell_hash,
-            &clean_bytes,
-        )?;
-        template_pkg::save_dotx_template(&templates_dir, &template_id, &clean_bytes)?;
+        template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
+        template_pkg::save_dotx_template(templates_dir, valid_id, &clean_bytes)?;
         Ok(entry)
+    })
+}
+
+#[tauri::command]
+pub async fn update_dotx_heading_numbering_mode(
+    app: tauri::AppHandle,
+    template_id: String,
+    mode: String,
+    expected_revision: Option<String>,
+) -> Result<DotxTemplateEntry, String> {
+    let templates_dir = app_templates_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        update_dotx_heading_numbering_mode_inner(
+            &templates_dir,
+            &template_id,
+            &mode,
+            expected_revision.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("更新母版标题编号策略失败: {e}"))?

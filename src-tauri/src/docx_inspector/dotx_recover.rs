@@ -2,7 +2,8 @@ use super::dotx_inspect::inspect_sanitized_dotx_shell;
 use super::style_analysis::analyze_docx_styles;
 use crate::models::{DotxMetadata, DotxTemplateEntry, StyleProfile};
 use crate::template_pkg::{
-    compute_shell_hash, sanitize_source_word_bytes, write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
+    compute_shell_hash, compute_template_revision, sanitize_source_word_bytes,
+    write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
 };
 use std::path::Path;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ fn meta_to_entry(
     meta: DotxMetadata,
     warnings: Vec<String>,
     shell_refreshed: Option<bool>,
+    template_revision: String,
 ) -> DotxTemplateEntry {
     DotxTemplateEntry {
         id: meta.template_id,
@@ -29,6 +31,7 @@ fn meta_to_entry(
         description: meta.profile.description.clone(),
         category: meta.profile.category.clone(),
         shell_hash: meta.shell_hash,
+        template_revision: Some(template_revision),
         source_kind: meta.source_kind,
         profile: meta.profile,
         role_map: meta.role_map,
@@ -178,6 +181,7 @@ pub fn import_or_refresh_dotx_package(
     meta.profile.schema_version = Some(meta.profile.schema_version.unwrap_or(1).max(1));
 
     let clean_bytes = write_sanitized_dotx_bytes(&shell, &meta)?;
-    let entry = meta_to_entry(meta, warnings, refreshed_flag);
+    let rev = compute_template_revision(&clean_bytes);
+    let entry = meta_to_entry(meta, warnings, refreshed_flag, rev);
     Ok((clean_bytes, entry))
 }

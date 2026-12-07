@@ -4,7 +4,7 @@ use crate::models::{
     DotxTemplateEntry, TemplateFieldDef, TemplateFieldModification, TemplateFieldSchemaDiff,
     TemplateReloadDiff, TemplateSlotKind, TextStyleSpec,
 };
-use crate::template_pkg::{sanitize_dotx_bytes, SanitizedDotxShell};
+use crate::template_pkg::{compute_template_revision, sanitize_dotx_bytes, SanitizedDotxShell};
 
 fn strip_volatile_xml_attrs(xml: &str) -> String {
     let mut out = String::with_capacity(xml.len());
@@ -280,6 +280,8 @@ pub fn compute_template_reload_diff(
         template_id: candidate_entry.id.clone(),
         base_shell_hash: base_entry.shell_hash.clone(),
         candidate_shell_hash: candidate_entry.shell_hash.clone(),
+        base_template_revision: Some(compute_template_revision(base_bytes)),
+        candidate_template_revision: Some(compute_template_revision(candidate_bytes)),
         prefix_changed,
         suffix_changed,
         slot_kind_before,

@@ -8,9 +8,10 @@ pub const MAX_TEMPLATE_SNIPPET_BYTES: usize = 256 * 1024;
 pub const MAX_CUSTOM_XML_EXTENSION_BYTES: usize = 2 * 1024 * 1024;
 
 pub const IMAGE_BLOCK_REJECT_ERR: &str = "模板初始内容与常用内容暂不支持包含图片区块";
+pub const SKELETON_HEADING_ONLY_ERR: &str = "模板初始内容纲要仅允许标题区块（DocBlock::Heading）";
 
-/// Validates that every `DocBlock` in a template skeleton or snippet is pure text/table/structural
-/// content. Uses an exhaustive `match` with no wildcard arm so any new `DocBlock` variant must be
+/// Validates that every `DocBlock` in a template snippet is pure text/table/structural content.
+/// Uses an exhaustive `match` with no wildcard arm so any new `DocBlock` variant must be
 /// explicitly classified at compile time.
 pub fn validate_blocks_pure_text_table(
     blocks: &[DocBlock],
@@ -38,6 +39,8 @@ pub fn validate_blocks_pure_text_table(
     Ok(())
 }
 
+/// Validates that a template skeleton contains ONLY `DocBlock::Heading` blocks (or empty `[]`).
+/// Uses an exhaustive `match` across all 13 `DocBlock` variants with zero wildcard arm.
 pub fn validate_template_skeleton(skeleton: &TemplateSkeleton) -> Result<(), String> {
     if skeleton.version != SUPPORTED_SKELETON_VERSION {
         return Err(format!(
@@ -45,7 +48,28 @@ pub fn validate_template_skeleton(skeleton: &TemplateSkeleton) -> Result<(), Str
             skeleton.version
         ));
     }
-    validate_blocks_pure_text_table(&skeleton.blocks, "初始内容")
+    for block in &skeleton.blocks {
+        match block {
+            DocBlock::Heading { .. } => {}
+            DocBlock::Image { .. } => {
+                return Err(format!("{IMAGE_BLOCK_REJECT_ERR}（初始内容）"));
+            }
+            DocBlock::Title { .. }
+            | DocBlock::Subtitle { .. }
+            | DocBlock::Paragraph { .. }
+            | DocBlock::List { .. }
+            | DocBlock::Quote { .. }
+            | DocBlock::CodeBlock { .. }
+            | DocBlock::Table { .. }
+            | DocBlock::Divider { .. }
+            | DocBlock::PageBreak { .. }
+            | DocBlock::Toc { .. }
+            | DocBlock::SectionBreak { .. } => {
+                return Err(SKELETON_HEADING_ONLY_ERR.to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_template_snippets(snippets: &[TemplateSnippet]) -> Result<(), String> {

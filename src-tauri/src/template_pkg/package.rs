@@ -1,8 +1,10 @@
+use super::cas_lock::compute_template_revision;
 use super::sanitizer::{sanitize_dotx_bytes, SanitizedDotxShell, SanitizedRel};
 use super::shell_hash::compute_shell_hash;
 use super::xml_doc_parts::format_open_tag;
 use super::xml_meta::{
-    build_custom_xml_parts_with_inherited_id, build_doc_props_custom_xml, DocPropsCustomState,
+    build_custom_xml_parts_with_inherited_id, build_doc_props_custom_xml,
+    retain_scanned_field_custom_props, DocPropsCustomState,
 };
 use super::{MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES, ONEDOC_META_VERSION};
 use crate::common::fs_io::{atomic_write, is_windows_reserved_name};
@@ -231,8 +233,12 @@ pub fn write_sanitized_dotx_bytes(
     let item_xml = custom_parts.item_xml;
     let item_props_xml = custom_parts.item_props_xml;
     let item_rels_xml = custom_parts.item_rels_xml;
-    let custom_props_xml = build_doc_props_custom_xml(
+    let scrubbed_foreign = retain_scanned_field_custom_props(
         &shell.doc_props_custom.foreign_props,
+        meta.fields.as_deref().unwrap_or(&shell.fields),
+    );
+    let custom_props_xml = build_doc_props_custom_xml(
+        &scrubbed_foreign,
         &meta.template_id,
         &meta.shell_hash,
         meta.meta_version.max(ONEDOC_META_VERSION),
@@ -563,6 +569,7 @@ pub fn build_builtin_dotx_from_parts(
 fn dotx_entry_from_shell(
     shell: &SanitizedDotxShell,
     missing_meta_err: &str,
+    template_revision: String,
 ) -> Result<DotxTemplateEntry, String> {
     let live_hash = compute_shell_hash(shell);
     let Some(meta) = shell.existing_meta.clone() else {
@@ -586,6 +593,7 @@ fn dotx_entry_from_shell(
         description: meta.profile.description.clone(),
         category: meta.profile.category.clone(),
         shell_hash: live_hash,
+        template_revision: Some(template_revision),
         source_kind: if drifted && meta.source_kind == "ods_migrated" {
             "external_dotx".to_string()
         } else {
@@ -643,6 +651,7 @@ pub fn validate_managed_odtpl_bytes(
     let entry = dotx_entry_from_shell(
         &shell,
         "该文件缺少 OneDoc 受管模板元数据；若这是普通 Word 文档或母版，请使用「从 Word 制作模板」导入",
+        compute_template_revision(bytes),
     )?;
     Ok((shell, entry))
 }
@@ -652,6 +661,7 @@ pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, Str
     dotx_entry_from_shell(
         &shell,
         "模板包缺少 urn:onedoc:template 元数据，需要重新导入分析",
+        compute_template_revision(bytes),
     )
 }
 

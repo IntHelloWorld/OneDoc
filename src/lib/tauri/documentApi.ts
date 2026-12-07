@@ -20,7 +20,12 @@ export async function writeOdFile(
   workspaceRoot?: string | null,
   sourceOdPath?: string | null,
   fallbackAssets?: Record<string, string> | null,
-  opts?: { createNew?: boolean; nativeTemplateId?: string; nativeShellHash?: string }
+  opts?: {
+    createNew?: boolean;
+    nativeTemplateId?: string;
+    nativeShellHash?: string;
+    nativeTemplateRevision?: string;
+  }
 ): Promise<OdSaveResult> {
   const nativeExtra = {
     ...(opts?.nativeTemplateId !== undefined
@@ -28,6 +33,9 @@ export async function writeOdFile(
       : {}),
     ...(opts?.nativeShellHash !== undefined
       ? { nativeShellHash: opts.nativeShellHash }
+      : {}),
+    ...(opts?.nativeTemplateRevision !== undefined
+      ? { nativeTemplateRevision: opts.nativeTemplateRevision }
       : {}),
   };
   if (opts?.createNew) {

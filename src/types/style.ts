@@ -272,6 +272,7 @@ export interface DotxTemplateEntry {
   description: string;
   category: string;
   shellHash: string;
+  templateRevision?: string;
   sourceKind: string;
   profile: StyleProfile;
   roleMap: DotxRoleMap;
@@ -291,6 +292,7 @@ export interface TemplateEditCopySessionInfo {
   templateId: string;
   templateName: string;
   baseShellHash: string;
+  baseTemplateRevision?: string;
   editCopyPath: string;
   initialFileSha256: string;
   initialMtimeMs: number;
@@ -315,6 +317,8 @@ export interface TemplateReloadDiff {
   templateId: string;
   baseShellHash: string;
   candidateShellHash: string;
+  baseTemplateRevision?: string;
+  candidateTemplateRevision?: string;
   prefixChanged: boolean;
   suffixChanged: boolean;
   slotKindBefore?: TemplateSlotKind;

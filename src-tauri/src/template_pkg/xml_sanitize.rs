@@ -145,7 +145,7 @@ pub(super) fn should_skip_subtree_tag(local: &str) -> bool {
 }
 
 pub(super) fn should_skip_settings_subtree_tag(local: &str) -> bool {
-    matches!(local, "footnotePr" | "endnotePr" | "mailMerge")
+    matches!(local, "footnotePr" | "endnotePr" | "mailMerge" | "docVars")
 }
 
 pub(super) fn is_wps_alternate_choice(e: &BytesStart<'_>) -> bool {
@@ -312,43 +312,84 @@ pub(super) fn write_ev(dst: &mut Vec<u8>, ev: Event<'_>) -> Result<(), String> {
     Ok(())
 }
 
-enum BufferedFieldToken {
-    Run(Vec<u8>),
-    HyperlinkTag(Vec<u8>),
-    Structural(Vec<u8>),
-}
+#[path = "xml_sanitize_fields.rs"]
+mod field_pass;
+pub(super) use field_pass::strip_fields_pass;
 
-struct FieldFrame {
-    tokens: Vec<BufferedFieldToken>,
-    instr: String,
-    seen_separate: bool,
-}
-
-fn flush_field_tokens(
-    tokens: Vec<BufferedFieldToken>,
-    strip_runs: bool,
-    fld_stack: &mut [FieldFrame],
-    out: &mut Vec<u8>,
-) {
-    for tok in tokens {
-        match (strip_runs, tok) {
-            (true, BufferedFieldToken::Run(_) | BufferedFieldToken::HyperlinkTag(_)) => {}
-            (_, kept) => {
-                if let Some(parent) = fld_stack.last_mut() {
-                    parent.tokens.push(kept);
-                } else {
-                    match kept {
-                        BufferedFieldToken::Run(b)
-                        | BufferedFieldToken::HyperlinkTag(b)
-                        | BufferedFieldToken::Structural(b) => out.extend_from_slice(&b),
-                    }
-                }
-            }
+fn is_vanish_enabled(e: &BytesStart<'_>) -> bool {
+    match attr_val(e, "w:val") {
+        None => true,
+        Some(raw) => {
+            let v = raw.trim();
+            !v.eq_ignore_ascii_case("0")
+                && !v.eq_ignore_ascii_case("false")
+                && !v.eq_ignore_ascii_case("off")
         }
     }
 }
 
-pub(super) fn strip_fields_pass(
+fn is_single_pure_placeholder_token(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some(after_open) = trimmed.strip_prefix("{{") else {
+        return false;
+    };
+    let Some(inner) = after_open.strip_suffix("}}") else {
+        return false;
+    };
+    !inner.contains("{{") && !inner.contains("}}") && !inner.trim().is_empty()
+}
+
+struct VanishRunFrame {
+    raw_buf: Vec<u8>,
+    elem_depth: usize,
+    rpr_depth: usize,
+    has_vanish: bool,
+    has_field_marker: bool,
+    has_media_or_object: bool,
+    has_t: bool,
+    in_t: bool,
+    text_buf: String,
+}
+
+fn should_drop_vanish_run(frame: &VanishRunFrame) -> bool {
+    if !frame.has_vanish || frame.has_field_marker || frame.has_media_or_object {
+        return false;
+    }
+    if frame.has_t
+        && (frame.text_buf.chars().all(char::is_whitespace)
+            || is_single_pure_placeholder_token(&frame.text_buf))
+    {
+        return false;
+    }
+    true
+}
+
+fn emit_vanish_stripped_notice(
+    ctx: &StorySanitizeContext<'_>,
+    emitted_warning: &mut bool,
+    warnings: &mut Vec<String>,
+    diags: &mut Vec<TemplateFieldDiagnostic>,
+    diag_seen: &mut HashSet<(String, String, Option<String>)>,
+) {
+    if !*emitted_warning {
+        warnings.push(format!(
+            "安全清理：已从 {} 剥离隐藏文字 (w:vanish)",
+            ctx.part_name
+        ));
+        *emitted_warning = true;
+    }
+    push_diag(
+        diags,
+        diag_seen,
+        "hidden_vanish_stripped",
+        "warning",
+        format!("已从 {} 剥离隐藏文字 (w:vanish)", ctx.part_name),
+        ctx.part_name,
+        None,
+    );
+}
+
+pub(super) fn strip_hidden_vanish_pass(
     xml: &str,
     ctx: &StorySanitizeContext<'_>,
     warnings: &mut Vec<String>,
@@ -358,13 +399,8 @@ pub(super) fn strip_fields_pass(
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     let mut out = Vec::new();
-
-    let mut run_buf: Option<Vec<u8>> = None;
-    let mut fld_stack: Vec<FieldFrame> = Vec::new();
-    let mut run_depth = 0usize;
-    let mut in_instr_text = false;
-    let mut cur_instr = String::new();
-    let mut run_fld_kind: Option<String> = None;
+    let mut run_stack: Vec<VanishRunFrame> = Vec::new();
+    let mut emitted_warning = false;
 
     loop {
         let ev = reader
@@ -374,187 +410,118 @@ pub(super) fn strip_fields_pass(
             Event::Eof => break,
             Event::Start(ref e) => {
                 let local = local_name_str(e.name().as_ref());
-                if run_buf.is_none() && local == "r" {
-                    run_depth = 1;
-                    run_fld_kind = None;
-                    cur_instr.clear();
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, Event::Start(e.to_owned()))?;
-                    run_buf = Some(raw);
-                } else if let Some(ref mut raw) = run_buf {
-                    if local == "r" {
-                        run_depth += 1;
-                    } else if local == "instrText" {
-                        in_instr_text = true;
-                    } else if local == "fldChar" {
-                        if let Some(ft) = attr_val(e, "w:fldCharType") {
-                            run_fld_kind = Some(ft);
+                if local == "r" {
+                    let mut raw_buf = Vec::new();
+                    write_ev(&mut raw_buf, Event::Start(e.to_owned()))?;
+                    run_stack.push(VanishRunFrame {
+                        raw_buf,
+                        elem_depth: 1,
+                        rpr_depth: 0,
+                        has_vanish: false,
+                        has_field_marker: false,
+                        has_media_or_object: false,
+                        has_t: false,
+                        in_t: false,
+                        text_buf: String::new(),
+                    });
+                } else if let Some(top) = run_stack.last_mut() {
+                    if top.elem_depth == 1 && local == "rPr" {
+                        top.rpr_depth = 1;
+                    } else if top.rpr_depth > 0 {
+                        if top.rpr_depth == 1 && local == "vanish" {
+                            top.has_vanish = is_vanish_enabled(e);
+                        }
+                        top.rpr_depth += 1;
+                    } else {
+                        match local.as_str() {
+                            "fldChar" | "instrText" => top.has_field_marker = true,
+                            "drawing" | "pict" | "object" => top.has_media_or_object = true,
+                            "t" => {
+                                top.has_t = true;
+                                top.in_t = true;
+                            }
+                            _ => {}
                         }
                     }
-                    write_ev(raw, Event::Start(e.to_owned()))?;
-                } else if let Some(top) = fld_stack.last_mut() {
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, Event::Start(e.to_owned()))?;
-                    if local == "hyperlink" {
-                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
-                    } else {
-                        top.tokens.push(BufferedFieldToken::Structural(raw));
-                    }
+                    top.elem_depth += 1;
+                    write_ev(&mut top.raw_buf, Event::Start(e.to_owned()))?;
                 } else {
                     write_ev(&mut out, Event::Start(e.to_owned()))?;
                 }
             }
             Event::Empty(ref e) => {
                 let local = local_name_str(e.name().as_ref());
-                if let Some(ref mut raw) = run_buf {
-                    if local == "fldChar" {
-                        if let Some(ft) = attr_val(e, "w:fldCharType") {
-                            run_fld_kind = Some(ft);
+                if let Some(top) = run_stack.last_mut() {
+                    if top.rpr_depth == 1 && local == "vanish" {
+                        top.has_vanish = is_vanish_enabled(e);
+                    } else if top.rpr_depth == 0 {
+                        match local.as_str() {
+                            "fldChar" | "instrText" => top.has_field_marker = true,
+                            "drawing" | "pict" | "object" => top.has_media_or_object = true,
+                            "t" => top.has_t = true,
+                            _ => {}
                         }
                     }
-                    write_ev(raw, Event::Empty(e.to_owned()))?;
-                } else if let Some(top) = fld_stack.last_mut() {
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, Event::Empty(e.to_owned()))?;
-                    if local == "hyperlink" {
-                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
-                    } else {
-                        top.tokens.push(BufferedFieldToken::Structural(raw));
-                    }
+                    write_ev(&mut top.raw_buf, Event::Empty(e.to_owned()))?;
                 } else {
                     write_ev(&mut out, Event::Empty(e.to_owned()))?;
                 }
             }
             Event::End(ref e) => {
                 let local = local_name_str(e.name().as_ref());
-                if let Some(mut raw) = run_buf.take() {
-                    write_ev(&mut raw, Event::End(e.to_owned()))?;
-                    if local == "instrText" {
-                        in_instr_text = false;
+                if let Some(top) = run_stack.last_mut() {
+                    write_ev(&mut top.raw_buf, Event::End(e.to_owned()))?;
+                    if top.rpr_depth > 0 {
+                        top.rpr_depth -= 1;
                     }
-                    if local == "r" {
-                        run_depth -= 1;
+                    if local == "t" && top.in_t {
+                        top.in_t = false;
                     }
-                    if run_depth == 0 {
-                        match run_fld_kind.as_deref() {
-                            Some("begin") => fld_stack.push(FieldFrame {
-                                tokens: vec![BufferedFieldToken::Run(raw)],
-                                instr: cur_instr.clone(),
-                                seen_separate: false,
-                            }),
-                            Some("separate") => {
-                                if let Some(top) = fld_stack.last_mut() {
-                                    top.seen_separate = true;
-                                    top.tokens.push(BufferedFieldToken::Run(raw));
-                                } else {
-                                    out.extend_from_slice(&raw);
-                                }
-                            }
-                            Some("end") => {
-                                if let Some(mut frame) = fld_stack.pop() {
-                                    frame.tokens.push(BufferedFieldToken::Run(raw));
-                                    let action = classify_field(&frame.instr, ctx);
-                                    let strip = !matches!(action, FieldAction::Keep);
-                                    match action {
-                                        FieldAction::Dangerous => warnings.push(format!(
-                                            "安全清理：已剥离危险 Word 域 ({})",
-                                            frame.instr.trim()
-                                        )),
-                                        FieldAction::StaleToc => {
-                                            warnings.push(format!(
-                                                "固定区清理：已移除失效目录域 TOC ({})",
-                                                ctx.part_name
-                                            ));
-                                            push_diag(
-                                                diags,
-                                                diag_seen,
-                                                "stale_toc_detected",
-                                                "warning",
-                                                format!(
-                                                    "已从 {} 移除失效 TOC 目录域及旧页码缓存",
-                                                    ctx.part_name
-                                                ),
-                                                ctx.part_name,
-                                                Some(frame.instr.trim().to_string()),
-                                            );
-                                        }
-                                        FieldAction::StalePageRef => {
-                                            warnings.push(format!(
-                                                "固定区清理：已移除指向已移除/缺失书签的域 ({})",
-                                                frame.instr.trim()
-                                            ));
-                                            push_diag(
-                                                diags,
-                                                diag_seen,
-                                                "stale_pageref_detected",
-                                                "warning",
-                                                format!(
-                                                    "已从 {} 移除指向缺失或已移除正文书签的交叉引用/页码域",
-                                                    ctx.part_name
-                                                ),
-                                                ctx.part_name,
-                                                Some(frame.instr.trim().to_string()),
-                                            );
-                                        }
-                                        FieldAction::Keep => {}
-                                    }
-                                    flush_field_tokens(
-                                        frame.tokens,
-                                        strip,
-                                        &mut fld_stack,
-                                        &mut out,
-                                    );
-                                } else {
-                                    out.extend_from_slice(&raw);
-                                }
-                            }
-                            _ => {
-                                if let Some(top) = fld_stack.last_mut() {
-                                    top.tokens.push(BufferedFieldToken::Run(raw));
-                                    if !top.seen_separate && !cur_instr.is_empty() {
-                                        top.instr.push_str(&cur_instr);
-                                    }
-                                } else {
-                                    out.extend_from_slice(&raw);
-                                }
-                            }
+                    top.elem_depth -= 1;
+                    if top.elem_depth == 0 {
+                        let frame = run_stack.pop().unwrap();
+                        if should_drop_vanish_run(&frame) {
+                            emit_vanish_stripped_notice(
+                                ctx,
+                                &mut emitted_warning,
+                                warnings,
+                                diags,
+                                diag_seen,
+                            );
+                        } else if let Some(parent) = run_stack.last_mut() {
+                            parent.raw_buf.extend_from_slice(&frame.raw_buf);
+                        } else {
+                            out.extend_from_slice(&frame.raw_buf);
                         }
-                    } else {
-                        run_buf = Some(raw);
-                    }
-                } else if let Some(top) = fld_stack.last_mut() {
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, Event::End(e.to_owned()))?;
-                    if local == "hyperlink" {
-                        top.tokens.push(BufferedFieldToken::HyperlinkTag(raw));
-                    } else {
-                        top.tokens.push(BufferedFieldToken::Structural(raw));
                     }
                 } else {
                     write_ev(&mut out, Event::End(e.to_owned()))?;
                 }
             }
             Event::Text(ref t) => {
-                if in_instr_text {
-                    cur_instr.push_str(&t.unescape().map_err(|e| format!("XML 解码失败: {e}"))?);
-                }
-                if let Some(ref mut raw) = run_buf {
-                    write_ev(raw, Event::Text(t.to_owned()))?;
-                } else if let Some(top) = fld_stack.last_mut() {
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, Event::Text(t.to_owned()))?;
-                    top.tokens.push(BufferedFieldToken::Structural(raw));
+                if let Some(top) = run_stack.last_mut() {
+                    if top.in_t {
+                        let decoded = t.unescape().map_err(|e| format!("XML 解码失败: {e}"))?;
+                        top.text_buf.push_str(&decoded);
+                    }
+                    write_ev(&mut top.raw_buf, Event::Text(t.to_owned()))?;
                 } else {
                     write_ev(&mut out, Event::Text(t.to_owned()))?;
                 }
             }
+            Event::CData(ref c) => {
+                if let Some(top) = run_stack.last_mut() {
+                    if top.in_t {
+                        top.text_buf.push_str(&String::from_utf8_lossy(c.as_ref()));
+                    }
+                    write_ev(&mut top.raw_buf, Event::CData(c.to_owned()))?;
+                } else {
+                    write_ev(&mut out, Event::CData(c.to_owned()))?;
+                }
+            }
             other => {
-                if let Some(ref mut raw) = run_buf {
-                    write_ev(raw, other.into_owned())?;
-                } else if let Some(top) = fld_stack.last_mut() {
-                    let mut raw = Vec::new();
-                    write_ev(&mut raw, other.into_owned())?;
-                    top.tokens.push(BufferedFieldToken::Structural(raw));
+                if let Some(top) = run_stack.last_mut() {
+                    write_ev(&mut top.raw_buf, other.into_owned())?;
                 } else {
                     write_ev(&mut out, other.into_owned())?;
                 }
@@ -563,22 +530,14 @@ pub(super) fn strip_fields_pass(
         buf.clear();
     }
 
-    for frame in fld_stack {
-        let strip = !matches!(classify_field(&frame.instr, ctx), FieldAction::Keep);
-        for tok in frame.tokens {
-            match (strip, tok) {
-                (true, BufferedFieldToken::Run(_) | BufferedFieldToken::HyperlinkTag(_)) => {}
-                (
-                    _,
-                    BufferedFieldToken::Run(b)
-                    | BufferedFieldToken::HyperlinkTag(b)
-                    | BufferedFieldToken::Structural(b),
-                ) => out.extend_from_slice(&b),
-            }
+    while let Some(frame) = run_stack.pop() {
+        if should_drop_vanish_run(&frame) {
+            emit_vanish_stripped_notice(ctx, &mut emitted_warning, warnings, diags, diag_seen);
+        } else if let Some(parent) = run_stack.last_mut() {
+            parent.raw_buf.extend_from_slice(&frame.raw_buf);
+        } else {
+            out.extend_from_slice(&frame.raw_buf);
         }
-    }
-    if let Some(raw) = run_buf {
-        out.extend_from_slice(&raw);
     }
 
     String::from_utf8(out).map_err(|e| format!("模板 XML UTF-8 编码错误: {e}"))
@@ -609,6 +568,7 @@ pub fn sanitize_ooxml_xml(
         strip_dangling_footnotes: false,
         strip_stale_fields: false,
         strip_wps_custom_data,
+        strip_hidden_vanish: false,
     };
     sanitize_story_xml(xml, &ctx, warnings, &mut diags)
 }

@@ -29,6 +29,8 @@ struct EditCopySessionRecord {
     template_id: String,
     base_dotx_bytes: Vec<u8>,
     base_entry: DotxTemplateEntry,
+    base_template_revision: String,
+    base_existed_in_library: bool,
     edit_copy_path: PathBuf,
     initial_file_sha256: String,
     staged_candidate: Option<StagedReloadCandidate>,
@@ -105,6 +107,8 @@ pub(crate) fn export_dotx_edit_copy_inner(
     .ok_or_else(|| format!("未找到模板 {valid_id} 的母版快照"))?;
 
     let base_entry = template_pkg::read_dotx_entry_from_bytes(&base_dotx_bytes)?;
+    let base_template_revision = template_pkg::compute_template_revision(&base_dotx_bytes);
+    let base_existed_in_library = templates_dir.join(format!("{valid_id}.dotx")).is_file();
     let docx_bytes = template_pkg::build_editable_docx_from_dotx(&base_dotx_bytes)?;
 
     fs::create_dir_all(edit_root_dir).map_err(|e| format!("创建模板编辑副本目录失败: {e}"))?;
@@ -125,6 +129,7 @@ pub(crate) fn export_dotx_edit_copy_inner(
         template_id: base_entry.id.clone(),
         template_name: base_entry.name.clone(),
         base_shell_hash: base_entry.shell_hash.clone(),
+        base_template_revision: Some(base_template_revision.clone()),
         edit_copy_path: edit_copy_path.to_string_lossy().to_string(),
         initial_file_sha256: initial_file_sha256.clone(),
         initial_mtime_ms,
@@ -134,6 +139,8 @@ pub(crate) fn export_dotx_edit_copy_inner(
         template_id: base_entry.id.clone(),
         base_dotx_bytes,
         base_entry,
+        base_template_revision,
+        base_existed_in_library,
         edit_copy_path,
         initial_file_sha256,
         staged_candidate: None,
@@ -279,9 +286,17 @@ pub(crate) fn commit_dotx_upgrade_inner(
     session_id: &str,
     candidate_token: &str,
     expected_base_shell_hash: &str,
+    expected_base_revision: Option<&str>,
     apply_to_library: bool,
 ) -> Result<DotxTemplateEntry, String> {
-    let (base_dotx_bytes, base_entry, edit_copy_path, cand) = {
+    let (
+        base_dotx_bytes,
+        base_entry,
+        base_template_revision,
+        base_existed_in_library,
+        edit_copy_path,
+        cand,
+    ) = {
         let guard = sessions
             .sessions
             .lock()
@@ -296,6 +311,14 @@ pub(crate) fn commit_dotx_upgrade_inner(
         {
             return Err("模板基础快照版本校验不一致，请重新读取差异后再确认升级".to_string());
         }
+        if let Some(exp_rev) = expected_base_revision
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !rec.base_template_revision.eq_ignore_ascii_case(exp_rev) {
+                return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.to_string());
+            }
+        }
         let staged = rec
             .staged_candidate
             .clone()
@@ -306,27 +329,48 @@ pub(crate) fn commit_dotx_upgrade_inner(
         (
             rec.base_dotx_bytes.clone(),
             rec.base_entry.clone(),
+            rec.base_template_revision.clone(),
+            rec.base_existed_in_library,
             rec.edit_copy_path.clone(),
             staged,
         )
     };
 
-    // Preserve old snapshot in _pinned before updating so un-upgraded docs remain reproducible.
-    let _ = template_pkg::pin_dotx_snapshot(
-        templates_dir,
-        &base_entry.id,
-        &base_entry.shell_hash,
-        &base_dotx_bytes,
-    );
-    template_pkg::pin_dotx_snapshot(
-        templates_dir,
-        &cand.entry.id,
-        &cand.entry.shell_hash,
-        &cand.clean_bytes,
-    )?;
-    if apply_to_library {
-        template_pkg::save_dotx_template(templates_dir, &cand.entry.id, &cand.clean_bytes)?;
-    }
+    template_pkg::with_template_write_lock(&base_entry.id, || {
+        if apply_to_library {
+            match template_pkg::load_dotx_bytes(templates_dir, &base_entry.id)? {
+                Some(disk_bytes) => {
+                    if !template_pkg::compute_template_revision(&disk_bytes)
+                        .eq_ignore_ascii_case(&base_template_revision)
+                    {
+                        return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.to_string());
+                    }
+                }
+                None if base_existed_in_library => {
+                    return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.to_string());
+                }
+                None => {}
+            }
+        }
+
+        // Preserve old snapshot in _pinned before updating so un-upgraded docs remain reproducible.
+        template_pkg::pin_dotx_snapshot(
+            templates_dir,
+            &base_entry.id,
+            &base_entry.shell_hash,
+            &base_dotx_bytes,
+        )?;
+        template_pkg::pin_dotx_snapshot(
+            templates_dir,
+            &cand.entry.id,
+            &cand.entry.shell_hash,
+            &cand.clean_bytes,
+        )?;
+        if apply_to_library {
+            template_pkg::save_dotx_template(templates_dir, &cand.entry.id, &cand.clean_bytes)?;
+        }
+        Ok(())
+    })?;
 
     if let Ok(mut guard) = sessions.sessions.lock() {
         guard.remove(session_id);
@@ -343,6 +387,7 @@ pub async fn commit_dotx_upgrade(
     candidate_token: String,
     expected_base_shell_hash: String,
     apply_to_library: Option<bool>,
+    expected_base_revision: Option<String>,
 ) -> Result<DotxTemplateEntry, String> {
     let templates_dir = app_templates_dir(&app)?;
     let sessions_mgr = sessions.inner().clone();
@@ -353,6 +398,7 @@ pub async fn commit_dotx_upgrade(
             &session_id,
             &candidate_token,
             &expected_base_shell_hash,
+            expected_base_revision.as_deref(),
             apply_to_library.unwrap_or(true),
         )
     })
@@ -398,38 +444,43 @@ pub(crate) fn update_dotx_template_payload_inner(
     clear_skeleton: bool,
     snippets: Option<Vec<TemplateSnippet>>,
     clear_snippets: bool,
+    expected_revision: Option<&str>,
 ) -> Result<DotxTemplateEntry, String> {
     let valid_id = template_pkg::validate_template_id(template_id)?;
     template_pkg::validate_template_payload(skeleton.as_ref(), snippets.as_deref())?;
 
-    let raw_bytes = template_pkg::load_dotx_bytes(templates_dir, valid_id)?
-        .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
-    let shell = template_pkg::sanitize_dotx_bytes(&raw_bytes)?;
-    let mut meta = shell
-        .existing_meta
-        .clone()
-        .ok_or_else(|| "模板缺少内部元数据，无法更新扩展内容".to_string())?;
+    template_pkg::with_template_write_lock(valid_id, || {
+        let raw_bytes =
+            template_pkg::verify_disk_template_cas(templates_dir, valid_id, expected_revision)?
+                .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
+        let shell = template_pkg::sanitize_dotx_bytes(&raw_bytes)?;
+        let mut meta = shell
+            .existing_meta
+            .clone()
+            .ok_or_else(|| "模板缺少内部元数据，无法更新扩展内容".to_string())?;
 
-    if clear_skeleton {
-        meta.skeleton = None;
-    } else if let Some(next_skel) = skeleton {
-        meta.skeleton = Some(next_skel);
-    }
+        if clear_skeleton {
+            meta.skeleton = None;
+        } else if let Some(next_skel) = skeleton {
+            meta.skeleton = Some(next_skel);
+        }
 
-    if clear_snippets {
-        meta.snippets = None;
-    } else if let Some(next_snips) = snippets {
-        meta.snippets = Some(next_snips);
-    }
+        if clear_snippets {
+            meta.snippets = None;
+        } else if let Some(next_snips) = snippets {
+            meta.snippets = Some(next_snips);
+        }
 
-    template_pkg::validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
-    let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
-    let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
-    template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
-    template_pkg::save_dotx_template(templates_dir, valid_id, &clean_bytes)?;
-    Ok(entry)
+        template_pkg::validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
+        let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
+        let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+        template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
+        template_pkg::save_dotx_template(templates_dir, valid_id, &clean_bytes)?;
+        Ok(entry)
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_dotx_template_payload(
     app: tauri::AppHandle,
@@ -438,6 +489,7 @@ pub async fn update_dotx_template_payload(
     clear_skeleton: Option<bool>,
     snippets: Option<Vec<TemplateSnippet>>,
     clear_snippets: Option<bool>,
+    expected_revision: Option<String>,
 ) -> Result<DotxTemplateEntry, String> {
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
@@ -448,6 +500,7 @@ pub async fn update_dotx_template_payload(
             clear_skeleton.unwrap_or(false),
             snippets,
             clear_snippets.unwrap_or(false),
+            expected_revision.as_deref(),
         )
     })
     .await
@@ -573,8 +626,11 @@ pub(crate) fn save_document_as_dotx_template_inner(
     };
 
     let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
-    template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
-    template_pkg::save_dotx_template(templates_dir, &minted_id, &clean_bytes)?;
+    template_pkg::with_template_write_lock(&minted_id, || {
+        template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
+        template_pkg::save_dotx_template(templates_dir, &minted_id, &clean_bytes)?;
+        Ok(())
+    })?;
     Ok(entry)
 }
 

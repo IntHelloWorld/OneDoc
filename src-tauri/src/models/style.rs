@@ -324,6 +324,8 @@ pub struct DotxTemplateEntry {
     pub description: String,
     pub category: String,
     pub shell_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_revision: Option<String>,
     pub source_kind: String,
     pub profile: StyleProfile,
     pub role_map: DotxRoleMap,
@@ -352,6 +354,8 @@ pub struct TemplateEditCopySessionInfo {
     pub template_id: String,
     pub template_name: String,
     pub base_shell_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_template_revision: Option<String>,
     pub edit_copy_path: String,
     pub initial_file_sha256: String,
     pub initial_mtime_ms: u64,
@@ -382,6 +386,10 @@ pub struct TemplateReloadDiff {
     pub template_id: String,
     pub base_shell_hash: String,
     pub candidate_shell_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_template_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_template_revision: Option<String>,
     pub prefix_changed: bool,
     pub suffix_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

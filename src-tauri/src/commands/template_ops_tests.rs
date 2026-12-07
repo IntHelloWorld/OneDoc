@@ -171,6 +171,7 @@ fn test_edit_copy_reload_cancel_and_commit_transaction() {
         &session2.session_id,
         &diff.candidate_token,
         "0000000000000000",
+        None,
         true,
     )
     .is_err());
@@ -182,6 +183,7 @@ fn test_edit_copy_reload_cancel_and_commit_transaction() {
         &session2.session_id,
         "cand-wrong",
         &session2.base_shell_hash,
+        None,
         true,
     )
     .is_err());
@@ -193,6 +195,7 @@ fn test_edit_copy_reload_cancel_and_commit_transaction() {
         &session2.session_id,
         &diff.candidate_token,
         &session2.base_shell_hash,
+        session2.base_template_revision.as_deref(),
         true,
     )
     .unwrap();
@@ -222,9 +225,12 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
 
     let skel = TemplateSkeleton {
         version: 1,
-        blocks: vec![DocBlock::Title {
-            id: "t1".to_string(),
+        blocks: vec![DocBlock::Heading {
+            id: "h-skel-1".to_string(),
+            level: 1,
             text: "通用汇报模板".to_string(),
+            num_prefix: None,
+            numbered: None,
         }],
     };
     let snips = vec![TemplateSnippet {
@@ -246,6 +252,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         false,
         Some(snips.clone()),
         false,
+        base_entry.template_revision.as_deref(),
     )
     .unwrap();
     assert_eq!(updated.skeleton, Some(skel));
@@ -346,4 +353,183 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         assert!(!text.contains("CLIENT-888"));
         assert!(!text.contains("999999"));
     }
+}
+
+#[test]
+fn test_concurrent_metadata_cas_conflict_and_pin_fail_fast_protect_library() {
+    let dir = TempTestDir::new("onedoc_tpl_cas_pin_guard");
+    let templates_dir = dir.path().join("templates");
+    let edit_dir = dir.path().join("template-edits");
+    let mgr = TemplateEditSessionManager::default();
+
+    let base_entry = write_minimal_source_dotx(&templates_dir, "并发CAS母版");
+    let base_rev = base_entry.template_revision.clone().unwrap();
+
+    // 1. Two concurrent sessions start on the exact same V1 snapshot.
+    let s1 = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_entry.id,
+        None,
+        Some(&base_entry.shell_hash),
+        false,
+    )
+    .unwrap();
+    let s2 = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_entry.id,
+        None,
+        Some(&base_entry.shell_hash),
+        false,
+    )
+    .unwrap();
+
+    // Both perform metadata-only changes (same shellHash, different customXml payload).
+    for (copy_path_str, tag) in [
+        (&s1.edit_copy_path, "AlphaMeta"),
+        (&s2.edit_copy_path, "BetaMeta"),
+    ] {
+        rewrite_docx_file(Path::new(copy_path_str), |name, buf| {
+            if name == "customXml/item1.xml" {
+                Some(
+                    String::from_utf8(buf)
+                        .unwrap()
+                        .replace("并发CAS母版", &format!("并发CAS母版-{tag}"))
+                        .into_bytes(),
+                )
+            } else {
+                Some(buf)
+            }
+        });
+    }
+
+    let d1 = reload_dotx_edit_copy_inner(&templates_dir, &mgr, &s1.session_id, None).unwrap();
+    let d2 = reload_dotx_edit_copy_inner(&templates_dir, &mgr, &s2.session_id, None).unwrap();
+    assert_eq!(d1.candidate_shell_hash, base_entry.shell_hash);
+    assert_eq!(d2.candidate_shell_hash, base_entry.shell_hash);
+    assert_ne!(d1.candidate_template_revision, Some(base_rev.clone()));
+
+    // First commit succeeds and updates library on disk.
+    let committed1 = commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &s1.session_id,
+        &d1.candidate_token,
+        &s1.base_shell_hash,
+        s1.base_template_revision.as_deref(),
+        true,
+    )
+    .unwrap();
+    let lib_after_s1 = template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed1.shell_hash, base_entry.shell_hash);
+
+    // Second commit with same shellHash MUST fail with [TEMPLATE_CAS_CONFLICT] and leave disk untouched.
+    let cas_err = commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &s2.session_id,
+        &d2.candidate_token,
+        &s2.base_shell_hash,
+        s2.base_template_revision.as_deref(),
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE),
+        "expected CAS conflict, got: {cas_err}"
+    );
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+            .unwrap()
+            .unwrap(),
+        lib_after_s1
+    );
+
+    // Stale expected_revision on update_dotx_template_payload_inner is also rejected.
+    let payload_cas_err = update_dotx_template_payload_inner(
+        &templates_dir,
+        &base_entry.id,
+        Some(TemplateSkeleton {
+            version: 1,
+            blocks: vec![DocBlock::Heading {
+                id: "h-cas".to_string(),
+                level: 1,
+                text: "冲突章节".to_string(),
+                num_prefix: None,
+                numbered: None,
+            }],
+        }),
+        false,
+        None,
+        false,
+        Some(&base_rev),
+    )
+    .unwrap_err();
+    assert!(payload_cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
+            .unwrap()
+            .unwrap(),
+        lib_after_s1
+    );
+
+    // 2. pin_dotx_snapshot failure (regular file at templates_dir/_pinned) fails fast without
+    // overwriting library <id>.dotx.
+    let dir2 = TempTestDir::new("onedoc_tpl_pin_fail_fast");
+    let tpl_dir2 = dir2.path().join("templates");
+    let edit_dir2 = dir2.path().join("edits");
+    let mgr2 = TemplateEditSessionManager::default();
+    let entry2 = write_minimal_source_dotx(&tpl_dir2, "PinFailFast");
+    let orig_bytes = template_pkg::load_dotx_bytes(&tpl_dir2, &entry2.id)
+        .unwrap()
+        .unwrap();
+    let sess = export_dotx_edit_copy_inner(
+        &tpl_dir2,
+        &edit_dir2,
+        &mgr2,
+        &entry2.id,
+        None,
+        Some(&entry2.shell_hash),
+        false,
+    )
+    .unwrap();
+    rewrite_docx_file(Path::new(&sess.edit_copy_path), |name, buf| {
+        if name == "word/document.xml" {
+            Some(
+                String::from_utf8(buf)
+                    .unwrap()
+                    .replace("红头文件 {{doc_no}}", "新红头 {{doc_no}}")
+                    .into_bytes(),
+            )
+        } else {
+            Some(buf)
+        }
+    });
+    let diff = reload_dotx_edit_copy_inner(&tpl_dir2, &mgr2, &sess.session_id, None).unwrap();
+
+    // Sabotage _pinned directory by replacing it with a regular file.
+    fs::remove_dir_all(tpl_dir2.join(template_pkg::PINNED_DIR_NAME)).unwrap();
+    fs::write(tpl_dir2.join(template_pkg::PINNED_DIR_NAME), b"blocker").unwrap();
+
+    assert!(commit_dotx_upgrade_inner(
+        &tpl_dir2,
+        &mgr2,
+        &sess.session_id,
+        &diff.candidate_token,
+        &sess.base_shell_hash,
+        sess.base_template_revision.as_deref(),
+        true,
+    )
+    .is_err());
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&tpl_dir2, &entry2.id)
+            .unwrap()
+            .unwrap(),
+        orig_bytes
+    );
 }

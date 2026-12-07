@@ -106,8 +106,9 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
     let custom_out = read_docx_part(&native_bytes, "docProps/custom.xml");
     assert!(custom_out.contains("OneDoc Deliverable"));
     assert!(custom_out.contains("HT-2026-999"));
-    assert!(custom_out.contains("KeepLegacy"));
-    assert!(custom_out.contains("<vt:bool>1</vt:bool>"));
+    assert!(!custom_out.contains("CompanyLegacy"));
+    assert!(!custom_out.contains("KeepLegacy"));
+    assert!(!custom_out.contains("MTWinEqns"));
     assert!(!custom_out.contains("onedocTemplateId"));
     assert!(!custom_out.contains("onedocShellHash"));
     assert!(!custom_out.contains("shellHash"));
@@ -195,6 +196,41 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
     assert!(
         (0..zip_clean.len()).all(|i| zip_clean.name_for_index(i) != Some("docProps/custom.xml"))
     );
+
+    // 4. Legacy .od already-embedded shell carrying CompanyLegacy/MTWinEqns still preserves them
+    // on deliverable export via deliverable_props.rs while stripping onedoc* internal props.
+    let legacy_dotx_bytes = write_test_dotx(&[
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", minimal_root_rels_xml(true).as_bytes()),
+        ("docProps/custom.xml", custom_xml.as_bytes()),
+        ("word/document.xml", wrap_document_xml(body).as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+        ("word/header1.xml", hdr_xml.as_bytes()),
+        ("word/styles.xml", minimal_styles_xml()),
+        ("word/settings.xml", minimal_settings_xml()),
+        ("word/numbering.xml", minimal_numbering_xml()),
+    ]);
+    let legacy_out = compile_docx_with_native_shell_and_options(
+        &doc,
+        &style,
+        &legacy_dotx_bytes,
+        None,
+        None,
+        &native_opts,
+    )
+    .expect("compile legacy embedded .od shell");
+    assert_valid_opc_package(&legacy_out);
+    let legacy_custom_out = read_docx_part(&legacy_out, "docProps/custom.xml");
+    assert!(legacy_custom_out.contains("OneDoc Deliverable"));
+    assert!(legacy_custom_out.contains("HT-2026-999"));
+    assert!(legacy_custom_out.contains("CompanyLegacy"));
+    assert!(legacy_custom_out.contains("KeepLegacy"));
+    assert!(legacy_custom_out.contains("MTWinEqns"));
+    assert!(legacy_custom_out.contains("<vt:bool>1</vt:bool>"));
+    assert!(!legacy_custom_out.contains("onedocTemplateId"));
+    assert!(!legacy_custom_out.contains("onedocShellHash"));
+    assert!(!legacy_custom_out.contains("shellHash"));
+    assert!(!legacy_custom_out.contains("onedocMeta"));
 }
 
 #[test]

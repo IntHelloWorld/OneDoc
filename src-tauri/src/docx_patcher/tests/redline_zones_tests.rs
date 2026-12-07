@@ -321,11 +321,13 @@ fn redline_4zone_isolation_policies_ids_part_rels_and_custom_xml() {
 
     let custom_prop = read_file_zip_str(&out_prop, "docProps/custom.xml");
     assert!(custom_prop.contains("Beta Project"));
-    assert!(custom_prop.contains("KeepMe"));
+    assert!(!custom_prop.contains("KeepMe"));
+    assert!(!custom_prop.contains("LegacyClient"));
     assert!(!custom_prop.contains("onedocTemplateId"));
     assert!(!custom_prop.contains("shellHash"));
 
-    // 2. UseBase policy with StaticPlainText: base prefix/suffix/custom.xml preserved cleanly, fields unlinked.
+    // 2. UseBase policy with StaticPlainText: base prefix/suffix preserved cleanly, fields unlinked,
+    // and clean template has no unrelated custom.xml props so docProps/custom.xml is omitted.
     let out_base = dir.path().join("redline_use_base.docx");
     export_docx_redline_with_shell_and_options(
         &base_doc,
@@ -353,9 +355,59 @@ fn redline_4zone_isolation_policies_ids_part_rels_and_custom_xml() {
     assert!(!doc_base.contains("Proposed Seal Corp"));
     assert!(!doc_base.contains("w:fldChar"));
     assert!(doc_base.contains("<w:del ") && doc_base.contains("<w:ins "));
-    let custom_base = read_file_zip_str(&out_base, "docProps/custom.xml");
+    assert!((0..zip_base.len()).all(|i| zip_base.name_for_index(i) != Some("docProps/custom.xml")));
+
+    // 2a. Legacy already-embedded .od shell carrying non-OneDoc foreign props preserves them
+    // across redline StaticPlainText while stripping onedoc* internal properties.
+    let legacy_dotx = {
+        let mut z = ZipArchive::new(Cursor::new(&dotx)).unwrap();
+        let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).unwrap();
+            if name == "docProps/custom.xml" {
+                buf = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" \
+xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
+<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"2\" name=\"LegacyClient\"><vt:lpwstr>KeepMe</vt:lpwstr></property>\
+<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"3\" name=\"onedocTemplateId\"><vt:lpwstr>zone-redline</vt:lpwstr></property>\
+<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"4\" name=\"shellHash\"><vt:lpwstr>deadbeef</vt:lpwstr></property>\
+</Properties>"
+                    .as_bytes()
+                    .to_vec();
+            }
+            items.push((name, buf));
+        }
+        let refs: Vec<(&str, &[u8])> = items
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        make_zip_bytes(&refs)
+    };
+    let out_legacy_base = dir.path().join("redline_legacy_use_base.docx");
+    export_docx_redline_with_shell_and_options(
+        &base_doc,
+        &prop_doc,
+        &style,
+        &out_legacy_base.to_string_lossy(),
+        Some("Reviewer".to_string()),
+        None,
+        Some(&legacy_dotx),
+        RedlineExportOptions {
+            field_output_mode: FieldOutputMode::StaticPlainText,
+            field_values: prop_fields.clone(),
+            base_field_values: Some(base_fields.clone()),
+            fixed_zone_policy: FixedZoneRedlinePolicy::UseBase,
+            heading_numbering_mode: None,
+        },
+    )
+    .expect("export legacy UseBase static redline");
+    let custom_base = read_file_zip_str(&out_legacy_base, "docProps/custom.xml");
     assert!(custom_base.contains("KeepMe"));
     assert!(!custom_base.contains("onedocTemplateId"));
+    assert!(!custom_base.contains("shellHash"));
 
     // 2b. UseBase policy with NativeDocProperty: custom.xml carries base DOCPROPERTY values.
     let out_base_native = dir.path().join("redline_use_base_native.docx");

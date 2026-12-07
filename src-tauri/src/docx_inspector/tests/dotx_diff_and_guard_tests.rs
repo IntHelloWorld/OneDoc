@@ -125,11 +125,12 @@ fn test_step_a_and_step_b_preserve_skeleton_snippets_and_compute_reload_diff() {
     let mut meta = shell.existing_meta.clone().unwrap();
     let skel = TemplateSkeleton {
         version: 1,
-        blocks: vec![DocBlock::Paragraph {
+        blocks: vec![DocBlock::Heading {
             id: "sk1".to_string(),
-            runs: vec![TextRun::plain("初始段落内容")],
-            indent: None,
-            align: None,
+            level: 1,
+            text: "初始章节标题".to_string(),
+            num_prefix: None,
+            numbered: None,
         }],
     };
     let snips = vec![TemplateSnippet {

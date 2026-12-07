@@ -436,6 +436,7 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         &entry_v1.id,
         Some(&entry_v1.id),
         Some(&entry_v1.shell_hash),
+        None,
         Some(&od_path),
         None,
         false,
@@ -448,6 +449,7 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         &entry_v1.id,
         Some(&entry_v1.id),
         Some(&entry_v2.shell_hash),
+        None,
         Some(&od_path),
         None,
         false,
@@ -460,10 +462,154 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         "classic",
         Some(""),
         None,
+        None,
         Some(&od_path),
         None,
         false,
     )
     .unwrap();
     assert!(matches!(mode_clear, OwnedOdDotxWrite::Clear));
+}
+
+#[test]
+fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
+    let tmp = TempTestDir::new("onedoc_cmd_rolemap_rev_cas");
+    let templates_dir = tmp.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    let mut p1 = preset_gov_gbt9704();
+    p1.id = "tpl-role-cas".to_string();
+    let seed = docx_compiler::build_builtin_shell_seed(&p1).unwrap();
+    let bytes_v1 = template_pkg::build_builtin_dotx_from_parts(
+        seed,
+        "external_dotx",
+        Some(crate::models::DoubleNumberingReport {
+            has_native_heading_numbering: true,
+            affected_roles: Vec::new(),
+            recommended_choice: "suppress".to_string(),
+            summary: "test".to_string(),
+        }),
+    )
+    .unwrap();
+    let entry_v1 = template_pkg::read_dotx_entry_from_bytes(&bytes_v1).unwrap();
+    let rev_v1 = entry_v1.template_revision.clone().unwrap();
+
+    // Pure role_map change: shell_hash stays identical, template_revision changes!
+    let shell = template_pkg::sanitize_dotx_bytes(&bytes_v1).unwrap();
+    let mut meta_v2 = shell.existing_meta.clone().unwrap();
+    meta_v2.role_map.quote = Some("QuoteRoleCustom".to_string());
+    let bytes_v2 = template_pkg::write_sanitized_dotx_bytes(&shell, &meta_v2).unwrap();
+    let entry_v2 = template_pkg::read_dotx_entry_from_bytes(&bytes_v2).unwrap();
+    let rev_v2 = entry_v2.template_revision.clone().unwrap();
+    assert_eq!(entry_v1.shell_hash, entry_v2.shell_hash);
+    assert_ne!(rev_v1, rev_v2);
+
+    // Embed V1 into doc.od and put V2 into library.
+    let od_path = tmp.path().join("doc.od");
+    let doc = crate::models::DocDocument {
+        id: "doc-role".to_string(),
+        title: "RoleMap".to_string(),
+        style_profile_id: entry_v1.id.clone(),
+        blocks: Vec::new(),
+        fields: None,
+        updated_at: "2026-12-07T00:00:00Z".to_string(),
+    };
+    od_format::write_od_file_with_template(
+        &od_path,
+        &doc,
+        &p1,
+        &Default::default(),
+        &od_format::OdWriteOptions {
+            existing_or_workspace_root: None,
+            source_od_path: None,
+            fallback_assets: None,
+            create_new: true,
+        },
+        od_format::OdTemplateDotxWrite::Embed(&bytes_v1),
+    )
+    .unwrap();
+
+    template_pkg::save_dotx_template(&templates_dir, &entry_v2.id, &bytes_v2).unwrap();
+
+    // Matching V1 revision inherits existing embedded template.
+    let keep = resolve_od_dotx_write_mode(
+        Some(&templates_dir),
+        &entry_v1.id,
+        Some(&entry_v1.id),
+        Some(&entry_v1.shell_hash),
+        Some(&rev_v1),
+        Some(&od_path),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(keep, OwnedOdDotxWrite::InheritExisting));
+
+    // Upgraded V2 revision (with identical shell_hash!) MUST embed V2 from library.
+    let embed_lib = resolve_od_dotx_write_mode(
+        Some(&templates_dir),
+        &entry_v1.id,
+        Some(&entry_v1.id),
+        Some(&entry_v2.shell_hash),
+        Some(&rev_v2),
+        Some(&od_path),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(embed_lib, OwnedOdDotxWrite::Embed(ref b) if b == &bytes_v2));
+
+    // Also resolves V2 when V2 exists ONLY in _pinned/rev/ (while library holds V1).
+    template_pkg::pin_dotx_snapshot(
+        &templates_dir,
+        &entry_v2.id,
+        &entry_v2.shell_hash,
+        &bytes_v2,
+    )
+    .unwrap();
+    template_pkg::save_dotx_template(&templates_dir, &entry_v1.id, &bytes_v1).unwrap();
+    let embed_pinned_rev = resolve_od_dotx_write_mode(
+        Some(&templates_dir),
+        &entry_v1.id,
+        Some(&entry_v1.id),
+        Some(&entry_v2.shell_hash),
+        Some(&rev_v2),
+        Some(&od_path),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(embed_pinned_rev, OwnedOdDotxWrite::Embed(ref b) if b == &bytes_v2));
+
+    // update_dotx_heading_numbering_mode_inner updates mode and rejects stale revision CAS.
+    let updated_mode = update_dotx_heading_numbering_mode_inner(
+        &templates_dir,
+        &entry_v1.id,
+        "native",
+        Some(&rev_v1),
+    )
+    .unwrap();
+    assert_eq!(updated_mode.shell_hash, entry_v1.shell_hash);
+    assert_ne!(
+        updated_mode.template_revision.as_deref(),
+        Some(rev_v1.as_str())
+    );
+    let disk_after_mode = template_pkg::load_dotx_bytes(&templates_dir, &entry_v1.id)
+        .unwrap()
+        .unwrap();
+
+    let cas_err = update_dotx_heading_numbering_mode_inner(
+        &templates_dir,
+        &entry_v1.id,
+        "none",
+        Some(&rev_v1),
+    )
+    .unwrap_err();
+    assert!(cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &entry_v1.id)
+            .unwrap()
+            .unwrap(),
+        disk_after_mode
+    );
 }

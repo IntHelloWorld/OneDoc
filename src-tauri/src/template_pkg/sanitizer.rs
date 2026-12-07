@@ -514,6 +514,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         strip_dangling_footnotes: false,
         strip_stale_fields: false,
         strip_wps_custom_data: false,
+        strip_hidden_vanish: false,
     };
     let sect_pr_xml = sanitize_story_xml(
         &regions.trailing_sect_pr_xml,
@@ -546,6 +547,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             strip_dangling_footnotes: true,
             strip_stale_fields: true,
             strip_wps_custom_data: false,
+            strip_hidden_vanish: true,
         };
         sanitize_story_xml(&regions.prefix_xml, &ctx, &mut warnings, &mut diagnostics)?
     };
@@ -564,6 +566,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             strip_dangling_footnotes: true,
             strip_stale_fields: true,
             strip_wps_custom_data: false,
+            strip_hidden_vanish: true,
         };
         sanitize_story_xml(&regions.suffix_xml, &ctx, &mut warnings, &mut diagnostics)?
     };
@@ -698,6 +701,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             strip_dangling_footnotes: true,
             strip_stale_fields: true,
             strip_wps_custom_data: false,
+            strip_hidden_vanish: true,
         };
         let clean_hf = sanitize_story_xml(xml, &hf_ctx, &mut warnings, &mut diagnostics)?;
         let part_referenced_rids = collect_referenced_rids_ns(&clean_hf, &[]);

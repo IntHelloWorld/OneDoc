@@ -1,5 +1,6 @@
 pub mod body_regions;
 pub mod body_sanitize;
+pub mod cas_lock;
 pub mod edit_copy;
 pub mod field_markers;
 pub mod package;
@@ -12,6 +13,10 @@ pub mod xml_meta;
 pub mod xml_sanitize;
 
 pub use body_regions::SlotExtractionRequest;
+pub use cas_lock::{
+    compute_template_revision, verify_disk_template_cas, with_template_write_lock,
+    TEMPLATE_CAS_CONFLICT_CODE, TEMPLATE_CAS_CONFLICT_MSG,
+};
 pub use edit_copy::{build_editable_docx_from_dotx, check_office_lock_and_read_copy};
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
@@ -30,8 +35,9 @@ pub use sanitizer::{
 };
 pub use shell_hash::compute_shell_hash;
 pub use snapshot_pin::{
-    load_pinned_dotx_snapshot, pin_dotx_snapshot, resolve_native_shell_bytes_pinned,
-    MAX_PINNED_SNAPSHOTS, PINNED_DIR_NAME, PINNED_HASH_MISMATCH_ERR,
+    load_pinned_dotx_snapshot, load_pinned_dotx_snapshot_by_revision, pin_dotx_snapshot,
+    resolve_native_shell_bytes_by_revision, resolve_native_shell_bytes_pinned,
+    MAX_PINNED_SNAPSHOTS, PINNED_DIR_NAME, PINNED_HASH_MISMATCH_ERR, PINNED_REV_DIR_NAME,
 };
 pub use xml_meta::{
     derive_custom_xml_item_id, read_doc_props_custom, scan_custom_xml_for_onedoc,

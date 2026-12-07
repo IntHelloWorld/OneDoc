@@ -4,10 +4,12 @@ use std::time::UNIX_EPOCH;
 
 use crate::common::fs_io::atomic_write;
 
+use super::cas_lock::compute_template_revision;
 use super::package::{load_dotx_bytes, read_dotx_entry_from_bytes, validate_template_id};
 use super::MAX_DOTX_ARCHIVE_BYTES;
 
 pub const PINNED_DIR_NAME: &str = "_pinned";
+pub const PINNED_REV_DIR_NAME: &str = "rev";
 pub const MAX_PINNED_SNAPSHOTS: usize = 32;
 pub const PINNED_HASH_MISMATCH_ERR: &str = "已钉死的母版快照版本已变更，请先确认升级模板后再操作";
 
@@ -25,6 +27,30 @@ fn pinned_snapshot_path(templates_dir: &Path, template_id: &str, normalized_hash
     templates_dir
         .join(PINNED_DIR_NAME)
         .join(format!("{template_id}__{hash16}.dotx"))
+}
+
+fn pinned_rev_snapshot_path(
+    templates_dir: &Path,
+    template_id: &str,
+    normalized_rev: &str,
+) -> PathBuf {
+    let rev16 = &normalized_rev[..16];
+    templates_dir
+        .join(PINNED_DIR_NAME)
+        .join(PINNED_REV_DIR_NAME)
+        .join(format!("{template_id}__{rev16}.dotx"))
+}
+
+fn read_checked_snapshot_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let meta = fs::metadata(path).map_err(|e| format!("读取钉死母版快照元数据失败: {e}"))?;
+    if meta.len() > MAX_DOTX_ARCHIVE_BYTES {
+        return Err("已钉死的母版快照体积超过 8 MiB 上限".to_string());
+    }
+    let bytes = fs::read(path).map_err(|e| format!("读取钉死母版快照失败: {e}"))?;
+    Ok(Some(bytes))
 }
 
 fn prune_pinned_snapshots(pinned_dir: &Path, preserve_path: &Path) {
@@ -62,7 +88,7 @@ fn prune_pinned_snapshots(pinned_dir: &Path, preserve_path: &Path) {
 }
 
 /// Persists a verified `.dotx` snapshot into `templates_dir/_pinned/<id>__<hash16>.dotx`
-/// and prunes older snapshots so `_pinned/` never holds more than 32 entries.
+/// and `templates_dir/_pinned/rev/<id>__<rev16>.dotx`, pruning each directory to at most 32 entries.
 pub fn pin_dotx_snapshot(
     templates_dir: &Path,
     template_id: &str,
@@ -78,12 +104,20 @@ pub fn pin_dotx_snapshot(
     if decoded.id != valid_id || !decoded.shell_hash.eq_ignore_ascii_case(&norm_hash) {
         return Err("待钉死的母版快照校验失败：模板 ID 或哈希不匹配".to_string());
     }
+    let norm_rev = compute_template_revision(bytes);
 
     let pinned_dir = templates_dir.join(PINNED_DIR_NAME);
     fs::create_dir_all(&pinned_dir).map_err(|e| format!("创建模板快照缓存目录失败: {e}"))?;
     let target = pinned_snapshot_path(templates_dir, valid_id, &norm_hash);
     atomic_write(&target, bytes)?;
     prune_pinned_snapshots(&pinned_dir, &target);
+
+    let rev_dir = pinned_dir.join(PINNED_REV_DIR_NAME);
+    fs::create_dir_all(&rev_dir).map_err(|e| format!("创建模板修订快照缓存目录失败: {e}"))?;
+    let rev_target = pinned_rev_snapshot_path(templates_dir, valid_id, &norm_rev);
+    atomic_write(&rev_target, bytes)?;
+    prune_pinned_snapshots(&rev_dir, &rev_target);
+
     Ok(target)
 }
 
@@ -97,17 +131,35 @@ pub fn load_pinned_dotx_snapshot(
     let valid_id = validate_template_id(template_id)?;
     let norm_hash = normalize_shell_hash(expected_shell_hash)?;
     let target = pinned_snapshot_path(templates_dir, valid_id, &norm_hash);
-    if !target.exists() {
+    let Some(bytes) = read_checked_snapshot_file(&target)? else {
         return Ok(None);
-    }
-    let meta = fs::metadata(&target).map_err(|e| format!("读取钉死母版快照元数据失败: {e}"))?;
-    if meta.len() > MAX_DOTX_ARCHIVE_BYTES {
-        return Err("已钉死的母版快照体积超过 8 MiB 上限".to_string());
-    }
-    let bytes = fs::read(&target).map_err(|e| format!("读取钉死母版快照失败: {e}"))?;
+    };
     let entry = read_dotx_entry_from_bytes(&bytes)?;
     if entry.id != valid_id || !entry.shell_hash.eq_ignore_ascii_case(&norm_hash) {
         return Err("已缓存的母版快照哈希校验失败，请重新确认或导入模板".to_string());
+    }
+    Ok(Some(bytes))
+}
+
+/// Loads a previously pinned `.dotx` snapshot matching `(template_id, expected_revision)`
+/// from `_pinned/rev/<id>__<rev16>.dotx` and verifies both `entry.id` and whole-package SHA-256.
+pub fn load_pinned_dotx_snapshot_by_revision(
+    templates_dir: &Path,
+    template_id: &str,
+    expected_revision: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    let valid_id = validate_template_id(template_id)?;
+    let norm_rev = normalize_shell_hash(expected_revision)?;
+    let target = pinned_rev_snapshot_path(templates_dir, valid_id, &norm_rev);
+    let Some(bytes) = read_checked_snapshot_file(&target)? else {
+        return Ok(None);
+    };
+    if !compute_template_revision(&bytes).eq_ignore_ascii_case(&norm_rev) {
+        return Err("已缓存的母版快照修订版本校验失败，请重新确认或导入模板".to_string());
+    }
+    let entry = read_dotx_entry_from_bytes(&bytes)?;
+    if entry.id != valid_id {
+        return Err("已缓存的母版快照模板 ID 校验失败，请重新确认或导入模板".to_string());
     }
     Ok(Some(bytes))
 }
@@ -195,4 +247,147 @@ where
     }
 
     Ok(None)
+}
+
+fn find_pinned_hash_snapshot_by_revision(
+    templates_dir: &Path,
+    valid_id: &str,
+    expected_shell_hash: Option<&str>,
+    norm_rev: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    if let Some(exp_hash) = expected_shell_hash {
+        if let Some(bytes) = load_pinned_dotx_snapshot(templates_dir, valid_id, exp_hash)? {
+            if compute_template_revision(&bytes).eq_ignore_ascii_case(norm_rev) {
+                return Ok(Some(bytes));
+            }
+        }
+    }
+    let pinned_dir = templates_dir.join(PINNED_DIR_NAME);
+    let Ok(entries) = fs::read_dir(&pinned_dir) else {
+        return Ok(None);
+    };
+    let prefix = format!("{valid_id}__");
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(&prefix) || !name.to_ascii_lowercase().ends_with(".dotx") {
+            continue;
+        }
+        let Ok(Some(bytes)) = read_checked_snapshot_file(&path) else {
+            continue;
+        };
+        if !compute_template_revision(&bytes).eq_ignore_ascii_case(norm_rev) {
+            continue;
+        }
+        if let Ok(decoded) = read_dotx_entry_from_bytes(&bytes) {
+            if decoded.id == valid_id
+                && expected_shell_hash.is_none_or(|eh| decoded.shell_hash.eq_ignore_ascii_case(eh))
+            {
+                return Ok(Some(bytes));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Resolves active `.dotx` NativeShell archive bytes strictly by whole-package `expected_revision`
+/// when provided (`Some` trimmed non-empty), or delegates to `resolve_native_shell_bytes_pinned`.
+pub fn resolve_native_shell_bytes_by_revision<F>(
+    templates_dir: Option<&Path>,
+    style_id: &str,
+    native_template_id: Option<&str>,
+    expected_shell_hash: Option<&str>,
+    expected_revision: Option<&str>,
+    load_od_dotx: F,
+) -> Result<Option<Vec<u8>>, String>
+where
+    F: FnOnce() -> Result<Option<Vec<u8>>, String>,
+{
+    let Some(raw_rev) = expected_revision.map(str::trim).filter(|s| !s.is_empty()) else {
+        return resolve_native_shell_bytes_pinned(
+            templates_dir,
+            style_id,
+            native_template_id,
+            expected_shell_hash,
+            load_od_dotx,
+        );
+    };
+
+    if let Some(raw) = native_template_id {
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+    }
+
+    let explicit_native_id = native_template_id.map(str::trim).filter(|s| !s.is_empty());
+    let target_id = explicit_native_id.unwrap_or_else(|| style_id.trim());
+    if target_id.is_empty() {
+        return Ok(None);
+    }
+    let valid_id = validate_template_id(target_id)?;
+    let norm_rev = normalize_shell_hash(raw_rev)?;
+    let expected_hash = expected_shell_hash
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+
+    // (1) Embedded .od matching target_id AND exp_rev (and expected_shell_hash if set)
+    if let Some(od_bytes) = load_od_dotx()? {
+        if compute_template_revision(&od_bytes).eq_ignore_ascii_case(&norm_rev) {
+            if let Ok(entry) = read_dotx_entry_from_bytes(&od_bytes) {
+                if entry.id == valid_id
+                    && expected_hash
+                        .as_deref()
+                        .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
+                {
+                    return Ok(Some(od_bytes));
+                }
+            }
+        }
+    }
+
+    if let Some(dir) = templates_dir {
+        // (2) _pinned/rev/<id>__<rev16>.dotx
+        if let Some(rev_bytes) = load_pinned_dotx_snapshot_by_revision(dir, valid_id, &norm_rev)? {
+            let entry = read_dotx_entry_from_bytes(&rev_bytes)?;
+            if expected_hash
+                .as_deref()
+                .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
+            {
+                return Ok(Some(rev_bytes));
+            }
+            return Err(PINNED_HASH_MISMATCH_ERR.to_string());
+        }
+
+        // (3) _pinned/<id>__<hash16>.dotx matching exp_rev
+        if let Some(pinned_bytes) = find_pinned_hash_snapshot_by_revision(
+            dir,
+            valid_id,
+            expected_hash.as_deref(),
+            &norm_rev,
+        )? {
+            return Ok(Some(pinned_bytes));
+        }
+
+        // (4) Library <id>.dotx matching exp_rev
+        if let Some(lib_bytes) = load_dotx_bytes(dir, valid_id)? {
+            if compute_template_revision(&lib_bytes).eq_ignore_ascii_case(&norm_rev) {
+                let lib_entry = read_dotx_entry_from_bytes(&lib_bytes)?;
+                if lib_entry.id == valid_id
+                    && expected_hash
+                        .as_deref()
+                        .is_none_or(|eh| lib_entry.shell_hash.eq_ignore_ascii_case(eh))
+                {
+                    return Ok(Some(lib_bytes));
+                }
+            }
+        }
+    }
+
+    Err(PINNED_HASH_MISMATCH_ERR.to_string())
 }

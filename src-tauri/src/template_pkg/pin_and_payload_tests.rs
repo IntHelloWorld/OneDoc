@@ -186,9 +186,32 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
     let skeleton = TemplateSkeleton {
         version: 1,
         blocks: vec![
-            DocBlock::Title {
-                id: "t1".to_string(),
-                text: "请示标题".to_string(),
+            DocBlock::Heading {
+                id: "h1".to_string(),
+                level: 1,
+                text: "一、总体要求".to_string(),
+                num_prefix: Some("一、".to_string()),
+                numbered: Some(true),
+            },
+            DocBlock::Heading {
+                id: "h2".to_string(),
+                level: 2,
+                text: "建设目标".to_string(),
+                num_prefix: None,
+                numbered: None,
+            },
+        ],
+    };
+    let snippets = vec![TemplateSnippet {
+        id: "snip-sign".to_string(),
+        title: "审批意见表".to_string(),
+        description: Some("标准审批".to_string()),
+        blocks: vec![
+            DocBlock::Paragraph {
+                id: "p1".to_string(),
+                runs: vec![TextRun::plain("同意按计划实施。")],
+                indent: None,
+                align: None,
             },
             DocBlock::Table {
                 id: "tb1".to_string(),
@@ -201,17 +224,6 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
                 row_runs: None,
             },
         ],
-    };
-    let snippets = vec![TemplateSnippet {
-        id: "snip-sign".to_string(),
-        title: "审批意见表".to_string(),
-        description: Some("标准审批".to_string()),
-        blocks: vec![DocBlock::Paragraph {
-            id: "p1".to_string(),
-            runs: vec![TextRun::plain("同意按计划实施。")],
-            indent: None,
-            align: None,
-        }],
     }];
 
     let (clean, entry) = build_sample_dotx(
@@ -222,6 +234,15 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
     );
     assert_eq!(entry.skeleton.as_ref(), Some(&skeleton));
     assert_eq!(entry.snippets.as_ref(), Some(&snippets));
+
+    // Empty skeleton blocks [] is also permitted and roundtrips cleanly
+    let empty_skel = TemplateSkeleton {
+        version: 1,
+        blocks: vec![],
+    };
+    let (_, empty_entry) =
+        build_sample_dotx("tpl-empty-skel", "红头", Some(empty_skel.clone()), None);
+    assert_eq!(empty_entry.skeleton.as_ref(), Some(&empty_skel));
 
     // Strictly single managed customXml/item1.xml, no skeleton.xml / snippets/*.xml
     let names = zip_entry_names(&clean);
@@ -240,7 +261,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
     assert!(item1.contains("<skeletonJson>"));
     assert!(item1.contains("<snippetsJson>"));
 
-    // Image block in skeleton or snippet is rejected cleanly
+    // Non-Heading blocks in skeleton are rejected globally (Paragraph, Table, Title, Image, etc.)
     let img_block = DocBlock::Image {
         id: "img1".to_string(),
         src: "assets/logo.png".to_string(),
@@ -249,6 +270,35 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         width_mm: None,
         align: None,
     };
+    for bad_skel_block in [
+        DocBlock::Paragraph {
+            id: "p-bad".to_string(),
+            runs: vec![TextRun::plain("正文段落")],
+            indent: None,
+            align: None,
+        },
+        DocBlock::Table {
+            id: "tb-bad".to_string(),
+            caption: None,
+            headers: vec!["A".to_string()],
+            rows: vec![vec!["1".to_string()]],
+            col_widths: None,
+            col_aligns: None,
+            header_runs: None,
+            row_runs: None,
+        },
+        DocBlock::Title {
+            id: "t-bad".to_string(),
+            text: "标题块".to_string(),
+        },
+    ] {
+        let err = validate_template_skeleton(&TemplateSkeleton {
+            version: 1,
+            blocks: vec![bad_skel_block],
+        })
+        .unwrap_err();
+        assert!(err.contains("DocBlock::Heading"), "unexpected err: {err}");
+    }
     let err_skel = validate_template_payload(
         Some(&TemplateSkeleton {
             version: 1,
@@ -444,5 +494,71 @@ fn test_canonicalize_xml_for_shell_hash_is_idempotent_with_entities() {
     assert!(
         !pass1.contains("&amp;#10;"),
         "double-escaped &#10;: {pass1}"
+    );
+}
+
+#[test]
+fn test_pinned_revision_index_pruning_and_strict_resolution() {
+    let dir = TempTestDir::new("onedoc_pin_rev_index");
+    let tpl_dir = dir.path();
+
+    let (v1_bytes, v1_entry) = build_sample_dotx("tpl-rev-1", "修订版头", None, None);
+    let mut shell2 = sanitize_dotx_bytes(&v1_bytes).unwrap();
+    let mut meta2 = shell2.existing_meta.take().unwrap();
+    meta2.role_map.quote = Some("QuoteStyleV2".to_string());
+    let v2_bytes = write_sanitized_dotx_bytes(&shell2, &meta2).unwrap();
+    let v2_entry = read_dotx_entry_from_bytes(&v2_bytes).unwrap();
+    assert_eq!(v1_entry.shell_hash, v2_entry.shell_hash);
+    assert_ne!(v1_entry.template_revision, v2_entry.template_revision);
+
+    pin_dotx_snapshot(tpl_dir, &v1_entry.id, &v1_entry.shell_hash, &v1_bytes).unwrap();
+    pin_dotx_snapshot(tpl_dir, &v2_entry.id, &v2_entry.shell_hash, &v2_bytes).unwrap();
+    save_dotx_template(tpl_dir, &v2_entry.id, &v2_bytes).unwrap();
+
+    let v1_rev = v1_entry.template_revision.as_deref().unwrap();
+    let v2_rev = v2_entry.template_revision.as_deref().unwrap();
+    assert_eq!(
+        load_pinned_dotx_snapshot_by_revision(tpl_dir, "tpl-rev-1", v1_rev)
+            .unwrap()
+            .as_deref(),
+        Some(v1_bytes.as_slice())
+    );
+    assert_eq!(
+        resolve_native_shell_bytes_by_revision(
+            Some(tpl_dir),
+            "tpl-rev-1",
+            Some("tpl-rev-1"),
+            Some(&v1_entry.shell_hash),
+            Some(v1_rev),
+            || Ok(None),
+        )
+        .unwrap()
+        .as_deref(),
+        Some(v1_bytes.as_slice())
+    );
+    assert_eq!(
+        resolve_native_shell_bytes_by_revision(
+            Some(tpl_dir),
+            "tpl-rev-1",
+            Some("tpl-rev-1"),
+            Some(&v2_entry.shell_hash),
+            Some(v2_rev),
+            || Ok(Some(v1_bytes.clone())),
+        )
+        .unwrap()
+        .as_deref(),
+        Some(v2_bytes.as_slice())
+    );
+    assert_eq!(
+        resolve_native_shell_bytes_by_revision(
+            Some(tpl_dir),
+            "tpl-rev-1",
+            Some("tpl-rev-1"),
+            Some(&v1_entry.shell_hash),
+            Some(&"f".repeat(64)),
+            || Ok(Some(v1_bytes)),
+        )
+        .unwrap_err(),
+        PINNED_HASH_MISMATCH_ERR
     );
 }

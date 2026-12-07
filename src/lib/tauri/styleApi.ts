@@ -73,11 +73,13 @@ export async function installEmbeddedDotxFromOd(
 
 export async function updateDotxHeadingNumberingMode(
   templateId: string,
-  mode: "native" | "suppress" | "none"
+  mode: "native" | "suppress" | "none",
+  expectedRevision?: string
 ): Promise<DotxTemplateEntry> {
   return invoke<DotxTemplateEntry>("update_dotx_heading_numbering_mode", {
     templateId,
     mode,
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
   });
 }
 
@@ -115,13 +117,15 @@ export async function commitDotxUpgrade(
   sessionId: string,
   candidateToken: string,
   expectedBaseShellHash: string,
-  applyToLibrary = true
+  applyToLibrary = true,
+  expectedBaseRevision?: string
 ): Promise<DotxTemplateEntry> {
   return invoke<DotxTemplateEntry>("commit_dotx_upgrade", {
     sessionId,
     candidateToken,
     expectedBaseShellHash,
     applyToLibrary,
+    ...(expectedBaseRevision !== undefined ? { expectedBaseRevision } : {}),
   });
 }
 
@@ -135,6 +139,7 @@ export async function updateDotxTemplatePayload(params: {
   clearSkeleton?: boolean;
   snippets?: TemplateSnippet[];
   clearSnippets?: boolean;
+  expectedRevision?: string;
 }): Promise<DotxTemplateEntry> {
   return invoke<DotxTemplateEntry>("update_dotx_template_payload", {
     templateId: params.templateId,
@@ -145,6 +150,9 @@ export async function updateDotxTemplatePayload(params: {
     ...(params.snippets !== undefined ? { snippets: params.snippets } : {}),
     ...(params.clearSnippets !== undefined
       ? { clearSnippets: params.clearSnippets }
+      : {}),
+    ...(params.expectedRevision !== undefined
+      ? { expectedRevision: params.expectedRevision }
       : {}),
   });
 }

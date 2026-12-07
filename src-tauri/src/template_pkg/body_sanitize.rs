@@ -1,7 +1,7 @@
 use super::xml_sanitize::{
     classify_field, collect_attrs, handle_fld_simple_action, is_unsafe_link_target,
     is_wps_alternate_choice, push_diag, should_skip_settings_subtree_tag, should_skip_subtree_tag,
-    strip_fields_pass, write_ev, FieldAction,
+    strip_fields_pass, strip_hidden_vanish_pass, write_ev, FieldAction,
 };
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
 use crate::models::TemplateFieldDiagnostic;
@@ -230,6 +230,7 @@ pub struct StorySanitizeContext<'a> {
     pub strip_dangling_footnotes: bool,
     pub strip_stale_fields: bool,
     pub strip_wps_custom_data: bool,
+    pub strip_hidden_vanish: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -544,8 +545,13 @@ pub fn sanitize_story_xml(
 ) -> Result<String, String> {
     let mut diag_seen = HashSet::new();
     let field_clean = strip_fields_pass(xml, ctx, warnings, diags, &mut diag_seen)?;
+    let vanish_clean = if ctx.strip_hidden_vanish {
+        strip_hidden_vanish_pass(&field_clean, ctx, warnings, diags, &mut diag_seen)?
+    } else {
+        field_clean
+    };
     let media_clean =
-        strip_unsafe_containers_pass(&field_clean, ctx, true, warnings, diags, &mut diag_seen)?;
+        strip_unsafe_containers_pass(&vanish_clean, ctx, true, warnings, diags, &mut diag_seen)?;
 
     let mut reader = Reader::from_str(&media_clean);
     let mut writer = Writer::new(Cursor::new(Vec::new()));
@@ -573,6 +579,12 @@ pub fn sanitize_story_xml(
                     || (ctx.strip_wps_custom_data
                         && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
                 {
+                    if ctx.strip_wps_custom_data && local == "docVars" {
+                        warnings.push(
+                            "安全清理：已从 word/settings.xml 剥离隐藏文档变量 (w:docVars)"
+                                .to_string(),
+                        );
+                    }
                     skip_depth = 1;
                     stack.push(ElemAction::SkipSubtree);
                     buf.clear();
@@ -678,6 +690,12 @@ pub fn sanitize_story_xml(
                     || (ctx.strip_wps_custom_data
                         && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
                 {
+                    if ctx.strip_wps_custom_data && local == "docVars" {
+                        warnings.push(
+                            "安全清理：已从 word/settings.xml 剥离隐藏文档变量 (w:docVars)"
+                                .to_string(),
+                        );
+                    }
                     buf.clear();
                     continue;
                 }

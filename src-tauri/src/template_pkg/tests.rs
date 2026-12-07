@@ -593,3 +593,152 @@ fn test_e02_t06_sanitizer_strips_dangling_settings_footnote_endnote_and_mailmerg
         .iter()
         .all(|r| !r.rel_type.ends_with("/footnotes") && !r.rel_type.ends_with("/endnotes")));
 }
+
+#[test]
+fn test_sanitizer_strips_docvars_fixed_zone_vanish_without_leaking_and_scrubs_custom_props() {
+    use std::io::Read;
+
+    let dirty_settings = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:evenAndOddHeaders/>"#,
+        r#"<w:docVars><w:docVar w:name="client_var" w:val="SECRET_DOCVAR_XYZ"/></w:docVars>"#,
+        r#"<w:docVars/>"#,
+        r#"</w:settings>"#
+    );
+
+    let dirty_doc = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<w:body>"#,
+        r#"<w:p>"#,
+        r#"<w:r><w:t>公开红头 </w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>SECRET_PREFIX_TEXT</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish w:val="false"/></w:rPr><w:t>VISIBLE_VANISH_FALSE</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve">   </w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>{{hidden_key}}</w:t></w:r>"#,
+        r#"<w:r><w:drawing><wps:txbx><w:txbxContent><w:p>"#,
+        r#"<w:r><w:t>BOX_VISIBLE</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>SECRET_TXBX_TEXT</w:t></w:r>"#,
+        r#"</w:p></w:txbxContent></wps:txbx></w:drawing></w:r>"#,
+        r#"</w:p>"#,
+        r#"<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>"#,
+        r#"<w:p>"#,
+        r#"<w:r><w:t>公开落款</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish w:val="1"/></w:rPr><w:t>SECRET_SUFFIX_TEXT</w:t></w:r>"#,
+        r#"</w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/></w:sectPr>"#,
+        r#"</w:body></w:document>"#
+    );
+
+    let dirty_hdr = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:p>"#,
+        r#"<w:r><w:rPr><w:vanish w:val="true"/></w:rPr><w:t>SECRET_HEADER_TEXT</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> DOCPROPERTY client_ref \* MERGEFORMAT </w:instrText></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>CACHED_REF</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
+        r#"</w:p></w:hdr>"#
+    );
+
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+</Relationships>"#;
+
+    let dirty_custom_props = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">"#,
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="client_ref"><vt:lpwstr>SECRET_PROP_VALUE</vt:lpwstr></property>"#,
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="CustomerSecretProp"><vt:lpwstr>SECRET_CUSTOMER_ONLY</vt:lpwstr></property>"#,
+        r#"<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="4" name="ThirdPartyFlag"><vt:bool>1</vt:bool></property>"#,
+        r#"</Properties>"#
+    );
+
+    let pkg = make_zip(&[
+        ("word/document.xml", dirty_doc.as_bytes()),
+        ("word/styles.xml", minimal_styles_xml()),
+        ("word/settings.xml", dirty_settings.as_bytes()),
+        ("word/header1.xml", dirty_hdr.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("docProps/custom.xml", dirty_custom_props.as_bytes()),
+    ]);
+
+    let shell = sanitize_dotx_bytes(&pkg).expect("sanitize dirty docVars/vanish/custom");
+    let settings = shell.settings_xml.as_deref().unwrap();
+    assert!(!settings.contains("docVars"));
+    assert!(!settings.contains("SECRET_DOCVAR_XYZ"));
+    assert!(settings.contains("evenAndOddHeaders"));
+
+    assert!(shell.prefix_xml.contains("公开红头"));
+    assert!(shell.prefix_xml.contains("VISIBLE_VANISH_FALSE"));
+    assert!(shell.prefix_xml.contains("{{hidden_key}}"));
+    assert!(shell.prefix_xml.contains("BOX_VISIBLE"));
+    assert!(shell.prefix_xml.contains("<w:drawing>"));
+    assert!(!shell.prefix_xml.contains("SECRET_PREFIX_TEXT"));
+    assert!(!shell.prefix_xml.contains("SECRET_TXBX_TEXT"));
+
+    assert!(shell.suffix_xml.contains("公开落款"));
+    assert!(!shell.suffix_xml.contains("SECRET_SUFFIX_TEXT"));
+
+    let hdr = &shell.headers["word/header1.xml"];
+    assert!(!hdr.contains("SECRET_HEADER_TEXT"));
+    assert!(hdr.contains("DOCPROPERTY client_ref"));
+    assert!(hdr.contains("fldChar"));
+
+    assert!(shell.warnings.iter().any(|w| w.contains("w:docVars")));
+    assert!(shell.warnings.iter().any(|w| w.contains("w:vanish")));
+    for w in &shell.warnings {
+        assert!(!w.contains("SECRET_"), "warning leaked secret text: {w}");
+    }
+    let vanish_diags: Vec<_> = shell
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "hidden_vanish_stripped")
+        .collect();
+    assert_eq!(vanish_diags.len(), 3);
+    for d in &vanish_diags {
+        assert_eq!(d.severity, "warning");
+        assert!(d.raw_token.is_none());
+        assert!(!d.message.contains("SECRET_"));
+    }
+
+    let profile: crate::models::StyleProfile =
+        serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
+    let meta = DotxMetadata {
+        template_id: "tpl-san-hard".to_string(),
+        shell_hash: compute_shell_hash(&shell),
+        meta_version: ONEDOC_META_VERSION,
+        source_kind: "external_dotx".to_string(),
+        profile,
+        role_map: DotxRoleMap::default(),
+        fonts: Vec::new(),
+        double_numbering: None,
+        slot_meta: Some(shell.slot_meta.clone()),
+        fields: Some(shell.fields.clone()),
+        diagnostics: Some(shell.diagnostics.clone()),
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    };
+    let clean_dotx = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(clean_dotx)).unwrap();
+    let mut out_custom = String::new();
+    zip.by_name("docProps/custom.xml")
+        .unwrap()
+        .read_to_string(&mut out_custom)
+        .unwrap();
+    assert!(out_custom.contains("name=\"client_ref\"><vt:lpwstr></vt:lpwstr>"));
+    assert!(!out_custom.contains("SECRET_PROP_VALUE"));
+    assert!(!out_custom.contains("CustomerSecretProp"));
+    assert!(!out_custom.contains("SECRET_CUSTOMER_ONLY"));
+    assert!(!out_custom.contains("ThirdPartyFlag"));
+}
