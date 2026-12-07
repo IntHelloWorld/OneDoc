@@ -36,23 +36,24 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 新增 `common/xml_runs_tests.rs` 覆盖 run 解析、属性提取、块/内联分支判定与文本切片映射，全部通过。
-- [ ] `field_emitter_tests.rs` 与 `slot_assembly_tests.rs` 零修改全部通过，Rust 5 层 DAG 检查无违规。
-- [ ] `npm run verify`（Tier 0，53 == 53 IPC，`check:rust` 零告警，`check:file-size <= 800L`，`INV-1`–`INV-8`）全绿。
+- [x] 新增 `common/xml_runs_tests.rs` 覆盖 run 解析、属性提取、块/内联分支判定与文本切片映射，全部通过。
+- [x] `field_emitter_tests.rs` 与 `slot_assembly_tests.rs` 零修改全部通过，Rust 5 层 DAG 检查无违规。
+- [x] `npm run verify`（Tier 0，53 == 53 IPC，`check:rust` 零告警，`check:file-size <= 800L`，`INV-1`–`INV-8`）全绿。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`t03-author` / `643cd20c` (reviewed by `e09-reviewer` `20fda2c9`, landed by `coordinator`)
+- **Claimed At**：`2026-12-07`
+- **Branch / Base SHA / Worktree**：`DONE` (`1e58d4e`, landed `--ff-only` onto `main`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0 on merged `main` @ `1e58d4e`)
 - **Blocker**：`-`
-- **Next First Action**：Claim on `task/E09-T03-lower-xml-run-primitives` and extract pure XML run primitives to `common::xml_runs`.
+- **Next First Action**：`DONE` (ready for `E09-T04` once `E09-T02` completes).
 - **Decisions**：Primitives live in `L0 crate::common::xml` (re-exported from `xml_runs.rs`), not `L1 ooxml`, so `L1 template_pkg` stays compliant with automated L1 DAG scans.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E09` 创建任务规格。
+- `2026-12-07`：`E09-T03` 完成并通过 `e09-reviewer` 审查与主线全栈 `npm run verify`（Tier 0），合入 `main`（`1e58d4e`）。
