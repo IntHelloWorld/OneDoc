@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  DocxBodyStructureReport,
   OpenStudioDraftSessionRequest,
   RenderStudioDraftPdfRequest,
   RenderStudioDraftPdfResult,
@@ -62,6 +63,14 @@ export async function renderStudioDraftPdf(
 ): Promise<RenderStudioDraftPdfResult> {
   return invoke<RenderStudioDraftPdfResult>("render_studio_draft_pdf", {
     request: cleanRenderStudioDraftRequest(request),
+  });
+}
+
+export async function inspectDocxBodyStructure(
+  sourceFilePath: string
+): Promise<DocxBodyStructureReport> {
+  return invoke<DocxBodyStructureReport>("inspect_docx_body_structure", {
+    sourceFilePath,
   });
 }
 

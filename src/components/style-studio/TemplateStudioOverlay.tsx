@@ -28,6 +28,7 @@ import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { TypographyTab } from "./TypographyTab";
 import { useStudioDualCompare } from "./useStudioDualCompare";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
+import { useStudioZoning } from "./useStudioZoning";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
 
 const INSPECTOR_TABS: {
@@ -68,9 +69,7 @@ function TemplateStudioOverlayBody() {
   );
 
   useEffect(() => {
-    if (studio.sourceDocxPath) {
-      setCompareSourcePath(studio.sourceDocxPath);
-    }
+    setCompareSourcePath(studio.sourceDocxPath || null);
   }, [studio.sourceDocxPath]);
 
   useEffect(() => {
@@ -159,6 +158,8 @@ function TemplateStudioOverlayBody() {
     suspended: dualCompareActive,
   });
 
+  const zoning = useStudioZoning(compareSourcePath);
+
   const dualCompare = useStudioDualCompare({
     sourceFilePath: compareSourcePath,
     onChangeSourceFilePath: setCompareSourcePath,
@@ -168,6 +169,8 @@ function TemplateStudioOverlayBody() {
       studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
     renderEnginePreference: preview.renderEnginePreference,
     windowWidth,
+    zoneSelection: zoning.zoneSelection,
+    structureReport: zoning.report,
   });
 
   const handleOpenWordExtractTab = () => {
@@ -205,7 +208,9 @@ function TemplateStudioOverlayBody() {
           onOpenLeakAuditInspect={() => studio.setLeakAuditIntent("inspect")}
           onExportOdtpl={studio.requestExportOdtpl}
           onApplyToCurrentDoc={() => studio.requestSubmitAction("apply_doc")}
-          onOpenSaveWorkflow={() => studio.requestSubmitAction("save_template")}
+          onOpenSaveWorkflow={(postAction) =>
+            studio.requestSubmitAction("save_template", postAction)
+          }
         />
 
         {/* Validation Warning Banner */}
@@ -246,6 +251,7 @@ function TemplateStudioOverlayBody() {
             docIdentityKey={docIdentityKey}
             preview={preview}
             dualCompare={dualCompare}
+            zoning={zoning}
           />
 
           {/* Right Single-Column Property Inspector (drawer below 1120px) */}
@@ -462,7 +468,8 @@ function TemplateStudioOverlayBody() {
         intent={studio.leakAuditIntent ?? "inspect"}
         templateId={!studio.isNewDraft ? studio.draft.id : undefined}
         sourceOdPath={previewOdPath ?? undefined}
-        sourceFilePath={studio.sourceDocxPath}
+        sourceFilePath={compareSourcePath ?? studio.sourceDocxPath}
+        zoneSelection={zoning.zoneSelection}
         expectedShellHash={studio.matchedDraftNativeTemplate?.shellHash}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
@@ -506,6 +513,9 @@ function TemplateStudioOverlayBody() {
         }
         sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
         sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
+        sourceFilePath={compareSourcePath ?? studio.sourceDocxPath}
+        zoneSelection={zoning.zoneSelection}
+        savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}
         defaultApplyToLibrary={true}
         defaultUpgradeCurrentDoc={

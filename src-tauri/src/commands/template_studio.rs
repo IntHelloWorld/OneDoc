@@ -1,21 +1,22 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 #[path = "template_studio_helpers.rs"]
 mod helpers;
 
 use self::helpers::{
-    bake_existing_shell_bytes, build_fresh_dotx_from_profile, empty_builtin_audit_report,
-    parse_conflict_strategy, parse_heading_numbering_mode, read_source_file_for_audit,
-    resolve_od_lookup_id, upgrade_od_file_with_embedded_template,
+    bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, build_fresh_dotx_from_profile,
+    empty_builtin_audit_report, parse_conflict_strategy, parse_heading_numbering_mode,
+    read_source_file_for_audit, resolve_od_lookup_id, upgrade_od_file_with_embedded_template,
 };
 use super::style::app_templates_dir;
 use crate::common::fs_io::atomic_write;
 use crate::docx_compiler;
 use crate::models::{
-    OdPackagePayload, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
-    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StudioTemplateSaveRequest,
-    StudioTemplateSaveResult, StyleProfile, TemplateLeakAuditReport, TemplateLeakAuditRequest,
+    DocxBodyStructureReport, OdPackagePayload, OpenStudioDraftSessionRequest,
+    RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioDraftSessionInfo,
+    StudioTemplateSaveRequest, StudioTemplateSaveResult, StyleProfile, TemplateLeakAuditReport,
+    TemplateLeakAuditRequest,
 };
 use crate::od_format;
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
@@ -45,7 +46,8 @@ pub(crate) fn audit_dotx_template_leak_inner(
         .filter(|s| !s.is_empty());
 
     if let Some(file_str) = source_file {
-        let (bytes, shell) = read_source_file_for_audit(Path::new(file_str))?;
+        let (bytes, shell) =
+            read_source_file_for_audit(Path::new(file_str), request.zone_selection.as_ref())?;
         let tpl_id = shell.existing_meta.as_ref().map(|m| m.template_id.clone());
         let shell_hash = template_pkg::compute_shell_hash(&shell);
         let rev = template_pkg::compute_template_revision(&bytes);
@@ -144,11 +146,87 @@ pub(crate) fn audit_dotx_template_leak_inner(
     Err("未找到可用于泄露审查的母版快照".to_string())
 }
 
+async fn resolve_word_source_path_if_legacy(
+    render_mgr: &RenderServiceManager,
+    raw_path: &str,
+) -> Result<Option<PathBuf>, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(trimmed);
+    let ext_lower = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext_lower.as_str(), "docm" | "dotm") {
+        return Err(format!(
+            "安全拦截：禁止审查或导入含宏模板/文档 (.{ext_lower})，请另存为无宏 .dotx / .docx"
+        ));
+    }
+    if matches!(ext_lower.as_str(), "doc" | "dot") {
+        let meta =
+            std::fs::metadata(&path).map_err(|e| format!("无法读取 Word 文件 {trimmed}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("指定路径不是普通文件: {trimmed}"));
+        }
+        if meta.len() > template_pkg::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+            return Err("安全拦截：源 Word 文档体积超过 32 MiB 上限".to_string());
+        }
+        let converted = render_mgr.ensure_docx_from_word_file(&path).await?;
+        return Ok(Some(converted.docx_path));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn inspect_docx_body_structure(
+    app: tauri::AppHandle,
+    render_mgr: State<'_, RenderServiceManager>,
+    source_file_path: String,
+) -> Result<DocxBodyStructureReport, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    let trimmed = source_file_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("请提供有效的 Word 文档路径 (.docx / .dotx / .doc / .dot)".to_string());
+    }
+    let ext_lower = Path::new(&trimmed)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext_lower.as_str(), "docm" | "dotm") {
+        return Err(format!(
+            "安全拦截：禁止解析含宏文档 (.{ext_lower})，请另存为无宏 .docx / .dotx"
+        ));
+    }
+    if !matches!(ext_lower.as_str(), "docx" | "dotx" | "doc" | "dot") {
+        return Err("不支持的文档结构分析格式，仅支持 .docx、.dotx、.doc 或 .dot".to_string());
+    }
+    let effective_path = match resolve_word_source_path_if_legacy(&render_mgr, &trimmed).await? {
+        Some(p) => p,
+        None => PathBuf::from(&trimmed),
+    };
+    tokio::task::spawn_blocking(move || {
+        template_pkg::inspect_docx_body_structure_file(&effective_path)
+    })
+    .await
+    .map_err(|e| format!("Word 文档结构解析任务失败: {e}"))?
+}
+
 #[tauri::command]
 pub async fn audit_dotx_template_leak(
     app: tauri::AppHandle,
-    request: TemplateLeakAuditRequest,
+    render_mgr: State<'_, RenderServiceManager>,
+    mut request: TemplateLeakAuditRequest,
 ) -> Result<TemplateLeakAuditReport, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    if let Some(ref src_path) = request.source_file_path {
+        if let Some(converted) = resolve_word_source_path_if_legacy(&render_mgr, src_path).await? {
+            request.source_file_path = Some(converted.to_string_lossy().to_string());
+        }
+    }
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || audit_dotx_template_leak_inner(&templates_dir, request))
         .await
@@ -290,44 +368,19 @@ pub(crate) fn save_studio_template_inner(
             let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
             profile.id = minted_id.clone();
 
-            let src_od = active_od_path_str.map(Path::new).filter(|p| p.is_file());
-            let src_native_id = request
-                .source_native_template_id
+            let src_file_opt = request
+                .source_file_path
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let mut od_inferred_id: Option<String> = None;
-            if src_native_id.is_none() {
-                if let Some((_, ref od_payload)) = od_snapshot_pair {
-                    od_inferred_id = resolve_od_lookup_id(od_payload).map(str::to_string);
-                } else if let Some(od_p) = src_od {
-                    let od_payload = od_format::read_od_file(od_p)?;
-                    od_inferred_id = resolve_od_lookup_id(&od_payload).map(str::to_string);
-                }
-            }
-            let lookup_native_id = src_native_id.or(od_inferred_id.as_deref());
-            let lookup_style_id = lookup_native_id
-                .or_else(|| (!orig_profile_id.is_empty()).then_some(orig_profile_id.as_str()))
-                .unwrap_or("");
 
-            let source_bytes = if lookup_native_id.is_some() || src_od.is_some() {
-                template_pkg::resolve_native_shell_bytes_pinned(
-                    Some(templates_dir),
-                    lookup_style_id,
-                    lookup_native_id,
-                    request.source_native_shell_hash.as_deref(),
-                    || match src_od {
-                        Some(p) => od_format::load_od_template_dotx(p),
-                        None => Ok(None),
-                    },
-                )?
-            } else {
-                None
-            };
-
-            let (clean_bytes, entry, outcome) = if let Some(base_bytes) = source_bytes {
-                bake_existing_shell_bytes(
-                    &base_bytes,
+            let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
+                let (_, shell) = read_source_file_for_audit(
+                    Path::new(src_file),
+                    request.zone_selection.as_ref(),
+                )?;
+                bake_sanitized_shell_to_dotx(
+                    shell,
                     &minted_id,
                     &profile,
                     None,
@@ -342,20 +395,73 @@ pub(crate) fn save_studio_template_inner(
                     conflict_strategy,
                 )?
             } else {
-                build_fresh_dotx_from_profile(
-                    &profile,
-                    "external_dotx",
-                    if clear_skeleton {
-                        None
-                    } else {
-                        request.skeleton.clone()
-                    },
-                    if clear_snippets {
-                        None
-                    } else {
-                        request.snippets.clone()
-                    },
-                )?
+                let src_od = active_od_path_str.map(Path::new).filter(|p| p.is_file());
+                let src_native_id = request
+                    .source_native_template_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let mut od_inferred_id: Option<String> = None;
+                if src_native_id.is_none() {
+                    if let Some((_, ref od_payload)) = od_snapshot_pair {
+                        od_inferred_id = resolve_od_lookup_id(od_payload).map(str::to_string);
+                    } else if let Some(od_p) = src_od {
+                        let od_payload = od_format::read_od_file(od_p)?;
+                        od_inferred_id = resolve_od_lookup_id(&od_payload).map(str::to_string);
+                    }
+                }
+                let lookup_native_id = src_native_id.or(od_inferred_id.as_deref());
+                let lookup_style_id = lookup_native_id
+                    .or_else(|| (!orig_profile_id.is_empty()).then_some(orig_profile_id.as_str()))
+                    .unwrap_or("");
+
+                let source_bytes = if lookup_native_id.is_some() || src_od.is_some() {
+                    template_pkg::resolve_native_shell_bytes_pinned(
+                        Some(templates_dir),
+                        lookup_style_id,
+                        lookup_native_id,
+                        request.source_native_shell_hash.as_deref(),
+                        || match src_od {
+                            Some(p) => od_format::load_od_template_dotx(p),
+                            None => Ok(None),
+                        },
+                    )?
+                } else {
+                    None
+                };
+
+                if let Some(base_bytes) = source_bytes {
+                    bake_existing_shell_bytes(
+                        &base_bytes,
+                        &minted_id,
+                        &profile,
+                        None,
+                        request.role_map.as_ref(),
+                        heading_mode.as_deref(),
+                        request.skeleton.clone(),
+                        clear_skeleton,
+                        request.snippets.clone(),
+                        clear_snippets,
+                        true,
+                        Some("external_dotx"),
+                        conflict_strategy,
+                    )?
+                } else {
+                    build_fresh_dotx_from_profile(
+                        &profile,
+                        "external_dotx",
+                        if clear_skeleton {
+                            None
+                        } else {
+                            request.skeleton.clone()
+                        },
+                        if clear_snippets {
+                            None
+                        } else {
+                            request.snippets.clone()
+                        },
+                    )?
+                }
             };
 
             template_pkg::with_template_write_lock(&minted_id, || {
@@ -465,8 +571,15 @@ pub(crate) fn save_studio_template_inner(
 #[tauri::command]
 pub async fn save_studio_template(
     app: tauri::AppHandle,
-    request: StudioTemplateSaveRequest,
+    render_mgr: State<'_, RenderServiceManager>,
+    mut request: StudioTemplateSaveRequest,
 ) -> Result<StudioTemplateSaveResult, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    if let Some(ref src_path) = request.source_file_path {
+        if let Some(converted) = resolve_word_source_path_if_legacy(&render_mgr, src_path).await? {
+            request.source_file_path = Some(converted.to_string_lossy().to_string());
+        }
+    }
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || save_studio_template_inner(&templates_dir, request))
         .await

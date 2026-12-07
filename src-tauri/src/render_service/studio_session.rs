@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 use super::studio_session_compile::{
-    compile_studio_draft_docx_bytes, count_top_level_prefix_items,
+    compile_studio_draft_docx_bytes, count_top_level_prefix_items, filter_studio_doc_for_zone,
     normalize_dotx_content_types_in_memory, parse_validated_numbering_mode,
     studio_zone_to_slot_request,
 };
@@ -17,12 +17,14 @@ use crate::docx_inspector::{
     inspect_sanitized_dotx_shell,
 };
 use crate::models::{
-    DocDocument, DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest,
-    RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioDraftSessionInfo, StyleProfile,
+    BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest,
+    RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioAnchorMapping,
+    StudioDraftSessionInfo, StyleProfile,
 };
 use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg::{
-    sanitize_source_word_bytes_with_mode, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
+    inspect_docx_body_structure_with_odp_bytes, sanitize_source_word_bytes_with_mode,
+    MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
 };
 
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
@@ -35,6 +37,9 @@ struct StudioSessionEntry {
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
     default_doc: DocDocument,
+    anchor_mappings: Vec<StudioAnchorMapping>,
+    child_odp_indices: Vec<Option<usize>>,
+    toc_ranges: Vec<BodyChildRange>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,
@@ -139,6 +144,7 @@ fn stale_revision_result(
         needs_user_open_in_word: None,
         scope_label,
         warnings: Vec::new(),
+        slot_meta: None,
         error: Some("草稿预览请求已被更新的修订覆盖 (stale revision)".to_string()),
     }
 }
@@ -273,15 +279,16 @@ impl TemplateStudioSessionManager {
         let role_map = inspected.role_map.clone();
         let double_numbering = Some(inspected.double_numbering.clone());
 
-        let prefix_end = match request.zone_selection.as_ref() {
-            Some(crate::models::StudioZoneSelection::UserTopLevelRange {
-                start_child_idx, ..
-            }) => Some(*start_child_idx),
-            _ if shell.slot_meta.has_prefix => {
-                Some(count_top_level_prefix_items(&shell.prefix_xml))
-            }
-            _ => None,
+        let prefix_end = if shell.slot_meta.has_prefix {
+            Some(count_top_level_prefix_items(&shell.prefix_xml))
+        } else {
+            None
         };
+
+        let (body_structure, child_odp_indices) =
+            inspect_docx_body_structure_with_odp_bytes(&normalized_bytes)?;
+        let toc_ranges: Vec<BodyChildRange> =
+            body_structure.toc_notices.iter().map(|n| n.range).collect();
 
         let loss_report = inspect_docx_conversion_losses(
             &analysis_path_str,
@@ -308,6 +315,9 @@ impl TemplateStudioSessionManager {
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
                     default_doc: loss_report.doc.clone(),
+                    anchor_mappings: loss_report.anchor_mappings.clone(),
+                    child_odp_indices,
+                    toc_ranges,
                     highest_revision: 0,
                     completed_revision: 0,
                     last_engine: None,
@@ -357,6 +367,9 @@ impl TemplateStudioSessionManager {
             base_role_map,
             double_numbering,
             fallback_doc,
+            anchor_mappings,
+            child_odp_indices,
+            toc_ranges,
             should_cancel_engine_switch,
         ) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,6 +399,9 @@ impl TemplateStudioSessionManager {
                 entry.base_role_map.clone(),
                 entry.double_numbering.clone(),
                 entry.default_doc.clone(),
+                entry.anchor_mappings.clone(),
+                entry.child_odp_indices.clone(),
+                entry.toc_ranges.clone(),
                 engine_switched,
             )
         };
@@ -396,7 +412,16 @@ impl TemplateStudioSessionManager {
             render_mgr.cancel_render(&draft_doc_key, None);
         }
 
-        let target_doc = request.doc.unwrap_or(fallback_doc);
+        let target_doc = match request.doc {
+            Some(explicit) => explicit,
+            None => filter_studio_doc_for_zone(
+                &fallback_doc,
+                &anchor_mappings,
+                &child_odp_indices,
+                &toc_ranges,
+                request.zone_selection.as_ref(),
+            ),
+        };
         let compiled_out = {
             let sid = session_id.clone();
             let eff_profile = request.effective_profile.clone();
@@ -425,6 +450,7 @@ impl TemplateStudioSessionManager {
         let compile_warnings = compiled_out.warnings;
         let scoped = compiled_out.scoped;
         let scope_label = compiled_out.scope_label;
+        let slot_meta = compiled_out.slot_meta;
 
         let stale_before_enqueue = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -506,6 +532,7 @@ impl TemplateStudioSessionManager {
             needs_user_open_in_word: raw_res.needs_user_open_in_word,
             scope_label,
             warnings: compile_warnings,
+            slot_meta: Some(slot_meta),
             error: raw_res.error,
         })
     }

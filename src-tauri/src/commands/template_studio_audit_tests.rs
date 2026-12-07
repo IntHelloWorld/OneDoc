@@ -1,11 +1,13 @@
 use super::super::*;
 use super::{
-    build_rich_three_section_dotx, default_save_req, empty_audit_req, import_raw_dotx_to_library,
+    build_rich_three_section_dotx, build_zip_bytes, default_save_req, empty_audit_req,
+    import_raw_dotx_to_library,
 };
 use crate::models::{
-    DocBlock, DocDocument, SharedStyleSplitInfo, TemplateHeaderFooterLockInfo,
-    TemplateLeakCustomPropItem, TemplateLeakHeadingItem, TemplateLeakImageItem,
-    TemplateLeakTextItem, TemplateSanitizationNotice, TemplateSkeleton, TextRun,
+    DocBlock, DocDocument, DocxBodyStructureReport, DocxCutBoundary, SharedStyleSplitInfo,
+    StudioZoneSelection, TemplateHeaderFooterLockInfo, TemplateLeakCustomPropItem,
+    TemplateLeakHeadingItem, TemplateLeakImageItem, TemplateLeakTextItem,
+    TemplateSanitizationNotice, TemplateSkeleton, TemplateSlotKind, TextRun,
 };
 use crate::style_store::presets::preset_gov_gbt9704;
 use crate::test_support::TempTestDir;
@@ -370,6 +372,13 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
             warnings: vec![],
         })
         .unwrap(),
+        serde_json::to_string(&DocxBodyStructureReport::default()).unwrap(),
+        serde_json::to_string(&DocxCutBoundary {
+            cut_idx: 0,
+            allowed: true,
+            disabled_reason: None,
+        })
+        .unwrap(),
     ];
     for json in none_vals {
         assert!(!json.contains(":null"), "Found null in JSON: {json}");
@@ -411,4 +420,61 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
             );
         }
     }
+}
+
+#[test]
+fn save_studio_template_with_source_file_and_user_top_level_range_preserves_zones() {
+    let dir = TempTestDir::new("studio_save_user_zone");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    let src_docx = dir.path().join("contract.docx");
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>FIXED COVER HEADER</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Body to replace</w:t></w:r></w:p>
+    <w:p><w:r><w:t>FIXED SIGN OFF</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let bytes = build_zip_bytes(&[
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("word/document.xml", doc_xml.as_bytes()),
+    ]);
+    fs::write(&src_docx, bytes).unwrap();
+
+    let zone = StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: 2,
+    };
+    let mut audit_req = empty_audit_req();
+    audit_req.source_file_path = Some(src_docx.to_string_lossy().to_string());
+    audit_req.zone_selection = Some(zone.clone());
+    let audit = audit_dotx_template_leak_inner(&templates_dir, audit_req).unwrap();
+    assert!(audit
+        .fixed_zone_texts
+        .iter()
+        .any(|t| t.zone == "prefix" && t.text.contains("FIXED COVER HEADER")));
+    assert!(audit
+        .fixed_zone_texts
+        .iter()
+        .any(|t| t.zone == "suffix" && t.text.contains("FIXED SIGN OFF")));
+    assert!(!audit
+        .fixed_zone_texts
+        .iter()
+        .any(|t| t.text.contains("Body to replace")));
+
+    let mut save_req = default_save_req(None, None, "合同选区模板", preset_gov_gbt9704());
+    save_req.source_file_path = Some(src_docx.to_string_lossy().to_string());
+    save_req.zone_selection = Some(zone);
+    let saved = save_studio_template_inner(&templates_dir, save_req).unwrap();
+    assert!(saved.applied_to_library);
+    let slot_meta = saved.entry.slot_meta.as_ref().unwrap();
+    assert_eq!(slot_meta.kind, TemplateSlotKind::UserSelectedRange);
+    assert!(slot_meta.has_prefix);
+    assert!(slot_meta.has_suffix);
 }

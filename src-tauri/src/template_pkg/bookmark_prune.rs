@@ -1,0 +1,406 @@
+use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BookmarkRefScan {
+    pub referenced_names_lower: HashSet<String>,
+    pub has_uncertain_fields: bool,
+}
+
+impl BookmarkRefScan {
+    pub fn is_prunable_name(&self, name: &str) -> bool {
+        !self.has_uncertain_fields
+            && is_ephemeral_bookmark_name(name)
+            && !self
+                .referenced_names_lower
+                .contains(&name.trim().to_ascii_lowercase())
+    }
+}
+
+pub fn is_ephemeral_bookmark_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("_goback")
+        || trimmed
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("_hlk"))
+}
+
+pub fn attr_local_val(e: &BytesStart<'_>, local_target: &[u8]) -> Option<String> {
+    for attr in e.attributes().flatten() {
+        if local_name_bytes(attr.key.as_ref()) == local_target {
+            if let Ok(v) = attr.unescape_value() {
+                return Some(v.into_owned());
+            }
+        }
+    }
+    None
+}
+
+pub fn should_strip_bookmark(
+    local: &str,
+    e: &BytesStart<'_>,
+    prunable_ids: &HashSet<String>,
+) -> bool {
+    if prunable_ids.is_empty() || (local != "bookmarkStart" && local != "bookmarkEnd") {
+        return false;
+    }
+    let Some(id) = attr_val(e, "w:id").or_else(|| attr_local_val(e, b"id")) else {
+        return false;
+    };
+    let trimmed_id = id.trim();
+    !trimmed_id.is_empty() && prunable_ids.contains(trimmed_id)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InstrToken {
+    Word(String),
+    Switch(char),
+}
+
+fn tokenize_field_instruction(instr: &str) -> Result<Vec<InstrToken>, ()> {
+    let mut tokens = Vec::new();
+    let mut chars = instr.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if ch == '"' {
+            chars.next();
+            let mut val = String::new();
+            let mut closed = false;
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    if let Some(&next_c) = chars.peek() {
+                        if next_c == '"' || next_c == '\\' {
+                            val.push(next_c);
+                            chars.next();
+                            continue;
+                        }
+                    }
+                }
+                if c == '"' {
+                    closed = true;
+                    break;
+                }
+                val.push(c);
+            }
+            if !closed {
+                return Err(());
+            }
+            tokens.push(InstrToken::Word(val));
+            continue;
+        }
+        if ch == '\\' {
+            chars.next();
+            let Some(&sw) = chars.peek() else {
+                return Err(());
+            };
+            if sw.is_whitespace() {
+                return Err(());
+            }
+            chars.next();
+            while let Some(&next_c) = chars.peek() {
+                if next_c.is_whitespace() || next_c == '"' || next_c == '\\' {
+                    break;
+                }
+                chars.next();
+            }
+            tokens.push(InstrToken::Switch(sw.to_ascii_lowercase()));
+            continue;
+        }
+        let mut word = String::new();
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() || c == '\\' || c == '"' {
+                break;
+            }
+            word.push(c);
+            chars.next();
+        }
+        if !word.is_empty() {
+            tokens.push(InstrToken::Word(word));
+        }
+    }
+    Ok(tokens)
+}
+
+fn inspect_field_instruction_into_scan(instr: &str, scan: &mut BookmarkRefScan) {
+    let trimmed = instr.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Ok(tokens) = tokenize_field_instruction(trimmed) else {
+        scan.has_uncertain_fields = true;
+        return;
+    };
+    let Some(InstrToken::Word(cmd)) = tokens.first() else {
+        scan.has_uncertain_fields = true;
+        return;
+    };
+    let cmd_upper = cmd.to_ascii_uppercase();
+    if cmd_upper == "REF" || cmd_upper == "PAGEREF" {
+        let target = tokens.iter().skip(1).find_map(|tok| match tok {
+            InstrToken::Word(w) => {
+                let t = w.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t)
+                }
+            }
+            InstrToken::Switch(_) => None,
+        });
+        match target {
+            Some(name) => {
+                scan.referenced_names_lower
+                    .insert(name.to_ascii_lowercase());
+            }
+            None => {
+                scan.has_uncertain_fields = true;
+            }
+        }
+        return;
+    }
+    if cmd_upper == "HYPERLINK" {
+        let mut idx = 1usize;
+        while idx < tokens.len() {
+            if tokens[idx] == InstrToken::Switch('l') {
+                match tokens.get(idx + 1) {
+                    Some(InstrToken::Word(name)) if !name.trim().is_empty() => {
+                        scan.referenced_names_lower
+                            .insert(name.trim().to_ascii_lowercase());
+                    }
+                    _ => {
+                        scan.has_uncertain_fields = true;
+                    }
+                }
+                break;
+            }
+            idx += 1;
+        }
+    }
+}
+
+struct ComplexFieldFrame {
+    in_instr: bool,
+    instr: String,
+}
+
+fn handle_bookmark_ref_element(
+    local: &str,
+    e: &BytesStart<'_>,
+    scan: &mut BookmarkRefScan,
+    fld_stack: &mut Vec<ComplexFieldFrame>,
+    in_instr_text: &mut bool,
+) {
+    match local {
+        "hyperlink" => {
+            if let Some(anchor) = attr_val(e, "w:anchor").or_else(|| attr_local_val(e, b"anchor")) {
+                let t = anchor.trim();
+                if !t.is_empty() {
+                    scan.referenced_names_lower.insert(t.to_ascii_lowercase());
+                }
+            }
+        }
+        "fldSimple" => {
+            let instr = attr_val(e, "w:instr")
+                .or_else(|| attr_local_val(e, b"instr"))
+                .unwrap_or_default();
+            inspect_field_instruction_into_scan(&instr, scan);
+        }
+        "fldChar" => {
+            let ftype = attr_val(e, "w:fldCharType")
+                .or_else(|| attr_local_val(e, b"fldCharType"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            match ftype.as_str() {
+                "begin" => {
+                    if !fld_stack.is_empty() {
+                        scan.has_uncertain_fields = true;
+                    }
+                    fld_stack.push(ComplexFieldFrame {
+                        in_instr: true,
+                        instr: String::new(),
+                    });
+                }
+                "separate" => {
+                    if let Some(top) = fld_stack.last_mut() {
+                        top.in_instr = false;
+                    } else {
+                        scan.has_uncertain_fields = true;
+                    }
+                }
+                "end" => {
+                    if let Some(frame) = fld_stack.pop() {
+                        inspect_field_instruction_into_scan(&frame.instr, scan);
+                    } else {
+                        scan.has_uncertain_fields = true;
+                    }
+                }
+                _ => {
+                    scan.has_uncertain_fields = true;
+                }
+            }
+        }
+        "instrText" => {
+            *in_instr_text = true;
+        }
+        _ => {}
+    }
+}
+
+pub fn scan_bookmark_refs_in_xml(xml: &str, scan: &mut BookmarkRefScan) {
+    if xml.trim().is_empty() {
+        return;
+    }
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut fld_stack: Vec<ComplexFieldFrame> = Vec::new();
+    let mut in_instr_text = false;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(ref e)) => {
+                let local = local_name_str(e.name().as_ref());
+                handle_bookmark_ref_element(&local, e, scan, &mut fld_stack, &mut in_instr_text);
+            }
+            Ok(Event::Empty(ref e)) => {
+                let local = local_name_str(e.name().as_ref());
+                let mut dummy_instr = false;
+                handle_bookmark_ref_element(&local, e, scan, &mut fld_stack, &mut dummy_instr);
+            }
+            Ok(Event::End(ref e)) => {
+                if local_name_bytes(e.name().as_ref()) == b"instrText" {
+                    in_instr_text = false;
+                }
+            }
+            Ok(Event::Text(ref t)) => {
+                if in_instr_text && fld_stack.last().is_some_and(|f| f.in_instr) {
+                    if let Ok(decoded) = t.unescape() {
+                        if let Some(top) = fld_stack.last_mut() {
+                            top.instr.push_str(&decoded);
+                        }
+                    } else {
+                        scan.has_uncertain_fields = true;
+                    }
+                }
+            }
+            Ok(Event::CData(ref c)) => {
+                if in_instr_text && fld_stack.last().is_some_and(|f| f.in_instr) {
+                    if let Some(top) = fld_stack.last_mut() {
+                        top.instr.push_str(&String::from_utf8_lossy(c.as_ref()));
+                    }
+                }
+            }
+            Err(_) => {
+                scan.has_uncertain_fields = true;
+                break;
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !fld_stack.is_empty() {
+        scan.has_uncertain_fields = true;
+        while let Some(frame) = fld_stack.pop() {
+            inspect_field_instruction_into_scan(&frame.instr, scan);
+        }
+    }
+}
+
+pub fn scan_bookmark_refs_across_stories<'a, I>(stories: I) -> BookmarkRefScan
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut scan = BookmarkRefScan::default();
+    for story_xml in stories {
+        scan_bookmark_refs_in_xml(story_xml, &mut scan);
+    }
+    scan
+}
+
+pub fn compute_prunable_bookmark_ids_from_pairs<'a, IStarts, IEnds>(
+    starts: IStarts,
+    ends: IEnds,
+    scan: &BookmarkRefScan,
+) -> HashSet<String>
+where
+    IStarts: IntoIterator<Item = (&'a str, &'a str)>,
+    IEnds: IntoIterator<Item = &'a str>,
+{
+    if scan.has_uncertain_fields {
+        return HashSet::new();
+    }
+    let mut starts_by_id: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    for (id, name) in starts {
+        starts_by_id.entry(id.trim()).or_default().push(name);
+    }
+    let mut end_counts: HashMap<&'a str, usize> = HashMap::new();
+    for id in ends {
+        *end_counts.entry(id.trim()).or_insert(0) += 1;
+    }
+
+    let mut prunable = HashSet::new();
+    for (id, names) in starts_by_id {
+        if id.is_empty() || names.len() != 1 {
+            continue;
+        }
+        if end_counts.get(id).copied().unwrap_or(0) != 1 {
+            continue;
+        }
+        if scan.is_prunable_name(names[0]) {
+            prunable.insert(id.to_string());
+        }
+    }
+    prunable
+}
+
+pub fn compute_prunable_bookmark_ids_for_xml(xml: &str, scan: &BookmarkRefScan) -> HashSet<String> {
+    if scan.has_uncertain_fields || xml.trim().is_empty() {
+        return HashSet::new();
+    }
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut starts: Vec<(String, String)> = Vec::new();
+    let mut ends: Vec<String> = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                match local_name_bytes(e.name().as_ref()) {
+                    b"bookmarkStart" => {
+                        let id = attr_val(e, "w:id")
+                            .or_else(|| attr_local_val(e, b"id"))
+                            .unwrap_or_default();
+                        let name = attr_val(e, "w:name")
+                            .or_else(|| attr_local_val(e, b"name"))
+                            .unwrap_or_default();
+                        starts.push((id, name));
+                    }
+                    b"bookmarkEnd" => {
+                        let id = attr_val(e, "w:id")
+                            .or_else(|| attr_local_val(e, b"id"))
+                            .unwrap_or_default();
+                        ends.push(id);
+                    }
+                    _ => {}
+                }
+            }
+            Err(_) => return HashSet::new(),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    compute_prunable_bookmark_ids_from_pairs(
+        starts.iter().map(|(id, name)| (id.as_str(), name.as_str())),
+        ends.iter().map(String::as_str),
+        scan,
+    )
+}

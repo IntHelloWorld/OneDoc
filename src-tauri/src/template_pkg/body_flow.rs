@@ -1,3 +1,4 @@
+use super::super::bookmark_prune::BookmarkRefScan;
 use super::super::xml_sanitize::collect_unescaped_attrs;
 use super::{
     extract_sect_pr_type, write_event_to, BodyChildInfo, BodyZone, ExtractedBodyRegions, FldMarker,
@@ -9,14 +10,14 @@ use quick_xml::{Reader, Writer};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
-pub(super) type RawBodyParsed = (
+pub(in super::super) type RawBodyParsed = (
     Vec<(String, String)>,
     Vec<(String, String)>,
     Vec<(String, String)>,
     Option<String>,
 );
 
-pub(super) fn parse_raw_body_children(doc_xml: &str) -> Result<RawBodyParsed, String> {
+pub(in super::super) fn parse_raw_body_children(doc_xml: &str) -> Result<RawBodyParsed, String> {
     let mut reader = Reader::from_str(doc_xml);
     let mut buf = Vec::new();
     let mut doc_attrs = Vec::new();
@@ -111,6 +112,7 @@ pub(super) fn validate_zone_boundaries(
     infos: &[BodyChildInfo],
     slot_start: usize,
     slot_end: usize,
+    prunable_ids: &HashSet<String>,
 ) -> Result<(HashSet<String>, HashSet<String>), String> {
     let zone_of = |idx: usize| -> BodyZone {
         if idx < slot_start {
@@ -157,6 +159,9 @@ pub(super) fn validate_zone_boundaries(
     let mut removed_body_bookmarks = HashSet::new();
     let mut surviving_bookmarks = HashSet::new();
     for (id, name, s_zone) in starts {
+        if prunable_ids.contains(&id) {
+            continue;
+        }
         if let Some(end_zones) = ends_by_id.get(&id) {
             if end_zones.iter().any(|&ez| ez != s_zone) {
                 let label = if name.is_empty() { id } else { name };
@@ -245,6 +250,7 @@ pub(super) fn style_only_regions(
     doc_root_attrs: Vec<(String, String)>,
     body_attrs: Vec<(String, String)>,
     trailing_sect_pr_xml: String,
+    bookmark_ref_scan: BookmarkRefScan,
 ) -> ExtractedBodyRegions {
     ExtractedBodyRegions {
         doc_root_attrs,
@@ -264,5 +270,7 @@ pub(super) fn style_only_regions(
         },
         removed_body_bookmarks: HashSet::new(),
         surviving_bookmarks: HashSet::new(),
+        prunable_doc_bookmarks: HashSet::new(),
+        bookmark_ref_scan,
     }
 }

@@ -223,6 +223,17 @@ pub(super) fn canonicalize_shell_doc_rels<'a>(
     doc_rels
 }
 
+pub fn canonicalize_dotx_shell_doc_rels(shell: &mut SanitizedDotxShell) {
+    shell.doc_rels = canonicalize_shell_doc_rels(
+        &shell.doc_rels,
+        shell.styles_xml.is_some(),
+        shell.numbering_xml.is_some(),
+        shell.settings_xml.is_some(),
+        shell.font_table_xml.is_some(),
+        shell.theme_entries.keys().map(String::as_str),
+    );
+}
+
 pub fn write_sanitized_dotx_bytes(
     shell: &SanitizedDotxShell,
     meta: &DotxMetadata,

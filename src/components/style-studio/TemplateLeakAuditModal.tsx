@@ -15,7 +15,10 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocBlock } from "../../types/document";
-import type { TemplateLeakAuditReport } from "../../types/style";
+import type {
+  StudioZoneSelection,
+  TemplateLeakAuditReport,
+} from "../../types/style";
 import {
   UI_BTN_COBALT_CLS,
   UI_BTN_GHOST_CLS,
@@ -30,6 +33,7 @@ export interface TemplateLeakAuditModalProps {
   templateId?: string;
   sourceOdPath?: string;
   sourceFilePath?: string;
+  zoneSelection?: StudioZoneSelection;
   expectedShellHash?: string;
   expectedRevision?: string;
   draftSkeletonBlocks: readonly DocBlock[];
@@ -69,6 +73,7 @@ function TemplateLeakAuditModalBody({
   templateId,
   sourceOdPath,
   sourceFilePath,
+  zoneSelection,
   expectedShellHash,
   expectedRevision,
   draftSkeletonBlocks,
@@ -95,6 +100,7 @@ function TemplateLeakAuditModalBody({
         ...(templateId ? { templateId } : {}),
         ...(sourceOdPath ? { sourceOdPath } : {}),
         ...(sourceFilePath ? { sourceFilePath } : {}),
+        ...(zoneSelection ? { zoneSelection } : {}),
         ...(expectedShellHash ? { expectedShellHash } : {}),
         ...(expectedRevision ? { expectedRevision } : {}),
         ...(skeletonBlocks.length > 0
@@ -113,17 +119,19 @@ function TemplateLeakAuditModalBody({
     templateId,
     sourceOdPath,
     sourceFilePath,
+    zoneSelection,
     expectedShellHash,
     expectedRevision,
     draftSkeletonBlocks,
     onAuditReportLoaded,
   ]);
 
+  const zoneSig = JSON.stringify(zoneSelection ?? null);
   useEffect(() => {
     void runAudit();
-    // Intentionally run on mount / target identity change only so inline heading edits do not re-trigger fetch.
+    // Intentionally run on mount / target identity / zoneSelection change only so inline heading edits do not re-trigger fetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateId, sourceOdPath, sourceFilePath]);
+  }, [templateId, sourceOdPath, sourceFilePath, zoneSig]);
 
   const liveHeadings = draftSkeletonBlocks.filter(
     (b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading"

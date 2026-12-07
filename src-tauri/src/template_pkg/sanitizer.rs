@@ -1,7 +1,8 @@
-use super::body_regions::{extract_body_regions, SlotExtractionRequest};
+use super::body_regions::{extract_body_regions_with_stories, SlotExtractionRequest};
 use super::body_sanitize::{
     collect_bookmark_names, collect_referenced_rids_ns, sanitize_story_xml, StorySanitizeContext,
 };
+use super::bookmark_prune::compute_prunable_bookmark_ids_for_xml;
 use super::field_markers::scan_template_fields;
 use super::xml_doc_parts::sanitize_font_table_xml;
 use super::xml_meta::{read_doc_props_custom, scan_custom_xml_strict, DocPropsCustomState};
@@ -441,7 +442,14 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let doc_xml = std::str::from_utf8(doc_bytes)
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
 
-    let regions = extract_body_regions(doc_xml, mode)?;
+    let hf_stories: Vec<&str> = entry_map
+        .iter()
+        .filter(|(p, _)| {
+            (p.starts_with("word/header") || p.starts_with("word/footer")) && p.ends_with(".xml")
+        })
+        .filter_map(|(_, d)| std::str::from_utf8(d).ok())
+        .collect();
+    let regions = extract_body_regions_with_stories(doc_xml, mode, &hf_stories)?;
     let mut doc_root_attrs = regions.doc_root_attrs;
     let body_attrs = regions.body_attrs;
     if !doc_root_attrs.iter().any(|(k, _)| k == "xmlns:w") {
@@ -506,19 +514,21 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         surviving_bookmarks.remove(removed);
     }
 
-    let sect_ctx = StorySanitizeContext {
-        part_name: "word/document.xml",
+    let make_doc_ctx = |part_name: &'static str, clean_body: bool| StorySanitizeContext {
+        part_name,
         is_fragment: true,
         root_xmlns: &doc_and_body_xmlns,
         unsafe_rids: &doc_rels_parsed.unsafe_rids,
         smartart_rids: &doc_rels_parsed.smartart_rids,
         surviving_bookmarks: &surviving_bookmarks,
         removed_body_bookmarks: &regions.removed_body_bookmarks,
-        strip_dangling_footnotes: false,
-        strip_stale_fields: false,
+        prunable_bookmark_ids: &regions.prunable_doc_bookmarks,
+        strip_dangling_footnotes: clean_body,
+        strip_stale_fields: clean_body,
         strip_wps_custom_data: false,
-        strip_hidden_vanish: false,
+        strip_hidden_vanish: clean_body,
     };
+    let sect_ctx = make_doc_ctx("word/document.xml", false);
     let sect_pr_xml = sanitize_story_xml(
         &regions.trailing_sect_pr_xml,
         &sect_ctx,
@@ -535,43 +545,25 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             &mut diagnostics,
         )?
     };
-
     let prefix_xml = if regions.prefix_xml.is_empty() {
         String::new()
     } else {
-        let ctx = StorySanitizeContext {
-            part_name: "prefix",
-            is_fragment: true,
-            root_xmlns: &doc_and_body_xmlns,
-            unsafe_rids: &doc_rels_parsed.unsafe_rids,
-            smartart_rids: &doc_rels_parsed.smartart_rids,
-            surviving_bookmarks: &surviving_bookmarks,
-            removed_body_bookmarks: &regions.removed_body_bookmarks,
-            strip_dangling_footnotes: true,
-            strip_stale_fields: true,
-            strip_wps_custom_data: false,
-            strip_hidden_vanish: true,
-        };
-        sanitize_story_xml(&regions.prefix_xml, &ctx, &mut warnings, &mut diagnostics)?
+        sanitize_story_xml(
+            &regions.prefix_xml,
+            &make_doc_ctx("prefix", true),
+            &mut warnings,
+            &mut diagnostics,
+        )?
     };
-
     let suffix_xml = if regions.suffix_xml.is_empty() {
         String::new()
     } else {
-        let ctx = StorySanitizeContext {
-            part_name: "suffix",
-            is_fragment: true,
-            root_xmlns: &doc_and_body_xmlns,
-            unsafe_rids: &doc_rels_parsed.unsafe_rids,
-            smartart_rids: &doc_rels_parsed.smartart_rids,
-            surviving_bookmarks: &surviving_bookmarks,
-            removed_body_bookmarks: &regions.removed_body_bookmarks,
-            strip_dangling_footnotes: true,
-            strip_stale_fields: true,
-            strip_wps_custom_data: false,
-            strip_hidden_vanish: true,
-        };
-        sanitize_story_xml(&regions.suffix_xml, &ctx, &mut warnings, &mut diagnostics)?
+        sanitize_story_xml(
+            &regions.suffix_xml,
+            &make_doc_ctx("suffix", true),
+            &mut warnings,
+            &mut diagnostics,
+        )?
     };
 
     let styles_xml = match entry_map.get("word/styles.xml") {
@@ -693,6 +685,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             None => ParsedRelsOutcome::default(),
         };
 
+        let hf_prunable = compute_prunable_bookmark_ids_for_xml(xml, &regions.bookmark_ref_scan);
         let hf_ctx = StorySanitizeContext {
             part_name: path,
             is_fragment: false,
@@ -701,6 +694,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             smartart_rids: &parsed_part_rels.smartart_rids,
             surviving_bookmarks: &surviving_bookmarks,
             removed_body_bookmarks: &regions.removed_body_bookmarks,
+            prunable_bookmark_ids: &hf_prunable,
             strip_dangling_footnotes: true,
             strip_stale_fields: true,
             strip_wps_custom_data: false,

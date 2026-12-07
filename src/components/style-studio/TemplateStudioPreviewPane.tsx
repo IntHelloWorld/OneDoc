@@ -33,6 +33,7 @@ import {
 import { StudioDualComparePane } from "./StudioDualComparePane";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { useStudioTruthPreview } from "./useStudioTruthPreview";
+import type { useStudioZoning } from "./useStudioZoning";
 import "../docx-preview.css";
 
 export interface TemplateStudioPreviewPaneProps {
@@ -43,6 +44,7 @@ export interface TemplateStudioPreviewPaneProps {
   docIdentityKey: string;
   preview: ReturnType<typeof useStudioTruthPreview>;
   dualCompare?: ReturnType<typeof useStudioDualCompare>;
+  zoning?: ReturnType<typeof useStudioZoning>;
 }
 
 export function TemplateStudioPreviewPane({
@@ -53,6 +55,7 @@ export function TemplateStudioPreviewPane({
   docIdentityKey,
   preview,
   dualCompare,
+  zoning,
 }: TemplateStudioPreviewPaneProps) {
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const { triggerRef, popoverRef, position } =
@@ -106,7 +109,7 @@ export function TemplateStudioPreviewPane({
       : undefined;
 
   if (dualCompare?.active && isTauriRuntime()) {
-    return <StudioDualComparePane compare={dualCompare} />;
+    return <StudioDualComparePane compare={dualCompare} zoning={zoning} />;
   }
   const approxScaledHeight =
     preview.approxNaturalSize.height > 0

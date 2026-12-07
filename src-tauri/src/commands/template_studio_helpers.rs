@@ -7,8 +7,9 @@ use crate::docx_compiler::{
 };
 use crate::docx_inspector;
 use crate::models::{
-    DotxMetadata, DotxRoleMap, DotxTemplateEntry, OdPackagePayload, StyleProfile,
-    TemplateHeaderFooterLockInfo, TemplateLeakAuditReport, TemplateSkeleton, TemplateSnippet,
+    DotxMetadata, DotxRoleMap, DotxTemplateEntry, OdPackagePayload, StudioZoneSelection,
+    StyleProfile, TemplateHeaderFooterLockInfo, TemplateLeakAuditReport, TemplateSkeleton,
+    TemplateSnippet,
 };
 use crate::od_format::{self, OdTemplateDotxWrite, OdWriteOptions};
 use crate::style_store::presets::preset_gov_gbt9704;
@@ -51,8 +52,30 @@ pub(super) fn empty_builtin_audit_report(
     }
 }
 
+const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+pub(super) fn studio_zone_to_slot_extraction(
+    zone: Option<&StudioZoneSelection>,
+) -> template_pkg::SlotExtractionRequest {
+    match zone {
+        None | Some(StudioZoneSelection::AutoCompat) => {
+            template_pkg::SlotExtractionRequest::AutoCompat
+        }
+        Some(StudioZoneSelection::AutoStrict) => template_pkg::SlotExtractionRequest::AutoStrict,
+        Some(StudioZoneSelection::UserTopLevelRange {
+            start_child_idx,
+            end_child_idx_exclusive,
+        }) => template_pkg::SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: *start_child_idx,
+            end_child_idx_exclusive: *end_child_idx_exclusive,
+        },
+        Some(StudioZoneSelection::StyleOnly) => template_pkg::SlotExtractionRequest::StyleOnly,
+    }
+}
+
 pub(super) fn read_source_file_for_audit(
     path: &Path,
+    zone_selection: Option<&StudioZoneSelection>,
 ) -> Result<(Vec<u8>, template_pkg::SanitizedDotxShell), String> {
     let ext_lower = path
         .extension()
@@ -79,6 +102,11 @@ pub(super) fn read_source_file_for_audit(
                 return Err("安全拦截：.odtpl 模板包体积超过 8 MiB 上限".to_string());
             }
             let bytes = fs::read(path).map_err(|e| format!("读取 .odtpl 模板失败: {e}"))?;
+            if bytes.starts_with(&OLE2_MAGIC) {
+                return Err(
+                    "[ENCRYPTED_DOCX] 检测到受密码保护或旧版 OLE2 文档，无法读取模板".to_string(),
+                );
+            }
             let shell = template_pkg::sanitize_dotx_bytes(&bytes)?;
             if shell.existing_meta.is_none() {
                 return Err(
@@ -93,7 +121,14 @@ pub(super) fn read_source_file_for_audit(
                 return Err("安全拦截：源 Word 模板文件超过 32 MiB 上限".to_string());
             }
             let bytes = fs::read(path).map_err(|e| format!("读取 Word 模板文件失败: {e}"))?;
-            let shell = template_pkg::sanitize_source_word_bytes(&bytes)?;
+            if bytes.starts_with(&OLE2_MAGIC) {
+                return Err(
+                    "[ENCRYPTED_DOCX] 检测到受密码保护或旧版 OLE2 文档，无法读取模板，请先解除密码保护"
+                        .to_string(),
+                );
+            }
+            let slot_mode = studio_zone_to_slot_extraction(zone_selection);
+            let shell = template_pkg::sanitize_source_word_bytes_with_mode(&bytes, slot_mode)?;
             Ok((bytes, shell))
         }
         _ => unreachable!(),
@@ -163,7 +198,40 @@ pub(super) fn bake_existing_shell_bytes(
     source_kind_override: Option<&str>,
     conflict_strategy: SharedStyleConflictStrategy,
 ) -> Result<(Vec<u8>, DotxTemplateEntry, TemplateBakeOutcome), String> {
-    let mut shell = template_pkg::sanitize_dotx_bytes(base_bytes)?;
+    let shell = template_pkg::sanitize_dotx_bytes(base_bytes)?;
+    bake_sanitized_shell_to_dotx(
+        shell,
+        target_id,
+        profile,
+        fallback_base_profile,
+        role_map_override,
+        heading_numbering_mode,
+        skeleton_req,
+        clear_skeleton,
+        snippets_req,
+        clear_snippets,
+        clear_existing_item_id,
+        source_kind_override,
+        conflict_strategy,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bake_sanitized_shell_to_dotx(
+    mut shell: template_pkg::SanitizedDotxShell,
+    target_id: &str,
+    profile: &StyleProfile,
+    fallback_base_profile: Option<&StyleProfile>,
+    role_map_override: Option<&DotxRoleMap>,
+    heading_numbering_mode: Option<&str>,
+    skeleton_req: Option<TemplateSkeleton>,
+    clear_skeleton: bool,
+    snippets_req: Option<Vec<TemplateSnippet>>,
+    clear_snippets: bool,
+    clear_existing_item_id: bool,
+    source_kind_override: Option<&str>,
+    conflict_strategy: SharedStyleConflictStrategy,
+) -> Result<(Vec<u8>, DotxTemplateEntry, TemplateBakeOutcome), String> {
     if clear_existing_item_id {
         shell.existing_item_id = None;
         shell.doc_props_custom.template_id = None;
@@ -226,6 +294,7 @@ pub(super) fn bake_existing_shell_bytes(
         }
     }
 
+    template_pkg::canonicalize_dotx_shell_doc_rels(&mut shell);
     let shell_hash = template_pkg::compute_shell_hash(&shell);
     let source_kind = source_kind_override
         .map(str::to_string)

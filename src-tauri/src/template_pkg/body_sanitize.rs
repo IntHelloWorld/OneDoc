@@ -227,6 +227,7 @@ pub struct StorySanitizeContext<'a> {
     pub smartart_rids: &'a HashSet<String>,
     pub surviving_bookmarks: &'a HashSet<String>,
     pub removed_body_bookmarks: &'a HashSet<String>,
+    pub prunable_bookmark_ids: &'a HashSet<String>,
     pub strip_dangling_footnotes: bool,
     pub strip_stale_fields: bool,
     pub strip_wps_custom_data: bool,
@@ -537,6 +538,28 @@ fn record_dangling_footnote(
     );
 }
 
+fn should_skip_story_element(
+    local: &str,
+    e: &BytesStart<'_>,
+    ctx: &StorySanitizeContext<'_>,
+    warnings: &mut Vec<String>,
+) -> bool {
+    if super::bookmark_prune::should_strip_bookmark(local, e, ctx.prunable_bookmark_ids) {
+        return true;
+    }
+    if should_skip_subtree_tag(local)
+        || (ctx.strip_wps_custom_data
+            && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(local)))
+    {
+        if ctx.strip_wps_custom_data && local == "docVars" {
+            warnings
+                .push("安全清理：已从 word/settings.xml 剥离隐藏文档变量 (w:docVars)".to_string());
+        }
+        return true;
+    }
+    false
+}
+
 pub fn sanitize_story_xml(
     xml: &str,
     ctx: &StorySanitizeContext<'_>,
@@ -575,16 +598,7 @@ pub fn sanitize_story_xml(
                     continue;
                 }
                 let local = local_name_str(e.name().as_ref());
-                if should_skip_subtree_tag(&local)
-                    || (ctx.strip_wps_custom_data
-                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
-                {
-                    if ctx.strip_wps_custom_data && local == "docVars" {
-                        warnings.push(
-                            "安全清理：已从 word/settings.xml 剥离隐藏文档变量 (w:docVars)"
-                                .to_string(),
-                        );
-                    }
+                if should_skip_story_element(&local, e, ctx, warnings) {
                     skip_depth = 1;
                     stack.push(ElemAction::SkipSubtree);
                     buf.clear();
@@ -686,16 +700,7 @@ pub fn sanitize_story_xml(
                     continue;
                 }
                 let local = local_name_str(e.name().as_ref());
-                if should_skip_subtree_tag(&local)
-                    || (ctx.strip_wps_custom_data
-                        && (is_wps_alternate_choice(e) || should_skip_settings_subtree_tag(&local)))
-                {
-                    if ctx.strip_wps_custom_data && local == "docVars" {
-                        warnings.push(
-                            "安全清理：已从 word/settings.xml 剥离隐藏文档变量 (w:docVars)"
-                                .to_string(),
-                        );
-                    }
+                if should_skip_story_element(&local, e, ctx, warnings) {
                     buf.clear();
                     continue;
                 }

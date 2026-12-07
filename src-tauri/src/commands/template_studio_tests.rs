@@ -20,7 +20,7 @@ const MINIMAL_2X2_PNG: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
-fn build_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn build_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut cur = Cursor::new(Vec::new());
     {
         let mut w = ZipWriter::new(&mut cur);
@@ -157,6 +157,8 @@ pub(super) fn default_save_req(
         active_od_path: None,
         source_native_template_id: None,
         source_native_shell_hash: None,
+        source_file_path: None,
+        zone_selection: None,
         next_doc_overrides: None,
     }
 }
@@ -169,6 +171,7 @@ pub(super) fn empty_audit_req() -> TemplateLeakAuditRequest {
         expected_shell_hash: None,
         expected_revision: None,
         draft_skeleton: None,
+        zone_selection: None,
     }
 }
 

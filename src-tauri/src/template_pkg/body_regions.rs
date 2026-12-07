@@ -1,3 +1,6 @@
+use super::bookmark_prune::{
+    compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories, BookmarkRefScan,
+};
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
 use crate::models::{TemplateSlotKind, TemplateSlotMeta};
 use quick_xml::events::{BytesStart, Event};
@@ -30,6 +33,8 @@ pub struct ExtractedBodyRegions {
     pub slot_meta: TemplateSlotMeta,
     pub removed_body_bookmarks: HashSet<String>,
     pub surviving_bookmarks: HashSet<String>,
+    pub prunable_doc_bookmarks: HashSet<String>,
+    pub bookmark_ref_scan: BookmarkRefScan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,26 +45,26 @@ enum BodyZone {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FldMarker {
+pub(super) enum FldMarker {
     Begin,
     End,
 }
 
 #[derive(Debug, Clone)]
-struct BodyChildInfo {
-    raw_xml: String,
-    is_od_body_sdt: bool,
-    is_standalone_body_placeholder: bool,
-    nested_slot_error: Option<String>,
-    has_non_empty_content: bool,
-    inline_sect_prs: Vec<String>,
-    bookmark_starts: Vec<(String, String)>,
-    bookmark_ends: Vec<String>,
-    fld_markers: Vec<FldMarker>,
-    ends_with_inline_sect_pr: Option<String>,
-    ends_with_page_break: bool,
-    starts_with_page_break: bool,
-    is_pure_sect_break_para: bool,
+pub(super) struct BodyChildInfo {
+    pub(super) raw_xml: String,
+    pub(super) is_od_body_sdt: bool,
+    pub(super) is_standalone_body_placeholder: bool,
+    pub(super) nested_slot_error: Option<String>,
+    pub(super) has_non_empty_content: bool,
+    pub(super) inline_sect_prs: Vec<String>,
+    pub(super) bookmark_starts: Vec<(String, String)>,
+    pub(super) bookmark_ends: Vec<String>,
+    pub(super) fld_markers: Vec<FldMarker>,
+    pub(super) ends_with_inline_sect_pr: Option<String>,
+    pub(super) ends_with_page_break: bool,
+    pub(super) starts_with_page_break: bool,
+    pub(super) is_pure_sect_break_para: bool,
 }
 
 fn write_event_to(w: &mut Writer<Cursor<Vec<u8>>>, ev: Event<'_>) -> Result<(), String> {
@@ -455,14 +460,29 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
 
 #[path = "body_flow.rs"]
 mod body_flow;
+pub(super) use body_flow::parse_raw_body_children;
 use body_flow::{
-    detect_prefix_flow, detect_suffix_flow, parse_raw_body_children, style_only_regions,
-    validate_zone_boundaries,
+    detect_prefix_flow, detect_suffix_flow, style_only_regions, validate_zone_boundaries,
 };
+
+pub(super) fn inspect_raw_body_child(
+    local_root: &str,
+    raw_xml: String,
+) -> Result<BodyChildInfo, String> {
+    inspect_body_child(local_root, raw_xml)
+}
 
 pub fn extract_body_regions(
     doc_xml: &str,
     mode: SlotExtractionRequest,
+) -> Result<ExtractedBodyRegions, String> {
+    extract_body_regions_with_stories(doc_xml, mode, &[])
+}
+
+pub fn extract_body_regions_with_stories(
+    doc_xml: &str,
+    mode: SlotExtractionRequest,
+    extra_stories: &[&str],
 ) -> Result<ExtractedBodyRegions, String> {
     let (doc_root_attrs, body_attrs, raw_children, trailing_opt) =
         parse_raw_body_children(doc_xml)?;
@@ -480,10 +500,12 @@ pub fn extract_body_regions(
         .unwrap_or_else(|| DEFAULT_SECT_PR.to_string());
 
     if mode == SlotExtractionRequest::StyleOnly {
+        let bookmark_ref_scan = scan_bookmark_refs_across_stories(extra_stories.iter().copied());
         return Ok(style_only_regions(
             doc_root_attrs,
             body_attrs,
             trailing_sect_pr_xml,
+            bookmark_ref_scan,
         ));
     }
 
@@ -548,17 +570,17 @@ pub fn extract_body_regions(
                             .to_string(),
                     );
                 }
+                let bookmark_ref_scan =
+                    scan_bookmark_refs_across_stories(extra_stories.iter().copied());
                 return Ok(style_only_regions(
                     doc_root_attrs,
                     body_attrs,
                     trailing_sect_pr_xml,
+                    bookmark_ref_scan,
                 ));
             }
         }
     };
-
-    let (removed_body_bookmarks, surviving_bookmarks) =
-        validate_zone_boundaries(&infos, slot_start, slot_end)?;
 
     let prefix_xml: String = infos[..slot_start]
         .iter()
@@ -568,6 +590,25 @@ pub fn extract_body_regions(
         .iter()
         .map(|c| c.raw_xml.as_str())
         .collect();
+
+    let kept_stories = std::iter::once(prefix_xml.as_str())
+        .chain(std::iter::once(suffix_xml.as_str()))
+        .chain(extra_stories.iter().copied());
+    let bookmark_ref_scan = scan_bookmark_refs_across_stories(kept_stories);
+    let prunable_doc_bookmarks = compute_prunable_bookmark_ids_from_pairs(
+        infos.iter().flat_map(|c| {
+            c.bookmark_starts
+                .iter()
+                .map(|(id, name)| (id.as_str(), name.as_str()))
+        }),
+        infos
+            .iter()
+            .flat_map(|c| c.bookmark_ends.iter().map(String::as_str)),
+        &bookmark_ref_scan,
+    );
+
+    let (removed_body_bookmarks, surviving_bookmarks) =
+        validate_zone_boundaries(&infos, slot_start, slot_end, &prunable_doc_bookmarks)?;
 
     let slot_section_index: usize = infos[..slot_start]
         .iter()
@@ -599,5 +640,7 @@ pub fn extract_body_regions(
         },
         removed_body_bookmarks,
         surviving_bookmarks,
+        prunable_doc_bookmarks,
+        bookmark_ref_scan,
     })
 }

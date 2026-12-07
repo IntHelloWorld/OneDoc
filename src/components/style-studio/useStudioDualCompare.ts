@@ -29,6 +29,7 @@ import type {
 } from "../../types/document";
 import type { DotxRoleMap, StyleProfile } from "../../types/style";
 import type {
+  DocxBodyStructureReport,
   RenderStudioDraftPdfResult,
   StudioConversionDiagnostic,
   StudioDraftSessionInfo,
@@ -50,6 +51,7 @@ export interface UseStudioDualCompareParams {
   renderEnginePreference: RenderEnginePreference;
   windowWidth: number;
   zoneSelection?: StudioZoneSelection;
+  structureReport?: DocxBodyStructureReport | null;
 }
 
 function toExplicitEngine(
@@ -80,12 +82,14 @@ function buildDraftRenderSignature(params: {
   roleMap?: DotxRoleMap;
   headingNumberingMode?: string;
   enginePrefStr?: RenderEngineKind;
+  zoneSelection?: StudioZoneSelection;
 }): string {
   return JSON.stringify({
     effectiveDraft: params.effectiveDraft,
     roleMap: params.roleMap,
     headingNumberingMode: params.headingNumberingMode,
     enginePrefStr: params.enginePrefStr,
+    zoneSelection: params.zoneSelection,
   });
 }
 
@@ -98,6 +102,7 @@ export function useStudioDualCompare({
   renderEnginePreference,
   windowWidth,
   zoneSelection,
+  structureReport,
 }: UseStudioDualCompareParams) {
   const [session, setSession] = useState<StudioDraftSessionInfo | null>(null);
   const [openingSession, setOpeningSession] = useState(false);
@@ -168,6 +173,8 @@ export function useStudioDualCompare({
   const completedRevisionRef = useRef(0);
   const draftSignatureRef = useRef("");
   const debounceTimerRef = useRef<number | null>(null);
+  const zoneSelectionRef = useRef(zoneSelection);
+  zoneSelectionRef.current = zoneSelection;
 
   const enginePrefStr = toExplicitEngine(renderEnginePreference);
 
@@ -196,7 +203,7 @@ export function useStudioDualCompare({
           effectiveProfile: effectiveDraft,
           roleMap,
           headingNumberingMode,
-          doc: targetSession.importedDoc,
+          ...(zoneSelection ? {} : { doc: targetSession.importedDoc }),
           zoneSelection,
           previewScope: scope ?? undefined,
           engine: enginePrefStr,
@@ -320,10 +327,11 @@ export function useStudioDualCompare({
           setEnginesStatus(engStatus);
         }
 
+        const initialZone = zoneSelectionRef.current;
         const opened = await openStudioDraftSession({
           sourceFilePath: trimmedPath,
           baseProfile: effectiveDraft,
-          zoneSelection,
+          zoneSelection: initialZone,
         });
         if (cancelled) {
           void closeStudioDraftSession(opened.sessionId).catch(() => {});
@@ -335,6 +343,7 @@ export function useStudioDualCompare({
           roleMap,
           headingNumberingMode,
           enginePrefStr,
+          zoneSelection: initialZone,
         });
         setSession(opened);
         setOpeningSession(false);
@@ -394,11 +403,11 @@ export function useStudioDualCompare({
         void closeStudioDraftSession(sid).catch(() => {});
       }
     };
-    // Open session only when sourceFilePath or zoneSelection changes; style edits coalesce below.
+    // Open session only when sourceFilePath changes; style and zone edits coalesce below without flashing left PDF.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceFilePath, zoneSelection]);
+  }, [sourceFilePath]);
 
-  // 800ms Coalesce-Only debounce when draft style/roleMap/numbering changes (NEVER calls cancelRender).
+  // Coalesce-Only debounce when draft style/roleMap/numbering/zoneSelection changes (NEVER calls cancelRender).
   useEffect(() => {
     if (!session || manualOnlyMode) return;
     const sig = buildDraftRenderSignature({
@@ -406,6 +415,7 @@ export function useStudioDualCompare({
       roleMap,
       headingNumberingMode,
       enginePrefStr,
+      zoneSelection,
     });
     if (!draftSignatureRef.current) {
       draftSignatureRef.current = sig;
@@ -427,17 +437,42 @@ export function useStudioDualCompare({
     roleMap,
     headingNumberingMode,
     enginePrefStr,
+    zoneSelection,
     clearDraftDebounce,
   ]);
+
+  const effectiveSlotMeta = rightResult?.slotMeta ?? session?.slotMeta;
+  const effectiveAnchorMappings = useMemo(() => {
+    const mappings = session?.anchorMappings;
+    if (!mappings) return undefined;
+    if (!zoneSelection) return mappings;
+    if (zoneSelection.mode === "styleOnly") {
+      return mappings.map((m) => ({ ...m, isPrefixFixed: false }));
+    }
+    if (zoneSelection.mode === "userTopLevelRange" && structureReport) {
+      const firstBodyAnchor = structureReport.groups.find(
+        (g) => g.range.startChildIdx >= zoneSelection.startChildIdx && g.anchorBlockId
+      )?.anchorBlockId;
+      const match = firstBodyAnchor?.match(/^odp(\d+)$/);
+      if (match) {
+        const prefixOdpEnd = Number(match[1]);
+        return mappings.map((m) => ({
+          ...m,
+          isPrefixFixed: m.sourceTopLevelIndex < prefixOdpEnd,
+        }));
+      }
+    }
+    return mappings;
+  }, [session?.anchorMappings, structureReport, zoneSelection]);
 
   const prefixLockedPages = useMemo(
     () =>
       computePrefixLockedPages(
-        session?.slotMeta,
-        session?.anchorMappings,
+        effectiveSlotMeta,
+        effectiveAnchorMappings,
         leftLayoutMap
       ),
-    [session?.slotMeta, session?.anchorMappings, leftLayoutMap]
+    [effectiveSlotMeta, effectiveAnchorMappings, leftLayoutMap]
   );
 
   const isScopedPreview = Boolean(activeScope || rightResult?.scoped);
@@ -539,13 +574,25 @@ export function useStudioDualCompare({
     ]
   );
 
+  const jumpToSourceAnchor = useCallback(
+    (anchorId?: string | null) => {
+      const targetId = anchorId?.trim();
+      if (!targetId) return;
+      if (compactSingleMode) {
+        setActiveAbSide("source");
+      }
+      leftSurfaceRef.current?.scrollToBlock(targetId, {
+        behavior: "smooth",
+        align: "center",
+      });
+    },
+    [compactSingleMode]
+  );
+
   const handleJumpToDiagnosticAnchor = useCallback(
     (diag: StudioConversionDiagnostic) => {
       if (diag.sourceBookmark) {
-        leftSurfaceRef.current?.scrollToBlock(diag.sourceBookmark, {
-          behavior: "smooth",
-          align: "center",
-        });
+        jumpToSourceAnchor(diag.sourceBookmark);
       }
       if (diag.blockId) {
         rightSurfaceRef.current?.scrollToBlock(diag.blockId, {
@@ -554,7 +601,7 @@ export function useStudioDualCompare({
         });
       }
     },
-    []
+    [jumpToSourceAnchor]
   );
 
   const refreshFullTruth = useCallback(() => {
@@ -565,6 +612,7 @@ export function useStudioDualCompare({
       roleMap,
       headingNumberingMode,
       enginePrefStr,
+      zoneSelection,
     });
     setActiveScope(null);
     setLastSyncTarget(null);
@@ -576,6 +624,7 @@ export function useStudioDualCompare({
     headingNumberingMode,
     roleMap,
     session,
+    zoneSelection,
   ]);
 
   const selectScopedPreview = useCallback(
@@ -586,6 +635,7 @@ export function useStudioDualCompare({
         roleMap,
         headingNumberingMode,
         enginePrefStr,
+        zoneSelection,
       });
       setActiveScope(scope);
       setLastSyncTarget(null);
@@ -678,6 +728,7 @@ export function useStudioDualCompare({
     leftSurfaceRef,
     rightSurfaceRef,
     handlePaneScroll,
+    jumpToSourceAnchor,
     handleJumpToDiagnosticAnchor,
     handlePickCompareSource,
     handleCloseCompare,

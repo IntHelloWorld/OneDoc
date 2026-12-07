@@ -658,7 +658,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     render(<TemplateStudioOverlay />);
     expect(screen.queryByRole("button", { name: "插入文档" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => {
       expect(screen.getByRole("checkbox")).toBeTruthy();
     });

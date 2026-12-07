@@ -16,10 +16,13 @@ import {
 import type { DualBodySyncMode } from "../../lib/pdf/dualCompareSync";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
+import { StudioZonePickerPanel } from "./StudioZonePickerPanel";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
+import type { useStudioZoning } from "./useStudioZoning";
 
 export interface StudioDualComparePaneProps {
   compare: ReturnType<typeof useStudioDualCompare>;
+  zoning?: ReturnType<typeof useStudioZoning>;
 }
 
 const SYNC_MODE_LABELS: { id: DualBodySyncMode; label: string }[] = [
@@ -28,7 +31,10 @@ const SYNC_MODE_LABELS: { id: DualBodySyncMode; label: string }[] = [
   { id: "anchor_sync", label: "锚点联动" },
 ];
 
-export function StudioDualComparePane({ compare }: StudioDualComparePaneProps) {
+export function StudioDualComparePane({
+  compare,
+  zoning,
+}: StudioDualComparePaneProps) {
   const { session, syncDescriptor, engineTierStatus, lastSyncTarget } = compare;
 
   const tierTone =
@@ -401,6 +407,34 @@ export function StudioDualComparePane({ compare }: StudioDualComparePaneProps) {
           dotxNormalizedInMemory={session.dotxNormalizedInMemory}
           convertedFromLegacy={session.convertedFromLegacy}
           onJumpToAnchor={compare.handleJumpToDiagnosticAnchor}
+        />
+      )}
+
+      {/* Smart Zoning Structure Picker & StaleToc Recommender */}
+      {zoning && (
+        <StudioZonePickerPanel
+          report={zoning.report}
+          loading={zoning.loading}
+          error={zoning.error}
+          styleOnly={zoning.styleOnly}
+          selectedRange={zoning.selectedRange}
+          boundaryNotice={zoning.boundaryNotice}
+          onDismissBoundaryNotice={zoning.clearBoundaryNotice}
+          onToggleStyleOnly={() => zoning.toggleStyleOnly()}
+          onSetStartCut={(cut) => {
+            zoning.setStartCut(cut);
+          }}
+          onSetEndCut={(cut) => {
+            zoning.setEndCut(cut);
+          }}
+          onApplyGroupRange={(range) => {
+            zoning.applyRange(range);
+          }}
+          onIncludeToc={(range) => {
+            zoning.includeTocRange(range);
+          }}
+          isTocIncluded={zoning.isTocIncluded}
+          onJumpToAnchor={compare.jumpToSourceAnchor}
         />
       )}
 

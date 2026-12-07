@@ -42,7 +42,9 @@ export interface TemplateStudioTopBarProps {
   onOpenLeakAuditInspect: () => void;
   onExportOdtpl: () => void;
   onApplyToCurrentDoc: () => void;
-  onOpenSaveWorkflow: () => void;
+  onOpenSaveWorkflow: (
+    postSaveAction?: "save_only" | "save_and_create_od"
+  ) => void;
 }
 
 const MODE_LABELS: Record<TemplateStudioMode, string> = {
@@ -225,7 +227,7 @@ export function TemplateStudioTopBar({
               <button
                 type="button"
                 disabled={savingTemplate || validationError !== null}
-                onClick={onOpenSaveWorkflow}
+                onClick={() => onOpenSaveWorkflow("save_only")}
                 className={`${UI_BTN_SECONDARY_CLS} px-3 py-1.5`}
               >
                 <span>保存到模板库...</span>
@@ -255,7 +257,7 @@ export function TemplateStudioTopBar({
               <button
                 type="button"
                 disabled={savingTemplate || validationError !== null}
-                onClick={onOpenSaveWorkflow}
+                onClick={() => onOpenSaveWorkflow("save_only")}
                 className={`${UI_BTN_COBALT_CLS} px-3.5 py-1.5`}
               >
                 {savingTemplate && (
@@ -266,19 +268,29 @@ export function TemplateStudioTopBar({
             )}
           </>
         ) : (
-          <button
-            type="button"
-            disabled={savingTemplate || validationError !== null}
-            onClick={onOpenSaveWorkflow}
-            className={`${UI_BTN_COBALT_CLS} px-4 py-1.5`}
-          >
-            {savingTemplate ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-            ) : (
-              <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-            )}
-            <span>{isBuiltinDraft ? "另存为新模板" : "保存模板"}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={savingTemplate || validationError !== null}
+              onClick={() => onOpenSaveWorkflow("save_only")}
+              className={`${UI_BTN_SECONDARY_CLS} px-3 py-1.5`}
+            >
+              <span>{isBuiltinDraft ? "另存为新模板" : "仅保存模板"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingTemplate || validationError !== null}
+              onClick={() => onOpenSaveWorkflow("save_and_create_od")}
+              className={`${UI_BTN_COBALT_CLS} px-4 py-1.5`}
+            >
+              {savingTemplate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+              ) : (
+                <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>保存模板并新建文档</span>
+            </button>
+          </div>
         )}
       </div>
     </header>

@@ -565,6 +565,7 @@ pub fn sanitize_ooxml_xml(
         smartart_rids: &empty,
         surviving_bookmarks: &empty,
         removed_body_bookmarks: &empty,
+        prunable_bookmark_ids: &empty,
         strip_dangling_footnotes: false,
         strip_stale_fields: false,
         strip_wps_custom_data,

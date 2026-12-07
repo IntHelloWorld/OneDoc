@@ -449,3 +449,115 @@ fn test_studio_compare_dto_zero_null_serialization() {
     assert_json_zero_nulls(&serde_json::to_value(&anchor).unwrap(), "anchor");
     assert_json_zero_nulls(&serde_json::to_value(&zone).unwrap(), "zone");
 }
+
+#[tokio::test]
+async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
+    let tmp = TempTestDir::new("onedoc_studio_dynamic_zoning");
+    let app_data_dir = tmp.path().join("app-data");
+    fs::create_dir_all(&app_data_dir).unwrap();
+
+    let src_docx = tmp.path().join("zoned_src.docx");
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:sdt><w:sdtContent><w:p><w:r><w:t>SDT Header</w:t></w:r></w:p></w:sdtContent></w:sdt>
+    <w:p><w:r><w:t>Cover Text</w:t></w:r></w:p>
+    <w:p><w:fldSimple w:instr=" TOC \o '1-3' "/></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter One</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Suffix Note</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let docx_bytes = {
+        let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#;
+        let root_rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let doc_rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        let styles = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:sz w:val="32"/></w:rPr></w:style></w:styles>"#;
+        let mut cur = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cur);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (name, bytes) in [
+                ("[Content_Types].xml", ct.as_slice()),
+                ("_rels/.rels", root_rels.as_slice()),
+                ("word/_rels/document.xml.rels", doc_rels.as_slice()),
+                ("word/styles.xml", styles.as_slice()),
+                ("word/document.xml", doc_xml.as_bytes()),
+            ] {
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        cur.into_inner()
+    };
+    fs::write(&src_docx, &docx_bytes).unwrap();
+
+    let (spawner, _stats) = ScriptedSpawner::new(vec![Behavior::Success {
+        delay_ms: 5,
+        pages: 2,
+        office_pids: vec![92_002],
+    }]);
+    let render_mgr = RenderServiceManager::with_deps(
+        Some((app_data_dir.join("render-cache"), 4 * 1024 * 1024, 32)),
+        Arc::new(SharedScriptedSpawner(spawner)),
+        word_prober(),
+        None,
+        RenderServiceConfig::default(),
+    );
+    let studio_mgr = TemplateStudioSessionManager::default();
+    let session = studio_mgr
+        .open_session(
+            &app_data_dir,
+            &render_mgr,
+            OpenStudioDraftSessionRequest {
+                source_file_path: src_docx.to_string_lossy().to_string(),
+                session_id: Some("sess-zoning".to_string()),
+                zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
+                    start_child_idx: 2,
+                    end_child_idx_exclusive: 4,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // prefix_xml has child 0 (sdt) and child 1 (p) -> ExternalParagraphs odp index starts at 1 (only <w:p>), NOT 2!
+    let ch1 = session
+        .anchor_mappings
+        .iter()
+        .find(|m| m.label.as_deref() == Some("Chapter One"))
+        .unwrap();
+    assert!(!ch1.is_prefix_fixed);
+
+    let res = studio_mgr
+        .render_draft_pdf(
+            &render_mgr,
+            RenderStudioDraftPdfRequest {
+                session_id: session.session_id.clone(),
+                revision: 1,
+                effective_profile: preset_modern_report(),
+                role_map: None,
+                heading_numbering_mode: None,
+                doc: None,
+                zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
+                    start_child_idx: 2,
+                    end_child_idx_exclusive: 4,
+                }),
+                preview_scope: None,
+                engine: None,
+                timeout_ms: Some(3_000),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(res.ok);
+    let meta = res.slot_meta.as_ref().unwrap();
+    assert!(meta.has_prefix);
+    assert!(meta.has_suffix);
+    assert_json_zero_nulls(&serde_json::to_value(&res).unwrap(), "RenderResult(zoned)");
+
+    studio_mgr.stop_sync();
+    render_mgr.stop_sync();
+}

@@ -64,6 +64,7 @@ pub fn run() {
             commands::template_ops::cancel_dotx_edit_copy,
             commands::template_ops::update_dotx_template_payload,
             commands::template_ops::save_document_as_dotx_template,
+            commands::template_studio::inspect_docx_body_structure,
             commands::template_studio::audit_dotx_template_leak,
             commands::template_studio::save_studio_template,
             commands::template_studio::export_odtpl_template,

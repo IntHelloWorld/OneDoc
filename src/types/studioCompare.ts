@@ -2,19 +2,13 @@ import type { DocDocument } from "./document";
 import type {
   DotxRoleMap,
   DoubleNumberingReport,
+  StudioZoneSelection,
   StyleProfile,
+  TemplateFieldDef,
   TemplateSlotMeta,
 } from "./style";
 
-export type StudioZoneSelection =
-  | { mode: "autoCompat" }
-  | { mode: "autoStrict" }
-  | {
-      mode: "userTopLevelRange";
-      startChildIdx: number;
-      endChildIdxExclusive: number;
-    }
-  | { mode: "styleOnly" };
+export type { StudioZoneSelection } from "./style";
 
 export interface StudioPreviewScope {
   startBlockIndex: number;
@@ -100,5 +94,57 @@ export interface RenderStudioDraftPdfResult {
   needsUserOpenInWord?: boolean;
   scopeLabel?: string;
   warnings: string[];
+  slotMeta?: TemplateSlotMeta;
   error?: string;
+}
+
+export interface BodyChildRange {
+  startChildIdx: number;
+  endChildIdxExclusive: number;
+}
+
+export interface DocxCutBoundary {
+  cutIdx: number;
+  allowed: boolean;
+  disabledReason?: string;
+}
+
+export interface DocxBodyGroup {
+  groupId: string;
+  kind: string;
+  title: string;
+  previewText: string;
+  range: BodyChildRange;
+  childCount: number;
+  anchorBlockId?: string;
+  headingLevel?: number;
+  containsToc: boolean;
+  hasSectionBreak: boolean;
+  hasPageBreak: boolean;
+}
+
+export interface DocxTocNotice {
+  code: string;
+  message: string;
+  range: BodyChildRange;
+  anchorBlockId?: string;
+}
+
+export interface DocxFieldSummary {
+  totalCount: number;
+  placeholderKeys: string[];
+  docpropertyKeys: string[];
+  corePropertyKeys: string[];
+  fields: TemplateFieldDef[];
+}
+
+export interface DocxBodyStructureReport {
+  totalTopLevelChildren: number;
+  existingSlotChildIndices: number[];
+  groups: DocxBodyGroup[];
+  cutBoundaries: DocxCutBoundary[];
+  tocNotices: DocxTocNotice[];
+  fieldsSummary: DocxFieldSummary;
+  recommendedRange?: BodyChildRange;
+  warnings: string[];
 }

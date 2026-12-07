@@ -18,7 +18,8 @@ import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [agentPanelOpen, setAgentPanelOpen] = useState(true);
+  const agentPanelOpen = useAppStore((s) => s.agentPanelOpen);
+  const setAgentPanelOpen = useAppStore((s) => s.setAgentPanelOpen);
   const [promptSignal, setPromptSignal] = useState<{
     nonce: number;
     blockId: string;
@@ -46,10 +47,13 @@ export default function App() {
     agentPanelOpen,
   });
 
-  const handleFocusPromptForBlock = useCallback((blockId: string) => {
-    setAgentPanelOpen(true);
-    setPromptSignal({ nonce: Date.now(), blockId });
-  }, []);
+  const handleFocusPromptForBlock = useCallback(
+    (blockId: string) => {
+      setAgentPanelOpen(true);
+      setPromptSignal({ nonce: Date.now(), blockId });
+    },
+    [setAgentPanelOpen]
+  );
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--surface-canvas)] text-[#0F172A] antialiased">

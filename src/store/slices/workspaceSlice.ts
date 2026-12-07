@@ -19,6 +19,7 @@ import { cancelAutoSaveTimer } from "../services/autoSaveController";
 import { createFileCreationActions } from "../services/fileCreationService";
 import { createFileOpenActions } from "../services/fileOpenService";
 import { createFileSaveActions } from "../services/fileSaveService";
+import { createStudioDocCreateActions } from "../services/studioDocCreateService";
 import { storeEvents } from "../services/storeEvents";
 import { loadInitialWorkspacePath } from "../services/workspaceHelpers";
 
@@ -44,6 +45,8 @@ export type WorkspaceSlice = Pick<
   | "confirmSwitchFile"
   | "openFileNode"
   | "createNewDocumentFile"
+  | "createOdFromSavedTemplate"
+  | "confirmCreateFromTemplate"
   | "writeManagedOdFile"
   | "importDocxAsActiveDocument"
   | "importPdfAsEditableOd"
@@ -160,7 +163,7 @@ export function createWorkspaceSlice(
     if (get().isDirty || Boolean(get().odCorruptError)) {
       cancelAutoSaveTimer();
       ctx.openSwitchSeq += 1;
-      set({ pendingSwitchNode: node });
+      set({ pendingSwitchNode: node, pendingCreateFromTemplate: null });
       return;
     }
     const src = get();
@@ -246,6 +249,7 @@ export function createWorkspaceSlice(
 
     ...createFileOpenActions(set, get, ctx),
     ...createFileCreationActions(set, get, ctx),
+    ...createStudioDocCreateActions(set, get, ctx),
 
   importDocxAsActiveDocument: async (docxPath) => {
     await get().convertDocxToOd(docxPath, get().getActiveStyle());

@@ -13,6 +13,7 @@ import type {
   DotxRoleMap,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
+  StudioZoneSelection,
   StyleProfile,
   TemplateSnippet,
 } from "../../types/style";
@@ -43,11 +44,15 @@ export interface StudioModeBConfirmModalProps {
   activeOdPath?: string | null;
   sourceNativeTemplateId?: string;
   sourceNativeShellHash?: string;
+  sourceFilePath?: string;
+  zoneSelection?: StudioZoneSelection;
+  savePostAction?: "save_only" | "save_and_create_od";
   nextDocOverrides?: DocStyleOverrides;
   defaultApplyToLibrary: boolean;
   defaultUpgradeCurrentDoc: boolean;
   onCommitSave: (
-    request: StudioTemplateSaveRequest
+    request: StudioTemplateSaveRequest,
+    postSaveAction?: "save_only" | "save_and_create_od"
   ) => Promise<
     | { result: StudioTemplateSaveResult; error?: undefined }
     | { result: null; error: string }
@@ -80,6 +85,9 @@ function StudioModeBConfirmModalBody({
   activeOdPath,
   sourceNativeTemplateId,
   sourceNativeShellHash,
+  sourceFilePath,
+  zoneSelection,
+  savePostAction = "save_only",
   nextDocOverrides,
   defaultApplyToLibrary,
   defaultUpgradeCurrentDoc,
@@ -110,7 +118,10 @@ function StudioModeBConfirmModalBody({
   );
   const isCasConflict = Boolean(errorMsg?.includes("[TEMPLATE_CAS_CONFLICT]"));
 
-  const executeSave = async (strategy: "reject" | "split_derived") => {
+  const executeSave = async (
+    strategy: "reject" | "split_derived",
+    explicitPostAction?: "save_only" | "save_and_create_od"
+  ) => {
     if (submitting) return;
     if (!applyToLibrary && !upgradeCurrentDocument) return;
     const cleanName = targetName.trim();
@@ -144,10 +155,13 @@ function StudioModeBConfirmModalBody({
         ...(activeOdPath ? { activeOdPath } : {}),
         ...(sourceNativeTemplateId ? { sourceNativeTemplateId } : {}),
         ...(sourceNativeShellHash ? { sourceNativeShellHash } : {}),
+        ...(sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
+        ...(zoneSelection ? { zoneSelection } : {}),
         ...(nextDocOverrides ? { nextDocOverrides } : {}),
       };
 
-      const outcome = await onCommitSave(req);
+      const chosenPostAction = explicitPostAction ?? savePostAction;
+      const outcome = await onCommitSave(req, chosenPostAction);
       if (outcome.result) {
         onSaveSuccess(outcome.result);
       } else {
@@ -345,23 +359,57 @@ function StudioModeBConfirmModalBody({
           >
             取消
           </button>
-          <button
-            type="button"
-            disabled={
-              submitting ||
-              (!applyToLibrary && !upgradeCurrentDocument) ||
-              !targetName.trim()
-            }
-            onClick={() => void executeSave("reject")}
-            className={`${UI_BTN_COBALT_CLS} px-4`}
-          >
-            {submitting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-            ) : (
-              <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-            )}
-            <span>确认保存</span>
-          </button>
+          {savePostAction === "save_and_create_od" ? (
+            <>
+              <button
+                type="button"
+                disabled={
+                  submitting ||
+                  (!applyToLibrary && !upgradeCurrentDocument) ||
+                  !targetName.trim()
+                }
+                onClick={() => void executeSave("reject", "save_only")}
+                className={`${UI_BTN_SECONDARY_CLS} px-3`}
+              >
+                <span>仅保存模板</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  submitting ||
+                  !applyToLibrary ||
+                  !targetName.trim()
+                }
+                onClick={() => void executeSave("reject", "save_and_create_od")}
+                className={`${UI_BTN_COBALT_CLS} px-4`}
+              >
+                {submitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                ) : (
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
+                <span>保存模板并新建文档</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={
+                submitting ||
+                (!applyToLibrary && !upgradeCurrentDocument) ||
+                !targetName.trim()
+              }
+              onClick={() => void executeSave("reject", "save_only")}
+              className={`${UI_BTN_COBALT_CLS} px-4`}
+            >
+              {submitting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+              ) : (
+                <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>确认保存</span>
+            </button>
+          )}
         </div>
       </div>
     </ModalDialog>

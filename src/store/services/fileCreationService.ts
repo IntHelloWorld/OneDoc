@@ -60,8 +60,9 @@ export function createFileCreationActions(
         : `${cleanBase}${ext}`;
 
     const before = get();
-    const ws = before.workspacePath;
+    const ws = opts?.targetDir ?? before.workspacePath;
     const willWriteToDisk = Boolean(ws && isTauriRuntime());
+    const requireCleanSource = opts?.requireCleanSource ?? true;
     const source = {
       docId: before.document.id,
       path: before.activeFilePath,
@@ -82,9 +83,10 @@ export function createFileCreationActions(
           : pathsEqual(latest.activeFilePath, source.path);
       const sameRev = latest.editRevision === source.editRevision;
       const cleanSatisfied =
-        !latest.isDirty &&
-        !latest.odCorruptError &&
-        !ctx.fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath);
+        !requireCleanSource ||
+        (!latest.isDirty &&
+          !latest.odCorruptError &&
+          !ctx.fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath));
       if (!sameSeq || !sameDoc || !samePath || !sameRev || !cleanSatisfied) {
         const hasUnsavedOrPending =
           latest.isDirty ||
@@ -114,11 +116,12 @@ export function createFileCreationActions(
     const allStyles = before.getAllStyles();
     const requestedTplId = opts?.templateId?.trim() || undefined;
     const matchedNativeDotx =
-      kind === "od" && requestedTplId
+      opts?.nativeEntry ??
+      (kind === "od" && requestedTplId
         ? before.dotxTemplates.find((d) => d.id === requestedTplId) ?? null
         : kind === "od" && !requestedTplId && before.activeNativeTemplate?.id === before.activeStyleId
         ? before.activeNativeTemplate
-        : null;
+        : null);
     const baseStyle =
       (requestedTplId ? allStyles.find((s) => s.id === requestedTplId) : undefined) ??
       matchedNativeDotx?.profile ??
@@ -149,19 +152,9 @@ export function createFileCreationActions(
           text: docTitle,
         },
         {
-          type: "heading",
-          id: "s1",
-          level: 1,
-          text: "引言",
-        },
-        {
           type: "paragraph",
           id: "p1",
-          runs: [
-            {
-              text: "在此开始撰写正文内容，或使用右侧 AI Agent 快速生成大纲与全文。",
-            },
-          ],
+          runs: [{ text: "" }],
         },
       ],
     };
@@ -179,93 +172,114 @@ export function createFileCreationActions(
 
     if (kind === "od") {
       if (ws && isTauriRuntime()) {
-        const fullPath = joinFsPath(ws, fileName);
-        try {
-          const saved = await ctx.fileSaveCoordinator.enqueue<OdSaveResult>({
-            targetPath: fullPath,
-            docId: newDoc.id,
-            revision: 0,
-            intent: "manual",
-            forceWrite: true,
-            coalescable: false,
-            execute: () =>
-              writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
-                createNew: true,
-                ...(matchedNativeDotx
-                  ? {
-                      nativeTemplateId: matchedNativeDotx.id,
-                      nativeShellHash: matchedNativeDotx.shellHash,
-                    }
-                  : {}),
-              }),
-          });
-          await get().refreshFileTree();
-          if (!verifyReadyToActivateCreatedFile(fileName, true)) {
-            return;
+        const baseWithoutExt = fileName.replace(/\.od$/i, "");
+        const maxAttempts = opts?.autoIncrementOnExists ? 99 : 1;
+        const isAlreadyExistsErr = (err: unknown): boolean =>
+          /\[ALREADY_EXISTS\]|already exists|文件已存在/i.test(String(err));
+        const nativeWriteExtra = matchedNativeDotx
+          ? {
+              nativeTemplateId: matchedNativeDotx.id,
+              nativeShellHash: matchedNativeDotx.shellHash,
+              ...(matchedNativeDotx.templateRevision
+                ? { nativeTemplateRevision: matchedNativeDotx.templateRevision }
+                : {}),
+            }
+          : {};
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const candidateName =
+            attempt === 1 ? fileName : `${baseWithoutExt} (${attempt}).od`;
+          const fullPath = joinFsPath(ws, candidateName);
+          try {
+            const saved = await ctx.fileSaveCoordinator.enqueue<OdSaveResult>({
+              targetPath: fullPath,
+              docId: newDoc.id,
+              revision: 0,
+              intent: "manual",
+              forceWrite: true,
+              coalescable: false,
+              execute: () =>
+                writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
+                  createNew: true,
+                  ...nativeWriteExtra,
+                }),
+            });
+            await get().refreshFileTree();
+            if (!verifyReadyToActivateCreatedFile(candidateName, true)) {
+              return false;
+            }
+            const savedNorm = normalizeBlocksAgainstProfile(
+              saved.document.blocks,
+              templateSnap,
+              { migrateLegacyNum: true }
+            );
+            const reconciled = reconcileBlockIds(
+              newDoc.blocks,
+              savedNorm.blocks
+            );
+            const savedFields = normalizeDocumentFields(
+              saved.document.fields ?? newDoc.fields
+            );
+            const { fields: _dropFields, ...restSavedDoc } = saved.document;
+            const finalSavedDoc: DocDocument = {
+              ...restSavedDoc,
+              blocks: reconciled,
+              ...(savedFields ? { fields: savedFields } : {}),
+            };
+            const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
+              profile: templateSnap,
+              ...(savedFields ? { fields: savedFields } : {}),
+            }).xml;
+            const historyPatch = ctx.historyManager.clear();
+            set((state) => ({
+              activeFilePath: saved.path,
+              activeFileName: candidateName,
+              activeFileKind: "od",
+              activeFileDeletedOnDisk: false,
+              activeFileSyncUncertain: false,
+              document: finalSavedDoc,
+              rawText: "",
+              activeStyleId: templateSnap.id,
+              templateSnapshot: templateSnap,
+              activeNativeTemplate: matchedNativeDotx,
+              pendingClearDotxOnSave: false,
+              docOverrides: {},
+              effectiveStyle: templateSnap,
+              odManifest: saved.manifest,
+              odDocXml: finalSavedXml,
+              odAssets: transitionOdAssets(state.odAssets, saved.assets),
+              odCorruptError: null,
+              pendingOdRecoveryDraft: null,
+              templateUpgradeBanner: null,
+              lastRenumberRefHits: [],
+              pendingDiff: null,
+              pendingSwitchNode: null,
+              pendingCreateFromTemplate: null,
+              selectedBlockIds: [],
+              undoStack: historyPatch.undoStack,
+              redoStack: historyPatch.redoStack,
+              lintReport: null,
+              docContentVersion: state.docContentVersion + 1,
+              styleVersion: state.styleVersion + 1,
+              editRevision: state.editRevision + 1,
+              isDirty: false,
+            }));
+            storeEvents.emit("document:switched", { docKey: saved.path });
+            get().showToast("success", `已创建文档 ${candidateName}`);
+            return true;
+          } catch (e) {
+            if (attempt < maxAttempts && isAlreadyExistsErr(e)) {
+              continue;
+            }
+            get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
+            return false;
           }
-          const savedNorm = normalizeBlocksAgainstProfile(
-            saved.document.blocks,
-            templateSnap,
-            { migrateLegacyNum: true }
-          );
-          const reconciled = reconcileBlockIds(
-            newDoc.blocks,
-            savedNorm.blocks
-          );
-          const savedFields = normalizeDocumentFields(
-            saved.document.fields ?? newDoc.fields
-          );
-          const { fields: _dropFields, ...restSavedDoc } = saved.document;
-          const finalSavedDoc: DocDocument = {
-            ...restSavedDoc,
-            blocks: reconciled,
-            ...(savedFields ? { fields: savedFields } : {}),
-          };
-          const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
-            profile: templateSnap,
-            ...(savedFields ? { fields: savedFields } : {}),
-          }).xml;
-          const historyPatch = ctx.historyManager.clear();
-          set((state) => ({
-            activeFilePath: saved.path,
-            activeFileName: fileName,
-            activeFileKind: "od",
-            activeFileDeletedOnDisk: false,
-            activeFileSyncUncertain: false,
-            document: finalSavedDoc,
-            rawText: "",
-            activeStyleId: templateSnap.id,
-            templateSnapshot: templateSnap,
-            activeNativeTemplate: matchedNativeDotx,
-            pendingClearDotxOnSave: false,
-            docOverrides: {},
-            effectiveStyle: templateSnap,
-            odManifest: saved.manifest,
-            odDocXml: finalSavedXml,
-            odAssets: transitionOdAssets(state.odAssets, saved.assets),
-            odCorruptError: null,
-            pendingOdRecoveryDraft: null,
-            templateUpgradeBanner: null,
-            lastRenumberRefHits: [],
-            pendingDiff: null,
-            pendingSwitchNode: null,
-            selectedBlockIds: [],
-            undoStack: historyPatch.undoStack,
-            redoStack: historyPatch.redoStack,
-            lintReport: null,
-            docContentVersion: state.docContentVersion + 1,
-            styleVersion: state.styleVersion + 1,
-            editRevision: state.editRevision + 1,
-            isDirty: false,
-          }));
-          storeEvents.emit("document:switched", { docKey: saved.path });
-          get().showToast("success", `已创建文档 ${fileName}`);
-        } catch (e) {
-          get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
         }
+        get().showToast("error", "创建 .od 文档失败：同名文档数量超出自动递增上限");
+        return false;
       } else {
         if (!verifyReadyToActivateCreatedFile(fileName, false)) {
-          return;
+          return false;
         }
         const historyPatch = ctx.historyManager.clear();
         set((state) => ({
@@ -291,6 +305,7 @@ export function createFileCreationActions(
           lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
+          pendingCreateFromTemplate: null,
           selectedBlockIds: [],
           undoStack: historyPatch.undoStack,
           redoStack: historyPatch.redoStack,
@@ -300,8 +315,8 @@ export function createFileCreationActions(
           editRevision: state.editRevision + 1,
           isDirty: false,
         }));
+        return true;
       }
-      return;
     }
 
     const raw = isExplicitJson
@@ -328,7 +343,7 @@ export function createFileCreationActions(
         });
         await get().refreshFileTree();
         if (!verifyReadyToActivateCreatedFile(fileName, true)) {
-          return;
+          return false;
         }
         const historyPatch = ctx.historyManager.clear();
         set((state) => ({
@@ -353,6 +368,7 @@ export function createFileCreationActions(
           lastRenumberRefHits: [],
           pendingDiff: null,
           pendingSwitchNode: null,
+          pendingCreateFromTemplate: null,
           selectedBlockIds: [],
           undoStack: historyPatch.undoStack,
           redoStack: historyPatch.redoStack,
@@ -364,12 +380,14 @@ export function createFileCreationActions(
         }));
         storeEvents.emit("document:switched", { docKey: fullPath });
         get().showToast("success", `已创建文件 ${fileName}`);
+        return true;
       } catch (e) {
         get().showToast("error", `创建文件失败: ${String(e)}`);
+        return false;
       }
     } else {
       if (!verifyReadyToActivateCreatedFile(fileName, false)) {
-        return;
+        return false;
       }
       const historyPatch = ctx.historyManager.clear();
       set((state) => ({
@@ -394,6 +412,7 @@ export function createFileCreationActions(
         lastRenumberRefHits: [],
         pendingDiff: null,
         pendingSwitchNode: null,
+        pendingCreateFromTemplate: null,
         selectedBlockIds: [],
         undoStack: historyPatch.undoStack,
         redoStack: historyPatch.redoStack,
@@ -403,6 +422,7 @@ export function createFileCreationActions(
         editRevision: state.editRevision + 1,
         isDirty: false,
       }));
+      return true;
     }
   },
 

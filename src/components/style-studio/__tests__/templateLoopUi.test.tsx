@@ -231,7 +231,7 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     const startEditSpy = vi.fn(async () => null);
     const reloadSpy = vi.fn(async () => null);
     const cancelSpy = vi.fn(async () => {});
-    const createSpy = vi.fn(async () => {});
+    const createSpy = vi.fn(async () => true);
     const insertSnippetSpy = vi.fn();
 
     act(() => {

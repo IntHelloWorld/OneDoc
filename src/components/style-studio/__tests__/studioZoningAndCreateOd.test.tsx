@@ -1,0 +1,765 @@
+// @vitest-environment happy-dom
+import { forwardRef, useImperativeHandle, useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+const testState = vi.hoisted(() => ({
+  isTauri: true,
+  scrollToBlockCalls: [] as Array<{ resetKey: string; blockId: string }>,
+  layoutMapByKey: new Map<string, unknown>(),
+  sendAgentPromptCalled: 0,
+}));
+
+vi.mock("../../pdf/PdfJsSurface", async () => {
+  const React = await import("react");
+  return {
+    PdfJsSurface: forwardRef(function MockPdfJsSurface(
+      props: {
+        pdfPath: string | null;
+        resetKey?: string;
+        onLayoutMapChange?: (m: unknown) => void;
+        onActiveScrollContainerChange?: (el: HTMLDivElement | null) => void;
+      },
+      ref: React.ForwardedRef<{
+        getScrollContainer: () => HTMLDivElement | null;
+        scrollToBlock: (blockId: string) => boolean;
+        scrollToPage: () => boolean;
+        scrollToPageRatio: () => boolean;
+        getViewportPagePosition: () => { page: number; yRatio: number } | null;
+        measureAnchors: () => { anchors: []; maxScrollY: number };
+      }>
+    ) {
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      const resetKey = props.resetKey ?? "default";
+      React.useEffect(() => {
+        if (!props.pdfPath) return;
+        const lm = testState.layoutMapByKey.get(resetKey);
+        if (lm && props.onLayoutMapChange) props.onLayoutMapChange(lm);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [props.pdfPath, resetKey]);
+      React.useEffect(() => {
+        props.onActiveScrollContainerChange?.(containerRef.current);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      useImperativeHandle(ref, () => ({
+        getScrollContainer: () => containerRef.current,
+        scrollToBlock: (blockId: string) => {
+          testState.scrollToBlockCalls.push({ resetKey, blockId });
+          return true;
+        },
+        scrollToPage: () => true,
+        scrollToPageRatio: () => true,
+        getViewportPagePosition: () => ({ page: 1, yRatio: 0.2 }),
+        measureAnchors: () => ({ anchors: [], maxScrollY: 0 }),
+      }));
+      return <div ref={containerRef} data-testid={`mock-pdf-${resetKey}`} data-pdf-path={props.pdfPath ?? ""} />;
+    }),
+  };
+});
+
+const tauriMocks = vi.hoisted(() => ({
+  inspectDocxBodyStructure: vi.fn(),
+  openStudioDraftSession: vi.fn(),
+  renderStudioDraftPdf: vi.fn(),
+  closeStudioDraftSession: vi.fn(async () => true),
+  auditDotxTemplateLeak: vi.fn(),
+  saveStudioTemplate: vi.fn(),
+  writeOdFile: vi.fn(),
+  scanWorkspace: vi.fn(async () => []),
+  watchWorkspace: vi.fn(async () => 1),
+  unwatchWorkspace: vi.fn(async () => true),
+  getWatchStatus: vi.fn(async () => ({ watchId: 1, active: true, degraded: false })),
+  pickWorkspaceFolder: vi.fn(),
+  saveRecoveryDraft: vi.fn(async () => true),
+  deleteRecoveryDraft: vi.fn(async () => true),
+  listRecoveryDrafts: vi.fn(async () => []),
+  checkInstalledFonts: vi.fn(async () => []),
+  compileOdPreviewBase64: vi.fn(async () => ({ pdfBase64: "", warnings: [] })),
+  renderDocxPdf: vi.fn(async () => ({ ok: true, pdfPath: "/tmp/truth.pdf", cached: true, durationMs: 5, pages: 1, isTruthGrade: true, warnings: [] })),
+  subscribeRenderProgress: vi.fn(async () => () => {}),
+  getRenderEngines: vi.fn(async () => ({
+    available: true,
+    engines: [{ kind: "word" as const, displayName: "Microsoft Word", version: "16.0", isTruthGrade: true, isDefaultDocxHost: true }],
+    truthPreviewSupported: true,
+    circuitBroken: false,
+  })),
+  cancelRenderJob: vi.fn(async () => ({ docKey: "od:studio-draft", cancelledQueued: false, cancelledActive: false })),
+}));
+
+vi.mock("../../../lib/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../lib/tauri")>();
+  return {
+    ...actual,
+    isTauriRuntime: () => testState.isTauri,
+    inspectDocxBodyStructure: tauriMocks.inspectDocxBodyStructure,
+    openStudioDraftSession: tauriMocks.openStudioDraftSession,
+    renderStudioDraftPdf: tauriMocks.renderStudioDraftPdf,
+    closeStudioDraftSession: tauriMocks.closeStudioDraftSession,
+    auditDotxTemplateLeak: tauriMocks.auditDotxTemplateLeak,
+    saveStudioTemplate: tauriMocks.saveStudioTemplate,
+    writeOdFile: tauriMocks.writeOdFile,
+    scanWorkspace: tauriMocks.scanWorkspace,
+    watchWorkspace: tauriMocks.watchWorkspace,
+    unwatchWorkspace: tauriMocks.unwatchWorkspace,
+    getWatchStatus: tauriMocks.getWatchStatus,
+    pickWorkspaceFolder: tauriMocks.pickWorkspaceFolder,
+    saveRecoveryDraft: tauriMocks.saveRecoveryDraft,
+    deleteRecoveryDraft: tauriMocks.deleteRecoveryDraft,
+    listRecoveryDrafts: tauriMocks.listRecoveryDrafts,
+    checkInstalledFonts: tauriMocks.checkInstalledFonts,
+    compileOdPreviewBase64: tauriMocks.compileOdPreviewBase64,
+    renderDocxPdf: tauriMocks.renderDocxPdf,
+    subscribeRenderProgress: tauriMocks.subscribeRenderProgress,
+    getRenderEngines: tauriMocks.getRenderEngines,
+    cancelRenderJob: tauriMocks.cancelRenderJob,
+    sendAgentPrompt: vi.fn(async () => {
+      testState.sendAgentPromptCalled += 1;
+    }),
+  };
+});
+
+import {
+  BUILTIN_STYLE_PRESETS,
+  cloneStyleProfile,
+} from "../../../presets/stylePresets";
+import { useAppStore } from "../../../store/useAppStore";
+import type {
+  DotxTemplateEntry,
+  StyleProfile,
+  TemplateLeakAuditReport,
+} from "../../../types/style";
+import type {
+  DocxBodyStructureReport,
+  StudioDraftSessionInfo,
+} from "../../../types/studioCompare";
+import { resetModalStackForTests } from "../../common/ModalDialog";
+import { UnsavedChangesModal } from "../../UnsavedChangesModal";
+import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+
+const INITIAL_STORE_STATE = useAppStore.getState();
+
+function makeStructureReport(): DocxBodyStructureReport {
+  return {
+    totalTopLevelChildren: 5,
+    existingSlotChildIndices: [],
+    groups: [
+      {
+        groupId: "g-cover",
+        kind: "cover",
+        title: "红头与标题",
+        previewText: "关于印发专项工作通知",
+        range: { startChildIdx: 0, endChildIdxExclusive: 1 },
+        childCount: 1,
+        anchorBlockId: "odp1",
+        containsToc: false,
+        hasSectionBreak: false,
+        hasPageBreak: false,
+      },
+      {
+        groupId: "g-toc",
+        kind: "toc",
+        title: "目录",
+        previewText: "目录 TOC",
+        range: { startChildIdx: 1, endChildIdxExclusive: 2 },
+        childCount: 1,
+        anchorBlockId: "odp2",
+        containsToc: true,
+        hasSectionBreak: false,
+        hasPageBreak: false,
+      },
+      {
+        groupId: "g-body",
+        kind: "heading_section",
+        title: "第1章 绪论",
+        previewText: "第1章 绪论及实施范围",
+        range: { startChildIdx: 2, endChildIdxExclusive: 5 },
+        childCount: 3,
+        anchorBlockId: "odp3",
+        headingLevel: 1,
+        containsToc: false,
+        hasSectionBreak: false,
+        hasPageBreak: false,
+      },
+    ],
+    cutBoundaries: [
+      { cutIdx: 0, allowed: true },
+      { cutIdx: 1, allowed: true },
+      { cutIdx: 2, allowed: true },
+      { cutIdx: 3, allowed: true },
+      { cutIdx: 4, allowed: false, disabledReason: "Inside table" },
+      { cutIdx: 5, allowed: true },
+    ],
+    tocNotices: [
+      {
+        code: "StaleToc",
+        message: "检测到 Word 原文包含目录域 (TOC)，建议纳入正文区并重建 <od-toc/>。",
+        range: { startChildIdx: 1, endChildIdxExclusive: 2 },
+        anchorBlockId: "odp2",
+      },
+    ],
+    fieldsSummary: {
+      totalCount: 2,
+      placeholderKeys: ["client"],
+      docpropertyKeys: ["dept"],
+      corePropertyKeys: [],
+      fields: [],
+    },
+    recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 5 },
+    warnings: [],
+  };
+}
+
+function makeSavedEntry(id = "tpl-zoning-1", name = "政务标准模板"): DotxTemplateEntry {
+  const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+  profile.id = id;
+  profile.name = name;
+  return {
+    id,
+    name,
+    description: "智能分区提取模板",
+    category: "gov",
+    shellHash: "hash-zoning-v1",
+    templateRevision: "rev-zoning-1",
+    sourceKind: "external_dotx",
+    profile,
+    roleMap: { body: "Normal", h1: "Heading1" },
+    fonts: ["仿宋"],
+    warnings: [],
+    slotMeta: {
+      kind: "userSelectedRange",
+      prefixFlow: "inlineFlow",
+      suffixFlow: "inlineFlow",
+      hasPrefix: true,
+      hasSuffix: false,
+      slotSectionIndex: 0,
+    },
+    fields: [],
+  };
+}
+
+function makeSessionInfo(): StudioDraftSessionInfo {
+  const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+  return {
+    sessionId: "studio-sess-1",
+    sourceFilePath: "C:\\ws\\source.docx",
+    sourceRenderPath: "C:\\ws\\source.pdf",
+    sourceDocKey: "src:studio-1",
+    draftDocKey: "od:studio-draft-1",
+    sourceKind: "docx",
+    dotxNormalizedInMemory: false,
+    convertedFromLegacy: false,
+    profile,
+    roleMap: { body: "Normal", h1: "Heading1" },
+    slotMeta: {
+      kind: "userSelectedRange",
+      prefixFlow: "inlineFlow",
+      suffixFlow: "inlineFlow",
+      hasPrefix: true,
+      hasSuffix: false,
+      slotSectionIndex: 0,
+    },
+    importedDoc: {
+      id: "studio-draft-doc",
+      title: "政务标准模板",
+      styleProfileId: profile.id,
+      updatedAt: "2026-01-01T00:00:00Z",
+      blocks: [
+        { type: "title", id: "t1", text: "关于印发专项工作通知" },
+        { type: "heading", id: "h1", level: 1, text: "第1章 绪论" },
+        { type: "paragraph", id: "p1", runs: [{ text: "正文内容" }] },
+      ],
+    },
+    conversionDiagnostics: [],
+    anchorMappings: [
+      {
+        sourceAnchorId: "odp2",
+        draftBlockId: "odp2",
+        blockType: "toc",
+        label: "目录",
+        sourceTopLevelIndex: 1,
+        isPrefixFixed: true,
+      },
+      {
+        sourceAnchorId: "odp3",
+        draftBlockId: "h1",
+        blockType: "heading",
+        label: "第1章 绪论",
+        sourceTopLevelIndex: 2,
+        isPrefixFixed: false,
+      },
+    ],
+    warnings: [],
+  };
+}
+
+function makeAuditReport(): TemplateLeakAuditReport {
+  return {
+    fixedZoneTexts: [],
+    embeddedImages: [],
+    outlineHeadings: [],
+    customProperties: [],
+    sanitizationNotices: [],
+    headerFooterLock: { locked: false, lockedParts: [], reasons: [] },
+  };
+}
+
+function makeOdSaveResult(
+  path: string,
+  doc: import("../../../types/document").DocDocument,
+  tpl: StyleProfile
+) {
+  return {
+    path,
+    manifest: {
+      format: "onedoc-document",
+      schemaVersion: 1,
+      docId: doc.id,
+      title: doc.title,
+      templateId: tpl.id,
+      templateName: tpl.name,
+      templateHash: "hash-zoning-v1",
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+    docXml: "<od-doc/>",
+    document: doc,
+    assets: {},
+    assetsWritten: 0,
+    assetsRemoved: 0,
+    warnings: [],
+  };
+}
+
+describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop", () => {
+  beforeEach(() => {
+    resetModalStackForTests();
+    testState.isTauri = true;
+    testState.scrollToBlockCalls = [];
+    testState.layoutMapByKey.clear();
+    testState.sendAgentPromptCalled = 0;
+    vi.clearAllMocks();
+
+    testState.layoutMapByKey.set("src:studio-1", {
+      engine: "mock",
+      pageCount: 2,
+      anchors: [
+        { blockId: "odp2", page: 1, yRatio: 0.25 },
+        { blockId: "odp3", page: 1, yRatio: 0.6 },
+      ],
+    });
+    testState.layoutMapByKey.set("od:studio-draft-1", {
+      engine: "mock",
+      pageCount: 2,
+      anchors: [{ blockId: "h1", page: 1, yRatio: 0.55 }],
+    });
+
+    tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeStructureReport());
+    tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
+    tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
+      sessionId: req.sessionId,
+      revision: req.revision,
+      docKey: "od:studio-draft-1",
+      ok: true,
+      cached: false,
+      durationMs: 9,
+      scoped: false,
+      pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`,
+      engine: "libreOffice",
+      isTruthGrade: true,
+      pages: 2,
+      warnings: [],
+      slotMeta:
+        req.zoneSelection?.mode === "styleOnly"
+          ? {
+              kind: "styleOnly",
+              hasPrefix: false,
+              hasSuffix: false,
+              slotSectionIndex: 0,
+            }
+          : {
+              kind: "userSelectedRange",
+              hasPrefix: true,
+              hasSuffix: false,
+              slotSectionIndex: 0,
+            },
+    }));
+    tauriMocks.auditDotxTemplateLeak.mockResolvedValue(makeAuditReport());
+    tauriMocks.saveStudioTemplate.mockImplementation(async (req) => {
+      const entry = makeSavedEntry("tpl-zoning-1", req.name || "政务标准模板");
+      return {
+        entry,
+        appliedToLibrary: req.applyToLibrary,
+        upgradedCurrentDocument: Boolean(req.upgradeCurrentDocument),
+        headerFooterLocked: true,
+        splitRoles: [],
+        warnings: [],
+      };
+    });
+    tauriMocks.writeOdFile.mockImplementation(async (path, doc, tpl) =>
+      makeOdSaveResult(path, doc, tpl)
+    );
+    tauriMocks.pickWorkspaceFolder.mockResolvedValue(null);
+
+    useAppStore.setState({
+      ...INITIAL_STORE_STATE,
+      workspacePath: "C:\\ws",
+      dotxTemplates: [],
+      isDirty: false,
+      odCorruptError: null,
+      agentPanelOpen: false,
+      pendingCreateFromTemplate: null,
+      styleStudioOpen: false,
+      toast: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetModalStackForTests();
+    useAppStore.setState(INITIAL_STORE_STATE);
+  });
+
+  async function triggerTopBarSaveAndPassAudit(buttonLabel: string) {
+    fireEvent.click(screen.getByRole("button", { name: buttonLabel }));
+    const confirmBtn = await screen.findByRole("button", {
+      name: "确认并保存",
+    });
+    const confirmCheckbox = screen.queryByLabelText(/我已核对以上固定区文本/);
+    if (confirmCheckbox) {
+      fireEvent.click(confirmCheckbox);
+    }
+    await waitFor(() => {
+      expect((confirmBtn as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(confirmBtn);
+    return await screen.findByRole("dialog", { name: "确认保存范围与目标" });
+  }
+
+  it("loads structure, syncs StyleOnly Coalesce-Only draft refresh, enforces boundaries, expands StaleToc, jumps left PDF via E03 anchor, and forwards zoneSelection to audit", async () => {
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\source.docx",
+    });
+
+    render(<TemplateStudioOverlay />);
+
+    const panel = await screen.findByTestId("studio-zone-picker-panel");
+    expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledWith(
+      "C:\\ws\\source.docx"
+    );
+
+    await waitFor(() => {
+      expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1);
+      expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalled();
+    });
+    const splitBtn = screen.queryByTestId("studio-layout-split-btn");
+    if (splitBtn) fireEvent.click(splitBtn);
+    await screen.findByTestId("mock-pdf-src:studio-1");
+
+    // Fields summary + disabled boundaries notice
+    expect(
+      within(panel).getByTestId("studio-zone-fields-summary").textContent
+    ).toContain("client");
+    expect(
+      within(panel).getByTestId("studio-zone-fields-summary").textContent
+    ).toContain("dept");
+    expect(
+      within(panel).getByTestId("studio-disabled-boundaries-summary").textContent
+    ).toContain("Inside table");
+
+    // E03 LayoutMap anchor jump on StaleToc and group click
+    fireEvent.click(within(panel).getByRole("button", { name: "定位原文目录" }));
+    fireEvent.click(
+      within(within(panel).getByTestId("studio-zone-group-g-body")).getByTitle(
+        /点击跳转原稿 PDF 锚点/
+      )
+    );
+    expect(testState.scrollToBlockCalls).toEqual([
+      { resetKey: "src:studio-1", blockId: "odp2" },
+      { resetKey: "src:studio-1", blockId: "odp3" },
+    ]);
+
+    // Disallowed cut boundary keeps previous range and shows reason
+    const startSelect = within(panel).getByLabelText("正文插槽起点边界");
+    fireEvent.change(startSelect, { target: { value: "4" } });
+    const notice = await within(panel).findByTestId("studio-boundary-notice");
+    expect(notice.textContent).toContain("Inside table");
+
+    // StaleToc one-click inclusion expands selectedRange -> [1, 5) and refreshes right PDF without reopening session
+    const renderCallsBeforeToc = tauriMocks.renderStudioDraftPdf.mock.calls.length;
+    fireEvent.click(within(panel).getByTestId("studio-include-toc-btn"));
+    expect(
+      await within(panel).findByTestId("studio-toc-included-badge")
+    ).toBeTruthy();
+
+    await waitFor(() => {
+      expect(tauriMocks.renderStudioDraftPdf.mock.calls.length).toBeGreaterThan(
+        renderCallsBeforeToc
+      );
+    });
+    const lastTocCall =
+      tauriMocks.renderStudioDraftPdf.mock.calls.at(-1)?.[0];
+    expect(lastTocCall?.zoneSelection).toEqual({
+      mode: "userTopLevelRange",
+      startChildIdx: 1,
+      endChildIdxExclusive: 5,
+    });
+    expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1);
+
+    // StyleOnly toggle refreshes right draft Coalesce-Only (zero session reopen, left PDF unchanged)
+    const leftPdfBefore = screen
+      .getByTestId("mock-pdf-src:studio-1")
+      .getAttribute("data-pdf-path");
+    const renderCallsBeforeStyleOnly =
+      tauriMocks.renderStudioDraftPdf.mock.calls.length;
+
+    fireEvent.click(within(panel).getByTestId("studio-style-only-toggle"));
+    await waitFor(() => {
+      expect(tauriMocks.renderStudioDraftPdf.mock.calls.length).toBeGreaterThan(
+        renderCallsBeforeStyleOnly
+      );
+    });
+    expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1);
+    expect(
+      tauriMocks.renderStudioDraftPdf.mock.calls.at(-1)?.[0]?.zoneSelection
+    ).toEqual({ mode: "styleOnly" });
+    expect(
+      screen
+        .getByTestId("mock-pdf-src:studio-1")
+        .getAttribute("data-pdf-path")
+    ).toBe(leftPdfBefore);
+
+    // Leak audit receives latest sourceFilePath + zoneSelection
+    fireEvent.click(screen.getByRole("button", { name: "泄露检查" }));
+    await waitFor(() => {
+      expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFilePath: "C:\\ws\\source.docx",
+          zoneSelection: { mode: "styleOnly" },
+        })
+      );
+    });
+  });
+
+  it("renders mode-specific CTAs and '仅保存模板' saves template without creating .od or opening AI panel", async () => {
+    // 1. tune_active_doc keeps Mode B / apply_doc (never shows save_and_create_od)
+    useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
+    render(<TemplateStudioOverlay />);
+    expect(screen.getByRole("button", { name: "保存到模板库..." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "应用到当前文档" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "保存模板并新建文档" })
+    ).toBeNull();
+    cleanup();
+
+    // 2. edit_library shows both primary & secondary CTAs
+    const libEntry = makeSavedEntry("tpl-lib-1", "库内已有模板");
+    useAppStore.setState({ dotxTemplates: [libEntry] });
+    useAppStore.getState().openTemplateStudio({
+      mode: "edit_library",
+      templateId: "tpl-lib-1",
+    });
+    render(<TemplateStudioOverlay />);
+    expect(screen.getByRole("button", { name: "保存模板并新建文档" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "仅保存模板" })).toBeTruthy();
+    cleanup();
+
+    // 3. create_from_word + '仅保存模板' -> saves template only
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\source.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    await screen.findByTestId("studio-zone-picker-panel");
+
+    const modal = await triggerTopBarSaveAndPassAudit("仅保存模板");
+    fireEvent.click(within(modal).getByRole("button", { name: "确认保存" }));
+
+    await waitFor(() => {
+      expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1);
+    });
+    const savedReq = tauriMocks.saveStudioTemplate.mock.calls[0]?.[0];
+    expect(savedReq.sourceFilePath).toBe("C:\\ws\\source.docx");
+    expect(savedReq.zoneSelection).toEqual({
+      mode: "userTopLevelRange",
+      startChildIdx: 2,
+      endChildIdxExclusive: 5,
+    });
+    expect(useAppStore.getState().dotxTemplates).toHaveLength(2);
+    expect(tauriMocks.writeOdFile).not.toHaveBeenCalled();
+    expect(useAppStore.getState().styleStudioOpen).toBe(true);
+    expect(useAppStore.getState().agentPanelOpen).toBe(false);
+  });
+
+  it("primary CTA '保存模板并新建文档' auto-increments on [ALREADY_EXISTS], omits hardcoded 引言 fallback, passes nativeTemplateRevision, and opens AI panel only after activation", async () => {
+    let writeAttempts = 0;
+    tauriMocks.writeOdFile.mockImplementation(async (path, doc, tpl) => {
+      writeAttempts += 1;
+      if (writeAttempts === 1) {
+        throw new Error("[ALREADY_EXISTS] 文件已存在");
+      }
+      return makeOdSaveResult(path, doc, tpl);
+    });
+
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\source.docx",
+    });
+    render(
+      <>
+        <TemplateStudioOverlay />
+        <UnsavedChangesModal />
+      </>
+    );
+    await screen.findByTestId("studio-zone-picker-panel");
+
+    const modal = await triggerTopBarSaveAndPassAudit("保存模板并新建文档");
+    fireEvent.click(
+      within(modal).getByRole("button", { name: "保存模板并新建文档" })
+    );
+
+    await waitFor(() => {
+      expect(useAppStore.getState().styleStudioOpen).toBe(false);
+    });
+    expect(tauriMocks.writeOdFile).toHaveBeenCalledTimes(2);
+    const secondWriteArgs = tauriMocks.writeOdFile.mock.calls[1];
+    expect(secondWriteArgs[0]).toMatch(/\(2\)\.od$/);
+    const createdDoc = secondWriteArgs[1];
+    expect(createdDoc.blocks).toHaveLength(2);
+    expect(createdDoc.blocks[0].type).toBe("title");
+    expect(createdDoc.blocks[1].type).toBe("paragraph");
+    expect(JSON.stringify(createdDoc.blocks)).not.toContain("引言");
+    expect(secondWriteArgs[7]).toEqual(
+      expect.objectContaining({
+        createNew: true,
+        nativeTemplateId: "tpl-zoning-1",
+        nativeShellHash: "hash-zoning-v1",
+        nativeTemplateRevision: "rev-zoning-1",
+      })
+    );
+    expect(useAppStore.getState().activeFileName).toMatch(/\(2\)\.od$/);
+    expect(useAppStore.getState().agentPanelOpen).toBe(true);
+    expect(testState.sendAgentPromptCalled).toBe(0);
+  });
+
+  it("guards dirty/corrupt active doc with UnsavedChangesModal: cancel or save-failure preserves saved template without creating .od or opening AI panel; discard proceeds", async () => {
+    useAppStore.setState({
+      activeFilePath: "C:\\ws\\old-dirty.od",
+      activeFileName: "old-dirty.od",
+      activeFileKind: "od",
+      isDirty: true,
+      editRevision: 5,
+    });
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\source.docx",
+    });
+
+    render(
+      <>
+        <TemplateStudioOverlay />
+        <UnsavedChangesModal />
+      </>
+    );
+    await screen.findByTestId("studio-zone-picker-panel");
+
+    // 1. Trigger primary flow -> dirty guard modal opens, AI panel stays closed
+    const modeBModal = await triggerTopBarSaveAndPassAudit("保存模板并新建文档");
+    fireEvent.click(
+      within(modeBModal).getByRole("button", { name: "保存模板并新建文档" })
+    );
+
+    const unsavedModal = await screen.findByRole("dialog", {
+      name: "当前文档有未保存修改",
+    });
+    expect(useAppStore.getState().dotxTemplates).toHaveLength(1);
+    expect(useAppStore.getState().styleStudioOpen).toBe(true);
+    expect(useAppStore.getState().agentPanelOpen).toBe(false);
+
+    // 2. Cancel keeps saved template, keeps Studio open and old doc active
+    fireEvent.click(within(unsavedModal).getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(useAppStore.getState().pendingCreateFromTemplate).toBeNull();
+    });
+    expect(useAppStore.getState().activeFilePath).toBe("C:\\ws\\old-dirty.od");
+    expect(useAppStore.getState().styleStudioOpen).toBe(true);
+    expect(useAppStore.getState().agentPanelOpen).toBe(false);
+
+    // 3. Re-trigger while dirty with failing save -> abort safely without opening AI panel
+    act(() => {
+      useAppStore.setState({ isDirty: true, odCorruptError: null });
+    });
+    tauriMocks.writeOdFile.mockRejectedValueOnce(new Error("disk write denied"));
+    const savedEntry = useAppStore.getState().dotxTemplates[0];
+    await act(async () => {
+      await useAppStore
+        .getState()
+        .createOdFromSavedTemplate(savedEntry, { openAgentPanel: true });
+    });
+    const saveFailModal = await screen.findByRole("dialog", {
+      name: "当前文档有未保存修改",
+    });
+    fireEvent.click(within(saveFailModal).getByRole("button", { name: "保存并新建" }));
+    await waitFor(() => {
+      expect(useAppStore.getState().pendingCreateFromTemplate).toBeNull();
+    });
+    expect(useAppStore.getState().activeFilePath).toBe("C:\\ws\\old-dirty.od");
+    expect(useAppStore.getState().agentPanelOpen).toBe(false);
+    expect(useAppStore.getState().dotxTemplates).toHaveLength(1);
+
+    // 4. Re-trigger with odCorruptError and click '放弃修改' -> activates new .od, closes Studio, opens AI panel
+    act(() => {
+      useAppStore.setState({ odCorruptError: "corrupt od", isDirty: false });
+    });
+    await act(async () => {
+      await useAppStore
+        .getState()
+        .createOdFromSavedTemplate(savedEntry, { openAgentPanel: true });
+    });
+    const discardModal = await screen.findByRole("dialog", {
+      name: "当前文档存在异常或未保存修改",
+    });
+    fireEvent.click(within(discardModal).getByRole("button", { name: "放弃修改" }));
+    await waitFor(() => {
+      expect(useAppStore.getState().styleStudioOpen).toBe(false);
+    });
+    expect(useAppStore.getState().activeFilePath).toMatch(/^C:\\ws\\.*\.od$/);
+    expect(useAppStore.getState().agentPanelOpen).toBe(true);
+  });
+
+  it("prompts workspace picker when workspacePath is null in Tauri: cancel preserves saved template without AI panel; picked folder loads workspace & creates .od", async () => {
+    const savedEntry = makeSavedEntry("tpl-nows", "无工作区测试模板");
+    useAppStore.setState({
+      workspacePath: null,
+      dotxTemplates: [savedEntry],
+      isDirty: false,
+      odCorruptError: null,
+      styleStudioOpen: true,
+      agentPanelOpen: false,
+    });
+
+    // 1. User cancels folder picker -> graceful abort, saved template retained
+    tauriMocks.pickWorkspaceFolder.mockResolvedValueOnce(null);
+    const firstResult = await useAppStore
+      .getState()
+      .createOdFromSavedTemplate(savedEntry, { openAgentPanel: true });
+    expect(firstResult).toBe(false);
+    expect(tauriMocks.pickWorkspaceFolder).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.writeOdFile).not.toHaveBeenCalled();
+    expect(useAppStore.getState().styleStudioOpen).toBe(true);
+    expect(useAppStore.getState().agentPanelOpen).toBe(false);
+    expect(useAppStore.getState().toast?.text).toContain("模板已保留在模板库中");
+
+    // 2. User picks folder -> workspace loads, .od created & AI panel opens
+    tauriMocks.pickWorkspaceFolder.mockResolvedValueOnce("C:\\picked-ws");
+    const secondResult = await useAppStore
+      .getState()
+      .createOdFromSavedTemplate(savedEntry, { openAgentPanel: true });
+    expect(secondResult).toBe(true);
+    expect(useAppStore.getState().workspacePath).toBe("C:\\picked-ws");
+    expect(useAppStore.getState().activeFilePath).toBe(
+      "C:\\picked-ws\\无工作区测试模板.od"
+    );
+    expect(useAppStore.getState().styleStudioOpen).toBe(false);
+    expect(useAppStore.getState().agentPanelOpen).toBe(true);
+  });
+});

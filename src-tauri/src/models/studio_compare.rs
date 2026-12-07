@@ -142,5 +142,7 @@ pub struct RenderStudioDraftPdfResult {
     pub scope_label: Option<String>,
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_meta: Option<TemplateSlotMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

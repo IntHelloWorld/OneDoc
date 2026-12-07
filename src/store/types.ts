@@ -95,6 +95,20 @@ export interface TemplateStudioContext {
   initialTab?: TemplateStudioTab;
 }
 
+export interface PendingCreateFromTemplate {
+  docBaseName: string;
+  entry: DotxTemplateEntry;
+  openAgentPanel: boolean;
+}
+
+export interface CreateDocumentFileOptions {
+  templateId?: string;
+  nativeEntry?: DotxTemplateEntry;
+  autoIncrementOnExists?: boolean;
+  targetDir?: string;
+  requireCleanSource?: boolean;
+}
+
 export interface OpenFileNodeOptions {
   requireCleanSource?: boolean;
   expectedSource?: {
@@ -155,6 +169,7 @@ export interface AppState {
   autoSaveEnabled: boolean;
   lastSavedAt: string | null;
   pendingSwitchNode: FileTreeNode | null;
+  pendingCreateFromTemplate: PendingCreateFromTemplate | null;
   scrollToBlockId: { id: string; nonce: number } | null;
 
   findReplaceOpen: boolean;
@@ -181,6 +196,7 @@ export interface AppState {
   authFilePath: string;
   authFlow: AuthUiState | null;
 
+  agentPanelOpen: boolean;
   styleStudioOpen: boolean;
   templateStudioContext: TemplateStudioContext | null;
   settingsOpen: boolean;
@@ -195,6 +211,10 @@ export interface AppState {
 
   setViewMode: (mode: ViewMode) => void;
   setZoom: (zoom: number) => void;
+  setAgentPanelOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setPendingCreateFromTemplate: (
+    pending: PendingCreateFromTemplate | null
+  ) => void;
   setStyleStudioOpen: (open: boolean) => void;
   openTemplateStudio: (context?: TemplateStudioContext) => void;
   closeTemplateStudio: () => void;
@@ -337,8 +357,15 @@ export interface AppState {
   createNewDocumentFile: (
     name: string,
     kind?: "od" | "md" | "txt",
-    opts?: { templateId?: string }
-  ) => Promise<void>;
+    opts?: CreateDocumentFileOptions
+  ) => Promise<boolean>;
+  createOdFromSavedTemplate: (
+    entry: DotxTemplateEntry,
+    opts?: { openAgentPanel?: boolean }
+  ) => Promise<boolean>;
+  confirmCreateFromTemplate: (
+    action: "save" | "discard" | "cancel"
+  ) => Promise<boolean>;
   writeManagedOdFile: (params: {
     targetPath: string;
     doc: DocDocument;

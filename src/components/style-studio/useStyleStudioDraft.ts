@@ -205,7 +205,7 @@ export function useStyleStudioDraft() {
     setDraftSnippets(nextSnippets);
     setDraftRoleMap(opts.roleMap);
     if (opts.sourceDocxPath !== undefined) {
-      setSourceDocxPath(opts.sourceDocxPath);
+      setSourceDocxPath(opts.sourceDocxPath || undefined);
     }
     setHeaderFooterLock(undefined);
     setHeadingMigrationChoice(null);
@@ -521,6 +521,7 @@ export function useStyleStudioDraft() {
       switchedId: isLibraryTemplate ? p.id : null,
       skeletonBlocks: matched?.skeleton?.blocks ?? [],
       snippets: matched?.snippets ?? [],
+      ...(isLibraryTemplate ? { sourceDocxPath: "" } : {}),
     });
     if (studioMode === "create_from_word") {
       setStudioMode("edit_library");

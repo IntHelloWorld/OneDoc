@@ -1,5 +1,7 @@
 pub mod body_regions;
 pub mod body_sanitize;
+pub mod body_structure;
+pub mod bookmark_prune;
 pub mod cas_lock;
 pub mod edit_copy;
 pub mod field_markers;
@@ -14,6 +16,10 @@ pub mod xml_meta;
 pub mod xml_sanitize;
 
 pub use body_regions::SlotExtractionRequest;
+pub use body_structure::{
+    inspect_docx_body_structure_bytes, inspect_docx_body_structure_file,
+    inspect_docx_body_structure_with_odp_bytes,
+};
 pub use cas_lock::{
     compute_template_revision, verify_disk_template_cas, with_template_write_lock,
     TEMPLATE_CAS_CONFLICT_CODE, TEMPLATE_CAS_CONFLICT_MSG,
@@ -24,9 +30,10 @@ pub use leak_audit::{
 };
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
-    delete_dotx_template, load_dotx_bytes, read_dotx_entry_from_bytes, resolve_native_shell_bytes,
-    save_dotx_template, validate_managed_odtpl_bytes, validate_template_dotx_bytes,
-    validate_template_id, write_sanitized_dotx_bytes, BuiltinShellSeed,
+    canonicalize_dotx_shell_doc_rels, delete_dotx_template, load_dotx_bytes,
+    read_dotx_entry_from_bytes, resolve_native_shell_bytes, save_dotx_template,
+    validate_managed_odtpl_bytes, validate_template_dotx_bytes, validate_template_id,
+    write_sanitized_dotx_bytes, BuiltinShellSeed,
 };
 pub use payload_limits::{
     validate_blocks_pure_text_table, validate_custom_xml_extension_size, validate_template_payload,
@@ -65,3 +72,5 @@ mod fixed_zones_tests;
 mod pin_and_payload_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zoning_prune_tests;

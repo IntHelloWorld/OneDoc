@@ -10,7 +10,16 @@ import type {
   RenderEnginesStatus,
   RenderProgressEvent,
 } from "../../src/types/document";
-import type { DocxStyleAnalysis, StyleProfile } from "../../src/types/style";
+import type {
+  DocxStyleAnalysis,
+  StyleProfile,
+  StudioTemplateSaveRequest,
+  TemplateLeakAuditRequest,
+} from "../../src/types/style";
+import type {
+  DocxBodyStructureReport,
+  RenderStudioDraftPdfResult,
+} from "../../src/types/studioCompare";
 import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../../src/types/workspace";
 import type { PiSidecarStatus } from "../../src/types/agent";
 import {
@@ -100,7 +109,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 56 == 56)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 57 == 57)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -112,7 +121,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(56);
+    expect(rustCommands).toHaveLength(57);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -476,5 +485,94 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
     assertNoNullValues(sampleEngines, "RenderEnginesStatus");
     assertNoNullValues(sampleCancel, "CancelRenderResult");
     assertNoNullValues(sampleProgress, "RenderProgressEvent");
+  });
+
+  it("enforces zero-null wire contract on E09-T02 zoning and studio DTOs", () => {
+    const sampleReport: DocxBodyStructureReport = {
+      totalTopLevelChildren: 4,
+      existingSlotChildIndices: [],
+      groups: [
+        {
+          groupId: "g-1",
+          kind: "heading",
+          title: "Chapter 1",
+          previewText: "Chapter 1 Intro",
+          range: { startChildIdx: 1, endChildIdxExclusive: 3 },
+          childCount: 2,
+          anchorBlockId: "odp2",
+          headingLevel: 1,
+          containsToc: false,
+          hasSectionBreak: false,
+          hasPageBreak: false,
+        },
+      ],
+      cutBoundaries: [
+        { cutIdx: 0, allowed: true },
+        { cutIdx: 1, allowed: false, disabledReason: "Inside table" },
+      ],
+      tocNotices: [
+        {
+          code: "StaleToc",
+          message: "Existing TOC detected",
+          range: { startChildIdx: 0, endChildIdxExclusive: 1 },
+          anchorBlockId: "odp1",
+        },
+      ],
+      fieldsSummary: {
+        totalCount: 1,
+        placeholderKeys: ["client"],
+        docpropertyKeys: [],
+        corePropertyKeys: [],
+        fields: [
+          {
+            key: "client",
+            label: "Client",
+            sourceKind: "customToken",
+            locations: ["prefixBody"],
+            required: true,
+          },
+        ],
+      },
+      recommendedRange: { startChildIdx: 1, endChildIdxExclusive: 4 },
+      warnings: [],
+    };
+    const sampleDraftResult: RenderStudioDraftPdfResult = {
+      sessionId: "s-1",
+      revision: 2,
+      docKey: "od:studio-draft",
+      ok: true,
+      cached: false,
+      durationMs: 12,
+      scoped: false,
+      pdfPath: "/tmp/draft.pdf",
+      warnings: [],
+      slotMeta: {
+        kind: "userSelectedRange",
+        hasPrefix: true,
+        hasSuffix: true,
+        slotSectionIndex: 0,
+      },
+    };
+    const sampleAuditReq: TemplateLeakAuditRequest = {
+      sourceFilePath: "/tmp/source.docx",
+      zoneSelection: {
+        mode: "userTopLevelRange",
+        startChildIdx: 1,
+        endChildIdxExclusive: 3,
+      },
+    };
+    const sampleSaveReq: StudioTemplateSaveRequest = {
+      name: "Report",
+      category: "gov",
+      effectiveProfile: {} as StyleProfile,
+      applyToLibrary: true,
+      upgradeCurrentDocument: false,
+      sourceFilePath: "/tmp/source.docx",
+      zoneSelection: { mode: "styleOnly" },
+    };
+    assertNoNullValues(sampleReport, "DocxBodyStructureReport");
+    assertNoNullValues(sampleDraftResult, "RenderStudioDraftPdfResult");
+    assertNoNullValues(sampleAuditReq, "TemplateLeakAuditRequest");
+    assertNoNullValues(sampleSaveReq, "StudioTemplateSaveRequest");
   });
 });

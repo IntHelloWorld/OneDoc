@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DotxRoleMap, DotxTemplateEntry, StyleProfile, TemplateSkeleton, TemplateSnippet};
+use super::{
+    DotxRoleMap, DotxTemplateEntry, StudioZoneSelection, StyleProfile, TemplateFieldDef,
+    TemplateSkeleton, TemplateSnippet,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +77,8 @@ pub struct TemplateLeakAuditRequest {
     pub expected_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_skeleton: Option<TemplateSkeleton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_selection: Option<StudioZoneSelection>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +141,79 @@ pub struct StudioTemplateSaveRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_native_shell_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_selection: Option<StudioZoneSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BodyChildRange {
+    pub start_child_idx: usize,
+    pub end_child_idx_exclusive: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxCutBoundary {
+    pub cut_idx: usize,
+    pub allowed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxBodyGroup {
+    pub group_id: String,
+    pub kind: String,
+    pub title: String,
+    pub preview_text: String,
+    pub range: BodyChildRange,
+    pub child_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_level: Option<u8>,
+    pub contains_toc: bool,
+    pub has_section_break: bool,
+    pub has_page_break: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxTocNotice {
+    pub code: String,
+    pub message: String,
+    pub range: BodyChildRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxFieldSummary {
+    pub total_count: usize,
+    pub placeholder_keys: Vec<String>,
+    pub docproperty_keys: Vec<String>,
+    pub core_property_keys: Vec<String>,
+    pub fields: Vec<TemplateFieldDef>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxBodyStructureReport {
+    pub total_top_level_children: usize,
+    pub existing_slot_child_indices: Vec<usize>,
+    pub groups: Vec<DocxBodyGroup>,
+    pub cut_boundaries: Vec<DocxCutBoundary>,
+    pub toc_notices: Vec<DocxTocNotice>,
+    pub fields_summary: DocxFieldSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_range: Option<BodyChildRange>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

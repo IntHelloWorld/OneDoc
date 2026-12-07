@@ -520,7 +520,9 @@ test("CB-P0-01 (REAL useAppStore): no-workspace createNewDocumentFile (.od and .
 
   const sourceOdId = useAppStore.getState().document.id;
   const editedOd = structuredClone(useAppStore.getState().document);
-  editedOd.blocks[2].runs = [{ text: "Unsaved OD draft without workspace" }];
+  assert.equal(editedOd.blocks.length, 2);
+  assert.equal(editedOd.blocks[1].type, "paragraph");
+  editedOd.blocks[1].runs = [{ text: "Unsaved OD draft without workspace" }];
   useAppStore.getState().updateDocument(editedOd);
   assert.equal(useAppStore.getState().isDirty, true);
   assert.ok(useAppStore.getState().undoStack.length > 0);
@@ -533,7 +535,7 @@ test("CB-P0-01 (REAL useAppStore): no-workspace createNewDocumentFile (.od and .
   assert.equal(useAppStore.getState().isDirty, true);
   assert.equal(useAppStore.getState().undoStack.length, undoLenBefore);
   assert.equal(
-    useAppStore.getState().document.blocks[2].runs[0].text,
+    useAppStore.getState().document.blocks[1].runs[0].text,
     "Unsaved OD draft without workspace"
   );
   assert.equal(useAppStore.getState().toast?.type, "info");

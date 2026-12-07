@@ -389,6 +389,16 @@ export interface TemplateHeaderFooterLockInfo {
   reasons: string[];
 }
 
+export type StudioZoneSelection =
+  | { mode: "autoCompat" }
+  | { mode: "autoStrict" }
+  | {
+      mode: "userTopLevelRange";
+      startChildIdx: number;
+      endChildIdxExclusive: number;
+    }
+  | { mode: "styleOnly" };
+
 export interface TemplateLeakAuditRequest {
   templateId?: string;
   sourceOdPath?: string;
@@ -396,6 +406,7 @@ export interface TemplateLeakAuditRequest {
   expectedShellHash?: string;
   expectedRevision?: string;
   draftSkeleton?: TemplateSkeleton;
+  zoneSelection?: StudioZoneSelection;
 }
 
 export interface TemplateLeakAuditReport {
@@ -435,6 +446,8 @@ export interface StudioTemplateSaveRequest {
   activeOdPath?: string;
   sourceNativeTemplateId?: string;
   sourceNativeShellHash?: string;
+  sourceFilePath?: string;
+  zoneSelection?: StudioZoneSelection;
   nextDocOverrides?: DocStyleOverrides;
 }
 

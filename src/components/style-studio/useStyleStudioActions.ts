@@ -103,6 +103,9 @@ export function useStyleStudioActions({
   const commitStudioTemplateSave = useAppStore(
     (s) => s.commitStudioTemplateSave
   );
+  const createOdFromSavedTemplate = useAppStore(
+    (s) => s.createOdFromSavedTemplate
+  );
   const exportStudioOdtplTemplate = useAppStore(
     (s) => s.exportStudioOdtplTemplate
   );
@@ -113,6 +116,9 @@ export function useStyleStudioActions({
   const [importingDotx, setImportingDotx] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [savePostAction, setSavePostAction] = useState<
+    "save_only" | "save_and_create_od"
+  >("save_only");
 
   const getSanitizedDraft = (): StyleProfile => {
     const sanitizedNumbering = sanitizeNumberingPatternsOnCommit(
@@ -264,7 +270,10 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestSubmitAction = (action: "apply_doc" | "save_template") => {
+  const requestSubmitAction = (
+    action: "apply_doc" | "save_template",
+    postSaveAction: "save_only" | "save_and_create_od" = "save_only"
+  ) => {
     if (validationError) {
       showToast(
         "error",
@@ -289,6 +298,7 @@ export function useStyleStudioActions({
     }
 
     // Save template workflow passes through mandatory Leak Audit -> Mode B Confirm.
+    setSavePostAction(postSaveAction);
     getSanitizedDraft();
     onRequestLeakAudit("save");
   };
@@ -312,7 +322,8 @@ export function useStyleStudioActions({
   };
 
   const executeCommitStudioSave = async (
-    request: StudioTemplateSaveRequest
+    request: StudioTemplateSaveRequest,
+    explicitPostAction?: "save_only" | "save_and_create_od"
   ): Promise<
     | { result: StudioTemplateSaveResult; error?: undefined }
     | { result: null; error: string }
@@ -333,6 +344,12 @@ export function useStyleStudioActions({
             : `已将调整应用到当前文档`;
         showCommitSuccessToast(baseMsg, mig);
         onSavedStudioTemplate(res);
+        if (
+          res.appliedToLibrary &&
+          (explicitPostAction ?? savePostAction) === "save_and_create_od"
+        ) {
+          await createOdFromSavedTemplate(res.entry, { openAgentPanel: true });
+        }
       }
       return outcome;
     } finally {
@@ -369,6 +386,7 @@ export function useStyleStudioActions({
     importingDotx,
     savingTemplate,
     deletingId,
+    savePostAction,
     getSanitizedDraft,
     handleImportDotx,
     handleDeleteDotxTemplate,

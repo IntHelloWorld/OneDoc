@@ -17,6 +17,7 @@ export type UiSlice = Pick<
   | "autoSaveEnabled"
   | "lastSavedAt"
   | "pendingSwitchNode"
+  | "pendingCreateFromTemplate"
   | "scrollToBlockId"
   | "findReplaceOpen"
   | "findReplaceMode"
@@ -24,6 +25,7 @@ export type UiSlice = Pick<
   | "replaceQuery"
   | "sidebarTab"
   | "printRequestedNonce"
+  | "agentPanelOpen"
   | "styleStudioOpen"
   | "templateStudioContext"
   | "settingsOpen"
@@ -33,6 +35,8 @@ export type UiSlice = Pick<
   | "clearToast"
   | "setViewMode"
   | "setZoom"
+  | "setAgentPanelOpen"
+  | "setPendingCreateFromTemplate"
   | "setStyleStudioOpen"
   | "openTemplateStudio"
   | "closeTemplateStudio"
@@ -54,6 +58,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
     autoSaveEnabled: loadAutoSaveEnabled(),
     lastSavedAt: null,
     pendingSwitchNode: null,
+    pendingCreateFromTemplate: null,
     scrollToBlockId: null,
     findReplaceOpen: false,
     findReplaceMode: "find",
@@ -61,6 +66,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
     replaceQuery: "",
     sidebarTab: "files",
     printRequestedNonce: 0,
+    agentPanelOpen: true,
     styleStudioOpen: false,
     templateStudioContext: null,
     settingsOpen: false,
@@ -81,6 +87,13 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
 
   setViewMode: (viewMode) => set({ viewMode }),
   setZoom: (zoom) => set({ zoom: Math.max(0.55, Math.min(1.6, zoom)) }),
+  setAgentPanelOpen: (open) =>
+    set((state) => ({
+      agentPanelOpen:
+        typeof open === "function" ? open(state.agentPanelOpen) : open,
+    })),
+  setPendingCreateFromTemplate: (pendingCreateFromTemplate) =>
+    set({ pendingCreateFromTemplate }),
   setStyleStudioOpen: (styleStudioOpen) =>
     set((state) => ({
       styleStudioOpen,
