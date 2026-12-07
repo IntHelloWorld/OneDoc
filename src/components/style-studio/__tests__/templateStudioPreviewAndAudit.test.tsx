@@ -671,4 +671,107 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     expect(upgradeCb.disabled).toBe(true);
     expect(upgradeCb.checked).toBe(false);
   });
+
+  it("shows loading spinner immediately when switching preview docIdentityKey from a rendered truth PDF", async () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    vi.spyOn(tauriApi, "getRenderEngines").mockResolvedValue({
+      available: true,
+      truthPreviewSupported: true,
+      circuitBroken: false,
+      activeEngine: {
+        kind: "word",
+        displayName: "Microsoft Word",
+        version: "16.0",
+        isTruthGrade: true,
+        isDefaultDocxHost: true,
+      },
+      engines: [
+        {
+          kind: "word",
+          displayName: "Microsoft Word",
+          version: "16.0",
+          isTruthGrade: true,
+          isDefaultDocxHost: true,
+        },
+      ],
+    });
+    vi.spyOn(tauriApi, "subscribeRenderProgress").mockResolvedValue(() => {});
+    vi.spyOn(tauriApi, "cancelRender").mockImplementation(
+      (() => Promise.resolve({ cancelled: true })) as unknown as typeof tauriApi.cancelRender
+    );
+
+    let resolveSecond: ((res: Awaited<ReturnType<typeof tauriApi.renderDocxPdf>>) => void) | null = null;
+    const renderSpy = vi
+      .spyOn(tauriApi, "renderDocxPdf")
+      .mockResolvedValueOnce({
+        ok: true,
+        pdfPath: "C:\\tmp\\first.pdf",
+        engine: "word",
+        engineVersion: "16.0",
+        cached: false,
+        durationMs: 42,
+        degradedToApprox: false,
+        needsUserOpenInWord: false,
+        cancelled: false,
+        superseded: false,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    function SwitchHarness({ docKey }: { docKey: string }) {
+      const preview = useStudioTruthPreview({
+        previewDoc: makeDoc(),
+        effectiveDraft: BUILTIN_STYLE_PRESETS[0],
+        odPath: null,
+        workspacePath: "C:\\ws",
+        targetCacheKey: `cache-${docKey}`,
+        docIdentityKey: docKey,
+      });
+      return (
+        <TemplateStudioPreviewPane
+          contentMode={docKey === "real" ? "real" : "specimen"}
+          onChangeContentMode={vi.fn()}
+          previewDoc={makeDoc()}
+          draft={BUILTIN_STYLE_PRESETS[0]}
+          docIdentityKey={docKey}
+          preview={preview}
+        />
+      );
+    }
+
+    const { rerender } = render(<SwitchHarness docKey="real" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("mock-pdfjs-surface").getAttribute("data-pdf-path")).toBe(
+        "C:\\tmp\\first.pdf"
+      );
+    });
+
+    rerender(<SwitchHarness docKey="specimen" />);
+    await waitFor(() => {
+      expect(renderSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText("正在生成单栏模板版式真值预览...")).toBeTruthy();
+
+    resolveSecond!({
+      ok: true,
+      pdfPath: "C:\\tmp\\second.pdf",
+      engine: "word",
+      engineVersion: "16.0",
+      cached: false,
+      durationMs: 55,
+      degradedToApprox: false,
+      needsUserOpenInWord: false,
+      cancelled: false,
+      superseded: false,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("mock-pdfjs-surface").getAttribute("data-pdf-path")).toBe(
+        "C:\\tmp\\second.pdf"
+      );
+    });
+  });
 });

@@ -425,7 +425,9 @@ export function useStudioTruthPreview({
       renderedApproxKeyRef.current = null;
       inFlightApproxRef.current = null;
       if (isDocSwitch) {
+        truthPdfRef.current = null;
         setTruthPdf(null);
+        setTruthUpdating(false);
         setTruthPagesCount(0);
         setTruthCurrentPage(1);
         setApproxPagesCount(0);
