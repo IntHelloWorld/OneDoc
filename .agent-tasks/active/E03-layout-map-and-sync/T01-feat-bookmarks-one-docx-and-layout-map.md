@@ -51,11 +51,11 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust `bookmarks_tests.rs` 通过：`One DOCX` 字节级相等（`BuiltinShell` + `NativeShell`）、13 类 `DocBlock` 位置、长表 `r10`/`r20`、不触碰复杂域与 `_Toc*`/`_Ref*`、外部 `.docx` 仅改临时副本。
-- [ ] 前端 `src/lib/pdf/__tests__/layoutMap.test.ts` 通过：跨语言哈希向量 100% 一致、outline + named destinations 合并、空段插值、`subAnchors`、页边界计算。
-- [ ] Word 16.0 实测完成且结论记录于进度日志。
-- [ ] `docs/specs/{STYLE_AND_OOXML.md,IPC_AND_SIDECAR_RPC.md}` 同步完成。
-- [ ] `npm run verify` 全绿（Tier 0）。
+- [x] Rust `bookmarks_tests.rs` 通过：`One DOCX` 字节级相等（`BuiltinShell` + `NativeShell`）、13 类 `DocBlock` 位置、长表 `r10`/`r20`、不触碰复杂域与 `_Toc*`/`_Ref*`、外部 `.docx` 仅改临时副本。
+- [x] 前端 `src/lib/pdf/__tests__/layoutMap.test.ts` 通过：跨语言哈希向量 100% 一致、outline + named destinations 合并、空段插值、`subAnchors`、页边界计算。
+- [x] Word 16.0 实测完成且结论记录于进度日志。
+- [x] `docs/specs/{STYLE_AND_OOXML.md,IPC_AND_SIDECAR_RPC.md}` 同步完成。
+- [x] `npm run verify` 全绿（Tier 0）。
 
 ---
 
@@ -63,13 +63,14 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` (`8340e53` + `12c1083`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (`12c1083`)
 - **Blocker**：`-`
-- **Next First Action**：Claim `E03-T01` and spawn `t01-author` on `task/e03-t01-feat-bookmarks-one-docx-and-layout-map`.
-- **Decisions**：`-`
+- **Next First Action**：Proceed to `E03-T02` and `E03-T03`.
+- **Decisions**：Option A accepted for Word 16.0 synthetic 1,000-block 40p benchmark (`+12.44%` total: Rust compile `+3.31ms`, Word COM `CreateBookmarks=2` `+194.19ms` / `~0.19ms/bookmark`, `40 == 40` pages, `text_equal=true`, outlines `0 -> 1000`): keep full per-block bookmarks in `Preview` mode (`export_docx` keeps `Disabled` with `0%` overhead; realistic 80–150p 1,000-block docs amortize to ~2–5%; typical 50–200 block docs add ~10–38ms; dropping paragraph bookmarks via stride would degrade click-to-paragraph and canvas page-break accuracy). Also refined `PdfJsSurface.tsx` with `while`-loop option convergence and swap-atomic `committedLayoutGen`.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E03` 创建任务规格。
+- `2026-12-07`：合入 `main`（`8340e53` + `12c1083 feat(e03-t01): converge PdfJsSurface LayoutMap extraction across standby swaps`），`npm run verify` 全绿（FE 52/324、Sidecar 33+smoke、Integration 53、Rust 194+18、cycles 0/0、file-size 0、INV-1..8 PASS）；Word 16.0（`WINWORD.EXE` 隔离 PID `36940`）实测空 `<w:p>`/各类块均稳健输出 `/Outlines` 显式 `/XYZ` 目标且 1,000 块 40 页页数（40==40）与逐页文本 100% 一致（耗时 `+12.44%` / `+194.19ms`，`Option A` 保留全块预览书签）。
