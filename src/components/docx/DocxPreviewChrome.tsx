@@ -4,6 +4,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  MessageSquareText,
   Palette,
   RefreshCw,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import type {
   RenderEngineKind,
   RenderEnginePreference,
   RenderEnginesStatus,
+  RenderMarkupMode,
 } from "../../types/document";
 import {
   UI_BTN_COBALT_CLS,
@@ -30,6 +32,7 @@ import { RenderEngineSelector } from "./RenderEngineSelector";
 export interface DocxPreviewToolbarProps {
   fileName: string;
   mode: "truth" | "approx";
+  markupMode?: RenderMarkupMode;
   engineBadgeLabel: string;
   degradedReason: string | null;
   pageCount: number;
@@ -48,6 +51,7 @@ export interface DocxPreviewToolbarProps {
   renderEnginePreference: RenderEnginePreference;
   onSelectRenderEngine: (pref: RenderEnginePreference) => void;
   onToggleMode: () => void;
+  onToggleMarkupMode?: () => void;
   onReload: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
@@ -61,6 +65,7 @@ export interface DocxPreviewToolbarProps {
 export function DocxPreviewChrome({
   fileName,
   mode,
+  markupMode = "final",
   engineBadgeLabel,
   degradedReason,
   pageCount,
@@ -79,6 +84,7 @@ export function DocxPreviewChrome({
   renderEnginePreference,
   onSelectRenderEngine,
   onToggleMode,
+  onToggleMarkupMode,
   onReload,
   onZoomOut,
   onZoomReset,
@@ -151,6 +157,31 @@ export function DocxPreviewChrome({
         </div>
 
         <div className="flex items-center gap-1 @min-[560px]:gap-1.5 shrink-0">
+          {onToggleMarkupMode && (
+            <button
+              type="button"
+              data-testid="markup-mode-toggle"
+              aria-pressed={markupMode === "all"}
+              disabled={!isTruth}
+              onClick={onToggleMarkupMode}
+              title={
+                isTruth
+                  ? markupMode === "all"
+                    ? "当前显示全部标记（修订与批注），点击切换为最终状态"
+                    : "当前显示最终状态（隐藏修订标记），点击切换为全部标记"
+                  : "仅真值排版引擎支持切换修订与批注标记视图"
+              }
+              className={`inline-flex items-center gap-1 px-1.5 @min-[700px]:px-2 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${
+                markupMode === "all"
+                  ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                  : "bg-white text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] border-[rgba(15,23,42,0.08)]"
+              }`}
+            >
+              <MessageSquareText className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+              <span>{markupMode === "all" ? "全部标记" : "最终状态"}</span>
+            </button>
+          )}
+
           {canToggleTruth && (
             <button
               type="button"

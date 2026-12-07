@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { forwardRef, useCallback, useEffect, useMemo } from "react";
 import { Loader2 } from "lucide-react";
 import {
   buildAssetsCacheKey,
   buildOdPreviewCacheKey,
 } from "../../lib/odPreviewController";
 import { computeOdXmlRevision } from "../../lib/odxml";
+import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import {
   clampPdfZoom,
   formatTruthRenderBadge,
@@ -13,9 +14,16 @@ import {
 import { computeStyleFingerprint } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
-import type { DocDocument, RenderEnginePreference } from "../../types/document";
+import type {
+  DocBlock,
+  DocDocument,
+  RenderEnginePreference,
+} from "../../types/document";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
-import { PdfJsSurface } from "../pdf/PdfJsSurface";
+import {
+  PdfJsSurface,
+  type PdfJsSurfaceHandle,
+} from "../pdf/PdfJsSurface";
 import {
   LiveOdDocxCorruptFallback,
   LiveOdDocxToolbar,
@@ -27,6 +35,8 @@ import {
 } from "./useLiveOdTruthRender";
 import "../docx-preview.css";
 
+export type LiveOdPreviewLayoutMode = "full" | "split-right" | "background";
+
 export interface LiveOdTruthStateSnapshot {
   effectiveMode: "truth" | "approx";
   truthPdf: TruthPdfState | null;
@@ -35,10 +45,13 @@ export interface LiveOdTruthStateSnapshot {
   truthError: string | null;
   truthCacheKey: string;
   degradedReason: string | null;
+  layoutMap?: LayoutMap | null;
+  lastRenderedBlocks?: DocBlock[] | null;
 }
 
 export interface LiveOdDocxPreviewProps {
   visible: boolean;
+  layoutMode?: LiveOdPreviewLayoutMode;
   doc: DocDocument;
   odDocXml: string;
   activeStyle: StyleProfile;
@@ -51,27 +64,52 @@ export interface LiveOdDocxPreviewProps {
   odAssets: Record<string, string>;
   isAgentRunning: boolean;
   corruptError: string | null;
+  splitRightTab?: "truth" | "source";
+  onSplitRightTabChange?: (tab: "truth" | "source") => void;
+  syncScrollEnabled?: boolean;
+  onToggleSyncScroll?: () => void;
   onSwitchToSource: () => void;
   onTruthStateChange?: (state: LiveOdTruthStateSnapshot) => void;
+  onPdfBlockClick?: (blockId: string, page: number) => void;
+  onLayoutMapChange?: (layoutMap: LayoutMap | null) => void;
+  onActiveScrollContainerChange?: (container: HTMLDivElement | null) => void;
 }
 
-export function LiveOdDocxPreview({
-  visible,
-  doc,
-  odDocXml,
-  activeStyle,
-  activeNativeTemplate,
-  odPath,
-  workspacePath,
-  fileName,
-  docContentVersion,
-  styleVersion,
-  odAssets,
-  isAgentRunning,
-  corruptError,
-  onSwitchToSource,
-  onTruthStateChange,
-}: LiveOdDocxPreviewProps) {
+export const LiveOdDocxPreview = forwardRef<
+  PdfJsSurfaceHandle,
+  LiveOdDocxPreviewProps
+>(function LiveOdDocxPreview(
+  {
+    visible,
+    layoutMode,
+    doc,
+    odDocXml,
+    activeStyle,
+    activeNativeTemplate,
+    odPath,
+    workspacePath,
+    fileName,
+    docContentVersion,
+    styleVersion,
+    odAssets,
+    isAgentRunning,
+    corruptError,
+    splitRightTab = "truth",
+    onSplitRightTabChange,
+    syncScrollEnabled = true,
+    onToggleSyncScroll,
+    onSwitchToSource,
+    onTruthStateChange,
+    onPdfBlockClick,
+    onLayoutMapChange,
+    onActiveScrollContainerChange,
+  },
+  ref
+) {
+  const resolvedLayoutMode: LiveOdPreviewLayoutMode =
+    layoutMode ?? (visible ? "full" : "background");
+  const isVisible = visible && resolvedLayoutMode !== "background";
+
   const assetsKey = useMemo(() => buildAssetsCacheKey(odAssets), [odAssets]);
   const contentFingerprint = useMemo(
     () => `${docContentVersion}:${computeOdXmlRevision(odDocXml)}`,
@@ -115,7 +153,7 @@ export function LiveOdDocxPreview({
   );
 
   const truth = useLiveOdTruthRender({
-    visible,
+    visible: isVisible,
     suspended: styleStudioOpen,
     doc,
     activeStyle,
@@ -134,7 +172,7 @@ export function LiveOdDocxPreview({
 
   const approx = useApproxDocxFallback({
     active: !styleStudioOpen && truth.effectiveMode === "approx",
-    visible,
+    visible: isVisible,
     doc,
     activeStyle,
     odPath,
@@ -152,7 +190,16 @@ export function LiveOdDocxPreview({
     reloadNonce: truth.reloadNonce,
   });
 
-  const hiddenContainerProps = !visible
+  const { handleLayoutMapChange } = truth;
+  const handleSurfaceLayoutMapChange = useCallback(
+    (nextMap: LayoutMap | null) => {
+      handleLayoutMapChange(nextMap);
+      onLayoutMapChange?.(nextMap);
+    },
+    [handleLayoutMapChange, onLayoutMapChange]
+  );
+
+  const hiddenContainerProps = !isVisible
     ? ({
         "aria-hidden": true,
         inert: true,
@@ -168,7 +215,6 @@ export function LiveOdDocxPreview({
     : {};
 
   const isTruth = truth.effectiveMode === "truth";
-  const currentTruthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}`;
 
   useEffect(() => {
     onTruthStateChange?.({
@@ -177,8 +223,10 @@ export function LiveOdDocxPreview({
       truthLoading: truth.truthLoading,
       truthUpdating: truth.truthUpdating,
       truthError: truth.truthError,
-      truthCacheKey: currentTruthCacheKey,
+      truthCacheKey: truth.truthCacheKey,
       degradedReason: truth.degradedReason,
+      layoutMap: truth.layoutMap,
+      lastRenderedBlocks: truth.lastRenderedBlocks,
     });
   }, [
     onTruthStateChange,
@@ -188,8 +236,11 @@ export function LiveOdDocxPreview({
     truth.truthUpdating,
     truth.truthError,
     truth.degradedReason,
-    currentTruthCacheKey,
+    truth.truthCacheKey,
+    truth.layoutMap,
+    truth.lastRenderedBlocks,
   ]);
+
   const expectedEngine =
     renderEnginePreference !== "auto"
       ? renderEnginePreference
@@ -248,16 +299,20 @@ export function LiveOdDocxPreview({
       ? Math.ceil(approx.viewport.naturalSize.height * approx.viewport.zoom)
       : undefined;
 
+  const containerCls = !isVisible
+    ? "no-print flex flex-col overflow-hidden bg-[#F2F3F5]"
+    : resolvedLayoutMode === "split-right"
+    ? "w-1/2 h-full min-w-0 flex flex-col overflow-hidden bg-[#F2F3F5]"
+    : "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#F2F3F5]";
+
   return (
     <div
+      data-testid="live-od-docx-preview"
+      data-layout-mode={resolvedLayoutMode}
       {...hiddenContainerProps}
-      className={
-        visible
-          ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#F2F3F5]"
-          : "no-print flex flex-col overflow-hidden bg-[#F2F3F5]"
-      }
+      className={containerCls}
     >
-      {visible && corruptError ? (
+      {isVisible && corruptError ? (
         <LiveOdDocxCorruptFallback
           corruptError={corruptError}
           onSwitchToSource={onSwitchToSource}
@@ -268,6 +323,10 @@ export function LiveOdDocxPreview({
             fileName={fileName}
             activeStyleName={activeStyle.name}
             mode={truth.effectiveMode}
+            layoutMode={resolvedLayoutMode}
+            markupMode={truth.markupMode}
+            splitRightTab={splitRightTab}
+            syncScrollEnabled={syncScrollEnabled}
             engineBadgeLabel={engineBadgeLabel}
             degradedReason={truth.degradedReason}
             error={activeError}
@@ -287,6 +346,9 @@ export function LiveOdDocxPreview({
             renderEnginePreference={renderEnginePreference}
             onSelectRenderEngine={handleSelectRenderEngine}
             onToggleMode={truth.toggleMode}
+            onToggleMarkupMode={truth.toggleMarkupMode}
+            onSplitRightTabChange={onSplitRightTabChange}
+            onToggleSyncScroll={onToggleSyncScroll}
             onZoomOut={() => {
               if (isTruth) {
                 truth.setTruthScaleMode(
@@ -324,7 +386,7 @@ export function LiveOdDocxPreview({
           />
 
           <div className="flex-1 min-h-0 relative overflow-hidden">
-            {visible && activeLoading && activePagesCount === 0 && (
+            {isVisible && activeLoading && activePagesCount === 0 && (
               <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-[#F2F3F5]/85 backdrop-blur-[1px] text-xs font-medium text-zinc-500">
                 <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
                 <span>
@@ -337,16 +399,22 @@ export function LiveOdDocxPreview({
 
             {isTruth ? (
               <PdfJsSurface
+                ref={ref}
                 pdfPath={truth.truthPdf?.pdfPath ?? null}
                 resetKey={docIdentityKey}
                 reloadNonce={truth.pdfVisualNonce}
-                visible={visible}
+                visible={isVisible}
                 scaleMode={truth.truthScaleMode}
                 fitWidthNonce={truth.fitWidthNonce}
+                layoutMapBlockIds={truth.truthPdfBlockIds ?? undefined}
+                onLayoutMapChange={handleSurfaceLayoutMapChange}
+                onPdfBlockClick={onPdfBlockClick}
+                onActiveScrollContainerChange={onActiveScrollContainerChange}
                 onScaleChange={truth.setTruthMeasuredScale}
                 onPagesCountChange={truth.setTruthPagesCount}
                 onCurrentPageChange={truth.setTruthCurrentPage}
                 onLoadStateChange={truth.handleLoadStateChange}
+                onFirstVisualReady={truth.handleSurfaceFirstVisualReady}
               />
             ) : (
               <div
@@ -360,7 +428,9 @@ export function LiveOdDocxPreview({
                 )}
                 <div
                   style={{
-                    width: approxScaledWidth ? `${approxScaledWidth}px` : undefined,
+                    width: approxScaledWidth
+                      ? `${approxScaledWidth}px`
+                      : undefined,
                     height: approxScaledHeight
                       ? `${approxScaledHeight}px`
                       : undefined,
@@ -408,4 +478,4 @@ export function LiveOdDocxPreview({
       )}
     </div>
   );
-}
+});

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Minus, Plus } from "lucide-react";
+import { computePageBreakBoundaries } from "../../lib/pdf/layoutMap";
+import { computeStaleTruthBlockIds } from "../../lib/pdf/scrollSync";
 import { mergeLibraryStyles } from "../../lib/style";
 import { isTauriRuntime, openLocalFile } from "../../lib/tauri";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
@@ -7,19 +9,55 @@ import type { ViewMode } from "../../types/workspace";
 import { CodeEditor } from "../CodeEditor";
 import { UI_BTN_SOFT_COBALT_CLS } from "../common/FormControls";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
-import { FindReplaceBar } from "../FindReplaceBar";
-import { PagedPreview } from "../preview/PagedPreview";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
+import { FindReplaceBar } from "../FindReplaceBar";
+import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
+import { PagedPreview } from "../preview/PagedPreview";
 import { CanvasBanners } from "./CanvasBanners";
 import { DocumentFieldsForm } from "./DocumentFieldsForm";
 import { FixedZonePreviewBand } from "./FixedZonePreviewBand";
+import { SplitRightTabSwitch } from "./LiveOdDocxChrome";
 import {
   LiveOdDocxPreview,
+  type LiveOdPreviewLayoutMode,
   type LiveOdTruthStateSnapshot,
 } from "./LiveOdDocxPreview";
+import { useSplitSync } from "./useSplitSync";
 
 interface DocumentCanvasProps {
   onFocusPromptForBlock?: (blockId: string) => void;
+}
+
+function DesktopTruthFallbackCard({
+  onBackToPreview,
+}: {
+  onBackToPreview: () => void;
+}) {
+  return (
+    <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[var(--surface-canvas)]">
+      <div className="max-w-md w-full p-5 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] onedoc-sheet-shadow text-center space-y-3">
+        <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] flex items-center justify-center mx-auto text-[#2563EB]">
+          <FileText className="w-5 h-5" strokeWidth={1.5} />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-[#0F172A]">
+            实时真 DOCX 预览需要桌面端引擎
+          </h3>
+          <p className="text-xs text-[#475569] leading-relaxed">
+            当前处于浏览器预览环境，无法调用本地排版引擎渲染真实页面预览。请在
+            Tauri 桌面端中使用此视图，或切回「编辑」。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onBackToPreview}
+          className={UI_BTN_SOFT_COBALT_CLS}
+        >
+          <span>返回编辑</span>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
@@ -45,10 +83,14 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const doc = useAppStore((s) => s.document);
   const isDirty = useAppStore((s) => s.isDirty);
   const lastSavedAt = useAppStore((s) => s.lastSavedAt);
+  const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
+  const scrollToBlockId = useAppStore((s) => s.scrollToBlockId);
 
   const updateRawText = useAppStore((s) => s.updateRawText);
   const updateOdDocXml = useAppStore((s) => s.updateOdDocXml);
   const updateDocumentField = useAppStore((s) => s.updateDocumentField);
+  const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
+  const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
   const exportActiveDocx = useAppStore((s) => s.exportActiveDocx);
   const showToast = useAppStore((s) => s.showToast);
   const restoreOdRecoveryDraft = useAppStore((s) => s.restoreOdRecoveryDraft);
@@ -83,6 +125,16 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     null
   );
   const [openingWordRef, setOpeningWordRef] = useState(false);
+  const [splitRightTab, setSplitRightTab] = useState<"truth" | "source">(
+    "truth"
+  );
+  const [syncScrollEnabled, setSyncScrollEnabled] = useState(true);
+  const [editorScrollEl, setEditorScrollEl] = useState<HTMLDivElement | null>(
+    null
+  );
+  const [pdfScrollEl, setPdfScrollEl] = useState<HTMLDivElement | null>(null);
+  const pdfSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
+  const pendingPdfPageJumpRef = useRef<number | null>(null);
 
   const allStyles = useMemo(
     () => mergeLibraryStyles(dotxTemplates),
@@ -94,14 +146,146 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       : null;
 
   const desktopRuntime = isTauriRuntime();
+  const isRichSemanticDoc =
+    activeFileKind === "od" || activeFileKind === "welcome";
+  const isPlainTextJson =
+    activeFileKind === "txt" &&
+    activeFileName.trim().toLowerCase().endsWith(".json");
+  const effectiveViewMode: ViewMode = isPlainTextJson
+    ? "source"
+    : !isRichSemanticDoc && viewMode === "docx_preview"
+    ? "preview"
+    : viewMode;
+
+  const liveLayoutMode: LiveOdPreviewLayoutMode = !isRichSemanticDoc
+    ? "background"
+    : effectiveViewMode === "docx_preview"
+    ? "full"
+    : effectiveViewMode === "split" && splitRightTab === "truth"
+    ? "split-right"
+    : "background";
+
   const keepBackgroundDocxPreviewMounted =
     activeFileKind === "od" && desktopRuntime;
+  const shouldMountLiveOdPreview =
+    keepBackgroundDocxPreviewMounted ||
+    (desktopRuntime &&
+      isRichSemanticDoc &&
+      (effectiveViewMode === "split" || effectiveViewMode === "docx_preview"));
 
   useEffect(() => {
-    if (!keepBackgroundDocxPreviewMounted) {
+    setSplitRightTab("truth");
+  }, [activeFilePath, activeFileKind]);
+
+  useEffect(() => {
+    if (!shouldMountLiveOdPreview) {
       setTruthState(null);
     }
-  }, [keepBackgroundDocxPreviewMounted]);
+  }, [shouldMountLiveOdPreview]);
+
+  const splitSync = useSplitSync({
+    viewMode: effectiveViewMode,
+    splitRightTab,
+    isTruthMode: truthState?.effectiveMode === "truth",
+    syncScrollEnabled,
+    editorScrollEl,
+    pdfScrollEl,
+    pdfSurfaceRef,
+    selectedBlockIds,
+    scrollToBlockId,
+    toggleBlockSelection,
+    requestScrollToBlock,
+  });
+
+  useEffect(() => {
+    if (
+      pendingPdfPageJumpRef.current !== null &&
+      liveLayoutMode !== "background" &&
+      truthState?.effectiveMode === "truth" &&
+      pdfScrollEl
+    ) {
+      const targetPage = pendingPdfPageJumpRef.current;
+      pendingPdfPageJumpRef.current = null;
+      splitSync.scrollPdfToPage(targetPage);
+    }
+  }, [liveLayoutMode, truthState?.effectiveMode, pdfScrollEl, splitSync]);
+
+  const handleWordPageBreakClick = useCallback(
+    (page: number) => {
+      if (
+        liveLayoutMode !== "background" &&
+        truthState?.effectiveMode === "truth"
+      ) {
+        splitSync.scrollPdfToPage(page);
+        return;
+      }
+      if (isRichSemanticDoc && desktopRuntime) {
+        pendingPdfPageJumpRef.current = page;
+        if (effectiveViewMode !== "split") {
+          setViewMode("split");
+        }
+        setSplitRightTab("truth");
+      }
+    },
+    [
+      liveLayoutMode,
+      truthState?.effectiveMode,
+      splitSync,
+      isRichSemanticDoc,
+      desktopRuntime,
+      effectiveViewMode,
+      setViewMode,
+    ]
+  );
+
+  const pageBreakBeforeBlock = useMemo<
+    ReadonlyMap<string, number> | undefined
+  >(() => {
+    if (
+      !isRichSemanticDoc ||
+      truthState?.effectiveMode !== "truth" ||
+      !truthState.layoutMap
+    ) {
+      return undefined;
+    }
+    const boundaries = computePageBreakBoundaries(
+      truthState.layoutMap,
+      doc.blocks.map((b) => b.id)
+    );
+    if (boundaries.length === 0) return undefined;
+    const map = new Map<string, number>();
+    for (const boundary of boundaries) {
+      if (boundary.page >= 2 && !map.has(boundary.blockId)) {
+        map.set(boundary.blockId, boundary.page);
+      }
+    }
+    return map.size > 0 ? map : undefined;
+  }, [
+    isRichSemanticDoc,
+    truthState?.effectiveMode,
+    truthState?.layoutMap,
+    doc.blocks,
+  ]);
+
+  const staleTruthBlockIds = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (
+      !isRichSemanticDoc ||
+      truthState?.effectiveMode !== "truth" ||
+      !truthState.lastRenderedBlocks
+    ) {
+      return undefined;
+    }
+    const stale = computeStaleTruthBlockIds(
+      truthState.lastRenderedBlocks,
+      doc.blocks
+    );
+    return stale.size > 0 ? stale : undefined;
+  }, [
+    isRichSemanticDoc,
+    truthState?.effectiveMode,
+    truthState?.lastRenderedBlocks,
+    doc.blocks,
+  ]);
 
   if (activeFileKind === "docx" && activeFilePath) {
     return (
@@ -114,17 +298,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       <PdfPreviewPane filePath={activeFilePath} fileName={activeFileName} />
     );
   }
-
-  const isRichSemanticDoc =
-    activeFileKind === "od" || activeFileKind === "welcome";
-  const isPlainTextJson =
-    activeFileKind === "txt" &&
-    activeFileName.trim().toLowerCase().endsWith(".json");
-  const effectiveViewMode: ViewMode = isPlainTextJson
-    ? "source"
-    : !isRichSemanticDoc && viewMode === "docx_preview"
-    ? "preview"
-    : viewMode;
 
   const embeddedBannerKey = `${activeFilePath ?? doc.id}::${templateSnapshot.id}`;
   const showUninstalledTemplateBanner =
@@ -283,6 +456,42 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       </div>
     ) : undefined;
 
+  const renderCodeEditor = () =>
+    activeFileKind === "od" ? (
+      <CodeEditor
+        value={odDocXml}
+        onChange={(next) => {
+          updateOdDocXml(next);
+        }}
+        onSave={() => void saveActiveFile()}
+        language="xml"
+      />
+    ) : (
+      <CodeEditor
+        value={rawText}
+        onChange={updateRawText}
+        onSave={() => void saveActiveFile()}
+        language={
+          isPlainTextJson || activeFileKind === "txt" ? "text" : "markdown"
+        }
+      />
+    );
+
+  const showLegacySplitSource =
+    !isRichSemanticDoc &&
+    (effectiveViewMode === "source" || effectiveViewMode === "split");
+  const showRichFullSource =
+    isRichSemanticDoc && effectiveViewMode === "source";
+  const showPagedPreview =
+    (effectiveViewMode === "preview" || effectiveViewMode === "split") &&
+    !isPlainTextJson;
+  const showRichSplitSource =
+    isRichSemanticDoc &&
+    effectiveViewMode === "split" &&
+    splitRightTab === "source";
+  const showNonDesktopTruthFallback =
+    isRichSemanticDoc && !desktopRuntime && liveLayoutMode !== "background";
+
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--surface-canvas)]">
       <CanvasBanners
@@ -312,14 +521,96 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       />
 
       <div className="flex-1 min-h-0 relative isolate flex overflow-hidden">
-        {keepBackgroundDocxPreviewMounted && (
+        {(showLegacySplitSource || showRichFullSource) && (
+          <div
+            className={`no-print ${
+              effectiveViewMode === "split"
+                ? "w-1/2 border-r border-[var(--border-hairline)]"
+                : "w-full"
+            } h-full min-w-0`}
+          >
+            {renderCodeEditor()}
+          </div>
+        )}
+
+        {showPagedPreview && (
+          <div
+            className={
+              effectiveViewMode === "split"
+                ? `w-1/2 h-full min-w-0 ${
+                    isRichSemanticDoc
+                      ? "border-r border-[var(--border-hairline)]"
+                      : ""
+                  }`
+                : "w-full h-full min-w-0"
+            }
+          >
+            <PagedPreview
+              compactFluid={effectiveViewMode === "split"}
+              onFocusPromptForBlock={onFocusPromptForBlock}
+              findCaseSensitive={findCaseSensitive}
+              activeFindBlockId={activeFindBlockId}
+              topSlot={previewTopSlot}
+              bottomSlot={previewBottomSlot}
+              scrollContainerRef={setEditorScrollEl}
+              pageBreakBeforeBlock={pageBreakBeforeBlock}
+              staleTruthBlockIds={staleTruthBlockIds}
+              onWordPageBreakClick={handleWordPageBreakClick}
+            />
+          </div>
+        )}
+
+        {showRichSplitSource && (
+          <div className="no-print w-1/2 h-full min-w-0 flex flex-col overflow-hidden bg-white">
+            <div className="h-10 px-3 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <SplitRightTabSwitch
+                  activeTab="source"
+                  onChange={setSplitRightTab}
+                />
+                <span className="text-xs font-medium text-[#64748B] truncate">
+                  {activeFileKind === "od" ? "doc.xml 源码" : "文档源码"}
+                </span>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {renderCodeEditor()}
+            </div>
+          </div>
+        )}
+
+        {showNonDesktopTruthFallback && (
+          <div
+            className={
+              liveLayoutMode === "split-right"
+                ? "w-1/2 h-full min-w-0 flex flex-col overflow-hidden"
+                : "flex-1 min-h-0 flex flex-col overflow-hidden"
+            }
+          >
+            {liveLayoutMode === "split-right" && (
+              <div className="h-10 px-3 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] flex items-center gap-2">
+                <SplitRightTabSwitch
+                  activeTab="truth"
+                  onChange={setSplitRightTab}
+                />
+              </div>
+            )}
+            <DesktopTruthFallbackCard
+              onBackToPreview={() => setViewMode("preview")}
+            />
+          </div>
+        )}
+
+        {shouldMountLiveOdPreview && (
           <LiveOdDocxPreview
-            visible={effectiveViewMode === "docx_preview"}
+            ref={pdfSurfaceRef}
+            visible={liveLayoutMode !== "background"}
+            layoutMode={liveLayoutMode}
             doc={doc}
             odDocXml={odDocXml}
             activeStyle={activeStyle}
             activeNativeTemplate={matchedNativeTemplate}
-            odPath={activeFilePath}
+            odPath={activeFileKind === "od" ? activeFilePath : null}
             workspacePath={workspacePath}
             fileName={activeFileName}
             docContentVersion={docContentVersion}
@@ -327,111 +618,15 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
             odAssets={odAssets}
             isAgentRunning={isAgentRunning}
             corruptError={odCorruptError}
+            splitRightTab={splitRightTab}
+            onSplitRightTabChange={setSplitRightTab}
+            syncScrollEnabled={syncScrollEnabled}
+            onToggleSyncScroll={() => setSyncScrollEnabled((v) => !v)}
             onSwitchToSource={() => setViewMode("source")}
             onTruthStateChange={setTruthState}
+            onPdfBlockClick={splitSync.handlePdfBlockClick}
+            onActiveScrollContainerChange={setPdfScrollEl}
           />
-        )}
-
-        {effectiveViewMode === "docx_preview" ? (
-          !keepBackgroundDocxPreviewMounted &&
-          (!desktopRuntime ? (
-            <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[var(--surface-canvas)]">
-              <div className="max-w-md w-full p-5 rounded-xl bg-white border border-[rgba(15,23,42,0.06)] onedoc-sheet-shadow text-center space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] flex items-center justify-center mx-auto text-[#2563EB]">
-                  <FileText className="w-5 h-5" strokeWidth={1.5} />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold text-[#0F172A]">
-                    实时真 DOCX 预览需要桌面端引擎
-                  </h3>
-                  <p className="text-xs text-[#475569] leading-relaxed">
-                    当前处于浏览器预览环境，无法调用本地排版引擎渲染真实
-                    页面预览。请在 Tauri 桌面端中使用此视图，或切回「编辑」。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("preview")}
-                  className={UI_BTN_SOFT_COBALT_CLS}
-                >
-                  <span>返回编辑</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <LiveOdDocxPreview
-              visible={true}
-              doc={doc}
-              odDocXml={odDocXml}
-              activeStyle={activeStyle}
-              activeNativeTemplate={matchedNativeTemplate}
-              odPath={null}
-              workspacePath={workspacePath}
-              fileName={activeFileName}
-              docContentVersion={docContentVersion}
-              styleVersion={styleVersion}
-              odAssets={odAssets}
-              isAgentRunning={isAgentRunning}
-              corruptError={odCorruptError}
-              onSwitchToSource={() => setViewMode("source")}
-            />
-          ))
-        ) : (
-          <>
-            {(effectiveViewMode === "source" ||
-              effectiveViewMode === "split") && (
-              <div
-                className={`no-print ${
-                  effectiveViewMode === "split"
-                    ? "w-1/2 border-r border-[var(--border-hairline)]"
-                    : "w-full"
-                } h-full min-w-0`}
-              >
-                {activeFileKind === "od" ? (
-                  <CodeEditor
-                    value={odDocXml}
-                    onChange={(next) => {
-                      updateOdDocXml(next);
-                    }}
-                    onSave={() => void saveActiveFile()}
-                    language="xml"
-                  />
-                ) : (
-                  <CodeEditor
-                    value={rawText}
-                    onChange={updateRawText}
-                    onSave={() => void saveActiveFile()}
-                    language={
-                      isPlainTextJson || activeFileKind === "txt"
-                        ? "text"
-                        : "markdown"
-                    }
-                  />
-                )}
-              </div>
-            )}
-
-            {(effectiveViewMode === "preview" ||
-              effectiveViewMode === "split") &&
-              !isPlainTextJson && (
-                <div
-                  className={
-                    effectiveViewMode === "split"
-                      ? "w-1/2 h-full min-w-0"
-                      : "w-full h-full min-w-0"
-                  }
-                >
-                  <PagedPreview
-                    compactFluid={effectiveViewMode === "split"}
-                    onFocusPromptForBlock={onFocusPromptForBlock}
-                    findCaseSensitive={findCaseSensitive}
-                    activeFindBlockId={activeFindBlockId}
-                    topSlot={previewTopSlot}
-                    bottomSlot={previewBottomSlot}
-                  />
-                </div>
-              )}
-          </>
         )}
 
         {/* Quiet 28px Floating Bottom-Right Corner Status Pill */}

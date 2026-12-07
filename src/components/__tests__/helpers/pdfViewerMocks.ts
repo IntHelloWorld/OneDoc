@@ -2,6 +2,11 @@ import { vi } from "vitest";
 
 export interface MockViewerInstance {
   container: HTMLDivElement;
+  viewer: {
+    currentScale: number;
+    currentScaleValue: string;
+    currentPageNumber: number;
+  };
   l10nArg: unknown;
   currentScale: number;
   currentScaleValue: string;
@@ -260,6 +265,7 @@ export function createPdfJsViewerModuleMock() {
       this.#l10nArg = opts.l10n?.lang;
       pdfViewerMocks.viewerInstances.push({
         container: opts.container,
+        viewer: this,
         l10nArg: this.#l10nArg,
         currentScale: this.currentScale,
         currentScaleValue: this.currentScaleValue,
@@ -275,13 +281,19 @@ export function createPdfJsViewerModuleMock() {
         this.viewer.innerHTML = "";
         return;
       }
-      const pageEl = document.createElement("div");
-      pageEl.className = "page";
-      const canvas = document.createElement("canvas");
-      canvas.width = 600;
-      canvas.height = 800;
-      pageEl.appendChild(canvas);
-      this.viewer.replaceChildren(pageEl);
+      const pageCount = Math.max(1, doc.numPages || 1);
+      const pageEls: HTMLDivElement[] = [];
+      for (let p = 1; p <= pageCount; p += 1) {
+        const pageEl = document.createElement("div");
+        pageEl.className = "page";
+        pageEl.setAttribute("data-page-number", String(p));
+        const canvas = document.createElement("canvas");
+        canvas.width = 600;
+        canvas.height = 800;
+        pageEl.appendChild(canvas);
+        pageEls.push(pageEl);
+      }
+      this.viewer.replaceChildren(...pageEls);
 
       const dispatchReady = () => {
         this.eventBus.dispatch("pagesinit", { source: this });

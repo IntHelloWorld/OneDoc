@@ -25,6 +25,7 @@ export interface BlockCardProps {
   isEditing: boolean;
   isPulsed: boolean;
   hasPendingDiff: boolean;
+  isTruthStale?: boolean;
   onSelect: (blockId: string, multi: boolean) => void;
   onBeginEdit: (blockId: string) => void;
   onCancelEdit: () => void;
@@ -48,6 +49,7 @@ function BlockCardImpl({
   isEditing,
   isPulsed,
   hasPendingDiff,
+  isTruthStale = false,
   onSelect,
   onBeginEdit,
   onCancelEdit,
@@ -88,9 +90,20 @@ function BlockCardImpl({
           ? "ring-2 ring-[#2563EB]/75 bg-[#EFF6FF]/60 shadow-[0_0_0_4px_rgba(37,99,235,0.12)]"
           : isSelected
           ? "ring-1 ring-[#2563EB]/55 bg-[#EFF6FF]/35 shadow-[0_0_0_3px_rgba(37,99,235,0.08)]"
+          : isTruthStale && !hasPendingDiff
+          ? "border-l-2 border-l-[#F59E0B]/60 hover:ring-1 hover:ring-[rgba(15,23,42,0.12)] hover:bg-[#0F172A]/[0.015]"
           : "hover:ring-1 hover:ring-[rgba(15,23,42,0.12)] hover:bg-[#0F172A]/[0.015]"
       }`}
     >
+      {isTruthStale && !hasPendingDiff && (
+        <span
+          data-testid="block-truth-stale-badge"
+          title="此区块自上次真值页面渲染后已改动，等待自动刷新同步"
+          className="no-print print:hidden pointer-events-none select-none absolute top-1 right-1.5 z-[5] inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#FEF3C7]/90 border border-[#FDE68A] text-[10px] font-medium text-[#B45309]"
+        >
+          待同步
+        </span>
+      )}
       {/* Subtle hover cues when unselected */}
       {!isSelected && !isEditing && !hasPendingDiff && (
         <div className="no-print opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 select-none">

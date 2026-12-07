@@ -1,5 +1,8 @@
 import {
+  Fragment,
+  type MutableRefObject,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -34,6 +37,38 @@ export interface PagedPreviewProps {
   activeFindBlockId?: string | null;
   topSlot?: ReactNode;
   bottomSlot?: ReactNode;
+  pageBreakBeforeBlock?: ReadonlyMap<string, number>;
+  staleTruthBlockIds?: ReadonlySet<string>;
+  onWordPageBreakClick?: (page: number) => void;
+  scrollContainerRef?: Ref<HTMLDivElement>;
+}
+
+function WordPageBreakLine({
+  page,
+  onClick,
+}: {
+  page: number;
+  onClick?: (page: number) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid="word-page-break-line"
+      data-page={page}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.(page);
+      }}
+      title={`Word 真值分页：第 ${page} 页起始位置（点击定位至真值页）`}
+      className="no-print print:hidden w-full my-2.5 flex items-center gap-2 select-none group cursor-pointer bg-transparent border-0 p-0 text-left"
+    >
+      <span className="flex-1 border-t border-dashed border-[#CBD5E1] group-hover:border-[#93C5FD] transition-colors" />
+      <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium text-[#64748B] bg-[#F8FAFC] group-hover:bg-[#EFF6FF] group-hover:text-[#2563EB] border border-dashed border-[#CBD5E1] group-hover:border-[#93C5FD] transition-colors whitespace-nowrap">
+        Word 第 {page} 页
+      </span>
+      <span className="flex-1 border-t border-dashed border-[#CBD5E1] group-hover:border-[#93C5FD] transition-colors" />
+    </button>
+  );
 }
 
 export function PagedPreview({
@@ -43,6 +78,10 @@ export function PagedPreview({
   activeFindBlockId = null,
   topSlot,
   bottomSlot,
+  pageBreakBeforeBlock,
+  staleTruthBlockIds,
+  onWordPageBreakClick,
+  scrollContainerRef: externalScrollContainerRef,
 }: PagedPreviewProps) {
   const doc = useAppStore((s) => s.document);
   const style = useActiveStyle();
@@ -75,6 +114,30 @@ export function PagedPreview({
   const [activeDiffKey, setActiveDiffKey] = useState<string | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const externalScrollRefProp = useRef(externalScrollContainerRef);
+  externalScrollRefProp.current = externalScrollContainerRef;
+  const assignScrollContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollContainerRef.current = node;
+      const ext = externalScrollRefProp.current;
+      if (typeof ext === "function") {
+        ext(node);
+      } else if (ext && "current" in ext) {
+        (ext as MutableRefObject<HTMLDivElement | null>).current = node;
+      }
+    },
+    []
+  );
+  useEffect(() => {
+    const ext = externalScrollContainerRef;
+    const node = scrollContainerRef.current;
+    if (!node || !ext) return;
+    if (typeof ext === "function") {
+      ext(node);
+    } else if ("current" in ext) {
+      (ext as MutableRefObject<HTMLDivElement | null>).current = node;
+    }
+  }, [externalScrollContainerRef]);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
@@ -318,37 +381,57 @@ export function PagedPreview({
     [selectedBlockIds]
   );
 
-  const renderInteractiveBlock = (b: DocBlock) => (
-    <BlockCard
-      key={b.id}
-      block={b}
-      style={style}
-      odAssets={odAssets}
-      allHeadings={allHeadings}
-      headingDisplayMap={proposedHeadingDisplayMap}
-      highlight={
-        activeFindQuery
-          ? activeFindBlockId === b.id
-            ? activeHighlight
-            : inactiveHighlight
-          : undefined
-      }
-      isSelected={selectedIdSet.has(b.id)}
-      isEditing={actions.editingId === b.id}
-      isPulsed={pulsedBlockId === b.id}
-      hasPendingDiff={Boolean(pendingDiff)}
-      onSelect={toggleBlockSelection}
-      onBeginEdit={actions.handleBeginEdit}
-      onCancelEdit={actions.handleCancelEdit}
-      onCommitEdit={actions.handleCommitEdit}
-      onOpenHeadingContextMenu={actions.handleOpenHeadingContextMenu}
-      onToggleHeadingNumbered={actions.toggleHeadingNumbered}
-      onFocusPromptForBlock={onFocusPromptForBlock}
-      onMoveBlock={actions.moveBlock}
-      onDeleteBlock={actions.deleteBlock}
-      onJumpToHeading={requestScrollToBlock}
-    />
-  );
+  const renderInteractiveBlock = (b: DocBlock) => {
+    const pageNum = !pendingDiff
+      ? pageBreakBeforeBlock?.get(b.id)
+      : undefined;
+    const isTruthStale =
+      !pendingDiff && Boolean(staleTruthBlockIds?.has(b.id));
+    const card = (
+      <BlockCard
+        key={b.id}
+        block={b}
+        style={style}
+        odAssets={odAssets}
+        allHeadings={allHeadings}
+        headingDisplayMap={proposedHeadingDisplayMap}
+        highlight={
+          activeFindQuery
+            ? activeFindBlockId === b.id
+              ? activeHighlight
+              : inactiveHighlight
+            : undefined
+        }
+        isSelected={selectedIdSet.has(b.id)}
+        isEditing={actions.editingId === b.id}
+        isPulsed={pulsedBlockId === b.id}
+        hasPendingDiff={Boolean(pendingDiff)}
+        isTruthStale={isTruthStale}
+        onSelect={toggleBlockSelection}
+        onBeginEdit={actions.handleBeginEdit}
+        onCancelEdit={actions.handleCancelEdit}
+        onCommitEdit={actions.handleCommitEdit}
+        onOpenHeadingContextMenu={actions.handleOpenHeadingContextMenu}
+        onToggleHeadingNumbered={actions.toggleHeadingNumbered}
+        onFocusPromptForBlock={onFocusPromptForBlock}
+        onMoveBlock={actions.moveBlock}
+        onDeleteBlock={actions.deleteBlock}
+        onJumpToHeading={requestScrollToBlock}
+      />
+    );
+    if (pageNum !== undefined && pageNum >= 2) {
+      return (
+        <Fragment key={b.id}>
+          <WordPageBreakLine
+            page={pageNum}
+            onClick={onWordPageBreakClick}
+          />
+          {card}
+        </Fragment>
+      );
+    }
+    return card;
+  };
 
   const renderDiffEntry = (entry: BlockDiffEntry) => {
     if (entry.kind === "unchanged" && (entry.newBlock || entry.oldBlock)) {
@@ -402,7 +485,7 @@ export function PagedPreview({
 
   return (
     <div
-      ref={scrollContainerRef}
+      ref={assignScrollContainerRef}
       className="onedoc-print-desk h-full w-full overflow-auto bg-[var(--surface-canvas)] relative"
       onClick={() => {
         useAppStore.getState().clearSelection();
@@ -501,20 +584,38 @@ export function PagedPreview({
                         breakHasDiff && breakEntry ? (
                           renderDiffEntry(breakEntry)
                         ) : (
-                          <SectionDividerPill
-                            key={`sb-pill-${sb.id}`}
-                            sb={sb}
-                            isSelected={selectedIdSet.has(sb.id)}
-                            isPulsed={pulsedBlockId === sb.id}
-                            hasPendingDiff={Boolean(pendingDiff)}
-                            onSelect={toggleBlockSelection}
-                            onToggleOrientation={
-                              actions.toggleSectionOrientation
-                            }
-                            onFocusPromptForBlock={onFocusPromptForBlock}
-                            onMoveBlock={actions.moveBlock}
-                            onDeleteBlock={actions.deleteBlock}
-                          />
+                          <>
+                            {!pendingDiff &&
+                              (() => {
+                                const sbPage = pageBreakBeforeBlock?.get(sb.id);
+                                return sbPage !== undefined && sbPage >= 2 ? (
+                                  <div
+                                    className={`w-full ${
+                                      compactFluid ? "" : "max-w-[794px]"
+                                    }`}
+                                  >
+                                    <WordPageBreakLine
+                                      page={sbPage}
+                                      onClick={onWordPageBreakClick}
+                                    />
+                                  </div>
+                                ) : null;
+                              })()}
+                            <SectionDividerPill
+                              key={`sb-pill-${sb.id}`}
+                              sb={sb}
+                              isSelected={selectedIdSet.has(sb.id)}
+                              isPulsed={pulsedBlockId === sb.id}
+                              hasPendingDiff={Boolean(pendingDiff)}
+                              onSelect={toggleBlockSelection}
+                              onToggleOrientation={
+                                actions.toggleSectionOrientation
+                              }
+                              onFocusPromptForBlock={onFocusPromptForBlock}
+                              onMoveBlock={actions.moveBlock}
+                              onDeleteBlock={actions.deleteBlock}
+                            />
+                          </>
                         )
                       ) : undefined
                     }

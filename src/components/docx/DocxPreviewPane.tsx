@@ -21,6 +21,7 @@ import type {
   RenderEngineKind,
   RenderEnginePreference,
   RenderEnginesStatus,
+  RenderMarkupMode,
 } from "../../types/document";
 import {
   PdfJsSurface,
@@ -90,6 +91,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [openingSystemWord, setOpeningSystemWord] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [markupMode, setMarkupMode] = useState<RenderMarkupMode>("final");
 
   const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const showToast = useAppStore((s) => s.showToast);
@@ -100,8 +102,10 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   const prevEnginePrefRef = useRef<RenderEnginePreference>(
     renderEnginePreference
   );
+  const prevMarkupModeRef = useRef<RenderMarkupMode>(markupMode);
 
   const docKey = `docx:${filePath}`;
+  const targetRenderKey = `${docKey}::${renderEnginePreference}::${markupMode}`;
   const docKeyRef = useRef(docKey);
   docKeyRef.current = docKey;
 
@@ -169,6 +173,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
       setPdfCurrentPage(1);
       setPdfZoomMode("page-width");
       setMeasuredPdfScale(1);
+      setMarkupMode("final");
       setRenderMode(isTauriRuntime() ? "truth" : "approx");
     }
     prevDocKeyRef.current = docKey;
@@ -215,7 +220,9 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   // Truth-grade DOCX -> PDF render pipeline (fields="none" keeps external fields untouched).
   useEffect(() => {
     const isEngineSwitch = prevEnginePrefRef.current !== renderEnginePreference;
+    const isMarkupSwitch = prevMarkupModeRef.current !== markupMode;
     prevEnginePrefRef.current = renderEnginePreference;
+    prevMarkupModeRef.current = markupMode;
     const forceEngineProbe =
       reloadNonce > prevReloadNonceRef.current || isEngineSwitch;
     prevReloadNonceRef.current = reloadNonce;
@@ -226,7 +233,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
       return;
     }
 
-    if (isEngineSwitch) {
+    if (isEngineSwitch || isMarkupSwitch) {
       void cancelRender(docKey).catch(() => {});
       renderedDocKeyRef.current = null;
     }
@@ -292,7 +299,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           docKey,
           requestId,
           docxPath: filePath,
-          markup: "final",
+          markup: markupMode,
           fields: "none",
           ...(renderEnginePreference !== "auto"
             ? { engine: renderEnginePreference }
@@ -316,7 +323,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         }
 
         const prevPdfPath = truthPdfRef.current?.pdfPath;
-        renderedDocKeyRef.current = docKey;
+        renderedDocKeyRef.current = targetRenderKey;
         setTruthPdf({
           pdfPath: res.pdfPath,
           engine: res.engine,
@@ -350,7 +357,15 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     return () => {
       disposed = true;
     };
-  }, [docKey, filePath, forceApprox, reloadNonce, renderEnginePreference]);
+  }, [
+    docKey,
+    targetRenderKey,
+    filePath,
+    forceApprox,
+    reloadNonce,
+    renderEnginePreference,
+    markupMode,
+  ]);
 
   const handlePdfLoadStateChange = useCallback((state: PdfSurfaceLoadState) => {
     setPdfLoadState(state);
@@ -408,7 +423,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
       setTruthError(null);
       setDegradedReason(null);
       if (
-        renderedDocKeyRef.current === docKey &&
+        renderedDocKeyRef.current === targetRenderKey &&
         truthPdfRef.current &&
         !truthErrorRef.current
       ) {
@@ -436,6 +451,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
       <DocxPreviewChrome
         fileName={fileName}
         mode={effectiveMode}
+        markupMode={markupMode}
         engineBadgeLabel={engineBadgeLabel}
         degradedReason={degradedReason}
         pageCount={pageCount}
@@ -454,6 +470,9 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         renderEnginePreference={renderEnginePreference}
         onSelectRenderEngine={handleSelectRenderEngine}
         onToggleMode={handleToggleMode}
+        onToggleMarkupMode={() =>
+          setMarkupMode((m) => (m === "final" ? "all" : "final"))
+        }
         onReload={handleReload}
         onZoomOut={() => {
           if (isTruth) {

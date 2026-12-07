@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import {
   formatEngineFullName,
   formatRenderStageLabel,
@@ -11,12 +12,13 @@ import {
   subscribeRenderProgress,
 } from "../../lib/tauri";
 import type {
+  DocBlock,
   DocDocument,
   RenderEngineKind,
   RenderEnginePreference,
   RenderEnginesStatus,
+  RenderMarkupMode,
 } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
 import type { PdfSurfaceLoadState, PdfZoomMode } from "../pdf/PdfJsSurface";
 
 export interface TruthPdfState {
@@ -32,7 +34,7 @@ export interface UseLiveOdTruthRenderParams {
   visible: boolean;
   suspended?: boolean;
   doc: DocDocument;
-  activeStyle: StyleProfile;
+  activeStyle: StyleProfileImport;
   odPath: string | null;
   workspacePath: string | null;
   nativeTemplateId?: string;
@@ -46,13 +48,17 @@ export interface UseLiveOdTruthRenderParams {
   corruptError: string | null;
 }
 
+import type { StyleProfile } from "../../types/style";
+type StyleProfileImport = StyleProfile;
+
 const TRUTH_IDLE_DEBOUNCE_MS = 1500;
 const TRUTH_VISIBLE_DEBOUNCE_MS = 400;
 
 /**
  * Coordinates the truth-first `.od` -> OOXML -> PDF render worker lifecycle,
  * idle debouncing (`1500ms` background, `400ms` active tab, paused while Agent streams),
- * double-buffered PDF reload gating (`pdfVisualNonce`), and automatic fallback to
+ * double-buffered PDF reload gating (`pdfVisualNonce`), markup mode toggling (`final`/`all`),
+ * displayed block snapshot tracking (`lastRenderedBlocks`), and automatic fallback to
  * approximate rendering on engine unavailability or PDF surface errors.
  */
 export function useLiveOdTruthRender({
@@ -72,7 +78,9 @@ export function useLiveOdTruthRender({
   isAgentRunning,
   corruptError,
 }: UseLiveOdTruthRenderParams) {
-  const truthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}`;
+  const [markupMode, setMarkupMode] = useState<RenderMarkupMode>("final");
+  const truthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}::mk=${markupMode}`;
+
   const docKeyRef = useRef(docKey);
   docKeyRef.current = docKey;
   const renderGenRef = useRef(0);
@@ -83,11 +91,13 @@ export function useLiveOdTruthRender({
   const prevEnginePrefRef = useRef<RenderEnginePreference>(
     renderEnginePreference
   );
+  const prevMarkupModeRef = useRef<RenderMarkupMode>(markupMode);
   const prevVisibleRef = useRef(visible);
   const prevSuspendedRef = useRef(suspended);
   const renderedTruthKeyRef = useRef<string | null>(null);
   const inProgressTruthKeyRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
+  const pendingRenderedBlocksRef = useRef<DocBlock[] | null>(null);
 
   const [enginesStatus, setEnginesStatus] =
     useState<RenderEnginesStatus | null>(null);
@@ -99,6 +109,14 @@ export function useLiveOdTruthRender({
   const [truthPdf, setTruthPdf] = useState<TruthPdfState | null>(null);
   const truthPdfRef = useRef<TruthPdfState | null>(null);
   truthPdfRef.current = truthPdf;
+
+  const [truthPdfBlockIds, setTruthPdfBlockIds] = useState<string[] | null>(
+    null
+  );
+  const [lastRenderedBlocks, setLastRenderedBlocks] = useState<
+    DocBlock[] | null
+  >(null);
+  const [layoutMap, setLayoutMap] = useState<LayoutMap | null>(null);
 
   const [truthLoading, setTruthLoading] = useState(false);
   const [truthUpdating, setTruthUpdating] = useState(false);
@@ -133,6 +151,7 @@ export function useLiveOdTruthRender({
     truthCacheKey,
     docKey,
     renderEnginePreference,
+    markupMode,
     enginesStatus,
     forceApprox,
   });
@@ -150,6 +169,7 @@ export function useLiveOdTruthRender({
     truthCacheKey,
     docKey,
     renderEnginePreference,
+    markupMode,
     enginesStatus,
     forceApprox,
   };
@@ -246,6 +266,9 @@ export function useLiveOdTruthRender({
           const hasSelected = status.engines.some((e) => e.kind === pref);
           if (!hasSelected) {
             renderedTruthKeyRef.current = null;
+            pendingRenderedBlocksRef.current = null;
+            setLastRenderedBlocks(null);
+            setLayoutMap(null);
             setRenderMode("approx");
             setDegradedReason(
               `未检测到已选择的渲染引擎（${formatEngineFullName(pref)}），请切换为「跟随系统默认」或其他可用引擎`
@@ -255,6 +278,9 @@ export function useLiveOdTruthRender({
         } else {
           if (!status.available) {
             renderedTruthKeyRef.current = null;
+            pendingRenderedBlocksRef.current = null;
+            setLastRenderedBlocks(null);
+            setLayoutMap(null);
             setRenderMode("approx");
             setDegradedReason(
               status.fallbackHint ??
@@ -264,6 +290,9 @@ export function useLiveOdTruthRender({
           }
           if (status.circuitBroken && !forceEngineProbe) {
             renderedTruthKeyRef.current = null;
+            pendingRenderedBlocksRef.current = null;
+            setLastRenderedBlocks(null);
+            setLayoutMap(null);
             setRenderMode("approx");
             setDegradedReason(
               status.circuitReason ?? "真值渲染连续失败触发熔断，已切换近似预览"
@@ -274,7 +303,8 @@ export function useLiveOdTruthRender({
 
         const requestId = ++requestSeqRef.current;
         activeRequestIdRef.current = requestId;
-        const hasToc = latest.doc.blocks.some((b) => b.type === "toc");
+        const renderedBlocksSnapshot = latest.doc.blocks;
+        const hasToc = renderedBlocksSnapshot.some((b) => b.type === "toc");
 
         const res = await renderDocxPdf({
           docKey: latest.docKey,
@@ -292,7 +322,7 @@ export function useLiveOdTruthRender({
           ...(latest.headingNumberingMode
             ? { headingNumberingMode: latest.headingNumberingMode }
             : {}),
-          markup: "final",
+          markup: latest.markupMode,
           fields: hasToc ? "toc" : "none",
           ...(pref !== "auto" ? { engine: pref } : {}),
         });
@@ -304,6 +334,9 @@ export function useLiveOdTruthRender({
 
         if (!res.ok || !res.pdfPath || res.degradedToApprox) {
           renderedTruthKeyRef.current = null;
+          pendingRenderedBlocksRef.current = null;
+          setLastRenderedBlocks(null);
+          setLayoutMap(null);
           setRenderMode("approx");
           setDegradedReason(
             res.needsUserOpenInWord
@@ -316,6 +349,8 @@ export function useLiveOdTruthRender({
 
         const prevPdfPath = truthPdfRef.current?.pdfPath;
         renderedTruthKeyRef.current = cacheKey;
+        pendingRenderedBlocksRef.current = renderedBlocksSnapshot;
+        setTruthPdfBlockIds(renderedBlocksSnapshot.map((b) => b.id));
         setRenderMode("truth");
         setDegradedReason(null);
         setTruthError(null);
@@ -333,6 +368,9 @@ export function useLiveOdTruthRender({
       } catch (e) {
         if (renderGenRef.current === gen) {
           renderedTruthKeyRef.current = null;
+          pendingRenderedBlocksRef.current = null;
+          setLastRenderedBlocks(null);
+          setLayoutMap(null);
           setRenderMode("approx");
           setDegradedReason(`真值渲染调用异常，已回落近似预览: ${String(e)}`);
         }
@@ -356,10 +394,12 @@ export function useLiveOdTruthRender({
     const isManualReload = prevReloadNonceRef.current !== reloadNonce;
     const isEngineSwitch =
       prevEnginePrefRef.current !== renderEnginePreference;
+    const isMarkupSwitch = prevMarkupModeRef.current !== markupMode;
     const isResuming = prevSuspendedRef.current && !suspended;
     prevDocIdentityRef.current = docIdentityKey;
     prevReloadNonceRef.current = reloadNonce;
     prevEnginePrefRef.current = renderEnginePreference;
+    prevMarkupModeRef.current = markupMode;
     prevSuspendedRef.current = suspended;
 
     if (isCrossDocSwitch) {
@@ -371,7 +411,11 @@ export function useLiveOdTruthRender({
       renderedTruthKeyRef.current = null;
       inProgressTruthKeyRef.current = null;
       activeRequestIdRef.current = null;
+      pendingRenderedBlocksRef.current = null;
       setTruthPdf(null);
+      setTruthPdfBlockIds(null);
+      setLastRenderedBlocks(null);
+      setLayoutMap(null);
       setTruthPagesCount(0);
       setTruthCurrentPage(1);
       setTruthScaleMode("auto");
@@ -381,11 +425,12 @@ export function useLiveOdTruthRender({
       setTruthLoading(false);
       setTruthUpdating(false);
       setForceApprox(false);
+      setMarkupMode("final");
       setRenderMode(isTauriRuntime() ? "truth" : "approx");
-    } else if (isManualReload || isEngineSwitch) {
+    } else if (isManualReload || isEngineSwitch || isMarkupSwitch) {
       renderGenRef.current += 1;
       clearDebounce();
-      if (isEngineSwitch && isTauriRuntime()) {
+      if ((isEngineSwitch || isMarkupSwitch) && isTauriRuntime()) {
         void cancelRender(docKey).catch(() => {});
       }
       renderedTruthKeyRef.current = null;
@@ -426,7 +471,8 @@ export function useLiveOdTruthRender({
     if (
       renderedTruthKeyRef.current === truthCacheKey &&
       !isManualReload &&
-      !isEngineSwitch
+      !isEngineSwitch &&
+      !isMarkupSwitch
     ) {
       return;
     }
@@ -436,7 +482,7 @@ export function useLiveOdTruthRender({
     const delayMs =
       isCrossDocSwitch || isManualReload || (isResuming && visible)
         ? 0
-        : isEngineSwitch
+        : isEngineSwitch || isMarkupSwitch
         ? visible
           ? 0
           : TRUTH_IDLE_DEBOUNCE_MS
@@ -461,6 +507,7 @@ export function useLiveOdTruthRender({
     docKey,
     truthCacheKey,
     renderEnginePreference,
+    markupMode,
     corruptError,
     reloadNonce,
     isAgentRunning,
@@ -520,11 +567,25 @@ export function useLiveOdTruthRender({
     setSurfaceUpdating(s.updating);
     if (s.error) {
       renderedTruthKeyRef.current = null;
+      pendingRenderedBlocksRef.current = null;
       setTruthPdf(null);
+      setTruthPdfBlockIds(null);
+      setLastRenderedBlocks(null);
+      setLayoutMap(null);
       setTruthError(s.error);
       setRenderMode("approx");
       setDegradedReason(s.error);
     }
+  }, []);
+
+  const handleSurfaceFirstVisualReady = useCallback(() => {
+    if (pendingRenderedBlocksRef.current !== null) {
+      setLastRenderedBlocks(pendingRenderedBlocksRef.current);
+    }
+  }, []);
+
+  const handleLayoutMapChange = useCallback((nextMap: LayoutMap | null) => {
+    setLayoutMap(nextMap);
   }, []);
 
   const effectiveMode: "truth" | "approx" =
@@ -552,6 +613,10 @@ export function useLiveOdTruthRender({
     }
   }, [effectiveMode]);
 
+  const toggleMarkupMode = useCallback(() => {
+    setMarkupMode((prev) => (prev === "final" ? "all" : "final"));
+  }, []);
+
   const triggerReload = useCallback(() => {
     renderedTruthKeyRef.current = null;
     setForceApprox(false);
@@ -572,8 +637,15 @@ export function useLiveOdTruthRender({
 
   return {
     effectiveMode,
+    markupMode,
+    setMarkupMode,
+    toggleMarkupMode,
+    truthCacheKey,
     enginesStatus,
     truthPdf,
+    truthPdfBlockIds,
+    lastRenderedBlocks,
+    layoutMap,
     truthLoading,
     truthUpdating,
     truthError,
@@ -594,6 +666,8 @@ export function useLiveOdTruthRender({
     surfaceLoading,
     surfaceUpdating,
     handleLoadStateChange,
+    handleLayoutMapChange,
+    handleSurfaceFirstVisualReady,
     toggleMode,
     triggerReload,
     prepareEngineSwitch,
