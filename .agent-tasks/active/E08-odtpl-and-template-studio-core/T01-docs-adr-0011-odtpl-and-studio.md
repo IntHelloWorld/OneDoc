@@ -35,24 +35,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 新增 `docs/adr/0011-odtpl-unified-template-and-studio.md` 并更新 `docs/adr/0008-global-ods-style-library-overrides.md`（原文完整保留）与 `docs/adr/README.md`。
-- [ ] 所有文档使用 UTF-8（无 BOM）+ LF 行尾且全英文符合 `INV-7`。
-- [ ] 运行以下验证全绿（Tier 0）：
+- [x] 新增 `docs/adr/0011-odtpl-unified-template-and-studio.md` 并更新 `docs/adr/0008-global-ods-style-library-overrides.md`（原文完整保留）与 `docs/adr/README.md`。
+- [x] 所有文档使用 UTF-8（无 BOM）+ LF 行尾且全英文符合 `INV-7`。
+- [x] 运行以下验证全绿（Tier 0）：
   - `npm run check:docs`（`INV-1`–`INV-8` 全绿）
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`lead (swarm coordinator)`
+- **Claimed At**：`2026-12-07T11:41:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` / landed `b2722ba` (from `task/E08-T01-adr-0011-odtpl` @ `8831b93`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify`
 - **Blocker**：`-`
-- **Next First Action**：从 `main` 切出 `task/E08-T01-adr-0011-odtpl` 分支撰写 `ADR-0011` 并更新 `ADR-0008` 与 `docs/adr/README.md`。
-- **Decisions**：遵循 `AGENTS.md` ADR 不可变原则，绝不删改 `ADR-0008` 原始决策正文。
+- **Next First Action**：Proceed to `E08-T02`.
+- **Decisions**：`ADR-0011` locked `.odtpl` unification, `.ods` retirement (`56 -> 50`), dual ZIP budgets, CAS locking, `L4 -> L2 -> L1` writeback, and Plan A phased roadmap (`E08 -> E03 -> E09 -> E05`); `ADR-0008` original Context/Decision/Consequences preserved verbatim with header status and `## Amendments`.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：根据多模型架构评审终稿与 Plan A 路线拆建任务规格。
+- `2026-12-07`：完成 `E08-T01` 并经独立审阅 `APPROVE` 后 `--ff-only` 合入 `main`（`b2722ba docs(adr): add ADR-0011 for unified .odtpl template model and studio`），Tier 0 验证覆盖 `npm run check:docs`（`INV-1`–`INV-8` 全绿）与 `npm run verify`。
