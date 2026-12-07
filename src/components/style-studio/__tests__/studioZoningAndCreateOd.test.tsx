@@ -750,4 +750,27 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       zoneSelection: { mode: "styleOnly" },
     }));
   });
+
+  it("collapses large disabled cut boundary lists with 等共 N 处 and expands on toggle", async () => {
+    const cutBoundaries = Array.from({ length: 120 }, (_, i) => ({
+      cutIdx: i,
+      allowed: false,
+      disabledReason: "Inside _Toc",
+    }));
+    tauriMocks.inspectDocxBodyStructure.mockResolvedValueOnce({
+      ...makeStructureReport(),
+      totalTopLevelChildren: 120,
+      cutBoundaries,
+    });
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\big-toc.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    const summary = await screen.findByTestId("studio-disabled-boundaries-summary");
+    expect(summary.textContent).toContain("等共 120 处");
+    expect(summary.textContent).not.toContain("#119(");
+    fireEvent.click(screen.getByTestId("studio-disabled-boundaries-toggle"));
+    expect(summary.textContent).toContain("#119(Inside _Toc)");
+  });
 });

@@ -81,6 +81,8 @@ function describeGroupZone(
   };
 }
 
+const MAX_INLINE_DISABLED_BOUNDARIES = 3;
+
 export function StudioZonePickerPanel({
   report,
   loading,
@@ -98,6 +100,7 @@ export function StudioZonePickerPanel({
   onJumpToAnchor,
 }: StudioZonePickerPanelProps) {
   const [expanded, setExpanded] = useState(true);
+  const [showAllDisabled, setShowAllDisabled] = useState(false);
 
   if (!loading && !error && !report) {
     return null;
@@ -177,7 +180,7 @@ export function StudioZonePickerPanel({
       )}
 
       {expanded && report && (
-        <div className="px-3 pb-2.5 space-y-2">
+        <div className="px-3 pb-2.5 space-y-2 max-h-[210px] overflow-y-auto">
           {/* TOC recommendation notices */}
           {report.tocNotices.map((toc) => {
             const included = isTocIncluded(toc.range);
@@ -336,12 +339,40 @@ export function StudioZonePickerPanel({
           {disabledBoundaries.length > 0 && (
             <div
               data-testid="studio-disabled-boundaries-summary"
-              className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-[#64748B]"
+              className="space-y-1 text-[10.5px] text-[#64748B]"
             >
-              <Lock className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-              <span>
-                受限切分点：{disabledBoundaries.map((b) => `#${b.cutIdx}(${b.disabledReason})`).join("；")}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Lock className="w-3 h-3 shrink-0" strokeWidth={1.5} />
+                <span>
+                  受限切分点：
+                  {(showAllDisabled
+                    ? disabledBoundaries
+                    : disabledBoundaries.slice(0, MAX_INLINE_DISABLED_BOUNDARIES)
+                  )
+                    .map((b) => `#${b.cutIdx}(${b.disabledReason})`)
+                    .join("；")}
+                  {disabledBoundaries.length > MAX_INLINE_DISABLED_BOUNDARIES &&
+                    !showAllDisabled &&
+                    ` 等共 ${disabledBoundaries.length} 处`}
+                </span>
+                {disabledBoundaries.length > MAX_INLINE_DISABLED_BOUNDARIES && (
+                  <button
+                    type="button"
+                    data-testid="studio-disabled-boundaries-toggle"
+                    onClick={() => setShowAllDisabled((v) => !v)}
+                    className="px-1.5 py-0.5 rounded bg-white border border-[rgba(15,23,42,0.12)] text-[#1D4ED8] hover:bg-[#EFF6FF] cursor-pointer shrink-0"
+                  >
+                    {showAllDisabled ? "收起" : "展开全部"}
+                  </button>
+                )}
+              </div>
+              {showAllDisabled && (
+                <div className="max-h-24 overflow-y-auto pl-4 text-[10px] text-[#64748B] leading-relaxed">
+                  {disabledBoundaries
+                    .map((b) => `#${b.cutIdx}(${b.disabledReason})`)
+                    .join("；")}
+                </div>
+              )}
             </div>
           )}
 
