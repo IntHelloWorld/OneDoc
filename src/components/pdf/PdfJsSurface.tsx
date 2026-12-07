@@ -445,7 +445,6 @@ export function PdfJsSurface({
 
         const initialOpts = layoutOptionsRef.current;
         const shouldExtract = Boolean(callbacksRef.current.onLayoutMapChange);
-        const layoutGen = ++layoutGenRef.current;
         const initialLayoutPromise = shouldExtract
           ? extractLayoutMap(
               pdfDoc,
@@ -454,26 +453,31 @@ export function PdfJsSurface({
           : Promise.resolve(null);
 
         await waitForViewerVisualReady(targetSlot, pdfDoc.numPages);
+        let hasExtracted = shouldExtract;
+        let extractedOpts = initialOpts;
         let resolvedLayout = await initialLayoutPromise;
         if (cancelled || loadGenRef.current !== gen) {
           clearSlotDocument(targetSlot);
           return;
         }
 
-        const latestOpts = layoutOptionsRef.current;
-        if (
-          shouldExtract &&
-          (latestOpts.blockIds !== initialOpts.blockIds ||
-            latestOpts.external !== initialOpts.external)
+        while (
+          callbacksRef.current.onLayoutMapChange &&
+          (!hasExtracted ||
+            layoutOptionsRef.current.blockIds !== extractedOpts.blockIds ||
+            layoutOptionsRef.current.external !== extractedOpts.external)
         ) {
+          const nextOpts = layoutOptionsRef.current;
           resolvedLayout = await extractLayoutMap(
             pdfDoc,
-            buildLayoutExtractOpts(latestOpts.blockIds, latestOpts.external)
+            buildLayoutExtractOpts(nextOpts.blockIds, nextOpts.external)
           ).catch(() => null);
           if (cancelled || loadGenRef.current !== gen) {
             clearSlotDocument(targetSlot);
             return;
           }
+          extractedOpts = nextOpts;
+          hasExtracted = true;
         }
 
         if (useStandby) {
@@ -484,6 +488,7 @@ export function PdfJsSurface({
         readyPdfDocRef.current = pdfDoc;
         activeSlotRef.current = targetIdx;
         hasRenderedRef.current = true;
+        const committedLayoutGen = ++layoutGenRef.current;
         setActiveSlot(targetIdx);
 
         callbacksRef.current.onPagesCountChange?.(pdfDoc.numPages);
@@ -496,7 +501,7 @@ export function PdfJsSurface({
         ) {
           callbacksRef.current.onScaleChange?.(targetSlot.viewer.currentScale);
         }
-        if (shouldExtract && layoutGenRef.current === layoutGen) {
+        if (hasExtracted && layoutGenRef.current === committedLayoutGen) {
           callbacksRef.current.onLayoutMapChange?.(resolvedLayout);
         }
         callbacksRef.current.onLoadStateChange?.({

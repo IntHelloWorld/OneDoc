@@ -639,4 +639,114 @@ describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () =
 
     unmount();
   });
+
+  it("converges LayoutMap when layoutMapBlockIds changes mid-standby swap before pagesloaded resolves", async () => {
+    const b1 = blockBookmarkName("blk-1");
+    const b2 = blockBookmarkName("blk-2");
+    const b3 = blockBookmarkName("blk-3");
+    const p0Ref = { num: 1, gen: 0 };
+
+    const v1Doc = {
+      numPages: 1,
+      loadingTask: { destroy: vi.fn(async () => {}) },
+      getOutline: vi.fn(async () => []),
+      getDestinations: vi.fn(
+        async () => new Map([[b1, [p0Ref, { name: "XYZ" }, 0, 720, null]]])
+      ),
+      getPageIndex: vi.fn(async () => 0),
+      getPage: vi.fn(async () => ({ view: [0, 0, 600, 800] })),
+    };
+
+    const v2Doc = {
+      numPages: 2,
+      loadingTask: { destroy: vi.fn(async () => {}) },
+      getOutline: vi.fn(async () => []),
+      getDestinations: vi.fn(
+        async () =>
+          new Map([
+            [b1, [p0Ref, { name: "XYZ" }, 0, 700, null]],
+            [b2, [p0Ref, { name: "XYZ" }, 0, 500, null]],
+            [b3, [p0Ref, { name: "XYZ" }, 0, 300, null]],
+          ])
+      ),
+      getPageIndex: vi.fn(async () => 0),
+      getPage: vi.fn(async () => ({ view: [0, 0, 600, 800] })),
+    };
+
+    pdfViewerMocks.docLoadQueue.push(
+      { promise: Promise.resolve(v1Doc) },
+      { promise: Promise.resolve(v2Doc) }
+    );
+
+    const emitted: Array<LayoutMap | null> = [];
+    const onLayoutMapChange = vi.fn((m: LayoutMap | null) => {
+      emitted.push(m);
+    });
+
+    const { rerender, unmount } = render(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\swap-v1.pdf"
+          resetKey="doc-swap"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+
+    await waitFor(() => {
+      expect(emitted[emitted.length - 1]?.totalPages).toBe(1);
+    });
+
+    // Pause pagesloaded during standby swap to swap-v2.pdf
+    pdfViewerMocks.viewerControl.holdPagesLoaded = true;
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\swap-v2.pdf"
+          resetKey="doc-swap"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1", "blk-2"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+
+    await waitFor(() => {
+      expect(pdfViewerMocks.pendingPagesLoaded).toHaveLength(1);
+    });
+
+    // Mutate layoutMapBlockIds BEFORE v2 pagesloaded resolves: useEffect runs against v1Doc and bumps layoutGenRef
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\swap-v2.pdf"
+          resetKey="doc-swap"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1", "blk-2", "blk-3"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+
+    pdfViewerMocks.viewerControl.holdPagesLoaded = false;
+    await act(async () => {
+      const flush = pdfViewerMocks.pendingPagesLoaded.shift();
+      flush?.();
+    });
+
+    await waitFor(() => {
+      const last = emitted[emitted.length - 1];
+      expect(last?.totalPages).toBe(2);
+      expect(last?.anchors.map((a) => a.blockId)).toEqual([
+        "blk-1",
+        "blk-2",
+        "blk-3",
+      ]);
+      expect(last?.byBlockId.get("blk-3")?.interpolated).toBe(false);
+    });
+
+    unmount();
+  });
 });

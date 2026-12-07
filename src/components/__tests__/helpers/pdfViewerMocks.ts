@@ -69,6 +69,8 @@ function createPdfViewerMocks() {
     detail: Record<string, unknown>;
   }> = [];
   const docLoadQueue: QueuedPdfDocLoad[] = [];
+  const pendingPagesLoaded: Array<() => void> = [];
+  const viewerControl = { holdPagesLoaded: false };
 
   const convertFileSrc = vi.fn(
     (p: string) => `http://asset.localhost/${encodeURIComponent(p)}`
@@ -154,6 +156,8 @@ function createPdfViewerMocks() {
     getDocumentCalls,
     dispatchedEvents,
     docLoadQueue,
+    pendingPagesLoaded,
+    viewerControl,
     convertFileSrc,
     globalWorkerOptions,
     getDocument,
@@ -173,6 +177,8 @@ export function resetPdfViewerMocks(): void {
   pdfViewerMocks.getDocumentCalls.length = 0;
   pdfViewerMocks.dispatchedEvents.length = 0;
   pdfViewerMocks.docLoadQueue.length = 0;
+  pdfViewerMocks.pendingPagesLoaded.length = 0;
+  pdfViewerMocks.viewerControl.holdPagesLoaded = false;
 }
 
 export function createPdfJsViewerModuleMock() {
@@ -277,13 +283,18 @@ export function createPdfJsViewerModuleMock() {
       pageEl.appendChild(canvas);
       this.viewer.replaceChildren(pageEl);
 
-      queueMicrotask(() => {
+      const dispatchReady = () => {
         this.eventBus.dispatch("pagesinit", { source: this });
         this.eventBus.dispatch("pagesloaded", {
           source: this,
           pagesCount: doc.numPages,
         });
-      });
+      };
+      if (pdfViewerMocks.viewerControl.holdPagesLoaded) {
+        pdfViewerMocks.pendingPagesLoaded.push(dispatchReady);
+      } else {
+        queueMicrotask(dispatchReady);
+      }
     }
   }
 
