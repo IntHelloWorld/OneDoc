@@ -42,13 +42,13 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 构造覆盖以下闭环的 Rust 往返与契约测试并通过：
+- [x] 构造覆盖以下闭环的 Rust 往返与契约测试并通过：
   - **往返一致性**：对已映射角色与正文槽位版心，`bake(effective_profile)` 后调用 `docx_inspector` 反推，所得 `profile` 与 `effective_profile` 在支持字段上完全一致；
   - 前置封面节 `sectPr` 与原生 `word/numbering.xml` 在 Mode A 回写前后保持字节级不变；
   - `save_document_as_dotx_template_inner` 另存后重开，样式修改真实留存于 `.dotx`/`styles.xml` 中；
   - 泄露审查能准确列出固定区字面文本、嵌入图片与第三方自定义属性；
   - Zero-`null` IPC 序列化检查与 Rust 5 层 DAG（零 `L1→L2`）检查通过。
-- [ ] 运行以下验证全绿（Tier 0）：
+- [x] 运行以下验证全绿（Tier 0）：
   - `npm run verify`（含 `INV-1`–`INV-8`）
 
 ---
@@ -57,13 +57,14 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` / `4b12d2e` (landed `--ff-only`) / `-`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`E08-T03` 尚未完成。
-- **Next First Action**：待 `E08-T03` 落地后切出 `task/E08-T04-ooxml-bake-leak-audit` 分支实施。
-- **Decisions**：若后续发现部分样式补丁在 `L1`/`L2` 存在纯 XML 原语复用意愿，严格等独立 `[refactor]` PR 下沉至 `L0 common`，不在本 `[feat]` PR 顺带做跨层大搬迁。
+- **Last Green Command**：`npm run verify` (at `4b12d2e`, Tier 0)
+- **Blocker**：`-`
+- **Next First Action**：Proceed to `E08-T05`.
+- **Decisions**：Implemented `L4 -> L2 -> L1` surgical OOXML typography/table/slot-`sectPr` bake (`template_bake*.rs`), shared-style `Reject`/`SplitDerived`, `basedOn` cascade delta preservation, complex header/footer lock protection, byte-identical cover `sectPr` and `word/numbering.xml` preservation, L1 pure read-only `leak_audit.rs`, Mode B split confirmation (`save_studio_template`), `.odtpl` export (`export_odtpl_template`, Option A built-in preset lookup without editing `presets.rs`), and fixed `save_document_as_dotx_template_inner` (`50 -> 53` IPC parity).
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：根据多模型架构评审终稿拆建任务规格。
+- `2026-12-07`：完成 `E08-T04` 实施并经 `@t04-reviewer` 两轮审查 `APPROVE` 后合入 `main`（`4b12d2e`）；全量 `npm run verify`（`53 == 53` IPC、`test:rust` 186+18、`check:rust` 0 warnings、`INV-1`–`INV-8`）全部通过。
