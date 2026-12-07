@@ -133,6 +133,21 @@ export async function pickDocxFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+export async function pickStudioCompareSourceFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    multiple: false,
+    title: "选择用于 1:1 对比的源 Word 文档 (.docx/.dotx/.doc/.dot)",
+    filters: [
+      {
+        name: "Word 文档与模板",
+        extensions: ["docx", "dotx", "doc", "dot"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export async function pickImageFile(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({

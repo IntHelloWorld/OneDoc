@@ -26,6 +26,7 @@ import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
 import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { TypographyTab } from "./TypographyTab";
+import { useStudioDualCompare } from "./useStudioDualCompare";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
 
@@ -62,6 +63,15 @@ function TemplateStudioOverlayBody() {
     typeof window !== "undefined" ? window.innerWidth >= 1360 : true
   );
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
+  const [compareSourcePath, setCompareSourcePath] = useState<string | null>(
+    () => studio.sourceDocxPath ?? null
+  );
+
+  useEffect(() => {
+    if (studio.sourceDocxPath) {
+      setCompareSourcePath(studio.sourceDocxPath);
+    }
+  }, [studio.sourceDocxPath]);
 
   useEffect(() => {
     const onResize = () => {
@@ -133,6 +143,8 @@ function TemplateStudioOverlayBody() {
     ]
   );
 
+  const dualCompareActive = Boolean(compareSourcePath?.trim());
+
   const preview = useStudioTruthPreview({
     previewDoc,
     effectiveDraft: studio.draft,
@@ -144,6 +156,18 @@ function TemplateStudioOverlayBody() {
       studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
     targetCacheKey,
     docIdentityKey,
+    suspended: dualCompareActive,
+  });
+
+  const dualCompare = useStudioDualCompare({
+    sourceFilePath: compareSourcePath,
+    onChangeSourceFilePath: setCompareSourcePath,
+    effectiveDraft: studio.draft,
+    roleMap: studio.draftRoleMap,
+    headingNumberingMode:
+      studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
+    renderEnginePreference: preview.renderEnginePreference,
+    windowWidth,
   });
 
   const handleOpenWordExtractTab = () => {
@@ -213,7 +237,7 @@ function TemplateStudioOverlayBody() {
             />
           )}
 
-          {/* Center Single-Column Truth Preview */}
+          {/* Center Single-Column Truth Preview or Dual-Truth Compare Canvas */}
           <TemplateStudioPreviewPane
             contentMode={studio.contentMode}
             onChangeContentMode={studio.setContentMode}
@@ -221,6 +245,7 @@ function TemplateStudioOverlayBody() {
             draft={studio.draft}
             docIdentityKey={docIdentityKey}
             preview={preview}
+            dualCompare={dualCompare}
           />
 
           {/* Right Single-Column Property Inspector (drawer below 1120px) */}

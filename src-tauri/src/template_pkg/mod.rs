@@ -35,7 +35,8 @@ pub use payload_limits::{
 };
 pub use sanitizer::{
     extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes, sanitize_dotx_file,
-    sanitize_source_word_bytes, SanitizedDotxShell, SanitizedRel,
+    sanitize_source_word_bytes, sanitize_source_word_bytes_with_mode, SanitizedDotxShell,
+    SanitizedRel,
 };
 pub use shell_hash::compute_shell_hash;
 pub use snapshot_pin::{

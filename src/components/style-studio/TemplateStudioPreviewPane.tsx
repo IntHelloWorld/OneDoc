@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Columns2,
   Eye,
   Loader2,
   RefreshCw,
@@ -29,6 +30,8 @@ import {
   STUDIO_PREVIEW_SPECIMEN_BADGE,
   type StudioPreviewContentMode,
 } from "./studioPreviewDoc";
+import { StudioDualComparePane } from "./StudioDualComparePane";
+import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { useStudioTruthPreview } from "./useStudioTruthPreview";
 import "../docx-preview.css";
 
@@ -39,6 +42,7 @@ export interface TemplateStudioPreviewPaneProps {
   draft: StyleProfile;
   docIdentityKey: string;
   preview: ReturnType<typeof useStudioTruthPreview>;
+  dualCompare?: ReturnType<typeof useStudioDualCompare>;
 }
 
 export function TemplateStudioPreviewPane({
@@ -48,6 +52,7 @@ export function TemplateStudioPreviewPane({
   draft,
   docIdentityKey,
   preview,
+  dualCompare,
 }: TemplateStudioPreviewPaneProps) {
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const { triggerRef, popoverRef, position } =
@@ -99,6 +104,10 @@ export function TemplateStudioPreviewPane({
     preview.approxNaturalSize.width > 0
       ? Math.ceil(preview.approxNaturalSize.width * preview.zoom)
       : undefined;
+
+  if (dualCompare?.active && isTauriRuntime()) {
+    return <StudioDualComparePane compare={dualCompare} />;
+  }
   const approxScaledHeight =
     preview.approxNaturalSize.height > 0
       ? Math.ceil(preview.approxNaturalSize.height * preview.zoom)
@@ -195,6 +204,18 @@ export function TemplateStudioPreviewPane({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {dualCompare && isTauriRuntime() && (
+            <button
+              type="button"
+              data-testid="studio-enter-dual-compare-btn"
+              onClick={() => void dualCompare.handlePickCompareSource()}
+              title="导入 Word 原稿进入 1:1 双真值对照"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] cursor-pointer whitespace-nowrap"
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+              <span>1:1 原稿对比</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={preview.reload}

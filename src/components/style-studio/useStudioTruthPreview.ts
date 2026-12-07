@@ -61,6 +61,7 @@ export interface UseStudioTruthPreviewParams {
   headingNumberingMode?: string;
   targetCacheKey: string;
   docIdentityKey: string;
+  suspended?: boolean;
 }
 
 function clampApproxZoom(value: number): number {
@@ -85,6 +86,7 @@ export function useStudioTruthPreview({
   headingNumberingMode,
   targetCacheKey,
   docIdentityKey,
+  suspended = false,
 }: UseStudioTruthPreviewParams) {
   const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
   const setRenderEnginePreference = useAppStore(
@@ -407,6 +409,10 @@ export function useStudioTruthPreview({
   );
 
   useEffect(() => {
+    if (suspended) {
+      clearDebounce();
+      return;
+    }
     const isDocSwitch = prevDocIdentityRef.current !== docIdentityKey;
     const isReload = prevReloadNonceRef.current !== reloadNonce;
     const isEngineSwitch =
@@ -469,6 +475,7 @@ export function useStudioTruthPreview({
     renderEnginePreference,
     reloadNonce,
     forceApprox,
+    suspended,
     clearDebounce,
     executeTruthRender,
   ]);
@@ -478,10 +485,16 @@ export function useStudioTruthPreview({
 
   // Drive DOM-bound docx-preview fallback AFTER React mounts approxHostRef & approxStagingRef.
   useEffect(() => {
-    if (effectiveMode !== "approx" || !isTauriRuntime()) return;
+    if (suspended || effectiveMode !== "approx" || !isTauriRuntime()) return;
     const gen = renderGenRef.current;
     void executeApproxRender(targetCacheKey, gen);
-  }, [effectiveMode, targetCacheKey, reloadNonce, executeApproxRender]);
+  }, [
+    effectiveMode,
+    targetCacheKey,
+    reloadNonce,
+    suspended,
+    executeApproxRender,
+  ]);
 
   useEffect(() => {
     return () => {

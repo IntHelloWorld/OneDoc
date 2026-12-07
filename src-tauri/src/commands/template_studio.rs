@@ -13,13 +13,16 @@ use super::style::app_templates_dir;
 use crate::common::fs_io::atomic_write;
 use crate::docx_compiler;
 use crate::models::{
-    OdPackagePayload, StudioTemplateSaveRequest, StudioTemplateSaveResult, StyleProfile,
-    TemplateLeakAuditReport, TemplateLeakAuditRequest,
+    OdPackagePayload, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
+    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StudioTemplateSaveRequest,
+    StudioTemplateSaveResult, StyleProfile, TemplateLeakAuditReport, TemplateLeakAuditRequest,
 };
 use crate::od_format;
+use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use crate::style_store;
 use crate::style_store::presets::{preset_gov_gbt9704, preset_modern_report};
 use crate::template_pkg;
+use tauri::{AppHandle, Manager, State};
 
 pub(crate) fn audit_dotx_template_leak_inner(
     templates_dir: &Path,
@@ -532,6 +535,47 @@ pub async fn export_odtpl_template(
     })
     .await
     .map_err(|e| format!("导出 .odtpl 模板任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn open_studio_draft_session(
+    app: AppHandle,
+    render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: OpenStudioDraftSessionRequest,
+) -> Result<StudioDraftSessionInfo, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    render_mgr.bind_app_templates_dir_if_unset(&app)?;
+    render_mgr.bind_app_progress_emitter(&app);
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+    studio_mgr
+        .open_session(&app_data_dir, &render_mgr, request)
+        .await
+}
+
+#[tauri::command]
+pub async fn render_studio_draft_pdf(
+    app: AppHandle,
+    render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: RenderStudioDraftPdfRequest,
+) -> Result<RenderStudioDraftPdfResult, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    render_mgr.bind_app_templates_dir_if_unset(&app)?;
+    render_mgr.bind_app_progress_emitter(&app);
+    studio_mgr.render_draft_pdf(&render_mgr, request).await
+}
+
+#[tauri::command]
+pub async fn close_studio_draft_session(
+    render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    session_id: String,
+) -> Result<bool, String> {
+    studio_mgr.close_session(&render_mgr, &session_id)
 }
 
 #[cfg(test)]

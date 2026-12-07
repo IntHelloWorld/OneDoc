@@ -12,19 +12,19 @@ use crate::models::{
 use crate::template_pkg::{inspect_header_footer_lock, SanitizedDotxShell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SharedStyleConflictStrategy {
+pub enum SharedStyleConflictStrategy {
     Reject,
     SplitDerived,
 }
 
-pub(crate) struct TemplateBakeRequest<'a> {
+pub struct TemplateBakeRequest<'a> {
     pub base_profile: &'a StyleProfile,
     pub effective_profile: &'a StyleProfile,
     pub role_map: &'a DotxRoleMap,
     pub conflict_strategy: SharedStyleConflictStrategy,
 }
 
-pub(crate) struct TemplateBakeOutcome {
+pub struct TemplateBakeOutcome {
     pub updated_role_map: DotxRoleMap,
     pub split_roles: Vec<SharedStyleSplitInfo>,
     pub header_footer_locked: bool,
@@ -155,7 +155,7 @@ pub(super) fn get_typography_spec_mut<'a>(
 /// Surgically bakes `effective_profile` into `shell.styles_xml`, `shell.slot_sect_pr_xml`
 /// (and `shell.sect_pr_xml` only when the body slot owns the trailing section), and simple
 /// headers/footers while strictly preserving cover `prefix_xml` and `word/numbering.xml`.
-pub(crate) fn bake_style_into_shell(
+pub fn bake_style_into_shell(
     shell: &mut SanitizedDotxShell,
     req: &TemplateBakeRequest<'_>,
 ) -> Result<TemplateBakeOutcome, String> {

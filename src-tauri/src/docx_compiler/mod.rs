@@ -33,7 +33,7 @@ pub(crate) use media_renderer::collect_toc_heading_estimates;
 pub use native_shell::{
     compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
     compile_docx_to_file_with_native_shell_and_options, compile_docx_with_native_shell_and_options,
-    NativeShellCompileOptions,
+    compile_docx_with_sanitized_shell_and_options, NativeShellCompileOptions,
 };
 pub(crate) use native_shell::{
     compile_docx_with_native_shell_and_ledger,
@@ -44,7 +44,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-pub(crate) use template_bake::{
+pub use template_bake::{
     bake_style_into_shell, SharedStyleConflictStrategy, TemplateBakeOutcome, TemplateBakeRequest,
 };
 use zip::CompressionMethod;

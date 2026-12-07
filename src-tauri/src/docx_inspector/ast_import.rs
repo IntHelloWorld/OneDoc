@@ -14,14 +14,104 @@ use crate::models::{DocBlock, DocDocument, TextRun};
 use crate::ooxml::package::{parse_document_rels, DocumentRels, DocxPackage, ImageReadOutcome};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use uuid::Uuid;
+
+pub(super) struct ImageFallbackTrace {
+    pub block_id: Option<String>,
+    pub category: &'static str,
+    pub code: &'static str,
+    pub message: String,
+    pub el_idx: usize,
+}
+
+pub(super) struct ImportedDocxTrace {
+    pub doc: DocDocument,
+    pub doc_xml: String,
+    pub elem_count: usize,
+    pub block_to_elem: Vec<(String, &'static str, Option<String>, usize)>,
+    pub merged_table_elems: HashSet<usize>,
+    pub uneven_table_elems: HashSet<usize>,
+    pub elem_to_block_id: HashMap<usize, String>,
+    pub image_fallbacks: Vec<ImageFallbackTrace>,
+    pub toc_entry_count: usize,
+    pub clusters: Vec<super::InferredRoleCluster>,
+    pub used_direct_heading_inference: bool,
+    pub elem_text_preview: HashMap<usize, String>,
+    pub elem_is_table: HashSet<usize>,
+}
+
+fn block_summary_info(block: &DocBlock) -> (&str, &'static str, Option<String>) {
+    match block {
+        DocBlock::Title { id, text } => (id.as_str(), "title", Some(text.clone())),
+        DocBlock::Subtitle { id, text } => (id.as_str(), "subtitle", Some(text.clone())),
+        DocBlock::Heading { id, text, .. } => (id.as_str(), "heading", Some(text.clone())),
+        DocBlock::Paragraph { id, runs, .. } => {
+            let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
+            let preview = joined.trim();
+            (
+                id.as_str(),
+                "paragraph",
+                (!preview.is_empty()).then(|| preview.chars().take(48).collect()),
+            )
+        }
+        DocBlock::List { id, items, .. } => {
+            let first = items
+                .first()
+                .map(|r| r.iter().map(|x| x.text.as_str()).collect::<String>())
+                .unwrap_or_default();
+            (
+                id.as_str(),
+                "list",
+                (!first.trim().is_empty()).then(|| first.trim().chars().take(48).collect()),
+            )
+        }
+        DocBlock::Quote { id, text, .. } => (
+            id.as_str(),
+            "quote",
+            (!text.trim().is_empty()).then(|| text.trim().chars().take(48).collect()),
+        ),
+        DocBlock::CodeBlock { id, language, .. } => (id.as_str(), "code_block", language.clone()),
+        DocBlock::Table {
+            id,
+            caption,
+            headers,
+            ..
+        } => (
+            id.as_str(),
+            "table",
+            caption
+                .clone()
+                .or_else(|| (!headers.is_empty()).then(|| headers.join(" / "))),
+        ),
+        DocBlock::Divider { id, .. } => (id.as_str(), "divider", None),
+        DocBlock::PageBreak { id } => (id.as_str(), "page_break", None),
+        DocBlock::Image {
+            id, caption, alt, ..
+        } => (
+            id.as_str(),
+            "image",
+            caption.clone().or_else(|| alt.clone()),
+        ),
+        DocBlock::Toc { id, title, .. } => (id.as_str(), "toc", title.clone()),
+        DocBlock::SectionBreak { id, label, .. } => (id.as_str(), "section_break", label.clone()),
+    }
+}
+
 pub fn import_docx_to_ast_with_mapping(
     path: &str,
     style_profile_id: &str,
     role_overrides: Option<&HashMap<String, String>>,
 ) -> Result<DocDocument, String> {
+    import_docx_with_trace(path, style_profile_id, role_overrides).map(|t| t.doc)
+}
+
+pub(super) fn import_docx_with_trace(
+    path: &str,
+    style_profile_id: &str,
+    role_overrides: Option<&HashMap<String, String>>,
+) -> Result<ImportedDocxTrace, String> {
     let mut pkg = DocxPackage::open(path)?;
 
     // 1. Read ALL XML parts FIRST under dedicated XML budget (images never starve XML!)
@@ -68,7 +158,7 @@ pub fn import_docx_to_ast_with_mapping(
 
     // 2. Load ONLY images actually referenced by body paragraphs under independent image budget.
     // Oversized, EMF/WMF, or SVG images degrade to placeholder blocks instead of failing import.
-    let mut loaded_images: HashMap<String, LoadedImage> = HashMap::new();
+    let mut loaded_images: HashMap<String, (LoadedImage, &'static str)> = HashMap::new();
     for elem in &parsed_doc.elements {
         if let ParsedBodyElement::Paragraph(p) = elem {
             if let Some(ref img) = p.image {
@@ -76,40 +166,64 @@ pub fn import_docx_to_ast_with_mapping(
                     continue;
                 }
                 let loaded = match rels.images.get(&img.rid) {
-                    None => LoadedImage::Placeholder {
-                        reason: "图片资源缺失未导入".to_string(),
-                    },
+                    None => (
+                        LoadedImage::Placeholder {
+                            reason: "图片资源缺失未导入".to_string(),
+                        },
+                        "MISSING_IMAGE_RESOURCE",
+                    ),
                     Some(zip_path) => match unsupported_ext_kind(zip_path) {
-                        Some(ImageClassification::EmfWmf) => LoadedImage::Placeholder {
-                            reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
-                        },
-                        Some(ImageClassification::Svg) => LoadedImage::Placeholder {
-                            reason: "SVG 图片出于安全策略未导入".to_string(),
-                        },
+                        Some(ImageClassification::EmfWmf) => (
+                            LoadedImage::Placeholder {
+                                reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
+                            },
+                            "UNSUPPORTED_VECTOR_EMF_WMF",
+                        ),
+                        Some(ImageClassification::Svg) => (
+                            LoadedImage::Placeholder {
+                                reason: "SVG 图片出于安全策略未导入".to_string(),
+                            },
+                            "UNSUPPORTED_SVG_IMAGE",
+                        ),
                         _ => match pkg.read_image_bytes(zip_path) {
                             ImageReadOutcome::Ok(bytes) => match classify_image(zip_path, &bytes) {
-                                ImageClassification::Raster(mime) => {
-                                    let b64 = STANDARD.encode(&bytes);
-                                    LoadedImage::DataUri(format!("data:{};base64,{}", mime, b64))
-                                }
-                                ImageClassification::EmfWmf => LoadedImage::Placeholder {
-                                    reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
-                                },
-                                ImageClassification::Svg => LoadedImage::Placeholder {
-                                    reason: "SVG 图片出于安全策略未导入".to_string(),
-                                },
-                                ImageClassification::Unknown => LoadedImage::Placeholder {
-                                    reason: "不支持的图片格式未导入".to_string(),
-                                },
+                                ImageClassification::Raster(mime) => (
+                                    LoadedImage::DataUri(format!(
+                                        "data:{};base64,{}",
+                                        mime,
+                                        STANDARD.encode(&bytes)
+                                    )),
+                                    "",
+                                ),
+                                ImageClassification::EmfWmf => (
+                                    LoadedImage::Placeholder {
+                                        reason: "EMF/WMF 矢量图暂不支持，未导入".to_string(),
+                                    },
+                                    "UNSUPPORTED_VECTOR_EMF_WMF",
+                                ),
+                                ImageClassification::Svg => (
+                                    LoadedImage::Placeholder {
+                                        reason: "SVG 图片出于安全策略未导入".to_string(),
+                                    },
+                                    "UNSUPPORTED_SVG_IMAGE",
+                                ),
+                                ImageClassification::Unknown => (
+                                    LoadedImage::Placeholder {
+                                        reason: "不支持的图片格式未导入".to_string(),
+                                    },
+                                    "UNSUPPORTED_IMAGE_FORMAT",
+                                ),
                             },
-                            ImageReadOutcome::TooLarge(msg) => {
-                                LoadedImage::Placeholder { reason: msg }
-                            }
-                            ImageReadOutcome::Missing | ImageReadOutcome::ReadError => {
+                            ImageReadOutcome::TooLarge(msg) => (
+                                LoadedImage::Placeholder { reason: msg },
+                                "OVERSIZED_IMAGE_FALLBACK",
+                            ),
+                            ImageReadOutcome::Missing | ImageReadOutcome::ReadError => (
                                 LoadedImage::Placeholder {
                                     reason: "图片读取失败未导入".to_string(),
-                                }
-                            }
+                                },
+                                "MISSING_IMAGE_RESOURCE",
+                            ),
                         },
                     },
                 };
@@ -139,19 +253,43 @@ pub fn import_docx_to_ast_with_mapping(
     let mut blocks: Vec<DocBlock> = Vec::new();
     let mut seen_title = false;
     let mut pending_table_caption: Option<(String, Vec<TextRun>, Option<String>)> = None;
+    let mut elem_to_block_id: HashMap<usize, String> = HashMap::new();
+    let mut merged_table_elems: HashSet<usize> = HashSet::new();
+    let mut uneven_table_elems: HashSet<usize> = HashSet::new();
+    let mut image_fallbacks: Vec<ImageFallbackTrace> = Vec::new();
+    let mut toc_entry_count = 0usize;
+    let mut elem_text_preview: HashMap<usize, String> = HashMap::new();
+    let mut elem_is_table: HashSet<usize> = HashSet::new();
 
     for (el_idx, elem) in parsed_doc.elements.iter().enumerate() {
         match elem {
             ParsedBodyElement::Table(tbl) => {
+                elem_is_table.insert(el_idx);
+                if tbl.has_merged_cells {
+                    merged_table_elems.insert(el_idx);
+                }
+                let raw_row_lengths: Vec<usize> = tbl.rows.iter().map(|r| r.cells.len()).collect();
                 let mut rows: Vec<Vec<String>> = tbl
                     .rows
                     .iter()
                     .map(expand_table_row)
                     .filter(|r| !r.is_empty())
                     .collect();
+                let expanded_uneven = rows
+                    .first()
+                    .is_some_and(|hdr| rows.iter().any(|r| r.len() != hdr.len()))
+                    || raw_row_lengths
+                        .first()
+                        .is_some_and(|first| raw_row_lengths.iter().any(|n| n != first));
+                if expanded_uneven {
+                    uneven_table_elems.insert(el_idx);
+                }
                 if !rows.is_empty() {
                     let headers = rows.remove(0);
                     let target_cols = headers.len().max(1);
+                    if !headers.is_empty() {
+                        elem_text_preview.insert(el_idx, headers.join(" | "));
+                    }
                     // Normalize every body row to header column count so merged cells never misalign columns
                     for row in &mut rows {
                         if row.len() < target_cols {
@@ -160,8 +298,10 @@ pub fn import_docx_to_ast_with_mapping(
                             row.truncate(target_cols);
                         }
                     }
+                    let bid = id_alloc.next("t");
+                    elem_to_block_id.insert(el_idx, bid.clone());
                     blocks.push(DocBlock::Table {
-                        id: id_alloc.next("t"),
+                        id: bid,
                         caption: pending_table_caption.take().map(|(text, _, _)| text),
                         headers,
                         rows,
@@ -175,7 +315,11 @@ pub fn import_docx_to_ast_with_mapping(
                 }
             }
             ParsedBodyElement::Paragraph(p) => {
+                if !p.text.trim().is_empty() {
+                    elem_text_preview.insert(el_idx, p.text.trim().to_string());
+                }
                 if p.is_toc_entry {
+                    toc_entry_count += 1;
                     continue;
                 }
 
@@ -186,11 +330,15 @@ pub fn import_docx_to_ast_with_mapping(
                     .map(str::to_string);
 
                 if let Some(ref img) = p.image {
-                    if let Some(loaded) = loaded_images.get(&img.rid) {
+                    if let Some((loaded, code)) = loaded_images.get(&img.rid) {
                         match loaded {
                             LoadedImage::DataUri(data_uri) => {
+                                let bid = id_alloc.next("img");
+                                elem_to_block_id
+                                    .entry(el_idx)
+                                    .or_insert_with(|| bid.clone());
                                 blocks.push(DocBlock::Image {
-                                    id: id_alloc.next("img"),
+                                    id: bid,
                                     src: data_uri.clone(),
                                     alt: img.alt.clone(),
                                     caption: None,
@@ -205,8 +353,19 @@ pub fn import_docx_to_ast_with_mapping(
                                     }
                                     _ => reason.clone(),
                                 };
+                                let bid = id_alloc.next("img");
+                                elem_to_block_id
+                                    .entry(el_idx)
+                                    .or_insert_with(|| bid.clone());
+                                image_fallbacks.push(ImageFallbackTrace {
+                                    block_id: Some(bid.clone()),
+                                    category: "image_fallback",
+                                    code,
+                                    message: reason.clone(),
+                                    el_idx,
+                                });
                                 blocks.push(DocBlock::Image {
-                                    id: id_alloc.next("img"),
+                                    id: bid,
                                     src: String::new(),
                                     alt: Some(alt_label),
                                     caption: None,
@@ -219,9 +378,11 @@ pub fn import_docx_to_ast_with_mapping(
                 }
 
                 if p.is_page_break && p.runs.is_empty() {
-                    blocks.push(DocBlock::PageBreak {
-                        id: id_alloc.next("pb"),
-                    });
+                    let bid = id_alloc.next("pb");
+                    elem_to_block_id
+                        .entry(el_idx)
+                        .or_insert_with(|| bid.clone());
+                    blocks.push(DocBlock::PageBreak { id: bid });
                     continue;
                 }
                 if p.text.is_empty() {
@@ -275,8 +436,12 @@ pub fn import_docx_to_ast_with_mapping(
                         pending_table_caption = Some((p.text.clone(), cap_runs, cap_align));
                         continue;
                     }
+                    let bid = id_alloc.next("p");
+                    elem_to_block_id
+                        .entry(el_idx)
+                        .or_insert_with(|| bid.clone());
                     blocks.push(DocBlock::Paragraph {
-                        id: id_alloc.next("p"),
+                        id: bid,
                         runs: cap_runs,
                         indent: Some(false),
                         align: cap_align,
@@ -297,14 +462,22 @@ pub fn import_docx_to_ast_with_mapping(
                 match effective_role {
                     "title" if !seen_title || overridden_role == Some("title") => {
                         seen_title = true;
+                        let bid = id_alloc.next("ttl");
+                        elem_to_block_id
+                            .entry(el_idx)
+                            .or_insert_with(|| bid.clone());
                         blocks.push(DocBlock::Title {
-                            id: id_alloc.next("ttl"),
+                            id: bid,
                             text: p.text.clone(),
                         });
                     }
                     "subtitle" => {
+                        let bid = id_alloc.next("sub");
+                        elem_to_block_id
+                            .entry(el_idx)
+                            .or_insert_with(|| bid.clone());
                         blocks.push(DocBlock::Subtitle {
-                            id: id_alloc.next("sub"),
+                            id: bid,
                             text: p.text.clone(),
                         });
                     }
@@ -328,8 +501,12 @@ pub fn import_docx_to_ast_with_mapping(
                         } else {
                             None
                         };
+                        let bid = id_alloc.next("s");
+                        elem_to_block_id
+                            .entry(el_idx)
+                            .or_insert_with(|| bid.clone());
                         blocks.push(DocBlock::Heading {
-                            id: id_alloc.next("s"),
+                            id: bid,
                             level: lvl,
                             text: pure_text,
                             num_prefix,
@@ -337,8 +514,12 @@ pub fn import_docx_to_ast_with_mapping(
                         });
                     }
                     "quote" => {
+                        let bid = id_alloc.next("q");
+                        elem_to_block_id
+                            .entry(el_idx)
+                            .or_insert_with(|| bid.clone());
                         blocks.push(DocBlock::Quote {
-                            id: id_alloc.next("q"),
+                            id: bid,
                             title: None,
                             text: p.text.clone(),
                             variant: None,
@@ -348,21 +529,30 @@ pub fn import_docx_to_ast_with_mapping(
                         let body_color = role_spec.map(|s| s.color.as_str()).unwrap_or("#000000");
                         let cleaned_runs = clean_delta_runs(&p.runs, body_color);
                         if p.is_list_item && overridden_role.is_none() {
-                            if let Some(DocBlock::List { ordered, items, .. }) = blocks.last_mut() {
+                            if let Some(DocBlock::List { id, ordered, items }) = blocks.last_mut() {
                                 if *ordered == p.list_ordered {
+                                    elem_to_block_id.entry(el_idx).or_insert_with(|| id.clone());
                                     items.push(cleaned_runs);
                                     continue;
                                 }
                             }
+                            let bid = id_alloc.next("l");
+                            elem_to_block_id
+                                .entry(el_idx)
+                                .or_insert_with(|| bid.clone());
                             blocks.push(DocBlock::List {
-                                id: id_alloc.next("l"),
+                                id: bid,
                                 ordered: p.list_ordered,
                                 items: vec![cleaned_runs],
                             });
                         } else {
                             let target_align = role_spec.map(|s| s.align.as_str());
+                            let bid = id_alloc.next("p");
+                            elem_to_block_id
+                                .entry(el_idx)
+                                .or_insert_with(|| bid.clone());
                             blocks.push(DocBlock::Paragraph {
-                                id: id_alloc.next("p"),
+                                id: bid,
                                 runs: cleaned_runs,
                                 indent: None,
                                 align: clean_delta_align(p.direct_align.as_deref(), target_align),
@@ -391,13 +581,48 @@ pub fn import_docx_to_ast_with_mapping(
         })
         .unwrap_or(title_fallback);
 
-    Ok(DocDocument {
+    let block_meta: HashMap<String, (&'static str, Option<String>)> = blocks
+        .iter()
+        .map(|b| {
+            let (bid, bt, lbl) = block_summary_info(b);
+            (bid.to_string(), (bt, lbl))
+        })
+        .collect();
+    let mut block_to_elem: Vec<(String, &'static str, Option<String>, usize)> = Vec::new();
+    let mut sorted_links: Vec<(usize, String)> = elem_to_block_id
+        .iter()
+        .map(|(&k, v)| (k, v.clone()))
+        .collect();
+    sorted_links.sort_by_key(|(el_idx, _)| *el_idx);
+    for (el_idx, bid) in sorted_links {
+        if let Some((bt, lbl)) = block_meta.get(&bid) {
+            block_to_elem.push((bid, *bt, lbl.clone(), el_idx));
+        }
+    }
+
+    let doc = DocDocument {
         id: format!("doc-{}", &Uuid::new_v4().to_string()[..8]),
         title: doc_title,
         style_profile_id: style_profile_id.to_string(),
         blocks,
         fields: None,
         updated_at: String::new(),
+    };
+
+    Ok(ImportedDocxTrace {
+        doc,
+        doc_xml,
+        elem_count: parsed_doc.elements.len(),
+        block_to_elem,
+        merged_table_elems,
+        uneven_table_elems,
+        elem_to_block_id,
+        image_fallbacks,
+        toc_entry_count,
+        clusters: inference.clusters,
+        used_direct_heading_inference: inference.used_direct_heading_inference,
+        elem_text_preview,
+        elem_is_table,
     })
 }
 

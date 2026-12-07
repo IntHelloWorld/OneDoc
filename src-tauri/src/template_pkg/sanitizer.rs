@@ -352,14 +352,17 @@ pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
 }
 
 pub fn sanitize_source_word_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
+    sanitize_source_word_bytes_with_mode(bytes, SlotExtractionRequest::AutoCompat)
+}
+
+pub fn sanitize_source_word_bytes_with_mode(
+    bytes: &[u8],
+    mode: SlotExtractionRequest,
+) -> Result<SanitizedDotxShell, String> {
     if (bytes.len() as u64) > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
         return Err("安全拦截：源 Word 文档体积超过 32 MiB 上限".to_string());
     }
-    extract_and_sanitize_dotx_bytes_with_limits(
-        bytes,
-        SlotExtractionRequest::AutoCompat,
-        source_docx_zip_limits(),
-    )
+    extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, source_docx_zip_limits())
 }
 
 pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {

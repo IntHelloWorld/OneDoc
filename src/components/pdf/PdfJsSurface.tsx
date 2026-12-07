@@ -16,6 +16,7 @@ import {
   clearSlotDocument,
   createViewerSlot,
   destroyPdfDocument,
+  getSlotViewportPagePosition,
   measureSlotAnchors,
   observeSurfaceContainerResize,
   resolveClickBlockInSlot,
@@ -23,12 +24,14 @@ import {
   restoreStandbyScrollPosition,
   scrollSlotToBlock,
   scrollSlotToPage,
+  scrollSlotToPageRatio,
   waitForViewerVisualReady,
   type PdfFindSummary,
   type PdfJsSurfaceHandle,
   type PdfScrollTargetOptions,
   type PdfSurfaceAnchorMeasurement,
   type PdfSurfaceLoadState,
+  type PdfViewportPagePosition,
   type PdfZoomMode,
   type ViewerSlot,
 } from "./pdfSurfaceHelpers";
@@ -42,6 +45,7 @@ export {
   type PdfScrollTargetOptions,
   type PdfSurfaceAnchorMeasurement,
   type PdfSurfaceLoadState,
+  type PdfViewportPagePosition,
   type PdfZoomMode,
 };
 
@@ -172,6 +176,17 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             slotsRef.current[activeSlotRef.current],
             page,
             opts
+          ),
+        scrollToPageRatio: (page, yRatio, opts) =>
+          scrollSlotToPageRatio(
+            slotsRef.current[activeSlotRef.current],
+            page,
+            yRatio,
+            opts
+          ),
+        getViewportPagePosition: () =>
+          getSlotViewportPagePosition(
+            slotsRef.current[activeSlotRef.current]
           ),
         measureAnchors: () =>
           measureSlotAnchors(

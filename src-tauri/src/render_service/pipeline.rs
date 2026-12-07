@@ -80,7 +80,7 @@ impl RenderServiceInner {
                     }
                 }
             }
-            RenderSourceInput::OdCompiled(_) => None,
+            RenderSourceInput::OdCompiled(_) | RenderSourceInput::PrebuiltDocxBytes { .. } => None,
         };
 
         let templates_dir = self

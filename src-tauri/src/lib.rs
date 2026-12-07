@@ -19,7 +19,7 @@ pub mod workspace;
 
 use commands::template_ops::TemplateEditSessionManager;
 use pi_sidecar::PiSidecarManager;
-use render_service::RenderServiceManager;
+use render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use tauri::Manager;
 use workspace::watcher::WorkspaceWatcherManager;
 
@@ -28,6 +28,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(PiSidecarManager::default())
         .manage(RenderServiceManager::default())
+        .manage(TemplateStudioSessionManager::default())
         .manage(WorkspaceWatcherManager::default())
         .manage(TemplateEditSessionManager::default())
         .plugin(tauri_plugin_dialog::init())
@@ -66,6 +67,9 @@ pub fn run() {
             commands::template_studio::audit_dotx_template_leak,
             commands::template_studio::save_studio_template,
             commands::template_studio::export_odtpl_template,
+            commands::template_studio::open_studio_draft_session,
+            commands::template_studio::render_studio_draft_pdf,
+            commands::template_studio::close_studio_draft_session,
             commands::od::read_od_file,
             commands::od::write_od_file,
             commands::od::create_od_file,
@@ -99,6 +103,8 @@ pub fn run() {
             render_mgr.stop_sync();
             let tpl_edit_mgr = app_handle.state::<TemplateEditSessionManager>();
             tpl_edit_mgr.stop_sync();
+            let studio_mgr = app_handle.state::<TemplateStudioSessionManager>();
+            studio_mgr.stop_sync();
         }
     });
 }

@@ -28,7 +28,7 @@ use crate::ooxml::spec::{
     REL_OFFICE_DOCUMENT, REL_SETTINGS, REL_STYLES, REL_THEME, R_NS, WP_NS, W_NS,
 };
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
-use crate::template_pkg::{sanitize_dotx_bytes, SanitizedRel};
+use crate::template_pkg::{sanitize_dotx_bytes, SanitizedDotxShell, SanitizedRel};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Write};
 use std::path::Path;
@@ -296,10 +296,48 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     options: &NativeShellCompileOptions<'_>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
-    let compression = options.compression;
     let shell = sanitize_dotx_bytes(dotx_bytes)?;
+    compile_docx_with_sanitized_shell_and_ledger_with_options(
+        doc,
+        effective_style,
+        &shell,
+        base_dir,
+        extra_assets,
+        options,
+    )
+}
+
+/// Compiles `doc` into a `.docx` ZIP directly from an already-sanitized shell (supports up to 32 MiB source intake).
+pub fn compile_docx_with_sanitized_shell_and_options(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    shell: &SanitizedDotxShell,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &NativeShellCompileOptions<'_>,
+) -> Result<Vec<u8>, String> {
+    let (bytes, _) = compile_docx_with_sanitized_shell_and_ledger_with_options(
+        doc,
+        effective_style,
+        shell,
+        base_dir,
+        extra_assets,
+        options,
+    )?;
+    Ok(bytes)
+}
+
+pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    shell: &SanitizedDotxShell,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &NativeShellCompileOptions<'_>,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let compression = options.compression;
     let transformed =
-        apply_fixed_zone_fields(&shell, options.field_values, options.field_output_mode)?;
+        apply_fixed_zone_fields(shell, options.field_values, options.field_output_mode)?;
 
     let meta_opt = shell.existing_meta.as_ref();
     let snapshot = meta_opt.map(|m| &m.profile).unwrap_or(effective_style);
@@ -521,7 +559,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     }
 
     let plan = build_slot_assembly_plan(
-        &shell,
+        shell,
         &transformed.prefix_xml,
         &transformed.suffix_xml,
         &body.sections,

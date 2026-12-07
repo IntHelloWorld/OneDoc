@@ -267,6 +267,7 @@ pub(super) struct OdCompileSource {
 pub(super) enum RenderSourceInput {
     ExternalDocx { path: String },
     OdCompiled(Box<OdCompileSource>),
+    PrebuiltDocxBytes { bytes: Vec<u8> },
 }
 
 pub(super) struct ValidatedRenderSpec {
@@ -450,6 +451,18 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             })
             .await
             .map_err(|e| format!("编译 .od 预览 .docx 任务失败: {e}"))?
+        }
+        RenderSourceInput::PrebuiltDocxBytes { bytes } => {
+            let owned_bytes = bytes.clone();
+            tokio::task::spawn_blocking(move || {
+                let sha256 = sha256_hex(&owned_bytes);
+                Ok(PreparedDocx {
+                    bytes: owned_bytes,
+                    sha256,
+                })
+            })
+            .await
+            .map_err(|e| format!("预处理预构建 .docx 字节失败: {e}"))?
         }
     }
 }

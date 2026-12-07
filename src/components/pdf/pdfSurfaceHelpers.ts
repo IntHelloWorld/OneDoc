@@ -41,10 +41,21 @@ export interface PdfSurfaceAnchorMeasurement {
   maxScrollY: number;
 }
 
+export interface PdfViewportPagePosition {
+  page: number;
+  yRatio: number;
+}
+
 export interface PdfJsSurfaceHandle {
   getScrollContainer: () => HTMLDivElement | null;
   scrollToBlock: (blockId: string, opts?: PdfScrollTargetOptions) => boolean;
   scrollToPage: (page: number, opts?: PdfScrollTargetOptions) => boolean;
+  scrollToPageRatio: (
+    page: number,
+    yRatio: number,
+    opts?: PdfScrollTargetOptions
+  ) => boolean;
+  getViewportPagePosition: () => PdfViewportPagePosition | null;
   measureAnchors: () => PdfSurfaceAnchorMeasurement;
 }
 
@@ -407,6 +418,61 @@ export function scrollSlotToPage(
   if (!box) return false;
   scrollSlotToY(slot.containerEl, Math.max(0, box.top - 12), opts);
   return true;
+}
+
+export function scrollSlotToPageRatio(
+  slot: ViewerSlot | null,
+  page: number,
+  yRatio: number,
+  opts?: PdfScrollTargetOptions
+): boolean {
+  if (!slot) return false;
+  const pageEl = findPageElement(slot.viewerEl, page);
+  if (!pageEl) return false;
+  const box = getPageBoxInContainer(slot.containerEl, pageEl);
+  if (!box) return false;
+  const clamped = Number.isFinite(yRatio)
+    ? Math.max(0, Math.min(1, yRatio))
+    : 0;
+  const targetY = Math.max(0, box.top + clamped * box.height - 12);
+  scrollSlotToY(slot.containerEl, targetY, opts);
+  return true;
+}
+
+export function getSlotViewportPagePosition(
+  slot: ViewerSlot | null
+): PdfViewportPagePosition | null {
+  if (!slot) return null;
+  const pages = slot.viewerEl.querySelectorAll<HTMLElement>(".page");
+  if (pages.length === 0) return null;
+  const anchorY = (slot.containerEl.scrollTop || 0) + 12;
+
+  let chosenPage = 1;
+  let chosenBox: { top: number; height: number } | null = null;
+  for (let i = 0; i < pages.length; i += 1) {
+    const pageEl = pages[i];
+    const box = getPageBoxInContainer(slot.containerEl, pageEl);
+    if (!box) continue;
+    const rawNum = Number.parseInt(
+      pageEl.getAttribute("data-page-number") ?? "",
+      10
+    );
+    const pageNum = Number.isFinite(rawNum) && rawNum >= 1 ? rawNum : i + 1;
+    if (chosenBox === null || box.top <= anchorY) {
+      chosenPage = pageNum;
+      chosenBox = box;
+    } else {
+      break;
+    }
+  }
+  if (!chosenBox || chosenBox.height <= 0) {
+    return null;
+  }
+  const yRatio = Math.max(
+    0,
+    Math.min(1, (anchorY - chosenBox.top) / chosenBox.height)
+  );
+  return { page: chosenPage, yRatio };
 }
 
 export function resolveClickBlockInSlot(
