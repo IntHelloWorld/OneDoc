@@ -2,7 +2,7 @@
 
 - **主任务 ID**：`E05`
 - **所属里程碑**：M3
-- **前置依赖**：`E02-T01`（表格合并单元格等纯 AST/编译能力可提前独立启动）、`E02-T06`、`E03`、`E04`（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
+- **前置依赖**：`E02-T01`（表格合并单元格等纯 AST/编译能力可提前独立启动）、`E02-T06`、`E03`、`E04`、`E08`（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 - **展开条件**：按真实用户样本痛点与 M2 反馈**逐项门控拆解**，严禁无需求前置空转；展开单 PR 子任务 `T0Y-*.md` 时同步登记至 [BOARD.md](../../BOARD.md) 并将本主任务改为 `TODO`
 
 ---
@@ -33,8 +33,8 @@
    - ODXML 采用 `<td colspan rowspan>`/`<th ...>`，内部 AST 维持矩形网格 + 稀疏 `cellSpans`（无合并时零 diff，严格兼容 Fixture 09 与 16 不齐行补齐）；`docx_compiler/table_renderer.rs` 生成 `<w:gridSpan>` / `<w:vMerge>` + `<w:cantSplit/>`；`docx_inspector` 保留合并及顺带修复 `src-tauri/src/docx_inspector/ast_import.rs` 中将 `colWidths`/`colAligns`/`headerRuns`/`rowRuns` 全置 `None` 的降维缺陷；更新 `BlockContent`/`BlockInlineEditor`/`docLinter` 并新增 Fixture `21-table-merged-cells.xml`。
 4. **`P4 [feat]` LaTeX → OMML 原生数学公式嵌入（独立 PR，与 Style Studio UI 分离；前置依赖：`E02-T01`）**：
    - 前端引入 `temml`（MIT，Chromium 原生 MathML 画布渲染）+ 未修改的独立包 `mathml2omml`（LGPL-3，严禁魔改并保留开源归因）计算并缓存 `.od` 内 `assets/math/<sha256_16>.omml`；Rust 侧 `quick-xml` 仅白名单放行 `m:*` 与安全 `w:rPr`（严禁 `<!DOCTYPE>`/`<!ENTITY>`）并在 `word/document.xml` 声明 `xmlns:m` 原生嵌入 `<m:oMath>` / `<m:oMathPara>`，保持纯 Rust 零 C/JS 依赖。
-5. **`P5 [feat]` Style Studio 高级版式面板（独立 PR，与 OMML 分离；前置依赖：`E02-T04`, `E02-T06`）**：
-   - 在 `PageAndHeaderTab.tsx` 补齐 `w:docGrid`（含国标 `22×28` 一键预设）、页眉页脚边缘距、`gutter` 装订线、`STYLEREF 1` 动态章眉与斜向水印控件；在 `NumberingAndTableTab.tsx` 补齐 `TableStyleSpec` 其余 4 个字段（`borderColor`/`headerTextColor`/`zebraBg`/`cellPaddingPt`）。
+5. **`P5 [feat]` 模板工作室高级版式面板（独立 PR，与 OMML 分离；前置依赖：`E02-T04`, `E02-T06`, `E08`）**：
+   - 在 `E08` 全屏模板工作室右侧检查器的 `PageAndHeaderTab.tsx` 补齐 `w:docGrid`（含国标 `22×28` 一键预设）、页眉页脚边缘距、`gutter` 装订线、`STYLEREF 1` 动态章眉与斜向水印控件；在 `NumberingAndTableTab.tsx` 补齐 `TableStyleSpec` 其余 4 个字段（`borderColor`/`headerTextColor`/`zebraBg`/`cellPaddingPt`）。
 6. **`P6 [feat]` 本地 `check:fidelity` 语料与 `docx-preview` 4 项定向收口（前置依赖：`E03` LayoutMap）**：
    - 新增开发者脚本 `scripts/check-fidelity.mjs`（`npm run check:fidelity`，不捆绑进无头基础 CI）：统计 8–10 份语料对比本机 Word `LayoutMap` 的总页数一致率与块页码命中率。
    - **严格限额 4 项 `docx-preview` 小补丁**：`parseFont` `eastAsiaTheme`/`hAnsi`、修复 `atLeast` 行距 `min-height`、外部只读 `.docx` `ignoreLastRenderedPageBreak: false`、透传 `experimental` / `renderChanges` / `renderComments`；**`src/lib/paginator/` 保持冻结**；设置页提供可选便携 LibreOffice/WPS 路径探测（绝不打入安装包）。
