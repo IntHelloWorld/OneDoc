@@ -66,3 +66,4 @@
 
 - `2026-12-07`：展开 `E03` 创建任务规格。
 - `2026-12-07`：合入 `main`（`3e57575 [feat] E03-T03: add FieldCacheHints, TOC1..TOC4 styles, and 2-round TOC page convergence`），`npm run verify` 全绿（FE 54/333、Rust 206+18 含 G2 零回归、`check:cycles` 208 0/0、`check:file-size` 552 0 violations、`INV-1..8` PASS）；隔离 Word 16.0 实测 4 页 `BuiltinShell` 与 5 页 `IndependentPage` 封面 `NativeShell` TOC 收敛命中真实页码（`{"h1":2,"h2":3,"h3":4,"h4":4}`），零 `od*` 书签 / `w:dirty` / `w:updateFields` 且两次导出 SHA-256 一致。
+- `2026-12-07`：通过 `E03` **Tier 2** 桌面全链路验收（`.agent-acceptance/2026-12-07-E03/`：`8` 张无损 PNG、`160` 帧录屏、`report.md`、`word-results.json`）：多页 TOC `.od` 两次 `export_docx` SHA-256 100% 一致（`63e19f1d...`）、零 `od*` 书签 / `w:dirty` / `w:updateFields`，Word `16.0` 只读实机打开无需更新域即直接显示 `2`/`3`/`4` 真实页码，外部 `.docx` 修订/批注切换原件零改动且应用 console/IPC 零错误。
