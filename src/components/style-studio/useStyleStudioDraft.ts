@@ -738,6 +738,7 @@ export function useStyleStudioDraft() {
     draftSnippets,
     setDraftSnippets,
     sourceDocxPath,
+    setSourceDocxPath,
     draftRoleMap,
     headerFooterLock,
     setHeaderFooterLock,

@@ -95,7 +95,9 @@ import {
   cloneStyleProfile,
 } from "../../../presets/stylePresets";
 import * as tauriApi from "../../../lib/tauri";
+import type { StudioZoneSelection } from "../../../types/style";
 import type {
+  DocxBodyStructureReport,
   RenderStudioDraftPdfResult,
   StudioDraftSessionInfo,
 } from "../../../types/studioCompare";
@@ -132,45 +134,16 @@ function makeMockSession(
       blocks: Array.from({ length: 20 }, (_, i) =>
         i === 0
           ? { type: "heading" as const, id: "s1", level: 1 as const, text: "第一章 总则" }
-          : {
-              type: "paragraph" as const,
-              id: `p${i}`,
-              runs: [{ text: `正文段落 ${i}` }],
-            }
+          : { type: "paragraph" as const, id: `p${i}`, runs: [{ text: `正文段落 ${i}` }] }
       ),
     },
     conversionDiagnostics: [
-      {
-        code: "MERGED_TABLE_CELLS",
-        severity: "warning",
-        category: "table_merge",
-        message: "检测到正文表格含合并单元格，已规范展开",
-        blockId: "t1",
-        sourceBookmark: "odp2",
-      },
-      {
-        code: "DIRECT_FORMAT_HEADING",
-        severity: "info",
-        category: "direct_heading",
-        message: "部分标题基于直接格式推断识别",
-      },
+      { code: "MERGED_TABLE_CELLS", severity: "warning", category: "table_merge", message: "检测到正文表格含合并单元格，已规范展开", blockId: "t1", sourceBookmark: "odp2" },
+      { code: "DIRECT_FORMAT_HEADING", severity: "info", category: "direct_heading", message: "部分标题基于直接格式推断识别" },
     ],
     anchorMappings: [
-      {
-        sourceAnchorId: "odp0",
-        draftBlockId: "cover",
-        blockType: "title",
-        sourceTopLevelIndex: 0,
-        isPrefixFixed: true,
-      },
-      {
-        sourceAnchorId: "odp1",
-        draftBlockId: "s1",
-        blockType: "heading",
-        label: "第一章 总则",
-        sourceTopLevelIndex: 1,
-        isPrefixFixed: false,
-      },
+      { sourceAnchorId: "odp0", draftBlockId: "cover", blockType: "title", sourceTopLevelIndex: 0, isPrefixFixed: true },
+      { sourceAnchorId: "odp1", draftBlockId: "s1", blockType: "heading", label: "第一章 总则", sourceTopLevelIndex: 1, isPrefixFixed: false },
     ],
     warnings: [],
     ...overrides,
@@ -182,6 +155,8 @@ function DualCompareHarness(props: {
   draftSizePt?: number;
   windowWidth?: number;
   renderPref?: "auto" | "word" | "wps" | "libreOffice";
+  zoneSelection?: StudioZoneSelection;
+  structureReport?: DocxBodyStructureReport | null;
 }) {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   profile.typography.body.sizePt = props.draftSizePt ?? 12;
@@ -191,6 +166,8 @@ function DualCompareHarness(props: {
     effectiveDraft: profile,
     renderEnginePreference: props.renderPref ?? "auto",
     windowWidth: props.windowWidth ?? 1440,
+    zoneSelection: props.zoneSelection,
+    structureReport: props.structureReport,
   });
 
   return <StudioDualComparePane compare={compare} />;
@@ -751,5 +728,48 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
           .textContent
       ).toContain("另存为 .docx")
     );
+  });
+
+  it("mid-group cut boundary anchorBlockId updates effectiveAnchorMappings and drives handlePaneScroll cleanly", async () => {
+    const midSession = makeMockSession({
+      anchorMappings: [
+        { sourceAnchorId: "odp0", draftBlockId: "cover", blockType: "title", sourceTopLevelIndex: 0, isPrefixFixed: true },
+        { sourceAnchorId: "odp1", draftBlockId: "s1", blockType: "paragraph", sourceTopLevelIndex: 1, isPrefixFixed: false },
+        { sourceAnchorId: "odp2", draftBlockId: "p1", blockType: "paragraph", sourceTopLevelIndex: 2, isPrefixFixed: false },
+      ],
+    });
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(midSession);
+    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({ ok: true, pdfPath: "C:\\cache\\left-mid.pdf", cached: true, engine: "word", pages: 4, durationMs: 2 });
+    vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({ sessionId: "ss-test-1", revision: 1, docKey: "studio-draft:ss-test-1", ok: true, cached: false, durationMs: 20, scoped: false, pdfPath: "C:\\cache\\right-mid.pdf", engine: "word", isTruthGrade: true, pages: 3, warnings: [] });
+
+    const srcAnchors = [
+      { blockId: "odp0", page: 1, yRatio: 0.2, interpolated: false },
+      { blockId: "odp1", page: 2, yRatio: 0.1, interpolated: false },
+      { blockId: "odp2", page: 3, yRatio: 0.2, interpolated: false },
+    ];
+    pdfSurfaceMocks.layoutMapByKey.set("studio-src:ss-test-1", { mode: "external", totalPages: 4, anchors: srcAnchors, byBlockId: new Map(srcAnchors.map((a) => [a.blockId, a])) });
+    const draftAnchors = [
+      { blockId: "cover", page: 1, yRatio: 0.2, interpolated: false },
+      { blockId: "p1", page: 2, yRatio: 0.3, interpolated: false },
+    ];
+    pdfSurfaceMocks.layoutMapByKey.set("studio-draft:ss-test-1", { mode: "od", totalPages: 3, anchors: draftAnchors, byBlockId: new Map(draftAnchors.map((a) => [a.blockId, a])) });
+
+    const report: DocxBodyStructureReport = {
+      totalTopLevelChildren: 3,
+      existingSlotChildIndices: [],
+      groups: [{ groupId: "g-0", kind: "content", title: "Merged Section", previewText: "Body", range: { startChildIdx: 0, endChildIdxExclusive: 3 }, childCount: 3, anchorBlockId: "odp0", containsToc: false, hasSectionBreak: false, hasPageBreak: false }],
+      cutBoundaries: [{ cutIdx: 0, allowed: true, anchorBlockId: "odp0" }, { cutIdx: 1, allowed: true, anchorBlockId: "odp1" }, { cutIdx: 2, allowed: true, anchorBlockId: "odp2" }, { cutIdx: 3, allowed: true }],
+      tocNotices: [],
+      fieldsSummary: { totalCount: 0, placeholderKeys: [], docpropertyKeys: [], corePropertyKeys: [], fields: [] },
+      warnings: [],
+    };
+
+    render(<DualCompareHarness sourcePath="C:\\docs\\midcut.docx" zoneSelection={{ mode: "userTopLevelRange", startChildIdx: 2, endChildIdxExclusive: 3 }} structureReport={report} />);
+    await waitFor(() => expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-mid.pdf"));
+
+    // Page 2 holds odp1 (moved into fixed prefix by mid-group cut startChildIdx=2 -> cutBoundaries[2].anchorBlockId="odp2")
+    pdfSurfaceMocks.mockViewportByKey.set("studio-src:ss-test-1", { page: 2, yRatio: 0.55 });
+    fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-src:ss-test-1"));
+    expect(pdfSurfaceMocks.scrollCalls.at(-1)).toEqual({ resetKey: "studio-draft:ss-test-1", page: 2, yRatio: 0.55 });
   });
 });

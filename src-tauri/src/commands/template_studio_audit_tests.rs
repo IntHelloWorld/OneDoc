@@ -376,6 +376,7 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
         serde_json::to_string(&DocxCutBoundary {
             cut_idx: 0,
             allowed: true,
+            anchor_block_id: None,
             disabled_reason: None,
         })
         .unwrap(),

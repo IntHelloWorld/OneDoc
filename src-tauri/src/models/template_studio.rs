@@ -161,6 +161,8 @@ pub struct DocxCutBoundary {
     pub cut_idx: usize,
     pub allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
 }
 

@@ -322,6 +322,7 @@ fn scan_complex_fields_and_tocs(infos: &[BodyChildInfo]) -> (Vec<usize>, Vec<Bod
 
 fn build_cut_boundaries(
     infos: &[BodyChildInfo],
+    child_odp_indices: &[Option<usize>],
     fld_depth_at_cut: &[usize],
     scan: &BookmarkRefScan,
     prunable_ids: &HashSet<String>,
@@ -395,6 +396,10 @@ fn build_cut_boundaries(
         .map(|(cut_idx, disabled_reason)| DocxCutBoundary {
             cut_idx,
             allowed: disabled_reason.is_none(),
+            anchor_block_id: child_odp_indices
+                .get(cut_idx..)
+                .and_then(|tail| tail.iter().flatten().copied().next())
+                .map(|n| format!("odp{n}")),
             disabled_reason,
         })
         .collect()
@@ -706,12 +711,18 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         &scan,
     );
 
-    let cut_boundaries = build_cut_boundaries(&infos, &fld_depth_at_cut, &scan, &prunable_ids);
+    let cut_boundaries = build_cut_boundaries(
+        &infos,
+        &child_odp_indices,
+        &fld_depth_at_cut,
+        &scan,
+        &prunable_ids,
+    );
     let groups = build_groups(&infos, &metas, &fld_depth_at_cut, &toc_spans);
     let toc_notices: Vec<DocxTocNotice> = toc_spans
         .into_iter()
         .map(|range| DocxTocNotice {
-            code: "stale_toc".to_string(),
+            code: "StaleToc".to_string(),
             message: "检测到源文档目录 (TOC)，建议将目录范围纳入正文区，由 OneDoc 自动重建 <od-toc/> 目录并更新页码"
                 .to_string(),
             anchor_block_id: metas[range.start_child_idx..range.end_child_idx_exclusive]

@@ -450,15 +450,34 @@ export function useStudioDualCompare({
       return mappings.map((m) => ({ ...m, isPrefixFixed: false }));
     }
     if (zoneSelection.mode === "userTopLevelRange" && structureReport) {
-      const firstBodyAnchor = structureReport.groups.find(
-        (g) => g.range.startChildIdx >= zoneSelection.startChildIdx && g.anchorBlockId
-      )?.anchorBlockId;
-      const match = firstBodyAnchor?.match(/^odp(\d+)$/);
-      if (match) {
-        const prefixOdpEnd = Number(match[1]);
+      let prefixOdpEnd: number | undefined;
+      const cutAnchor =
+        structureReport.cutBoundaries[zoneSelection.startChildIdx]?.anchorBlockId;
+      const cutMatch = cutAnchor?.match(/^odp(\d+)$/);
+      if (cutMatch) {
+        prefixOdpEnd = Number(cutMatch[1]);
+      } else if (
+        zoneSelection.startChildIdx >= structureReport.totalTopLevelChildren
+      ) {
+        prefixOdpEnd = Number.POSITIVE_INFINITY;
+      } else {
+        const coveringGroup = structureReport.groups.find(
+          (g) =>
+            g.range.endChildIdxExclusive > zoneSelection.startChildIdx &&
+            g.anchorBlockId
+        );
+        const grpMatch = coveringGroup?.anchorBlockId?.match(/^odp(\d+)$/);
+        if (grpMatch && coveringGroup) {
+          prefixOdpEnd =
+            Number(grpMatch[1]) +
+            Math.max(0, zoneSelection.startChildIdx - coveringGroup.range.startChildIdx);
+        }
+      }
+      if (prefixOdpEnd !== undefined) {
+        const threshold = prefixOdpEnd;
         return mappings.map((m) => ({
           ...m,
-          isPrefixFixed: m.sourceTopLevelIndex < prefixOdpEnd,
+          isPrefixFixed: m.sourceTopLevelIndex < threshold,
         }));
       }
     }
@@ -543,7 +562,7 @@ export function useStudioDualCompare({
         prefixLockedPages,
         bodySyncMode,
         manualPair,
-        anchorMappings: session?.anchorMappings,
+        anchorMappings: effectiveAnchorMappings,
         leftLayoutMap,
         rightLayoutMap,
       });
@@ -570,7 +589,7 @@ export function useStudioDualCompare({
       prefixLockedPages,
       rightLayoutMap,
       rightPages,
-      session?.anchorMappings,
+      effectiveAnchorMappings,
     ]
   );
 

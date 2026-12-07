@@ -158,19 +158,34 @@ function TemplateStudioOverlayBody() {
     suspended: dualCompareActive,
   });
 
-  const zoning = useStudioZoning(compareSourcePath);
+  const extractionSourcePath = studio.sourceDocxPath?.trim()
+    ? studio.sourceDocxPath.trim()
+    : null;
+  const isExtractionCompare =
+    Boolean(extractionSourcePath) || studio.studioMode === "create_from_word";
+
+  const handleChangeCompareSource = (nextPath: string | null) => {
+    setCompareSourcePath(nextPath);
+    // Sync换稿 path back into extraction source ONLY in Word-extraction workflows;
+    // visual 1:1 compare in edit_library / tune_active_doc must never hijack saving or audit.
+    if (nextPath && isExtractionCompare) {
+      studio.setSourceDocxPath(nextPath);
+    }
+  };
+
+  const zoning = useStudioZoning(extractionSourcePath);
 
   const dualCompare = useStudioDualCompare({
     sourceFilePath: compareSourcePath,
-    onChangeSourceFilePath: setCompareSourcePath,
+    onChangeSourceFilePath: handleChangeCompareSource,
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
     headingNumberingMode:
       studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
     renderEnginePreference: preview.renderEnginePreference,
     windowWidth,
-    zoneSelection: zoning.zoneSelection,
-    structureReport: zoning.report,
+    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    structureReport: extractionSourcePath ? zoning.report : null,
   });
 
   const handleOpenWordExtractTab = () => {
@@ -251,7 +266,7 @@ function TemplateStudioOverlayBody() {
             docIdentityKey={docIdentityKey}
             preview={preview}
             dualCompare={dualCompare}
-            zoning={zoning}
+            zoning={extractionSourcePath ? zoning : undefined}
           />
 
           {/* Right Single-Column Property Inspector (drawer below 1120px) */}
@@ -468,8 +483,8 @@ function TemplateStudioOverlayBody() {
         intent={studio.leakAuditIntent ?? "inspect"}
         templateId={!studio.isNewDraft ? studio.draft.id : undefined}
         sourceOdPath={previewOdPath ?? undefined}
-        sourceFilePath={compareSourcePath ?? studio.sourceDocxPath}
-        zoneSelection={zoning.zoneSelection}
+        sourceFilePath={extractionSourcePath ?? undefined}
+        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         expectedShellHash={studio.matchedDraftNativeTemplate?.shellHash}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
@@ -513,8 +528,8 @@ function TemplateStudioOverlayBody() {
         }
         sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
         sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
-        sourceFilePath={compareSourcePath ?? studio.sourceDocxPath}
-        zoneSelection={zoning.zoneSelection}
+        sourceFilePath={extractionSourcePath ?? undefined}
+        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}
         defaultApplyToLibrary={true}

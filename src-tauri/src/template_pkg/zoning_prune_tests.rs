@@ -192,11 +192,28 @@ fn inspect_docx_body_structure_aligns_odp_skips_sdt_detects_real_toc_and_cut_rea
 
     // Only 1 real TOC spanning children [2, 4); literal "TOC overview" in child 4 must NOT trigger!
     assert_eq!(report.toc_notices.len(), 1);
-    assert_eq!(report.toc_notices[0].code, "stale_toc");
+    assert_eq!(report.toc_notices[0].code, "StaleToc");
     assert_eq!(report.toc_notices[0].range.start_child_idx, 2);
     assert_eq!(report.toc_notices[0].range.end_child_idx_exclusive, 4);
 
     // odp<n> skips child 0 (<w:sdt>), so child 1 -> odp0, child 2..3 (TOC) -> odp1, child 4 -> odp3, child 5 (<w:tbl>) -> odp4!
+    assert_eq!(
+        report.cut_boundaries[0].anchor_block_id.as_deref(),
+        Some("odp0")
+    );
+    assert_eq!(
+        report.cut_boundaries[1].anchor_block_id.as_deref(),
+        Some("odp0")
+    );
+    assert_eq!(
+        report.cut_boundaries[4].anchor_block_id.as_deref(),
+        Some("odp3")
+    );
+    assert_eq!(
+        report.cut_boundaries[5].anchor_block_id.as_deref(),
+        Some("odp4")
+    );
+    assert_eq!(report.cut_boundaries[6].anchor_block_id, None);
     let toc_group = report.groups.iter().find(|g| g.contains_toc).unwrap();
     assert_eq!(toc_group.anchor_block_id.as_deref(), Some("odp1"));
     let h1_group = report

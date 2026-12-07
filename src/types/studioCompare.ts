@@ -106,6 +106,7 @@ export interface BodyChildRange {
 export interface DocxCutBoundary {
   cutIdx: number;
   allowed: boolean;
+  anchorBlockId?: string;
   disabledReason?: string;
 }
 

@@ -425,3 +425,111 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
     let custom_exported = fs::read(&out_custom).unwrap();
     template_pkg::validate_managed_odtpl_bytes(&custom_exported).unwrap();
 }
+
+#[test]
+fn mode_a_inplace_save_re_zones_shell_from_source_file_and_enforces_cas() {
+    let dir = TempTestDir::new("mode_a_inplace_rezone");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    let ct = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-officedocument.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let doc_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>";
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>";
+    let doc_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>FIXED_COVER_BLOCK</w:t></w:r></w:p><w:p><w:r><w:t>MID_CHAPTER_ONE</w:t></w:r></w:p><w:p><w:r><w:t>TAIL_APPENDIX_BLOCK</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr></w:body></w:document>";
+    let src_bytes = build_zip_bytes(&[
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/document.xml", doc_xml.as_bytes()),
+    ]);
+    let src_path = dir.path().join("source.docx");
+    fs::write(&src_path, &src_bytes).unwrap();
+    let src_str = src_path.to_string_lossy().to_string();
+
+    let mut req1 = default_save_req(None, None, "动态重分区母版", preset_gov_gbt9704());
+    req1.source_file_path = Some(src_str.clone());
+    req1.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: 2,
+    });
+    let res1 = save_studio_template_inner(&templates_dir, req1).unwrap();
+    let shell1 = template_pkg::sanitize_dotx_bytes(
+        &template_pkg::load_dotx_bytes(&templates_dir, &res1.entry.id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(shell1.prefix_xml.contains("FIXED_COVER_BLOCK"));
+    assert!(!shell1.prefix_xml.contains("MID_CHAPTER_ONE"));
+    assert!(shell1.suffix_xml.contains("TAIL_APPENDIX_BLOCK"));
+
+    // Stale CAS revision MUST still reject even when re-zoning with source_file_path
+    let mut bad_cas = default_save_req(
+        Some(res1.entry.id.clone()),
+        Some("rev-stale".to_string()),
+        "动态重分区母版",
+        res1.entry.profile.clone(),
+    );
+    bad_cas.source_file_path = Some(src_str.clone());
+    bad_cas.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 2,
+        end_child_idx_exclusive: 3,
+    });
+    let cas_err = save_studio_template_inner(&templates_dir, bad_cas).unwrap_err();
+    assert!(cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
+
+    // Mode A in-place re-zoning [2, 3) moves MID_CHAPTER_ONE into prefix and clears suffix
+    let mut req2 = default_save_req(
+        Some(res1.entry.id.clone()),
+        res1.entry.template_revision.clone(),
+        "动态重分区母版",
+        res1.entry.profile.clone(),
+    );
+    req2.source_file_path = Some(src_str.clone());
+    req2.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 2,
+        end_child_idx_exclusive: 3,
+    });
+    let res2 = save_studio_template_inner(&templates_dir, req2).unwrap();
+    assert_eq!(res2.entry.id, res1.entry.id);
+    assert_ne!(res2.entry.shell_hash, res1.entry.shell_hash);
+    assert_ne!(res2.entry.template_revision, res1.entry.template_revision);
+
+    let shell2 = template_pkg::sanitize_dotx_bytes(
+        &template_pkg::load_dotx_bytes(&templates_dir, &res2.entry.id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(shell2.existing_item_id, shell1.existing_item_id);
+    assert!(shell2.prefix_xml.contains("FIXED_COVER_BLOCK"));
+    assert!(shell2.prefix_xml.contains("MID_CHAPTER_ONE"));
+    assert!(!shell2.suffix_xml.contains("TAIL_APPENDIX_BLOCK"));
+
+    // Mode A switch to StyleOnly clears fixed zones completely while preserving identity
+    let mut req3 = default_save_req(
+        Some(res2.entry.id.clone()),
+        res2.entry.template_revision.clone(),
+        "动态重分区母版",
+        res2.entry.profile.clone(),
+    );
+    req3.source_file_path = Some(src_str);
+    req3.zone_selection = Some(crate::models::StudioZoneSelection::StyleOnly);
+    let res3 = save_studio_template_inner(&templates_dir, req3).unwrap();
+    assert_eq!(res3.entry.id, res1.entry.id);
+    assert_eq!(
+        res3.entry.slot_meta.as_ref().map(|m| m.kind),
+        Some(crate::models::TemplateSlotKind::StyleOnly)
+    );
+    let shell3 = template_pkg::sanitize_dotx_bytes(
+        &template_pkg::load_dotx_bytes(&templates_dir, &res3.entry.id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(shell3.existing_item_id, shell1.existing_item_id);
+    assert!(shell3.prefix_xml.is_empty());
+    assert!(shell3.suffix_xml.is_empty());
+}

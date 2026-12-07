@@ -507,7 +507,7 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
         },
       ],
       cutBoundaries: [
-        { cutIdx: 0, allowed: true },
+        { cutIdx: 0, allowed: true, anchorBlockId: "odp1" },
         { cutIdx: 1, allowed: false, disabledReason: "Inside table" },
       ],
       tocNotices: [

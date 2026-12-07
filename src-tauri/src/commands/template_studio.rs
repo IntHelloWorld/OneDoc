@@ -7,7 +7,8 @@ mod helpers;
 use self::helpers::{
     bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, build_fresh_dotx_from_profile,
     empty_builtin_audit_report, parse_conflict_strategy, parse_heading_numbering_mode,
-    read_source_file_for_audit, resolve_od_lookup_id, upgrade_od_file_with_embedded_template,
+    read_source_file_for_audit, resolve_next_skeleton, resolve_next_snippets, resolve_od_lookup_id,
+    upgrade_od_file_with_embedded_template,
 };
 use super::style::app_templates_dir;
 use crate::common::fs_io::atomic_write;
@@ -311,9 +312,15 @@ pub(crate) fn save_studio_template_inner(
         None
     };
 
+    let src_file_opt = request
+        .source_file_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let (clean_bytes, entry, outcome) = if request.apply_to_library {
         if let Some(tid) = req_tid {
-            // Mode A in-place update of existing custom template
+            // Mode A in-place update of existing custom template (including re-zoning when sourceFilePath is present)
             let valid_id = template_pkg::validate_template_id(tid)?;
             let exp_rev = request
                 .expected_revision
@@ -333,21 +340,55 @@ pub(crate) fn save_studio_template_inner(
                     template_pkg::verify_disk_template_cas(templates_dir, valid_id, Some(exp_rev))?
                         .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
                 let old_entry = template_pkg::read_dotx_entry_from_bytes(&old_bytes)?;
-                let (clean_bytes, entry, outcome) = bake_existing_shell_bytes(
-                    &old_bytes,
-                    valid_id,
-                    &profile,
-                    None,
-                    request.role_map.as_ref(),
-                    heading_mode.as_deref(),
-                    request.skeleton.clone(),
-                    clear_skeleton,
-                    request.snippets.clone(),
-                    clear_snippets,
-                    false,
-                    None,
-                    conflict_strategy,
-                )?;
+                let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
+                    let old_shell = template_pkg::sanitize_dotx_bytes(&old_bytes)?;
+                    let (_, mut src_shell) = read_source_file_for_audit(
+                        Path::new(src_file),
+                        request.zone_selection.as_ref(),
+                    )?;
+                    src_shell.existing_item_id = old_shell.existing_item_id;
+                    let preserved_skeleton = resolve_next_skeleton(
+                        old_entry.skeleton.clone(),
+                        request.skeleton.clone(),
+                        clear_skeleton,
+                    );
+                    let preserved_snippets = resolve_next_snippets(
+                        old_entry.snippets.clone(),
+                        request.snippets.clone(),
+                        clear_snippets,
+                    );
+                    bake_sanitized_shell_to_dotx(
+                        src_shell,
+                        valid_id,
+                        &profile,
+                        None,
+                        request.role_map.as_ref().or(Some(&old_entry.role_map)),
+                        heading_mode.as_deref(),
+                        preserved_skeleton,
+                        false,
+                        preserved_snippets,
+                        false,
+                        false,
+                        Some(old_entry.source_kind.as_str()),
+                        conflict_strategy,
+                    )?
+                } else {
+                    bake_existing_shell_bytes(
+                        &old_bytes,
+                        valid_id,
+                        &profile,
+                        None,
+                        request.role_map.as_ref(),
+                        heading_mode.as_deref(),
+                        request.skeleton.clone(),
+                        clear_skeleton,
+                        request.snippets.clone(),
+                        clear_snippets,
+                        false,
+                        None,
+                        conflict_strategy,
+                    )?
+                };
                 template_pkg::pin_dotx_snapshot(
                     templates_dir,
                     &old_entry.id,
@@ -367,12 +408,6 @@ pub(crate) fn save_studio_template_inner(
             // Save-as-new template
             let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
             profile.id = minted_id.clone();
-
-            let src_file_opt = request
-                .source_file_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
 
             let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
                 let (_, shell) = read_source_file_for_audit(
