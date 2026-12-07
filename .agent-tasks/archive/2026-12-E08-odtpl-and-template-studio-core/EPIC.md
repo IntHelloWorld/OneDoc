@@ -24,7 +24,7 @@
    - 用 `render_service` + `PdfJsSurface` 单栏真值预览（含三档引擎降级提示）取代旧 HTML `StyleSpecimenPreview` 假样张，落地保存前显式泄露审查与 Mode B 拆分确认流。
 
 ### 明确范围裁剪（留待 `E03` 落地后由 `E09` 与按需 `E05` 承接）
-- **1:1 双栏真值对比、可视化智能划区与保存直达新建 `.od`**：移交 [E09](../E09-template-studio-dual-compare-and-fields/EPIC.md) 在 `E03` `LayoutMap` 落地后一步到位实现，避免一次性过渡跳页代码返工。
+- **1:1 双栏真值对比、可视化智能划区与保存直达新建 `.od`**：移交 `E09` 在 `E03` `LayoutMap` 落地后一步到位实现，避免一次性过渡跳页代码返工。
 - **`L1` 结构化固定区文本视图划词补标（含 `mc:AlternateContent` 双分支成对改写）**：移交 `E09` 后期交付，降低长尾 OOXML 边界回归风险。
 - **高阶版式控件（`docGrid` / 水印 / `STYLEREF`）与正文表达力补强**：留在 `E05` 按需门控池，于 `E08` 工作室右栏检查器之上增量扩展。
 

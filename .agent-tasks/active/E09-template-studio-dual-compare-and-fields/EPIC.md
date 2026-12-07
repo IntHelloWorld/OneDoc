@@ -2,14 +2,14 @@
 
 - **主任务 ID**：`E09`
 - **所属里程碑**：M2 / M3
-- **前置依赖**：[E08](../E08-odtpl-and-template-studio-core/EPIC.md)、[E03](../E03-layout-map-and-sync/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
+- **前置依赖**：[E08](../../archive/2026-12-E08-odtpl-and-template-studio-core/EPIC.md)、[E03](../E03-layout-map-and-sync/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 - **展开条件**：待 `E08` 全屏模板工作室底座与 `E03` `LayoutMap` 书签映射落地后，按实测接口拆建 `T01`–`T04` 规格文件与 `Handoff`，并在 [BOARD.md](../../BOARD.md) 登记子任务行及将本主任务置为 `TODO`
 
 ---
 
 ## 1. 目标与用户价值
 
-在 [E08](../E08-odtpl-and-template-studio-core/EPIC.md) 统一 `.odtpl` 模型与全屏工作台底座、以及 [E03](../E03-layout-map-and-sync/EPIC.md) 打通 `LayoutMap` 精准页锚后，按多模型评审终局方案交付完整的「导入 Word → 1:1 双真值对照划区 → 一键标字段 → 一步新建 `.od` 进入 AI 编辑」端到端闭环：
+在 [E08](../../archive/2026-12-E08-odtpl-and-template-studio-core/EPIC.md) 统一 `.odtpl` 模型与全屏工作台底座、以及 [E03](../E03-layout-map-and-sync/EPIC.md) 打通 `LayoutMap` 精准页锚后，按多模型评审终局方案交付完整的「导入 Word → 1:1 双真值对照划区 → 一键标字段 → 一步新建 `.od` 进入 AI 编辑」端到端闭环：
 1. **1:1 双真值实时对比画布（`P2-A`）**：
    - 明确诚实产品契约：**同引擎下固定区追求像素级保真，正文区核对样式角色映射与实际转换输出**，强制呈现正文转换损耗诊断清单与页数差徽标；
    - 后端落地受控可清理的 `TemplateStudioSessionManager` 草稿渲染会话（不预先入库或建 `.od`）；左栏源 `.docx` 保持零字节改动复用 `RenderCache`（维持 `fields=None`）；
