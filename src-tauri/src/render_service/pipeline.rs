@@ -250,20 +250,13 @@ impl RenderServiceInner {
         session: &mut Option<Box<dyn WorkerSession>>,
         started: Instant,
     ) -> Result<RenderDocxPdfResult, String> {
-        let mut _temp_input_guard: Option<TempFileCleanup> = None;
-        let input_docx_path = if let Some(ref existing) = prepared.existing_path {
-            existing.clone()
-        } else {
-            let bytes = prepared
-                .bytes
-                .as_deref()
-                .ok_or_else(|| "缺少编译后的 .docx 字节".to_string())?;
-            let tmp_in = std::env::temp_dir().join(format!("onedoc_rs_in_{}.docx", Uuid::new_v4()));
-            fs::write(&tmp_in, bytes).map_err(|e| format!("写入临时渲染输入 .docx 失败: {e}"))?;
-            let p = tmp_in.clone();
-            _temp_input_guard = Some(TempFileCleanup(tmp_in));
-            p
-        };
+        let tmp_dir = cache.dir().join("tmp");
+        fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时渲染输入目录失败: {e}"))?;
+        let tmp_in = tmp_dir.join(format!("onedoc_rs_in_{}.docx", Uuid::new_v4()));
+        fs::write(&tmp_in, &prepared.bytes)
+            .map_err(|e| format!("写入临时渲染输入 .docx 失败: {e}"))?;
+        let input_docx_path = tmp_in.clone();
+        let _temp_input_guard = TempFileCleanup(tmp_in);
 
         let staging_pdf =
             std::env::temp_dir().join(format!("onedoc_rs_out_{}.pdf", Uuid::new_v4()));

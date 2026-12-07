@@ -78,6 +78,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
         field_values: Some(&fields),
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let native_bytes = compile_docx_with_native_shell_and_options(
         &doc,
@@ -120,6 +121,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
         field_values: Some(&fields),
         field_output_mode: FieldOutputMode::StaticPlainText,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let static_bytes = compile_docx_with_native_shell_and_options(
         &doc,
@@ -292,6 +294,7 @@ fn t5_inline_sdt_and_hyperlink_fields_native_and_static() {
             field_values: Some(&fields),
             field_output_mode: FieldOutputMode::NativeDocProperty,
             compression: CompressionMethod::Deflated,
+            ..Default::default()
         },
     )
     .expect("compile native inline sdt/hyperlink");
@@ -322,6 +325,7 @@ fn t5_inline_sdt_and_hyperlink_fields_native_and_static() {
             field_values: Some(&fields),
             field_output_mode: FieldOutputMode::StaticPlainText,
             compression: CompressionMethod::Deflated,
+            ..Default::default()
         },
     )
     .expect("compile static inline sdt/hyperlink");

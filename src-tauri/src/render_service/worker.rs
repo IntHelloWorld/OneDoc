@@ -85,6 +85,8 @@ fn run_libreoffice_convert(
     Ok((tmp_guard, generated))
 }
 
+pub(super) const LO_PDF_EXPORT_FILTER: &str = r#"pdf:writer_pdf_Export:{"ExportBookmarks":{"type":"boolean","value":"true"},"ExportBookmarksToPDFDestination":{"type":"boolean","value":"true"}}"#;
+
 fn render_with_libreoffice(
     docx_path: &Path,
     pdf_path: &Path,
@@ -93,7 +95,7 @@ fn render_with_libreoffice(
     let (_tmp_guard, generated) = run_libreoffice_convert(
         docx_path,
         "render_input.docx",
-        "pdf",
+        LO_PDF_EXPORT_FILTER,
         "render_input.pdf",
         timeout_ms,
     )?;

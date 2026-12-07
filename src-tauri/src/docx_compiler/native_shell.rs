@@ -2,6 +2,7 @@ use super::assembler::write_slotted_body_sections_to_writer;
 use super::body_emitter::{
     emit_body_fragment_with_mode, EmissionLedger, EmissionMode, StyleRefContext,
 };
+use super::bookmarks::{inject_preview_bookmarks_into_doc_xml, BookmarkInjectionMode};
 use super::builtin_shell::build_root_rels;
 use super::deliverable_props::build_deliverable_custom_props_xml;
 use super::field_emitter::{apply_fixed_zone_fields, FieldOutputMode};
@@ -266,6 +267,7 @@ pub struct NativeShellCompileOptions<'a> {
     pub field_values: Option<&'a BTreeMap<String, String>>,
     pub field_output_mode: FieldOutputMode,
     pub compression: CompressionMethod,
+    pub bookmark_mode: BookmarkInjectionMode,
 }
 
 impl Default for NativeShellCompileOptions<'_> {
@@ -275,6 +277,7 @@ impl Default for NativeShellCompileOptions<'_> {
             field_values: None,
             field_output_mode: FieldOutputMode::NativeDocProperty,
             compression: CompressionMethod::Deflated,
+            bookmark_mode: BookmarkInjectionMode::Disabled,
         }
     }
 }
@@ -536,7 +539,21 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
         &plan.suffix_elements,
         &plan.trailing_sect_pr,
     )?;
-    let doc_xml = finish_writer(w)?;
+    let raw_doc_xml = finish_writer(w)?;
+    let doc_xml = match options.bookmark_mode {
+        BookmarkInjectionMode::Disabled => raw_doc_xml,
+        BookmarkInjectionMode::Preview => {
+            let base_bm = id_scan.safe_next_bookmark_id();
+            let body_imgs = image_bindings.len() as u64;
+            let start_bm_id =
+                if base_bm.saturating_add(body_imgs) < (i32::MAX as u64).saturating_sub(100_000) {
+                    base_bm.saturating_add(body_imgs)
+                } else {
+                    base_bm
+                };
+            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, &ledger, start_bm_id)?
+        }
+    };
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));
 
     let custom_props_opt = build_deliverable_custom_props_xml(
@@ -601,6 +618,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         field_values: doc_fields,
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression,
+        bookmark_mode: BookmarkInjectionMode::Disabled,
     };
     compile_docx_with_native_shell_and_ledger_with_options(
         doc,

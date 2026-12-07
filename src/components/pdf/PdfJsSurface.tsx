@@ -11,6 +11,7 @@ import {
   PDFViewer,
 } from "pdfjs-dist/web/pdf_viewer.mjs";
 import "pdfjs-dist/web/pdf_viewer.css";
+import { extractLayoutMap, type LayoutMap } from "../../lib/pdf/layoutMap";
 import { isTauriRuntime } from "../../lib/tauri";
 import "./pdf-surface.css";
 
@@ -44,6 +45,9 @@ export interface PdfJsSurfaceProps {
   searchQuery?: string;
   searchNonce?: number;
   searchBackward?: boolean;
+  layoutMapBlockIds?: readonly string[];
+  externalLayoutMap?: boolean;
+  onLayoutMapChange?: (layoutMap: LayoutMap | null) => void;
   onScaleChange?: (scale: number) => void;
   onPagesCountChange?: (pagesCount: number) => void;
   onCurrentPageChange?: (page: number) => void;
@@ -232,6 +236,19 @@ function waitForViewerVisualReady(
   ]);
 }
 
+function buildLayoutExtractOpts(
+  blockIds?: readonly string[],
+  external?: boolean
+) {
+  if (external) {
+    return { mode: "external" as const };
+  }
+  if (blockIds !== undefined) {
+    return { mode: "od" as const, blockIds };
+  }
+  return { mode: "external" as const };
+}
+
 export function PdfJsSurface({
   pdfPath,
   resetKey,
@@ -242,6 +259,9 @@ export function PdfJsSurface({
   searchQuery = "",
   searchNonce = 0,
   searchBackward = false,
+  layoutMapBlockIds,
+  externalLayoutMap,
+  onLayoutMapChange,
   onScaleChange,
   onPagesCountChange,
   onCurrentPageChange,
@@ -259,13 +279,24 @@ export function PdfJsSurface({
   const hasRenderedRef = useRef(false);
   const prevResetKeyRef = useRef<string | undefined>(resetKey);
   const loadGenRef = useRef(0);
+  const layoutGenRef = useRef(0);
   const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
+  const readyPdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const desiredScaleRef = useRef<PdfZoomMode>(scaleMode);
   const prevSearchQueryRef = useRef("");
+  const layoutOptionsRef = useRef({
+    blockIds: layoutMapBlockIds,
+    external: externalLayoutMap,
+  });
+  layoutOptionsRef.current = {
+    blockIds: layoutMapBlockIds,
+    external: externalLayoutMap,
+  };
 
   const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
 
   const callbacksRef = useRef({
+    onLayoutMapChange,
     onScaleChange,
     onPagesCountChange,
     onCurrentPageChange,
@@ -274,6 +305,7 @@ export function PdfJsSurface({
     onFirstVisualReady,
   });
   callbacksRef.current = {
+    onLayoutMapChange,
     onScaleChange,
     onPagesCountChange,
     onCurrentPageChange,
@@ -296,6 +328,8 @@ export function PdfJsSurface({
 
     return () => {
       loadGenRef.current += 1;
+      layoutGenRef.current += 1;
+      readyPdfDocRef.current = null;
       if (loadingTaskRef.current) {
         void loadingTaskRef.current.destroy().catch(() => {});
         loadingTaskRef.current = null;
@@ -316,6 +350,8 @@ export function PdfJsSurface({
 
     if (isCrossDocSwitch) {
       loadGenRef.current += 1;
+      layoutGenRef.current += 1;
+      readyPdfDocRef.current = null;
       if (loadingTaskRef.current) {
         void loadingTaskRef.current.destroy().catch(() => {});
         loadingTaskRef.current = null;
@@ -329,10 +365,13 @@ export function PdfJsSurface({
       prevSearchQueryRef.current = "";
       callbacksRef.current.onPagesCountChange?.(0);
       callbacksRef.current.onCurrentPageChange?.(1);
+      callbacksRef.current.onLayoutMapChange?.(null);
     }
 
     if (!pdfPath) {
       loadGenRef.current += 1;
+      layoutGenRef.current += 1;
+      readyPdfDocRef.current = null;
       if (loadingTaskRef.current) {
         void loadingTaskRef.current.destroy().catch(() => {});
         loadingTaskRef.current = null;
@@ -340,6 +379,7 @@ export function PdfJsSurface({
       clearSlotDocument(slotsRef.current[0]);
       clearSlotDocument(slotsRef.current[1]);
       hasRenderedRef.current = false;
+      callbacksRef.current.onLayoutMapChange?.(null);
       callbacksRef.current.onLoadStateChange?.({
         loading: false,
         updating: false,
@@ -403,10 +443,37 @@ export function PdfJsSurface({
         targetSlot.linkService.setDocument(pdfDoc, null);
         targetSlot.viewer.setDocument(pdfDoc);
 
+        const initialOpts = layoutOptionsRef.current;
+        const shouldExtract = Boolean(callbacksRef.current.onLayoutMapChange);
+        const layoutGen = ++layoutGenRef.current;
+        const initialLayoutPromise = shouldExtract
+          ? extractLayoutMap(
+              pdfDoc,
+              buildLayoutExtractOpts(initialOpts.blockIds, initialOpts.external)
+            ).catch(() => null)
+          : Promise.resolve(null);
+
         await waitForViewerVisualReady(targetSlot, pdfDoc.numPages);
+        let resolvedLayout = await initialLayoutPromise;
         if (cancelled || loadGenRef.current !== gen) {
           clearSlotDocument(targetSlot);
           return;
+        }
+
+        const latestOpts = layoutOptionsRef.current;
+        if (
+          shouldExtract &&
+          (latestOpts.blockIds !== initialOpts.blockIds ||
+            latestOpts.external !== initialOpts.external)
+        ) {
+          resolvedLayout = await extractLayoutMap(
+            pdfDoc,
+            buildLayoutExtractOpts(latestOpts.blockIds, latestOpts.external)
+          ).catch(() => null);
+          if (cancelled || loadGenRef.current !== gen) {
+            clearSlotDocument(targetSlot);
+            return;
+          }
         }
 
         if (useStandby) {
@@ -414,6 +481,7 @@ export function PdfJsSurface({
           targetSlot.containerEl.scrollLeft = savedScrollLeft;
         }
 
+        readyPdfDocRef.current = pdfDoc;
         activeSlotRef.current = targetIdx;
         hasRenderedRef.current = true;
         setActiveSlot(targetIdx);
@@ -427,6 +495,9 @@ export function PdfJsSurface({
           targetSlot.viewer.currentScale > 0
         ) {
           callbacksRef.current.onScaleChange?.(targetSlot.viewer.currentScale);
+        }
+        if (shouldExtract && layoutGenRef.current === layoutGen) {
+          callbacksRef.current.onLayoutMapChange?.(resolvedLayout);
         }
         callbacksRef.current.onLoadStateChange?.({
           loading: false,
@@ -475,6 +546,36 @@ export function PdfJsSurface({
       cancelled = true;
     };
   }, [pdfPath, resetKey, reloadNonce]);
+
+  // Re-extract LayoutMap when block IDs or external mode change for an already-loaded document.
+  useEffect(() => {
+    const pdfDoc = readyPdfDocRef.current;
+    if (!pdfDoc || !callbacksRef.current.onLayoutMapChange) return;
+    const layoutGen = ++layoutGenRef.current;
+    const loadGen = loadGenRef.current;
+    void extractLayoutMap(
+      pdfDoc,
+      buildLayoutExtractOpts(layoutMapBlockIds, externalLayoutMap)
+    )
+      .then((map) => {
+        if (
+          loadGenRef.current === loadGen &&
+          layoutGenRef.current === layoutGen &&
+          readyPdfDocRef.current === pdfDoc
+        ) {
+          callbacksRef.current.onLayoutMapChange?.(map);
+        }
+      })
+      .catch(() => {
+        if (
+          loadGenRef.current === loadGen &&
+          layoutGenRef.current === layoutGen &&
+          readyPdfDocRef.current === pdfDoc
+        ) {
+          callbacksRef.current.onLayoutMapChange?.(null);
+        }
+      });
+  }, [layoutMapBlockIds, externalLayoutMap]);
 
   // Apply zoom/fit-width changes to active viewer and re-fit when becoming visible.
   useEffect(() => {

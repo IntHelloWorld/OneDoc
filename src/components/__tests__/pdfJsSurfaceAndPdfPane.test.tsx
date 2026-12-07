@@ -68,6 +68,7 @@ import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocDocument } from "../../types/document";
 import { LiveOdDocxPreview } from "../canvas/LiveOdDocxPreview";
+import { blockBookmarkName, type LayoutMap } from "../../lib/pdf/layoutMap";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
@@ -491,5 +492,151 @@ describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () =
     } finally {
       rectSpy.mockRestore();
     }
+  });
+
+  it("extracts LayoutMap across standby swaps, blockIds re-extraction, async cancellation, and cross-doc resets", async () => {
+    const b1 = blockBookmarkName("blk-1");
+    const b2 = blockBookmarkName("blk-2");
+    const b3 = blockBookmarkName("blk-3");
+
+    let resolveThird!: (doc: {
+      numPages: number;
+      loadingTask: { destroy: () => Promise<void> };
+    }) => void;
+    const thirdPromise = new Promise<{
+      numPages: number;
+      loadingTask: { destroy: () => Promise<void> };
+    }>((res) => {
+      resolveThird = res;
+    });
+
+    const p0Ref = { num: 1, gen: 0 };
+    const mkDoc = (pages: number, dests: Map<string, unknown[]>) => ({
+      numPages: pages,
+      loadingTask: { destroy: vi.fn(async () => {}) },
+      getOutline: vi.fn(async () => []),
+      getDestinations: vi.fn(async () => dests),
+      getPageIndex: vi.fn(async () => 0),
+      getPage: vi.fn(async () => ({ view: [0, 0, 600, 800] })),
+    });
+
+    pdfViewerMocks.docLoadQueue.push(
+      {
+        promise: Promise.resolve(
+          mkDoc(
+            2,
+            new Map([
+              [b1, [p0Ref, { name: "XYZ" }, 0, 720, null]],
+              [b2, [p0Ref, { name: "XYZ" }, 0, 400, null]],
+            ])
+          )
+        ),
+      },
+      {
+        promise: Promise.resolve(
+          mkDoc(
+            3,
+            new Map([
+              [b1, [p0Ref, { name: "XYZ" }, 0, 700, null]],
+              [b3, [p0Ref, { name: "XYZ" }, 0, 200, null]],
+            ])
+          )
+        ),
+      },
+      { promise: thirdPromise }
+    );
+
+    const emitted: Array<LayoutMap | null> = [];
+    const onLayoutMapChange = vi.fn((m: LayoutMap | null) => {
+      emitted.push(m);
+    });
+
+    const { rerender, unmount } = render(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\v1.pdf"
+          resetKey="doc-a"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1", "blk-2"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+
+    await waitFor(() => {
+      const last = emitted[emitted.length - 1];
+      expect(last?.mode).toBe("od");
+      expect(last?.anchors.map((a) => a.blockId)).toEqual(["blk-1", "blk-2"]);
+    });
+
+    // Re-extract with updated blockIds without reloading PDF document
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\v1.pdf"
+          resetKey="doc-a"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+    await waitFor(() => {
+      const last = emitted[emitted.length - 1];
+      expect(last?.anchors.map((a) => a.blockId)).toEqual(["blk-1"]);
+    });
+    expect(pdfViewerMocks.getDocumentCalls).toHaveLength(1);
+
+    // Standby swap under same resetKey emits updated v2 LayoutMap
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\v2.pdf"
+          resetKey="doc-a"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1", "blk-3"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+    await waitFor(() => {
+      const last = emitted[emitted.length - 1];
+      expect(last?.totalPages).toBe(3);
+      expect(last?.byBlockId.get("blk-3")?.yRatio).toBeCloseTo(0.75, 4);
+    });
+
+    // Start slow third load, then switch resetKey/clear pdfPath before it finishes -> reset to null and ignore stale resolve
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath="C:\\docs\\v3-slow.pdf"
+          resetKey="doc-a"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+    rerender(
+      <div style={{ position: "relative", height: 600 }}>
+        <PdfJsSurface
+          pdfPath={null}
+          resetKey="doc-b"
+          searchQuery=""
+          layoutMapBlockIds={["blk-1"]}
+          onLayoutMapChange={onLayoutMapChange}
+        />
+      </div>
+    );
+    expect(emitted[emitted.length - 1]).toBeNull();
+    const countBeforeStale = emitted.length;
+
+    resolveThird(
+      mkDoc(4, new Map([[b1, [p0Ref, { name: "XYZ" }, 0, 600, null]]]))
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(emitted).toHaveLength(countBeforeStale);
+
+    unmount();
   });
 });

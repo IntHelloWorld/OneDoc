@@ -38,7 +38,7 @@ pub(super) fn build_cache_key_material(
     fields: RenderFieldsMode,
 ) -> String {
     format!(
-        "{}:{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:bm1",
         docx_sha256,
         engine.id_str(),
         engine_version,
@@ -182,7 +182,30 @@ impl RenderCache {
         &self.dir
     }
 
+    fn sweep_stale_tmp_subdir(&self) {
+        let tmp_dir = self.dir.join("tmp");
+        let Ok(tmp_entries) = fs::read_dir(&tmp_dir) else {
+            return;
+        };
+        for entry in tmp_entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age.as_millis() as u64 > STALE_TMP_AGE_MS);
+            if stale {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
     fn evict_locked(&self, protect_key: Option<&str>) {
+        self.sweep_stale_tmp_subdir();
         let Ok(read_dir) = fs::read_dir(&self.dir) else {
             return;
         };

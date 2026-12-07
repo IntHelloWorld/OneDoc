@@ -1,6 +1,8 @@
 mod assembler;
 mod block_emitters;
 mod body_emitter;
+pub mod bookmarks;
+mod bookmarks_package;
 mod builtin_shell;
 mod deliverable_props;
 mod field_emitter;
@@ -20,6 +22,10 @@ mod template_bake_styles;
 
 use crate::models::{DocDocument, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
+pub use bookmarks::{
+    block_bookmark_name, inject_external_docx_paragraph_bookmarks, is_onedoc_block_bookmark_name,
+    strip_od_bookmarks, table_row_bookmark_name, BookmarkInjectionMode, TABLE_ANCHOR_ROW_STRIDE,
+};
 pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
 pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;
 pub use field_emitter::FieldOutputMode;
@@ -40,6 +46,53 @@ pub(crate) use template_bake::{
     bake_style_into_shell, SharedStyleConflictStrategy, TemplateBakeOutcome, TemplateBakeRequest,
 };
 use zip::CompressionMethod;
+
+/// Options controlling built-in shell `.docx` compilation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltinCompileOptions {
+    pub compression: CompressionMethod,
+    pub bookmark_mode: BookmarkInjectionMode,
+}
+
+impl Default for BuiltinCompileOptions {
+    fn default() -> Self {
+        Self {
+            compression: CompressionMethod::Deflated,
+            bookmark_mode: BookmarkInjectionMode::Disabled,
+        }
+    }
+}
+
+pub fn compile_docx_bytes_with_options(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &BuiltinCompileOptions,
+) -> Result<Vec<u8>, String> {
+    let (bytes, _) =
+        compile_docx_with_ledger_and_options(doc, style, base_dir, extra_assets, options)?;
+    Ok(bytes)
+}
+
+pub(crate) fn compile_docx_with_ledger_and_options(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &BuiltinCompileOptions,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    let (body, ledger) =
+        body_emitter::emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
+    let shell = builtin_shell::build_builtin_shell(style, &body)?;
+    let bytes = assembler::assemble_docx_bytes_with_bookmarks(
+        shell,
+        body,
+        options.compression,
+        Some((&ledger, options.bookmark_mode)),
+    )?;
+    Ok((bytes, ledger))
+}
 
 pub fn compile_docx_bytes_with_assets(
     doc: &DocDocument,
@@ -63,9 +116,16 @@ pub fn compile_docx_bytes_with_assets_with_compression(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     compression: CompressionMethod,
 ) -> Result<Vec<u8>, String> {
-    let body = body_emitter::emit_body_fragment(doc, style, base_dir, extra_assets)?;
-    let shell = builtin_shell::build_builtin_shell(style, &body)?;
-    assembler::assemble_docx_bytes(shell, body, compression)
+    compile_docx_bytes_with_options(
+        doc,
+        style,
+        base_dir,
+        extra_assets,
+        &BuiltinCompileOptions {
+            compression,
+            bookmark_mode: BookmarkInjectionMode::Disabled,
+        },
+    )
 }
 
 pub(crate) fn compile_docx_with_ledger(
@@ -74,11 +134,13 @@ pub(crate) fn compile_docx_with_ledger(
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
-    let (body, ledger) =
-        body_emitter::emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
-    let shell = builtin_shell::build_builtin_shell(style, &body)?;
-    let bytes = assembler::assemble_docx_bytes(shell, body, CompressionMethod::Deflated)?;
-    Ok((bytes, ledger))
+    compile_docx_with_ledger_and_options(
+        doc,
+        style,
+        base_dir,
+        extra_assets,
+        &BuiltinCompileOptions::default(),
+    )
 }
 
 pub fn compile_docx_to_file_with_assets(

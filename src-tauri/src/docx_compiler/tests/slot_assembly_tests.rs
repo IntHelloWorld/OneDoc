@@ -486,6 +486,7 @@ fn t1_8section_bid_shell_slot_inheritance_and_anti_bleed() {
         field_values: Some(&fields),
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let compiled =
         compile_docx_with_native_shell_and_options(&doc, &style, &dotx_bytes, None, None, &opts)
@@ -598,6 +599,7 @@ fn t2_21section_textbox_grant_id_inventory_and_mc_fallback() {
         field_values: Some(&fields),
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let compiled = compile_docx_with_native_shell_and_options(
         &doc,

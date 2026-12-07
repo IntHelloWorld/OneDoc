@@ -360,12 +360,14 @@ pub fn export_docx_redline_with_shell_and_options(
         field_values: base_fields_ref,
         field_output_mode: options.field_output_mode,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let prop_compile_opts = NativeShellCompileOptions {
         heading_numbering_override: options.heading_numbering_mode,
         field_values: prop_fields_ref,
         field_output_mode: options.field_output_mode,
         compression: CompressionMethod::Deflated,
+        ..Default::default()
     };
     let (base_bytes, base_ledger) = if let Some(dotx) = native_dotx {
         compile_docx_with_native_shell_and_ledger_with_options(

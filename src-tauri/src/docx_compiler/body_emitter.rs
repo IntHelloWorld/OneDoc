@@ -296,14 +296,3 @@ pub(super) fn emit_body_fragment_with_ledger(
         &EmissionMode::InlineFull,
     )
 }
-
-/// Emits the shell-agnostic `BodyFragment` (section geometries, body elements, images, and counts).
-pub(super) fn emit_body_fragment(
-    doc: &DocDocument,
-    style: &StyleProfile,
-    base_dir: Option<&Path>,
-    extra_assets: Option<&HashMap<String, Vec<u8>>>,
-) -> Result<BodyFragment, String> {
-    let (body, _) = emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
-    Ok(body)
-}

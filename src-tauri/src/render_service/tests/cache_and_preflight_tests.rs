@@ -62,9 +62,33 @@ async fn test_cache_hit_and_external_docx_forces_fields_none_and_rejects_ole2() 
 
     // External .docx must force fields: None even if caller passes Toc.
     let ext_docx = tmp.path().join("external.docx");
-    let mut valid_zip = ZIP_LOCAL_MAGIC.to_vec();
-    valid_zip.extend_from_slice(b"dummy-ooxml-payload");
-    fs::write(&ext_docx, &valid_zip).unwrap();
+    fs::write(&ext_docx, minimal_docx_bytes("ext")).unwrap();
+
+    // Corrupt ZIP header-only external .docx must fail fast during bookmark staging.
+    let bad_zip_docx = tmp.path().join("corrupt-zip.docx");
+    let mut bad_zip = ZIP_LOCAL_MAGIC.to_vec();
+    bad_zip.extend_from_slice(b"dummy-ooxml-payload");
+    fs::write(&bad_zip_docx, &bad_zip).unwrap();
+    let bad_zip_err = mgr
+        .render_docx_pdf(RenderDocxPdfRequest {
+            doc_key: "docx:bad-zip".to_string(),
+            request_id: Some(10),
+            docx_path: Some(bad_zip_docx.to_string_lossy().to_string()),
+            doc: None,
+            style: None,
+            workspace_root: None,
+            od_path: None,
+            native_template_id: None,
+            native_shell_hash: None,
+            heading_numbering_mode: None,
+            markup: None,
+            fields: None,
+            engine: None,
+            timeout_ms: Some(1_000),
+        })
+        .await
+        .unwrap_err();
+    assert!(!bad_zip_err.is_empty());
 
     let ext_res = mgr
         .render_docx_pdf(RenderDocxPdfRequest {

@@ -17,7 +17,7 @@ const SHA256_K = new Uint32Array([
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-export function sha256HexUtf8(input: string): string {
+export function sha256BytesUtf8(input: string): Uint8Array {
   const bytes = new TextEncoder().encode(input);
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
@@ -101,9 +101,22 @@ export function sha256HexUtf8(input: string): string {
     h7 = (h7 + h) >>> 0;
   }
 
-  return [h0, h1, h2, h3, h4, h5, h6, h7]
-    .map((n) => n.toString(16).padStart(8, "0"))
-    .join("");
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  const words = [h0, h1, h2, h3, h4, h5, h6, h7];
+  for (let i = 0; i < 8; i++) {
+    outView.setUint32(i * 4, words[i], false);
+  }
+  return out;
+}
+
+export function sha256HexUtf8(input: string): string {
+  const bytes = sha256BytesUtf8(input);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
 }
 
 /** Canonical JSON serialization with recursively sorted object keys and omitted undefined fields. */

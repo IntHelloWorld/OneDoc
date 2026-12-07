@@ -1,4 +1,5 @@
-use super::body_emitter::{BodyElement, BodyFragment, BodySection};
+use super::body_emitter::{BodyElement, BodyFragment, BodySection, EmissionLedger};
+use super::bookmarks::{inject_preview_bookmarks_into_doc_xml, BookmarkInjectionMode};
 use super::builtin_shell::{
     build_content_types, build_document_rels, build_root_rels, ShellPackage,
 };
@@ -150,11 +151,12 @@ pub(super) fn write_slotted_body_sections_to_writer(
     Ok(())
 }
 
-/// Combines `ShellPackage` and `BodyFragment` into final deterministic `.docx` ZIP bytes.
-pub(super) fn assemble_docx_bytes(
+/// Combines `ShellPackage`, `BodyFragment`, and optional preview bookmark injection into `.docx` ZIP bytes.
+pub(super) fn assemble_docx_bytes_with_bookmarks(
     shell: ShellPackage,
     body: BodyFragment,
     compression: CompressionMethod,
+    bookmark_ctx: Option<(&EmissionLedger, BookmarkInjectionMode)>,
 ) -> Result<Vec<u8>, String> {
     let ShellPackage {
         mut manifest,
@@ -168,7 +170,14 @@ pub(super) fn assemble_docx_bytes(
         image_bindings.push(manifest.add_image(img.bytes, img.ext, img.mime));
     }
 
-    let doc_xml = assemble_document_xml(&body.sections, &section_hf_refs, &image_bindings)?;
+    let raw_doc_xml = assemble_document_xml(&body.sections, &section_hf_refs, &image_bindings)?;
+    let doc_xml = match bookmark_ctx {
+        Some((ledger, BookmarkInjectionMode::Preview)) => {
+            let start_bm_id = (image_bindings.len() as u64).saturating_add(1);
+            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, ledger, start_bm_id)?
+        }
+        _ => raw_doc_xml,
+    };
 
     let buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(buf);

@@ -15,11 +15,26 @@ export interface MockViewerInstance {
   };
 }
 
-export interface QueuedPdfDocLoad {
-  promise: Promise<{
-    numPages: number;
-    loadingTask: { destroy: () => Promise<void> };
+export interface MockPdfDocument {
+  numPages: number;
+  loadingTask: { destroy: () => Promise<void> };
+  getOutline?: () => Promise<Array<Record<string, unknown>> | null>;
+  getDestinations?: () => Promise<
+    Map<string, unknown[]> | Record<string, unknown[]> | null
+  >;
+  getDestination?: (id: string) => Promise<unknown[] | null>;
+  getPageIndex?: (ref: unknown) => Promise<number>;
+  getPage?: (pageNumber: number) => Promise<{
+    view?: number[];
+    getViewport?: (params: { scale: number }) => {
+      height: number;
+      convertToViewportPoint: (x: number, y: number) => [number, number];
+    };
   }>;
+}
+
+export interface QueuedPdfDocLoad {
+  promise: Promise<MockPdfDocument>;
 }
 
 export function createDefaultRenderEnginesStatus() {
@@ -73,6 +88,10 @@ function createPdfViewerMocks() {
       promise: Promise.resolve({
         numPages: 3,
         loadingTask: { destroy: vi.fn(async () => {}) },
+        getOutline: vi.fn(async () => []),
+        getDestinations: vi.fn(async () => new Map()),
+        getPageIndex: vi.fn(async () => 0),
+        getPage: vi.fn(async () => ({ view: [0, 0, 595.28, 841.89] })),
       }),
       destroy: vi.fn(async () => {}),
     };

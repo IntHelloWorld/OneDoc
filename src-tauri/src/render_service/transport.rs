@@ -10,7 +10,9 @@ use super::{
 use crate::common::crypto::sha256_hex;
 use crate::common::fs_io::CREATE_NO_WINDOW;
 use crate::docx_compiler::{
-    compile_docx_bytes_with_assets, compile_docx_with_native_shell_and_ledger,
+    compile_docx_bytes_with_options, compile_docx_with_native_shell_and_ledger_with_options,
+    inject_external_docx_paragraph_bookmarks, BookmarkInjectionMode, BuiltinCompileOptions,
+    FieldOutputMode, NativeShellCompileOptions,
 };
 use crate::models::{DocDocument, StyleProfile};
 use crate::od_format;
@@ -277,8 +279,7 @@ pub(super) struct ValidatedRenderSpec {
 }
 
 pub(super) struct PreparedDocx {
-    pub(super) bytes: Option<Vec<u8>>,
-    pub(super) existing_path: Option<PathBuf>,
+    pub(super) bytes: Vec<u8>,
     pub(super) sha256: String,
 }
 
@@ -364,12 +365,12 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     ));
                 }
                 inspect_docx_file_header(&p)?;
-                let bytes = fs::read(&p).map_err(|e| format!("读取 .docx 失败: {e}"))?;
-                inspect_docx_magic_bytes(&bytes)?;
-                let sha256 = sha256_hex(&bytes);
+                let raw_bytes = fs::read(&p).map_err(|e| format!("读取 .docx 失败: {e}"))?;
+                inspect_docx_magic_bytes(&raw_bytes)?;
+                let staged_bytes = inject_external_docx_paragraph_bookmarks(&raw_bytes)?;
+                let sha256 = sha256_hex(&staged_bytes);
                 Ok(PreparedDocx {
-                    bytes: None,
-                    existing_path: Some(p),
+                    bytes: staged_bytes,
                     sha256,
                 })
             })
@@ -409,25 +410,38 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     .filter(|s| !s.trim().is_empty())
                     .map(Path::new);
                 let bytes = if let Some(dotx_bytes) = native_dotx {
-                    let (compiled, _) = compile_docx_with_native_shell_and_ledger(
+                    let doc_fields = doc_c.fields.as_ref().filter(|m| !m.is_empty());
+                    let compile_opts = NativeShellCompileOptions {
+                        heading_numbering_override: heading_mode_c.as_deref(),
+                        field_values: doc_fields,
+                        field_output_mode: FieldOutputMode::NativeDocProperty,
+                        compression: zip::CompressionMethod::Deflated,
+                        bookmark_mode: BookmarkInjectionMode::Preview,
+                    };
+                    let (compiled, _) = compile_docx_with_native_shell_and_ledger_with_options(
                         &doc_c,
                         &style_c,
                         &dotx_bytes,
-                        heading_mode_c.as_deref(),
                         base_dir,
                         assets_map.as_ref(),
-                        zip::CompressionMethod::Deflated,
+                        &compile_opts,
                     )?;
                     compiled
                 } else {
-                    compile_docx_bytes_with_assets(&doc_c, &style_c, base_dir, assets_map.as_ref())?
+                    let compile_opts = BuiltinCompileOptions {
+                        compression: zip::CompressionMethod::Deflated,
+                        bookmark_mode: BookmarkInjectionMode::Preview,
+                    };
+                    compile_docx_bytes_with_options(
+                        &doc_c,
+                        &style_c,
+                        base_dir,
+                        assets_map.as_ref(),
+                        &compile_opts,
+                    )?
                 };
                 let sha256 = sha256_hex(&bytes);
-                Ok(PreparedDocx {
-                    bytes: Some(bytes),
-                    existing_path: None,
-                    sha256,
-                })
+                Ok(PreparedDocx { bytes, sha256 })
             })
             .await
             .map_err(|e| format!("编译 .od 预览 .docx 任务失败: {e}"))?

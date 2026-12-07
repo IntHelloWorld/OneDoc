@@ -52,6 +52,16 @@ impl ShellIdScan {
                 .saturating_add(1)
         }
     }
+
+    pub(crate) fn safe_next_bookmark_id(&self) -> u64 {
+        let all_max = self.package_max_id();
+        let seeded = if all_max < (i32::MAX as u64).saturating_sub(100_000) {
+            all_max.saturating_add(1)
+        } else {
+            self.max_bookmark_id.saturating_add(1)
+        };
+        seeded.max(1)
+    }
 }
 
 fn parse_nonneg_id(raw: &str) -> Option<u64> {
