@@ -53,14 +53,14 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`coordinator fcf0af85 / swarm:t03-author`
+- **Claimed At**：`2026-12-07T17:50:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/e03-t03-feat-field-cache-hints-toc-convergence` / `9265c7e` / `swarm share`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (`12c1083`)
 - **Blocker**：`-`
-- **Next First Action**：Wait for `E03-T01` landing on `main`, then spawn `t03-author`.
-- **Decisions**：`-`
+- **Next First Action**：Implement `FieldCacheHints`, `pdf_reader::extract_pdf_bookmark_pages`, `docx_compiler` `TOC1..TOC4` & hint/dirty/updateFields control, `render_service/toc_converge.rs` 2-round loop, `export_docx` integration, tests, Word 16.0 TOC check, and specs; pass `npm run verify` + reviewer approval.
+- **Decisions**：Wait for Word 16.0 TOC open/update-fields empirical verification; fallback gracefully to `None` when TOC absent or render engine unavailable; always compile final deliverable deterministically with `BookmarkInjectionMode::Disabled`.
 
 ## 6. 进度日志（追加写）
 

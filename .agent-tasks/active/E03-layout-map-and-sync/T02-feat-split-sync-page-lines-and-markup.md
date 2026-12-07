@@ -45,10 +45,10 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] `src/lib/pdf/__tests__/scrollSync.test.ts` 与 `src/components/__tests__/splitSyncAndMarkup.test.tsx` 全部通过。
-- [ ] `npm run check:cycles`（`0/0`）、`npm run check:file-size`（全文件 `<= 800` 行）及 `npm run verify` 全绿；`src/lib/paginator/` 零改动。
-- [ ] `docs/architecture/FRONTEND_AND_STATE.md` 同步完成。
-- [ ] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向界面验收（产物存 `.agent-acceptance/<YYYY-MM-DD>-E03-T02/`，零 console/IPC 错误）。
+- [x] `src/lib/pdf/__tests__/scrollSync.test.ts` 与 `src/components/__tests__/splitSyncAndMarkup.test.tsx` 全部通过。
+- [x] `npm run check:cycles`（`0/0`）、`npm run check:file-size`（全文件 `<= 800` 行）及 `npm run verify` 全绿；`src/lib/paginator/` 零改动。
+- [x] `docs/architecture/FRONTEND_AND_STATE.md` 同步完成。
+- [x] 完成 **Tier 1** `npm run tauri dev` WebView2 CDP 定向界面验收（产物存 `.agent-acceptance/<YYYY-MM-DD>-E03-T02/`，零 console/IPC 错误）。
 
 ---
 
@@ -56,13 +56,14 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` (`b6e635e`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` + Tier 1 WebView2 CDP (`b6e635e`)
 - **Blocker**：`-`
-- **Next First Action**：Wait for `E03-T01` landing on `main`, then spawn `t02-author`.
-- **Decisions**：`-`
+- **Next First Action**：Wait for `E03-T03` landing, then run Epic `E03` Tier 2 acceptance & archive.
+- **Decisions**：Consume real `src/lib/pdf/layoutMap.ts` exports (`LayoutMap.anchors`, `LayoutMap.byBlockId`, `ResolvedPdfPosition.blockId`, `computePageBreakBoundaries(layoutMap, blockIds)` array) via one single persistent `LiveOdDocxPreview` instance (`layoutMode: "full" | "split-right" | "background"`). Split `PdfJsSurface.tsx` (`582L`) + `pdfSurfaceHelpers.ts` (`542L`).
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E03` 创建任务规格。
+- `2026-12-07`：合入 `main`（`b6e635e feat(e03-t02): upgrade split view bidirectional sync, dashed page lines, stale indicator, and markup toggle`），`npm run verify` 全绿（FE 54/333、cycles 208 0/0、file-size 548 0 violations、Rust 194+18、INV-1..8 PASS）；完成 **Tier 1** `npm run tauri dev` + WebView2 CDP 实机验收（产物存 `.agent-acceptance/2026-12-07-E03-T02/`：`report.md`、`5` 张无损 PNG、`120` 帧录屏、`console.log`）：`split` 双栏（`PagedPreview | LiveOdDocxPreview` + `页面 | 源码` 切换）、`Word 第 2/3 页` 虚线跳页、PDF 点击反跳 `s2`、编辑 `p1` 触发/自动清除 `待同步` 徽章、`.od` 与外部只读 `.docx` `最终状态 / 全部标记` 切换及原件 SHA-256 零篡改全部通过（零应用/IPC 错误）。
