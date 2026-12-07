@@ -221,7 +221,8 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     fireEvent.click(screen.getByRole("button", { name: /保存为模板/ }));
     expect(saveSpy).toHaveBeenCalledTimes(1);
     const req = (saveSpy.mock.calls as unknown[][])[0][0] as import("../../../types/style").SaveAsTemplateRequest;
-    expect(req.includeSkeletonBlocks?.map((b) => b.type)).toEqual(["title", "heading"]);
+    expect(screen.queryByText("测试主标题")).toBeNull();
+    expect(req.includeSkeletonBlocks?.map((b) => b.type)).toEqual(["heading"]);
     expect(req.includeSnippets).toHaveLength(1);
   });
 
@@ -307,6 +308,7 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     );
 
     assertNoLeakedInternalTerms(container);
+    expect(screen.getByText(/通知标题（非标题，保存前请移除）/)).toBeTruthy();
 
     // 1. InsertToolbar snippet popover
     fireEvent.click(screen.getByRole("button", { name: "插入常用内容" }));

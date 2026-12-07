@@ -35,7 +35,7 @@ export function AgentComposer({
   const isAgentRunning = useAppStore((s) => s.isAgentRunning);
   const detachContextFile = useAppStore((s) => s.detachContextFile);
   const clearSelection = useAppStore((s) => s.clearSelection);
-  const setStyleStudioOpen = useAppStore((s) => s.setStyleStudioOpen);
+  const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const activeStyle = useActiveStyle();
 
   useEffect(() => {
@@ -111,8 +111,8 @@ export function AgentComposer({
 
           <button
             type="button"
-            onClick={() => setStyleStudioOpen(true)}
-            title="点击打开样式工作室"
+            onClick={() => openTemplateStudio({ mode: "tune_active_doc" })}
+            title="点击打开模板工作室"
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] max-w-[148px] transition-colors duration-150 cursor-pointer"
           >
             <OneDocAiPrismIcon size={11} variant="plain" />

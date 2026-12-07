@@ -347,8 +347,10 @@ describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () =
     expect(engineText.className).toContain("min-w-0");
     expect(engineBtn.className).toContain("min-w-0");
     expect(engineBtn.className).not.toContain("shrink-0");
-    expect(screen.getByText("提样式").className).toContain("@min-[550px]:inline");
-    expect(screen.getByText("提样式").className).toContain("@min-[980px]:hidden");
+    expect(screen.getByLabelText("制作模板").className).toContain(
+      "whitespace-nowrap"
+    );
+    expect(screen.getByText("制作模板")).toBeTruthy();
     expect(screen.getByLabelText("在 Word 中打开").className).toContain(
       "whitespace-nowrap"
     );

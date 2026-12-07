@@ -17,6 +17,9 @@ import type {
   OdRecoveryDraft,
   OpenFileNodeOptions,
   PendingStyleAnalysis,
+  TemplateStudioContext,
+  TemplateStudioMode,
+  TemplateStudioTab,
   TemplateUpgradeBanner,
   ToastNotice,
 } from "./types";
@@ -27,6 +30,9 @@ export type {
   OdRecoveryDraft,
   OpenFileNodeOptions,
   PendingStyleAnalysis,
+  TemplateStudioContext,
+  TemplateStudioMode,
+  TemplateStudioTab,
   TemplateUpgradeBanner,
   ToastNotice,
 };

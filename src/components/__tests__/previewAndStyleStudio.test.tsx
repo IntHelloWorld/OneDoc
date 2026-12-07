@@ -54,7 +54,7 @@ import {
   resetModalStackForTests,
 } from "../common/ModalDialog";
 import { PagedPreview } from "../preview/PagedPreview";
-import { StyleStudioModal } from "../style-studio/StyleStudioModal";
+import { TemplateStudioOverlay } from "../style-studio/TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -234,7 +234,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
       useAppStore.setState({ styleStudioOpen: false });
     });
 
-    const { container } = render(<StyleStudioModal />);
+    const { container } = render(<TemplateStudioOverlay />);
     expect(container.firstChild).toBeNull();
     expect(getModalStackDepth()).toBe(0);
     expect(renderSpies.styleStudioDraftHookCalls).toBe(0);
@@ -255,9 +255,9 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
       useAppStore.getState().setStyleStudioOpen(true);
     });
 
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("样式工作室")).toBeTruthy();
-    expect(getModalStackDepth()).toBe(1);
+    expect(screen.getByTestId("template-studio-overlay")).toBeTruthy();
+    expect(getModalStackDepth()).toBe(0);
+    expect(screen.getByRole("heading", { name: "模板工作室" })).toBeTruthy();
     expect(renderSpies.styleStudioDraftHookCalls).toBeGreaterThan(0);
 
     act(() => {
@@ -277,7 +277,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     const originalTemplateId = useAppStore.getState().templateSnapshot.id;
     const originalStyleName = useAppStore.getState().effectiveStyle.name;
 
-    render(<StyleStudioModal />);
+    render(<TemplateStudioOverlay />);
 
     // Edit template name in metadata strip and preview a different built-in template
     const nameInput = screen.getByDisplayValue(originalStyleName);
@@ -285,13 +285,18 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     expect((nameInput as HTMLInputElement).value).toBe("未提交临时草稿名称");
 
     // Switch across tabs inside modal
-    fireEvent.click(screen.getByRole("button", { name: "页面与页眉页脚" }));
+    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
     expect(screen.getByText("纸张规格与版心页边距")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "多级编号与表格" }));
+    fireEvent.click(screen.getByRole("tab", { name: "多级编号与表格" }));
     expect(screen.getByText("多级标题自动编号")).toBeTruthy();
 
-    // Press Escape to cancel without applying
+    // Bare Escape on wide viewport never exits Studio (or only closes narrow drawer);
+    // dirty exit requires explicit "返回工作区" -> StudioUnsavedExitDialog confirmation
     fireEvent.keyDown(window, { key: "Escape" });
+    expect(useAppStore.getState().styleStudioOpen).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+    expect(screen.getByText("模板草稿有未保存修改")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并返回工作区" }));
     expect(useAppStore.getState().styleStudioOpen).toBe(false);
     expect(useAppStore.getState().templateSnapshot.id).toBe(originalTemplateId);
     expect(useAppStore.getState().effectiveStyle.name).toBe(originalStyleName);
@@ -317,10 +322,10 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
       });
     });
 
-    render(<StyleStudioModal />);
-    expect(getModalStackDepth()).toBe(1);
+    render(<TemplateStudioOverlay />);
+    expect(getModalStackDepth()).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "多级编号与表格" }));
+    fireEvent.click(screen.getByRole("tab", { name: "多级编号与表格" }));
     const numberingToggle = screen.getByLabelText(
       "启用自动编号"
     ) as HTMLInputElement;
@@ -330,19 +335,19 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
 
     // Clicking apply opens nested layer="confirm" HeadingMigrationDialog
     fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
-    expect(getModalStackDepth()).toBe(2);
+    expect(getModalStackDepth()).toBe(1);
     expect(screen.getByRole("button", { name: "固化编号并应用" })).toBeTruthy();
 
-    // First Escape closes ONLY the confirm dialog; StyleStudioModal remains open
+    // First Escape closes ONLY the confirm dialog; TemplateStudioOverlay remains open
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(getModalStackDepth()).toBe(1);
+    expect(getModalStackDepth()).toBe(0);
     expect(useAppStore.getState().styleStudioOpen).toBe(true);
     expect(screen.queryByRole("button", { name: "固化编号并应用" })).toBeNull();
     expect(useAppStore.getState().effectiveStyle.numbering.enabled).toBe(true);
 
     // Re-trigger confirm and choose "固化编号并应用"
     fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
-    expect(getModalStackDepth()).toBe(2);
+    expect(getModalStackDepth()).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "固化编号并应用" }));
 
     expect(useAppStore.getState().styleStudioOpen).toBe(false);
@@ -402,7 +407,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
       useAppStore.getState().setStyleStudioOpen(true);
     });
 
-    render(<StyleStudioModal />);
+    render(<TemplateStudioOverlay />);
     const select = screen.getByDisplayValue("多倍行距") as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "atLeast" } });
 

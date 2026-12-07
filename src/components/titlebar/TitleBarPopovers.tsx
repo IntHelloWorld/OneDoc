@@ -310,7 +310,7 @@ export function StylePresetPopover({
       >
         <span className="flex items-center gap-2">
           <Palette className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-          <span>打开样式工作室...</span>
+          <span>打开模板工作室...</span>
         </span>
         {overrideCount > 0 && (
           <span className="px-1.5 py-px rounded-full bg-[#EFF6FF] text-[#2563EB] text-[10px] font-mono tabular-nums">
@@ -462,7 +462,7 @@ export function TitleBarOverflowMenu({
         className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
       >
         <Palette className="w-4 h-4 text-[#64748B] shrink-0" strokeWidth={1.5} />
-        <span>样式工作室</span>
+        <span>模板工作室</span>
       </button>
 
       <div className="my-1 border-t border-[rgba(15,23,42,0.06)]" />

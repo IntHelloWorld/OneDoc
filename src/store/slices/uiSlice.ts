@@ -25,6 +25,7 @@ export type UiSlice = Pick<
   | "sidebarTab"
   | "printRequestedNonce"
   | "styleStudioOpen"
+  | "templateStudioContext"
   | "settingsOpen"
   | "renderEnginePreference"
   | "toast"
@@ -33,6 +34,8 @@ export type UiSlice = Pick<
   | "setViewMode"
   | "setZoom"
   | "setStyleStudioOpen"
+  | "openTemplateStudio"
+  | "closeTemplateStudio"
   | "setSettingsOpen"
   | "setRenderEnginePreference"
   | "setSidebarTab"
@@ -59,6 +62,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
     sidebarTab: "files",
     printRequestedNonce: 0,
     styleStudioOpen: false,
+    templateStudioContext: null,
     settingsOpen: false,
     renderEnginePreference: loadRenderEnginePreference(),
     toast: null,
@@ -77,7 +81,23 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
 
   setViewMode: (viewMode) => set({ viewMode }),
   setZoom: (zoom) => set({ zoom: Math.max(0.55, Math.min(1.6, zoom)) }),
-  setStyleStudioOpen: (styleStudioOpen) => set({ styleStudioOpen }),
+  setStyleStudioOpen: (styleStudioOpen) =>
+    set((state) => ({
+      styleStudioOpen,
+      templateStudioContext: styleStudioOpen
+        ? state.templateStudioContext ?? { mode: "tune_active_doc" }
+        : null,
+    })),
+  openTemplateStudio: (context) =>
+    set({
+      styleStudioOpen: true,
+      templateStudioContext: context ?? { mode: "tune_active_doc" },
+    }),
+  closeTemplateStudio: () =>
+    set({
+      styleStudioOpen: false,
+      templateStudioContext: null,
+    }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setRenderEnginePreference: (renderEnginePreference) => {
     persistRenderEnginePreference(renderEnginePreference);

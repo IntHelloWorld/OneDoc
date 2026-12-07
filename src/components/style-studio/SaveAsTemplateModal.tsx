@@ -1,10 +1,15 @@
 import { useMemo, useState } from "react";
 import { BookmarkPlus, Loader2, ShieldCheck, X } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
-import { extractStructureOnlySkeleton } from "../../lib/templatePayload";
+import { extractHeadingOnlySkeleton } from "../../lib/templatePayload";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocBlock } from "../../types/document";
-import { UI_BTN_COBALT_CLS, UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
+import {
+  UI_BTN_COBALT_CLS,
+  UI_BTN_GHOST_CLS,
+  UI_INPUT_CLS,
+  UI_SELECT_CLS,
+} from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 
 function describeBlockOutline(block: DocBlock): string {
@@ -72,9 +77,7 @@ function SaveAsTemplateModalBody() {
   const [category, setCategory] = useState(
     () => templateSnapshot.category || "custom"
   );
-  const [initialMode, setInitialMode] = useState<"none" | "outline" | "pure_text">(
-    "outline"
-  );
+  const [initialMode, setInitialMode] = useState<"none" | "outline">("outline");
   const [inheritSnippets, setInheritSnippets] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -90,10 +93,7 @@ function SaveAsTemplateModalBody() {
 
   const previewBlocks = useMemo(() => {
     if (initialMode === "none") return [];
-    return extractStructureOnlySkeleton(doc.blocks, {
-      includeProseAndTables: initialMode === "pure_text",
-      seedPrefix: "tplskel",
-    });
+    return extractHeadingOnlySkeleton(doc.blocks, "tplskel");
   }, [doc.blocks, initialMode]);
 
   const matchedNative =
@@ -201,7 +201,8 @@ function SaveAsTemplateModalBody() {
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className={UI_INPUT_CLS}
+                  style={{ paddingRight: "2rem" }}
+                  className={UI_SELECT_CLS}
                 >
                   <option value="gov">公文规范</option>
                   <option value="academic">学术论文</option>
@@ -226,7 +227,7 @@ function SaveAsTemplateModalBody() {
 
           <div className="space-y-2">
             <div className="text-[11px] font-medium text-[#475569]">
-              新建时的初始内容（纯文本与表格）
+              新建时的初始大纲（仅保留标题）
             </div>
             <label className="flex items-start gap-2 cursor-pointer">
               <input
@@ -234,22 +235,10 @@ function SaveAsTemplateModalBody() {
                 name="save-as-initial-mode"
                 checked={initialMode === "outline"}
                 onChange={() => setInitialMode("outline")}
-                className="mt-0.5"
+                className="mt-0.5 accent-[#2563EB]"
               />
               <span>
-                仅保留标题与结构纲要（默认脱敏，不包含段落正文、表格和图片）
-              </span>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="save-as-initial-mode"
-                checked={initialMode === "pure_text"}
-                onChange={() => setInitialMode("pure_text")}
-                className="mt-0.5"
-              />
-              <span>
-                附带正文纯文本与表格作为「新建时的初始内容」（仍过滤全部图片与字段值）
+                仅保留 1–4 级标题大纲（默认脱敏，不包含段落正文、表格和图片）
               </span>
             </label>
             <label className="flex items-start gap-2 cursor-pointer">
@@ -258,9 +247,9 @@ function SaveAsTemplateModalBody() {
                 name="save-as-initial-mode"
                 checked={initialMode === "none"}
                 onChange={() => setInitialMode("none")}
-                className="mt-0.5"
+                className="mt-0.5 accent-[#2563EB]"
               />
-              <span>不包含初始正文内容（新建时生成空白示例结构）</span>
+              <span>不包含初始大纲（新建时生成空白示例结构）</span>
             </label>
           </div>
 
@@ -280,7 +269,7 @@ function SaveAsTemplateModalBody() {
           {/* Pre-export structure preview */}
           <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3 space-y-1.5">
             <div className="text-[11px] font-medium text-[#475569]">
-              导出前结构预览（{previewBlocks.length} 个区块）
+              导出前初始大纲预览（{previewBlocks.length} 个标题）
             </div>
             {previewBlocks.length > 0 ? (
               <ul className="max-h-36 overflow-y-auto space-y-1 text-[11px] text-[#334155]">

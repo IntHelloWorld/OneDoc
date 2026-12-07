@@ -56,7 +56,7 @@ export function TitleBar({
 
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
   const setViewMode = useAppStore((s) => s.setViewMode);
-  const setStyleStudioOpen = useAppStore((s) => s.setStyleStudioOpen);
+  const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const setAutoSaveEnabled = useAppStore((s) => s.setAutoSaveEnabled);
   const setSidebarTab = useAppStore((s) => s.setSidebarTab);
@@ -324,14 +324,17 @@ export function TitleBar({
             type="button"
             onClick={() => {
               closeMenu();
-              setStyleStudioOpen(true);
+              openTemplateStudio({
+                mode: isReadOnlyExternal ? "edit_library" : "tune_active_doc",
+                templateId: templateSnapshot.id,
+              });
             }}
             title={
               isReadOnlyExternal
-                ? "点击查看或管理样式工作室"
+                ? "点击查看或管理模板工作室"
                 : overrideCount > 0
-                ? `当前模板：${templateSnapshot.name}（已微调 ${overrideCount} 项，点击打开样式工作室）`
-                : `当前模板：${templateSnapshot.name}（点击打开样式工作室）`
+                ? `当前模板：${templateSnapshot.name}（已微调 ${overrideCount} 项，点击打开模板工作室）`
+                : `当前模板：${templateSnapshot.name}（点击打开模板工作室）`
             }
             className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-medium text-[#0F172A] tabular-nums max-w-[128px] xl:max-w-[184px] cursor-pointer whitespace-nowrap"
           >
@@ -375,7 +378,12 @@ export function TitleBar({
               if (hasEmbeddedOnlyStyle && id === templateSnapshot.id) return;
               switchDocumentTemplate(id);
             }}
-            onOpenStyleStudio={() => setStyleStudioOpen(true)}
+            onOpenStyleStudio={() =>
+              openTemplateStudio({
+                mode: isReadOnlyExternal ? "edit_library" : "tune_active_doc",
+                templateId: templateSnapshot.id,
+              })
+            }
             onSaveAsTemplate={
               !isReadOnlyExternal && !isPlainTextJson
                 ? () => useAppStore.getState().setSaveAsTemplateModalOpen(true)
@@ -526,7 +534,9 @@ export function TitleBar({
                 setSidebarTab("lint");
                 void runDocumentLint();
               }}
-              onOpenStyleStudio={() => setStyleStudioOpen(true)}
+              onOpenStyleStudio={() =>
+                openTemplateStudio({ mode: "edit_library" })
+              }
               onOpenSettings={() => setSettingsOpen(true)}
               onClose={closeMenu}
             />

@@ -35,14 +35,14 @@ export function TypographyTab({
     activeRoleSpec.lineSpacingRule === "atLeast";
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <div className="space-y-3.5">
       {/* Semantic Role Selector List */}
-      <div className="lg:col-span-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] p-2 space-y-0.5">
-        <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#94A3B8] flex items-center justify-between">
+      <div className="rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] p-2 space-y-1">
+        <div className="px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] flex items-center justify-between">
           <span>语义角色</span>
           <span className="tabular-nums">{ROLE_LABELS.length}</span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-0.5">
+        <div className="grid grid-cols-2 gap-1">
           {ROLE_LABELS.map((r) => {
             const spec = draft.typography[r.key];
             const active = role === r.key;
@@ -79,7 +79,7 @@ export function TypographyTab({
       </div>
 
       {/* Role Spec Cards */}
-      <div className="lg:col-span-8 space-y-4">
+      <div className="space-y-3.5">
         {/* Font & Size Card */}
         <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -157,7 +157,7 @@ export function TypographyTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 中文字号快捷选
@@ -228,7 +228,7 @@ export function TypographyTab({
             段落间距与缩进
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 行距模式

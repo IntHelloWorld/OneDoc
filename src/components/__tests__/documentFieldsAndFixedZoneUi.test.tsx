@@ -55,7 +55,7 @@ import type { DotxTemplateEntry } from "../../types/style";
 import { DocumentFieldsForm } from "../canvas/DocumentFieldsForm";
 import { FixedZonePreviewBand } from "../canvas/FixedZonePreviewBand";
 import { DocumentCanvas } from "../canvas/DocumentCanvas";
-import { StyleStudioModal } from "../style-studio/StyleStudioModal";
+import { TemplateStudioOverlay } from "../style-studio/TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -370,7 +370,7 @@ describe("Deliverable C MVP UI: DocumentFieldsForm, FixedZonePreviewBand, Docume
     expect(screen.getByTestId("onedoc-editable-body-divider")).toBeTruthy();
     expect(screen.getByTestId("fixed-zone-suffix-band")).toBeTruthy();
 
-    render(<StyleStudioModal />);
+    render(<TemplateStudioOverlay />);
     expect(
       screen.getByTestId("style-studio-fixed-zone-linkage-notice")
     ).toBeTruthy();

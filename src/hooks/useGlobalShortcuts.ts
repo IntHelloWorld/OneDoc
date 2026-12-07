@@ -14,6 +14,7 @@ export function useGlobalShortcuts(): void {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useAppStore.getState().styleStudioOpen) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
 

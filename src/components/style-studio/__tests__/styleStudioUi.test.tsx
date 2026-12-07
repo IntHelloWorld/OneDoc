@@ -25,7 +25,7 @@ import { DocxConvertModal } from "../../docx/DocxConvertModal";
 import { DocxPreviewChrome } from "../../docx/DocxPreviewChrome";
 import { StyleRoleMappingModal } from "../../docx/StyleRoleMappingModal";
 import { UnsavedChangesModal } from "../../UnsavedChangesModal";
-import { StyleStudioModal } from "../StyleStudioModal";
+import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -97,30 +97,36 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
       });
     });
 
-    const { container } = render(<StyleStudioModal />);
+    const prevInnerWidth = window.innerWidth;
+    window.innerWidth = 1440;
+    try {
+      const { container } = render(<TemplateStudioOverlay />);
 
-    // Header badge uses #EFF6FF soft-blue rounded-lg with 1.5px monoline icon
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.innerHTML).toContain("bg-[#EFF6FF]");
-    expect(dialog.innerHTML).toContain('stroke-width="1.5"');
+      // Header badge uses #EFF6FF soft-blue rounded-lg with 1.5px monoline icon
+      const overlay = screen.getByTestId("template-studio-overlay");
+      expect(overlay.innerHTML).toContain("bg-[#EFF6FF]");
+      expect(overlay.innerHTML).toContain('stroke-width="1.5"');
 
-    // Unified template rail groups
-    expect(
-      screen.getByText(`内置模板 (${BUILTIN_STYLE_PRESETS.length})`)
-    ).toBeTruthy();
-    expect(screen.getByText("本机模板库 (2)")).toBeTruthy();
-    expect(screen.getByText("企业技术白皮书")).toBeTruthy();
-    expect(screen.getByText("年度汇报母版.dotx")).toBeTruthy();
-    expect(screen.getByLabelText("Word 原生母版壳体")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "导入模板" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /导入 \.ods/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /导出 \.ods/ })).toBeNull();
+      // Unified template rail groups
+      expect(
+        screen.getByText(`内置模板 (${BUILTIN_STYLE_PRESETS.length})`)
+      ).toBeTruthy();
+      expect(screen.getByText("本机模板库 (2)")).toBeTruthy();
+      expect(screen.getByText("企业技术白皮书")).toBeTruthy();
+      expect(screen.getByText("年度汇报母版.dotx")).toBeTruthy();
+      expect(screen.getByLabelText("Word 原生母版壳体")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "导入模板" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /导入 \.ods/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /导出 \.ods/ })).toBeNull();
 
-    // Primary CTA uses Luminous Cobalt
-    const applyBtn = screen.getByRole("button", { name: "应用到当前文档" });
-    expect(applyBtn.className).toContain("onedoc-cobalt-cta");
+      // Primary CTA uses Luminous Cobalt
+      const applyBtn = screen.getByRole("button", { name: "应用到当前文档" });
+      expect(applyBtn.className).toContain("onedoc-cobalt-cta");
 
-    assertNoBannedUiTokens(container.innerHTML);
+      assertNoBannedUiTokens(container.innerHTML);
+    } finally {
+      window.innerWidth = prevInnerWidth;
+    }
   });
 
   it("uses 8px controls, generous select right-padding, and circular ColorPickerField swatches for H1/H2/H3", () => {
@@ -129,7 +135,7 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
       useAppStore.setState({ styleStudioOpen: true });
     });
 
-    const { container } = render(<StyleStudioModal />);
+    const { container } = render(<TemplateStudioOverlay />);
 
     // Selects use rounded-lg and generous right-padding for dropdown chevrons
     const lineSpacingSelect = screen.getByDisplayValue("多倍行距") as HTMLSelectElement;
@@ -203,6 +209,8 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
       },
     };
 
+    const prevInnerWidth = window.innerWidth;
+    window.innerWidth = 1440;
     const clearPendingStyleAnalysis = vi.fn(() => {
       useAppStore.setState({ pendingStyleAnalysis: null });
     });
@@ -210,50 +218,58 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
       useAppStore.setState({ pendingDoubleNumbering: null });
     });
 
-    act(() => {
-      useAppStore.setState({
-        styleStudioOpen: true,
-        pendingStyleAnalysis: analysis,
-        pendingDoubleNumbering: dotxDoubleEntry,
-        clearPendingStyleAnalysis,
-        clearPendingDoubleNumbering,
+    try {
+      act(() => {
+        useAppStore.setState({
+          styleStudioOpen: true,
+          pendingStyleAnalysis: { ...analysis, mode: "convert" },
+          pendingDoubleNumbering: dotxDoubleEntry,
+          clearPendingStyleAnalysis,
+          clearPendingDoubleNumbering,
+        });
       });
-    });
 
-    const { container } = render(
-      <>
-        <StyleStudioModal />
-        <StyleRoleMappingModal />
-      </>
-    );
+      const { container } = render(
+        <>
+          <TemplateStudioOverlay />
+          <StyleRoleMappingModal />
+        </>
+      );
 
-    expect(getModalStackDepth()).toBe(3);
-    expect(screen.getByText("样式工作室")).toBeTruthy();
-    expect(
-      screen.getByText("确认样式角色映射 · 提取为模板")
-    ).toBeTruthy();
-    expect(
-      screen.getByText("检测到原生母版标题包含 Word 自动编号")
-    ).toBeTruthy();
-    assertNoBannedUiTokens(container.innerHTML);
+      // Studio runs at z-40 outside ModalDialog stack, so stack depth is 2 (stacked + confirm)
+      expect(getModalStackDepth()).toBe(2);
+      expect(screen.getByRole("heading", { name: "模板工作室" })).toBeTruthy();
+      expect(
+        screen.getByText("确认样式角色映射 · 生成 .od 文档")
+      ).toBeTruthy();
+      expect(
+        screen.getByText("检测到原生母版标题包含 Word 自动编号")
+      ).toBeTruthy();
+      assertNoBannedUiTokens(container.innerHTML);
 
-    // 1st Escape: closes ONLY layer="confirm" (DotxDoubleNumberingDialog)
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(clearPendingDoubleNumbering).toHaveBeenCalledTimes(1);
-    expect(clearPendingStyleAnalysis).not.toHaveBeenCalled();
-    expect(useAppStore.getState().styleStudioOpen).toBe(true);
-    expect(getModalStackDepth()).toBe(2);
+      // 1st Escape: closes ONLY layer="confirm" (DotxDoubleNumberingDialog)
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(clearPendingDoubleNumbering).toHaveBeenCalledTimes(1);
+      expect(clearPendingStyleAnalysis).not.toHaveBeenCalled();
+      expect(useAppStore.getState().styleStudioOpen).toBe(true);
+      expect(getModalStackDepth()).toBe(1);
 
-    // 2nd Escape: closes ONLY layer="stacked" (StyleRoleMappingModal)
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(clearPendingStyleAnalysis).toHaveBeenCalledTimes(1);
-    expect(useAppStore.getState().styleStudioOpen).toBe(true);
-    expect(getModalStackDepth()).toBe(1);
+      // 2nd Escape: closes ONLY layer="stacked" (StyleRoleMappingModal)
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(clearPendingStyleAnalysis).toHaveBeenCalledTimes(1);
+      expect(useAppStore.getState().styleStudioOpen).toBe(true);
+      expect(getModalStackDepth()).toBe(0);
 
-    // 3rd Escape: closes layer="base" (StyleStudioModal)
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(useAppStore.getState().styleStudioOpen).toBe(false);
-    expect(getModalStackDepth()).toBe(0);
+      // 3rd Escape on wide viewport: never closes Studio overlay
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(useAppStore.getState().styleStudioOpen).toBe(true);
+
+      // Clean draft returns directly via "返回工作区"
+      fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+      expect(useAppStore.getState().styleStudioOpen).toBe(false);
+    } finally {
+      window.innerWidth = prevInnerWidth;
+    }
   });
 
   it("aligns DocxPreviewChrome, DocxConvertModal, and UnsavedChangesModal with Cobalt CTAs and zero banned tokens", () => {

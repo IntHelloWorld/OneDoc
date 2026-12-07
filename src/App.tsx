@@ -7,7 +7,7 @@ import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
 import { FileTreeSidebar } from "./components/sidebar/FileTreeSidebar";
 import { SaveAsTemplateModal } from "./components/style-studio/SaveAsTemplateModal";
-import { StyleStudioModal } from "./components/style-studio/StyleStudioModal";
+import { TemplateStudioOverlay } from "./components/style-studio/TemplateStudioOverlay";
 import { TemplateUpgradeDiffModal } from "./components/style-studio/TemplateUpgradeDiffModal";
 import { TitleBar } from "./components/titlebar/TitleBar";
 import { UnsavedChangesModal } from "./components/UnsavedChangesModal";
@@ -102,7 +102,7 @@ export default function App() {
         )}
       </div>
 
-      <StyleStudioModal />
+      <TemplateStudioOverlay />
       <TemplateUpgradeDiffModal />
       <SaveAsTemplateModal />
       <StyleRoleMappingModal />

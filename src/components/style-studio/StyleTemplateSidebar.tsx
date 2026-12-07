@@ -1,12 +1,8 @@
-import { FileText, Hash, Layers, Loader2, Lock, Trash2, Type } from "lucide-react";
+import { Loader2, Lock, Trash2 } from "lucide-react";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
-import type { StudioTab } from "./styleStudioHelpers";
 
 export interface StyleTemplateSidebarProps {
-  tab: StudioTab;
-  onTabChange: (next: StudioTab) => void;
-  overrideCount: number;
   hasEmbeddedSnapshotOnly: boolean;
   templateSnapshot: StyleProfile;
   dotxTemplates: DotxTemplateEntry[];
@@ -18,17 +14,7 @@ export interface StyleTemplateSidebarProps {
   onDeleteDotxTemplate: (templateId: string) => void;
 }
 
-const STUDIO_TABS = [
-  { id: "typography", label: "字体与段落规范", icon: Type },
-  { id: "page", label: "页面与页眉页脚", icon: FileText },
-  { id: "numbering", label: "多级编号与表格", icon: Hash },
-  { id: "content", label: "初始内容与常用内容", icon: Layers },
-] as const;
-
 export function StyleTemplateSidebar({
-  tab,
-  onTabChange,
-  overrideCount,
   hasEmbeddedSnapshotOnly,
   templateSnapshot,
   dotxTemplates,
@@ -138,43 +124,7 @@ export function StyleTemplateSidebar({
   };
 
   return (
-    <aside className="w-62 shrink-0 border-r border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex flex-col overflow-hidden">
-      {/* Inspector Category Switcher */}
-      <div className="p-3 border-b border-[rgba(15,23,42,0.06)] space-y-0.5">
-        <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8] flex items-center justify-between">
-          <span>规范配置分类</span>
-          {overrideCount > 0 && (
-            <span className="text-[10.5px] font-medium text-[#2563EB] tabular-nums">
-              +{overrideCount} 覆写
-            </span>
-          )}
-        </div>
-        {STUDIO_TABS.map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onTabChange(item.id)}
-              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors duration-150 cursor-pointer ${
-                active
-                  ? "bg-[#EEF1F5] text-[#0F172A] font-semibold"
-                  : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5]/70 font-medium"
-              }`}
-            >
-              <Icon
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  active ? "text-[#2563EB]" : "text-[#64748B]"
-                }`}
-                strokeWidth={1.5}
-              />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
+    <aside className="w-60 shrink-0 h-full border-r border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex flex-col overflow-hidden">
       {/* Style Profiles List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
         {hasEmbeddedSnapshotOnly && (
@@ -220,7 +170,7 @@ export function StyleTemplateSidebar({
             })
           ) : (
             <div className="px-2.5 py-2.5 rounded-lg bg-[#F2F4F7]/75 text-[11px] text-[#64748B] leading-relaxed">
-              暂无本机模板，可点击顶部「导入模板」(.odtpl/.dotx/.docx/.doc/.dot) 或「从 .docx 范文提取」添加。
+              暂无本机模板，可点击顶部「导入模板」(.odtpl/.dotx/.docx/.doc/.dot) 或「从 Word 范文提取」添加。
             </div>
           )}
         </div>

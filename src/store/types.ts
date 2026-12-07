@@ -23,10 +23,14 @@ import type {
   DotxTemplateEntry,
   DocxStyleAnalysis,
   SaveAsTemplateRequest,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
   StyleOverrideConflict,
   StyleProfile,
   TemplateEditCopySessionInfo,
   TemplateFieldSchemaDiff,
+  TemplateLeakAuditReport,
+  TemplateLeakAuditRequest,
   TemplateReloadDiff,
   TemplateSkeleton,
   TemplateSnippet,
@@ -70,6 +74,25 @@ export interface PendingStyleAnalysis {
 export interface PendingConvertOutputHint {
   sourcePath: string;
   outputName: string;
+}
+
+export type TemplateStudioMode =
+  | "create_from_word"
+  | "edit_library"
+  | "tune_active_doc";
+
+export type TemplateStudioTab =
+  | "typography"
+  | "page"
+  | "numbering"
+  | "content"
+  | "mapping";
+
+export interface TemplateStudioContext {
+  mode: TemplateStudioMode;
+  templateId?: string;
+  sourceDocxPath?: string;
+  initialTab?: TemplateStudioTab;
 }
 
 export interface OpenFileNodeOptions {
@@ -159,6 +182,7 @@ export interface AppState {
   authFlow: AuthUiState | null;
 
   styleStudioOpen: boolean;
+  templateStudioContext: TemplateStudioContext | null;
   settingsOpen: boolean;
   renderEnginePreference: RenderEnginePreference;
   toast: ToastNotice | null;
@@ -172,6 +196,8 @@ export interface AppState {
   setViewMode: (mode: ViewMode) => void;
   setZoom: (zoom: number) => void;
   setStyleStudioOpen: (open: boolean) => void;
+  openTemplateStudio: (context?: TemplateStudioContext) => void;
+  closeTemplateStudio: () => void;
   setSettingsOpen: (open: boolean) => void;
   setRenderEnginePreference: (pref: RenderEnginePreference) => void;
   setProviderConfig: (cfg: ProviderConfig) => void;
@@ -234,6 +260,22 @@ export interface AppState {
   saveCurrentDocAsDotxTemplate: (
     request: SaveAsTemplateRequest
   ) => Promise<DotxTemplateEntry | null>;
+  auditStudioTemplateLeak: (
+    request: TemplateLeakAuditRequest
+  ) => Promise<TemplateLeakAuditReport | null>;
+  commitStudioTemplateSave: (
+    request: StudioTemplateSaveRequest
+  ) => Promise<
+    | { result: StudioTemplateSaveResult; error?: undefined }
+    | { result: null; error: string }
+  >;
+  exportStudioOdtplTemplate: (params: {
+    templateId: string;
+    defaultName: string;
+    expectedRevision?: string;
+    profileOverride?: StyleProfile;
+    explicitOutputPath?: string;
+  }) => Promise<string | null>;
   insertTemplateSnippet: (snippet: TemplateSnippet) => boolean;
   extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
   startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;

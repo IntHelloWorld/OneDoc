@@ -1,0 +1,369 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  Loader2,
+  RefreshCw,
+  Split,
+  X,
+} from "lucide-react";
+import type { DocBlock } from "../../types/document";
+import type {
+  DocStyleOverrides,
+  DotxRoleMap,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
+  StyleProfile,
+  TemplateSnippet,
+} from "../../types/style";
+import {
+  UI_BTN_COBALT_CLS,
+  UI_BTN_GHOST_CLS,
+  UI_BTN_SECONDARY_CLS,
+  UI_INPUT_CLS,
+} from "../common/FormControls";
+import { ModalDialog } from "../common/ModalDialog";
+
+export interface StudioModeBConfirmModalProps {
+  open: boolean;
+  templateId?: string;
+  expectedRevision?: string;
+  initialName: string;
+  description: string;
+  category: string;
+  effectiveProfile: StyleProfile;
+  roleMap?: DotxRoleMap;
+  headingNumberingMode?: "native" | "suppress" | "none";
+  skeletonBlocks: readonly DocBlock[];
+  snippets: readonly TemplateSnippet[];
+  hasStructuralChanges: boolean;
+  isBuiltinSource: boolean;
+  isNewDraft: boolean;
+  canUpgradeCurrentDoc: boolean;
+  activeOdPath?: string | null;
+  sourceNativeTemplateId?: string;
+  sourceNativeShellHash?: string;
+  nextDocOverrides?: DocStyleOverrides;
+  defaultApplyToLibrary: boolean;
+  defaultUpgradeCurrentDoc: boolean;
+  onCommitSave: (
+    request: StudioTemplateSaveRequest
+  ) => Promise<
+    | { result: StudioTemplateSaveResult; error?: undefined }
+    | { result: null; error: string }
+  >;
+  onRefreshLibrary: () => Promise<void>;
+  onSaveSuccess: (result: StudioTemplateSaveResult) => void;
+  onClose: () => void;
+}
+
+export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
+  if (!props.open) return null;
+  return <StudioModeBConfirmModalBody {...props} />;
+}
+
+function StudioModeBConfirmModalBody({
+  templateId,
+  expectedRevision,
+  initialName,
+  description,
+  category,
+  effectiveProfile,
+  roleMap,
+  headingNumberingMode,
+  skeletonBlocks,
+  snippets,
+  hasStructuralChanges,
+  isBuiltinSource,
+  isNewDraft,
+  canUpgradeCurrentDoc,
+  activeOdPath,
+  sourceNativeTemplateId,
+  sourceNativeShellHash,
+  nextDocOverrides,
+  defaultApplyToLibrary,
+  defaultUpgradeCurrentDoc,
+  onCommitSave,
+  onRefreshLibrary,
+  onSaveSuccess,
+  onClose,
+}: StudioModeBConfirmModalProps) {
+  const mustCreateNew = isBuiltinSource || isNewDraft || !templateId;
+  const [saveAsNew, setSaveAsNew] = useState(mustCreateNew);
+  const [applyToLibrary, setApplyToLibrary] = useState(
+    hasStructuralChanges || mustCreateNew || defaultApplyToLibrary
+  );
+  const [upgradeCurrentDocument, setUpgradeCurrentDocument] = useState(
+    canUpgradeCurrentDoc ? defaultUpgradeCurrentDoc : false
+  );
+  const [targetName, setTargetName] = useState(() =>
+    isBuiltinSource && !isNewDraft ? `${initialName} (自定义)` : initialName
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const lockApplyToLibrary =
+    (hasStructuralChanges && !saveAsNew) || mustCreateNew || saveAsNew;
+
+  const isSharedStyleConflict = Boolean(
+    errorMsg?.includes("[SHARED_STYLE_CONFLICT]")
+  );
+  const isCasConflict = Boolean(errorMsg?.includes("[TEMPLATE_CAS_CONFLICT]"));
+
+  const executeSave = async (strategy: "reject" | "split_derived") => {
+    if (submitting) return;
+    if (!applyToLibrary && !upgradeCurrentDocument) return;
+    const cleanName = targetName.trim();
+    if (!cleanName) {
+      setErrorMsg("模板名称不能为空");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const headings = skeletonBlocks.filter((b) => b.type === "heading");
+      const req: StudioTemplateSaveRequest = {
+        ...(!saveAsNew && templateId ? { templateId } : {}),
+        ...(!saveAsNew && expectedRevision ? { expectedRevision } : {}),
+        name: cleanName,
+        ...(description.trim() ? { description: description.trim() } : {}),
+        category: saveAsNew ? "custom" : category || "custom",
+        effectiveProfile,
+        ...(roleMap ? { roleMap } : {}),
+        ...(headingNumberingMode ? { headingNumberingMode } : {}),
+        ...(headings.length > 0
+          ? { skeleton: { version: 1, blocks: headings } }
+          : { clearSkeleton: true }),
+        ...(snippets.length > 0
+          ? { snippets: [...snippets] }
+          : { clearSnippets: true }),
+        sharedStyleConflictStrategy: strategy,
+        applyToLibrary,
+        upgradeCurrentDocument: canUpgradeCurrentDoc && upgradeCurrentDocument,
+        ...(activeOdPath ? { activeOdPath } : {}),
+        ...(sourceNativeTemplateId ? { sourceNativeTemplateId } : {}),
+        ...(sourceNativeShellHash ? { sourceNativeShellHash } : {}),
+        ...(nextDocOverrides ? { nextDocOverrides } : {}),
+      };
+
+      const outcome = await onCommitSave(req);
+      if (outcome.result) {
+        onSaveSuccess(outcome.result);
+      } else {
+        setErrorMsg(outcome.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRefreshLatest = async () => {
+    setSubmitting(true);
+    try {
+      await onRefreshLibrary();
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalDialog
+      open
+      onClose={onClose}
+      layer="stacked"
+      size="md"
+      closeDisabled={submitting}
+      ariaLabelledBy="mode-b-confirm-title"
+      panelClassName="flex flex-col max-h-[86vh] onedoc-modal-shadow"
+    >
+      <div
+        data-testid="studio-mode-b-confirm-modal"
+        className="flex flex-col flex-1 min-h-0"
+      >
+        <div className="px-5 py-3.5 border-b border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-between gap-3 shrink-0">
+          <h2
+            id="mode-b-confirm-title"
+            className="text-sm font-semibold text-[#0F172A]"
+          >
+            确认保存范围与目标
+          </h2>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="关闭保存确认弹窗"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] cursor-pointer"
+          >
+            <X className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-[#0F172A] bg-white">
+          {isBuiltinSource && (
+            <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E3A8A] text-[11.5px] leading-relaxed">
+              内置预设模板保持只读，本次保存将另存为新模板并写入本机模板库。
+            </div>
+          )}
+
+          {hasStructuralChanges && !saveAsNew && (
+            <div className="p-3 rounded-xl bg-[#FEF3C7]/75 border border-[#FDE68A] text-[#92400E] text-[11.5px] leading-relaxed">
+              检测到结构性修改（初始大纲、常用内容、模板名称或跨模板切换），已锁定勾选「更新本机模板库」，您可独立决定是否同步升级当前文档。
+            </div>
+          )}
+
+          {!mustCreateNew && (
+            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={saveAsNew}
+                disabled={submitting}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setSaveAsNew(next);
+                  if (next || hasStructuralChanges) {
+                    setApplyToLibrary(true);
+                  }
+                }}
+                className="rounded accent-[#2563EB] cursor-pointer"
+              />
+              <span>另存为全新模板（不覆盖模板库中原有版本）</span>
+            </label>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-medium text-[#475569] mb-1">
+              {saveAsNew ? "新模板名称" : "模板名称"}
+            </label>
+            <input
+              type="text"
+              disabled={submitting}
+              value={targetName}
+              onChange={(e) => setTargetName(e.target.value)}
+              placeholder="输入模板名称..."
+              className={UI_INPUT_CLS}
+            />
+          </div>
+
+          <div className="space-y-2.5">
+            <label
+              className={`flex items-start gap-2.5 p-3 rounded-xl border ${
+                applyToLibrary
+                  ? "bg-[#EFF6FF]/60 border-[#93C5FD]"
+                  : "bg-[#FAFBFC] border-[rgba(15,23,42,0.08)]"
+              } ${lockApplyToLibrary ? "cursor-not-allowed" : "cursor-pointer"}`}
+            >
+              <input
+                type="checkbox"
+                checked={applyToLibrary}
+                disabled={submitting || lockApplyToLibrary}
+                onChange={(e) => setApplyToLibrary(e.target.checked)}
+                className="mt-0.5 rounded accent-[#2563EB]"
+              />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[#0F172A]">更新本机模板库</div>
+                <p className="text-[11px] text-[#64748B]">
+                  保存版式与内容规范至本机 `.odtpl` 模板库，供后续新建或复用。
+                </p>
+              </div>
+            </label>
+
+            <label
+              className={`flex items-start gap-2.5 p-3 rounded-xl border ${
+                !canUpgradeCurrentDoc
+                  ? "bg-[#FAFBFC] border-[rgba(15,23,42,0.06)] opacity-55 cursor-not-allowed"
+                  : upgradeCurrentDocument
+                  ? "bg-[#EFF6FF]/60 border-[#93C5FD] cursor-pointer"
+                  : "bg-[#FAFBFC] border-[rgba(15,23,42,0.08)] cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={upgradeCurrentDocument}
+                disabled={submitting || !canUpgradeCurrentDoc}
+                onChange={(e) => setUpgradeCurrentDocument(e.target.checked)}
+                className="mt-0.5 rounded accent-[#2563EB]"
+              />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[#0F172A]">同时升级当前文档</div>
+                <p className="text-[11px] text-[#64748B]">
+                  {canUpgradeCurrentDoc
+                    ? "将当前打开的 .od 文档绑定至此版本模板（保留全部正文与已填字段值）。"
+                    : "当前工作区未打开可升级的 .od 文档，仅保存到本机模板库。"}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3.5 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-[#C2253A] space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                <span className="text-[11.5px] leading-relaxed break-all">
+                  {errorMsg}
+                </span>
+              </div>
+
+              {isSharedStyleConflict && (
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void executeSave("split_derived")}
+                    className={`${UI_BTN_COBALT_CLS} px-3 py-1.5`}
+                  >
+                    <Split className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>拆分派生正文样式并保存</span>
+                  </button>
+                </div>
+              )}
+
+              {isCasConflict && (
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleRefreshLatest()}
+                    className={`${UI_BTN_SECONDARY_CLS} px-3 py-1.5`}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>刷新模板最新版本</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            className={UI_BTN_GHOST_CLS}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={
+              submitting ||
+              (!applyToLibrary && !upgradeCurrentDocument) ||
+              !targetName.trim()
+            }
+            onClick={() => void executeSave("reject")}
+            className={`${UI_BTN_COBALT_CLS} px-4`}
+          >
+            {submitting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+            ) : (
+              <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+            )}
+            <span>确认保存</span>
+          </button>
+        </div>
+      </div>
+    </ModalDialog>
+  );
+}

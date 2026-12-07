@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  HEADING_ONLY_SKELETON_ERR,
   IMAGE_BLOCK_TEMPLATE_ERR,
   areSkeletonsEqual,
   areSnippetsEqual,
   cloneBlocksWithFreshIds,
   computeFieldSchemaDiff,
+  extractHeadingOnlySkeleton,
   extractStructureOnlySkeleton,
   validateBlocksForTemplatePayload,
+  validateSkeletonHeadingBlocks,
 } from "../templatePayload";
 import type { DocBlock } from "../../types/document";
 import type { TemplateFieldDef } from "../../types/style";
@@ -202,5 +205,34 @@ describe("templatePayload pure helper contract (E04-T05)", () => {
         undefined
       )
     ).toBe(true);
+  });
+
+  it("enforces U2 heading-only skeleton validation and filters extractHeadingOnlySkeleton strictly to headings", () => {
+    const validHeadings: DocBlock[] = [
+      { type: "heading", id: "h1", level: 1, text: "第一章" },
+      { type: "heading", id: "h2", level: 2, text: "第一节" },
+    ];
+    expect(validateSkeletonHeadingBlocks(validHeadings)).toBeNull();
+    expect(
+      validateSkeletonHeadingBlocks([
+        { type: "image", id: "img", src: "assets/logo.png", alt: "logo" },
+      ])
+    ).toContain(IMAGE_BLOCK_TEMPLATE_ERR);
+
+    for (const blk of ALL_NON_IMAGE_BLOCKS) {
+      if (blk.type === "heading") {
+        expect(validateSkeletonHeadingBlocks([blk])).toBeNull();
+      } else {
+        expect(validateSkeletonHeadingBlocks([blk])).toContain(
+          HEADING_ONLY_SKELETON_ERR
+        );
+      }
+    }
+
+    const extracted = extractHeadingOnlySkeleton(ALL_NON_IMAGE_BLOCKS, "u2skel");
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0].type).toBe("heading");
+    expect(extracted[0].id).toMatch(/^u2skel_/);
+    expect(extracted[0].id).not.toBe("b4");
   });
 });

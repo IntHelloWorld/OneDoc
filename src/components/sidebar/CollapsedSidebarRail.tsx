@@ -104,7 +104,7 @@ export function CollapsedSidebarRail({
       <button
         type="button"
         onClick={onAnalyzeDocxStyle}
-        title="从 .docx 范文提取样式"
+        title="制作模板"
         className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors duration-150 cursor-pointer"
       >
         <Wand2 className="w-4 h-4" strokeWidth={1.5} />

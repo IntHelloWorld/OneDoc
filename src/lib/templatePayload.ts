@@ -13,6 +13,8 @@ export const MAX_TEMPLATE_SNIPPETS = 64;
 export const MAX_TEMPLATE_SNIPPET_BYTES = 256 * 1024;
 export const IMAGE_BLOCK_TEMPLATE_ERR =
   "模板初始内容与常用内容暂不支持包含图片区块";
+export const HEADING_ONLY_SKELETON_ERR =
+  "模板初始大纲仅支持标题区块（DocBlock::Heading）";
 
 let freshIdSeq = 0;
 
@@ -20,6 +22,50 @@ function nextFreshBlockId(prefix: string): string {
   freshIdSeq = (freshIdSeq + 1) % 1_000_000;
   const rand = Math.random().toString(36).slice(2, 7);
   return `${prefix}_${Date.now().toString(36)}_${freshIdSeq}_${rand}`;
+}
+
+/**
+ * Validates that every `DocBlock` in a template initial outline skeleton is strictly
+ * `DocBlock::Heading` (`U2`). Exhaustively matches all 13 `DocBlock` variants.
+ */
+export function validateSkeletonHeadingBlocks(
+  blocks: readonly DocBlock[],
+  contextLabel = "新建时的初始内容"
+): string | null {
+  for (const block of blocks) {
+    switch (block.type) {
+      case "heading":
+        break;
+      case "image":
+        return `${IMAGE_BLOCK_TEMPLATE_ERR}（${contextLabel}）`;
+      case "title":
+      case "subtitle":
+      case "paragraph":
+      case "list":
+      case "quote":
+      case "code_block":
+      case "table":
+      case "toc":
+      case "section_break":
+      case "divider":
+      case "page_break":
+        return `${HEADING_ONLY_SKELETON_ERR}（${contextLabel}）`;
+      default:
+        return assertNever(block, "validateSkeletonHeadingBlocks");
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts a heading-only outline skeleton (`U2`) from document blocks with fresh IDs.
+ */
+export function extractHeadingOnlySkeleton(
+  blocks: readonly DocBlock[],
+  seedPrefix = "skel"
+): DocBlock[] {
+  const headings = blocks.filter((b) => b.type === "heading");
+  return cloneBlocksWithFreshIds(headings, seedPrefix);
 }
 
 /**

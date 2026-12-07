@@ -108,6 +108,7 @@ export function LiveOdDocxPreview({
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
   const docKey = `od:${odPath ?? doc.id}`;
+  const styleStudioOpen = useAppStore((s) => s.styleStudioOpen);
   const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
   const setRenderEnginePreference = useAppStore(
     (s) => s.setRenderEnginePreference
@@ -115,6 +116,7 @@ export function LiveOdDocxPreview({
 
   const truth = useLiveOdTruthRender({
     visible,
+    suspended: styleStudioOpen,
     doc,
     activeStyle,
     odPath,
@@ -131,7 +133,7 @@ export function LiveOdDocxPreview({
   });
 
   const approx = useApproxDocxFallback({
-    active: truth.effectiveMode === "approx",
+    active: !styleStudioOpen && truth.effectiveMode === "approx",
     visible,
     doc,
     activeStyle,

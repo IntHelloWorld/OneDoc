@@ -30,6 +30,7 @@ export interface TruthPdfState {
 
 export interface UseLiveOdTruthRenderParams {
   visible: boolean;
+  suspended?: boolean;
   doc: DocDocument;
   activeStyle: StyleProfile;
   odPath: string | null;
@@ -56,6 +57,7 @@ const TRUTH_VISIBLE_DEBOUNCE_MS = 400;
  */
 export function useLiveOdTruthRender({
   visible,
+  suspended = false,
   doc,
   activeStyle,
   odPath,
@@ -71,6 +73,8 @@ export function useLiveOdTruthRender({
   corruptError,
 }: UseLiveOdTruthRenderParams) {
   const truthCacheKey = `${targetCacheKey}::eng=${renderEnginePreference}`;
+  const docKeyRef = useRef(docKey);
+  docKeyRef.current = docKey;
   const renderGenRef = useRef(0);
   const requestSeqRef = useRef(0);
   const activeRequestIdRef = useRef<number | null>(null);
@@ -80,6 +84,7 @@ export function useLiveOdTruthRender({
     renderEnginePreference
   );
   const prevVisibleRef = useRef(visible);
+  const prevSuspendedRef = useRef(suspended);
   const renderedTruthKeyRef = useRef<string | null>(null);
   const inProgressTruthKeyRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
@@ -115,6 +120,7 @@ export function useLiveOdTruthRender({
   const [surfaceUpdating, setSurfaceUpdating] = useState(false);
 
   const latestRef = useRef({
+    suspended,
     doc,
     activeStyle,
     odPath,
@@ -131,6 +137,7 @@ export function useLiveOdTruthRender({
     forceApprox,
   });
   latestRef.current = {
+    suspended,
     doc,
     activeStyle,
     odPath,
@@ -207,6 +214,7 @@ export function useLiveOdTruthRender({
       if (!isTauriRuntime() || renderGenRef.current !== gen) return;
       const latest = latestRef.current;
       if (
+        latest.suspended ||
         latest.corruptError ||
         latest.isAgentRunning ||
         latest.forceApprox ||
@@ -348,9 +356,11 @@ export function useLiveOdTruthRender({
     const isManualReload = prevReloadNonceRef.current !== reloadNonce;
     const isEngineSwitch =
       prevEnginePrefRef.current !== renderEnginePreference;
+    const isResuming = prevSuspendedRef.current && !suspended;
     prevDocIdentityRef.current = docIdentityKey;
     prevReloadNonceRef.current = reloadNonce;
     prevEnginePrefRef.current = renderEnginePreference;
+    prevSuspendedRef.current = suspended;
 
     if (isCrossDocSwitch) {
       renderGenRef.current += 1;
@@ -386,6 +396,20 @@ export function useLiveOdTruthRender({
       setRenderMode(isTauriRuntime() ? "truth" : "approx");
     }
 
+    if (suspended) {
+      renderGenRef.current += 1;
+      clearDebounce();
+      inProgressTruthKeyRef.current = null;
+      activeRequestIdRef.current = null;
+      if (isTauriRuntime()) {
+        void cancelRender(docKeyRef.current).catch(() => {});
+      }
+      setTruthLoading(false);
+      setTruthUpdating(false);
+      setStageLabel(null);
+      return;
+    }
+
     if (!isTauriRuntime() || corruptError) {
       clearDebounce();
       if (corruptError && isTauriRuntime()) {
@@ -410,7 +434,7 @@ export function useLiveOdTruthRender({
     clearDebounce();
     const gen = renderGenRef.current;
     const delayMs =
-      isCrossDocSwitch || isManualReload
+      isCrossDocSwitch || isManualReload || (isResuming && visible)
         ? 0
         : isEngineSwitch
         ? visible
@@ -442,6 +466,7 @@ export function useLiveOdTruthRender({
     isAgentRunning,
     forceApprox,
     visible,
+    suspended,
     clearDebounce,
     executeTruthRender,
   ]);
@@ -450,7 +475,13 @@ export function useLiveOdTruthRender({
   useEffect(() => {
     const wasVisible = prevVisibleRef.current;
     prevVisibleRef.current = visible;
-    if (!isTauriRuntime() || corruptError || forceApprox || isAgentRunning) {
+    if (
+      suspended ||
+      !isTauriRuntime() ||
+      corruptError ||
+      forceApprox ||
+      isAgentRunning
+    ) {
       return;
     }
 
@@ -465,6 +496,7 @@ export function useLiveOdTruthRender({
     }
   }, [
     visible,
+    suspended,
     corruptError,
     forceApprox,
     isAgentRunning,

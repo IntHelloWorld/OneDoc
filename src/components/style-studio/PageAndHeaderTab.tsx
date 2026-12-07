@@ -1,24 +1,33 @@
+import { ExternalLink, Lock } from "lucide-react";
 import {
   UI_INPUT_CLS,
   UI_SELECT_CLS,
   UnitNumberInput,
 } from "../common/FormControls";
-import type { StyleProfile } from "../../types/style";
+import type {
+  StyleProfile,
+  TemplateHeaderFooterLockInfo,
+} from "../../types/style";
 import { PAGE_SIZES } from "./styleStudioHelpers";
 
 export interface PageAndHeaderTabProps {
   draft: StyleProfile;
   onChangeDraft: (next: StyleProfile) => void;
+  headerFooterLock?: TemplateHeaderFooterLockInfo;
+  onEditFixedZonesInWord?: () => void;
 }
 
 export function PageAndHeaderTab({
   draft,
   onChangeDraft,
+  headerFooterLock,
+  onEditFixedZonesInWord,
 }: PageAndHeaderTabProps) {
   const knownPageSize = Object.prototype.hasOwnProperty.call(
     PAGE_SIZES,
     draft.page.size
   );
+  const isHfLocked = Boolean(headerFooterLock?.locked);
 
   return (
     <div className="space-y-4">
@@ -32,8 +41,8 @@ export function PageAndHeaderTab({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <div className="col-span-2 sm:col-span-1">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="col-span-2">
             <label className="block text-[11px] font-medium text-[#475569] mb-1">
               纸张规格
             </label>
@@ -141,13 +150,56 @@ export function PageAndHeaderTab({
       </div>
 
       <div className="p-4 rounded-xl border border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] space-y-4">
-        <h3 className="text-xs font-semibold text-[#0F172A]">页眉与页脚设置</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-[#0F172A]">页眉与页脚设置</h3>
+          {isHfLocked && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
+              <Lock className="w-3 h-3 text-[#D97706]" strokeWidth={1.5} />
+              <span>固定区锁定</span>
+            </span>
+          )}
+        </div>
 
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-5">
-            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+        {isHfLocked && (
+          <div
+            data-testid="studio-hf-lock-banner"
+            className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E] space-y-1.5"
+          >
+            <div className="font-medium leading-relaxed">
+              当前 Word 原生母版包含复杂页眉/页脚对象（
+              {headerFooterLock?.lockedParts.join("、") || "页眉页脚固定区"}
+              ），为保留原始版式已锁定表单覆盖编辑。
+            </div>
+            {headerFooterLock && headerFooterLock.reasons.length > 0 && (
+              <div className="text-[10.5px] text-[#B45309] leading-relaxed">
+                锁定原因：{headerFooterLock.reasons.join("；")}
+              </div>
+            )}
+            {onEditFixedZonesInWord && (
+              <div>
+                <button
+                  type="button"
+                  onClick={onEditFixedZonesInWord}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                >
+                  <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                  <span>在 Word 中编辑</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className={`space-y-3 ${isHfLocked ? "opacity-75" : ""}`}>
+          <div className="flex flex-wrap items-center gap-4">
+            <label
+              className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={isHfLocked}
                 checked={draft.headerFooter.showHeader}
                 onChange={(e) =>
                   onChangeDraft({
@@ -158,13 +210,18 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-[#2563EB] cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
               />
               <span>显示页眉</span>
             </label>
-            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+            <label
+              className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={isHfLocked}
                 checked={draft.headerFooter.headerBorderBottom}
                 onChange={(e) =>
                   onChangeDraft({
@@ -175,7 +232,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-[#2563EB] cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
               />
               <span>页眉底部分隔线</span>
             </label>
@@ -190,6 +247,7 @@ export function PageAndHeaderTab({
               </label>
               <input
                 type="text"
+                disabled={isHfLocked}
                 value={draft.headerFooter.headerText}
                 onChange={(e) =>
                   onChangeDraft({
@@ -200,16 +258,21 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className={UI_INPUT_CLS}
+                className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
               />
             </div>
           )}
 
           <div className="pt-2 border-t border-[rgba(15,23,42,0.06)] space-y-3">
-            <div className="flex flex-wrap items-center gap-5">
-              <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+            <div className="flex flex-wrap items-center gap-4">
+              <label
+                className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                  isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
+                  disabled={isHfLocked}
                   checked={Boolean(draft.headerFooter.differentFirstPage)}
                   onChange={(e) =>
                     onChangeDraft({
@@ -220,13 +283,18 @@ export function PageAndHeaderTab({
                       },
                     })
                   }
-                  className="rounded accent-[#2563EB] cursor-pointer"
+                  className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
                 />
                 <span>首页不同（封面不显示页眉与页码）</span>
               </label>
-              <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+              <label
+                className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                  isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
                 <input
                   type="checkbox"
+                  disabled={isHfLocked}
                   checked={Boolean(draft.headerFooter.differentOddEven)}
                   onChange={(e) =>
                     onChangeDraft({
@@ -237,7 +305,7 @@ export function PageAndHeaderTab({
                       },
                     })
                   }
-                  className="rounded accent-[#2563EB] cursor-pointer"
+                  className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
                 />
                 <span>奇偶页不同页眉</span>
               </label>
@@ -250,6 +318,7 @@ export function PageAndHeaderTab({
                 </label>
                 <input
                   type="text"
+                  disabled={isHfLocked}
                   value={draft.headerFooter.evenHeaderText ?? ""}
                   onChange={(e) =>
                     onChangeDraft({
@@ -261,19 +330,20 @@ export function PageAndHeaderTab({
                     })
                   }
                   placeholder="如：章节标题或文档简名（留空则沿用默认页眉）"
-                  className={UI_INPUT_CLS}
+                  className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
                 />
               </div>
             )}
 
             {draft.headerFooter.differentFirstPage && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-[#475569] mb-1">
                     首页页眉文本（可选）
                   </label>
                   <input
                     type="text"
+                    disabled={isHfLocked}
                     value={draft.headerFooter.firstPageHeaderText ?? ""}
                     onChange={(e) =>
                       onChangeDraft({
@@ -285,7 +355,7 @@ export function PageAndHeaderTab({
                       })
                     }
                     placeholder="留空则首页/封面不显示页眉"
-                    className={UI_INPUT_CLS}
+                    className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
                   />
                 </div>
                 <div>
@@ -294,6 +364,7 @@ export function PageAndHeaderTab({
                   </label>
                   <input
                     type="text"
+                    disabled={isHfLocked}
                     value={draft.headerFooter.firstPageFooterText ?? ""}
                     onChange={(e) =>
                       onChangeDraft({
@@ -305,7 +376,7 @@ export function PageAndHeaderTab({
                       })
                     }
                     placeholder="留空则首页/封面不显示页脚"
-                    className={UI_INPUT_CLS}
+                    className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
                   />
                 </div>
               </div>
@@ -313,11 +384,20 @@ export function PageAndHeaderTab({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[rgba(15,23,42,0.06)] space-y-3">
-          <div className="flex flex-wrap items-center gap-5">
-            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+        <div
+          className={`pt-3 border-t border-[rgba(15,23,42,0.06)] space-y-3 ${
+            isHfLocked ? "opacity-75" : ""
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-4">
+            <label
+              className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={isHfLocked}
                 checked={draft.headerFooter.showFooter}
                 onChange={(e) =>
                   onChangeDraft({
@@ -328,13 +408,18 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-[#2563EB] cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
               />
               <span>启用页脚</span>
             </label>
-            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
+            <label
+              className={`flex items-center gap-2 text-xs text-[#475569] select-none ${
+                isHfLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={isHfLocked}
                 checked={draft.headerFooter.showPageNumber}
                 onChange={(e) =>
                   onChangeDraft({
@@ -345,19 +430,20 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className="rounded accent-[#2563EB] cursor-pointer"
+                className="rounded accent-[#2563EB] cursor-pointer disabled:cursor-not-allowed"
               />
               <span>自动页码</span>
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="col-span-2">
               <label className="block text-[11px] font-medium text-[#475569] mb-1">
                 页脚附注文本
               </label>
               <input
                 type="text"
+                disabled={isHfLocked}
                 value={draft.headerFooter.footerText}
                 onChange={(e) =>
                   onChangeDraft({
@@ -368,7 +454,7 @@ export function PageAndHeaderTab({
                     },
                   })
                 }
-                className={UI_INPUT_CLS}
+                className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
               />
             </div>
             <div>
@@ -376,6 +462,7 @@ export function PageAndHeaderTab({
                 页码格式
               </label>
               <select
+                disabled={isHfLocked}
                 value={draft.headerFooter.pageNumberFormat}
                 onChange={(e) =>
                   onChangeDraft({
@@ -387,7 +474,7 @@ export function PageAndHeaderTab({
                   })
                 }
                 style={{ paddingRight: "2rem" }}
-                className={UI_SELECT_CLS}
+                className={`${UI_SELECT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
               >
                 <option value="plain">纯数字 (1)</option>
                 <option value="dash">公文一字线 (— 1 —)</option>
@@ -399,6 +486,7 @@ export function PageAndHeaderTab({
                 页码对齐
               </label>
               <select
+                disabled={isHfLocked}
                 value={draft.headerFooter.pageNumberAlign}
                 onChange={(e) =>
                   onChangeDraft({
@@ -410,7 +498,7 @@ export function PageAndHeaderTab({
                   })
                 }
                 style={{ paddingRight: "2rem" }}
-                className={UI_SELECT_CLS}
+                className={`${UI_SELECT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
               >
                 <option value="left">居左</option>
                 <option value="center">居中</option>

@@ -8,8 +8,16 @@ import {
   type ManualPrefixDetectionResult,
 } from "../../lib/numbering";
 import { useAppStore } from "../../store/useAppStore";
-import type { StyleProfile } from "../../types/style";
-import { prepareProfileForSaveAsTemplate } from "./styleStudioHelpers";
+import type { DocBlock } from "../../types/document";
+import type {
+  DotxRoleMap,
+  DotxTemplateEntry,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
+  StyleProfile,
+  TemplateSnippet,
+} from "../../types/style";
+import { STRUCTURAL_LOCK_TOOLTIP } from "./TemplateStudioTopBar";
 
 export interface UseStyleStudioActionsParams {
   baseTemplate: StyleProfile;
@@ -20,7 +28,7 @@ export interface UseStyleStudioActionsParams {
   setIsNewDraft: Dispatch<SetStateAction<boolean>>;
   switchedTemplateId: string | null;
   setSwitchedTemplateId: Dispatch<SetStateAction<string | null>>;
-  isInstalledCustomDraft: boolean;
+  isBuiltinDraft: boolean;
   overrideCount: number;
   validationError: string | null;
   hasMigrationWork: boolean;
@@ -38,10 +46,24 @@ export interface UseStyleStudioActionsParams {
   setPendingSubmitAction: Dispatch<
     SetStateAction<"apply_doc" | "save_template" | null>
   >;
+  hasStructuralChanges: boolean;
+  matchedDraftNativeTemplate: DotxTemplateEntry | null;
+  draftSkeletonBlocks: DocBlock[];
+  draftSnippets: TemplateSnippet[];
+  draftRoleMap?: DotxRoleMap;
+  onRequestLeakAudit: (intent: "inspect" | "save" | "export") => void;
+  onSavedStudioTemplate: (result: StudioTemplateSaveResult) => void;
   syncModalDraftSelection: (
     nextBase: StyleProfile,
     nextDraft: StyleProfile,
-    opts: { isNew: boolean; switchedId: string | null }
+    opts: {
+      isNew: boolean;
+      switchedId: string | null;
+      skeletonBlocks?: DocBlock[];
+      snippets?: TemplateSnippet[];
+      roleMap?: DotxRoleMap;
+      sourceDocxPath?: string;
+    }
   ) => void;
   closeStudio: () => void;
 }
@@ -55,7 +77,7 @@ export function useStyleStudioActions({
   setIsNewDraft,
   switchedTemplateId,
   setSwitchedTemplateId,
-  isInstalledCustomDraft,
+  isBuiltinDraft,
   overrideCount,
   validationError,
   hasMigrationWork,
@@ -67,21 +89,27 @@ export function useStyleStudioActions({
   setConfirmModalOpen,
   pendingSubmitAction,
   setPendingSubmitAction,
+  hasStructuralChanges,
+  matchedDraftNativeTemplate,
+  onRequestLeakAudit,
+  onSavedStudioTemplate,
   syncModalDraftSelection,
   closeStudio,
 }: UseStyleStudioActionsParams) {
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
   const applyStyleToCurrentDoc = useAppStore((s) => s.applyStyleToCurrentDoc);
-  const saveStyleProfile = useAppStore((s) => s.saveStyleProfile);
   const importDotxTemplateDialog = useAppStore((s) => s.importDotxTemplateDialog);
   const deleteDotxTemplateItem = useAppStore((s) => s.deleteDotxTemplateItem);
-  const startAnalyzeDocxForStyle = useAppStore(
-    (s) => s.startAnalyzeDocxForStyle
+  const commitStudioTemplateSave = useAppStore(
+    (s) => s.commitStudioTemplateSave
   );
+  const exportStudioOdtplTemplate = useAppStore(
+    (s) => s.exportStudioOdtplTemplate
+  );
+  const initInstalledStyles = useAppStore((s) => s.initInstalledStyles);
   const updateDocument = useAppStore((s) => s.updateDocument);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [analyzingDocx, setAnalyzingDocx] = useState(false);
   const [importingDotx, setImportingDotx] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -127,6 +155,8 @@ export function useStyleStudioActions({
         syncModalDraftSelection(imported.profile, imported.profile, {
           isNew: false,
           switchedId: imported.id,
+          skeletonBlocks: imported.skeleton?.blocks ?? [],
+          snippets: imported.snippets ?? [],
         });
       }
     } finally {
@@ -143,24 +173,13 @@ export function useStyleStudioActions({
         setSwitchedTemplateId(null);
       }
       if (!isNewDraft && draft.id === templateId) {
-        if (latestSnap.id === templateId) {
-          setBaseTemplate(cloneStyleProfile(latestSnap));
-        } else {
-          setBaseTemplate(cloneStyleProfile(latestSnap));
+        setBaseTemplate(cloneStyleProfile(latestSnap));
+        if (latestSnap.id !== templateId) {
           setIsNewDraft(true);
         }
       }
     } finally {
       setDeletingId(null);
-    }
-  };
-
-  const handleAnalyzeDocxForStyle = async () => {
-    setAnalyzingDocx(true);
-    try {
-      await startAnalyzeDocxForStyle();
-    } finally {
-      setAnalyzingDocx(false);
     }
   };
 
@@ -215,6 +234,10 @@ export function useStyleStudioActions({
       showToast("error", `文档样式校验失败：${validationError}`);
       return;
     }
+    if (hasStructuralChanges) {
+      showToast("info", STRUCTURAL_LOCK_TOOLTIP);
+      return;
+    }
 
     const effectiveDraft = getSanitizedDraft();
 
@@ -241,39 +264,6 @@ export function useStyleStudioActions({
     }
   };
 
-  const executeSaveAsTemplate = async (migrationMode: "apply" | "skip") => {
-    if (validationError) {
-      showToast("error", `模板样式校验失败：${validationError}`);
-      return;
-    }
-
-    const effectiveDraft = getSanitizedDraft();
-
-    setSavingTemplate(true);
-    try {
-      const { prepared, isUpdatingExisting } = prepareProfileForSaveAsTemplate(
-        effectiveDraft,
-        isInstalledCustomDraft
-      );
-
-      const saved = await saveStyleProfile(prepared);
-      if (!saved) return;
-
-      switchDocumentTemplate(saved.id, { keepOverrides: false });
-      const mig = applyHeadingAstMigrationIfRequested(migrationMode);
-      const baseMsg = isUpdatingExisting
-        ? `已更新模板「${saved.name}」并应用到当前文档`
-        : `已保存为模板「${saved.name}」并应用到当前文档`;
-
-      showCommitSuccessToast(baseMsg, mig);
-      setConfirmModalOpen(false);
-      setPendingSubmitAction(null);
-      closeStudio();
-    } finally {
-      setSavingTemplate(false);
-    }
-  };
-
   const requestSubmitAction = (action: "apply_doc" | "save_template") => {
     if (validationError) {
       showToast(
@@ -284,17 +274,23 @@ export function useStyleStudioActions({
       );
       return;
     }
-    if (hasMigrationWork && headingMigrationChoice === null) {
-      setPendingSubmitAction(action);
-      setConfirmModalOpen(true);
+    if (action === "apply_doc") {
+      if (hasStructuralChanges) {
+        showToast("info", STRUCTURAL_LOCK_TOOLTIP);
+        return;
+      }
+      if (hasMigrationWork && headingMigrationChoice === null) {
+        setPendingSubmitAction("apply_doc");
+        setConfirmModalOpen(true);
+        return;
+      }
+      executeApplyToCurrentDoc(headingMigrationChoice ?? "skip");
       return;
     }
-    const mode = headingMigrationChoice ?? "skip";
-    if (action === "apply_doc") {
-      executeApplyToCurrentDoc(mode);
-    } else {
-      void executeSaveAsTemplate(mode);
-    }
+
+    // Save template workflow passes through mandatory Leak Audit -> Mode B Confirm.
+    getSanitizedDraft();
+    onRequestLeakAudit("save");
   };
 
   const handleConfirmDialogDecision = (mode: "apply" | "skip") => {
@@ -303,7 +299,10 @@ export function useStyleStudioActions({
     if (action === "apply_doc") {
       executeApplyToCurrentDoc(mode);
     } else {
-      void executeSaveAsTemplate(mode);
+      setConfirmModalOpen(false);
+      setPendingSubmitAction(null);
+      getSanitizedDraft();
+      onRequestLeakAudit("save");
     }
   };
 
@@ -312,16 +311,73 @@ export function useStyleStudioActions({
     setPendingSubmitAction(null);
   };
 
+  const executeCommitStudioSave = async (
+    request: StudioTemplateSaveRequest
+  ): Promise<
+    | { result: StudioTemplateSaveResult; error?: undefined }
+    | { result: null; error: string }
+  > => {
+    setSavingTemplate(true);
+    try {
+      const outcome = await commitStudioTemplateSave(request);
+      if (outcome.result) {
+        const res = outcome.result;
+        const mig = res.upgradedCurrentDocument
+          ? applyHeadingAstMigrationIfRequested(headingMigrationChoice ?? "skip")
+          : { migratedCount: 0, blockedByCorruptXml: false, actionLabel: "" };
+        const baseMsg =
+          res.appliedToLibrary && res.upgradedCurrentDocument
+            ? `已保存模板「${res.entry.name}」并同步升级当前文档`
+            : res.appliedToLibrary
+            ? `已保存模板「${res.entry.name}」至本机模板库`
+            : `已将调整应用到当前文档`;
+        showCommitSuccessToast(baseMsg, mig);
+        onSavedStudioTemplate(res);
+      }
+      return outcome;
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const requestExportOdtpl = () => {
+    if (isNewDraft || isBuiltinDraft || !draft.id) {
+      showToast("info", "请先将模板保存至本机模板库后再导出 .odtpl 文件");
+      return;
+    }
+    if (validationError) {
+      showToast("error", `模板样式校验失败：${validationError}`);
+      return;
+    }
+    getSanitizedDraft();
+    onRequestLeakAudit("export");
+  };
+
+  const executeExportOdtpl = async () => {
+    const effectiveDraft = getSanitizedDraft();
+    return exportStudioOdtplTemplate({
+      templateId: effectiveDraft.id,
+      defaultName: effectiveDraft.name,
+      ...(matchedDraftNativeTemplate?.templateRevision
+        ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
+        : {}),
+      profileOverride: effectiveDraft,
+    });
+  };
+
   return {
-    analyzingDocx,
     importingDotx,
     savingTemplate,
     deletingId,
+    getSanitizedDraft,
     handleImportDotx,
-    handleAnalyzeDocxForStyle,
     handleDeleteDotxTemplate,
     requestSubmitAction,
     handleConfirmDialogDecision,
     closeConfirmModal,
+    executeCommitStudioSave,
+    requestExportOdtpl,
+    executeExportOdtpl,
+    refreshDotxLibrary: initInstalledStyles,
   };
 }

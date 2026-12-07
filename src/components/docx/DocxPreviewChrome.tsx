@@ -210,17 +210,12 @@ export function DocxPreviewChrome({
             type="button"
             disabled={analyzingStyle}
             onClick={onExtractStyle}
-            aria-label={analyzingStyle ? "分析中..." : "提取样式"}
-            title="从该 .docx 提取版式与字体样式，保存为 OneDoc 样式预设"
+            aria-label="制作模板"
+            title="从该 Word 文档制作可复用模板（进入模板工作室）"
             className={`${UI_BTN_SOFT_COBALT_CLS} px-2 @min-[550px]:px-2.5 whitespace-nowrap shrink-0`}
           >
             <Palette className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-            <span className="hidden @min-[980px]:inline">
-              {analyzingStyle ? "分析中..." : "提取样式"}
-            </span>
-            <span className="hidden @min-[550px]:inline @min-[980px]:hidden">
-              {analyzingStyle ? "分析中" : "提样式"}
-            </span>
+            <span className="hidden @min-[550px]:inline">制作模板</span>
           </button>
 
           <button

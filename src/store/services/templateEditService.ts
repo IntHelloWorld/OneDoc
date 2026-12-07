@@ -3,27 +3,36 @@ import {
   isEditableDocumentKind,
   isNonSemanticDocument,
 } from "../../lib/docUtils";
+import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   applyStyleOverrides,
   detectTemplateUpgradeConflicts,
   diffStyleToOverrides,
+  mergeLibraryStyles,
+  validateStyleProfile,
 } from "../../lib/style";
 import {
   cloneBlocksWithFreshIds,
   validateBlocksForTemplatePayload,
+  validateSkeletonHeadingBlocks,
 } from "../../lib/templatePayload";
 import {
+  auditDotxTemplateLeak,
   cancelDotxEditCopy,
   commitDotxUpgrade,
   exportDotxEditCopy,
+  exportOdtplTemplate,
   isTauriRuntime,
+  pickSaveOdtplPath,
   reloadDotxEditCopy,
   saveDocumentAsDotxTemplate,
+  saveStudioTemplate,
   updateDotxTemplatePayload,
 } from "../../lib/tauri";
 import type {
   DotxTemplateEntry,
   SaveAsTemplateRequest,
+  StudioTemplateSaveResult,
   TemplateEditCopySessionInfo,
   TemplateReloadDiff,
   TemplateSkeleton,
@@ -39,6 +48,8 @@ import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
 import { deriveDocumentRepresentations } from "./documentHelpers";
 import {
   IDENTITY_OVERRIDE_POINTERS,
+  buildSyntheticLeakAuditReport,
+  buildSyntheticStudioSaveResult,
   computeTemplateUpgradeBanner,
   deriveEffectiveStyle,
   filterDocumentOverrides,
@@ -55,6 +66,9 @@ export type TemplateEditActions = Pick<
   | "cancelActiveEditCopySession"
   | "updateDotxPayload"
   | "saveCurrentDocAsDotxTemplate"
+  | "auditStudioTemplateLeak"
+  | "commitStudioTemplateSave"
+  | "exportStudioOdtplTemplate"
   | "insertTemplateSnippet"
 >;
 
@@ -298,7 +312,7 @@ export function createTemplateEditActions(
       clearSnippets?: boolean;
     }) => {
       if (params.skeleton) {
-        const err = validateBlocksForTemplatePayload(
+        const err = validateSkeletonHeadingBlocks(
           params.skeleton.blocks,
           "新建时的初始内容"
         );
@@ -363,7 +377,7 @@ export function createTemplateEditActions(
 
     saveCurrentDocAsDotxTemplate: async (request: SaveAsTemplateRequest) => {
       if (request.includeSkeletonBlocks) {
-        const err = validateBlocksForTemplatePayload(
+        const err = validateSkeletonHeadingBlocks(
           request.includeSkeletonBlocks,
           "新建时的初始内容"
         );
@@ -407,6 +421,204 @@ export function createTemplateEditActions(
         return created;
       } catch (err) {
         get().showToast("error", `另存为文档模板失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    auditStudioTemplateLeak: async (request) => {
+      const hasDiskOrLibraryTarget = Boolean(
+        request.templateId?.trim() ||
+          request.sourceOdPath?.trim() ||
+          request.sourceFilePath?.trim()
+      );
+      if (!isTauriRuntime() || !hasDiskOrLibraryTarget) {
+        return buildSyntheticLeakAuditReport(request);
+      }
+      try {
+        return await auditDotxTemplateLeak(request);
+      } catch (err) {
+        get().showToast("error", `模板泄露审查失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    commitStudioTemplateSave: async (request) => {
+      if (!request.applyToLibrary && !request.upgradeCurrentDocument) {
+        return {
+          result: null,
+          error: "请至少选择「更新本机模板库」或「同时升级当前文档」之一",
+        };
+      }
+      if (!request.name.trim()) {
+        return { result: null, error: "模板名称不能为空" };
+      }
+      const profileErr = validateStyleProfile(request.effectiveProfile);
+      if (profileErr) {
+        return { result: null, error: profileErr };
+      }
+      if (request.skeleton) {
+        const skelErr = validateSkeletonHeadingBlocks(
+          request.skeleton.blocks,
+          "新建时的初始内容"
+        );
+        if (skelErr) {
+          return { result: null, error: skelErr };
+        }
+      }
+      if (request.snippets) {
+        for (const snip of request.snippets) {
+          const snipErr = validateBlocksForTemplatePayload(
+            snip.blocks,
+            `常用内容「${snip.title}」`
+          );
+          if (snipErr) {
+            return { result: null, error: snipErr };
+          }
+        }
+      }
+
+      let res: StudioTemplateSaveResult;
+      if (isTauriRuntime()) {
+        try {
+          res = await saveStudioTemplate(request);
+        } catch (err) {
+          const msg = String(err);
+          if (
+            !msg.includes("[SHARED_STYLE_CONFLICT]") &&
+            !msg.includes("[TEMPLATE_CAS_CONFLICT]") &&
+            !msg.includes("[BUILTIN_READONLY]")
+          ) {
+            get().showToast("error", `保存模板失败: ${msg}`);
+          }
+          return { result: null, error: msg };
+        }
+      } else {
+        const synth = buildSyntheticStudioSaveResult(request, get().dotxTemplates);
+        if (synth.result === null) {
+          return synth;
+        }
+        res = synth.result;
+      }
+
+      const latest = get();
+      const nextDotxTemplates = res.appliedToLibrary
+        ? [
+            ...latest.dotxTemplates.filter((d) => d.id !== res.entry.id),
+            res.entry,
+          ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+        : latest.dotxTemplates;
+
+      if (res.upgradedCurrentDocument) {
+        const nextSnap = cloneStyleProfile(normalizeProfileSchema(res.entry.profile));
+        const nextOverrides = filterDocumentOverrides(
+          request.nextDocOverrides ?? {}
+        );
+        const nextEffective = deriveEffectiveStyle(nextSnap, nextOverrides);
+        const kind = latest.activeFileKind;
+        const skipDocMutation = isNonSemanticDocument(kind, latest.activeFileName);
+        const curDoc = latest.document;
+        const norm = skipDocMutation
+          ? { blocks: curDoc.blocks, legacyNumMismatches: 0 }
+          : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
+              migrateLegacyNum: true,
+            });
+        const blocksChanged = norm.blocks !== curDoc.blocks;
+        const nextDoc = skipDocMutation
+          ? curDoc
+          : {
+              ...curDoc,
+              styleProfileId: nextSnap.id,
+              blocks: norm.blocks,
+              updatedAt: blocksChanged
+                ? new Date().toISOString()
+                : curDoc.updatedAt,
+            };
+        const repr = skipDocMutation
+          ? { rawText: latest.rawText, odDocXml: latest.odDocXml }
+          : deriveDocumentRepresentations({
+              doc: nextDoc,
+              kind,
+              fileName: latest.activeFileName,
+              activeStyle: nextEffective,
+              prevRawText: latest.rawText,
+              overrideRawText: blocksChanged ? undefined : latest.rawText,
+            });
+        const markDirtyForDoc =
+          !skipDocMutation &&
+          isEditableDocumentKind(kind) &&
+          (blocksChanged || !request.activeOdPath || !isTauriRuntime());
+
+        set({
+          dotxTemplates: nextDotxTemplates,
+          templateSnapshot: nextSnap,
+          activeNativeTemplate: res.entry,
+          activeStyleId: res.entry.id,
+          pendingClearDotxOnSave: false,
+          docOverrides: nextOverrides,
+          effectiveStyle: nextEffective,
+          document: nextDoc,
+          odDocXml: repr.odDocXml,
+          rawText: repr.rawText,
+          templateUpgradeBanner: null,
+          styleVersion: latest.styleVersion + 1,
+          ...(blocksChanged
+            ? { docContentVersion: latest.docContentVersion + 1 }
+            : {}),
+          ...(!skipDocMutation ? { editRevision: latest.editRevision + 1 } : {}),
+          isDirty: markDirtyForDoc ? true : latest.isDirty,
+        });
+        if (blocksChanged && !skipDocMutation) {
+          scheduleAutoSaveIfNeeded(get);
+        }
+      } else if (res.appliedToLibrary) {
+        const referencesUpdatedTemplate =
+          latest.activeFileKind === "od" &&
+          (latest.templateSnapshot.id === res.entry.id ||
+            latest.activeNativeTemplate?.id === res.entry.id);
+        const nextBanner = referencesUpdatedTemplate
+          ? computeTemplateUpgradeBanner(
+              latest.templateSnapshot,
+              latest.docOverrides,
+              mergeLibraryStyles(nextDotxTemplates),
+              nextDotxTemplates,
+              latest.activeNativeTemplate,
+              latest.document.fields
+            )
+          : latest.templateUpgradeBanner;
+        set({
+          dotxTemplates: nextDotxTemplates,
+          templateUpgradeBanner: nextBanner,
+          styleVersion: latest.styleVersion + 1,
+        });
+      }
+
+      return { result: res };
+    },
+
+    exportStudioOdtplTemplate: async (params) => {
+      if (!isTauriRuntime()) {
+        get().showToast("info", "请在 Tauri 桌面端中导出 .odtpl 模板包");
+        return null;
+      }
+      const outputPath =
+        params.explicitOutputPath ??
+        (await pickSaveOdtplPath(params.defaultName));
+      if (!outputPath) return null;
+      try {
+        const savedPath = await exportOdtplTemplate({
+          templateId: params.templateId,
+          outputPath,
+          ...(params.expectedRevision !== undefined
+            ? { expectedRevision: params.expectedRevision }
+            : {}),
+          ...(params.profileOverride !== undefined
+            ? { profileOverride: params.profileOverride }
+            : {}),
+        });
+        get().showToast("success", `已导出 .odtpl 模板包：${savedPath}`);
+        return savedPath;
+      } catch (err) {
+        get().showToast("error", `导出 .odtpl 模板失败: ${String(err)}`);
         return null;
       }
     },

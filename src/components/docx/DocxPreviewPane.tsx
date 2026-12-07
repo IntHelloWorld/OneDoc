@@ -88,13 +88,10 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
   });
 
   const [convertModalOpen, setConvertModalOpen] = useState(false);
-  const [analyzingStyle, setAnalyzingStyle] = useState(false);
   const [openingSystemWord, setOpeningSystemWord] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  const startAnalyzeDocxForStyle = useAppStore(
-    (s) => s.startAnalyzeDocxForStyle
-  );
+  const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const showToast = useAppStore((s) => s.showToast);
   const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
   const setRenderEnginePreference = useAppStore(
@@ -120,13 +117,11 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
     reloadNonce,
   });
 
-  const handleExtractStyle = async () => {
-    setAnalyzingStyle(true);
-    try {
-      await startAnalyzeDocxForStyle(filePath);
-    } finally {
-      setAnalyzingStyle(false);
-    }
+  const handleCreateTemplateFromWord = () => {
+    openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: filePath,
+    });
   };
 
   const handleOpenExternal = async (app?: RenderEngineKind) => {
@@ -454,7 +449,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
         canToggleTruth={canToggleTruth}
         needsUserOpenInWord={needsUserOpenInWord}
         openingSystemWord={openingSystemWord}
-        analyzingStyle={analyzingStyle}
+        analyzingStyle={false}
         enginesStatus={enginesStatus}
         renderEnginePreference={renderEnginePreference}
         onSelectRenderEngine={handleSelectRenderEngine}
@@ -490,7 +485,7 @@ export function DocxPreviewPane({ filePath, fileName }: DocxPreviewPaneProps) {
           }
         }}
         onOpenExternal={(app) => void handleOpenExternal(app)}
-        onExtractStyle={() => void handleExtractStyle()}
+        onExtractStyle={handleCreateTemplateFromWord}
         onOpenConvertModal={() => setConvertModalOpen(true)}
       />
 

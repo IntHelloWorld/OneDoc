@@ -173,6 +173,9 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const cancelDotxEditCopy = async () => false;
             export const updateDotxTemplatePayload = async () => { throw new Error("unused"); };
             export const saveDocumentAsDotxTemplate = async () => { throw new Error("unused"); };
+            export const auditDotxTemplateLeak = async () => { throw new Error("unused"); };
+            export const saveStudioTemplate = async () => { throw new Error("unused"); };
+            export const exportOdtplTemplate = async () => "";
             export const exportDocx = (...args) => b().exportDocx(...args);
             export const exportDocxRedline = async () => "";
             export const exportPdf = async () => ({ ok: false, message: "unused" });
@@ -181,6 +184,7 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const pickDocxFile = async () => null;
             export const pickImportDotxFile = async () => null;
             export const pickSaveDocxPath = async () => null;
+            export const pickSaveOdtplPath = async () => null;
             export const pickSavePdfPath = async () => null;
             export const pickWorkspaceFolder = async () => null;
             export const saveRecoveryDraft = (...args) => b().saveRecoveryDraft(...args);

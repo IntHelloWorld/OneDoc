@@ -181,6 +181,18 @@ export async function pickSavePdfPath(
   return typeof selected === "string" ? selected : null;
 }
 
+export async function pickSaveOdtplPath(
+  defaultName: string
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title: "导出 OneDoc 模板 (.odtpl)",
+    defaultPath: formatSaveDefaultPath(defaultName, ".odtpl"),
+    filters: [{ name: "OneDoc 模板", extensions: ["odtpl"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export async function pickImportDotxFile(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({

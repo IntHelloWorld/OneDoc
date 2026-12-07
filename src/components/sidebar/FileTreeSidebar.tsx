@@ -78,9 +78,7 @@ export function FileTreeSidebar({
   const retryWorkspaceWatch = useAppStore((s) => s.retryWorkspaceWatch);
   const createDemoWorkspace = useAppStore((s) => s.createDemoWorkspace);
   const createNewDocumentFile = useAppStore((s) => s.createNewDocumentFile);
-  const startAnalyzeDocxForStyle = useAppStore(
-    (s) => s.startAnalyzeDocxForStyle
-  );
+  const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const requestOpenFileNode = useAppStore((s) => s.requestOpenFileNode);
   const attachContextFile = useAppStore((s) => s.attachContextFile);
   const detachContextFile = useAppStore((s) => s.detachContextFile);
@@ -128,7 +126,7 @@ export function FileTreeSidebar({
           setCreating(true);
         }}
         onOpenWorkspace={() => void openWorkspaceDialog()}
-        onAnalyzeDocxStyle={() => void startAnalyzeDocxForStyle()}
+        onAnalyzeDocxStyle={() => openTemplateStudio({ mode: "create_from_word" })}
         onRefresh={() => void refreshFileTree()}
       />
     );
@@ -227,8 +225,8 @@ export function FileTreeSidebar({
               </button>
               <button
                 type="button"
-                onClick={() => void startAnalyzeDocxForStyle()}
-                title="从 .docx 范文提取样式模板"
+                onClick={() => openTemplateStudio({ mode: "create_from_word" })}
+                title="制作模板"
                 className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-[#EFF6FF] transition-colors duration-150 cursor-pointer"
               >
                 <Wand2 className="w-3.5 h-3.5" strokeWidth={1.5} />

@@ -1,0 +1,75 @@
+import { AlertTriangle, X } from "lucide-react";
+import {
+  UI_BTN_DANGER_CLS,
+  UI_BTN_SECONDARY_CLS,
+} from "../common/FormControls";
+import { ModalDialog } from "../common/ModalDialog";
+
+export interface StudioUnsavedExitDialogProps {
+  open: boolean;
+  onContinueEditing: () => void;
+  onDiscardAndExit: () => void;
+}
+
+export function StudioUnsavedExitDialog({
+  open,
+  onContinueEditing,
+  onDiscardAndExit,
+}: StudioUnsavedExitDialogProps) {
+  if (!open) return null;
+
+  return (
+    <ModalDialog
+      open
+      onClose={onContinueEditing}
+      layer="confirm"
+      size="md"
+      ariaLabelledBy="studio-unsaved-exit-title"
+      panelClassName="w-full max-w-md onedoc-modal-shadow"
+    >
+      <div className="px-5 py-4 border-b border-[rgba(15,23,42,0.06)] flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] flex items-center justify-center shrink-0 mt-0.5">
+            <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
+          </div>
+          <div className="min-w-0">
+            <h2
+              id="studio-unsaved-exit-title"
+              className="text-sm font-semibold text-[#0F172A] tracking-tight"
+            >
+              模板草稿有未保存修改
+            </h2>
+            <p className="text-xs text-[#475569] mt-1 leading-relaxed">
+              现在返回工作区将丢弃模板工作室中的未提交调整，不会改动工作区现有文档。
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onContinueEditing}
+          aria-label="关闭未保存退出确认"
+          className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors cursor-pointer shrink-0"
+        >
+          <X className="w-4 h-4" strokeWidth={1.5} />
+        </button>
+      </div>
+
+      <div className="px-5 py-3.5 bg-[#FAFBFC] flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onContinueEditing}
+          className={UI_BTN_SECONDARY_CLS}
+        >
+          继续编辑
+        </button>
+        <button
+          type="button"
+          onClick={onDiscardAndExit}
+          className={UI_BTN_DANGER_CLS}
+        >
+          放弃修改并返回工作区
+        </button>
+      </div>
+    </ModalDialog>
+  );
+}

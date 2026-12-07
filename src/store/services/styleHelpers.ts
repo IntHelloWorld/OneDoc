@@ -1,4 +1,8 @@
-import { CURRENT_STYLE_SCHEMA_VERSION } from "../../presets/stylePresets";
+import {
+  BUILTIN_STYLE_PRESETS,
+  CURRENT_STYLE_SCHEMA_VERSION,
+  cloneStyleProfile,
+} from "../../presets/stylePresets";
 import {
   applyStyleOverrides,
   computeStyleFingerprint,
@@ -9,10 +13,16 @@ import {
   areSnippetsEqual,
   computeFieldSchemaDiff,
 } from "../../lib/templatePayload";
+import type { DocBlock } from "../../types/document";
 import type {
   DocStyleOverrides,
   DotxTemplateEntry,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
   StyleProfile,
+  TemplateLeakAuditReport,
+  TemplateLeakAuditRequest,
+  TemplateLeakHeadingItem,
 } from "../../types/style";
 import type { TemplateUpgradeBanner } from "../types";
 
@@ -121,5 +131,114 @@ export function computeTemplateUpgradeBanner(
     ...(skeletonChanged ? { skeletonChanged: true } : {}),
     ...(snippetsChanged ? { snippetsChanged: true } : {}),
     ...(matchedDotx ? { dotxEntry: matchedDotx } : {}),
+  };
+}
+
+export function buildSyntheticLeakAuditReport(
+  request: TemplateLeakAuditRequest
+): TemplateLeakAuditReport {
+  const outlineHeadings: TemplateLeakHeadingItem[] = (
+    request.draftSkeleton?.blocks ?? []
+  )
+    .filter(
+      (b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading"
+    )
+    .map((b) => ({
+      blockId: b.id,
+      level: b.level,
+      text: b.text,
+    }));
+  return {
+    ...(request.templateId?.trim()
+      ? { templateId: request.templateId.trim() }
+      : {}),
+    fixedZoneTexts: [],
+    embeddedImages: [],
+    outlineHeadings,
+    customProperties: [],
+    sanitizationNotices: [],
+    headerFooterLock: { locked: false, lockedParts: [], reasons: [] },
+  };
+}
+
+export function buildSyntheticStudioSaveResult(
+  request: StudioTemplateSaveRequest,
+  existingList: readonly DotxTemplateEntry[]
+):
+  | { result: StudioTemplateSaveResult; error?: undefined }
+  | { result: null; error: string } {
+  const reqTid = request.templateId?.trim() || undefined;
+  if (
+    request.applyToLibrary &&
+    reqTid &&
+    BUILTIN_STYLE_PRESETS.some((b) => b.id === reqTid)
+  ) {
+    return {
+      result: null,
+      error: "[BUILTIN_READONLY] 内置预设模板仅允许另存为新模板，禁止就地覆盖",
+    };
+  }
+  const existing = reqTid ? existingList.find((d) => d.id === reqTid) : undefined;
+  const targetId =
+    request.applyToLibrary && !reqTid
+      ? `tpl-${Date.now().toString(36)}`
+      : reqTid || request.effectiveProfile.id || `tpl-${Date.now().toString(36)}`;
+  const trimmedName = request.name.trim();
+  const nextProfile: StyleProfile = {
+    ...cloneStyleProfile(normalizeProfileSchema(request.effectiveProfile)),
+    id: targetId,
+    name: trimmedName,
+    description:
+      request.description?.trim() ||
+      request.effectiveProfile.description ||
+      `模板工作室保存模板《${trimmedName}》`,
+    category: request.category?.trim() || "custom",
+  };
+  const nextSkeleton = request.clearSkeleton
+    ? undefined
+    : request.skeleton ?? existing?.skeleton;
+  const nextSnippets = request.clearSnippets
+    ? undefined
+    : request.snippets ?? existing?.snippets;
+  const nextDoubleNumbering = existing?.doubleNumbering
+    ? {
+        ...existing.doubleNumbering,
+        ...(request.headingNumberingMode
+          ? { recommendedChoice: request.headingNumberingMode }
+          : {}),
+      }
+    : undefined;
+  const entry: DotxTemplateEntry = {
+    id: targetId,
+    name: nextProfile.name,
+    description: nextProfile.description,
+    category: nextProfile.category,
+    shellHash: existing?.shellHash || `synth-${Date.now().toString(36)}`,
+    templateRevision: `rev-${Date.now().toString(36)}`,
+    sourceKind:
+      existing?.sourceKind ??
+      (BUILTIN_STYLE_PRESETS.some((b) => b.id === targetId)
+        ? "builtin_preset"
+        : "external_dotx"),
+    profile: nextProfile,
+    roleMap: request.roleMap ?? existing?.roleMap ?? {},
+    fonts: existing?.fonts ?? [],
+    warnings: [],
+    ...(nextDoubleNumbering ? { doubleNumbering: nextDoubleNumbering } : {}),
+    ...(existing?.slotMeta ? { slotMeta: existing.slotMeta } : {}),
+    ...(existing?.fields ? { fields: existing.fields } : {}),
+    ...(existing?.diagnostics ? { diagnostics: existing.diagnostics } : {}),
+    ...(nextSkeleton ? { skeleton: nextSkeleton } : {}),
+    ...(nextSnippets ? { snippets: nextSnippets } : {}),
+  };
+  return {
+    result: {
+      entry,
+      appliedToLibrary: request.applyToLibrary,
+      upgradedCurrentDocument: request.upgradeCurrentDocument,
+      headerFooterLocked: false,
+      splitRoles: [],
+      warnings: [],
+    },
   };
 }
