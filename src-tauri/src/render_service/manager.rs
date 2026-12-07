@@ -10,7 +10,7 @@ use super::transport::{
 };
 use super::{
     CancelRenderResult, RenderDocxPdfRequest, RenderDocxPdfResult, RenderEnginesStatus,
-    RenderStage, RENDER_PROGRESS_EVENT_NAME,
+    RenderFieldsMode, RenderMarkupMode, RenderStage, RENDER_PROGRESS_EVENT_NAME,
 };
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -211,19 +211,40 @@ impl RenderServiceManager {
         request: RenderDocxPdfRequest,
     ) -> Result<RenderDocxPdfResult, String> {
         let spec = validate_render_request(request)?;
+        self.enqueue_render_job(
+            spec.doc_key,
+            spec.request_id,
+            spec.source,
+            spec.preferred_engine,
+            spec.markup,
+            spec.fields,
+            spec.timeout_ms,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn enqueue_render_job(
+        &self,
+        doc_key: String,
+        request_id: Option<u64>,
+        source: super::transport::RenderSourceInput,
+        preferred_engine: Option<super::RenderEngineKind>,
+        markup: RenderMarkupMode,
+        fields: RenderFieldsMode,
+        timeout_ms: u64,
+    ) -> Result<RenderDocxPdfResult, String> {
         self.ensure_dispatcher_started();
 
         let (tx, rx) = oneshot::channel();
-        let doc_key = spec.doc_key.clone();
-        let req_id = spec.request_id;
         let job = QueuedJob {
-            doc_key: spec.doc_key,
-            request_id: spec.request_id,
-            source: spec.source,
-            preferred_engine: spec.preferred_engine,
-            markup: spec.markup,
-            fields: spec.fields,
-            timeout_ms: spec.timeout_ms,
+            doc_key: doc_key.clone(),
+            request_id,
+            source,
+            preferred_engine,
+            markup,
+            fields,
+            timeout_ms,
             reply_tx: tx,
         };
 
@@ -246,7 +267,7 @@ impl RenderServiceManager {
 
         self.inner.emit_stage(
             &doc_key,
-            req_id,
+            request_id,
             RenderStage::Queued,
             None,
             None,

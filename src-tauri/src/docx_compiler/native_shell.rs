@@ -9,14 +9,18 @@ use super::field_emitter::{apply_fixed_zone_fields, FieldOutputMode};
 use super::numbering_xml::{
     build_footer_xml_with_opts, build_header_xml_with_text, merge_numbering_xml,
 };
-use super::ooxml_patch::{patch_settings_xml, scan_shell_max_ids, OdIdAllocator};
+use super::ooxml_patch::{
+    patch_settings_xml_with_policy, scan_shell_max_ids, OdIdAllocator, UpdateFieldsPolicy,
+};
 use super::sections::{SectionConfig, SectionHeaderFooterRefs};
 use super::slot_plan::build_slot_assembly_plan;
 use super::style_builder::build_styles_xml;
-use super::styles_patch::patch_styles_xml_diff;
+use super::styles_patch::{
+    append_styles_xml_entries, default_toc_style_ids, patch_styles_xml_diff, plan_native_toc_styles,
+};
 use crate::common::crypto::sha256_hex;
 use crate::common::xml::escape_xml_attr;
-use crate::models::{DocBlock, DocDocument, DotxRoleMap, StyleProfile};
+use crate::models::{DocBlock, DocDocument, DotxRoleMap, FieldCacheHints, StyleProfile};
 use crate::ooxml::spec::{
     A_NS, CT_CUSTOM_PROPS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING,
     CT_RELATIONSHIPS, CT_SETTINGS, CT_STYLES, CT_THEME, PIC_NS, PKG_CONTENT_TYPES_NS, PKG_RELS_NS,
@@ -26,7 +30,6 @@ use crate::ooxml::spec::{
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use crate::template_pkg::{sanitize_dotx_bytes, SanitizedRel};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
@@ -268,6 +271,7 @@ pub struct NativeShellCompileOptions<'a> {
     pub field_output_mode: FieldOutputMode,
     pub compression: CompressionMethod,
     pub bookmark_mode: BookmarkInjectionMode,
+    pub field_cache_hints: Option<&'a FieldCacheHints>,
 }
 
 impl Default for NativeShellCompileOptions<'_> {
@@ -278,6 +282,7 @@ impl Default for NativeShellCompileOptions<'_> {
             field_output_mode: FieldOutputMode::NativeDocProperty,
             compression: CompressionMethod::Deflated,
             bookmark_mode: BookmarkInjectionMode::Disabled,
+            field_cache_hints: None,
         }
     }
 }
@@ -343,6 +348,22 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
         ordered_list_count,
     )?;
 
+    let has_toc_block = doc.blocks.iter().any(|b| matches!(b, DocBlock::Toc { .. }));
+    let toc_plan = if let Some(ref raw_styles) = shell.styles_xml {
+        Some(plan_native_toc_styles(
+            raw_styles,
+            role_map.body.as_deref(),
+            &effective_style.typography.body,
+            has_toc_block,
+        )?)
+    } else {
+        None
+    };
+    let toc_style_ids = toc_plan
+        .as_ref()
+        .map(|p| p.style_ids.clone())
+        .unwrap_or_else(default_toc_style_ids);
+
     let ctx = StyleRefContext {
         role_map: role_map.clone(),
         heading_numbering_mode,
@@ -350,6 +371,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
         base_doc_pr_id: id_scan.safe_next_object_id(),
         list_bullet_num_id: merged_num.bullet_num_id,
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
+        toc_style_ids,
     };
 
     let (body, mut ledger) = emit_body_fragment_with_mode(
@@ -358,6 +380,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
         base_dir,
         extra_assets,
         &EmissionMode::StyleRef(Box::new(ctx)),
+        options.field_cache_hints,
     )?;
 
     let mut entries: BTreeMap<String, (Vec<u8>, CompressionMethod)> = BTreeMap::new();
@@ -377,16 +400,25 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());
 
-    // Styles XML (diff-patched only for modified mapped roles)
+    // Styles XML (diff-patched only for modified mapped roles; injects missing TOC1..TOC4 only when has_toc)
     let styles_bytes = if let Some(ref raw_styles) = shell.styles_xml {
-        patch_styles_xml_diff(
+        let patched = patch_styles_xml_diff(
             raw_styles,
             &role_map,
             snapshot,
             effective_style,
             suppress_heading_roles,
-        )?
-        .into_bytes()
+        )?;
+        let with_toc = if body.has_toc {
+            if let Some(ref plan) = toc_plan {
+                append_styles_xml_entries(&patched, &plan.missing_styles_xml)?
+            } else {
+                patched
+            }
+        } else {
+            patched
+        };
+        with_toc.into_bytes()
     } else {
         build_styles_xml(effective_style)?
     };
@@ -402,7 +434,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     overrides.insert("/word/numbering.xml".to_string(), CT_NUMBERING.to_string());
     ensure_shell_rel(&mut doc_rels, &mut alloc, REL_NUMBERING, "numbering.xml");
 
-    // Settings XML (no attachedTemplate, patched for TOC / odd-even if required)
+    // Settings XML (no attachedTemplate, patched for TOC / odd-even; strips updateFields when converged)
     let need_even_odd = effective_style
         .header_footer
         .different_odd_even
@@ -412,8 +444,19 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
             .settings_xml
             .as_deref()
             .is_some_and(|s| s.contains("evenAndOddHeaders"));
-    let settings_bytes =
-        patch_settings_xml(shell.settings_xml.as_deref(), body.has_toc, need_even_odd)?;
+    let converged = options.field_cache_hints.is_some_and(|h| h.converged);
+    let settings_policy = if !body.has_toc {
+        UpdateFieldsPolicy::Preserve
+    } else if converged {
+        UpdateFieldsPolicy::Strip
+    } else {
+        UpdateFieldsPolicy::Enable
+    };
+    let settings_bytes = patch_settings_xml_with_policy(
+        shell.settings_xml.as_deref(),
+        settings_policy,
+        need_even_odd,
+    )?;
     entries.insert(
         "word/settings.xml".to_string(),
         (settings_bytes, compression),
@@ -619,6 +662,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger(
         field_output_mode: FieldOutputMode::NativeDocProperty,
         compression,
         bookmark_mode: BookmarkInjectionMode::Disabled,
+        field_cache_hints: None,
     };
     compile_docx_with_native_shell_and_ledger_with_options(
         doc,
@@ -670,6 +714,26 @@ pub fn compile_docx_bytes_with_native_shell(
     Ok(bytes)
 }
 
+pub fn compile_docx_to_file_with_native_shell_and_options(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    output_path: &str,
+    dotx_bytes: &[u8],
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &NativeShellCompileOptions<'_>,
+) -> Result<String, String> {
+    let bytes = compile_docx_with_native_shell_and_options(
+        doc,
+        effective_style,
+        dotx_bytes,
+        base_dir,
+        extra_assets,
+        options,
+    )?;
+    super::write_docx_bytes_to_file(output_path, &bytes)
+}
+
 #[allow(dead_code)]
 pub fn compile_docx_to_file_with_native_shell(
     doc: &DocDocument,
@@ -688,14 +752,5 @@ pub fn compile_docx_to_file_with_native_shell(
         base_dir,
         extra_assets,
     )?;
-    let path = Path::new(output_path);
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
-        }
-    }
-    let mut file = File::create(path).map_err(|e| format!("Failed to create docx file: {e}"))?;
-    file.write_all(&bytes)
-        .map_err(|e| format!("Failed to write docx bytes: {e}"))?;
-    Ok(output_path.to_string())
+    super::write_docx_bytes_to_file(output_path, &bytes)
 }

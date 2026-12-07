@@ -1,4 +1,5 @@
-use lopdf::Document;
+use lopdf::{Dictionary, Document, Object, ObjectId};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 fn clean_page_text(raw: &str) -> String {
@@ -110,156 +111,341 @@ pub fn extract_pdf_text(path: &str) -> Result<String, String> {
     Ok(formatted.join("\n\n"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::TempTestDir;
-    use lopdf::content::{Content, Operation};
-    use lopdf::{dictionary, Object, Stream};
-    use std::fs;
+fn is_od_bookmark_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 2
+        && &bytes[..2] == b"od"
+        && bytes[2..]
+            .iter()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9'))
+}
 
-    fn build_text_pdf_bytes(page_texts: &[&str]) -> Vec<u8> {
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let font_id = doc.add_object(dictionary! {
-            "Type" => "Font",
-            "Subtype" => "Type1",
-            "BaseFont" => "Courier",
-        });
-        let resources_id = doc.add_object(dictionary! {
-            "Font" => dictionary! {
-                "F1" => font_id,
-            },
-        });
-
-        let mut kids: Vec<Object> = Vec::new();
-        for text in page_texts {
-            let content = Content {
-                operations: vec![
-                    Operation::new("BT", vec![]),
-                    Operation::new("Tf", vec!["F1".into(), 14.into()]),
-                    Operation::new("Td", vec![72.into(), 720.into()]),
-                    Operation::new("Tj", vec![Object::string_literal(*text)]),
-                    Operation::new("ET", vec![]),
-                ],
-            };
-            let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-            let page_id = doc.add_object(dictionary! {
-                "Type" => "Page",
-                "Parent" => pages_id,
-                "Contents" => content_id,
-            });
-            kids.push(page_id.into());
-        }
-
-        let pages = dictionary! {
-            "Type" => "Pages",
-            "Kids" => kids,
-            "Count" => page_texts.len() as i64,
-            "Resources" => resources_id,
-            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-        };
-        doc.objects.insert(pages_id, Object::Dictionary(pages));
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-
-        let mut out = Vec::new();
-        doc.save_to(&mut out).expect("save_to failed");
-        out
-    }
-
-    #[test]
-    fn test_extract_pdf_round_trip() {
-        let tmp_dir = TempTestDir::new("onedoc_pdf_reader_test");
-        let dir = tmp_dir.path();
-
-        let pdf_path = dir.join("sample.pdf");
-        let bytes = build_text_pdf_bytes(&["OneDoc Page One", "Second Page Content"]);
-        fs::write(&pdf_path, bytes).unwrap();
-
-        let pages = extract_pdf_pages(&pdf_path.to_string_lossy()).expect("extract_pdf_pages");
-        assert_eq!(pages.len(), 2);
-        assert_eq!(pages[0].0, 1);
-        assert!(pages[0].1.contains("OneDoc Page One"));
-        assert_eq!(pages[1].0, 2);
-        assert!(pages[1].1.contains("Second Page Content"));
-
-        let full = extract_pdf_text(&pdf_path.to_string_lossy()).expect("extract_pdf_text");
-        assert!(full.contains("--- 第 1 页 ---\nOneDoc Page One"));
-        assert!(full.contains("--- 第 2 页 ---\nSecond Page Content"));
-    }
-
-    #[test]
-    fn test_scanned_and_encrypted_pdf_errors() {
-        let tmp_dir = TempTestDir::new("onedoc_pdf_err_test");
-        let dir = tmp_dir.path();
-
-        // Scanned / image-only PDF (no text operators, only an Image XObject)
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let img_id = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Image",
-                "Width" => 10,
-                "Height" => 10,
-                "ColorSpace" => "DeviceGray",
-                "BitsPerComponent" => 8,
-            },
-            vec![0u8; 100],
-        ));
-        let resources_id = doc.add_object(dictionary! {
-            "XObject" => dictionary! { "Im1" => img_id },
-        });
-        let content = Content {
-            operations: vec![Operation::new("Do", vec!["Im1".into()])],
-        };
-        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "Contents" => content_id,
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![page_id.into()],
-                "Count" => 1,
-                "Resources" => resources_id,
-                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-        let scanned_path = dir.join("scanned.pdf");
-        doc.save(&scanned_path).unwrap();
-
-        let err = extract_pdf_text(&scanned_path.to_string_lossy()).unwrap_err();
-        assert!(err.contains("扫描件") || err.contains("图片"));
-
-        // Encrypted PDF marker
-        let mut enc_doc = Document::load_mem(&build_text_pdf_bytes(&["Secret"])).unwrap();
-        let enc_dict_id = enc_doc.add_object(dictionary! {
-            "Filter" => "Standard",
-            "V" => 2,
-            "R" => 3,
-            "Length" => 128,
-            "P" => -3904,
-            "O" => Object::string_literal("owner_hash_placeholder_32_bytes_"),
-            "U" => Object::string_literal("user_hash_placeholder_32_bytes__"),
-        });
-        enc_doc.trailer.set("Encrypt", enc_dict_id);
-        let enc_path = dir.join("encrypted.pdf");
-        enc_doc.save(&enc_path).unwrap();
-
-        let enc_err = extract_pdf_text(&enc_path.to_string_lossy()).unwrap_err();
-        assert!(enc_err.contains("加密"));
+fn decode_pdf_doc_byte(b: u8) -> char {
+    match b {
+        0x00..=0x7F => b as char,
+        0x80 => '\u{2022}',
+        0x81 => '\u{2020}',
+        0x82 => '\u{2021}',
+        0x83 => '\u{2026}',
+        0x84 => '\u{2014}',
+        0x85 => '\u{2013}',
+        0x86 => '\u{0192}',
+        0x87 => '\u{2044}',
+        0x88 => '\u{2039}',
+        0x89 => '\u{203A}',
+        0x8A => '\u{2212}',
+        0x8B => '\u{2030}',
+        0x8C => '\u{201E}',
+        0x8D => '\u{201C}',
+        0x8E => '\u{201D}',
+        0x8F => '\u{2018}',
+        0x90 => '\u{2019}',
+        0x91 => '\u{201A}',
+        0x92 => '\u{2122}',
+        0x93 => '\u{FB01}',
+        0x94 => '\u{FB02}',
+        0x95 => '\u{0141}',
+        0x96 => '\u{0152}',
+        0x97 => '\u{0160}',
+        0x98 => '\u{0178}',
+        0x99 => '\u{017D}',
+        0x9A => '\u{0131}',
+        0x9B => '\u{0142}',
+        0x9C => '\u{0153}',
+        0x9D => '\u{0161}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{FFFD}',
+        0xA0 => '\u{20AC}',
+        0xAD => '\u{00AD}',
+        _ => b as char,
     }
 }
+
+fn decode_pdf_text_string(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    bytes.iter().map(|&b| decode_pdf_doc_byte(b)).collect()
+}
+
+fn decode_pdf_string_or_name(doc: &Document, obj: &Object) -> Option<String> {
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    match resolved {
+        Object::String(bytes, _) | Object::Name(bytes) => Some(decode_pdf_text_string(bytes)),
+        _ => None,
+    }
+}
+
+fn resolve_explicit_dest_page(
+    doc: &Document,
+    obj: &Object,
+    page_map: &HashMap<ObjectId, usize>,
+) -> Option<usize> {
+    let (_, resolved) = doc.dereference(obj).ok()?;
+    match resolved {
+        Object::Array(arr) => {
+            let page_ref = arr.first()?.as_reference().ok()?;
+            page_map.get(&page_ref).copied()
+        }
+        Object::Dictionary(dict) => {
+            let d_obj = dict.get(b"D").ok()?;
+            let (_, d_resolved) = doc.dereference(d_obj).ok()?;
+            if let Object::Array(arr) = d_resolved {
+                let page_ref = arr.first()?.as_reference().ok()?;
+                page_map.get(&page_ref).copied()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn walk_dest_name_tree(
+    doc: &Document,
+    node_obj: &Object,
+    page_map: &HashMap<ObjectId, usize>,
+    out: &mut HashMap<String, usize>,
+    visited: &mut HashSet<ObjectId>,
+    depth: usize,
+) {
+    if depth > 64 {
+        return;
+    }
+    let Ok((obj_id_opt, resolved)) = doc.dereference(node_obj) else {
+        return;
+    };
+    if let Some(id) = obj_id_opt {
+        if !visited.insert(id) {
+            return;
+        }
+    }
+    let Ok(dict) = resolved.as_dict() else {
+        return;
+    };
+    if let Ok(names_obj) = dict.get(b"Names") {
+        if let Ok((_, Object::Array(pairs))) = doc.dereference(names_obj) {
+            for chunk in pairs.chunks_exact(2) {
+                if let Some(key) = decode_pdf_string_or_name(doc, &chunk[0]) {
+                    if let Some(page) = resolve_explicit_dest_page(doc, &chunk[1], page_map) {
+                        out.entry(key).or_insert(page);
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(kids_obj) = dict.get(b"Kids") {
+        if let Ok((_, Object::Array(kids))) = doc.dereference(kids_obj) {
+            for kid in kids {
+                walk_dest_name_tree(doc, kid, page_map, out, visited, depth + 1);
+            }
+        }
+    }
+}
+
+fn collect_named_dests(
+    doc: &Document,
+    catalog: &Dictionary,
+    page_map: &HashMap<ObjectId, usize>,
+) -> HashMap<String, usize> {
+    let mut out = HashMap::new();
+    if let Ok(dests_obj) = catalog.get(b"Dests") {
+        if let Ok((_, Object::Dictionary(dests_dict))) = doc.dereference(dests_obj) {
+            for (k_bytes, v_obj) in dests_dict.iter() {
+                if let Some(page) = resolve_explicit_dest_page(doc, v_obj, page_map) {
+                    out.entry(decode_pdf_text_string(k_bytes)).or_insert(page);
+                }
+            }
+        }
+    }
+    if let Ok(names_obj) = catalog.get(b"Names") {
+        if let Ok((_, Object::Dictionary(names_dict))) = doc.dereference(names_obj) {
+            if let Ok(dest_tree_obj) = names_dict.get(b"Dests") {
+                let mut visited = HashSet::new();
+                walk_dest_name_tree(doc, dest_tree_obj, page_map, &mut out, &mut visited, 0);
+            }
+        }
+    }
+    out
+}
+
+fn resolve_dest_or_named(
+    doc: &Document,
+    obj: &Object,
+    page_map: &HashMap<ObjectId, usize>,
+    named_dests: &HashMap<String, usize>,
+) -> (Option<usize>, Option<String>) {
+    let Ok((_, resolved)) = doc.dereference(obj) else {
+        return (None, None);
+    };
+    match resolved {
+        Object::Array(_) | Object::Dictionary(_) => {
+            (resolve_explicit_dest_page(doc, resolved, page_map), None)
+        }
+        Object::String(bytes, _) | Object::Name(bytes) => {
+            let name = decode_pdf_text_string(bytes).trim().to_string();
+            let page = named_dests.get(&name).copied();
+            (page, Some(name))
+        }
+        _ => (None, None),
+    }
+}
+
+fn resolve_outline_item_target(
+    doc: &Document,
+    item: &Dictionary,
+    page_map: &HashMap<ObjectId, usize>,
+    named_dests: &HashMap<String, usize>,
+) -> (Option<usize>, Option<String>) {
+    if let Ok(dest_obj) = item.get(b"Dest") {
+        let (page, dname) = resolve_dest_or_named(doc, dest_obj, page_map, named_dests);
+        if page.is_some() || dname.is_some() {
+            return (page, dname);
+        }
+    }
+    if let Ok(action_obj) = item.get(b"A") {
+        if let Ok((_, Object::Dictionary(action))) = doc.dereference(action_obj) {
+            let is_goto = match action.get(b"S") {
+                Ok(s_obj) => doc
+                    .dereference(s_obj)
+                    .ok()
+                    .and_then(|(_, o)| o.as_name().ok())
+                    .is_some_and(|n| n == b"GoTo"),
+                Err(_) => true,
+            };
+            if is_goto {
+                if let Ok(d_obj) = action.get(b"D") {
+                    return resolve_dest_or_named(doc, d_obj, page_map, named_dests);
+                }
+            }
+        }
+    }
+    (None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_outline_siblings(
+    doc: &Document,
+    first_id: Option<ObjectId>,
+    page_map: &HashMap<ObjectId, usize>,
+    named_dests: &HashMap<String, usize>,
+    out: &mut BTreeMap<String, usize>,
+    visited: &mut HashSet<ObjectId>,
+    depth: usize,
+) {
+    if depth > 64 {
+        return;
+    }
+    let mut cur = first_id;
+    while let Some(item_id) = cur {
+        if !visited.insert(item_id) {
+            break;
+        }
+        let Ok(item) = doc.get_dictionary(item_id) else {
+            break;
+        };
+        let title = item
+            .get(b"Title")
+            .ok()
+            .and_then(|o| decode_pdf_string_or_name(doc, o))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+
+        let (page_opt, dest_name) = resolve_outline_item_target(doc, item, page_map, named_dests);
+        if is_od_bookmark_name(&title) {
+            if let Some(page) = page_opt.or_else(|| named_dests.get(&title).copied()) {
+                out.entry(title).or_insert(page);
+            }
+        } else if let Some(dname) = dest_name {
+            if is_od_bookmark_name(&dname) {
+                if let Some(page) = page_opt {
+                    out.entry(dname).or_insert(page);
+                }
+            }
+        }
+
+        if let Ok(child_first) = item.get(b"First").and_then(Object::as_reference) {
+            walk_outline_siblings(
+                doc,
+                Some(child_first),
+                page_map,
+                named_dests,
+                out,
+                visited,
+                depth + 1,
+            );
+        }
+        cur = item.get(b"Next").and_then(Object::as_reference).ok();
+    }
+}
+
+/// Extracts 1-based physical PDF page numbers for OneDoc lowercase `od*` bookmarks
+/// alongside the PDF's total page count.
+pub fn extract_pdf_bookmark_pages(
+    pdf_bytes: &[u8],
+) -> Result<(BTreeMap<String, usize>, usize), String> {
+    let mut doc = Document::load_mem(pdf_bytes).map_err(|e| {
+        let msg = e.to_string();
+        if msg.to_ascii_lowercase().contains("encrypt") {
+            "该 PDF 文件已加密或受密码保护，无法提取书签页码".to_string()
+        } else {
+            format!("解析 PDF 字节流失败: {msg}")
+        }
+    })?;
+
+    if doc.is_encrypted() && (doc.decrypt("").is_err() || doc.is_encrypted()) {
+        return Err("该 PDF 文件已加密或受密码保护，无法提取书签页码".to_string());
+    }
+
+    let pages = doc.get_pages();
+    if pages.is_empty() {
+        return Err("该 PDF 文件不包含任何页面".to_string());
+    }
+    let total_pages = pages.len();
+    let page_map: HashMap<ObjectId, usize> = pages
+        .into_iter()
+        .map(|(page_num, page_id)| (page_id, page_num as usize))
+        .collect();
+
+    let catalog = doc
+        .catalog()
+        .map_err(|e| format!("PDF 缺少 Catalog 根对象: {e}"))?;
+    let named_dests = collect_named_dests(&doc, catalog, &page_map);
+
+    let mut out = BTreeMap::new();
+    if let Ok(outlines_obj) = catalog.get(b"Outlines") {
+        if let Ok((_, Object::Dictionary(outlines_dict))) = doc.dereference(outlines_obj) {
+            if let Ok(first_ref) = outlines_dict.get(b"First").and_then(Object::as_reference) {
+                let mut visited = HashSet::new();
+                walk_outline_siblings(
+                    &doc,
+                    Some(first_ref),
+                    &page_map,
+                    &named_dests,
+                    &mut out,
+                    &mut visited,
+                    0,
+                );
+            }
+        }
+    }
+
+    for (name, page) in named_dests {
+        if is_od_bookmark_name(&name) {
+            out.entry(name).or_insert(page);
+        }
+    }
+
+    Ok((out, total_pages))
+}
+
+#[cfg(test)]
+#[path = "pdf_reader_tests.rs"]
+mod tests;

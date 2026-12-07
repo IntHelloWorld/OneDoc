@@ -1,12 +1,13 @@
 use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::font_checker::{self, FontCheckResult};
-use crate::models::{DocDocument, StyleProfile};
+use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 use crate::pdf_exporter::{self, PdfExportResult};
+use crate::render_service::{RenderServiceManager, TocConvergenceSource};
 use crate::{common, docx_compiler, od_format, pdf_reader};
 use std::path::Path;
 
 #[allow(clippy::too_many_arguments)]
-async fn export_docx_inner(
+async fn export_docx_inner_with_hints(
     templates_dir: Option<std::path::PathBuf>,
     doc: DocDocument,
     style: StyleProfile,
@@ -16,6 +17,7 @@ async fn export_docx_inner(
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
     heading_numbering_mode: Option<String>,
+    field_cache_hints: Option<FieldCacheHints>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let od_file = od_path
@@ -39,22 +41,37 @@ async fn export_docx_inner(
             od_file,
         )?;
         if let Some(dotx_bytes) = native_dotx {
-            docx_compiler::compile_docx_to_file_with_native_shell(
+            let doc_fields = doc.fields.as_ref().filter(|m| !m.is_empty());
+            let opts = docx_compiler::NativeShellCompileOptions {
+                heading_numbering_override: heading_numbering_mode.as_deref(),
+                field_values: doc_fields,
+                field_output_mode: docx_compiler::FieldOutputMode::NativeDocProperty,
+                compression: zip::CompressionMethod::Deflated,
+                bookmark_mode: docx_compiler::BookmarkInjectionMode::Disabled,
+                field_cache_hints: field_cache_hints.as_ref(),
+            };
+            docx_compiler::compile_docx_to_file_with_native_shell_and_options(
                 &doc,
                 &style,
                 &output_path,
                 &dotx_bytes,
-                heading_numbering_mode.as_deref(),
                 ws_root,
                 assets_map.as_ref(),
+                &opts,
             )
         } else {
-            docx_compiler::compile_docx_to_file_with_assets(
+            let opts = docx_compiler::BuiltinCompileOptions {
+                compression: zip::CompressionMethod::Deflated,
+                bookmark_mode: docx_compiler::BookmarkInjectionMode::Disabled,
+                field_cache_hints: field_cache_hints.as_ref(),
+            };
+            docx_compiler::compile_docx_to_file_with_options(
                 &doc,
                 &style,
                 &output_path,
                 ws_root,
                 assets_map.as_ref(),
+                &opts,
             )
         }
     })
@@ -66,6 +83,7 @@ async fn export_docx_inner(
 #[tauri::command]
 pub async fn export_docx(
     app: tauri::AppHandle,
+    render_mgr: tauri::State<'_, RenderServiceManager>,
     doc: DocDocument,
     style: StyleProfile,
     output_path: String,
@@ -76,7 +94,22 @@ pub async fn export_docx(
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
-    export_docx_inner(
+    let _ = render_mgr.bind_app_cache_if_unset(&app);
+    let _ = render_mgr.bind_app_templates_dir_if_unset(&app);
+    let hints = render_mgr
+        .converge_toc_hints_for_export(
+            &doc,
+            &style,
+            TocConvergenceSource {
+                workspace_root: workspace_root.as_deref(),
+                od_path: od_path.as_deref(),
+                native_template_id: native_template_id.as_deref(),
+                native_shell_hash: native_shell_hash.as_deref(),
+                heading_numbering_mode: heading_numbering_mode.as_deref(),
+            },
+        )
+        .await;
+    export_docx_inner_with_hints(
         templates_dir,
         doc,
         style,
@@ -86,6 +119,7 @@ pub async fn export_docx(
         native_template_id,
         native_shell_hash,
         heading_numbering_mode,
+        hints,
     )
     .await
 }
@@ -392,7 +426,7 @@ mod tests {
             }],
         };
 
-        let result_path = export_docx_inner(
+        let result_path = export_docx_inner_with_hints(
             None,
             doc,
             style,
@@ -402,9 +436,121 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("async export_docx should succeed");
         assert!(Path::new(&result_path).is_file());
+    }
+
+    #[tokio::test]
+    async fn test_export_docx_with_converged_hints_deterministic_sha256_and_zero_od_bookmarks() {
+        use crate::docx_compiler::is_onedoc_block_bookmark_name;
+        use std::collections::BTreeMap;
+        use std::io::Read;
+        use zip::ZipArchive;
+
+        let tmp = TempTestDir::new("onedoc_cmd_export_toc_hints");
+        let out_a = tmp.path().join("out_a.docx");
+        let out_b = tmp.path().join("out_b.docx");
+        let style = preset_gov_gbt9704();
+        let doc = DocDocument {
+            id: "doc-toc-export".to_string(),
+            title: "收敛导出确定性验证".to_string(),
+            style_profile_id: style.id.clone(),
+            fields: None,
+            updated_at: "2026-12-07T00:00:00Z".to_string(),
+            blocks: vec![
+                DocBlock::Toc {
+                    id: "toc1".to_string(),
+                    title: Some("目录".to_string()),
+                    max_level: Some(3),
+                },
+                DocBlock::Heading {
+                    id: "h1".to_string(),
+                    level: 1,
+                    text: "第一章 背景".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+                DocBlock::Heading {
+                    id: "h2".to_string(),
+                    level: 2,
+                    text: "1.1 目标".to_string(),
+                    num_prefix: None,
+                    numbered: None,
+                },
+            ],
+        };
+        let mut heading_pages = BTreeMap::new();
+        heading_pages.insert("h1".to_string(), 2);
+        heading_pages.insert("h2".to_string(), 4);
+        let hints = FieldCacheHints {
+            heading_pages,
+            total_pages: Some(4),
+            converged: true,
+        };
+
+        export_docx_inner_with_hints(
+            None,
+            doc.clone(),
+            style.clone(),
+            out_a.to_string_lossy().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(hints.clone()),
+        )
+        .await
+        .expect("export A");
+        export_docx_inner_with_hints(
+            None,
+            doc,
+            style,
+            out_b.to_string_lossy().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(hints),
+        )
+        .await
+        .expect("export B");
+
+        let bytes_a = std::fs::read(&out_a).unwrap();
+        let bytes_b = std::fs::read(&out_b).unwrap();
+        assert_eq!(
+            common::crypto::sha256_hex(&bytes_a),
+            common::crypto::sha256_hex(&bytes_b),
+            "repeated deterministic pure-Rust exports must stay byte-identical"
+        );
+
+        let mut zip = ZipArchive::new(std::io::Cursor::new(&bytes_a)).unwrap();
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        let mut settings_xml = String::new();
+        zip.by_name("word/settings.xml")
+            .unwrap()
+            .read_to_string(&mut settings_xml)
+            .unwrap();
+
+        assert!(doc_xml.contains("w:val=\"TOC1\""));
+        assert!(doc_xml.contains(">4<"));
+        assert!(!doc_xml.contains("w:dirty=\"true\""));
+        assert!(!settings_xml.contains("updateFields"));
+        for seg in doc_xml.split("w:name=\"").skip(1) {
+            if let Some(name) = seg.split('"').next() {
+                assert!(
+                    !is_onedoc_block_bookmark_name(name),
+                    "deliverable export must contain zero od* preview bookmarks, found {name}"
+                );
+            }
+        }
     }
 }

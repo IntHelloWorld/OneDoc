@@ -217,3 +217,13 @@ pub struct DocDocument {
     pub fields: Option<BTreeMap<String, String>>,
     pub updated_at: String,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldCacheHints {
+    #[serde(default)]
+    pub heading_pages: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_pages: Option<usize>,
+    pub converged: bool,
+}

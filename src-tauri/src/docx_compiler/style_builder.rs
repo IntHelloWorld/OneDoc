@@ -400,6 +400,77 @@ fn write_style_definition(
     end_el(w, "w:style")
 }
 
+fn write_toc_style_definition(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style_id: &str,
+    name: &str,
+    based_on: Option<&str>,
+    level: u8,
+    body_spec: &TextStyleSpec,
+) -> Result<(), String> {
+    start_el(
+        w,
+        "w:style",
+        &[("w:type", "paragraph"), ("w:styleId", style_id)],
+    )?;
+    write_empty(w, "w:name", &[("w:val", name)])?;
+    if let Some(base) = based_on {
+        write_empty(w, "w:basedOn", &[("w:val", base)])?;
+        write_empty(w, "w:next", &[("w:val", base)])?;
+    }
+    write_empty(w, "w:qFormat", &[])?;
+
+    let left_ind = (i64::from(level.saturating_sub(1)) * 320).to_string();
+    start_el(w, "w:pPr", &[])?;
+    write_empty(
+        w,
+        "w:spacing",
+        &[
+            ("w:before", "40"),
+            ("w:after", "60"),
+            ("w:line", "280"),
+            ("w:lineRule", "auto"),
+        ],
+    )?;
+    write_empty(
+        w,
+        "w:ind",
+        &[
+            ("w:left", &left_ind),
+            ("w:firstLineChars", "0"),
+            ("w:firstLine", "0"),
+        ],
+    )?;
+    write_empty(w, "w:jc", &[("w:val", "left")])?;
+    end_el(w, "w:pPr")?;
+
+    let mut toc_spec = body_spec.clone();
+    toc_spec.size_pt = toc_spec.size_pt.min(11.5);
+    toc_spec.bold = level == 1;
+    toc_spec.italic = false;
+    let override_bold = if level == 1 {
+        Some(true)
+    } else if body_spec.bold {
+        Some(false)
+    } else {
+        None
+    };
+    write_rpr_from_spec(w, &toc_spec, override_bold, None, None, None, false)?;
+    end_el(w, "w:style")
+}
+
+pub(super) fn build_toc_style_xml_string(
+    style_id: &str,
+    name: &str,
+    based_on: Option<&str>,
+    level: u8,
+    body_spec: &TextStyleSpec,
+) -> Result<String, String> {
+    let mut w = new_writer();
+    write_toc_style_definition(&mut w, style_id, name, based_on, level, body_spec)?;
+    String::from_utf8(finish_writer(w)?).map_err(|e| e.to_string())
+}
+
 pub(super) fn build_styles_xml(style: &StyleProfile) -> Result<Vec<u8>, String> {
     let mut w = new_writer();
     write_xml_decl(&mut w)?;
@@ -510,6 +581,18 @@ pub(super) fn build_styles_xml(style: &StyleProfile) -> Result<Vec<u8>, String> 
         None,
         &style.typography.caption,
     )?;
+    for level in 1u8..=4 {
+        let style_id = format!("TOC{level}");
+        let name = format!("toc {level}");
+        write_toc_style_definition(
+            &mut w,
+            &style_id,
+            &name,
+            Some("Normal"),
+            level,
+            &style.typography.body,
+        )?;
+    }
 
     end_el(&mut w, "w:styles")?;
     finish_writer(w)

@@ -602,17 +602,29 @@ pub(super) fn patch_sect_pr_xml(
     Ok(format!("{}{body}{}", split.open_tag, split.close_tag))
 }
 
-pub(super) fn patch_settings_xml(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UpdateFieldsPolicy {
+    Preserve,
+    Enable,
+    Strip,
+}
+
+pub(super) fn patch_settings_xml_with_policy(
     existing_xml: Option<&str>,
-    need_update_fields: bool,
+    policy: UpdateFieldsPolicy,
     need_even_odd: bool,
 ) -> Result<Vec<u8>, String> {
     let Some(raw) = existing_xml.map(str::trim).filter(|s| !s.is_empty()) else {
-        return build_settings_xml(need_update_fields, need_even_odd);
+        return build_settings_xml(policy == UpdateFieldsPolicy::Enable, need_even_odd);
     };
-    let has_upd = raw.contains("<w:updateFields");
+    let has_upd = raw.contains("<w:updateFields") || raw.contains(":updateFields");
     let has_eo = raw.contains("<w:evenAndOddHeaders");
-    if (!need_update_fields || has_upd) && (!need_even_odd || has_eo) {
+    let needs_upd_change = match policy {
+        UpdateFieldsPolicy::Preserve => false,
+        UpdateFieldsPolicy::Enable => !has_upd,
+        UpdateFieldsPolicy::Strip => has_upd,
+    };
+    if !needs_upd_change && (!need_even_odd || has_eo) {
         return Ok(raw.as_bytes().to_vec());
     }
 
@@ -623,11 +635,18 @@ pub(super) fn patch_settings_xml(
             "<w:evenAndOddHeaders/>".to_string(),
         ));
     }
-    if need_update_fields && !has_upd {
-        split.children.push((
-            "updateFields".to_string(),
-            "<w:updateFields w:val=\"true\"/>".to_string(),
-        ));
+    match policy {
+        UpdateFieldsPolicy::Preserve => {}
+        UpdateFieldsPolicy::Enable if !has_upd => {
+            split.children.push((
+                "updateFields".to_string(),
+                "<w:updateFields w:val=\"true\"/>".to_string(),
+            ));
+        }
+        UpdateFieldsPolicy::Enable => {}
+        UpdateFieldsPolicy::Strip => {
+            split.children.retain(|(name, _)| name != "updateFields");
+        }
     }
     split
         .children
@@ -639,6 +658,20 @@ pub(super) fn patch_settings_xml(
         split.open_tag, split.close_tag
     )
     .into_bytes())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn patch_settings_xml(
+    existing_xml: Option<&str>,
+    need_update_fields: bool,
+    need_even_odd: bool,
+) -> Result<Vec<u8>, String> {
+    let policy = if need_update_fields {
+        UpdateFieldsPolicy::Enable
+    } else {
+        UpdateFieldsPolicy::Preserve
+    };
+    patch_settings_xml_with_policy(existing_xml, policy, need_even_odd)
 }
 
 pub(super) fn set_settings_even_odd_headers(

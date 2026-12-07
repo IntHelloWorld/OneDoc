@@ -90,6 +90,12 @@ export interface DocDocument {
   updatedAt: string;
 }
 
+export interface FieldCacheHints {
+  headingPages: Record<string, number>;
+  totalPages?: number;
+  converged: boolean;
+}
+
 export interface InlineDiffSpan {
   kind: "equal" | "del" | "ins";
   text: string;

@@ -5,7 +5,7 @@ use super::style_builder::{
     write_ppr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
 };
 use super::table_renderer::emit_table_block;
-use crate::models::{DocBlock, StyleProfile, TextRun, TextStyleSpec};
+use crate::models::{DocBlock, FieldCacheHints, StyleProfile, TextRun, TextStyleSpec};
 use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_eighth_pt;
@@ -38,6 +38,7 @@ pub(super) fn emit_block(
     geom: &SectionGeometry,
     heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
     heading_previews: &[HeadingPreview],
+    field_cache_hints: Option<&FieldCacheHints>,
     next_ordered_num_id: &mut usize,
     next_doc_pr_id: &mut usize,
     base_dir: Option<&Path>,
@@ -431,6 +432,7 @@ pub(super) fn emit_block(
             title.as_deref(),
             *max_level,
             heading_previews,
+            field_cache_hints,
             mode,
         ),
         DocBlock::SectionBreak { .. } => Ok(()),

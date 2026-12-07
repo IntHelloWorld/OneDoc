@@ -331,6 +331,7 @@ fn test_preview_bookmarks_cover_all_13_docblocks_and_table_stride() {
     let opts = BuiltinCompileOptions {
         compression: CompressionMethod::Deflated,
         bookmark_mode: BookmarkInjectionMode::Preview,
+        ..Default::default()
     };
     let preview_bytes = compile_docx_bytes_with_options(&doc, &style, None, None, &opts).unwrap();
     let mut arc = ZipArchive::new(Cursor::new(preview_bytes)).unwrap();
@@ -459,6 +460,7 @@ fn test_one_docx_literal_byte_equality_builtin_and_native_shell() {
             &BuiltinCompileOptions {
                 compression,
                 bookmark_mode: BookmarkInjectionMode::Disabled,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -470,6 +472,7 @@ fn test_one_docx_literal_byte_equality_builtin_and_native_shell() {
             &BuiltinCompileOptions {
                 compression,
                 bookmark_mode: BookmarkInjectionMode::Preview,
+                ..Default::default()
             },
         )
         .unwrap();

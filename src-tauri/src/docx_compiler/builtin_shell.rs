@@ -6,7 +6,7 @@ use super::sections::{
 };
 use super::style_builder::build_styles_xml;
 use crate::common::text::contains_cjk;
-use crate::models::StyleProfile;
+use crate::models::{FieldCacheHints, StyleProfile};
 use crate::ooxml::color::clean_hex;
 use crate::ooxml::spec::{
     A_NS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_RELATIONSHIPS,
@@ -165,6 +165,7 @@ pub(super) struct ShellPackage {
 pub(super) fn build_builtin_shell(
     style: &StyleProfile,
     body: &BodyFragment,
+    field_cache_hints: Option<&FieldCacheHints>,
 ) -> Result<ShellPackage, String> {
     let mut manifest = PackageManifest::new();
 
@@ -180,7 +181,9 @@ pub(super) fn build_builtin_shell(
     }
 
     let has_even_odd = style.header_footer.different_odd_even.unwrap_or(false);
-    manifest.add_settings(build_settings_xml(body.has_toc, has_even_odd)?);
+    let converged = field_cache_hints.is_some_and(|h| h.converged);
+    let need_update_fields = body.has_toc && !converged;
+    manifest.add_settings(build_settings_xml(need_update_fields, has_even_odd)?);
     manifest.add_theme(build_theme_xml(style)?);
     manifest.add_font_table(build_font_table_xml(style)?);
 

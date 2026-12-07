@@ -8,7 +8,8 @@ use ipc_builders::{
     golden_workspace_search_hits, golden_workspace_watch_status,
 };
 use onedoc_lib::models::{
-    DocBlock, ExtractedStyleResult, FileTreeNode, OdSaveResult, StyleProfile, WorkspaceFileContent,
+    DocBlock, ExtractedStyleResult, FieldCacheHints, FileTreeNode, OdSaveResult, StyleProfile,
+    WorkspaceFileContent,
 };
 use onedoc_lib::pi_sidecar::PiSidecarExitEvent;
 use onedoc_lib::recovery::RecoveryDraft;
@@ -376,4 +377,34 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
     assert!(prog_val.get("cached").is_none());
     assert!(prog_val.get("message").is_none());
     assert_eq!(prog_val["engine"], "wps");
+
+    // E03-T03 FieldCacheHints zero-null & camelCase round-trip checks
+    let hints_without_total = FieldCacheHints {
+        heading_pages: BTreeMap::from([("h1".to_string(), 2), ("h2".to_string(), 3)]),
+        total_pages: None,
+        converged: true,
+    };
+    let hints_no_total_val = serde_json::to_value(&hints_without_total).unwrap();
+    assert!(
+        hints_no_total_val.get("totalPages").is_none(),
+        "FieldCacheHints.totalPages must be omitted when None (zero-null)"
+    );
+    assert_eq!(hints_no_total_val["headingPages"]["h1"], 2);
+    assert_eq!(hints_no_total_val["headingPages"]["h2"], 3);
+    assert_eq!(hints_no_total_val["converged"], true);
+    let hints_rt_1: FieldCacheHints = serde_json::from_value(hints_no_total_val)
+        .expect("round-trip FieldCacheHints without totalPages");
+    assert_eq!(hints_rt_1, hints_without_total);
+
+    let hints_with_total = FieldCacheHints {
+        heading_pages: BTreeMap::from([("h1".to_string(), 1)]),
+        total_pages: Some(5),
+        converged: false,
+    };
+    let hints_with_total_val = serde_json::to_value(&hints_with_total).unwrap();
+    assert_eq!(hints_with_total_val["totalPages"], 5);
+    assert_eq!(hints_with_total_val["converged"], false);
+    let hints_rt_2: FieldCacheHints = serde_json::from_value(hints_with_total_val)
+        .expect("round-trip FieldCacheHints with totalPages");
+    assert_eq!(hints_rt_2, hints_with_total);
 }

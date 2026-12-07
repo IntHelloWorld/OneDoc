@@ -182,6 +182,17 @@ impl RenderCache {
         &self.dir
     }
 
+    pub(super) fn remove_entry_by_pdf_path(&self, pdf_path: &Path) {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stem) = pdf_path.file_stem().and_then(|s| s.to_str()) {
+            let _ = fs::remove_file(self.pdf_path(stem));
+            let _ = fs::remove_file(self.meta_path(stem));
+        }
+        if pdf_path.parent() != Some(self.dir.as_path()) {
+            let _ = fs::remove_file(pdf_path);
+        }
+    }
+
     fn sweep_stale_tmp_subdir(&self) {
         let tmp_dir = self.dir.join("tmp");
         let Ok(tmp_entries) = fs::read_dir(&tmp_dir) else {

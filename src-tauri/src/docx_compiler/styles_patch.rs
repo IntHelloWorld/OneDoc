@@ -1,5 +1,5 @@
 use super::ooxml_patch::{float_diff, split_direct_children, upsert_child_slot, ContainerSplit};
-use super::style_builder::write_rpr_from_spec;
+use super::style_builder::{build_toc_style_xml_string, write_rpr_from_spec};
 use crate::common::xml::{attr_val, escape_xml_attr, local_name_str};
 use crate::models::{DotxRoleMap, StyleProfile, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
@@ -7,7 +7,7 @@ use crate::ooxml::spec::{map_align, pt_to_half_pt, pt_to_twips};
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn ct_ppr_order(local: &str) -> usize {
     match local {
@@ -602,4 +602,193 @@ pub(super) fn patch_styles_xml_diff(
     }
     out.push_str(&styles_xml[last_copied..]);
     Ok(out)
+}
+
+pub(super) struct NativeTocStylesPlan {
+    pub(super) style_ids: [String; 4],
+    pub(super) missing_styles_xml: Vec<String>,
+}
+
+pub(super) fn default_toc_style_ids() -> [String; 4] {
+    [
+        "TOC1".to_string(),
+        "TOC2".to_string(),
+        "TOC3".to_string(),
+        "TOC4".to_string(),
+    ]
+}
+
+fn match_toc_level(candidate: &str) -> Option<usize> {
+    let lower = candidate.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "toc 1" | "toc1" | "目录 1" | "目录1" => Some(0),
+        "toc 2" | "toc2" | "目录 2" | "目录2" => Some(1),
+        "toc 3" | "toc3" | "目录 3" | "目录3" => Some(2),
+        "toc 4" | "toc4" | "目录 4" | "目录4" => Some(3),
+        _ => None,
+    }
+}
+
+fn alloc_unique_toc_style_id(level: u8, used_lower: &mut HashSet<String>) -> String {
+    let preferred = format!("TOC{level}");
+    if used_lower.insert(preferred.to_ascii_lowercase()) {
+        return preferred;
+    }
+    let onedoc = format!("OneDocTOC{level}");
+    if used_lower.insert(onedoc.to_ascii_lowercase()) {
+        return onedoc;
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("OneDocTOC{level}_{n}");
+        if used_lower.insert(cand.to_ascii_lowercase()) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+pub(super) fn plan_native_toc_styles(
+    styles_xml: &str,
+    body_role_id: Option<&str>,
+    body_spec: &TextStyleSpec,
+    need_toc_styles: bool,
+) -> Result<NativeTocStylesPlan, String> {
+    let mut style_ids = default_toc_style_ids();
+    if !need_toc_styles {
+        return Ok(NativeTocStylesPlan {
+            style_ids,
+            missing_styles_xml: Vec::new(),
+        });
+    }
+
+    let mut used_ids_lower = HashSet::new();
+    let mut default_para_id: Option<String> = None;
+    let mut by_name: [Option<String>; 4] = Default::default();
+    let mut by_id: [Option<String>; 4] = Default::default();
+
+    let mut reader = Reader::from_str(styles_xml);
+    let mut buf = Vec::new();
+    let mut depth = 0usize;
+    let mut cur_para_id: Option<String> = None;
+    let mut cur_name: Option<String> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Eof) => break,
+            Ok(ref ev @ (Event::Start(ref e) | Event::Empty(ref e))) => {
+                let is_start = matches!(ev, Event::Start(_));
+                let local = local_name_str(e.name().as_ref());
+                if depth == 1 && local == "style" {
+                    if let Some(sid) = attr_val(e, "w:styleId") {
+                        used_ids_lower.insert(sid.to_ascii_lowercase());
+                        let stype = attr_val(e, "w:type").unwrap_or_default();
+                        if stype.is_empty() || stype == "paragraph" {
+                            let is_def = attr_val(e, "w:default")
+                                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                            if is_def && default_para_id.is_none() {
+                                default_para_id = Some(sid.clone());
+                            }
+                            if let Some(idx) = match_toc_level(&sid) {
+                                by_id[idx].get_or_insert_with(|| sid.clone());
+                            }
+                            if is_start {
+                                cur_para_id = Some(sid);
+                                cur_name = None;
+                            }
+                        }
+                    }
+                } else if depth == 2 && cur_para_id.is_some() && local == "name" {
+                    cur_name = attr_val(e, "w:val");
+                }
+                if is_start {
+                    depth += 1;
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let local = local_name_str(e.name().as_ref());
+                depth = depth.saturating_sub(1);
+                if depth == 1 && local == "style" {
+                    if let (Some(sid), Some(name)) = (cur_para_id.take(), cur_name.take()) {
+                        if let Some(idx) = match_toc_level(&name) {
+                            by_name[idx].get_or_insert(sid);
+                        }
+                    } else {
+                        cur_para_id = None;
+                        cur_name = None;
+                    }
+                }
+            }
+            Err(e) => return Err(format!("解析 styles.xml 失败: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let resolved_base = body_role_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && used_ids_lower.contains(&s.to_ascii_lowercase()))
+        .map(ToOwned::to_owned)
+        .or(default_para_id);
+
+    let mut missing_styles_xml = Vec::new();
+    for idx in 0..4 {
+        if let Some(existing) = by_name[idx].take().or_else(|| by_id[idx].take()) {
+            style_ids[idx] = existing;
+            continue;
+        }
+        let level = (idx + 1) as u8;
+        let sid = alloc_unique_toc_style_id(level, &mut used_ids_lower);
+        let xml = build_toc_style_xml_string(
+            &sid,
+            &format!("toc {level}"),
+            resolved_base.as_deref(),
+            level,
+            body_spec,
+        )?;
+        missing_styles_xml.push(xml);
+        style_ids[idx] = sid;
+    }
+
+    Ok(NativeTocStylesPlan {
+        style_ids,
+        missing_styles_xml,
+    })
+}
+
+pub(super) fn append_styles_xml_entries(
+    styles_xml: &str,
+    additions: &[String],
+) -> Result<String, String> {
+    if additions.is_empty() {
+        return Ok(styles_xml.to_string());
+    }
+    if let Some(idx) = styles_xml.rfind("</w:styles>") {
+        let mut out = String::with_capacity(
+            styles_xml.len() + additions.iter().map(String::len).sum::<usize>(),
+        );
+        out.push_str(&styles_xml[..idx]);
+        for item in additions {
+            out.push_str(item);
+        }
+        out.push_str(&styles_xml[idx..]);
+        return Ok(out);
+    }
+    if let Some(start_idx) = styles_xml.find("<w:styles") {
+        if let Some(rel_end) = styles_xml[start_idx..].find("/>") {
+            let end_idx = start_idx + rel_end;
+            let mut out = String::with_capacity(
+                styles_xml.len() + additions.iter().map(String::len).sum::<usize>() + 16,
+            );
+            out.push_str(&styles_xml[..end_idx]);
+            out.push('>');
+            for item in additions {
+                out.push_str(item);
+            }
+            out.push_str("</w:styles>");
+            out.push_str(&styles_xml[end_idx + 2..]);
+            return Ok(out);
+        }
+    }
+    Err("word/styles.xml 缺少 </w:styles> 结束标签".to_string())
 }

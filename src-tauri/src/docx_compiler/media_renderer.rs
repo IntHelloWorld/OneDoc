@@ -8,8 +8,10 @@ use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
     ImageSrcKind,
 };
-use crate::models::{DocBlock, DocDocument, StyleProfile, TextRun};
-use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
+use crate::models::{DocBlock, DocDocument, FieldCacheHints, StyleProfile, TextRun};
+use crate::numbering::{
+    compute_heading_display, resolve_heading_display_text_for_export, ComputedHeadingDisplay,
+};
 use crate::ooxml::spec::{map_align, A_NS, PIC_NS};
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
@@ -281,9 +283,10 @@ pub(super) fn emit_image_block(
 }
 
 pub(super) struct HeadingPreview {
-    level: u8,
-    display_text: String,
-    approx_page: usize,
+    pub(super) block_id: String,
+    pub(super) level: u8,
+    pub(super) display_text: String,
+    pub(super) approx_page: usize,
 }
 
 pub(super) fn scan_document_outline(
@@ -316,6 +319,7 @@ pub(super) fn scan_document_outline(
                     heading_display,
                 );
                 previews.push(HeadingPreview {
+                    block_id: id.clone(),
                     level: lvl,
                     display_text,
                     approx_page,
@@ -365,6 +369,45 @@ pub(super) fn scan_document_outline(
     (previews, ordered_list_count, has_toc)
 }
 
+/// Computes initial heuristic page estimates for headings included in any `DocBlock::Toc`.
+pub(crate) fn collect_toc_heading_estimates(
+    doc: &DocDocument,
+    style: &StyleProfile,
+) -> BTreeMap<String, usize> {
+    let max_toc_level = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            DocBlock::Toc { max_level, .. } => Some(max_level.unwrap_or(3).clamp(1, 4)),
+            _ => None,
+        })
+        .max();
+    let Some(max_lvl) = max_toc_level else {
+        return BTreeMap::new();
+    };
+    let heading_display = if style.numbering.enabled {
+        Some(compute_heading_display(&doc.blocks, &style.numbering))
+    } else {
+        None
+    };
+    let (previews, _, _) = scan_document_outline(doc, &style.numbering, heading_display.as_ref());
+    previews
+        .into_iter()
+        .filter(|h| h.level <= max_lvl)
+        .map(|h| (h.block_id, h.approx_page))
+        .collect()
+}
+
+fn builtin_toc_style_id(level: u8) -> &'static str {
+    match level {
+        1 => "TOC1",
+        2 => "TOC2",
+        3 => "TOC3",
+        _ => "TOC4",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_toc_block(
     elements: &mut Vec<BodyElement>,
     style: &StyleProfile,
@@ -372,10 +415,12 @@ pub(super) fn emit_toc_block(
     title: Option<&str>,
     max_level: Option<u8>,
     heading_previews: &[HeadingPreview],
+    field_cache_hints: Option<&FieldCacheHints>,
     mode: &EmissionMode,
 ) -> Result<(), String> {
     let style_ref = mode.style_ref_ctx();
     let body_style_id = mode.body_style_id();
+    let converged = field_cache_hints.is_some_and(|h| h.converged);
     let max_lvl = max_level.unwrap_or(3).clamp(1, 4);
     let toc_title = title
         .map(str::trim)
@@ -428,11 +473,15 @@ pub(super) fn emit_toc_block(
         )?;
         end_el(w, "w:pPr")?;
         start_el(w, "w:r", &[])?;
-        write_empty(
-            w,
-            "w:fldChar",
-            &[("w:fldCharType", "begin"), ("w:dirty", "true")],
-        )?;
+        if converged {
+            write_empty(w, "w:fldChar", &[("w:fldCharType", "begin")])?;
+        } else {
+            write_empty(
+                w,
+                "w:fldChar",
+                &[("w:fldCharType", "begin"), ("w:dirty", "true")],
+            )?;
+        }
         end_el(w, "w:r")?;
         start_el(w, "w:r", &[])?;
         {
@@ -488,10 +537,18 @@ pub(super) fn emit_toc_block(
     } else {
         for h in filtered {
             let left_ind = ((h.level.saturating_sub(1)) as i64 * 320).to_string();
+            let toc_style_id = style_ref
+                .map(|c| c.toc_style_id(h.level))
+                .unwrap_or_else(|| builtin_toc_style_id(h.level));
+            let page_num = field_cache_hints
+                .and_then(|hints| hints.heading_pages.get(&h.block_id).copied())
+                .unwrap_or(h.approx_page);
+            let page_str = page_num.to_string();
+
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
                 start_el(w, "w:pPr", &[])?;
-                write_empty(w, "w:pStyle", &[("w:val", body_style_id)])?;
+                write_empty(w, "w:pStyle", &[("w:val", toc_style_id)])?;
                 start_el(w, "w:tabs", &[])?;
                 write_empty(
                     w,
@@ -499,26 +556,28 @@ pub(super) fn emit_toc_block(
                     &[("w:val", "right"), ("w:leader", "dot"), ("w:pos", &tab_pos)],
                 )?;
                 end_el(w, "w:tabs")?;
-                write_empty(
-                    w,
-                    "w:spacing",
-                    &[
-                        ("w:before", "40"),
-                        ("w:after", "60"),
-                        ("w:line", "280"),
-                        ("w:lineRule", "auto"),
-                    ],
-                )?;
-                write_empty(
-                    w,
-                    "w:ind",
-                    &[
-                        ("w:left", &left_ind),
-                        ("w:firstLineChars", "0"),
-                        ("w:firstLine", "0"),
-                    ],
-                )?;
-                write_empty(w, "w:jc", &[("w:val", "left")])?;
+                if style_ref.is_none() {
+                    write_empty(
+                        w,
+                        "w:spacing",
+                        &[
+                            ("w:before", "40"),
+                            ("w:after", "60"),
+                            ("w:line", "280"),
+                            ("w:lineRule", "auto"),
+                        ],
+                    )?;
+                    write_empty(
+                        w,
+                        "w:ind",
+                        &[
+                            ("w:left", &left_ind),
+                            ("w:firstLineChars", "0"),
+                            ("w:firstLine", "0"),
+                        ],
+                    )?;
+                    write_empty(w, "w:jc", &[("w:val", "left")])?;
+                }
                 end_el(w, "w:pPr")?;
 
                 let mut title_run = TextRun::plain(&h.display_text);
@@ -530,7 +589,6 @@ pub(super) fn emit_toc_block(
                     start_el(w, "w:r", &[])?;
                     write_empty(w, "w:tab", &[])?;
                     end_el(w, "w:r")?;
-                    let page_str = h.approx_page.to_string();
                     write_styleref_run(
                         w,
                         &TextRun::plain(&page_str),
@@ -544,7 +602,6 @@ pub(super) fn emit_toc_block(
                     write_empty(w, "w:tab", &[])?;
                     end_el(w, "w:r")?;
 
-                    let page_str = h.approx_page.to_string();
                     write_run(w, &toc_item_spec, &TextRun::plain(&page_str))?;
                 }
                 end_el(w, "w:p")

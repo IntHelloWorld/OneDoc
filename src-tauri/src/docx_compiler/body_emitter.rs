@@ -3,7 +3,7 @@ use super::media_renderer::{scan_document_outline, HeadingPreview};
 use super::sections::{
     compute_section_geometry, split_into_sections, SectionConfig, SectionGeometry,
 };
-use crate::models::{DocBlock, DocDocument, DotxRoleMap, StyleProfile};
+use crate::models::{DocBlock, DocDocument, DotxRoleMap, FieldCacheHints, StyleProfile};
 use crate::numbering::compute_heading_display;
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use quick_xml::Writer;
@@ -21,6 +21,7 @@ pub(super) struct StyleRefContext {
     pub(super) base_doc_pr_id: usize,
     pub(super) list_bullet_num_id: String,
     pub(super) list_ordered_start_num_id: usize,
+    pub(super) toc_style_ids: [String; 4],
 }
 
 impl StyleRefContext {
@@ -39,6 +40,11 @@ impl StyleRefContext {
             _ => None,
         };
         mapped.filter(|s| !s.trim().is_empty()).unwrap_or(fallback)
+    }
+
+    pub(super) fn toc_style_id(&self, level: u8) -> &str {
+        let idx = usize::from(level.clamp(1, 4) - 1);
+        &self.toc_style_ids[idx]
     }
 }
 
@@ -167,6 +173,7 @@ pub(super) fn emit_body_fragment_with_mode(
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     mode: &EmissionMode,
+    field_cache_hints: Option<&FieldCacheHints>,
 ) -> Result<(BodyFragment, EmissionLedger), String> {
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
@@ -200,6 +207,7 @@ pub(super) fn emit_body_fragment_with_mode(
                 &geom,
                 heading_display.as_ref(),
                 &heading_previews,
+                field_cache_hints,
                 &mut next_ordered_num_id,
                 &mut next_doc_pr_id,
                 base_dir,
@@ -279,20 +287,4 @@ pub(super) fn emit_body_fragment_with_mode(
             },
         },
     ))
-}
-
-/// Emits the shell-agnostic `BodyFragment` alongside its authoritative `EmissionLedger`.
-pub(super) fn emit_body_fragment_with_ledger(
-    doc: &DocDocument,
-    style: &StyleProfile,
-    base_dir: Option<&Path>,
-    extra_assets: Option<&HashMap<String, Vec<u8>>>,
-) -> Result<(BodyFragment, EmissionLedger), String> {
-    emit_body_fragment_with_mode(
-        doc,
-        style,
-        base_dir,
-        extra_assets,
-        &EmissionMode::InlineFull,
-    )
 }

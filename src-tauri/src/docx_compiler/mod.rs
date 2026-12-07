@@ -20,7 +20,7 @@ mod template_bake;
 mod template_bake_parts;
 mod template_bake_styles;
 
-use crate::models::{DocDocument, StyleProfile};
+use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
 pub use bookmarks::{
     block_bookmark_name, inject_external_docx_paragraph_bookmarks, is_onedoc_block_bookmark_name,
@@ -29,9 +29,11 @@ pub use bookmarks::{
 pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
 pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;
 pub use field_emitter::FieldOutputMode;
+pub(crate) use media_renderer::collect_toc_heading_estimates;
 pub use native_shell::{
     compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
-    compile_docx_with_native_shell_and_options, NativeShellCompileOptions,
+    compile_docx_to_file_with_native_shell_and_options, compile_docx_with_native_shell_and_options,
+    NativeShellCompileOptions,
 };
 pub(crate) use native_shell::{
     compile_docx_with_native_shell_and_ledger,
@@ -49,18 +51,33 @@ use zip::CompressionMethod;
 
 /// Options controlling built-in shell `.docx` compilation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuiltinCompileOptions {
+pub struct BuiltinCompileOptions<'a> {
     pub compression: CompressionMethod,
     pub bookmark_mode: BookmarkInjectionMode,
+    pub field_cache_hints: Option<&'a FieldCacheHints>,
 }
 
-impl Default for BuiltinCompileOptions {
+impl Default for BuiltinCompileOptions<'_> {
     fn default() -> Self {
         Self {
             compression: CompressionMethod::Deflated,
             bookmark_mode: BookmarkInjectionMode::Disabled,
+            field_cache_hints: None,
         }
     }
+}
+
+pub(super) fn write_docx_bytes_to_file(output_path: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = Path::new(output_path);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
+        }
+    }
+    let mut file = File::create(path).map_err(|e| format!("Failed to create docx file: {e}"))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("Failed to write docx bytes: {e}"))?;
+    Ok(output_path.to_string())
 }
 
 pub fn compile_docx_bytes_with_options(
@@ -68,7 +85,7 @@ pub fn compile_docx_bytes_with_options(
     style: &StyleProfile,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
-    options: &BuiltinCompileOptions,
+    options: &BuiltinCompileOptions<'_>,
 ) -> Result<Vec<u8>, String> {
     let (bytes, _) =
         compile_docx_with_ledger_and_options(doc, style, base_dir, extra_assets, options)?;
@@ -80,11 +97,17 @@ pub(crate) fn compile_docx_with_ledger_and_options(
     style: &StyleProfile,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
-    options: &BuiltinCompileOptions,
+    options: &BuiltinCompileOptions<'_>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
-    let (body, ledger) =
-        body_emitter::emit_body_fragment_with_ledger(doc, style, base_dir, extra_assets)?;
-    let shell = builtin_shell::build_builtin_shell(style, &body)?;
+    let (body, ledger) = body_emitter::emit_body_fragment_with_mode(
+        doc,
+        style,
+        base_dir,
+        extra_assets,
+        &body_emitter::EmissionMode::InlineFull,
+        options.field_cache_hints,
+    )?;
+    let shell = builtin_shell::build_builtin_shell(style, &body, options.field_cache_hints)?;
     let bytes = assembler::assemble_docx_bytes_with_bookmarks(
         shell,
         body,
@@ -124,6 +147,7 @@ pub fn compile_docx_bytes_with_assets_with_compression(
         &BuiltinCompileOptions {
             compression,
             bookmark_mode: BookmarkInjectionMode::Disabled,
+            field_cache_hints: None,
         },
     )
 }
@@ -143,6 +167,18 @@ pub(crate) fn compile_docx_with_ledger(
     )
 }
 
+pub fn compile_docx_to_file_with_options(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    output_path: &str,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &BuiltinCompileOptions<'_>,
+) -> Result<String, String> {
+    let bytes = compile_docx_bytes_with_options(doc, style, base_dir, extra_assets, options)?;
+    write_docx_bytes_to_file(output_path, &bytes)
+}
+
 pub fn compile_docx_to_file_with_assets(
     doc: &DocDocument,
     style: &StyleProfile,
@@ -151,16 +187,7 @@ pub fn compile_docx_to_file_with_assets(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<String, String> {
     let bytes = compile_docx_bytes_with_assets(doc, style, base_dir, extra_assets)?;
-    let path = Path::new(output_path);
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
-        }
-    }
-    let mut file = File::create(path).map_err(|e| format!("Failed to create docx file: {e}"))?;
-    file.write_all(&bytes)
-        .map_err(|e| format!("Failed to write docx bytes: {e}"))?;
-    Ok(output_path.to_string())
+    write_docx_bytes_to_file(output_path, &bytes)
 }
 
 pub fn compile_docx_bytes(doc: &DocDocument, style: &StyleProfile) -> Result<Vec<u8>, String> {

@@ -9,6 +9,7 @@ mod manager;
 mod pipeline;
 mod protocol;
 mod state;
+mod toc_converge;
 mod transport;
 mod worker;
 
@@ -213,4 +214,5 @@ pub struct RenderProgressEvent {
 pub use doc_convert::ConvertedDocxResult;
 pub use engines::resolve_engine_executable;
 pub use manager::RenderServiceManager;
+pub use toc_converge::{compute_printed_heading_pages, TocConvergenceSource};
 pub use worker::run_render_worker_from_stdio;

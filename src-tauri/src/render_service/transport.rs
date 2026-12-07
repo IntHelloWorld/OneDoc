@@ -14,7 +14,7 @@ use crate::docx_compiler::{
     inject_external_docx_paragraph_bookmarks, BookmarkInjectionMode, BuiltinCompileOptions,
     FieldOutputMode, NativeShellCompileOptions,
 };
-use crate::models::{DocDocument, StyleProfile};
+use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 use crate::od_format;
 use crate::template_pkg;
 use std::fs;
@@ -261,6 +261,7 @@ pub(super) struct OdCompileSource {
     pub(super) native_template_id: Option<String>,
     pub(super) native_shell_hash: Option<String>,
     pub(super) heading_numbering_mode: Option<String>,
+    pub(super) field_cache_hints: Option<FieldCacheHints>,
 }
 
 pub(super) enum RenderSourceInput {
@@ -324,6 +325,7 @@ pub(super) fn validate_render_request(
                 native_template_id: req.native_template_id,
                 native_shell_hash: req.native_shell_hash,
                 heading_numbering_mode: req.heading_numbering_mode,
+                field_cache_hints: None,
             })),
             req.fields.unwrap_or(RenderFieldsMode::None),
         )
@@ -385,6 +387,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             let native_id_c = inner.native_template_id.clone();
             let native_hash_c = inner.native_shell_hash.clone();
             let heading_mode_c = inner.heading_numbering_mode.clone();
+            let hints_c = inner.field_cache_hints.clone();
             tokio::task::spawn_blocking(move || {
                 let od_file = od_c
                     .as_deref()
@@ -417,6 +420,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                         field_output_mode: FieldOutputMode::NativeDocProperty,
                         compression: zip::CompressionMethod::Deflated,
                         bookmark_mode: BookmarkInjectionMode::Preview,
+                        field_cache_hints: hints_c.as_ref(),
                     };
                     let (compiled, _) = compile_docx_with_native_shell_and_ledger_with_options(
                         &doc_c,
@@ -431,6 +435,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     let compile_opts = BuiltinCompileOptions {
                         compression: zip::CompressionMethod::Deflated,
                         bookmark_mode: BookmarkInjectionMode::Preview,
+                        field_cache_hints: hints_c.as_ref(),
                     };
                     compile_docx_bytes_with_options(
                         &doc_c,
