@@ -150,8 +150,7 @@ fn rewrite_docx_document_xml(
                 MAX_DOCX_DOC_XML_BYTES,
             )?;
             doc_index = Some(i);
-        } else if (name.starts_with("word/header") || name.starts_with("word/footer"))
-            && name.ends_with(".xml")
+        } else if crate::template_pkg::is_word_hf_part_path(&name)
             && entry.size() <= MAX_SCAN_XML_BYTES
         {
             let mut limited = entry.take(MAX_SCAN_XML_BYTES.saturating_add(1));

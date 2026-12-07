@@ -243,3 +243,50 @@ fn inspect_docx_body_structure_aligns_odp_skips_sdt_detects_real_toc_and_cut_rea
     let enc_err = inspect_docx_body_structure_bytes(&ole).unwrap_err();
     assert!(enc_err.contains("[ENCRYPTED_DOCX]"));
 }
+
+#[test]
+fn test_od_header_footer_and_rel_target_paths_preserved_by_sanitizer_and_body_structure() {
+    use super::sanitizer::sanitize_dotx_bytes;
+
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Body text</w:t></w:r></w:p>
+    <w:sectPr>
+      <w:headerReference w:type="default" r:id="rIdOd1"/>
+      <w:headerReference w:type="first" r:id="rIdCustomHdr"/>
+      <w:footerReference w:type="default" r:id="rIdOd2"/>
+      <w:pgSz w:w="11906" w:h="16838"/>
+    </w:sectPr>
+  </w:body>
+</w:document>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdOd1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="odHeader1.xml"/>
+  <Relationship Id="rIdCustomHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="customCoverHdr.xml"/>
+  <Relationship Id="rIdOd2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="odFooter1.xml"/>
+</Relationships>"#;
+    let od_hdr = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:bookmarkStart w:id="1" w:name="_GoBack"/><w:bookmarkEnd w:id="1"/><w:p><w:r><w:t>Baked Header</w:t></w:r></w:p></w:hdr>"#;
+    let custom_hdr = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Custom Header</w:t></w:r></w:p></w:hdr>"#;
+    let od_ftr = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Baked Footer</w:t></w:r></w:p></w:ftr>"#;
+
+    let archive = build_zip_docx(
+        doc_xml,
+        &[
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/odHeader1.xml", od_hdr),
+            ("word/customCoverHdr.xml", custom_hdr),
+            ("word/odFooter1.xml", od_ftr),
+        ],
+    );
+
+    let sanitized = sanitize_dotx_bytes(&archive).expect("sanitize baked odHeader/odFooter dotx");
+    assert!(sanitized.headers.contains_key("word/odHeader1.xml"));
+    assert!(sanitized.headers.contains_key("word/customCoverHdr.xml"));
+    assert!(sanitized.footers.contains_key("word/odFooter1.xml"));
+    assert!(!sanitized.headers["word/odHeader1.xml"].contains("_GoBack"));
+
+    // Body structure inspection also scans word/odHeader* and word/odFooter* bookmarks cleanly.
+    let report = inspect_docx_body_structure_bytes(&archive).expect("inspect body structure");
+    assert!(report.total_top_level_children >= 1);
+}

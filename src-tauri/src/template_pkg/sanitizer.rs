@@ -4,7 +4,10 @@ use super::body_sanitize::{
 };
 use super::bookmark_prune::compute_prunable_bookmark_ids_for_xml;
 use super::field_markers::scan_template_fields;
-use super::xml_doc_parts::sanitize_font_table_xml;
+use super::xml_doc_parts::{
+    collect_hf_rel_targets, is_word_footer_part_path, is_word_header_part_path,
+    is_word_hf_part_path, sanitize_font_table_xml,
+};
 use super::xml_meta::{read_doc_props_custom, scan_custom_xml_strict, DocPropsCustomState};
 use super::xml_sanitize::sanitize_ooxml_xml;
 use super::{
@@ -442,10 +445,17 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let doc_xml = std::str::from_utf8(doc_bytes)
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
 
+    let (rel_hdr_paths, rel_ftr_paths) = match entry_map.get("word/_rels/document.xml.rels") {
+        Some(raw) => std::str::from_utf8(raw)
+            .map(collect_hf_rel_targets)
+            .unwrap_or_default(),
+        None => (HashSet::new(), HashSet::new()),
+    };
+
     let hf_stories: Vec<&str> = entry_map
         .iter()
         .filter(|(p, _)| {
-            (p.starts_with("word/header") || p.starts_with("word/footer")) && p.ends_with(".xml")
+            is_word_hf_part_path(p) || rel_hdr_paths.contains(*p) || rel_ftr_paths.contains(*p)
         })
         .filter_map(|(_, d)| std::str::from_utf8(d).ok())
         .collect();
@@ -502,8 +512,9 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
 
     let mut surviving_bookmarks = regions.surviving_bookmarks.clone();
     for (path, data) in &entry_map {
-        let is_hf = (path.starts_with("word/header") || path.starts_with("word/footer"))
-            && path.ends_with(".xml");
+        let is_hf = is_word_hf_part_path(path)
+            || rel_hdr_paths.contains(path)
+            || rel_ftr_paths.contains(path);
         if is_hf {
             if let Ok(xml) = std::str::from_utf8(data) {
                 surviving_bookmarks.extend(collect_bookmark_names(xml));
@@ -661,8 +672,8 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let mut part_rels: BTreeMap<String, Vec<SanitizedRel>> = BTreeMap::new();
 
     for (path, data) in &entry_map {
-        let is_hdr = path.starts_with("word/header") && path.ends_with(".xml");
-        let is_ftr = path.starts_with("word/footer") && path.ends_with(".xml");
+        let is_hdr = is_word_header_part_path(path) || rel_hdr_paths.contains(path);
+        let is_ftr = !is_hdr && (is_word_footer_part_path(path) || rel_ftr_paths.contains(path));
         if !is_hdr && !is_ftr {
             continue;
         }

@@ -3,14 +3,22 @@ mod common;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use common::{assert_valid_xml, sample_gbt9704_style, TempTestDir};
-use onedoc_lib::docx_compiler::{compile_docx_bytes, compile_docx_to_file_with_assets};
-use onedoc_lib::models::{DocBlock, DocDocument, StyleProfile, TextRun};
+use onedoc_lib::docx_compiler::{
+    bake_style_into_shell, compile_docx_bytes, compile_docx_to_file_with_assets,
+    compile_docx_with_native_shell_and_options, NativeShellCompileOptions,
+    SharedStyleConflictStrategy, TemplateBakeRequest,
+};
+use onedoc_lib::models::{DocBlock, DocDocument, DotxMetadata, DotxRoleMap, StyleProfile, TextRun};
+use onedoc_lib::template_pkg::{
+    compute_shell_hash, sanitize_dotx_bytes, sanitize_source_word_bytes_with_mode,
+    write_sanitized_dotx_bytes, SlotExtractionRequest, ONEDOC_META_VERSION,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Cursor, Read};
-use zip::ZipArchive;
+use std::io::{Cursor, Read, Write};
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 const TINY_PNG_B64: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -669,4 +677,113 @@ fn test_g2_table_inline_markdown_and_explicit_runs_precedence() {
         ],
         "table inline markdown runs",
     );
+}
+
+#[test]
+fn test_baked_od_header_footer_roundtrip_into_compiled_docx_without_dangling_rels() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+        let entries: [(&str, &[u8]); 5] = [
+            ("[Content_Types].xml", br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#),
+            ("_rels/.rels", br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#),
+            ("word/_rels/document.xml.rels", br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#),
+            ("word/styles.xml", br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#),
+            ("word/document.xml", br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p><w:p><w:r><w:t>{{body}}</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>"#),
+        ];
+        for (name, data) in entries {
+            zw.start_file(name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    let source_docx = cursor.into_inner();
+    let mut shell =
+        sanitize_source_word_bytes_with_mode(&source_docx, SlotExtractionRequest::AutoStrict)
+            .expect("sanitize headerless source docx");
+    let mut base_style = sample_gbt9704_style();
+    base_style.header_footer.show_header = false;
+    base_style.header_footer.show_footer = false;
+    let mut baked_style = base_style.clone();
+    baked_style.header_footer.show_header = true;
+    baked_style.header_footer.header_text = "测试密级页眉".to_string();
+    baked_style.header_footer.show_footer = true;
+    baked_style.header_footer.show_page_number = true;
+
+    bake_style_into_shell(
+        &mut shell,
+        &TemplateBakeRequest {
+            base_profile: &base_style,
+            effective_profile: &baked_style,
+            role_map: &DotxRoleMap::default(),
+            conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
+        },
+    )
+    .expect("bake header/footer into shell");
+    assert!(shell.headers.contains_key("word/odHeader1.xml"));
+    assert!(shell.footers.contains_key("word/odFooter1.xml"));
+
+    let meta = DotxMetadata {
+        template_id: "baked-hf-roundtrip".to_string(),
+        shell_hash: compute_shell_hash(&shell),
+        meta_version: ONEDOC_META_VERSION,
+        source_kind: "user_docx".to_string(),
+        profile: baked_style.clone(),
+        role_map: DotxRoleMap::default(),
+        fonts: shell.fonts.clone(),
+        double_numbering: None,
+        slot_meta: Some(shell.slot_meta.clone()),
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    };
+    let dotx_bytes = write_sanitized_dotx_bytes(&shell, &meta).expect("write dotx");
+    let resanitized = sanitize_dotx_bytes(&dotx_bytes).expect("re-sanitize baked dotx");
+    assert!(resanitized.headers.contains_key("word/odHeader1.xml"));
+    assert!(resanitized.footers.contains_key("word/odFooter1.xml"));
+
+    let doc = DocDocument {
+        id: "doc-hf-roundtrip".to_string(),
+        title: "Baked HF Roundtrip".to_string(),
+        style_profile_id: baked_style.id.clone(),
+        fields: None,
+        updated_at: "2026-12-07T00:00:00Z".to_string(),
+        blocks: vec![DocBlock::Title {
+            id: "t1".to_string(),
+            text: "正文第一段".to_string(),
+        }],
+    };
+    let compiled = compile_docx_with_native_shell_and_options(
+        &doc,
+        &baked_style,
+        &dotx_bytes,
+        None,
+        None,
+        &NativeShellCompileOptions::default(),
+    )
+    .expect("compile deliverable docx from baked dotx");
+
+    let (_, entries) = read_zip_entries(&compiled);
+    assert!(entries.contains_key("word/odHeader1.xml"));
+    assert!(entries.contains_key("word/odFooter1.xml"));
+    let _ = read_xml(&entries, "word/odHeader1.xml");
+    let _ = read_xml(&entries, "word/odFooter1.xml");
+    let rels_xml = read_xml(&entries, "word/_rels/document.xml.rels");
+    for line_attr in rels_xml.split("Target=\"").skip(1) {
+        let target = line_attr.split('"').next().unwrap();
+        let zip_path = if let Some(abs) = target.strip_prefix('/') {
+            abs.to_string()
+        } else if let Some(rel) = target.strip_prefix("../") {
+            rel.to_string()
+        } else {
+            format!("word/{target}")
+        };
+        assert!(
+            entries.contains_key(&zip_path),
+            "dangling word/_rels/document.xml.rels target {target} ({zip_path})"
+        );
+    }
 }

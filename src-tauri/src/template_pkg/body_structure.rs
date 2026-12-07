@@ -5,6 +5,7 @@ use super::bookmark_prune::{
 };
 use super::field_markers::scan_template_fields;
 use super::sanitizer::source_docx_zip_limits;
+use super::xml_doc_parts::{is_word_footer_part_path, is_word_header_part_path};
 use super::xml_sanitize::parse_field_instruction;
 use super::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES;
 use crate::common::xml::{attr_val, local_name_bytes};
@@ -644,11 +645,11 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         }
         if name == "word/document.xml" {
             doc_xml_bytes = Some(bytes);
-        } else if name.starts_with("word/header") && name.ends_with(".xml") {
+        } else if is_word_header_part_path(&name) {
             if let Ok(xml) = std::str::from_utf8(&bytes) {
                 headers.insert(name, xml.to_string());
             }
-        } else if name.starts_with("word/footer") && name.ends_with(".xml") {
+        } else if is_word_footer_part_path(&name) {
             if let Ok(xml) = std::str::from_utf8(&bytes) {
                 footers.insert(name, xml.to_string());
             }
