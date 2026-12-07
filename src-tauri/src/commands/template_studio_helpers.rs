@@ -23,7 +23,7 @@ pub(super) fn non_empty_vec<T: Clone>(items: &[T]) -> Option<Vec<T>> {
     }
 }
 
-pub(super) fn resolve_od_lookup_id(payload: &OdPackagePayload) -> Option<&str> {
+pub(in crate::commands) fn resolve_od_lookup_id(payload: &OdPackagePayload) -> Option<&str> {
     payload
         .native_template
         .as_ref()
@@ -73,7 +73,7 @@ pub(super) fn studio_zone_to_slot_extraction(
     }
 }
 
-pub(super) fn read_source_file_for_audit(
+pub(in crate::commands) fn read_source_file_for_audit(
     path: &Path,
     zone_selection: Option<&StudioZoneSelection>,
 ) -> Result<(Vec<u8>, template_pkg::SanitizedDotxShell), String> {

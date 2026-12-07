@@ -52,6 +52,7 @@ export interface UseStudioDualCompareParams {
   windowWidth: number;
   zoneSelection?: StudioZoneSelection;
   structureReport?: DocxBodyStructureReport | null;
+  fixedZoneRevision?: number;
 }
 
 function toExplicitEngine(
@@ -83,6 +84,7 @@ function buildDraftRenderSignature(params: {
   headingNumberingMode?: string;
   enginePrefStr?: RenderEngineKind;
   zoneSelection?: StudioZoneSelection;
+  fixedZoneRevision?: number;
 }): string {
   return JSON.stringify({
     effectiveDraft: params.effectiveDraft,
@@ -90,6 +92,7 @@ function buildDraftRenderSignature(params: {
     headingNumberingMode: params.headingNumberingMode,
     enginePrefStr: params.enginePrefStr,
     zoneSelection: params.zoneSelection,
+    fixedZoneRevision: params.fixedZoneRevision,
   });
 }
 
@@ -103,6 +106,7 @@ export function useStudioDualCompare({
   windowWidth,
   zoneSelection,
   structureReport,
+  fixedZoneRevision = 0,
 }: UseStudioDualCompareParams) {
   const [session, setSession] = useState<StudioDraftSessionInfo | null>(null);
   const [openingSession, setOpeningSession] = useState(false);
@@ -416,6 +420,7 @@ export function useStudioDualCompare({
       headingNumberingMode,
       enginePrefStr,
       zoneSelection,
+      fixedZoneRevision,
     });
     if (!draftSignatureRef.current) {
       draftSignatureRef.current = sig;
@@ -438,6 +443,7 @@ export function useStudioDualCompare({
     headingNumberingMode,
     enginePrefStr,
     zoneSelection,
+    fixedZoneRevision,
     clearDraftDebounce,
   ]);
 

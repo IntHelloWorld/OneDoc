@@ -66,6 +66,8 @@ pub struct TemplateHeaderFooterLockInfo {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateLeakAuditRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_od_path: Option<String>,
@@ -142,6 +144,8 @@ pub struct StudioTemplateSaveRequest {
     pub source_native_shell_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_selection: Option<StudioZoneSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

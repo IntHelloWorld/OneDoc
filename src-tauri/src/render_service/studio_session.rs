@@ -19,16 +19,23 @@ use crate::docx_inspector::{
 use crate::models::{
     BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest,
     RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioAnchorMapping,
-    StudioDraftSessionInfo, StyleProfile,
+    StudioDraftSessionInfo, StudioZoneSelection, StyleProfile,
 };
 use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg::{
-    inspect_docx_body_structure_with_odp_bytes, sanitize_source_word_bytes_with_mode,
+    compute_shell_hash, inspect_docx_body_structure_with_odp_bytes,
+    sanitize_source_word_bytes_with_mode, SanitizedDotxShell, SlotExtractionRequest,
     MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
 };
 
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
 const STUDIO_RENDER_TIMEOUT_MS: u64 = 45_000;
+
+#[derive(Clone)]
+struct SessionFixedZoneOverride {
+    slot_req: SlotExtractionRequest,
+    shell: SanitizedDotxShell,
+}
 
 struct StudioSessionEntry {
     session_dir: PathBuf,
@@ -40,6 +47,7 @@ struct StudioSessionEntry {
     anchor_mappings: Vec<StudioAnchorMapping>,
     child_odp_indices: Vec<Option<usize>>,
     toc_ranges: Vec<BodyChildRange>,
+    fixed_zone_override: Option<SessionFixedZoneOverride>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,
@@ -318,6 +326,7 @@ impl TemplateStudioSessionManager {
                     anchor_mappings: loss_report.anchor_mappings.clone(),
                     child_odp_indices,
                     toc_ranges,
+                    fixed_zone_override: None,
                     highest_revision: 0,
                     completed_revision: 0,
                     last_engine: None,
@@ -350,6 +359,72 @@ impl TemplateStudioSessionManager {
         })
     }
 
+    pub(crate) fn get_shell_for_zone(
+        &self,
+        raw_session_id: &str,
+        zone_selection: Option<&StudioZoneSelection>,
+    ) -> Result<(SanitizedDotxShell, String), String> {
+        let session_id = validate_session_id(raw_session_id)?;
+        let slot_req = studio_zone_to_slot_request(zone_selection);
+        let (cached_shell, source_bytes) = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = guard
+                .sessions
+                .get(&session_id)
+                .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
+            let matched = entry
+                .fixed_zone_override
+                .as_ref()
+                .filter(|ov| ov.slot_req == slot_req)
+                .map(|ov| ov.shell.clone());
+            (matched, entry.source_bytes.clone())
+        };
+        let shell = match cached_shell {
+            Some(sh) => sh,
+            None => sanitize_source_word_bytes_with_mode(&source_bytes, slot_req)?,
+        };
+        let hash = compute_shell_hash(&shell);
+        Ok((shell, hash))
+    }
+
+    pub(crate) fn get_rewritten_shell_for_zone(
+        &self,
+        raw_session_id: &str,
+        zone_selection: Option<&StudioZoneSelection>,
+    ) -> Result<Option<SanitizedDotxShell>, String> {
+        let session_id = validate_session_id(raw_session_id)?;
+        let slot_req = studio_zone_to_slot_request(zone_selection);
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = guard.sessions.get(&session_id) else {
+            return Ok(None);
+        };
+        Ok(entry
+            .fixed_zone_override
+            .as_ref()
+            .filter(|ov| ov.slot_req == slot_req)
+            .map(|ov| ov.shell.clone()))
+    }
+
+    pub(crate) fn set_rewritten_shell_for_zone(
+        &self,
+        raw_session_id: &str,
+        zone_selection: Option<&StudioZoneSelection>,
+        new_shell: SanitizedDotxShell,
+    ) -> Result<(), String> {
+        let session_id = validate_session_id(raw_session_id)?;
+        let slot_req = studio_zone_to_slot_request(zone_selection);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
+        entry.fixed_zone_override = Some(SessionFixedZoneOverride {
+            slot_req,
+            shell: new_shell,
+        });
+        Ok(())
+    }
+
     pub async fn render_draft_pdf(
         &self,
         render_mgr: &RenderServiceManager,
@@ -361,6 +436,7 @@ impl TemplateStudioSessionManager {
         let heading_mode =
             parse_validated_numbering_mode(request.heading_numbering_mode.as_deref())?;
 
+        let slot_req_for_override = studio_zone_to_slot_request(request.zone_selection.as_ref());
         let (
             source_bytes,
             base_profile,
@@ -370,6 +446,7 @@ impl TemplateStudioSessionManager {
             anchor_mappings,
             child_odp_indices,
             toc_ranges,
+            override_shell,
             should_cancel_engine_switch,
         ) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -392,6 +469,11 @@ impl TemplateStudioSessionManager {
             entry.highest_revision = request.revision;
             let engine_switched = prev_revision > 0 && entry.last_engine != preferred_engine;
             entry.last_engine = preferred_engine;
+            let matched_override = entry
+                .fixed_zone_override
+                .as_ref()
+                .filter(|ov| ov.slot_req == slot_req_for_override)
+                .map(|ov| ov.shell.clone());
 
             (
                 entry.source_bytes.clone(),
@@ -402,6 +484,7 @@ impl TemplateStudioSessionManager {
                 entry.anchor_mappings.clone(),
                 entry.child_odp_indices.clone(),
                 entry.toc_ranges.clone(),
+                matched_override,
                 engine_switched,
             )
         };
@@ -441,6 +524,7 @@ impl TemplateStudioSessionManager {
                     &target_doc,
                     zone.as_ref(),
                     scope.as_ref(),
+                    override_shell,
                 )
             })
             .await

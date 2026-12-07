@@ -1,0 +1,448 @@
+use super::fixed_zone_para::{
+    build_para_record, contains_direct_text_or_field, contains_paragraph_descendant,
+    is_meaningful_para, split_open_inner_close, InternalParaRecord,
+};
+use crate::common::xml::{
+    advance_to_matching_end, local_name_bytes, local_name_str, parse_seq_container_with,
+    XmlRunSeqItem,
+};
+use crate::models::{FixedZoneAltBranch, FixedZoneAltPairingStatus};
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+struct AltBranchCapture {
+    branch: FixedZoneAltBranch,
+    branch_seq: usize,
+    para_indices: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct AltScopeCapture {
+    branches: Vec<AltBranchCapture>,
+}
+
+pub(crate) struct WalkCtx {
+    pub(crate) part: String,
+    pub(crate) zone: String,
+    next_para_idx: usize,
+    next_alt_idx: usize,
+    pub(crate) tc_depth: usize,
+    pub(crate) alt_stack: Vec<(String, FixedZoneAltBranch, usize)>,
+    scopes: HashMap<String, AltScopeCapture>,
+    scope_order: Vec<String>,
+    pub(crate) records: Vec<InternalParaRecord>,
+}
+
+impl WalkCtx {
+    pub(crate) fn new(part: &str, zone: &str) -> Self {
+        Self {
+            part: part.to_string(),
+            zone: zone.to_string(),
+            next_para_idx: 0,
+            next_alt_idx: 0,
+            tc_depth: 0,
+            alt_stack: Vec::new(),
+            scopes: HashMap::new(),
+            scope_order: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+
+    fn alloc_para_idx(&mut self) -> usize {
+        let idx = self.next_para_idx;
+        self.next_para_idx += 1;
+        idx
+    }
+
+    fn alloc_alt_scope(&mut self) -> String {
+        let id = format!("alt-{}", self.next_alt_idx);
+        self.next_alt_idx += 1;
+        self.scope_order.push(id.clone());
+        self.scopes.insert(
+            id.clone(),
+            AltScopeCapture {
+                branches: Vec::new(),
+            },
+        );
+        id
+    }
+
+    fn register_para_in_scopes(&mut self, para_idx: usize) {
+        if let Some((scope_id, branch, branch_seq)) = self.alt_stack.last() {
+            if let Some(scope) = self.scopes.get_mut(scope_id) {
+                if let Some(entry) = scope
+                    .branches
+                    .iter_mut()
+                    .find(|b| b.branch == *branch && b.branch_seq == *branch_seq)
+                {
+                    entry.para_indices.push(para_idx);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn walk_or_rewrite_story<F>(
+    xml: &str,
+    ctx: &mut WalkCtx,
+    on_para: &mut F,
+) -> Result<String, String>
+where
+    F: FnMut(&WalkCtx, usize, Vec<XmlRunSeqItem>) -> Result<String, String>,
+{
+    walk_or_rewrite_fragment_dyn(xml, ctx, on_para)
+}
+
+type ParaCallback<'a> =
+    &'a mut dyn FnMut(&WalkCtx, usize, Vec<XmlRunSeqItem>) -> Result<String, String>;
+
+fn walk_or_rewrite_fragment_dyn(
+    xml: &str,
+    ctx: &mut WalkCtx,
+    on_para: ParaCallback<'_>,
+) -> Result<String, String> {
+    if xml.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::with_capacity(xml.len() + 64);
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+
+    loop {
+        buf.clear();
+        let pos_before = reader.buffer_position() as usize;
+        let ev = reader
+            .read_event_into(&mut buf)
+            .map_err(|e| format!("固定区 XML 解析失败: {e}"))?;
+        let pos_after = reader.buffer_position() as usize;
+
+        match ev {
+            Event::Eof => break,
+            Event::Start(ref e) => {
+                let local = local_name_str(e.name().as_ref());
+                match local.as_str() {
+                    "p" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_p = &xml[pos_before..end];
+                        let para_idx = ctx.alloc_para_idx();
+                        ctx.register_para_in_scopes(para_idx);
+                        if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_p) {
+                            let mut nested =
+                                |frag: &str| walk_or_rewrite_fragment_dyn(frag, ctx, on_para);
+                            let items = parse_seq_container_with(inner, &mut nested)?;
+                            let new_inner = on_para(ctx, para_idx, items)?;
+                            out.push_str(open_tag);
+                            out.push_str(&new_inner);
+                            out.push_str(close_tag);
+                        } else {
+                            out.push_str(raw_p);
+                        }
+                    }
+                    "tc" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_tc = &xml[pos_before..end];
+                        if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_tc) {
+                            ctx.tc_depth += 1;
+                            let res = walk_or_rewrite_fragment_dyn(inner, ctx, on_para);
+                            ctx.tc_depth = ctx.tc_depth.saturating_sub(1);
+                            out.push_str(open_tag);
+                            out.push_str(&res?);
+                            out.push_str(close_tag);
+                        } else {
+                            out.push_str(raw_tc);
+                        }
+                    }
+                    "hyperlink" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        out.push_str(&xml[pos_before..end]);
+                    }
+                    "sdt" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_sdt = &xml[pos_before..end];
+                        if contains_paragraph_descendant(raw_sdt) {
+                            if let Some((open_tag, inner, close_tag)) =
+                                split_open_inner_close(raw_sdt)
+                            {
+                                out.push_str(open_tag);
+                                out.push_str(&walk_or_rewrite_fragment_dyn(inner, ctx, on_para)?);
+                                out.push_str(close_tag);
+                            } else {
+                                out.push_str(raw_sdt);
+                            }
+                        } else {
+                            out.push_str(raw_sdt);
+                        }
+                    }
+                    "AlternateContent" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_alt = &xml[pos_before..end];
+                        let scope_id = ctx.alloc_alt_scope();
+                        if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_alt)
+                        {
+                            let rewritten_inner =
+                                walk_alt_content_children(inner, &scope_id, ctx, on_para)?;
+                            out.push_str(open_tag);
+                            out.push_str(&rewritten_inner);
+                            out.push_str(close_tag);
+                        } else {
+                            out.push_str(raw_alt);
+                        }
+                    }
+                    _ => out.push_str(&xml[pos_before..pos_after]),
+                }
+            }
+            Event::Empty(ref e) => {
+                if local_name_bytes(e.name().as_ref()) == b"p" {
+                    let para_idx = ctx.alloc_para_idx();
+                    ctx.register_para_in_scopes(para_idx);
+                    let _ = on_para(ctx, para_idx, Vec::new())?;
+                }
+                out.push_str(&xml[pos_before..pos_after]);
+            }
+            _ => out.push_str(&xml[pos_before..pos_after]),
+        }
+    }
+
+    Ok(out)
+}
+
+fn walk_alt_content_children(
+    inner: &str,
+    scope_id: &str,
+    ctx: &mut WalkCtx,
+    on_para: ParaCallback<'_>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(inner.len() + 32);
+    let mut reader = Reader::from_str(inner);
+    let mut buf = Vec::new();
+    let mut branch_seq = 0usize;
+
+    loop {
+        buf.clear();
+        let pos_before = reader.buffer_position() as usize;
+        let ev = reader
+            .read_event_into(&mut buf)
+            .map_err(|e| format!("AlternateContent 解析失败: {e}"))?;
+        let pos_after = reader.buffer_position() as usize;
+        match ev {
+            Event::Eof => break,
+            Event::Start(ref e) => {
+                let local = local_name_str(e.name().as_ref());
+                let branch_kind = match local.as_str() {
+                    "Choice" => Some(FixedZoneAltBranch::Choice),
+                    "Fallback" => Some(FixedZoneAltBranch::Fallback),
+                    _ => None,
+                };
+                if let Some(branch) = branch_kind {
+                    let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                    let raw_branch = &inner[pos_before..end];
+                    let seq = branch_seq;
+                    branch_seq += 1;
+                    if let Some(scope) = ctx.scopes.get_mut(scope_id) {
+                        scope.branches.push(AltBranchCapture {
+                            branch,
+                            branch_seq: seq,
+                            para_indices: Vec::new(),
+                        });
+                    }
+                    ctx.alt_stack.push((scope_id.to_string(), branch, seq));
+                    let res: Result<String, String> = if let Some((open_tag, b_inner, close_tag)) =
+                        split_open_inner_close(raw_branch)
+                    {
+                        if contains_paragraph_descendant(b_inner) {
+                            let new_b = walk_or_rewrite_fragment_dyn(b_inner, ctx, on_para)?;
+                            Ok(format!("{open_tag}{new_b}{close_tag}"))
+                        } else if contains_direct_text_or_field(b_inner) {
+                            let para_idx = ctx.alloc_para_idx();
+                            ctx.register_para_in_scopes(para_idx);
+                            let mut nested =
+                                |frag: &str| walk_or_rewrite_fragment_dyn(frag, ctx, on_para);
+                            let items = parse_seq_container_with(b_inner, &mut nested)?;
+                            let new_b = on_para(ctx, para_idx, items)?;
+                            Ok(format!("{open_tag}{new_b}{close_tag}"))
+                        } else {
+                            Ok(raw_branch.to_string())
+                        }
+                    } else {
+                        Ok(raw_branch.to_string())
+                    };
+                    ctx.alt_stack.pop();
+                    out.push_str(&res?);
+                } else {
+                    out.push_str(&inner[pos_before..pos_after]);
+                }
+            }
+            _ => out.push_str(&inner[pos_before..pos_after]),
+        }
+    }
+
+    Ok(out)
+}
+
+fn locked_sig(rec: &InternalParaRecord) -> Vec<(&str, usize, usize, &str)> {
+    rec.locked_spans
+        .iter()
+        .map(|s| (s.kind.as_str(), s.char_start, s.char_end, s.text.as_str()))
+        .collect()
+}
+
+fn resolve_scope_pairing(ctx: &mut WalkCtx) {
+    let mut rec_pos_by_idx: HashMap<usize, usize> = HashMap::new();
+    for (pos, rec) in ctx.records.iter().enumerate() {
+        rec_pos_by_idx.insert(rec.para_index, pos);
+    }
+
+    let mut scope_paired: HashMap<String, (bool, Option<String>)> = HashMap::new();
+    let mut para_peers: HashMap<usize, Vec<usize>> = HashMap::new();
+
+    for scope_id in &ctx.scope_order {
+        let Some(scope) = ctx.scopes.get(scope_id) else {
+            continue;
+        };
+        let choices: Vec<&AltBranchCapture> = scope
+            .branches
+            .iter()
+            .filter(|b| b.branch == FixedZoneAltBranch::Choice)
+            .collect();
+        let fallbacks: Vec<&AltBranchCapture> = scope
+            .branches
+            .iter()
+            .filter(|b| b.branch == FixedZoneAltBranch::Fallback)
+            .collect();
+
+        if choices.is_empty() || fallbacks.len() != 1 {
+            let reason = if fallbacks.is_empty() {
+                "AlternateContent 缺少 Fallback 分支，无法保证双分支同步，请使用「在 Word 中微调固定区」"
+            } else {
+                "AlternateContent 分支结构不完整，请使用「在 Word 中微调固定区」"
+            };
+            scope_paired.insert(scope_id.clone(), (false, Some(reason.to_string())));
+            continue;
+        }
+
+        let fb = fallbacks[0];
+        let meaningful_for = |branch: &AltBranchCapture| -> Vec<usize> {
+            branch
+                .para_indices
+                .iter()
+                .copied()
+                .filter(|pidx| {
+                    rec_pos_by_idx
+                        .get(pidx)
+                        .is_some_and(|&pos| is_meaningful_para(&ctx.records[pos]))
+                })
+                .collect()
+        };
+
+        let fb_paras = meaningful_for(fb);
+        if fb_paras.is_empty() {
+            scope_paired.insert(
+                scope_id.clone(),
+                (
+                    false,
+                    Some(
+                        "AlternateContent 的 Fallback 分支无对等文本内容，请使用「在 Word 中微调固定区」"
+                            .to_string(),
+                    ),
+                ),
+            );
+            continue;
+        }
+
+        let mut all_ok = true;
+        let mut mismatch_reason = None;
+        let mut per_branch_paras: Vec<Vec<usize>> = Vec::with_capacity(choices.len() + 1);
+        for ch in &choices {
+            let ch_paras = meaningful_for(ch);
+            if ch_paras.len() != fb_paras.len() {
+                all_ok = false;
+                mismatch_reason = Some(
+                    "AlternateContent 的 Choice 与 Fallback 段落数量不一致，请使用「在 Word 中微调固定区」"
+                        .to_string(),
+                );
+                break;
+            }
+            for (&c_idx, &f_idx) in ch_paras.iter().zip(fb_paras.iter()) {
+                let c_rec = &ctx.records[rec_pos_by_idx[&c_idx]];
+                let f_rec = &ctx.records[rec_pos_by_idx[&f_idx]];
+                if c_rec.text != f_rec.text || locked_sig(c_rec) != locked_sig(f_rec) {
+                    all_ok = false;
+                    mismatch_reason = Some(
+                        "AlternateContent 的 Choice 与 Fallback 文本内容不对等，请使用「在 Word 中微调固定区」"
+                            .to_string(),
+                    );
+                    break;
+                }
+            }
+            if !all_ok {
+                break;
+            }
+            per_branch_paras.push(ch_paras);
+        }
+        if all_ok {
+            per_branch_paras.push(fb_paras);
+            for slot_k in 0..per_branch_paras[0].len() {
+                let group: Vec<usize> = per_branch_paras.iter().map(|v| v[slot_k]).collect();
+                for &pidx in &group {
+                    let peers: Vec<usize> = group.iter().copied().filter(|&x| x != pidx).collect();
+                    para_peers.insert(pidx, peers);
+                }
+            }
+            scope_paired.insert(scope_id.clone(), (true, None));
+        } else {
+            scope_paired.insert(scope_id.clone(), (false, mismatch_reason));
+        }
+    }
+
+    for rec in &mut ctx.records {
+        if rec.alt_path.is_empty() {
+            continue;
+        }
+        let mut paired = true;
+        let mut reason: Option<String> = None;
+        for (sid, _, _) in &rec.alt_path {
+            if let Some((ok, r)) = scope_paired.get(sid) {
+                if !ok {
+                    paired = false;
+                    reason = r.clone();
+                    break;
+                }
+            }
+        }
+        if paired {
+            rec.alt_pairing_status = Some(FixedZoneAltPairingStatus::Paired);
+            rec.paired_para_indices = para_peers.remove(&rec.para_index).unwrap_or_default();
+        } else {
+            rec.alt_pairing_status = Some(FixedZoneAltPairingStatus::Unpaired);
+            rec.alt_blocked_reason = reason.or_else(|| {
+                Some("AlternateContent 分支无法配对，请使用「在 Word 中微调固定区」".to_string())
+            });
+        }
+    }
+}
+
+pub(crate) fn collect_story_para_records(
+    part: &str,
+    zone: &str,
+    xml: &str,
+) -> Result<Vec<InternalParaRecord>, String> {
+    let mut ctx = WalkCtx::new(part, zone);
+    let mut captured: Vec<InternalParaRecord> = Vec::new();
+    let _ = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items| {
+        captured.push(build_para_record(
+            &walk.part,
+            &walk.zone,
+            walk.tc_depth > 0,
+            &walk.alt_stack,
+            para_idx,
+            items,
+        ));
+        Ok(String::new())
+    })?;
+    captured.sort_by_key(|r| r.para_index);
+    ctx.records = captured;
+    resolve_scope_pairing(&mut ctx);
+    Ok(ctx.records)
+}

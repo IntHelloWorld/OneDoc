@@ -5,6 +5,11 @@ pub mod bookmark_prune;
 pub mod cas_lock;
 pub mod edit_copy;
 pub mod field_markers;
+pub mod field_rewriter;
+pub mod fixed_zone_candidates;
+pub mod fixed_zone_para;
+pub mod fixed_zone_view;
+pub mod fixed_zone_walk;
 pub mod leak_audit;
 pub mod package;
 pub mod payload_limits;
@@ -66,6 +71,8 @@ pub const MAX_TEMPLATE_SOURCE_ENTRIES: usize = 512;
 pub const MAX_TEMPLATE_SOURCE_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_TEMPLATE_SOURCE_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
+#[cfg(test)]
+mod field_rewriter_tests;
 #[cfg(test)]
 mod fixed_zones_tests;
 #[cfg(test)]

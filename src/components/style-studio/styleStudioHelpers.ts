@@ -19,7 +19,13 @@ import type {
   TypographySet,
 } from "../../types/style";
 
-export type StudioTab = "typography" | "page" | "numbering" | "content" | "mapping";
+export type StudioTab =
+  | "typography"
+  | "page"
+  | "numbering"
+  | "content"
+  | "mapping"
+  | "fields";
 export type TypographyRole = keyof TypographySet;
 export type LevelPatternKey =
   | "h1Pattern"

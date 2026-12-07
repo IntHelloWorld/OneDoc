@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 #[path = "template_studio_helpers.rs"]
-mod helpers;
+pub(super) mod helpers;
 
 use self::helpers::{
     bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, build_fresh_dotx_from_profile,
@@ -26,9 +26,18 @@ use crate::style_store::presets::{preset_gov_gbt9704, preset_modern_report};
 use crate::template_pkg;
 use tauri::{AppHandle, Manager, State};
 
+#[cfg(test)]
 pub(crate) fn audit_dotx_template_leak_inner(
     templates_dir: &Path,
     request: TemplateLeakAuditRequest,
+) -> Result<TemplateLeakAuditReport, String> {
+    audit_dotx_template_leak_with_override_inner(templates_dir, request, None)
+}
+
+pub(super) fn audit_dotx_template_leak_with_override_inner(
+    templates_dir: &Path,
+    request: TemplateLeakAuditRequest,
+    override_shell: Option<template_pkg::SanitizedDotxShell>,
 ) -> Result<TemplateLeakAuditReport, String> {
     let source_file = request
         .source_file_path
@@ -45,6 +54,17 @@ pub(crate) fn audit_dotx_template_leak_inner(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+
+    if let Some(shell) = override_shell {
+        return Ok(
+            super::template_studio_fields::build_session_override_leak_report(
+                &shell,
+                template_id,
+                source_file,
+                request.draft_skeleton.as_ref(),
+            ),
+        );
+    }
 
     if let Some(file_str) = source_file {
         let (bytes, shell) =
@@ -220,6 +240,7 @@ pub async fn inspect_docx_body_structure(
 pub async fn audit_dotx_template_leak(
     app: tauri::AppHandle,
     render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
     mut request: TemplateLeakAuditRequest,
 ) -> Result<TemplateLeakAuditReport, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
@@ -228,15 +249,31 @@ pub async fn audit_dotx_template_leak(
             request.source_file_path = Some(converted.to_string_lossy().to_string());
         }
     }
+    let override_shell = super::template_studio_fields::extract_session_override(
+        &studio_mgr,
+        request.session_id.as_deref(),
+        request.zone_selection.as_ref(),
+    )?;
     let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || audit_dotx_template_leak_inner(&templates_dir, request))
-        .await
-        .map_err(|e| format!("模板泄露审查任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        audit_dotx_template_leak_with_override_inner(&templates_dir, request, override_shell)
+    })
+    .await
+    .map_err(|e| format!("模板泄露审查任务失败: {e}"))?
 }
 
+#[cfg(test)]
 pub(crate) fn save_studio_template_inner(
     templates_dir: &Path,
     request: StudioTemplateSaveRequest,
+) -> Result<StudioTemplateSaveResult, String> {
+    save_studio_template_with_override_inner(templates_dir, request, None)
+}
+
+pub(super) fn save_studio_template_with_override_inner(
+    templates_dir: &Path,
+    request: StudioTemplateSaveRequest,
+    mut override_shell: Option<template_pkg::SanitizedDotxShell>,
 ) -> Result<StudioTemplateSaveResult, String> {
     if !request.apply_to_library && !request.upgrade_current_document {
         return Err("请至少选择「保存到模板库」或「升级当前文档」之一".to_string());
@@ -342,10 +379,16 @@ pub(crate) fn save_studio_template_inner(
                 let old_entry = template_pkg::read_dotx_entry_from_bytes(&old_bytes)?;
                 let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
                     let old_shell = template_pkg::sanitize_dotx_bytes(&old_bytes)?;
-                    let (_, mut src_shell) = read_source_file_for_audit(
-                        Path::new(src_file),
-                        request.zone_selection.as_ref(),
-                    )?;
+                    let mut src_shell = match override_shell.take() {
+                        Some(cached) => cached,
+                        None => {
+                            read_source_file_for_audit(
+                                Path::new(src_file),
+                                request.zone_selection.as_ref(),
+                            )?
+                            .1
+                        }
+                    };
                     src_shell.existing_item_id = old_shell.existing_item_id;
                     let preserved_skeleton = resolve_next_skeleton(
                         old_entry.skeleton.clone(),
@@ -409,7 +452,23 @@ pub(crate) fn save_studio_template_inner(
             let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
             profile.id = minted_id.clone();
 
-            let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
+            let (clean_bytes, entry, outcome) = if let Some(cached_shell) = override_shell.take() {
+                bake_sanitized_shell_to_dotx(
+                    cached_shell,
+                    &minted_id,
+                    &profile,
+                    None,
+                    request.role_map.as_ref(),
+                    heading_mode.as_deref(),
+                    request.skeleton.clone(),
+                    clear_skeleton,
+                    request.snippets.clone(),
+                    clear_snippets,
+                    true,
+                    Some("external_dotx"),
+                    conflict_strategy,
+                )?
+            } else if let Some(src_file) = src_file_opt {
                 let (_, shell) = read_source_file_for_audit(
                     Path::new(src_file),
                     request.zone_selection.as_ref(),
@@ -607,6 +666,7 @@ pub(crate) fn save_studio_template_inner(
 pub async fn save_studio_template(
     app: tauri::AppHandle,
     render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
     mut request: StudioTemplateSaveRequest,
 ) -> Result<StudioTemplateSaveResult, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
@@ -615,10 +675,17 @@ pub async fn save_studio_template(
             request.source_file_path = Some(converted.to_string_lossy().to_string());
         }
     }
+    let override_shell = super::template_studio_fields::extract_session_override(
+        &studio_mgr,
+        request.session_id.as_deref(),
+        request.zone_selection.as_ref(),
+    )?;
     let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || save_studio_template_inner(&templates_dir, request))
-        .await
-        .map_err(|e| format!("模板工作室保存任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        save_studio_template_with_override_inner(&templates_dir, request, override_shell)
+    })
+    .await
+    .map_err(|e| format!("模板工作室保存任务失败: {e}"))?
 }
 
 pub(crate) fn export_odtpl_template_inner(

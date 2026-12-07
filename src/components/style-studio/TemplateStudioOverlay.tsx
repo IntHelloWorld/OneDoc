@@ -6,6 +6,7 @@ import {
   Hash,
   Layers,
   RotateCcw,
+  Tag,
   Type,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -16,6 +17,7 @@ import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StyleTemplateSidebar } from "./StyleTemplateSidebar";
+import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
 import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { StudioWordExtractPanel } from "./StudioWordExtractPanel";
@@ -27,6 +29,7 @@ import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { TypographyTab } from "./TypographyTab";
 import { useStudioDualCompare } from "./useStudioDualCompare";
+import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 import { useStudioZoning } from "./useStudioZoning";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
@@ -41,6 +44,7 @@ const INSPECTOR_TABS: {
   { id: "numbering", label: "多级编号与表格", icon: Hash },
   { id: "content", label: "初始与常用内容", icon: Layers },
   { id: "mapping", label: "Word 范文提取", icon: FileUp },
+  { id: "fields", label: "固定区字段", icon: Tag },
 ];
 
 /**
@@ -67,6 +71,7 @@ function TemplateStudioOverlayBody() {
   const [compareSourcePath, setCompareSourcePath] = useState<string | null>(
     () => studio.sourceDocxPath ?? null
   );
+  const [fixedZoneRevision, setFixedZoneRevision] = useState(0);
 
   useEffect(() => {
     setCompareSourcePath(studio.sourceDocxPath || null);
@@ -186,6 +191,27 @@ function TemplateStudioOverlayBody() {
     windowWidth,
     zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
     structureReport: extractionSourcePath ? zoning.report : null,
+    fixedZoneRevision,
+  });
+
+  const fixedZoneFields = useStudioFixedZoneFields({
+    active: studio.tab === "fields",
+    studioMode: studio.studioMode,
+    sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
+    sourceFilePath: extractionSourcePath,
+    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    templateId: !studio.isNewDraft
+      ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
+      : undefined,
+    templateName:
+      studio.matchedDraftNativeTemplate?.name ?? studio.draft.name,
+    expectedRevision: studio.matchedDraftNativeTemplate?.templateRevision,
+    sourceOdPath: previewOdPath,
+    hasLibraryOwnership:
+      studio.isInstalledCustomDraft && !studio.hasEmbeddedSnapshotOnly,
+    isBuiltin: studio.isBuiltinDraft,
+    onSessionShellRewritten: () => setFixedZoneRevision((n) => n + 1),
+    onLibraryEntryUpdated: studio.refreshDotxLibrary,
   });
 
   const handleOpenWordExtractTab = () => {
@@ -472,6 +498,17 @@ function TemplateStudioOverlayBody() {
                     onApplyExtractedDraft={studio.handleApplyExtractedDraft}
                   />
                 )}
+
+                {studio.tab === "fields" && (
+                  <StudioFixedZoneFieldsPanel
+                    fieldsState={fixedZoneFields}
+                    onEditFixedZonesInWord={
+                      studio.matchedDraftNativeTemplate
+                        ? studio.handleEditFixedZonesInWord
+                        : undefined
+                    }
+                  />
+                )}
               </div>
             </aside>
           )}
@@ -484,6 +521,9 @@ function TemplateStudioOverlayBody() {
         templateId={!studio.isNewDraft ? studio.draft.id : undefined}
         sourceOdPath={previewOdPath ?? undefined}
         sourceFilePath={extractionSourcePath ?? undefined}
+        studioSessionId={
+          extractionSourcePath ? dualCompare.session?.sessionId : undefined
+        }
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         expectedShellHash={studio.matchedDraftNativeTemplate?.shellHash}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
@@ -529,6 +569,9 @@ function TemplateStudioOverlayBody() {
         sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
         sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
         sourceFilePath={extractionSourcePath ?? undefined}
+        studioSessionId={
+          extractionSourcePath ? dualCompare.session?.sessionId : undefined
+        }
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}

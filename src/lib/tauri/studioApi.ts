@@ -6,6 +6,12 @@ import type {
   RenderStudioDraftPdfResult,
   StudioDraftSessionInfo,
 } from "../../types/studioCompare";
+import type {
+  ApplyFixedZoneFieldRewritesRequest,
+  FixedZoneFieldRewriteReport,
+  FixedZoneTextView,
+  FixedZoneTextViewRequest,
+} from "../../types/style";
 
 function cleanOpenSessionRequest(
   request: OpenStudioDraftSessionRequest
@@ -78,4 +84,67 @@ export async function closeStudioDraftSession(
   sessionId: string
 ): Promise<boolean> {
   return invoke<boolean>("close_studio_draft_session", { sessionId });
+}
+
+function cleanFixedZoneTextViewRequest(
+  request: FixedZoneTextViewRequest
+): FixedZoneTextViewRequest {
+  const clean: FixedZoneTextViewRequest = {};
+  if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
+  if (request.sourceFilePath !== undefined) {
+    clean.sourceFilePath = request.sourceFilePath;
+  }
+  if (request.zoneSelection !== undefined) {
+    clean.zoneSelection = request.zoneSelection;
+  }
+  if (request.templateId !== undefined) clean.templateId = request.templateId;
+  if (request.sourceOdPath !== undefined) {
+    clean.sourceOdPath = request.sourceOdPath;
+  }
+  if (request.expectedShellHash !== undefined) {
+    clean.expectedShellHash = request.expectedShellHash;
+  }
+  if (request.expectedRevision !== undefined) {
+    clean.expectedRevision = request.expectedRevision;
+  }
+  return clean;
+}
+
+function cleanApplyFixedZoneFieldRewritesRequest(
+  request: ApplyFixedZoneFieldRewritesRequest
+): ApplyFixedZoneFieldRewritesRequest {
+  const clean: ApplyFixedZoneFieldRewritesRequest = {
+    ops: request.ops,
+  };
+  if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
+  if (request.sourceFilePath !== undefined) {
+    clean.sourceFilePath = request.sourceFilePath;
+  }
+  if (request.zoneSelection !== undefined) {
+    clean.zoneSelection = request.zoneSelection;
+  }
+  if (request.templateId !== undefined) clean.templateId = request.templateId;
+  if (request.expectedRevision !== undefined) {
+    clean.expectedRevision = request.expectedRevision;
+  }
+  return clean;
+}
+
+export async function inspectFixedZoneTextView(
+  request: FixedZoneTextViewRequest
+): Promise<FixedZoneTextView> {
+  return invoke<FixedZoneTextView>("inspect_fixed_zone_text_view", {
+    request: cleanFixedZoneTextViewRequest(request),
+  });
+}
+
+export async function applyFixedZoneFieldRewrites(
+  request: ApplyFixedZoneFieldRewritesRequest
+): Promise<FixedZoneFieldRewriteReport> {
+  return invoke<FixedZoneFieldRewriteReport>(
+    "apply_fixed_zone_field_rewrites",
+    {
+      request: cleanApplyFixedZoneFieldRewritesRequest(request),
+    }
+  );
 }

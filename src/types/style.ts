@@ -400,6 +400,7 @@ export type StudioZoneSelection =
   | { mode: "styleOnly" };
 
 export interface TemplateLeakAuditRequest {
+  sessionId?: string;
   templateId?: string;
   sourceOdPath?: string;
   sourceFilePath?: string;
@@ -447,6 +448,7 @@ export interface StudioTemplateSaveRequest {
   sourceNativeTemplateId?: string;
   sourceNativeShellHash?: string;
   sourceFilePath?: string;
+  sessionId?: string;
   zoneSelection?: StudioZoneSelection;
   nextDocOverrides?: DocStyleOverrides;
 }
@@ -458,4 +460,122 @@ export interface StudioTemplateSaveResult {
   headerFooterLocked: boolean;
   splitRoles: SharedStyleSplitInfo[];
   warnings: string[];
+}
+
+export type FixedZoneAltBranch = "choice" | "fallback";
+export type FixedZoneAltPairingStatus = "paired" | "unpaired";
+
+export interface FixedZoneLockedSpan {
+  charStart: number;
+  charEnd: number;
+  kind: string;
+  label: string;
+  text: string;
+}
+
+export interface FixedZoneExistingToken {
+  charStart: number;
+  charEnd: number;
+  rawToken: string;
+  fieldKey: string;
+}
+
+export interface FixedZoneParaItem {
+  part: string;
+  zone: "prefix" | "suffix" | "header" | "footer";
+  paraIndex: number;
+  text: string;
+  inTableCell: boolean;
+  altContentScopeId?: string;
+  altBranch?: FixedZoneAltBranch;
+  altPairingStatus?: FixedZoneAltPairingStatus;
+  pairedParaIndex?: number;
+  altBlockedReason?: string;
+  lockedSpans: FixedZoneLockedSpan[];
+  existingTokens: FixedZoneExistingToken[];
+}
+
+export interface FixedZoneFieldCandidate {
+  candidateId: string;
+  part: string;
+  zone: "prefix" | "suffix" | "header" | "footer";
+  paraIndex: number;
+  charStart: number;
+  charEnd: number;
+  occurrenceIndex: number;
+  matchedText: string;
+  patternKind: string;
+  suggestedKey: string;
+  defaultSelected: boolean;
+  canAutoRewrite: boolean;
+  blockedReason?: string;
+  altBranch?: FixedZoneAltBranch;
+  altPairingStatus?: FixedZoneAltPairingStatus;
+  pairedParaIndex?: number;
+}
+
+export interface FixedZoneTextView {
+  targetKind: string;
+  sessionId?: string;
+  templateId?: string;
+  shellHash?: string;
+  templateRevision?: string;
+  canEdit: boolean;
+  readOnlyReason?: string;
+  paragraphs: FixedZoneParaItem[];
+  candidates: FixedZoneFieldCandidate[];
+  fields: TemplateFieldDef[];
+  diagnostics: TemplateFieldDiagnostic[];
+}
+
+export interface FixedZoneTextViewRequest {
+  sessionId?: string;
+  sourceFilePath?: string;
+  zoneSelection?: StudioZoneSelection;
+  templateId?: string;
+  sourceOdPath?: string;
+  expectedShellHash?: string;
+  expectedRevision?: string;
+}
+
+export interface FixedZoneFieldRewriteOp {
+  part: string;
+  paraIndex: number;
+  charStart: number;
+  charEnd: number;
+  occurrenceIndex: number;
+  expectedSelectedText: string;
+  fieldKey: string;
+}
+
+export interface ApplyFixedZoneFieldRewritesRequest {
+  sessionId?: string;
+  sourceFilePath?: string;
+  zoneSelection?: StudioZoneSelection;
+  templateId?: string;
+  expectedRevision?: string;
+  ops: FixedZoneFieldRewriteOp[];
+}
+
+export interface FixedZoneAppliedRewriteItem {
+  part: string;
+  paraIndex: number;
+  fieldKey: string;
+  replacedText: string;
+  pairedAltBranchSynced: boolean;
+  pairedParaIndex?: number;
+}
+
+export interface FixedZoneFieldRewriteReport {
+  targetKind: string;
+  sessionId?: string;
+  templateId?: string;
+  rewrittenCount: number;
+  appliedItems: FixedZoneAppliedRewriteItem[];
+  shellHash: string;
+  templateRevision?: string;
+  fields: TemplateFieldDef[];
+  diagnostics: TemplateFieldDiagnostic[];
+  view: FixedZoneTextView;
+  updatedEntry?: DotxTemplateEntry;
 }

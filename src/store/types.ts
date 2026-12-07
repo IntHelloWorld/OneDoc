@@ -86,7 +86,8 @@ export type TemplateStudioTab =
   | "page"
   | "numbering"
   | "content"
-  | "mapping";
+  | "mapping"
+  | "fields";
 
 export interface TemplateStudioContext {
   mode: TemplateStudioMode;

@@ -158,6 +158,7 @@ pub(super) fn default_save_req(
         source_native_template_id: None,
         source_native_shell_hash: None,
         source_file_path: None,
+        session_id: None,
         zone_selection: None,
         next_doc_overrides: None,
     }
@@ -168,6 +169,7 @@ pub(super) fn empty_audit_req() -> TemplateLeakAuditRequest {
         template_id: None,
         source_od_path: None,
         source_file_path: None,
+        session_id: None,
         expected_shell_hash: None,
         expected_revision: None,
         draft_skeleton: None,

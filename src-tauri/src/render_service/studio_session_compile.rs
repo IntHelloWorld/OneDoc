@@ -19,8 +19,9 @@ use crate::models::{
     TextRun,
 };
 use crate::template_pkg::{
-    sanitize_source_word_bytes_with_mode, SlotExtractionRequest, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
-    MAX_TEMPLATE_SOURCE_ENTRIES, MAX_TEMPLATE_SOURCE_ENTRY_BYTES, ONEDOC_META_VERSION,
+    sanitize_source_word_bytes_with_mode, SanitizedDotxShell, SlotExtractionRequest,
+    MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES, MAX_TEMPLATE_SOURCE_ENTRIES,
+    MAX_TEMPLATE_SOURCE_ENTRY_BYTES, ONEDOC_META_VERSION,
 };
 
 const CT_TEMPLATE_MAIN: &str =
@@ -376,9 +377,13 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     doc: &DocDocument,
     zone_selection: Option<&StudioZoneSelection>,
     preview_scope: Option<&StudioPreviewScope>,
+    override_shell: Option<SanitizedDotxShell>,
 ) -> Result<CompiledStudioDraftOutput, String> {
     let slot_req = studio_zone_to_slot_request(zone_selection);
-    let mut shell = sanitize_source_word_bytes_with_mode(source_bytes, slot_req)?;
+    let mut shell = match override_shell {
+        Some(cached) => cached,
+        None => sanitize_source_word_bytes_with_mode(source_bytes, slot_req)?,
+    };
     let active_role_map = role_map_override.unwrap_or(base_role_map);
 
     let outcome = bake_style_into_shell(

@@ -45,6 +45,7 @@ export interface StudioModeBConfirmModalProps {
   sourceNativeTemplateId?: string;
   sourceNativeShellHash?: string;
   sourceFilePath?: string;
+  studioSessionId?: string;
   zoneSelection?: StudioZoneSelection;
   savePostAction?: "save_only" | "save_and_create_od";
   nextDocOverrides?: DocStyleOverrides;
@@ -86,6 +87,7 @@ function StudioModeBConfirmModalBody({
   sourceNativeTemplateId,
   sourceNativeShellHash,
   sourceFilePath,
+  studioSessionId,
   zoneSelection,
   savePostAction = "save_only",
   nextDocOverrides,
@@ -156,6 +158,7 @@ function StudioModeBConfirmModalBody({
         ...(sourceNativeTemplateId ? { sourceNativeTemplateId } : {}),
         ...(sourceNativeShellHash ? { sourceNativeShellHash } : {}),
         ...(sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
+        ...(studioSessionId ? { sessionId: studioSessionId } : {}),
         ...(zoneSelection ? { zoneSelection } : {}),
         ...(nextDocOverrides ? { nextDocOverrides } : {}),
       };

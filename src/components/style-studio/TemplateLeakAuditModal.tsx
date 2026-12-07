@@ -33,6 +33,7 @@ export interface TemplateLeakAuditModalProps {
   templateId?: string;
   sourceOdPath?: string;
   sourceFilePath?: string;
+  studioSessionId?: string;
   zoneSelection?: StudioZoneSelection;
   expectedShellHash?: string;
   expectedRevision?: string;
@@ -73,6 +74,7 @@ function TemplateLeakAuditModalBody({
   templateId,
   sourceOdPath,
   sourceFilePath,
+  studioSessionId,
   zoneSelection,
   expectedShellHash,
   expectedRevision,
@@ -100,6 +102,7 @@ function TemplateLeakAuditModalBody({
         ...(templateId ? { templateId } : {}),
         ...(sourceOdPath ? { sourceOdPath } : {}),
         ...(sourceFilePath ? { sourceFilePath } : {}),
+        ...(studioSessionId ? { sessionId: studioSessionId } : {}),
         ...(zoneSelection ? { zoneSelection } : {}),
         ...(expectedShellHash ? { expectedShellHash } : {}),
         ...(expectedRevision ? { expectedRevision } : {}),
