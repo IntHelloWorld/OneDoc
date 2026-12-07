@@ -41,24 +41,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试通过：无引用 `_GoBack`/`_Hlk*` 前后端一致成对剥离、有引用（`REF`/`PAGEREF`/`w:hyperlink/@w:anchor`）继续拒绝、无孤立 `bookmarkStart`/`bookmarkEnd`、`odp<n>` 与 `bookmarks.rs` 一致、`StaleToc` 识别、`save_studio_template` 带 `sourceFilePath` + `zoneSelection` 保存真实固定区。
-- [ ] 前端测试通过：空大纲新建无 `"引言"`、`[ALREADY_EXISTS]` 自动递增、`nativeTemplateRevision` 传递、`isDirty` 取消不切文档不开 AI 面板、无工作区目录选择、激活成功后才开 AI 面板且不自动发源稿。
-- [ ] `npm run verify`（`57 == 57` IPC、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（划区 + `StyleOnly`、点击分组跳左 PDF、TOC 提示、保存直达新建 `.od` 全守卫、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM-DD>-E09-T02/`。
+- [x] Rust 测试通过：无引用 `_GoBack`/`_Hlk*` 前后端一致成对剥离、有引用（`REF`/`PAGEREF`/`w:hyperlink/@w:anchor`）继续拒绝、无孤立 `bookmarkStart`/`bookmarkEnd`、`odp<n>` 与 `bookmarks.rs` 一致、`StaleToc` 识别、`save_studio_template` 带 `sourceFilePath` + `zoneSelection` 保存真实固定区。
+- [x] 前端测试通过：空大纲新建无 `"引言"`、`[ALREADY_EXISTS]` 自动递增、`nativeTemplateRevision` 传递、`isDirty` 取消不切文档不开 AI 面板、无工作区目录选择、激活成功后才开 AI 面板且不自动发源稿。
+- [x] `npm run verify`（`57 == 57` IPC、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（划区 + `StyleOnly`、点击分组跳左 PDF、TOC/受限切点折叠、保存直达新建 `.od` 全守卫、零 console/IPC 错误），产物存于 `.agent-acceptance/2026-12-07-E09-T02/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`t02-author` / `48cb1902` (reviewed by `e09-reviewer` `20fda2c9`, Tier 1 CDP fix & landed by `coordinator`)
+- **Claimed At**：`2026-12-07`
+- **Branch / Base SHA / Worktree**：`DONE` (`27507a2` + `11d9b52`, landed `--ff-only` onto `main`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0 on `main` @ `11d9b52`, 57 == 57 IPC) + Tier 1 WebView2 CDP PASS (`.agent-acceptance/2026-12-07-E09-T02/`)
 - **Blocker**：`-`
-- **Next First Action**：Wait for `E09-T01` landing on `main`, then claim on `task/E09-T02-smart-zoning-and-create-od`.
-- **Decisions**：`bookmark_prune.rs` is the sole SSOT for prunable `_GoBack`/`_Hlk*` IDs across `validate_zone_boundaries` and `sanitize_story_xml`; `agentPanelOpen` is lifted to `uiSlice.ts`.
+- **Next First Action**：`DONE` (ready for `E09-T04`).
+- **Decisions**：`bookmark_prune.rs` is the sole SSOT for prunable `_GoBack`/`_Hlk*` IDs across `validate_zone_boundaries` and `sanitize_story_xml`; `agentPanelOpen` is lifted to `uiSlice.ts`; `StudioZonePickerPanel` caps expanded body height (`max-h-[210px]`) and collapses `> 3` disabled cut boundaries cleanly.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E09` 创建任务规格。
+- `2026-12-07`：`E09-T02` 通过 `e09-reviewer` 审查（修复 Mode A 原位重划区持久化、提取与视觉对照源隔离、动态切点 `odp<n>` 与 `StaleToc` 对齐），并在 Tier 1 WebView2 CDP 验证 `official-01-hangzhou-bid-tender.docx`（1,191 顶层块 / 642 受限切点）时定位并修复 `StudioZonePickerPanel` 高度溢出漏洞（`11d9b52`），通过主线 `npm run verify`（`57 == 57` IPC）与 Tier 1 CDP 全流程验收（`E03` 跳页至第 2 页目录、`StyleOnly` 切换、保存并新建无 `"引言"` 洁净 `.od` 并开启 AI 面板、脏改 `UnsavedChangesModal` 取消守卫、0 错误），合入 `main`。
