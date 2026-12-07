@@ -45,24 +45,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试 `studio_session_tests.rs` 通过：Coalesce-Only 不杀热驻 COM、旧 revision 拒收、零写 `templates_dir`、退出/关闭清理、`.dotx` 规范化、OLE2 `.doc` 无引擎提示、Zero-`null` DTO。
-- [ ] 前端测试 `dualCompareSync.test.ts` 与 `studioDualCompare.test.tsx` 通过：等页锁定、不等页差/解绑/手动配页/`isApproximate` 标记、慢文档自动降档与局部预览隐去页差、损耗诊断与 A/B 切换。
-- [ ] `npm run verify`（含 `56 == 56` IPC 契约、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（1280×720 与 1440×900 布局、双真值渲染、A/B 切换、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM-DD>-E09-T01/`。
+- [x] Rust 测试 `studio_session_tests.rs` 通过：Coalesce-Only 不杀热驻 COM、旧 revision 拒收、零写 `templates_dir`、退出/关闭清理、`.dotx` 规范化、OLE2 `.doc` 无引擎提示、Zero-`null` DTO。
+- [x] 前端测试 `dualCompareSync.test.ts` 与 `studioDualCompare.test.tsx` 通过：等页锁定、不等页差/解绑/手动配页/`isApproximate` 标记、慢文档自动降档与局部预览隐去页差、损耗诊断与 A/B 切换。
+- [x] `npm run verify`（含 `56 == 56` IPC 契约、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（1280×720 与 1440×900 布局、双真值渲染、A/B 切换、零 console/IPC 错误），产物存于 `.agent-acceptance/2026-12-07-E09-T01/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`t01-author` / `6374fafd` (reviewed by `e09-reviewer` `20fda2c9`, Tier 1 CDP & landed by `coordinator`)
+- **Claimed At**：`2026-12-07`
+- **Branch / Base SHA / Worktree**：`DONE` (`98eeb77`, landed `--ff-only` onto `main`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0 on merged `main` @ `98eeb77`, 56 == 56 IPC) + Tier 1 WebView2 CDP PASS (`.agent-acceptance/2026-12-07-E09-T01/`)
 - **Blocker**：`-`
-- **Next First Action**：Claim on `task/E09-T01-draft-truth-dual-compare` and implement backend `TemplateStudioSessionManager` + dual-compare UI.
+- **Next First Action**：`DONE` (ready for `E09-T02`).
 - **Decisions**：Left source `.docx` keeps untouched `ExternalDocx` + `RenderCache` path; draft rendering uses `RenderSourceInput::PrebuiltDocxBytes` + Coalesce-Only + monotonic revision rejection.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E09` 创建任务规格。
+- `2026-12-07`：`E09-T01` 通过 `e09-reviewer` 审查（修复跨会话竞态与作用域预览双渲染问题并补回归测试）、主线 `npm run verify`（`56 == 56` IPC）与 Tier 1 桌面 WebView2 CDP 验收（`01-gov-redhead-template.docx` `1:1 同页锁定`、`10-academic-thesis-report.docx` 页差 `-1` 与局部预览隐去页差、1280px A/B 切换、0 控制台/网络错误），合入 `main`（`98eeb77`）。
