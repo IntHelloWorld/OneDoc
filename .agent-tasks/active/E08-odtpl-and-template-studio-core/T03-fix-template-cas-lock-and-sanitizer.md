@@ -51,13 +51,13 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 新增覆盖以下场景的 Rust 单元测试并通过：
+- [x] 新增覆盖以下场景的 Rust 单元测试并通过：
   - 并发会话同时修改纯元数据（`shellHash` 相同）时第二个提交被整包 CAS 拒绝；
   - `pin_dotx_snapshot` 失败时 `commit_dotx_upgrade_inner` 报错终止且库文件未被覆写；
   - 同 `shellHash` 仅修改 `role_map` 后，确认升级 `.od` 时 `resolve_od_dotx_write_mode` 返回 `Embed(exact_bytes)`；
   - 含 `w:docVars`、固定区 `w:vanish` 与第三方客户 `custom.xml` 属性的样本文档净化后无客户敏感残留；
   - `validate_template_skeleton` 全局放行 `Heading` 与空大纲 `[]`，明确拒绝 `Paragraph`/`Table`/`Image` 等非标题块；`validate_template_snippets` 仍支持纯文本/表格片段往返并拒绝 `Image`。
-- [ ] 运行以下验证全绿（Tier 0）：
+- [x] 运行以下验证全绿（Tier 0）：
   - `npm run verify`
 
 ---
@@ -66,14 +66,15 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` / `dea3ccd` (landed `--ff-only`) / `-`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`E08-T02` 尚未完成。
-- **Next First Action**：待 `E08-T02` 落地后切出 `task/E08-T03-cas-lock-and-sanitizer` 实施并验证。
-- **Decisions**：用户确认当前处于内部开发期，`U2` 按全局收紧落盘（`validate_template_skeleton` 仅放行 `DocBlock::Heading`，不保留旧 `.od` 骨架兼容层，同步更新 `pin_and_payload_tests.rs`）。
+- **Last Green Command**：`npm run verify` (at `dea3ccd`, Tier 0)
+- **Blocker**：`-`
+- **Next First Action**：Proceed to `E08-T04`.
+- **Decisions**：Added per-ID mutex lock & whole-package `templateRevision` SHA-256 CAS (`cas_lock.rs`) across all library write/delete entrypoints; propagated `pin_dotx_snapshot` errors fail-fast before library overwrites; added `_pinned/rev/` exact-revision index & fixed `resolve_od_dotx_write_mode` to embed pure-metadata upgrades when `shellHash` is unchanged; stripped `w:docVars`, non-whitelisted fixed-zone `w:vanish` (including nested `txbxContent`, `hidden_vanish_stripped` diagnostic without secret leakage), and unrelated third-party `docProps/custom.xml` props while scrubbing retained values & keeping legacy `.od` deliverable export compatibility; restricted `validate_template_skeleton` globally to `DocBlock::Heading` / `[]` (`U2`).
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：根据多模型架构评审终稿拆建任务规格。
 - `2026-12-07`：按用户确认将 `U2` 调整为全局收紧 `validate_template_skeleton`（不保留旧骨架读兼容，同步更新 `pin_and_payload_tests.rs`）。
+- `2026-12-07`：完成 `E08-T03` 实现（`dea3ccd`）并经独立审查 `APPROVE` 合入 `main`；全量 `npm run verify`（Tier 0：`verify:fe`、`test:rust` 181+18、`check:rust` 0 warnings、`INV-1`–`INV-8`）全部通过。
