@@ -368,7 +368,7 @@ pub(super) fn float_diff(a: f64, b: f64) -> bool {
     (a - b).abs() > 1e-3
 }
 
-fn page_setup_differs(snap: &PageSetup, geom: &SectionGeometry) -> bool {
+pub(super) fn page_setup_differs(snap: &PageSetup, geom: &SectionGeometry) -> bool {
     float_diff(snap.width_mm, geom.pg_w_mm)
         || float_diff(snap.height_mm, geom.pg_h_mm)
         || float_diff(snap.margin_top_mm, geom.margin_top_mm)
@@ -629,6 +629,41 @@ pub(super) fn patch_settings_xml(
         split.open_tag, split.close_tag
     )
     .into_bytes())
+}
+
+pub(super) fn set_settings_even_odd_headers(
+    existing_xml: Option<&str>,
+    need_even_odd: bool,
+) -> Result<String, String> {
+    let Some(raw) = existing_xml.map(str::trim).filter(|s| !s.is_empty()) else {
+        let bytes = build_settings_xml(false, need_even_odd)?;
+        return String::from_utf8(bytes).map_err(|e| e.to_string());
+    };
+    let has_eo = raw.contains("<w:evenAndOddHeaders");
+    if need_even_odd && has_eo && raw.contains("<w:evenAndOddHeaders/>") {
+        return Ok(raw.to_string());
+    }
+    if !need_even_odd && !has_eo {
+        return Ok(raw.to_string());
+    }
+    let mut split = split_direct_children(raw)?;
+    upsert_child_slot(
+        &mut split.children,
+        "evenAndOddHeaders",
+        if need_even_odd {
+            Some("<w:evenAndOddHeaders/>".to_string())
+        } else {
+            None
+        },
+    );
+    split
+        .children
+        .sort_by_key(|(name, _)| ct_settings_order(name));
+    let body: String = split.children.into_iter().map(|(_, s)| s).collect();
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{}{body}{}",
+        split.open_tag, split.close_tag
+    ))
 }
 
 /// Ensures non-colliding `rIdOd{n}`, `odHeader{n}.xml`, `odFooter{n}.xml`, and object/track IDs.

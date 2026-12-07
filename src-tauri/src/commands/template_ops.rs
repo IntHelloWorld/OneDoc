@@ -550,6 +550,7 @@ pub(crate) fn save_document_as_dotx_template_inner(
         .map(str::to_string)
         .unwrap_or_else(|| format!("由当前文档另存的样式模板《{trimmed_name}》"));
     profile.schema_version = Some(profile.schema_version.unwrap_or(1).max(1));
+    crate::style_store::validate_style_profile(&profile)?;
 
     let od_path = request
         .source_od_path
@@ -577,6 +578,7 @@ pub(crate) fn save_document_as_dotx_template_inner(
         None
     };
 
+    let mut bake_warnings = Vec::new();
     let clean_bytes = if let Some(base_dotx_bytes) = source_shell {
         // Structure-only shell: embedded template.dotx holds only fixed zones & {{field}} markers;
         // customer filled field values live separately in document data and are never copied here.
@@ -590,7 +592,31 @@ pub(crate) fn save_document_as_dotx_template_inner(
             .existing_meta
             .as_ref()
             .and_then(|m| m.double_numbering.clone());
-        let inspected =
+        let base_fallback = shell
+            .existing_meta
+            .as_ref()
+            .map(|m| m.profile.clone())
+            .unwrap_or_else(crate::style_store::presets::preset_gov_gbt9704);
+        let inspected_before =
+            docx_inspector::inspect_sanitized_dotx_shell(&shell, &base_fallback, trimmed_name)?;
+        let bake_base = shell
+            .existing_meta
+            .as_ref()
+            .map(|m| m.profile.clone())
+            .unwrap_or_else(|| inspected_before.profile.clone());
+        let initial_role_map =
+            existing_role_map.unwrap_or_else(|| inspected_before.role_map.clone());
+        let bake_outcome = docx_compiler::bake_style_into_shell(
+            &mut shell,
+            &docx_compiler::TemplateBakeRequest {
+                base_profile: &bake_base,
+                effective_profile: &profile,
+                role_map: &initial_role_map,
+                conflict_strategy: docx_compiler::SharedStyleConflictStrategy::SplitDerived,
+            },
+        )?;
+        bake_warnings = bake_outcome.warnings;
+        let inspected_after =
             docx_inspector::inspect_sanitized_dotx_shell(&shell, &profile, trimmed_name)?;
         let shell_hash = template_pkg::compute_shell_hash(&shell);
         let meta = DotxMetadata {
@@ -599,13 +625,13 @@ pub(crate) fn save_document_as_dotx_template_inner(
             meta_version: ONEDOC_META_VERSION,
             source_kind: "external_dotx".to_string(),
             profile,
-            role_map: existing_role_map.unwrap_or(inspected.role_map),
-            fonts: if inspected.fonts.is_empty() {
+            role_map: bake_outcome.updated_role_map,
+            fonts: if inspected_after.fonts.is_empty() {
                 shell.fonts.clone()
             } else {
-                inspected.fonts
+                inspected_after.fonts
             },
-            double_numbering: existing_double_num.or(Some(inspected.double_numbering)),
+            double_numbering: existing_double_num.or(Some(inspected_after.double_numbering)),
             slot_meta: Some(shell.slot_meta.clone()),
             fields: non_empty_vec(&shell.fields),
             diagnostics: non_empty_vec(&shell.diagnostics),
@@ -625,7 +651,8 @@ pub(crate) fn save_document_as_dotx_template_inner(
         )?
     };
 
-    let entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+    let mut entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+    entry.warnings.extend(bake_warnings);
     template_pkg::with_template_write_lock(&minted_id, || {
         template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, &clean_bytes)?;
         template_pkg::save_dotx_template(templates_dir, &minted_id, &clean_bytes)?;

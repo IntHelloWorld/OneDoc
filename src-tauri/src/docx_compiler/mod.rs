@@ -14,6 +14,9 @@ mod slot_plan;
 mod style_builder;
 mod styles_patch;
 mod table_renderer;
+mod template_bake;
+mod template_bake_parts;
+mod template_bake_styles;
 
 use crate::models::{DocDocument, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
@@ -33,6 +36,9 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+pub(crate) use template_bake::{
+    bake_style_into_shell, SharedStyleConflictStrategy, TemplateBakeOutcome, TemplateBakeRequest,
+};
 use zip::CompressionMethod;
 
 pub fn compile_docx_bytes_with_assets(

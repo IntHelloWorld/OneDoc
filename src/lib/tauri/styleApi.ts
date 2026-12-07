@@ -4,8 +4,12 @@ import type {
   DotxTemplateEntry,
   ExtractedStyleResult,
   SaveAsTemplateRequest,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
   StyleProfile,
   TemplateEditCopySessionInfo,
+  TemplateLeakAuditReport,
+  TemplateLeakAuditRequest,
   TemplateReloadDiff,
   TemplateSkeleton,
   TemplateSnippet,
@@ -162,5 +166,39 @@ export async function saveDocumentAsDotxTemplate(
 ): Promise<DotxTemplateEntry> {
   return invoke<DotxTemplateEntry>("save_document_as_dotx_template", {
     request,
+  });
+}
+
+export async function auditDotxTemplateLeak(
+  request: TemplateLeakAuditRequest
+): Promise<TemplateLeakAuditReport> {
+  return invoke<TemplateLeakAuditReport>("audit_dotx_template_leak", {
+    request,
+  });
+}
+
+export async function saveStudioTemplate(
+  request: StudioTemplateSaveRequest
+): Promise<StudioTemplateSaveResult> {
+  return invoke<StudioTemplateSaveResult>("save_studio_template", {
+    request,
+  });
+}
+
+export async function exportOdtplTemplate(params: {
+  templateId: string;
+  outputPath: string;
+  expectedRevision?: string;
+  profileOverride?: StyleProfile;
+}): Promise<string> {
+  return invoke<string>("export_odtpl_template", {
+    templateId: params.templateId,
+    outputPath: params.outputPath,
+    ...(params.expectedRevision !== undefined
+      ? { expectedRevision: params.expectedRevision }
+      : {}),
+    ...(params.profileOverride !== undefined
+      ? { profileOverride: params.profileOverride }
+      : {}),
   });
 }

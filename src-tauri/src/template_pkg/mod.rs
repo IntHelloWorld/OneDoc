@@ -3,6 +3,7 @@ pub mod body_sanitize;
 pub mod cas_lock;
 pub mod edit_copy;
 pub mod field_markers;
+pub mod leak_audit;
 pub mod package;
 pub mod payload_limits;
 pub mod sanitizer;
@@ -18,6 +19,9 @@ pub use cas_lock::{
     TEMPLATE_CAS_CONFLICT_CODE, TEMPLATE_CAS_CONFLICT_MSG,
 };
 pub use edit_copy::{build_editable_docx_from_dotx, check_office_lock_and_read_copy};
+pub use leak_audit::{
+    extract_outline_headings_from_skeleton, inspect_header_footer_lock, scan_template_leak_audit,
+};
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
     delete_dotx_template, load_dotx_bytes, read_dotx_entry_from_bytes, resolve_native_shell_bytes,

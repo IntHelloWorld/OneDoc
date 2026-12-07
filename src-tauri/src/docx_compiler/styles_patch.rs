@@ -9,7 +9,7 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
 
-fn ct_ppr_order(local: &str) -> usize {
+pub(super) fn ct_ppr_order(local: &str) -> usize {
     match local {
         "pStyle" => 1,
         "keepNext" => 2,
@@ -51,7 +51,7 @@ fn ct_ppr_order(local: &str) -> usize {
     }
 }
 
-fn ct_rpr_order(local: &str) -> usize {
+pub(super) fn ct_rpr_order(local: &str) -> usize {
     match local {
         "rStyle" => 1,
         "rFonts" => 2,
@@ -116,7 +116,7 @@ fn opt_bool_diff(a: Option<bool>, b: Option<bool>) -> bool {
     a.unwrap_or(false) != b.unwrap_or(false)
 }
 
-fn style_role_diffs_present(
+pub(super) fn style_role_diffs_present(
     snap: &TextStyleSpec,
     eff: &TextStyleSpec,
     suppress_num_pr: bool,
@@ -144,7 +144,39 @@ fn style_role_diffs_present(
     (ppr_diff, rpr_diff)
 }
 
-fn patch_ppr_element(
+fn ct_pbdr_order(local: &str) -> usize {
+    match local {
+        "top" => 1,
+        "left" => 2,
+        "bottom" => 3,
+        "right" => 4,
+        "between" => 5,
+        "bar" => 6,
+        _ => 100,
+    }
+}
+
+fn patch_pbdr_bottom(existing_pbdr: Option<&str>, enable: bool) -> Result<String, String> {
+    let mut split = match existing_pbdr {
+        Some(raw) => split_direct_children(raw)?,
+        None => ContainerSplit {
+            open_tag: "<w:pBdr>".to_string(),
+            children: Vec::new(),
+            close_tag: "</w:pBdr>".to_string(),
+        },
+    };
+    let bottom_xml = if enable {
+        "<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"CBD5E1\"/>".to_string()
+    } else {
+        "<w:bottom w:val=\"none\" w:sz=\"0\" w:space=\"0\" w:color=\"auto\"/>".to_string()
+    };
+    upsert_child_slot(&mut split.children, "bottom", Some(bottom_xml));
+    split.children.sort_by_key(|(name, _)| ct_pbdr_order(name));
+    let body: String = split.children.into_iter().map(|(_, s)| s).collect();
+    Ok(format!("{}{body}{}", split.open_tag, split.close_tag))
+}
+
+pub(super) fn patch_ppr_element(
     ppr_raw: Option<&str>,
     snap: &TextStyleSpec,
     eff: &TextStyleSpec,
@@ -179,17 +211,23 @@ fn patch_ppr_element(
                 Some("<w:keepLines/>".to_string()),
             );
         } else {
-            upsert_child_slot(&mut split.children, "keepNext", None);
+            upsert_child_slot(
+                &mut split.children,
+                "keepNext",
+                Some("<w:keepNext w:val=\"0\"/>".to_string()),
+            );
             upsert_child_slot(&mut split.children, "keepLines", None);
         }
     }
     if opt_bool_diff(snap.border_bottom, eff.border_bottom) {
-        let rep = if eff.border_bottom.unwrap_or(false) {
-            Some("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"CBD5E1\"/></w:pBdr>".to_string())
-        } else {
-            None
-        };
-        upsert_child_slot(&mut split.children, "pBdr", rep);
+        let existing_pbdr = split
+            .children
+            .iter()
+            .find(|(n, _)| n == "pBdr")
+            .map(|(_, s)| s.clone());
+        let patched_pbdr =
+            patch_pbdr_bottom(existing_pbdr.as_deref(), eff.border_bottom.unwrap_or(false))?;
+        upsert_child_slot(&mut split.children, "pBdr", Some(patched_pbdr));
     }
     if snap.background_color != eff.background_color {
         let rep = eff
@@ -239,7 +277,7 @@ fn patch_ppr_element(
     Ok(format!("{}{body}{}", split.open_tag, split.close_tag))
 }
 
-fn patch_rpr_element(
+pub(super) fn patch_rpr_element(
     rpr_raw: Option<&str>,
     snap: &TextStyleSpec,
     eff: &TextStyleSpec,
@@ -248,9 +286,38 @@ fn patch_rpr_element(
         Some(raw) => split_direct_children(raw)?,
         None => {
             let mut w = new_writer();
-            write_rpr_from_spec(&mut w, eff, None, None, None, None, false)?;
-            let bytes = finish_writer(w)?;
-            return String::from_utf8(bytes).map_err(|e| e.to_string());
+            let override_bold = if snap.bold != eff.bold && !eff.bold {
+                Some(false)
+            } else {
+                None
+            };
+            write_rpr_from_spec(&mut w, eff, override_bold, None, None, None, false)?;
+            let raw_rpr = String::from_utf8(finish_writer(w)?).map_err(|e| e.to_string())?;
+            let need_neg_bold = snap.bold != eff.bold && !eff.bold;
+            let need_neg_italic = snap.italic != eff.italic && !eff.italic;
+            if !need_neg_bold && !need_neg_italic {
+                return Ok(raw_rpr);
+            }
+            let mut s = split_direct_children(&raw_rpr)?;
+            if need_neg_bold {
+                upsert_child_slot(&mut s.children, "b", Some("<w:b w:val=\"0\"/>".to_string()));
+                upsert_child_slot(
+                    &mut s.children,
+                    "bCs",
+                    Some("<w:bCs w:val=\"0\"/>".to_string()),
+                );
+            }
+            if need_neg_italic {
+                upsert_child_slot(&mut s.children, "i", Some("<w:i w:val=\"0\"/>".to_string()));
+                upsert_child_slot(
+                    &mut s.children,
+                    "iCs",
+                    Some("<w:iCs w:val=\"0\"/>".to_string()),
+                );
+            }
+            s.children.sort_by_key(|(name, _)| ct_rpr_order(name));
+            let body: String = s.children.into_iter().map(|(_, xml)| xml).collect();
+            return Ok(format!("{}{body}{}", s.open_tag, s.close_tag));
         }
     };
 
@@ -326,7 +393,7 @@ fn patch_rpr_element(
     Ok(format!("{}{body}{}", split.open_tag, split.close_tag))
 }
 
-fn patch_single_style_xml(
+pub(super) fn patch_single_style_xml(
     style_xml: &str,
     snap: &TextStyleSpec,
     eff: &TextStyleSpec,

@@ -5,4 +5,5 @@ pub mod od;
 pub mod render;
 pub mod style;
 pub mod template_ops;
+pub mod template_studio;
 pub mod workspace;

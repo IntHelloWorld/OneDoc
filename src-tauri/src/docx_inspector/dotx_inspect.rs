@@ -308,7 +308,34 @@ pub fn inspect_sanitized_dotx_shell(
         .map(parse_settings_even_odd)
         .unwrap_or(false);
 
-    let role_map = build_role_map_from_styles(&styles);
+    let mut role_map = build_role_map_from_styles(&styles);
+    if let Some(existing_rm) = shell.existing_meta.as_ref().map(|m| &m.role_map) {
+        let preserve_para = |cur: &mut Option<String>, prev: Option<&String>| {
+            if cur.is_none() {
+                if let Some(sid) = prev {
+                    if styles.para_styles.contains_key(sid.as_str()) {
+                        *cur = Some(sid.clone());
+                    }
+                }
+            }
+        };
+        preserve_para(&mut role_map.title, existing_rm.title.as_ref());
+        preserve_para(&mut role_map.subtitle, existing_rm.subtitle.as_ref());
+        preserve_para(&mut role_map.h1, existing_rm.h1.as_ref());
+        preserve_para(&mut role_map.h2, existing_rm.h2.as_ref());
+        preserve_para(&mut role_map.h3, existing_rm.h3.as_ref());
+        preserve_para(&mut role_map.h4, existing_rm.h4.as_ref());
+        preserve_para(&mut role_map.body, existing_rm.body.as_ref());
+        preserve_para(&mut role_map.quote, existing_rm.quote.as_ref());
+        preserve_para(&mut role_map.caption, existing_rm.caption.as_ref());
+        if role_map.table.is_none() {
+            if let Some(ref sid) = existing_rm.table {
+                if styles.table_styles.contains_key(sid.as_str()) {
+                    role_map.table = Some(sid.clone());
+                }
+            }
+        }
+    }
     let mut observed_heading_colors: HashSet<&'static str> = HashSet::new();
 
     let mut apply_role = |sid_opt: Option<&str>,
@@ -390,7 +417,12 @@ pub fn inspect_sanitized_dotx_shell(
     let _ = finalize_heading_colors_and_primary(&mut profile, &observed_heading_colors);
 
     // Table normal priors if present
-    if let Some(tdef) = resolve_table_normal_style(&styles) {
+    let table_def = role_map
+        .table
+        .as_deref()
+        .and_then(|sid| super::style_resolve::resolve_table_style_by_id(&styles, sid))
+        .or_else(|| resolve_table_normal_style(&styles));
+    if let Some(tdef) = table_def {
         if let Some(top) = tdef.borders.top.as_ref().or(tdef.borders.inside_h.as_ref()) {
             if let Some(ref col) = top.color {
                 profile.table.border_color = col.clone();
@@ -402,8 +434,13 @@ pub fn inspect_sanitized_dotx_shell(
         }
     }
 
-    // Extract page geometry & docGrid + headers/footers from final sectPr
-    let sect = parse_raw_sect_pr(&shell.sect_pr_xml);
+    // Extract page geometry & docGrid + headers/footers from body-slot sectPr (or trailing sectPr fallback)
+    let active_sect_xml = if !shell.slot_sect_pr_xml.trim().is_empty() {
+        &shell.slot_sect_pr_xml
+    } else {
+        &shell.sect_pr_xml
+    };
+    let sect = parse_raw_sect_pr(active_sect_xml);
     let new_w = sect.pg_w_mm.unwrap_or(profile.page.width_mm);
     let new_h = sect.pg_h_mm.unwrap_or(profile.page.height_mm);
     if new_w > 0.0 && new_h > 0.0 {

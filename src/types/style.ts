@@ -347,3 +347,102 @@ export interface SaveAsTemplateRequest {
   includeSkeletonBlocks?: DocBlock[];
   includeSnippets?: TemplateSnippet[];
 }
+
+export interface TemplateLeakTextItem {
+  part: string;
+  zone: "prefix" | "suffix" | "header" | "footer";
+  text: string;
+}
+
+export interface TemplateLeakImageItem {
+  path: string;
+  format: string;
+  widthPx: number;
+  heightPx: number;
+  sizeBytes: number;
+  referencedParts: string[];
+}
+
+export interface TemplateLeakHeadingItem {
+  blockId: string;
+  level: number;
+  text: string;
+}
+
+export interface TemplateLeakCustomPropItem {
+  name: string;
+  referencedByField: boolean;
+  willStripOnSave: boolean;
+  valuePreview?: string;
+}
+
+export interface TemplateSanitizationNotice {
+  code: string;
+  severity: string;
+  message: string;
+  part?: string;
+}
+
+export interface TemplateHeaderFooterLockInfo {
+  locked: boolean;
+  lockedParts: string[];
+  reasons: string[];
+}
+
+export interface TemplateLeakAuditRequest {
+  templateId?: string;
+  sourceOdPath?: string;
+  sourceFilePath?: string;
+  expectedShellHash?: string;
+  expectedRevision?: string;
+  draftSkeleton?: TemplateSkeleton;
+}
+
+export interface TemplateLeakAuditReport {
+  templateId?: string;
+  shellHash?: string;
+  templateRevision?: string;
+  fixedZoneTexts: TemplateLeakTextItem[];
+  embeddedImages: TemplateLeakImageItem[];
+  outlineHeadings: TemplateLeakHeadingItem[];
+  customProperties: TemplateLeakCustomPropItem[];
+  sanitizationNotices: TemplateSanitizationNotice[];
+  headerFooterLock: TemplateHeaderFooterLockInfo;
+}
+
+export interface SharedStyleSplitInfo {
+  role: string;
+  originalStyleId: string;
+  derivedStyleId: string;
+}
+
+export interface StudioTemplateSaveRequest {
+  templateId?: string;
+  expectedRevision?: string;
+  name: string;
+  description?: string;
+  category: string;
+  effectiveProfile: StyleProfile;
+  roleMap?: DotxRoleMap;
+  headingNumberingMode?: "native" | "suppress" | "none";
+  skeleton?: TemplateSkeleton;
+  clearSkeleton?: boolean;
+  snippets?: TemplateSnippet[];
+  clearSnippets?: boolean;
+  sharedStyleConflictStrategy?: "reject" | "split_derived";
+  applyToLibrary: boolean;
+  upgradeCurrentDocument: boolean;
+  activeOdPath?: string;
+  sourceNativeTemplateId?: string;
+  sourceNativeShellHash?: string;
+  nextDocOverrides?: DocStyleOverrides;
+}
+
+export interface StudioTemplateSaveResult {
+  entry: DotxTemplateEntry;
+  appliedToLibrary: boolean;
+  upgradedCurrentDocument: boolean;
+  headerFooterLocked: boolean;
+  splitRoles: SharedStyleSplitInfo[];
+  warnings: string[];
+}

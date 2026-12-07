@@ -533,3 +533,62 @@ fn test_concurrent_metadata_cas_conflict_and_pin_fail_fast_protect_library() {
         orig_bytes
     );
 }
+
+#[test]
+fn save_document_as_dotx_template_bakes_modified_styles_and_page_setup() {
+    let dir = TempTestDir::new("save_as_dotx_bakes_styles");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    let base_entry = write_minimal_source_dotx(&templates_dir, "另存烘焙基底");
+    let mut modified_profile = base_entry.profile.clone();
+    modified_profile.typography.body.font_zh = "宋体".to_string();
+    modified_profile.typography.body.size_pt = 13.0;
+    modified_profile.page.margin_top_mm = 31.0;
+    modified_profile.page.margin_left_mm = 34.0;
+
+    let saved = save_document_as_dotx_template_inner(
+        &templates_dir,
+        SaveAsTemplateRequest {
+            name: "另存含样式烘焙".to_string(),
+            description: Some("验证另存烘焙持久化".to_string()),
+            category: "custom".to_string(),
+            style_profile: modified_profile,
+            source_od_path: None,
+            source_native_template_id: Some(base_entry.id.clone()),
+            source_native_shell_hash: Some(base_entry.shell_hash.clone()),
+            include_skeleton_blocks: None,
+            include_snippets: None,
+        },
+    )
+    .unwrap();
+
+    let reloaded_bytes = template_pkg::load_dotx_bytes(&templates_dir, &saved.id)
+        .unwrap()
+        .unwrap();
+    let shell = template_pkg::sanitize_dotx_bytes(&reloaded_bytes).unwrap();
+    let inspected = docx_inspector::inspect_sanitized_dotx_shell(
+        &shell,
+        &crate::style_store::presets::preset_modern_report(),
+        "fallback",
+    )
+    .unwrap();
+
+    assert_eq!(inspected.profile.typography.body.font_zh, "宋体");
+    assert!((inspected.profile.typography.body.size_pt - 13.0).abs() < 0.25);
+    assert!((inspected.profile.page.margin_top_mm - 31.0).abs() < 0.5);
+    assert!((inspected.profile.page.margin_left_mm - 34.0).abs() < 0.5);
+
+    let read_entry = template_pkg::read_dotx_entry_from_bytes(&reloaded_bytes).unwrap();
+    assert_eq!(read_entry.shell_refreshed, None);
+    let (_, refreshed) = docx_inspector::import_or_refresh_dotx_package(
+        &reloaded_bytes,
+        &crate::style_store::presets::preset_modern_report(),
+        &saved.name,
+        Some(&templates_dir),
+        None,
+        Some(&saved.name),
+    )
+    .unwrap();
+    assert_eq!(refreshed.shell_refreshed, None);
+}
