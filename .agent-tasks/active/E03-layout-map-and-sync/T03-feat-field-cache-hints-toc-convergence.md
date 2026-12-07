@@ -44,24 +44,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] `pdf_reader`、`docx_compiler/tests/toc_hints_tests.rs`、`render_service/tests/toc_converge_tests.rs` 与 `ipc_contract.rs` 全部通过。
-- [ ] G2/G4 及 16 个 ODXML 夹具零回归；导出字节零 `od*` 书签且两次重复导出 SHA-256 一致。
-- [ ] `docs/specs/{STYLE_AND_OOXML.md,IPC_AND_SIDECAR_RPC.md}` 同步完成。
-- [ ] `npm run verify` 全绿（Tier 0；含 TOC 实机导出弹窗验证纳入 `E03` Tier 2）。
+- [x] `pdf_reader`、`docx_compiler/tests/toc_hints_tests.rs`、`render_service/tests/toc_converge_tests.rs` 与 `ipc_contract.rs` 全部通过。
+- [x] G2/G4 及 16 个 ODXML 夹具零回归；导出字节零 `od*` 书签且两次重复导出 SHA-256 一致。
+- [x] `docs/specs/{STYLE_AND_OOXML.md,IPC_AND_SIDECAR_RPC.md}` 同步完成。
+- [x] `npm run verify` 全绿（Tier 0；含 TOC 实机导出弹窗验证纳入 `E03` Tier 2）。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`coordinator fcf0af85 / swarm:t03-author`
-- **Claimed At**：`2026-12-07T17:50:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/e03-t03-feat-field-cache-hints-toc-convergence` / `9265c7e` / `swarm share`
+- **Claimant / Session**：`-`
+- **Claimed At**：`-`
+- **Branch / Base SHA / Worktree**：`main` (`3e57575`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`npm run verify` (`12c1083`)
+- **Last Green Command**：`npm run verify` (`3e57575`)
 - **Blocker**：`-`
-- **Next First Action**：Implement `FieldCacheHints`, `pdf_reader::extract_pdf_bookmark_pages`, `docx_compiler` `TOC1..TOC4` & hint/dirty/updateFields control, `render_service/toc_converge.rs` 2-round loop, `export_docx` integration, tests, Word 16.0 TOC check, and specs; pass `npm run verify` + reviewer approval.
-- **Decisions**：Wait for Word 16.0 TOC open/update-fields empirical verification; fallback gracefully to `None` when TOC absent or render engine unavailable; always compile final deliverable deterministically with `BookmarkInjectionMode::Disabled`.
+- **Next First Action**：Run Epic `E03` Tier 2 acceptance & archive.
+- **Decisions**：Converged TOC exports deterministically compile in pure Rust with `BookmarkInjectionMode::Disabled`, omit `w:dirty="true"` on TOC fields, and omit/strip `<w:updateFields>` in `settings.xml`; `NativeShell` leaves non-TOC `styles.xml` byte-identical; falls back gracefully to `None` if no engine is available or circuit-broken.
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E03` 创建任务规格。
+- `2026-12-07`：合入 `main`（`3e57575 [feat] E03-T03: add FieldCacheHints, TOC1..TOC4 styles, and 2-round TOC page convergence`），`npm run verify` 全绿（FE 54/333、Rust 206+18 含 G2 零回归、`check:cycles` 208 0/0、`check:file-size` 552 0 violations、`INV-1..8` PASS）；隔离 Word 16.0 实测 4 页 `BuiltinShell` 与 5 页 `IndependentPage` 封面 `NativeShell` TOC 收敛命中真实页码（`{"h1":2,"h2":3,"h3":4,"h4":4}`），零 `od*` 书签 / `w:dirty` / `w:updateFields` 且两次导出 SHA-256 一致。
