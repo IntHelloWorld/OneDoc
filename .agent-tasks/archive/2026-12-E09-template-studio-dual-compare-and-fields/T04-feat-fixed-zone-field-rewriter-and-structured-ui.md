@@ -63,3 +63,4 @@
 
 - `2026-12-07`：展开 `E09` 创建任务规格。
 - `2026-12-07`：`E09-T04` 一次通过 `e09-reviewer` 审查、主线 `npm run verify`（`59 == 59` IPC）与 Tier 1 桌面 WebView2 CDP 验收（`3` 候选项默认未勾选、重复 `____` 单实例消歧 `party_b`、跨 `<w:r>` 保留首 `rPr` 划词 `party_a`、对称 `mc:AlternateContent` 同步 `alt_doc_no`、非对称分支安全拦截并引导「在 Word 中微调固定区」、右栏真值 PDF 同步刷新、0 控制台/网络错误），合入 `main`（`7471299`）。
+- `2026-12-07`：在 Tier 2 全链路实机验收暴露 `template_bake_parts` 生成的 `word/odHeader1.xml` / `word/odFooter1.xml` 在 `sanitize_dotx_bytes` 与 `docx_compiler::bookmarks_package` 中被误漏导致的 Word COM `0x800A16A0` 损坏缺陷，合入 `[fix]`（`db39fa9`）并通过完整 `npm run verify` 后重跑 Tier 2 全链路 CDP（`.agent-acceptance/2026-12-07-E09/report.md`，`0` 控制台/网络错误，`.od` 「页面」Word 16 真值画布渲染 `770x1088` 与 `#B91C1C` 加粗 `星海实验室` 实机生效）及独立 Word 16.0 COM read-only `Open` + PDF 导出实测通过（`e09-tier2-export.docx` → `e09-tier2-word-truth.pdf`，`188,160` 字节），满足 `E09` 归档条件。
