@@ -27,6 +27,7 @@ export {
   detectTemplateUpgradeConflicts,
   diffStyleToOverrides,
   isWindowsReservedStyleId,
+  mergeLibraryStyles,
   sanitizeStyleId,
   validateStyleProfile,
   type ApplyStyleOverridesResult,

@@ -7,8 +7,8 @@ import {
   Search,
   Undo2,
 } from "lucide-react";
+import { mergeLibraryStyles } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
-import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { OneDocBrandLogo } from "../common/BrandIcons";
@@ -43,7 +43,7 @@ export function TitleBar({
   const isDirty = useAppStore((s) => s.isDirty);
   const viewMode = useAppStore((s) => s.viewMode);
   const activeStyleId = useAppStore((s) => s.activeStyleId);
-  const customStyles = useAppStore((s) => s.customStyles);
+  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const docOverrides = useAppStore((s) => s.docOverrides);
   const pendingDiff = useAppStore((s) => s.pendingDiff);
@@ -105,8 +105,8 @@ export function TitleBar({
   );
 
   const allStyles = useMemo(
-    () => [...BUILTIN_STYLE_PRESETS, ...customStyles],
-    [customStyles]
+    () => mergeLibraryStyles(dotxTemplates),
+    [dotxTemplates]
   );
 
   const isReadOnlyExternal =

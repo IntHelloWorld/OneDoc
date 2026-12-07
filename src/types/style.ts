@@ -135,12 +135,6 @@ export interface StyleProfile {
   table: TableStyleSpec;
 }
 
-export interface OdStyleFile {
-  format: "onedoc-style";
-  schemaVersion: number;
-  profile: StyleProfile;
-}
-
 /** Flat RFC 6901 JSON Pointer map, e.g. { "/headerFooter/headerText": "XX标书" } */
 export type DocStyleOverrides = Record<string, unknown>;
 

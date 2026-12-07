@@ -16,10 +16,6 @@ import type {
 } from "../../types/style";
 import type { TemplateUpgradeBanner } from "../types";
 
-export const STORAGE_CUSTOM_STYLES_KEY = "onedoc.customStyles.v1";
-export const STORAGE_LEGACY_MIGRATED_KEY = "onedoc.legacyStylesMigrated.v1";
-export const STORAGE_MIGRATED_WORKSPACES_KEY = "onedoc.migratedStyleWorkspaces.v1";
-
 export const IDENTITY_OVERRIDE_POINTERS = new Set([
   "/id",
   "/name",
@@ -41,47 +37,6 @@ export function deriveEffectiveStyle(
   }
   const applied = applyStyleOverrides(templateSnapshot, docOverrides);
   return applied.validationError ? templateSnapshot : applied.effective;
-}
-
-export function loadLocalCustomStyles(): StyleProfile[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_STYLES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  return [];
-}
-
-export function loadMigratedWorkspaces(): Set<string> {
-  try {
-    const raw = localStorage.getItem(STORAGE_MIGRATED_WORKSPACES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return new Set(parsed.map(String));
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return new Set();
-}
-
-export function markWorkspaceStylesMigrated(wsPath: string): void {
-  try {
-    const set = loadMigratedWorkspaces();
-    set.add(wsPath);
-    localStorage.setItem(
-      STORAGE_MIGRATED_WORKSPACES_KEY,
-      JSON.stringify([...set])
-    );
-  } catch {
-    // ignore
-  }
 }
 
 export function normalizeProfileSchema(profile: StyleProfile): StyleProfile {

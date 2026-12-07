@@ -7,6 +7,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { mergeLibraryStyles } from "../../lib/style";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
@@ -38,7 +39,7 @@ export function DocxConvertModal({
   fileName,
   onClose,
 }: DocxConvertModalProps) {
-  const customStyles = useAppStore((s) => s.customStyles);
+  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const convertDocxToOd = useAppStore((s) => s.convertDocxToOd);
   const startAnalyzeDocxForConvert = useAppStore(
@@ -58,9 +59,16 @@ export function DocxConvertModal({
   );
   const [busy, setBusy] = useState(false);
 
+  const customLibraryStyles = useMemo(() => {
+    const builtinIds = new Set(BUILTIN_STYLE_PRESETS.map((b) => b.id));
+    return dotxTemplates
+      .filter((d) => !builtinIds.has(d.id))
+      .map((d) => d.profile);
+  }, [dotxTemplates]);
+
   const allStyles = useMemo(
-    () => [...BUILTIN_STYLE_PRESETS, ...customStyles],
-    [customStyles]
+    () => mergeLibraryStyles(dotxTemplates),
+    [dotxTemplates]
   );
 
   useEffect(() => {
@@ -227,7 +235,7 @@ export function DocxConvertModal({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
                     <Layers className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
-                    <span>方式 1：套用已有模板（内置 / 自定义 .ods）</span>
+                    <span>方式 1：套用已有模板（内置 / 本机模板库）</span>
                   </div>
                   <p className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
                     直接提取正文结构并绑定选定模板的版心、字体与编号规范，一步创建可编辑 .od 文档。
@@ -254,9 +262,11 @@ export function DocxConvertModal({
                         </option>
                       ))}
                     </optgroup>
-                    {customStyles.length > 0 && (
-                      <optgroup label={`自定义模板 .ods (${customStyles.length})`}>
-                        {customStyles.map((st) => (
+                    {customLibraryStyles.length > 0 && (
+                      <optgroup
+                        label={`自定义模板 (.odtpl / 本机模板库) (${customLibraryStyles.length})`}
+                      >
+                        {customLibraryStyles.map((st) => (
                           <option key={st.id} value={st.id}>
                             {st.name}
                           </option>
@@ -312,7 +322,7 @@ export function DocxConvertModal({
                     <span>方式 2：智能提取本 .docx 自身样式并确认角色映射</span>
                   </div>
                   <p className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
-                    自动聚类分析原文档各层级标题、正文、引用与题注排版特征，经您人工核对角色映射后生成高保真 .od 文档（可选同步安装为本机 .ods 模板）。
+                    自动聚类分析原文档各层级标题、正文、引用与题注排版特征，经您人工核对角色映射后直接生成高保真 .od 文档。
                   </p>
                 </div>
               </div>

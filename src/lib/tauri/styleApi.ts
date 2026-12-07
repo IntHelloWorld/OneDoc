@@ -11,43 +11,6 @@ import type {
   TemplateSnippet,
 } from "../../types/style";
 
-export async function listInstalledStyles(): Promise<StyleProfile[]> {
-  return invoke<StyleProfile[]>("list_installed_styles");
-}
-
-export async function saveInstalledStyle(
-  profile: StyleProfile
-): Promise<StyleProfile> {
-  return invoke<StyleProfile>("save_installed_style", { profile });
-}
-
-export async function deleteInstalledStyle(styleId: string): Promise<boolean> {
-  return invoke<boolean>("delete_installed_style", { styleId });
-}
-
-export async function exportStyleOds(
-  profile: StyleProfile,
-  targetPath: string
-): Promise<string> {
-  return invoke<string>("export_style_ods", { profile, targetPath });
-}
-
-export async function importStyleOds(
-  sourcePath: string
-): Promise<StyleProfile> {
-  return invoke<StyleProfile>("import_style_ods", { sourcePath });
-}
-
-export async function migrateLegacyStyles(
-  legacyProfiles: StyleProfile[],
-  workspaceRoot?: string | null
-): Promise<StyleProfile[]> {
-  return invoke<StyleProfile[]>("migrate_legacy_styles", {
-    legacyProfiles,
-    workspaceRoot: workspaceRoot ?? null,
-  });
-}
-
 export async function extractDocxStyleProfile(
   path: string,
   baseProfile: StyleProfile

@@ -103,7 +103,6 @@ export interface AppState {
 
   stylesLoaded: boolean;
   activeStyleId: string;
-  customStyles: StyleProfile[];
   dotxTemplates: DotxTemplateEntry[];
   activeNativeTemplate: DotxTemplateEntry | null;
   pendingDoubleNumbering: DotxTemplateEntry | null;
@@ -207,9 +206,6 @@ export interface AppState {
   ) => boolean;
   dismissTemplateUpgradeBanner: () => void;
   saveStyleProfile: (profile: StyleProfile) => Promise<StyleProfile | null>;
-  deleteCustomStyle: (styleId: string) => Promise<void>;
-  importStyleOdsDialog: () => Promise<StyleProfile | null>;
-  exportStyleOdsDialog: (profile: StyleProfile) => Promise<string | null>;
   installEmbeddedTemplate: () => Promise<StyleProfile | null>;
   importDotxTemplateDialog: (explicitPath?: string) => Promise<DotxTemplateEntry | null>;
   deleteDotxTemplateItem: (templateId: string) => Promise<void>;

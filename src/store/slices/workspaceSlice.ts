@@ -7,8 +7,6 @@ import {
 import {
   createSampleWorkspace,
   isTauriRuntime,
-  listInstalledStyles,
-  migrateLegacyStyles,
   pickWorkspaceFolder,
 } from "../../lib/tauri";
 import type {
@@ -22,10 +20,6 @@ import { createFileCreationActions } from "../services/fileCreationService";
 import { createFileOpenActions } from "../services/fileOpenService";
 import { createFileSaveActions } from "../services/fileSaveService";
 import { storeEvents } from "../services/storeEvents";
-import {
-  loadMigratedWorkspaces,
-  markWorkspaceStylesMigrated,
-} from "../services/styleHelpers";
 import { loadInitialWorkspacePath } from "../services/workspaceHelpers";
 
 export type WorkspaceSlice = Pick<
@@ -88,34 +82,6 @@ export function createWorkspaceSlice(
     if (!isTauriRuntime()) return;
     const ok = await ctx.workspaceScanCoordinator.load(path);
     if (!ok || !pathsEqual(get().workspacePath, path)) return;
-
-    // Silently migrate any legacy `.onedoc/styles/*.json` in this workspace to local `.ods` store once
-    const migratedSet = loadMigratedWorkspaces();
-    if (!migratedSet.has(path)) {
-      try {
-        const migrated = await migrateLegacyStyles([], path);
-        markWorkspaceStylesMigrated(path);
-        if (migrated.length > 0 && pathsEqual(get().workspacePath, path)) {
-          const installed = await listInstalledStyles();
-          set({ customStyles: installed, stylesLoaded: true });
-          get().showToast(
-            "info",
-            `已将工作区中 ${migrated.length} 个旧版样式迁移至本机模板库 (.ods)`
-          );
-        }
-      } catch (err) {
-        console.error(
-          "[useAppStore] Workspace legacy style migration failed:",
-          err
-        );
-        if (pathsEqual(get().workspacePath, path)) {
-          get().showToast(
-            "error",
-            `工作区旧版样式迁移失败（将在下次打开时重试）：${String(err)}`
-          );
-        }
-      }
-    }
 
     if (pathsEqual(get().workspacePath, path)) {
       storeEvents.emit("workspace:loaded", {

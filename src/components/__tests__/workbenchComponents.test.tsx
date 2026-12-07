@@ -49,8 +49,10 @@ vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
 });
 
 import * as providerUtils from "../../lib/providerUtils";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import type { AgentMessage, ProviderCatalogItem } from "../../types/agent";
+import type { DotxTemplateEntry } from "../../types/style";
 import type { DisplayFileTreeNode } from "../../lib/workspace";
 import { ModalDialog, resetModalStackForTests } from "../common/ModalDialog";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -737,5 +739,34 @@ describe("Wave 5A RTL component & hook verification", () => {
     ) as HTMLElement;
     expect(printSheet.style.width).not.toBe("100%");
     expect(printZoomWrap.style.transform).toContain("scale(");
+  });
+
+  it("TitleBar style quick-select lists installed dotxTemplates alongside built-in presets", () => {
+    const prof = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    prof.id = "tpl-titlebar-1";
+    prof.name = "公司正式红头";
+    prof.category = "gov";
+    const entry: DotxTemplateEntry = {
+      id: prof.id,
+      name: prof.name,
+      description: "TitleBar test template",
+      category: "gov",
+      shellHash: "hash-tb-1",
+      sourceKind: "external_dotx",
+      profile: prof,
+      roleMap: { body: "Normal" },
+      fonts: ["仿宋"],
+      warnings: [],
+    };
+    useAppStore.setState({
+      dotxTemplates: [entry],
+    });
+
+    render(<TitleBar />);
+    fireEvent.click(screen.getByRole("button", { name: "切换样式" }));
+    expect(screen.getByRole("menuitemradio", { name: "公司正式红头" })).toBeTruthy();
+    expect(
+      screen.getByRole("menuitemradio", { name: BUILTIN_STYLE_PRESETS[0].name })
+    ).toBeTruthy();
   });
 });

@@ -241,7 +241,7 @@ export function resolveStatusBadge(opts: {
   }
   if (opts.isInstalledCustomDraft) {
     return {
-      label: "已安装模板 (.ods)",
+      label: "已安装模板",
       className: "bg-[#E3F6EF] text-[#0E7A5F] border border-[#A7F3D0]",
     };
   }
@@ -353,7 +353,7 @@ export function buildAddedUnnumberedTitles(
   return { ...prev, unnumberedTitles: nextList };
 }
 
-export function prepareProfileForSaveAsOds(
+export function prepareProfileForSaveAsTemplate(
   effectiveDraft: StyleProfile,
   isInstalledCustomDraft: boolean
 ): { prepared: StyleProfile; isUpdatingExisting: boolean } {

@@ -46,13 +46,9 @@ function StyleStudioModalBody() {
           overrideCount={studio.overrideCount}
           overrideTooltip={studio.overrideTooltip}
           isPreviewingDifferentTemplate={studio.isPreviewingDifferentTemplate}
-          importingOds={studio.importingOds}
           importingDotx={studio.importingDotx}
-          exportingOds={studio.exportingOds}
           analyzingDocx={studio.analyzingDocx}
-          onImportOds={() => void studio.handleImportOds()}
           onImportDotx={() => void studio.handleImportDotx()}
-          onExportOds={() => void studio.handleExportOds()}
           onAnalyzeDocx={() => void studio.handleAnalyzeDocxForStyle()}
           onCreateBlankCustom={studio.handleCreateBlankCustom}
           onClose={() => studio.setOpen(false)}
@@ -66,14 +62,12 @@ function StyleStudioModalBody() {
             overrideCount={studio.overrideCount}
             hasEmbeddedSnapshotOnly={studio.hasEmbeddedSnapshotOnly}
             templateSnapshot={studio.templateSnapshot}
-            customStyles={studio.customStyles}
             dotxTemplates={studio.dotxTemplates}
             baseTemplate={studio.baseTemplate}
             isNewDraft={studio.isNewDraft}
             switchedTemplateId={studio.switchedTemplateId}
             deletingId={studio.deletingId}
             onSelectProfile={studio.handleSelectProfile}
-            onDeleteCustomStyle={(id) => void studio.handleDeleteCustomStyle(id)}
             onDeleteDotxTemplate={(id) => void studio.handleDeleteDotxTemplate(id)}
           />
 
@@ -218,9 +212,9 @@ function StyleStudioModalBody() {
               {studio.overrideCount > 0
                 ? `相对「${studio.baseTemplate.name}」已微调 ${studio.overrideCount} 项 · 「应用到当前文档」仅写入本文档覆写`
                 : studio.isInstalledCustomBase && !studio.isNewDraft
-                ? `基准：自定义模板「${studio.baseTemplate.name}」(.ods)`
+                ? `基准：本机模板「${studio.baseTemplate.name}」`
                 : studio.isBuiltinBase && !studio.isNewDraft
-                ? `基准：内置模板「${studio.baseTemplate.name}」（保存模板将另存为 .ods 副本）`
+                ? `基准：内置模板「${studio.baseTemplate.name}」（保存模板将另存为副本）`
                 : `基准：「${studio.baseTemplate.name}」`}
             </span>
           </div>
@@ -238,11 +232,11 @@ function StyleStudioModalBody() {
               disabled={
                 studio.savingTemplate || studio.validationError !== null
               }
-              onClick={() => studio.requestSubmitAction("save_ods")}
+              onClick={() => studio.requestSubmitAction("save_template")}
               title={
                 studio.isInstalledCustomDraft
-                  ? "更新本机应用数据目录中的 .ods 模板文件并应用到当前文档"
-                  : "另存为全新的本机 .ods 样式模板并应用到当前文档"
+                  ? "更新本机模板库中的模板并应用到当前文档"
+                  : "另存为全新的本机模板并应用到当前文档"
               }
               className={UI_BTN_SECONDARY_CLS}
             >
@@ -252,9 +246,7 @@ function StyleStudioModalBody() {
                 <Save className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.5} />
               )}
               <span>
-                {studio.isInstalledCustomDraft
-                  ? "更新 .ods 模板"
-                  : "保存为 .ods 模板"}
+                {studio.isInstalledCustomDraft ? "更新模板" : "保存为模板"}
               </span>
             </button>
             <button

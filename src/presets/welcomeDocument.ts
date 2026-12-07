@@ -36,7 +36,7 @@ export function createWelcomeDocument(): DocDocument {
             bold: true,
           },
           {
-            text: "。OneDoc 采用“纯源 .od 语义 XML + 本机 .ods 样式规范”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
+            text: "。OneDoc 采用“纯源 .od 语义 XML + 本机 .odtpl 样式模板规范”双层架构，让 AI 专注内容逻辑，排版规则由本地 Rust 引擎毫秒级精准编译。",
           },
         ],
       },
@@ -116,7 +116,7 @@ export function createWelcomeDocument(): DocDocument {
             { text: "在【样式工作室】导入任意外部 " },
             { text: ".docx", code: true },
             { text: " 范文或 " },
-            { text: ".ods", code: true },
+            { text: ".odtpl", code: true },
             { text: " 模板包，一键安装到本机模板库；" },
           ],
           [

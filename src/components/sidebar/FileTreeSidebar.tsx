@@ -57,10 +57,7 @@ export function FileTreeSidebar({
   const sidebarTab = useAppStore((s) => s.sidebarTab);
   const lintReport = useAppStore((s) => s.lintReport);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
-  const nativeDotxTemplates = useMemo(
-    () => dotxTemplates.filter((d) => d.sourceKind === "external_dotx"),
-    [dotxTemplates]
-  );
+  const nativeDotxTemplates = dotxTemplates;
 
   const displayFileTree = useMemo(
     () =>

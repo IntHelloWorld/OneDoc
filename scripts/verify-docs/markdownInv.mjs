@@ -138,7 +138,7 @@ export const STALE_FACT_RULES = [
     pattern:
       /(?:自定义样式|样式模板|主存储|存储于|保存在|写入)[^\n。]{0,24}\.onedoc\/styles\/|(?:custom\s+styles?|style\s+templates?|primary\s+storage|stored\s+in|saved\s+(?:in|to)|written\s+to)[^\n.]{0,28}\.onedoc\/styles\//i,
     reason:
-      "Primary style storage moved to <app_data_dir>/styles/*.ods (not .onedoc/styles/)",
+      "Primary template storage moved to <app_data_dir>/templates/*.dotx and .odtpl (not .onedoc/styles/)",
   },
   {
     id: "stale-phase2-planned-shipped",

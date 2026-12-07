@@ -1,7 +1,4 @@
-import {
-  BUILTIN_STYLE_PRESETS,
-  cloneStyleProfile,
-} from "../../presets/stylePresets";
+import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
   isEditableDocumentKind,
   isNonSemanticDocument,
@@ -14,17 +11,15 @@ import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
+  mergeLibraryStyles,
 } from "../../lib/style";
 import {
   isTauriRuntime,
   listDotxTemplates,
-  listInstalledStyles,
-  migrateLegacyStyles,
 } from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
 import type {
   DocStyleOverrides,
-  DotxTemplateEntry,
   StyleProfile,
 } from "../../types/style";
 import type {
@@ -38,12 +33,9 @@ import { deriveDocumentRepresentations } from "../services/documentHelpers";
 import { createDocxImportActions } from "../services/docxImportService";
 import {
   IDENTITY_OVERRIDE_POINTERS,
-  STORAGE_LEGACY_MIGRATED_KEY,
   computeTemplateUpgradeBanner,
   deriveEffectiveStyle,
   filterDocumentOverrides,
-  loadLocalCustomStyles,
-  markWorkspaceStylesMigrated,
   normalizeProfileSchema,
 } from "../services/styleHelpers";
 import { createStyleLibraryActions } from "../services/styleLibraryService";
@@ -53,7 +45,6 @@ export type StyleSlice = Pick<
   AppState,
   | "stylesLoaded"
   | "activeStyleId"
-  | "customStyles"
   | "dotxTemplates"
   | "activeNativeTemplate"
   | "pendingDoubleNumbering"
@@ -78,9 +69,6 @@ export type StyleSlice = Pick<
   | "syncUpgradedTemplate"
   | "dismissTemplateUpgradeBanner"
   | "saveStyleProfile"
-  | "deleteCustomStyle"
-  | "importStyleOdsDialog"
-  | "exportStyleOdsDialog"
   | "installEmbeddedTemplate"
   | "importDotxTemplateDialog"
   | "deleteDotxTemplateItem"
@@ -114,7 +102,6 @@ export function createStyleSlice(
   return {
     stylesLoaded: false,
     activeStyleId: initial.initialStyleId,
-    customStyles: isTauriRuntime() ? [] : loadLocalCustomStyles(),
     dotxTemplates: [],
     activeNativeTemplate: null,
     pendingDoubleNumbering: null,
@@ -148,79 +135,19 @@ export function createStyleSlice(
     return null;
   },
 
-  getAllStyles: () => {
-    const base = [...BUILTIN_STYLE_PRESETS, ...get().customStyles];
-    const seen = new Set(base.map((s) => s.id));
-    for (const d of get().dotxTemplates) {
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        base.push(d.profile);
-      }
-    }
-    return base;
-  },
+  getAllStyles: () => mergeLibraryStyles(get().dotxTemplates),
 
   getActiveStyle: () => get().effectiveStyle,
 
   initInstalledStyles: async () => {
     if (!isTauriRuntime()) {
-      set({
-        customStyles: loadLocalCustomStyles(),
-        stylesLoaded: true,
-      });
+      set({ stylesLoaded: true });
       return;
     }
 
     try {
-      let alreadyMigrated = false;
-      try {
-        alreadyMigrated = localStorage.getItem(STORAGE_LEGACY_MIGRATED_KEY) === "true";
-      } catch {
-        alreadyMigrated = false;
-      }
-
-      if (!alreadyMigrated) {
-        const legacyLocal = loadLocalCustomStyles();
-        const ws = get().workspacePath;
-        let migrationOk = true;
-        if (legacyLocal.length > 0 || ws) {
-          try {
-            await migrateLegacyStyles(legacyLocal, ws);
-            if (ws) markWorkspaceStylesMigrated(ws);
-          } catch (err) {
-            migrationOk = false;
-            console.error("[useAppStore] Legacy local style migration failed:", err);
-            get().showToast(
-              "error",
-              `旧版样式迁移失败（将在下次启动时重试）：${String(err)}`
-            );
-          }
-        }
-        if (migrationOk) {
-          try {
-            localStorage.setItem(STORAGE_LEGACY_MIGRATED_KEY, "true");
-          } catch {
-            // ignore
-          }
-        }
-      }
-
-      const installed = await listInstalledStyles();
-      let dotxList: DotxTemplateEntry[] = [];
-      try {
-        dotxList = await listDotxTemplates();
-      } catch {
-        dotxList = [];
-      }
-      const seen = new Set([
-        ...BUILTIN_STYLE_PRESETS.map((b) => b.id),
-        ...installed.map((s) => s.id),
-      ]);
-      const allStyles = [
-        ...BUILTIN_STYLE_PRESETS,
-        ...installed,
-        ...dotxList.filter((d) => !seen.has(d.id)).map((d) => d.profile),
-      ];
+      const dotxList = await listDotxTemplates();
+      const allStyles = mergeLibraryStyles(dotxList);
       const state = get();
       const banner =
         state.activeFileKind === "od"
@@ -235,14 +162,13 @@ export function createStyleSlice(
           : state.templateUpgradeBanner;
 
       set({
-        customStyles: installed,
         dotxTemplates: dotxList,
         stylesLoaded: true,
         templateUpgradeBanner: banner,
       });
     } catch (e) {
       set({ stylesLoaded: true });
-      get().showToast("error", `加载本机样式模板库失败: ${String(e)}`);
+      get().showToast("error", `加载本机模板库失败: ${String(e)}`);
     }
   },
 
@@ -326,9 +252,7 @@ export function createStyleSlice(
       : ctx.historyManager.snapshot();
 
     const matchedNativeDotx =
-      get().dotxTemplates.find(
-        (d) => d.id === styleId && d.sourceKind === "external_dotx"
-      ) ?? null;
+      get().dotxTemplates.find((d) => d.id === styleId) ?? null;
     const hadNativeDotx =
       get().activeNativeTemplate !== null || get().pendingClearDotxOnSave;
 
@@ -591,12 +515,7 @@ export function createStyleSlice(
 
     set({
       templateSnapshot: nextSnap,
-      activeNativeTemplate:
-        upgradedDotx?.sourceKind === "external_dotx"
-          ? upgradedDotx
-          : state.activeNativeTemplate?.id === nextSnap.id
-          ? upgradedDotx
-          : state.activeNativeTemplate,
+      activeNativeTemplate: upgradedDotx ?? state.activeNativeTemplate,
       docOverrides: minimalOverrides,
       effectiveStyle:
         Object.keys(minimalOverrides).length === 0

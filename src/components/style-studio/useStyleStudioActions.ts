@@ -9,7 +9,7 @@ import {
 } from "../../lib/numbering";
 import { useAppStore } from "../../store/useAppStore";
 import type { StyleProfile } from "../../types/style";
-import { prepareProfileForSaveAsOds } from "./styleStudioHelpers";
+import { prepareProfileForSaveAsTemplate } from "./styleStudioHelpers";
 
 export interface UseStyleStudioActionsParams {
   baseTemplate: StyleProfile;
@@ -34,9 +34,9 @@ export interface UseStyleStudioActionsParams {
   headingMigrationChoice: "apply" | "skip" | null;
   setHeadingMigrationChoice: Dispatch<SetStateAction<"apply" | "skip" | null>>;
   setConfirmModalOpen: Dispatch<SetStateAction<boolean>>;
-  pendingSubmitAction: "apply_doc" | "save_ods" | null;
+  pendingSubmitAction: "apply_doc" | "save_template" | null;
   setPendingSubmitAction: Dispatch<
-    SetStateAction<"apply_doc" | "save_ods" | null>
+    SetStateAction<"apply_doc" | "save_template" | null>
   >;
   syncModalDraftSelection: (
     nextBase: StyleProfile,
@@ -73,11 +73,8 @@ export function useStyleStudioActions({
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
   const applyStyleToCurrentDoc = useAppStore((s) => s.applyStyleToCurrentDoc);
   const saveStyleProfile = useAppStore((s) => s.saveStyleProfile);
-  const deleteCustomStyle = useAppStore((s) => s.deleteCustomStyle);
-  const importStyleOdsDialog = useAppStore((s) => s.importStyleOdsDialog);
   const importDotxTemplateDialog = useAppStore((s) => s.importDotxTemplateDialog);
   const deleteDotxTemplateItem = useAppStore((s) => s.deleteDotxTemplateItem);
-  const exportStyleOdsDialog = useAppStore((s) => s.exportStyleOdsDialog);
   const startAnalyzeDocxForStyle = useAppStore(
     (s) => s.startAnalyzeDocxForStyle
   );
@@ -85,9 +82,7 @@ export function useStyleStudioActions({
   const showToast = useAppStore((s) => s.showToast);
 
   const [analyzingDocx, setAnalyzingDocx] = useState(false);
-  const [importingOds, setImportingOds] = useState(false);
   const [importingDotx, setImportingDotx] = useState(false);
-  const [exportingOds, setExportingOds] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -124,21 +119,6 @@ export function useStyleStudioActions({
     }
   };
 
-  const handleImportOds = async () => {
-    setImportingOds(true);
-    try {
-      const imported = await importStyleOdsDialog();
-      if (imported) {
-        syncModalDraftSelection(imported, imported, {
-          isNew: false,
-          switchedId: imported.id,
-        });
-      }
-    } finally {
-      setImportingOds(false);
-    }
-  };
-
   const handleImportDotx = async () => {
     setImportingDotx(true);
     try {
@@ -158,25 +138,20 @@ export function useStyleStudioActions({
     setDeletingId(templateId);
     try {
       await deleteDotxTemplateItem(templateId);
+      const latestSnap = useAppStore.getState().templateSnapshot;
       if (switchedTemplateId === templateId) {
         setSwitchedTemplateId(null);
       }
+      if (!isNewDraft && draft.id === templateId) {
+        if (latestSnap.id === templateId) {
+          setBaseTemplate(cloneStyleProfile(latestSnap));
+        } else {
+          setBaseTemplate(cloneStyleProfile(latestSnap));
+          setIsNewDraft(true);
+        }
+      }
     } finally {
       setDeletingId(null);
-    }
-  };
-
-  const handleExportOds = async () => {
-    if (validationError) {
-      showToast("error", `无法导出非法样式：${validationError}`);
-      return;
-    }
-    const effectiveDraft = getSanitizedDraft();
-    setExportingOds(true);
-    try {
-      await exportStyleOdsDialog(effectiveDraft);
-    } finally {
-      setExportingOds(false);
     }
   };
 
@@ -186,27 +161,6 @@ export function useStyleStudioActions({
       await startAnalyzeDocxForStyle();
     } finally {
       setAnalyzingDocx(false);
-    }
-  };
-
-  const handleDeleteCustomStyle = async (styleId: string) => {
-    setDeletingId(styleId);
-    try {
-      await deleteCustomStyle(styleId);
-      const latestSnap = useAppStore.getState().templateSnapshot;
-      if (switchedTemplateId === styleId) {
-        setSwitchedTemplateId(null);
-      }
-      if (!isNewDraft && draft.id === styleId) {
-        if (latestSnap.id === styleId) {
-          setBaseTemplate(cloneStyleProfile(latestSnap));
-        } else {
-          setBaseTemplate(cloneStyleProfile(latestSnap));
-          setIsNewDraft(true);
-        }
-      }
-    } finally {
-      setDeletingId(null);
     }
   };
 
@@ -287,7 +241,7 @@ export function useStyleStudioActions({
     }
   };
 
-  const executeSaveAsOdsTemplate = async (migrationMode: "apply" | "skip") => {
+  const executeSaveAsTemplate = async (migrationMode: "apply" | "skip") => {
     if (validationError) {
       showToast("error", `模板样式校验失败：${validationError}`);
       return;
@@ -297,7 +251,7 @@ export function useStyleStudioActions({
 
     setSavingTemplate(true);
     try {
-      const { prepared, isUpdatingExisting } = prepareProfileForSaveAsOds(
+      const { prepared, isUpdatingExisting } = prepareProfileForSaveAsTemplate(
         effectiveDraft,
         isInstalledCustomDraft
       );
@@ -308,8 +262,8 @@ export function useStyleStudioActions({
       switchDocumentTemplate(saved.id, { keepOverrides: false });
       const mig = applyHeadingAstMigrationIfRequested(migrationMode);
       const baseMsg = isUpdatingExisting
-        ? `已更新 .ods 模板「${saved.name}」并应用到当前文档`
-        : `已保存为 .ods 模板「${saved.name}」并应用到当前文档`;
+        ? `已更新模板「${saved.name}」并应用到当前文档`
+        : `已保存为模板「${saved.name}」并应用到当前文档`;
 
       showCommitSuccessToast(baseMsg, mig);
       setConfirmModalOpen(false);
@@ -320,11 +274,11 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestSubmitAction = (action: "apply_doc" | "save_ods") => {
+  const requestSubmitAction = (action: "apply_doc" | "save_template") => {
     if (validationError) {
       showToast(
         "error",
-        action === "save_ods"
+        action === "save_template"
           ? `模板样式校验失败：${validationError}`
           : `文档样式校验失败：${validationError}`
       );
@@ -339,7 +293,7 @@ export function useStyleStudioActions({
     if (action === "apply_doc") {
       executeApplyToCurrentDoc(mode);
     } else {
-      void executeSaveAsOdsTemplate(mode);
+      void executeSaveAsTemplate(mode);
     }
   };
 
@@ -349,7 +303,7 @@ export function useStyleStudioActions({
     if (action === "apply_doc") {
       executeApplyToCurrentDoc(mode);
     } else {
-      void executeSaveAsOdsTemplate(mode);
+      void executeSaveAsTemplate(mode);
     }
   };
 
@@ -360,16 +314,11 @@ export function useStyleStudioActions({
 
   return {
     analyzingDocx,
-    importingOds,
     importingDotx,
-    exportingOds,
     savingTemplate,
     deletingId,
-    handleImportOds,
     handleImportDotx,
-    handleExportOds,
     handleAnalyzeDocxForStyle,
-    handleDeleteCustomStyle,
     handleDeleteDotxTemplate,
     requestSubmitAction,
     handleConfirmDialogDecision,

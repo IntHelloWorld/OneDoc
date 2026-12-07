@@ -1,10 +1,12 @@
 import type {
   DocStyleOverrides,
+  DotxTemplateEntry,
   StyleOverrideConflict,
   StyleProfile,
   TextStyleSpec,
   TypographySet,
 } from "../../types/style";
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { canonicalJsonStringify, sha256HexUtf8 } from "../crypto/canonicalHash";
 import {
   UNSAFE_KEYS,
@@ -584,4 +586,22 @@ export function detectTemplateUpgradeConflicts(
  */
 export function computeStyleFingerprint(profile: StyleProfile): string {
   return sha256HexUtf8(canonicalJsonStringify(profile));
+}
+
+/**
+ * Deduplicates built-in style presets and installed `.odtpl` / `.dotx` library
+ * entries by template ID (built-ins take precedence).
+ */
+export function mergeLibraryStyles(
+  dotxTemplates: readonly DotxTemplateEntry[]
+): StyleProfile[] {
+  const base = [...BUILTIN_STYLE_PRESETS];
+  const seen = new Set(base.map((s) => s.id));
+  for (const d of dotxTemplates) {
+    if (!seen.has(d.id)) {
+      seen.add(d.id);
+      base.push(d.profile);
+    }
+  }
+  return base;
 }

@@ -115,9 +115,7 @@ export function createFileCreationActions(
     const requestedTplId = opts?.templateId?.trim() || undefined;
     const matchedNativeDotx =
       kind === "od" && requestedTplId
-        ? before.dotxTemplates.find(
-            (d) => d.id === requestedTplId && d.sourceKind === "external_dotx"
-          ) ?? null
+        ? before.dotxTemplates.find((d) => d.id === requestedTplId) ?? null
         : kind === "od" && !requestedTplId && before.activeNativeTemplate?.id === before.activeStyleId
         ? before.activeNativeTemplate
         : null;

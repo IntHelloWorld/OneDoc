@@ -51,11 +51,24 @@ afterEach(() => {
 });
 
 describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
-  it("renders soft-blue header badge, borderless template groups with .dotx lock icon, Cobalt CTA, and zero banned tokens", () => {
+  it("renders soft-blue header badge, unified local template library with .dotx lock icon, Cobalt CTA, and zero .ods or banned tokens", () => {
     const customProfile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
-    customProfile.id = "custom-corp-ods";
+    customProfile.id = "custom-corp-tpl";
     customProfile.name = "企业技术白皮书";
     customProfile.category = "custom";
+
+    const customEntry: DotxTemplateEntry = {
+      id: customProfile.id,
+      name: customProfile.name,
+      description: "企业白皮书样式模板",
+      category: "custom",
+      shellHash: "hash-custom-1",
+      sourceKind: "onedoc_saved",
+      profile: customProfile,
+      roleMap: {},
+      fonts: ["微软雅黑"],
+      warnings: [],
+    };
 
     const dotxProfile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[1]);
     dotxProfile.id = "dotx-annual-report";
@@ -78,8 +91,7 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
     act(() => {
       useAppStore.getState().switchDocumentTemplate("academic-thesis");
       useAppStore.setState({
-        customStyles: [customProfile],
-        dotxTemplates: [dotxEntry],
+        dotxTemplates: [customEntry, dotxEntry],
         docOverrides: { "/typography/body/sizePt": 11 },
         styleStudioOpen: true,
       });
@@ -92,15 +104,17 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
     expect(dialog.innerHTML).toContain("bg-[#EFF6FF]");
     expect(dialog.innerHTML).toContain('stroke-width="1.5"');
 
-    // Borderless template rail groups
+    // Unified template rail groups
     expect(
       screen.getByText(`内置模板 (${BUILTIN_STYLE_PRESETS.length})`)
     ).toBeTruthy();
-    expect(screen.getByText("自定义模板 (.ods) (1)")).toBeTruthy();
-    expect(screen.getByText("Word 原生母版 (.dotx) (1)")).toBeTruthy();
+    expect(screen.getByText("本机模板库 (2)")).toBeTruthy();
     expect(screen.getByText("企业技术白皮书")).toBeTruthy();
     expect(screen.getByText("年度汇报母版.dotx")).toBeTruthy();
     expect(screen.getByLabelText("Word 原生母版壳体")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "导入模板" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /导入 \.ods/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /导出 \.ods/ })).toBeNull();
 
     // Primary CTA uses Luminous Cobalt
     const applyBtn = screen.getByRole("button", { name: "应用到当前文档" });
@@ -216,7 +230,7 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
     expect(getModalStackDepth()).toBe(3);
     expect(screen.getByText("样式工作室")).toBeTruthy();
     expect(
-      screen.getByText("确认样式角色映射 · 提取为 .ods 模板")
+      screen.getByText("确认样式角色映射 · 提取为模板")
     ).toBeTruthy();
     expect(
       screen.getByText("检测到原生母版标题包含 Word 自动编号")
@@ -309,5 +323,72 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
     ).toContain("onedoc-cobalt-cta");
 
     assertNoBannedUiTokens(container.innerHTML);
+  });
+
+  it("DocxConvertModal lists dotxTemplates and StyleRoleMappingModal(mode='convert') omits legacy .ods install checkbox", () => {
+    const libProfile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    libProfile.id = "tpl-convert-lib";
+    libProfile.name = "标书定制母版";
+    libProfile.category = "custom";
+    const libEntry: DotxTemplateEntry = {
+      id: libProfile.id,
+      name: libProfile.name,
+      description: "Lib template",
+      category: "custom",
+      shellHash: "hash-conv-1",
+      sourceKind: "external_dotx",
+      profile: libProfile,
+      roleMap: { body: "Normal" },
+      fonts: ["宋体"],
+      warnings: [],
+    };
+    const convertAnalysis: PendingStyleAnalysis = {
+      sourcePath: "C:\\ws\\manuscript.docx",
+      mode: "convert",
+      analysis: {
+        profile: libProfile,
+        clusters: [
+          {
+            clusterId: "c1",
+            suggestedRole: "body",
+            confidence: 0.9,
+            paragraphCount: 5,
+            sampleTexts: ["正文示例段落"],
+            spec: { ...libProfile.typography.body },
+          },
+        ],
+        summary: ["A4 版心"],
+        warnings: [],
+      },
+    };
+
+    act(() => {
+      useAppStore.setState({
+        dotxTemplates: [libEntry],
+        pendingStyleAnalysis: convertAnalysis,
+      });
+    });
+
+    render(
+      <>
+        <DocxConvertModal
+          open={true}
+          filePath="C:\\ws\\manuscript.docx"
+          fileName="manuscript.docx"
+          onClose={() => {}}
+        />
+        <StyleRoleMappingModal />
+      </>
+    );
+
+    const opt = screen.getByRole("option", { name: "标书定制母版" });
+    expect(opt).toBeTruthy();
+    expect(
+      (opt.parentElement as HTMLOptGroupElement).label
+    ).toBe("自定义模板 (.odtpl / 本机模板库) (1)");
+    expect(screen.queryByText(/\.ods/)).toBeNull();
+    expect(
+      screen.queryByRole("checkbox", { name: /安装.*模板库/ })
+    ).toBeNull();
   });
 });

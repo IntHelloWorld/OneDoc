@@ -9,23 +9,18 @@ import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
   MAX_STYLE_ID_LEN,
+  mergeLibraryStyles,
   sanitizeStyleId,
   validateStyleProfile,
 } from "../../lib/style";
 import {
   deleteDotxTemplate,
-  deleteInstalledStyle,
-  exportStyleOds,
   importDotxTemplate,
-  importStyleOds,
   installEmbeddedDotxFromOd,
   isTauriRuntime,
   listDotxTemplates,
-  listInstalledStyles,
-  pickExportOdsPath,
   pickImportDotxFile,
-  pickImportOdsFile,
-  saveInstalledStyle,
+  saveDocumentAsDotxTemplate,
   updateDotxHeadingNumberingMode,
 } from "../../lib/tauri";
 import type { DocDocument } from "../../types/document";
@@ -34,7 +29,6 @@ import type { AppState, StoreGet, StoreSet } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
 import { deriveDocumentRepresentations } from "./documentHelpers";
 import {
-  STORAGE_CUSTOM_STYLES_KEY,
   computeTemplateUpgradeBanner,
   normalizeProfileSchema,
 } from "./styleHelpers";
@@ -42,15 +36,47 @@ import {
 export type StyleLibraryActions = Pick<
   AppState,
   | "saveStyleProfile"
-  | "deleteCustomStyle"
-  | "importStyleOdsDialog"
-  | "exportStyleOdsDialog"
   | "installEmbeddedTemplate"
   | "importDotxTemplateDialog"
   | "deleteDotxTemplateItem"
   | "resolveDoubleNumberingChoice"
   | "clearPendingDoubleNumbering"
 >;
+
+function makeInMemoryDotxEntry(
+  profile: StyleProfile,
+  existing?: DotxTemplateEntry
+): DotxTemplateEntry {
+  return {
+    id: profile.id,
+    name: profile.name,
+    description: profile.description,
+    category: profile.category || "custom",
+    shellHash: existing?.shellHash ?? "",
+    sourceKind: existing?.sourceKind ?? "builtin_seed",
+    profile: cloneStyleProfile(profile),
+    roleMap: existing?.roleMap ?? {},
+    fonts: existing?.fonts ?? [],
+    warnings: existing?.warnings ?? [],
+    ...(existing?.doubleNumbering
+      ? { doubleNumbering: existing.doubleNumbering }
+      : {}),
+    ...(existing?.slotMeta ? { slotMeta: existing.slotMeta } : {}),
+    ...(existing?.fields ? { fields: existing.fields } : {}),
+    ...(existing?.diagnostics ? { diagnostics: existing.diagnostics } : {}),
+    ...(existing?.skeleton ? { skeleton: existing.skeleton } : {}),
+    ...(existing?.snippets ? { snippets: existing.snippets } : {}),
+  };
+}
+
+function upsertDotxEntry(
+  list: readonly DotxTemplateEntry[],
+  entry: DotxTemplateEntry
+): DotxTemplateEntry[] {
+  return list.some((d) => d.id === entry.id)
+    ? list.map((d) => (d.id === entry.id ? entry : d))
+    : [...list, entry];
+}
 
 export function createStyleLibraryActions(
   set: StoreSet,
@@ -64,7 +90,7 @@ export function createStyleLibraryActions(
       return null;
     }
 
-    const existing = get().customStyles;
+    const existingDotx = get().dotxTemplates;
     const isBuiltin = BUILTIN_STYLE_PRESETS.some((b) => b.id === profile.id);
     const candidate: StyleProfile = isBuiltin
       ? {
@@ -80,27 +106,38 @@ export function createStyleLibraryActions(
           id: sanitizeStyleId(profile.id),
         };
 
-    let savedProfile = candidate;
+    const existingEntry = existingDotx.find((d) => d.id === candidate.id);
+    let savedEntry: DotxTemplateEntry;
     if (isTauriRuntime()) {
       try {
-        savedProfile = await saveInstalledStyle(candidate);
+        savedEntry = await saveDocumentAsDotxTemplate({
+          name: candidate.name,
+          description: candidate.description,
+          category: candidate.category || "custom",
+          styleProfile: candidate,
+          ...(existingEntry
+            ? {
+                sourceNativeTemplateId: existingEntry.id,
+                sourceNativeShellHash: existingEntry.shellHash,
+                ...(existingEntry.skeleton
+                  ? { includeSkeletonBlocks: existingEntry.skeleton.blocks }
+                  : {}),
+                ...(existingEntry.snippets
+                  ? { includeSnippets: existingEntry.snippets }
+                  : {}),
+              }
+            : {}),
+        });
       } catch (e) {
-        get().showToast("error", `保存本机样式模板 (.ods) 失败: ${String(e)}`);
+        get().showToast("error", `保存本机模板失败: ${String(e)}`);
         return null;
       }
+    } else {
+      savedEntry = makeInMemoryDotxEntry(candidate, existingEntry);
     }
 
-    const next = existing.some((s) => s.id === savedProfile.id)
-      ? existing.map((s) => (s.id === savedProfile.id ? savedProfile : s))
-      : [...existing, savedProfile];
-
-    if (!isTauriRuntime()) {
-      try {
-        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-    }
+    const savedProfile = savedEntry.profile;
+    const nextDotx = upsertDotxEntry(existingDotx, savedEntry);
 
     const state = get();
     if (state.activeFileKind === "od") {
@@ -131,7 +168,11 @@ export function createStyleLibraryActions(
           });
 
           set({
-            customStyles: next,
+            dotxTemplates: nextDotx,
+            activeNativeTemplate:
+              state.activeNativeTemplate?.id === savedEntry.id
+                ? savedEntry
+                : state.activeNativeTemplate,
             templateSnapshot: nextSnap,
             effectiveStyle: nextSnap,
             templateUpgradeBanner: null,
@@ -148,7 +189,7 @@ export function createStyleLibraryActions(
           scheduleAutoSaveIfNeeded(get);
           get().showToast(
             "success",
-            `已保存样式模板「${savedProfile.name}」并同步更新当前文档`
+            `已保存模板「${savedProfile.name}」并同步更新当前文档`
           );
           return savedProfile;
         }
@@ -158,11 +199,12 @@ export function createStyleLibraryActions(
           state.docOverrides
         );
         set({
-          customStyles: next,
+          dotxTemplates: nextDotx,
           templateUpgradeBanner: {
             templateId: savedProfile.id,
             templateName: savedProfile.name,
             conflicts,
+            dotxEntry: savedEntry,
           },
         });
         get().showToast(
@@ -172,14 +214,14 @@ export function createStyleLibraryActions(
         return savedProfile;
       }
 
-      set({ customStyles: next });
-      get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+      set({ dotxTemplates: nextDotx });
+      get().showToast("success", `已保存本机模板「${savedProfile.name}」`);
       return savedProfile;
     }
 
     if (isNonSemanticDocument(state.activeFileKind, state.activeFileName)) {
-      set({ customStyles: next });
-      get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+      set({ dotxTemplates: nextDotx });
+      get().showToast("success", `已保存本机模板「${savedProfile.name}」`);
       return savedProfile;
     }
 
@@ -204,8 +246,10 @@ export function createStyleLibraryActions(
     });
 
     set({
-      customStyles: next,
+      dotxTemplates: nextDotx,
       activeStyleId: savedProfile.id,
+      activeNativeTemplate:
+        savedEntry.sourceKind === "external_dotx" ? savedEntry : null,
       templateSnapshot: nextSnap,
       docOverrides: {},
       effectiveStyle: nextSnap,
@@ -217,102 +261,8 @@ export function createStyleLibraryActions(
         ? { docContentVersion: state.docContentVersion + 1 }
         : {}),
     });
-    get().showToast("success", `已保存本机样式模板「${savedProfile.name}」(.ods)`);
+    get().showToast("success", `已保存本机模板「${savedProfile.name}」`);
     return savedProfile;
-  },
-
-  deleteCustomStyle: async (styleId) => {
-    if (BUILTIN_STYLE_PRESETS.some((b) => b.id === styleId)) {
-      get().showToast("info", "内置预置样式模板不可删除");
-      return;
-    }
-
-    if (isTauriRuntime()) {
-      try {
-        await deleteInstalledStyle(styleId);
-      } catch (e) {
-        get().showToast("error", `删除本机样式模板失败: ${String(e)}`);
-        return;
-      }
-    }
-
-    const next = get().customStyles.filter((s) => s.id !== styleId);
-    if (!isTauriRuntime()) {
-      try {
-        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-    }
-
-    const state = get();
-    const isBoundToCurrentDoc = state.templateSnapshot.id === styleId;
-    const clearBanner = state.templateUpgradeBanner?.templateId === styleId;
-
-    // Preserve document's embedded templateSnapshot so deleting a library template NEVER breaks layout!
-    set({
-      customStyles: next,
-      ...(clearBanner ? { templateUpgradeBanner: null } : {}),
-    });
-
-    get().showToast(
-      "success",
-      isBoundToCurrentDoc
-        ? "已从本机模板库删除该模板（当前文档已保留内嵌样式快照，排版不受影响）"
-        : "已从本机模板库删除该样式模板"
-    );
-  },
-
-  importStyleOdsDialog: async () => {
-    if (!isTauriRuntime()) {
-      get().showToast("info", "请在 Tauri 桌面端中导入 .ods 样式模板");
-      return null;
-    }
-    const sourcePath = await pickImportOdsFile();
-    if (!sourcePath) return null;
-    try {
-      const imported = await importStyleOds(sourcePath);
-      const installed = await listInstalledStyles();
-      const allStyles = [...BUILTIN_STYLE_PRESETS, ...installed];
-      const state = get();
-      const banner =
-        state.activeFileKind === "od"
-          ? computeTemplateUpgradeBanner(
-              state.templateSnapshot,
-              state.docOverrides,
-              allStyles
-            )
-          : state.templateUpgradeBanner;
-
-      set({
-        customStyles: installed,
-        stylesLoaded: true,
-        templateUpgradeBanner: banner,
-      });
-      get().showToast("success", `已导入样式模板「${imported.name}」(.ods)`);
-      return imported;
-    } catch (e) {
-      get().showToast("error", `导入 .ods 模板失败: ${String(e)}`);
-      return null;
-    }
-  },
-
-  exportStyleOdsDialog: async (profile) => {
-    if (!isTauriRuntime()) {
-      get().showToast("info", "请在 Tauri 桌面端中导出 .ods 样式模板");
-      return null;
-    }
-    const defaultName = profile.name?.trim() || profile.id || "onedoc-style";
-    const targetPath = await pickExportOdsPath(defaultName);
-    if (!targetPath) return null;
-    try {
-      const written = await exportStyleOds(normalizeProfileSchema(profile), targetPath);
-      get().showToast("success", `已导出样式模板：${written}`);
-      return written;
-    } catch (e) {
-      get().showToast("error", `导出 .ods 模板失败: ${String(e)}`);
-      return null;
-    }
   },
 
   installEmbeddedTemplate: async () => {
@@ -338,20 +288,10 @@ export function createStyleLibraryActions(
       try {
         refreshedDotxList = await listDotxTemplates();
       } catch {
-        refreshedDotxList = [
-          ...refreshedDotxList.filter((d) => d.id !== installedNative.id),
-          installedNative,
-        ];
+        refreshedDotxList = upsertDotxEntry(refreshedDotxList, installedNative);
       }
       const curState = get();
-      const baseAll = [...BUILTIN_STYLE_PRESETS, ...curState.customStyles];
-      const seenIds = new Set(baseAll.map((s) => s.id));
-      for (const d of refreshedDotxList) {
-        if (!seenIds.has(d.id)) {
-          seenIds.add(d.id);
-          baseAll.push(d.profile);
-        }
-      }
+      const baseAll = mergeLibraryStyles(refreshedDotxList);
       const banner = computeTemplateUpgradeBanner(
         curState.templateSnapshot,
         curState.docOverrides,
@@ -367,7 +307,7 @@ export function createStyleLibraryActions(
       });
       get().showToast(
         "success",
-        `已将文档内嵌母版「${installedNative.name}」(.dotx) 安装到本机模板库`
+        `已将文档内嵌母版「${installedNative.name}」安装到本机模板库`
       );
       return installedNative.profile;
     }
@@ -399,43 +339,41 @@ export function createStyleLibraryActions(
       snap.id = sanitizeStyleId(snap.id);
     }
 
-    let saved = snap;
+    const existingDotx = get().dotxTemplates;
+    const existingEntry = existingDotx.find((d) => d.id === snap.id);
+    let savedEntry: DotxTemplateEntry;
     if (isTauriRuntime()) {
       try {
-        saved = await saveInstalledStyle(snap);
+        savedEntry = await saveDocumentAsDotxTemplate({
+          name: snap.name,
+          description: snap.description,
+          category: snap.category || "custom",
+          styleProfile: snap,
+        });
       } catch (e) {
         get().showToast("error", `安装内嵌模板失败: ${String(e)}`);
         return null;
       }
+    } else {
+      savedEntry = makeInMemoryDotxEntry(snap, existingEntry);
     }
 
-    const existing = get().customStyles;
-    const next = existing.some((s) => s.id === saved.id)
-      ? existing.map((s) => (s.id === saved.id ? saved : s))
-      : [...existing, saved];
-
-    if (!isTauriRuntime()) {
-      try {
-        localStorage.setItem(STORAGE_CUSTOM_STYLES_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-    }
-
-    const allStyles = [...BUILTIN_STYLE_PRESETS, ...next];
+    const saved = savedEntry.profile;
+    const nextDotx = upsertDotxEntry(existingDotx, savedEntry);
+    const allStyles = mergeLibraryStyles(nextDotx);
     const banner =
       get().activeFileKind === "od"
         ? computeTemplateUpgradeBanner(
             get().templateSnapshot,
             get().docOverrides,
             allStyles,
-            get().dotxTemplates,
+            nextDotx,
             get().activeNativeTemplate
           )
         : null;
 
     set({
-      customStyles: next,
+      dotxTemplates: nextDotx,
       templateUpgradeBanner: banner,
     });
     get().showToast("success", `已将文档内嵌模板「${saved.name}」安装到本机模板库`);
@@ -444,7 +382,7 @@ export function createStyleLibraryActions(
 
   importDotxTemplateDialog: async (explicitPath) => {
     if (!isTauriRuntime()) {
-      get().showToast("info", "请在 Tauri 桌面端中导入 .dotx 原生 Word 母版");
+      get().showToast("info", "请在 Tauri 桌面端中导入模板 (.odtpl/.dotx/.docx/.doc/.dot)");
       return null;
     }
     const sourcePath = explicitPath ?? (await pickImportDotxFile());
@@ -455,13 +393,10 @@ export function createStyleLibraryActions(
       try {
         list = await listDotxTemplates();
       } catch {
-        list = [
-          ...get().dotxTemplates.filter((d) => d.id !== entry.id),
-          entry,
-        ];
+        list = upsertDotxEntry(get().dotxTemplates, entry);
       }
       const state = get();
-      const allStyles = state.getAllStyles();
+      const allStyles = mergeLibraryStyles(list);
       const banner =
         state.activeFileKind === "od"
           ? computeTemplateUpgradeBanner(
@@ -489,10 +424,10 @@ export function createStyleLibraryActions(
           ? { pendingDoubleNumbering: entry }
           : {}),
       });
-      get().showToast("success", `已导入原生 Word 母版「${entry.name}」(.dotx)`);
+      get().showToast("success", `已导入模板「${entry.name}」到本机模板库`);
       return entry;
     } catch (e) {
-      get().showToast("error", `导入 .dotx 母版失败: ${String(e)}`);
+      get().showToast("error", `导入模板失败: ${String(e)}`);
       return null;
     }
   },
@@ -502,7 +437,7 @@ export function createStyleLibraryActions(
       try {
         await deleteDotxTemplate(templateId);
       } catch (e) {
-        get().showToast("error", `删除 .dotx 母版失败: ${String(e)}`);
+        get().showToast("error", `删除模板失败: ${String(e)}`);
         return;
       }
     }
@@ -516,8 +451,8 @@ export function createStyleLibraryActions(
     get().showToast(
       "success",
       state.templateSnapshot.id === templateId
-        ? "已从本机删除该 .dotx 母版（当前文档仍保留内嵌母版，排版与导出不受影响）"
-        : "已从本机删除该 .dotx 母版"
+        ? "已从本机模板库删除该模板（当前文档仍保留内嵌样式快照，排版与导出不受影响）"
+        : "已从本机模板库删除该模板"
     );
   },
 

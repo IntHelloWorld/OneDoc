@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { FileText, Minus, Plus } from "lucide-react";
-import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import { mergeLibraryStyles } from "../../lib/style";
 import { isTauriRuntime, openLocalFile } from "../../lib/tauri";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
@@ -60,7 +60,6 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const installEmbeddedTemplate = useAppStore((s) => s.installEmbeddedTemplate);
   const saveActiveFile = useAppStore((s) => s.saveActiveFile);
   const activeStyle = useActiveStyle();
-  const customStyles = useAppStore((s) => s.customStyles);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
   const activeEditCopySession = useAppStore((s) => s.activeEditCopySession);
@@ -85,17 +84,10 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   );
   const [openingWordRef, setOpeningWordRef] = useState(false);
 
-  const allStyles = useMemo(() => {
-    const base = [...BUILTIN_STYLE_PRESETS, ...customStyles];
-    const seen = new Set(base.map((s) => s.id));
-    for (const d of dotxTemplates) {
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        base.push(d.profile);
-      }
-    }
-    return base;
-  }, [customStyles, dotxTemplates]);
+  const allStyles = useMemo(
+    () => mergeLibraryStyles(dotxTemplates),
+    [dotxTemplates]
+  );
   const matchedNativeTemplate =
     activeNativeTemplate && activeNativeTemplate.id === activeStyle.id
       ? activeNativeTemplate

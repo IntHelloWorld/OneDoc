@@ -2,14 +2,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { computeTemplateUpgradeBanner } from "../services/styleHelpers";
-import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
+import type {
+  DotxTemplateEntry,
+  SaveAsTemplateRequest,
+  StyleProfile,
+} from "../../types/style";
 
 const mockBridge = vi.hoisted(() => ({
   isTauri: true,
   dotxList: [] as DotxTemplateEntry[],
   exportDocxCalls: [] as unknown[][],
   updateModeCalls: [] as { id: string; mode: string }[],
-  saveInstalledStyleCalls: [] as StyleProfile[],
+  saveDocumentAsDotxCalls: [] as SaveAsTemplateRequest[],
   installEmbeddedDotxCalls: [] as { odPath: string; overwrite?: boolean }[],
 }));
 
@@ -18,13 +22,29 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
   return {
     ...actual,
     isTauriRuntime: () => mockBridge.isTauri,
-    listInstalledStyles: vi.fn(async () => []),
-    saveInstalledStyle: vi.fn(async (profile: StyleProfile) => {
-      mockBridge.saveInstalledStyleCalls.push(profile);
-      return profile;
-    }),
-    migrateLegacyStyles: vi.fn(async () => []),
     listDotxTemplates: vi.fn(async () => mockBridge.dotxList),
+    saveDocumentAsDotxTemplate: vi.fn(async (req: SaveAsTemplateRequest) => {
+      mockBridge.saveDocumentAsDotxCalls.push(req);
+      const savedProfile = cloneStyleProfile(req.styleProfile);
+      savedProfile.id = "tpl-saved-from-od";
+      const entry: DotxTemplateEntry = {
+        id: savedProfile.id,
+        name: req.name,
+        description: req.description ?? "",
+        category: req.category,
+        shellHash: "hash-saved-od",
+        sourceKind: "external_dotx",
+        profile: savedProfile,
+        roleMap: {},
+        fonts: [],
+        warnings: [],
+      };
+      mockBridge.dotxList = [
+        ...mockBridge.dotxList.filter((d) => d.id !== entry.id),
+        entry,
+      ];
+      return entry;
+    }),
     installEmbeddedDotxFromOd: vi.fn(async (odPath: string, overwrite?: boolean) => {
       mockBridge.installEmbeddedDotxCalls.push({ odPath, overwrite });
       const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
@@ -142,7 +162,7 @@ describe("useAppStore .dotx NativeShell binding, double-numbering, and shellHash
     mockBridge.dotxList = [];
     mockBridge.exportDocxCalls = [];
     mockBridge.updateModeCalls = [];
-    mockBridge.saveInstalledStyleCalls = [];
+    mockBridge.saveDocumentAsDotxCalls = [];
     mockBridge.installEmbeddedDotxCalls = [];
     useAppStore.setState(INITIAL_STATE, true);
   });
@@ -212,7 +232,7 @@ describe("useAppStore .dotx NativeShell binding, double-numbering, and shellHash
     expect(drifted?.conflicts).toEqual([]);
   });
 
-  it("installEmbeddedTemplate installs .dotx into templates library without creating duplicate .ods", async () => {
+  it("installEmbeddedTemplate installs .dotx into templates library via installEmbeddedDotxFromOd or saveDocumentAsDotxTemplate", async () => {
     const embProfile: StyleProfile = {
       ...cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]),
       id: "tpl-embedded-1",
@@ -237,10 +257,52 @@ describe("useAppStore .dotx NativeShell binding, double-numbering, and shellHash
     expect(mockBridge.installEmbeddedDotxCalls).toEqual([
       { odPath: "/ws/embedded.od", overwrite: true },
     ]);
-    expect(mockBridge.saveInstalledStyleCalls).toHaveLength(0);
-    expect(useAppStore.getState().customStyles).toHaveLength(0);
+    expect(mockBridge.saveDocumentAsDotxCalls).toHaveLength(0);
     expect(useAppStore.getState().dotxTemplates.map((d) => d.id)).toEqual([
       "tpl-embedded-1",
     ]);
+
+    // Non-native embedded style snapshot falls back to saveDocumentAsDotxTemplate
+    const styleOnlyProfile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    styleOnlyProfile.id = "custom-embedded-style";
+    styleOnlyProfile.name = "纯样式内嵌快照";
+    styleOnlyProfile.category = "custom";
+    useAppStore.setState({
+      activeFileKind: "od",
+      activeFilePath: "/ws/style-only.od",
+      templateSnapshot: styleOnlyProfile,
+      effectiveStyle: styleOnlyProfile,
+      activeStyleId: styleOnlyProfile.id,
+      activeNativeTemplate: null,
+    });
+
+    const res2 = await useAppStore.getState().installEmbeddedTemplate();
+    expect(res2?.id).toBe("tpl-saved-from-od");
+    expect(mockBridge.saveDocumentAsDotxCalls).toHaveLength(1);
+    expect(useAppStore.getState().dotxTemplates.map((d) => d.id)).toEqual([
+      "tpl-embedded-1",
+      "tpl-saved-from-od",
+    ]);
+  });
+
+  it("switchDocumentTemplate matches any dotxTemplates entry regardless of sourceKind", () => {
+    const savedProf: StyleProfile = {
+      ...cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]),
+      id: "tpl-saved-seed",
+      name: "自建模板",
+    };
+    const savedEntry = makeEntry({
+      id: savedProf.id,
+      name: savedProf.name,
+      sourceKind: "onedoc_saved",
+      profile: savedProf,
+    });
+    useAppStore.setState({
+      dotxTemplates: [savedEntry],
+    });
+
+    useAppStore.getState().switchDocumentTemplate("tpl-saved-seed");
+    expect(useAppStore.getState().activeStyleId).toBe("tpl-saved-seed");
+    expect(useAppStore.getState().activeNativeTemplate?.id).toBe("tpl-saved-seed");
   });
 });

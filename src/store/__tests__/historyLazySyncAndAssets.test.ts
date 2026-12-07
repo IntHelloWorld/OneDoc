@@ -22,10 +22,10 @@ const writeOdCalls: Array<{
 
 vi.mock("../../lib/tauri", () => ({
   isTauriRuntime: () => true,
-  listInstalledStyles: vi.fn(async () => []),
-  saveInstalledStyle: vi.fn(async (p) => p),
-  deleteInstalledStyle: vi.fn(async () => true),
-  migrateLegacyStyles: vi.fn(async () => []),
+  listDotxTemplates: vi.fn(async () => []),
+  saveDocumentAsDotxTemplate: vi.fn(async () => {
+    throw new Error("unused");
+  }),
   scanWorkspace: vi.fn(async () => []),
   readOdFile: vi.fn(async (p: string) => {
     const found = diskOd.get(p);
@@ -107,8 +107,7 @@ vi.mock("../../lib/tauri", () => ({
   pickSaveOdPath: vi.fn(async () => null),
   pickWorkspaceFolder: vi.fn(async () => null),
   pickDocxFile: vi.fn(async () => null),
-  pickImportOdsFile: vi.fn(async () => null),
-  pickExportOdsPath: vi.fn(async () => null),
+  pickImportDotxFile: vi.fn(async () => null),
   pickSaveDocxPath: vi.fn(async () => null),
   pickSavePdfPath: vi.fn(async () => null),
   createSampleWorkspace: vi.fn(async () => ""),
@@ -124,10 +123,6 @@ vi.mock("../../lib/tauri", () => ({
   importDocxToAstWithMapping: vi.fn(async () => {
     throw new Error("unused");
   }),
-  importStyleOds: vi.fn(async () => {
-    throw new Error("unused");
-  }),
-  exportStyleOds: vi.fn(async () => ""),
   checkInstalledFonts: vi.fn(async () => []),
   exportDocx: vi.fn(async () => ""),
   exportDocxRedline: vi.fn(async () => ""),

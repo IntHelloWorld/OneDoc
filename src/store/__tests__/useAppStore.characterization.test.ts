@@ -14,7 +14,12 @@ import type {
   OdSaveResult,
   RecoveryDraft,
 } from "../../types/document";
-import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type {
+  DocStyleOverrides,
+  DotxTemplateEntry,
+  SaveAsTemplateRequest,
+  StyleProfile,
+} from "../../types/style";
 import type { FileTreeNode } from "../../types/workspace";
 
 interface StoreBridgeMock {
@@ -37,7 +42,7 @@ interface StoreBridgeMock {
     author?: string;
     odPath?: string | null;
   }>;
-  savedInstalledStyles: StyleProfile[];
+  savedTemplateRequests: SaveAsTemplateRequest[];
   switchedDocSessions: string[];
   recoveryDrafts: Map<string, RecoveryDraft>;
 }
@@ -56,7 +61,7 @@ const bridge: StoreBridgeMock = {
   writeOdCalls: [],
   exportPdfCalls: [],
   exportDocxRedlineCalls: [],
-  savedInstalledStyles: [],
+  savedTemplateRequests: [],
   switchedDocSessions: [],
   recoveryDrafts: new Map(),
 };
@@ -67,7 +72,7 @@ function resetStoreBridge(): void {
   bridge.writeOdCalls = [];
   bridge.exportPdfCalls = [];
   bridge.exportDocxRedlineCalls = [];
-  bridge.savedInstalledStyles = [];
+  bridge.savedTemplateRequests = [];
   bridge.switchedDocSessions = [];
   bridge.recoveryDrafts.clear();
 }
@@ -149,11 +154,24 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
         };
       }
     ),
-    saveInstalledStyle: vi.fn(async (profile: StyleProfile): Promise<StyleProfile> => {
-      const cloned = cloneStyleProfile(profile);
-      bridge.savedInstalledStyles.push(cloned);
-      return cloned;
-    }),
+    saveDocumentAsDotxTemplate: vi.fn(
+      async (request: SaveAsTemplateRequest): Promise<DotxTemplateEntry> => {
+        bridge.savedTemplateRequests.push(request);
+        const cloned = cloneStyleProfile(request.styleProfile);
+        return {
+          id: cloned.id,
+          name: request.name,
+          description: request.description ?? "",
+          category: request.category,
+          shellHash: "mock-shell-hash",
+          sourceKind: "external_dotx",
+          profile: cloned,
+          roleMap: {},
+          fonts: [],
+          warnings: [],
+        };
+      }
+    ),
     exportPdf: vi.fn(
       async (
         _doc: DocDocument,
@@ -180,8 +198,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
         return outputPath;
       }
     ),
-    listInstalledStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
-    migrateLegacyStyles: vi.fn(async (): Promise<StyleProfile[]> => []),
+    listDotxTemplates: vi.fn(async (): Promise<DotxTemplateEntry[]> => []),
     saveRecoveryDraft: vi.fn(async (draft: RecoveryDraft): Promise<RecoveryDraft> => {
       const stored: RecoveryDraft = { ...draft };
       const key = stored.path?.trim()
@@ -709,9 +726,11 @@ describe("useAppStore P0 characterization suite", () => {
     reserved.category = "custom";
 
     await useAppStore.getState().saveStyleProfile(reserved);
-    expect(bridge.savedInstalledStyles).toHaveLength(1);
-    expect(bridge.savedInstalledStyles[0].id.toUpperCase()).not.toBe("CON");
-    expect(bridge.savedInstalledStyles[0].id).toBe("custom-con");
+    expect(bridge.savedTemplateRequests).toHaveLength(1);
+    expect(
+      bridge.savedTemplateRequests[0].styleProfile.id.toUpperCase()
+    ).not.toBe("CON");
+    expect(bridge.savedTemplateRequests[0].styleProfile.id).toBe("custom-con");
 
     const longCustom = getPreset("gov-gbt9704");
     longCustom.id = "x".repeat(120);
@@ -719,7 +738,7 @@ describe("useAppStore P0 characterization suite", () => {
     longCustom.category = "custom";
 
     await useAppStore.getState().saveStyleProfile(longCustom);
-    expect(bridge.savedInstalledStyles[1].id).toHaveLength(120);
+    expect(bridge.savedTemplateRequests[1].styleProfile.id).toHaveLength(120);
   });
 
   it("forwards active .od path to exportPdf and exportDocxRedline (OD-3 B)", async () => {

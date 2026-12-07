@@ -63,7 +63,7 @@ describe("scripts/verify-docs.mjs", () => {
       {
         "AGENTS.md": "# Charter\n50 Tauri commands and 13 Agent tools.\n",
         "docs/specs/STYLE_AND_OOXML.md": [
-          "Primary style storage lives in `<app_data_dir>/styles/*.ods`.",
+          "Primary template storage lives in `<app_data_dir>/templates/*.dotx` (`.odtpl` exchange).",
           "Legacy workspace style folders are read once during migration.",
           "`modern-report` defaults to `numbering.enabled = false` (`schemeId: \"none\"`).",
           "`ProviderMode` supports `oauth`, `apikey`, and `custom`.",

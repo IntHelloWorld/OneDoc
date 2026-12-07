@@ -89,7 +89,7 @@ export async function subscribeAppWindowMaximized(
 
 function formatSaveDefaultPath(
   defaultName: string,
-  ext: ".docx" | ".pdf" | ".ods" | ".od"
+  ext: ".docx" | ".pdf" | ".odtpl" | ".od"
 ): string {
   const trimmed = defaultName.trim();
   const hasDir = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(trimmed);
@@ -145,28 +145,6 @@ export async function pickImageFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
-export async function pickImportOdsFile(): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await open({
-    multiple: false,
-    title: "导入 OneDoc 样式模板 (.ods)",
-    filters: [{ name: "OneDoc 样式模板", extensions: ["ods"] }],
-  });
-  return typeof selected === "string" ? selected : null;
-}
-
-export async function pickExportOdsPath(
-  defaultName: string
-): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await save({
-    title: "导出 OneDoc 样式模板 (.ods)",
-    defaultPath: formatSaveDefaultPath(defaultName, ".ods"),
-    filters: [{ name: "OneDoc 样式模板", extensions: ["ods"] }],
-  });
-  return typeof selected === "string" ? selected : null;
-}
-
 export async function pickSaveOdPath(
   defaultName: string
 ): Promise<string | null> {
@@ -207,8 +185,13 @@ export async function pickImportDotxFile(): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const selected = await open({
     multiple: false,
-    title: "导入 Word 原生母版 (.dotx/.docx/.doc/.dot)",
-    filters: [{ name: "Word 模板 / 文档", extensions: ["dotx", "docx", "doc", "dot"] }],
+    title: "导入模板 (.odtpl/.dotx/.docx/.doc/.dot)",
+    filters: [
+      {
+        name: "OneDoc / Word 模板",
+        extensions: ["odtpl", "dotx", "docx", "doc", "dot"],
+      },
+    ],
   });
   return typeof selected === "string" ? selected : null;
 }

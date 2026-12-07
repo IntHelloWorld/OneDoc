@@ -50,7 +50,6 @@ import { useStyleStudioActions } from "./useStyleStudioActions";
 export function useStyleStudioDraft() {
   const setOpen = useAppStore((s) => s.setStyleStudioOpen);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
-  const customStyles = useAppStore((s) => s.customStyles);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
   const pendingDoubleNumbering = useAppStore((s) => s.pendingDoubleNumbering);
@@ -87,7 +86,7 @@ export function useStyleStudioDraft() {
   >(null);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [pendingSubmitAction, setPendingSubmitAction] = useState<
-    "apply_doc" | "save_ods" | null
+    "apply_doc" | "save_template" | null
   >(null);
 
   const lastActiveSchemeRef = useRef<HeadingNumberingSchemeId>(
@@ -123,27 +122,27 @@ export function useStyleStudioDraft() {
   };
 
   // If user ran DOCX extraction from inside StyleStudioModal and confirmed it in StyleRoleMappingModal,
-  // load the newly installed .ods into the modal draft preview (still without mutating main doc).
+  // load the newly installed template into the modal draft preview (still without mutating main doc).
   useEffect(() => {
     const prevMode = prevAnalysisModeRef.current;
     const curMode = pendingStyleAnalysis?.mode ?? null;
     if (curMode === "extract" && prevMode !== "extract") {
       customIdsBeforeExtractRef.current = new Set(
-        customStyles.map((s) => s.id)
+        dotxTemplates.map((d) => d.id)
       );
     } else if (prevMode === "extract" && curMode === null) {
-      const added = customStyles.find(
-        (s) => !customIdsBeforeExtractRef.current.has(s.id)
+      const added = dotxTemplates.find(
+        (d) => !customIdsBeforeExtractRef.current.has(d.id)
       );
       if (added) {
-        syncModalDraftSelection(added, added, {
+        syncModalDraftSelection(added.profile, added.profile, {
           isNew: false,
           switchedId: added.id,
         });
       }
     }
     prevAnalysisModeRef.current = curMode;
-  }, [pendingStyleAnalysis, customStyles]);
+  }, [pendingStyleAnalysis, dotxTemplates]);
 
   const templateColors = useMemo(
     () => collectDraftTemplateColors(draft),
@@ -230,16 +229,16 @@ export function useStyleStudioDraft() {
   const isBuiltinBase = BUILTIN_STYLE_PRESETS.some(
     (b) => b.id === baseTemplate.id
   );
-  const isInstalledCustomBase = customStyles.some(
-    (s) => s.id === baseTemplate.id
+  const isInstalledCustomBase = dotxTemplates.some(
+    (d) => d.id === baseTemplate.id
   );
   const isInstalledCustomDraft =
-    !isNewDraft && customStyles.some((s) => s.id === draft.id);
+    !isNewDraft && dotxTemplates.some((d) => d.id === draft.id);
   const isBuiltinDraft =
     !isNewDraft && BUILTIN_STYLE_PRESETS.some((b) => b.id === draft.id);
   const hasEmbeddedSnapshotOnly =
     !BUILTIN_STYLE_PRESETS.some((b) => b.id === templateSnapshot.id) &&
-    !customStyles.some((s) => s.id === templateSnapshot.id);
+    !dotxTemplates.some((d) => d.id === templateSnapshot.id);
   const isPreviewingDifferentTemplate =
     switchedTemplateId !== null && switchedTemplateId !== templateSnapshot.id;
   const hasMetadataEdits =
@@ -257,9 +256,7 @@ export function useStyleStudioDraft() {
     if (activeNativeTemplate && activeNativeTemplate.id === draft.id) {
       return activeNativeTemplate;
     }
-    const byId = dotxTemplates.find(
-      (d) => d.id === draft.id && d.sourceKind === "external_dotx"
-    );
+    const byId = dotxTemplates.find((d) => d.id === draft.id);
     if (byId) return byId;
     return null;
   }, [dotxTemplates, activeNativeTemplate, draft.id]);
@@ -441,7 +438,6 @@ export function useStyleStudioDraft() {
   return {
     setOpen,
     templateSnapshot,
-    customStyles,
     dotxTemplates,
     pendingDoubleNumbering,
     resolveDoubleNumberingChoice,

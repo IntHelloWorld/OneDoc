@@ -473,23 +473,7 @@ test("Nit (REAL useAppStore): recovery timer validates docId + path + editRevisi
   );
   assert.equal(retargetedDraft.xml, brokenDuringSaveAs);
 
-  // 4. loadWorkspace does NOT silently swallow migration or refreshAgentSessions failures
-  resetStoreHarness();
-  bridgeState.scanWorkspace = async () => [
-    makeFileNode("a.md", "/ws/err/a.md", "a.md", "md"),
-  ];
-  bridgeState.migrateLegacyStyles = async () => {
-    throw new Error("disk full during migration");
-  };
-  await useAppStore.getState().loadWorkspace("/ws/err");
-  assert.equal(useAppStore.getState().toast?.type, "error");
-  assert.match(useAppStore.getState().toast?.text ?? "", /迁移失败/);
-  assert.equal(
-    memoryStorage.getItem("onedoc.migratedStyleWorkspaces.v1"),
-    null,
-    "failed migration must NOT mark workspace as migrated"
-  );
-
+  // 4. loadWorkspace does NOT silently swallow refreshAgentSessions failures
   resetStoreHarness();
   bridgeState.scanWorkspace = async () => [
     makeFileNode("a.md", "/ws/err2/a.md", "a.md", "md"),

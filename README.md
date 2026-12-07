@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-**A Desktop Agent Harness for Document Engineering (Cursor for Documents)** — Decouples semantic document content (`.od` / ODXML) from Word layout contracts (`StyleProfile` / `.ods`), enabling AI Agents to focus on structured authoring while a pure-Rust deterministic OOXML engine compiles accurate `.docx` formatting locally.
+**A Desktop Agent Harness for Document Engineering (Cursor for Documents)** — Decouples semantic document content (`.od` / ODXML) from Word layout contracts (`StyleProfile` / `.odtpl`), enabling AI Agents to focus on structured authoring while a pure-Rust deterministic OOXML engine compiles accurate `.docx` formatting locally.
 
 ---
 
@@ -11,7 +11,7 @@
 - **Semantic `.od` Container & Multi-Format Workspace**: Manage `.od` ZIP semantic packages (`doc.xml`, embedded style snapshot, document-scoped RFC 6901 overrides, and deduplicated `assets/*`) alongside `.docx`, `.pdf`, `.md`, `.txt`, and `.json` reference files with live `notify` directory watching and cross-format full-text search.
 - **Declarative Style Contracts & Visual Style Studio**:
   - Ships with 4 built-in presets: `modern-report` (technical/business report), `gov-gbt9704` (Chinese official document GB/T 9704), `academic-thesis` (academic paper), and `bid-proposal` (commercial/tender proposal).
-  - Global `<app_data_dir>/styles/*.ods` template library paired with document-scoped RFC 6901 overrides for clean template isolation and non-destructive upgrade conflict detection, plus an isomorphic Rust/TypeScript multi-level heading numbering engine with unnumbered heading propagation and cross-reference checks.
+  - Unified `<app_data_dir>/templates/*.dotx` (`.odtpl`) template library paired with document-scoped RFC 6901 overrides for clean template isolation and non-destructive upgrade conflict detection, plus an isomorphic Rust/TypeScript multi-level heading numbering engine with unnumbered heading propagation and cross-reference checks.
 - **Three-Channel Live Preview & High-Fidelity Export**:
   - **Fast Channel**: Millimeter-scaled AST-to-CSS paper canvas with 60fps live style tuning, inline block editing, and red/green Diff review.
   - **Live True-DOCX Channel**: On-demand in-memory `.docx` compilation in Rust rendered via double-buffered `docx-preview` for exact pagination and Word field-code verification.
@@ -85,5 +85,5 @@ All engineering documentation is maintained in English as the repository's Singl
 - **[System Architecture (OVERVIEW.md)](./docs/architecture/OVERVIEW.md)** & **[Frontend & State (FRONTEND_AND_STATE.md)](./docs/architecture/FRONTEND_AND_STATE.md)** — Layered topology, module boundaries, persistence layout, and render isolation.
 - **[Specifications (docs/specs/)](./docs/INDEX.md)** — [OD Format & ODXML](./docs/specs/OD_FORMAT_AND_ODXML.md), [Style & OOXML](./docs/specs/STYLE_AND_OOXML.md), [IPC & Sidecar RPC](./docs/specs/IPC_AND_SIDECAR_RPC.md), and [Agent Tools & Linter](./docs/specs/AGENT_TOOLS_AND_LINTER.md).
 - **[Development & Testing](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[Extending OneDoc](./docs/guides/EXTENDING_ONEDOC.md)** — Environment setup, test matrix, 12-step desktop smoke checklist, and extension recipes.
-- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines (`ADR-0001`–`ADR-0010`).
+- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines (`ADR-0001`–`ADR-0011`).
 - **[README (简体中文)](./README.zh-CN.md)** — Chinese product overview and quick start.

@@ -67,7 +67,6 @@ export function StyleRoleMappingModal() {
   const confirmExtractStyleWithMapping = useAppStore(
     (s) => s.confirmExtractStyleWithMapping
   );
-  const saveStyleProfile = useAppStore((s) => s.saveStyleProfile);
   const convertDocxToOd = useAppStore((s) => s.convertDocxToOd);
   const showToast = useAppStore((s) => s.showToast);
 
@@ -76,7 +75,6 @@ export function StyleRoleMappingModal() {
   );
   const [templateName, setTemplateName] = useState("");
   const [outputName, setOutputName] = useState("");
-  const [alsoInstallTemplate, setAlsoInstallTemplate] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -96,7 +94,6 @@ export function StyleRoleMappingModal() {
     setRoleSelections(initialMap);
     setTemplateName(pending.analysis.profile.name || `${stem} (范文提取)`);
     setOutputName(hintedOutput || stem);
-    setAlsoInstallTemplate(true);
     setSubmitting(false);
     setSubmitError(null);
   }, [pending, consumePendingConvertOutputHint]);
@@ -147,7 +144,7 @@ export function StyleRoleMappingModal() {
         buildOverrideMapping()
       );
       if (!saved) {
-        setSubmitError("安装 .ods 样式模板未完成，请检查模板参数或重试。");
+        setSubmitError("安装样式模板未完成，请检查模板参数或重试。");
       }
     } catch (e) {
       setSubmitError(String(e));
@@ -173,7 +170,7 @@ export function StyleRoleMappingModal() {
         mapped.name ||
         `${cleanOutput.replace(/\.od$/i, "")} (范文提取)`;
 
-      let targetProfile: StyleProfile = {
+      const targetProfile: StyleProfile = {
         ...cloneStyleProfile(mapped),
         schemaVersion: CURRENT_STYLE_SCHEMA_VERSION,
         id: mapped.id?.trim() || `custom-${Date.now().toString(36)}`,
@@ -186,20 +183,6 @@ export function StyleRoleMappingModal() {
         setSubmitError(`提取样式校验失败：${validationErr}`);
         showToast("error", `提取样式校验失败：${validationErr}`);
         return;
-      }
-
-      if (alsoInstallTemplate) {
-        const saved = await saveStyleProfile(targetProfile);
-        if (!saved) {
-          const errToast = useAppStore.getState().toast;
-          setSubmitError(
-            errToast?.type === "error"
-              ? errToast.text
-              : "保存本机样式模板 (.ods) 失败"
-          );
-          return;
-        }
-        targetProfile = saved;
       }
 
       const outPath = await convertDocxToOd(
@@ -241,7 +224,7 @@ export function StyleRoleMappingModal() {
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-semibold text-[#0F172A]">
                   {mode === "extract"
-                    ? "确认样式角色映射 · 提取为 .ods 模板"
+                    ? "确认样式角色映射 · 提取为模板"
                     : "确认样式角色映射 · 生成 .od 文档"}
                 </h2>
                 <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#EEF1F5] text-[#475569] tabular-nums">
@@ -468,7 +451,7 @@ export function StyleRoleMappingModal() {
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div className="flex-1 min-w-0">
                 <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                  安装后的 .ods 模板名称
+                  安装后的模板名称
                 </label>
                 <input
                   type="text"
@@ -501,7 +484,7 @@ export function StyleRoleMappingModal() {
                     <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                   )}
                   <span>
-                    {submitting ? "正在安装模板..." : "确认并安装为 .ods 模板"}
+                    {submitting ? "正在安装模板..." : "确认并安装为模板"}
                   </span>
                 </button>
               </div>
@@ -530,9 +513,7 @@ export function StyleRoleMappingModal() {
 
                 <div>
                   <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                    {alsoInstallTemplate
-                      ? "同步安装的 .ods 模板名称"
-                      : "内嵌样式快照名称"}
+                    内嵌样式快照名称
                   </label>
                   <input
                     type="text"
@@ -545,20 +526,8 @@ export function StyleRoleMappingModal() {
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 text-xs text-[#475569] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    disabled={submitting}
-                    checked={alsoInstallTemplate}
-                    onChange={(e) => setAlsoInstallTemplate(e.target.checked)}
-                    className="rounded accent-[#2563EB] cursor-pointer"
-                  />
-                  <span>同时将此样式安装到本机 .ods 模板库</span>
-                </label>
-
-                <div className="flex items-center justify-end gap-2 shrink-0">
-                  <button
+              <div className="flex items-center justify-end gap-2">
+                <button
                     type="button"
                     disabled={submitting}
                     onClick={() => clearPendingStyleAnalysis()}
@@ -577,11 +546,10 @@ export function StyleRoleMappingModal() {
                     ) : (
                       <FileOutput className="w-3.5 h-3.5" strokeWidth={1.5} />
                     )}
-                    <span>
-                      {submitting ? "正在生成 .od..." : "确认映射并生成 .od"}
-                    </span>
-                  </button>
-                </div>
+                  <span>
+                    {submitting ? "正在生成 .od..." : "确认映射并生成 .od"}
+                  </span>
+                </button>
               </div>
             </div>
           )}

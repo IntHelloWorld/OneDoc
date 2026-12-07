@@ -60,7 +60,6 @@ export const bridgeState = {
     throw new Error("importDocxToAstWithMapping not configured");
   },
   exportDocx: async (_doc, _style, outputPath) => outputPath,
-  migrateLegacyStyles: async () => [],
   refreshAgentSessions: async () => {},
   switchDocumentSessionCalls: [],
   recoveryDrafts: new Map(),
@@ -163,7 +162,6 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const checkInstalledFonts = async () => [];
             export const compileOdPreviewBase64 = async () => "";
             export const createSampleWorkspace = async () => "";
-            export const deleteInstalledStyle = async () => false;
             export const listDotxTemplates = async () => [];
             export const importDotxTemplate = async () => { throw new Error("unused"); };
             export const deleteDotxTemplate = async () => false;
@@ -178,20 +176,13 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const exportDocx = (...args) => b().exportDocx(...args);
             export const exportDocxRedline = async () => "";
             export const exportPdf = async () => ({ ok: false, message: "unused" });
-            export const exportStyleOds = async () => "";
             export const extractDocxStyleProfile = async () => { throw new Error("unused"); };
             export const importDocxToAstWithMapping = (...args) => b().importDocxToAstWithMapping(...args);
-            export const importStyleOds = async () => { throw new Error("unused"); };
-            export const listInstalledStyles = async () => [];
-            export const migrateLegacyStyles = (...args) => b().migrateLegacyStyles(...args);
             export const pickDocxFile = async () => null;
             export const pickImportDotxFile = async () => null;
-            export const pickExportOdsPath = async () => null;
-            export const pickImportOdsFile = async () => null;
             export const pickSaveDocxPath = async () => null;
             export const pickSavePdfPath = async () => null;
             export const pickWorkspaceFolder = async () => null;
-            export const saveInstalledStyle = async (p) => p;
             export const saveRecoveryDraft = (...args) => b().saveRecoveryDraft(...args);
             export const loadRecoveryDraft = (...args) => b().loadRecoveryDraft(...args);
             export const clearRecoveryDraft = (...args) => b().clearRecoveryDraft(...args);
@@ -344,7 +335,6 @@ export function resetStoreHarness() {
     throw new Error("importDocxToAstWithMapping not configured");
   };
   bridgeState.exportDocx = async (_doc, _style, outputPath) => outputPath;
-  bridgeState.migrateLegacyStyles = async () => [];
   bridgeState.refreshAgentSessions = async () => {};
   bridgeState.switchDocumentSessionCalls = [];
   bridgeState.recoveryDrafts.clear();

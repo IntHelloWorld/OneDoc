@@ -9,14 +9,12 @@ export interface StyleTemplateSidebarProps {
   overrideCount: number;
   hasEmbeddedSnapshotOnly: boolean;
   templateSnapshot: StyleProfile;
-  customStyles: StyleProfile[];
   dotxTemplates: DotxTemplateEntry[];
   baseTemplate: StyleProfile;
   isNewDraft: boolean;
   switchedTemplateId: string | null;
   deletingId: string | null;
   onSelectProfile: (p: StyleProfile, isLibraryTemplate: boolean) => void;
-  onDeleteCustomStyle: (styleId: string) => void;
   onDeleteDotxTemplate: (templateId: string) => void;
 }
 
@@ -33,19 +31,14 @@ export function StyleTemplateSidebar({
   overrideCount,
   hasEmbeddedSnapshotOnly,
   templateSnapshot,
-  customStyles,
   dotxTemplates,
   baseTemplate,
   isNewDraft,
   switchedTemplateId,
   deletingId,
   onSelectProfile,
-  onDeleteCustomStyle,
   onDeleteDotxTemplate,
 }: StyleTemplateSidebarProps) {
-  const nativeDotxTemplates = dotxTemplates.filter(
-    (d) => d.sourceKind === "external_dotx"
-  );
   const renderStyleItem = (
     st: StyleProfile,
     opts: {
@@ -126,13 +119,9 @@ export function StyleTemplateSidebar({
               disabled={isDeleting}
               onClick={(e) => {
                 e.stopPropagation();
-                (opts.onDeleteOverride ?? onDeleteCustomStyle)(st.id);
+                (opts.onDeleteOverride ?? onDeleteDotxTemplate)(st.id);
               }}
-              title={
-                opts.onDeleteOverride
-                  ? "从本机删除该 .dotx 原生母版"
-                  : "从本机模板库删除 (.ods)"
-              }
+              title="从本机模板库删除该模板"
               aria-label={`删除 ${st.name}`}
               className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-[#94A3B8] hover:text-[#C2253A] hover:bg-[#FDECEE] disabled:opacity-50 transition-all duration-150 cursor-pointer shrink-0"
             >
@@ -212,39 +201,26 @@ export function StyleTemplateSidebar({
 
         <div className="space-y-0.5">
           <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
-            自定义模板 (.ods) ({customStyles.length})
+            本机模板库 ({dotxTemplates.length})
           </div>
-          {customStyles.length > 0 ? (
-            customStyles.map((st) =>
-              renderStyleItem(st, {
+          {dotxTemplates.length > 0 ? (
+            dotxTemplates.map((d) => {
+              const isNativeShell =
+                d.sourceKind === "external_dotx" ||
+                Boolean(d.slotMeta?.hasPrefix || d.slotMeta?.hasSuffix);
+              return renderStyleItem(d.profile, {
                 custom: true,
                 isLibraryTemplate: true,
-              })
-            )
-          ) : (
-            <div className="px-2.5 py-2.5 rounded-lg bg-[#F2F4F7]/75 text-[11px] text-[#64748B] leading-relaxed">
-              暂无自定义 .ods 模板，可点击顶部「导入 .ods」或「从 .docx 范文提取」添加。
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-0.5">
-          <div className="px-2 pb-1 text-[11px] font-medium text-[#94A3B8]">
-            Word 原生母版 (.dotx) ({nativeDotxTemplates.length})
-          </div>
-          {nativeDotxTemplates.length > 0 ? (
-            nativeDotxTemplates.map((d) =>
-              renderStyleItem(d.profile, {
-                custom: true,
-                isLibraryTemplate: true,
-                isDotxLocked: true,
-                subtitleOverride: `Word 原生母版 · ${d.profile.typography.body.fontZh} ${d.profile.typography.body.sizePt}pt`,
+                isDotxLocked: isNativeShell,
+                subtitleOverride: isNativeShell
+                  ? `Word 原生母版 · ${d.profile.typography.body.fontZh} ${d.profile.typography.body.sizePt}pt`
+                  : `${d.profile.typography.body.fontZh} · ${d.profile.typography.body.sizePt}pt`,
                 onDeleteOverride: onDeleteDotxTemplate,
-              })
-            )
+              });
+            })
           ) : (
             <div className="px-2.5 py-2.5 rounded-lg bg-[#F2F4F7]/75 text-[11px] text-[#64748B] leading-relaxed">
-              暂未导入外部 .dotx 母版；点击顶部「导入 .dotx 母版」可完整保留单位公文红头、Logo 页眉与原生多级编号。
+              暂无本机模板，可点击顶部「导入模板」(.odtpl/.dotx/.docx/.doc/.dot) 或「从 .docx 范文提取」添加。
             </div>
           )}
         </div>

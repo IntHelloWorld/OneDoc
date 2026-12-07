@@ -1,6 +1,5 @@
 import {
   CopyPlus,
-  Download,
   FileUp,
   FolderInput,
   Layers,
@@ -18,13 +17,9 @@ export interface StyleStudioHeaderProps {
   overrideCount: number;
   overrideTooltip: string;
   isPreviewingDifferentTemplate: boolean;
-  importingOds: boolean;
   importingDotx: boolean;
-  exportingOds: boolean;
   analyzingDocx: boolean;
-  onImportOds: () => void;
   onImportDotx: () => void;
-  onExportOds: () => void;
   onAnalyzeDocx: () => void;
   onCreateBlankCustom: () => void;
   onClose: () => void;
@@ -35,13 +30,9 @@ export function StyleStudioHeader({
   overrideCount,
   overrideTooltip,
   isPreviewingDifferentTemplate,
-  importingOds,
   importingDotx,
-  exportingOds,
   analyzingDocx,
-  onImportOds,
   onImportDotx,
-  onExportOds,
   onAnalyzeDocx,
   onCreateBlankCustom,
   onClose,
@@ -88,23 +79,9 @@ export function StyleStudioHeader({
       <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
         <button
           type="button"
-          disabled={importingOds}
-          onClick={onImportOds}
-          title="导入本地 .ods 样式模板到本机模板库"
-          className={`${UI_BTN_SECONDARY_CLS} px-2.5`}
-        >
-          {importingOds ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#64748B]" strokeWidth={1.5} />
-          ) : (
-            <FolderInput className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.5} />
-          )}
-          <span>导入 .ods</span>
-        </button>
-        <button
-          type="button"
           disabled={importingDotx}
           onClick={onImportDotx}
-          title="导入 Word 原生模板 (.dotx) 作为原生出版母版壳体"
+          title="导入模板 (.odtpl/.dotx/.docx/.doc/.dot) 到本机模板库"
           className={`${UI_BTN_SECONDARY_CLS} px-2.5`}
         >
           {importingDotx ? (
@@ -112,27 +89,13 @@ export function StyleStudioHeader({
           ) : (
             <FolderInput className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
           )}
-          <span>导入 .dotx 母版</span>
-        </button>
-        <button
-          type="button"
-          disabled={exportingOds}
-          onClick={onExportOds}
-          title="将当前草稿样式导出为 .ods 文件"
-          className={`${UI_BTN_SECONDARY_CLS} px-2.5`}
-        >
-          {exportingOds ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#64748B]" strokeWidth={1.5} />
-          ) : (
-            <Download className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.5} />
-          )}
-          <span>导出 .ods</span>
+          <span>导入模板</span>
         </button>
         <button
           type="button"
           onClick={onAnalyzeDocx}
           disabled={analyzingDocx}
-          title="选择任意外部 .docx 范文，通过统计聚类与人工角色映射提取为 .ods 模板"
+          title="选择任意外部 .docx 范文，通过统计聚类与人工角色映射提取为模板"
           className={`${UI_BTN_SOFT_COBALT_CLS} px-2.5`}
         >
           {analyzingDocx ? (

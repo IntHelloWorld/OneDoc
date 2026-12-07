@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-**面向文档工程的桌面端 Agent Harness（文档领域的 Cursor）** —— 将“内容语义（`.od` / ODXML）”与“Word 版式样式（`StyleProfile` / `.ods`）”彻底解耦，让 AI Agent 专注于高纯度结构化写作，排版版式交由纯 Rust 确定性 OOXML 引擎精准编译。
+**面向文档工程的桌面端 Agent Harness（文档领域的 Cursor）** —— 将“内容语义（`.od` / ODXML）”与“Word 版式样式（`StyleProfile` / `.odtpl`）”彻底解耦，让 AI Agent 专注于高纯度结构化写作，排版版式交由纯 Rust 确定性 OOXML 引擎精准编译。
 
 ---
 
@@ -11,7 +11,7 @@
 - **纯源语义文档容器（`.od`）与多格式本地工作区**：在同一桌面工作台内管理 `.od`（ZIP 语义文档包，含 `doc.xml`、样式快照、RFC 6901 文档级覆写与去重内嵌 `assets/*`）、`.docx`、`.pdf`、`.md`、`.txt` / `.json`，内置 `notify` 实时目录监听与跨格式全文检索。
 - **声明式样式契约与样式工作室**：
   - 内置 4 套行业与国标预置规范：`modern-report`（现代技术/商业报告）、`gov-gbt9704`（党政机关公文 GB/T 9704）、`academic-thesis`（高校学术论文）、`bid-proposal`（招投标书 / 商务方案）。
-  - 本机全局 `.ods` 样式库（`<app_data_dir>/styles/*.ods`）配合文档级 RFC 6901 Overrides 实现模板隔离与无损升级对比；内置前后端原生同构的多级标题自动编号引擎（含免编号标题与交叉引用检测）。
+  - 统一本机模板库（`<app_data_dir>/templates/*.dotx` / `.odtpl`）配合文档级 RFC 6901 Overrides 实现模板隔离与无损升级对比；内置前后端原生同构的多级标题自动编号引擎（含免编号标题与交叉引用检测）。
 - **三通道实时预览与高保真导出**：
   - **快通道**：AST-to-CSS 毫米比例纸张画布，60fps 实时响应样式调节、块级行内编辑与红/绿 Diff 审阅；
   - **Word 实景通道**：按需在 Rust 内存编译真实 `.docx` 并经 `docx-preview` 双缓冲渲染，所见即 Word 终稿；
@@ -84,4 +84,4 @@ npm run tauri build
 - **[工程宪章与 AI Agent 协作指南（AGENTS.md）](./AGENTS.md)**：核心工程铁律、无环依赖规则、门禁命令与全仓唯一 Code-to-Doc 归属表。
 - **[全栈架构总览（OVERVIEW.md）](./docs/architecture/OVERVIEW.md)** & **[前端状态与渲染规范（FRONTEND_AND_STATE.md）](./docs/architecture/FRONTEND_AND_STATE.md)**：分层架构、模块边界、持久化全景与 Known Limitations。
 - **[开发、测试与冒烟指南（DEVELOPMENT_AND_TESTING.md）](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[扩展开发实操手册（EXTENDING_ONEDOC.md）](./docs/guides/EXTENDING_ONEDOC.md)**：本地环境搭建、测试矩阵、12 步桌面冒烟清单与编译期穷举扩展指南。
-- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)**：`ADR-0001`–`ADR-0010` 一事一文件历史取舍与安全边界记录。
+- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)**：`ADR-0001`–`ADR-0011` 一事一文件历史取舍与安全边界记录。

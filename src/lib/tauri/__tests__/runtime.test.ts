@@ -52,14 +52,20 @@ describe("tauri runtime pickWorkspaceFolder", () => {
     });
   });
 
-  it("includes .doc and .dot filters in pickImportDotxFile and pickDocxFile", async () => {
+  it("includes .odtpl, .doc and .dot filters in pickImportDotxFile and pickDocxFile", async () => {
     dialogMocks.open.mockResolvedValueOnce("C:\\tpl\\legacy.dot");
     const tpl = await pickImportDotxFile();
     expect(tpl).toBe("C:\\tpl\\legacy.dot");
     expect(dialogMocks.open).toHaveBeenLastCalledWith(
       expect.objectContaining({
         multiple: false,
-        filters: [{ name: "Word 模板 / 文档", extensions: ["dotx", "docx", "doc", "dot"] }],
+        title: "导入模板 (.odtpl/.dotx/.docx/.doc/.dot)",
+        filters: [
+          {
+            name: "OneDoc / Word 模板",
+            extensions: ["odtpl", "dotx", "docx", "doc", "dot"],
+          },
+        ],
       })
     );
 

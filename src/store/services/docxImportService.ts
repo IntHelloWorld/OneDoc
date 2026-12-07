@@ -27,7 +27,6 @@ import {
   importDocxToAstWithMapping,
   isTauriRuntime,
   pickDocxFile,
-  saveInstalledStyle,
   writeOdFile,
 } from "../../lib/tauri";
 import type { DocDocument, OdSaveResult } from "../../types/document";
@@ -155,17 +154,11 @@ export function createDocxImportActions(
         return null;
       }
 
-      const saved = await saveInstalledStyle(finalProfile);
-      const existing = get().customStyles;
-      const next = existing.some((s) => s.id === saved.id)
-        ? existing.map((s) => (s.id === saved.id ? saved : s))
-        : [...existing, saved];
+      const saved = await get().saveStyleProfile(finalProfile);
+      if (!saved) return null;
 
-      set({
-        customStyles: next,
-        pendingStyleAnalysis: null,
-      });
-      get().showToast("success", `已提取并安装本机样式模板「${saved.name}」(.ods)`);
+      set({ pendingStyleAnalysis: null });
+      get().showToast("success", `已提取并安装本机模板「${saved.name}」`);
       return saved;
     } catch (e) {
       get().showToast("error", `应用角色映射并安装模板失败: ${String(e)}`);
