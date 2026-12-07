@@ -12,7 +12,7 @@
 多模型源码核查发现 4 处现有后端隐蔽风险与契约缺口：
 1. `compute_shell_hash` 跳过 `customXml/*`，`commit_dotx_upgrade_inner` 仅校验会话基础壳且吞掉 `pin_dotx_snapshot` 错误，`resolve_od_dotx_write_mode` 凭相同 `shellHash` 返回 `InheritExisting` 导致纯角色映射/字段元数据升级漏嵌；
 2. `xml_sanitize.rs` 尚未剥离 `w:docVars` 与固定区 `w:vanish` 隐藏文字，`xml_meta.rs` 还会透传第三方 `docProps/custom.xml` 属性；
-3. `template_pkg/payload_limits.rs::validate_template_skeleton` 仍允许新模板携带正文段落与正文表格。
+3. `template_pkg/payload_limits.rs::validate_template_skeleton` 仍允许模板初始纲要携带正文段落与正文表格（当前处于内部开发期，按用户拍板可直接全局收紧）。
 
 本任务在纯后端层一次性修补上述并发一致性与数据安全边界。
 
@@ -23,8 +23,8 @@
 - `src-tauri/src/template_pkg/`：
   - `package.rs` & `snapshot_pin.rs`（新增按模板 ID 串行锁与整包 SHA-256 / `templateRevision` 计算与磁盘 CAS 比对 helper）
   - `xml_sanitize.rs` & `xml_meta.rs`（补强 `w:docVars`、`w:vanish` 与第三方 `docProps/custom.xml` 净化规则）
-  - `payload_limits.rs`（拆分为「兼容旧 `.od` 的通用读取」与「新 `.odtpl` 导入/发布专用标题白名单校验」）
-  - `tests.rs` / `pin_and_payload_tests.rs`
+  - `payload_limits.rs`（全局收紧 `validate_template_skeleton` 为仅允许 `DocBlock::Heading` 标题纲要或空大纲；`validate_template_snippets` 继续复用 `validate_blocks_pure_text_table` 允许纯文本/表格片段）
+  - `tests.rs` / `pin_and_payload_tests.rs`（同步更新 `test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection`）
 - `src-tauri/src/commands/template_ops.rs` & `src-tauri/src/commands/style.rs`（`commit_dotx_upgrade_inner`、`save_document_as_dotx_template_inner`、`update_dotx_template_payload_inner`、`update_dotx_heading_numbering_mode`、`resolve_od_dotx_write_mode`）
 - `src-tauri/src/models/style.rs`（如有新增 revision 字段遵循 Zero-`null` `skip_serializing_if`）
 - `docs/specs/STYLE_AND_OOXML.md`（同步净化与修订令牌规范）
@@ -42,9 +42,10 @@
 3. **固定区与模板属性净化补强**：
    - `xml_sanitize.rs` 在 `word/settings.xml` 剥除 `<w:docVars>`；对固定区（`prefix_xml`/`suffix_xml`/页眉页脚）中的 `<w:vanish>` 隐藏文字按安全白名单策略剥除并输出结构化诊断告警；
    - 模板净化产出阶段（`xml_meta.rs`）默认清除无关第三方 `docProps/custom.xml` 客户残留属性，仅保留托管身份属性与经字段扫描确认的必需属性，确保旧 `.od` 交付导出链路原有行为不退化。
-4. **新 `.odtpl` 标题纲要白名单（`U2` 默认严格零正文表格）**：
-   - 在新 `.odtpl` 导入、生成与发布边界校验 `skeleton.blocks` 仅允许 `Heading`（及空大纲 `[]`），拒绝自动携带 `Paragraph` / `Table` / `Image` 等正文块；
-   - **保留旧 `.od` 读取宽容度**（`pin_and_payload_tests.rs::test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection` 持续通过，不破坏已存在的 `.od` 文档或旧模板可读性）。
+4. **全局收紧标题纲要白名单（`U2` 用户已拍板：无旧 `.od` 骨架读兼容）**：
+   - 将 `template_pkg/payload_limits.rs::validate_template_skeleton` 收紧为穷尽 `match DocBlock` 白名单：仅允许 `DocBlock::Heading`（及空大纲 `[]`），全局拒绝 `Paragraph`、`Table`、`Image` 及其他非标题块进入 `skeleton`（涵盖所有导入、读取与写出路径，开发期不留旧骨架兼容垫片）；
+   - `validate_template_snippets` 保持 `validate_blocks_pure_text_table`，继续允许用户手动添加的纯文本/表格常用片段（仍拒绝 `Image`）；
+   - 同步更新 `pin_and_payload_tests.rs::test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection`：使 `skeleton` 仅用 `Heading` 测试往返，并断言 `Paragraph`/`Table` 被 `validate_template_skeleton` 明确拒绝，同时保留 `snippets` 纯文本/表格往返与 `Image` 拒绝断言。
 
 ---
 
@@ -55,7 +56,7 @@
   - `pin_dotx_snapshot` 失败时 `commit_dotx_upgrade_inner` 报错终止且库文件未被覆写；
   - 同 `shellHash` 仅修改 `role_map` 后，确认升级 `.od` 时 `resolve_od_dotx_write_mode` 返回 `Embed(exact_bytes)`；
   - 含 `w:docVars`、固定区 `w:vanish` 与第三方客户 `custom.xml` 属性的样本文档净化后无客户敏感残留；
-  - 新 `.odtpl` 边界拒绝正文表格/段落进入 `skeleton`，旧 `.od` 读取仍兼容。
+  - `validate_template_skeleton` 全局放行 `Heading` 与空大纲 `[]`，明确拒绝 `Paragraph`/`Table`/`Image` 等非标题块；`validate_template_snippets` 仍支持纯文本/表格片段往返并拒绝 `Image`。
 - [ ] 运行以下验证全绿（Tier 0）：
   - `npm run verify`
 
@@ -70,8 +71,9 @@
 - **Last Green Command**：`-`
 - **Blocker**：`E08-T02` 尚未完成。
 - **Next First Action**：待 `E08-T02` 落地后切出 `task/E08-T03-cas-lock-and-sanitizer` 实施并验证。
-- **Decisions**：若后续用户明确要求 `U2` 选项 B（空表头例外开关），可在不破坏默认严格白名单的前提下按独立字段扩展，不阻塞本任务。
+- **Decisions**：用户确认当前处于内部开发期，`U2` 按全局收紧落盘（`validate_template_skeleton` 仅放行 `DocBlock::Heading`，不保留旧 `.od` 骨架兼容层，同步更新 `pin_and_payload_tests.rs`）。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：根据多模型架构评审终稿拆建任务规格。
+- `2026-12-07`：按用户确认将 `U2` 调整为全局收紧 `validate_template_skeleton`（不保留旧骨架读兼容，同步更新 `pin_and_payload_tests.rs`）。

@@ -2,7 +2,7 @@
 
 - **主任务 ID**：`E03`
 - **所属里程碑**：M2
-- **前置依赖**：`E01-T05`、`E02-T02`（可提前启动 `LayoutMap` 通道），完整收口另衔接 `E02-T06`（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
+- **前置依赖**：`E01-T05`、`E02-T02`、`E02-T06`、`E08`（技术能力本身仅依赖 `E01-T05`/`E02-T02`/`E02-T06`，按 Plan A 排期于 `E08` 之后展开，`E03-P1` `LayoutMap` 将直接供给 [E09](../E09-template-studio-dual-compare-and-fields/EPIC.md) 双栏对照跳页与锚点联动；动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 - **展开条件**：前置条件就绪后，按下方范围拆建 `T01`–`T03` 规格文件与 `Handoff`，并在 [BOARD.md](../../BOARD.md) 登记子任务行及将本主任务改为 `TODO`
 
 ---

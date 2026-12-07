@@ -16,7 +16,7 @@
    - 分离**输入源 `.docx` 预算**（`32 MiB` 磁盘初值 + 独立项数/解压防炸弹限额）与**输出 `.odtpl` 预算**（严守 `8 MiB / 64 entries`），入口必须经 `scan_custom_xml_strict` / `read_dotx_entry_from_bytes` 校验恰好一个受管 `customXml` 元数据项。
 2. **并发安全、净化补强与 OOXML 手术回写**：
    - 新增按模板 ID 串行锁与**整包 SHA-256 / `templateRevision` CAS 乐观锁**，将 `commit_dotx_upgrade_inner` 旧壳 pin 失败改为 fail-fast，并修复 `resolve_od_dotx_write_mode` 仅凭同 `shellHash` 跳过纯元数据升级嵌入的缺陷。
-   - 净化器补强剔除 `w:docVars`、`w:vanish` 隐藏文字与无关第三方自定义属性；新 `.odtpl` 导入/写出双边界强制标题纲要（或空大纲）白名单，保留旧 `.od` 内嵌壳读兼容。
+   - 净化器补强剔除 `w:docVars`、`w:vanish` 隐藏文字与无关第三方自定义属性；全局收紧 `template_pkg/payload_limits.rs::validate_template_skeleton` 为仅允许 `DocBlock::Heading` 或空大纲 `[]`（开发期不保留旧骨架读兼容；`validate_template_snippets` 仍保留纯文本/表格片段）。
    - 严守 Rust 5 层 DAG（**`L4 commands/template_ops.rs` 编排 `L2 docx_compiler` 手术补丁 → `L1 template_pkg` 重扫打包**），将 Mode A 样式与正文槽位 `sectPr` 微调真实回写至 `.odtpl` 内部 OOXML（同步修复 `save_document_as_dotx_template_inner` 未回写缺陷），保护原生 `word/numbering.xml`、封面节版心与复杂图文页眉。
 3. **全屏模板工作室、单栏真值预览与入口收口**：
    - 以视口级按需挂载 `TemplateStudioOverlay`（`z-40`，不进 `ModalDialog` 栈）统一收口顶栏、侧边栏与外部预览栏「提取样式」入口，打开期间短路全局快捷键并挂起底层 `useLiveOdTruthRender`，仅通过「返回工作区」带草稿守卫退出，适配 1280–1440px 响应式宽度。
@@ -67,7 +67,7 @@
 
 ### 已记录的用户默认偏好（可在实施前或过程中随时调整）
 - **`U1`（单栏真值预览默认视图，落位 `T05`）**：默认采用 **选项 A（真实内容优先）**——模板含固定区或大纲时默认显示固定区 + 真实初始大纲，纯样式且空大纲时自动切带水印合成样张；支持一键切换选项 B（合成样张优先），样张均绝不入包。
-- **`U2`（无标题单页表格骨架边界，落位 `T03`）**：默认采用 **选项 A（严格零正文表格白名单）**——新 `.odtpl` 写出/导入双边界仅允许标题纲要或空大纲（与契约 #6 完全一致，保留旧 `.od` 内嵌壳读兼容）。
+- **`U2`（无标题单页表格骨架边界，落位 `T03` — 用户已拍板）**：全局收紧 `template_pkg/payload_limits.rs::validate_template_skeleton` 为仅允许标题纲要（`DocBlock::Heading`）或空大纲 `[]`，当前处于内部开发期不保留旧 `.od` 骨架读兼容，并同步更新 `pin_and_payload_tests.rs`。
 
 ### 归档退出条件
 - `T01`–`T05` 在 [BOARD.md](../../BOARD.md) 全部达 `DONE`，`npm run verify`（含 `INV-1`–`INV-8`）全绿。
