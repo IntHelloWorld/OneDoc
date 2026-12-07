@@ -41,24 +41,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试 `field_rewriter_tests.rs` 通过：跨 `<w:r>` 保留首 `rPr`、重复 `____` 单实例消歧、跨超链接/域/单元格拒绝、对称 `mc:AlternateContent` 双分支同步改写与 `has_fallback_coverage == Some(true)` 断言、非对称分支 `[ALT_CONTENT_UNPAIRED]` 拒绝且事务零污染、L1 DAG 测试零违规。
-- [ ] 前端测试 `studioFixedZoneFields.test.tsx` 通过：候选默认未勾选、结构化文本划词补标、非对称文本框引导「在 Word 中微调固定区」、PDF 画布无反写链路。
-- [ ] `npm run verify`（`59 == 59` IPC、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（结构化划词改写、候选默认未勾选、双真值同步刷新、非对称文本框提示、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM-DD>-E09-T04/`。
+- [x] Rust 测试 `field_rewriter_tests.rs` 通过：跨 `<w:r>` 保留首 `rPr`、重复 `____` 单实例消歧、跨超链接/域/单元格拒绝、对称 `mc:AlternateContent` 双分支同步改写与 `has_fallback_coverage == Some(true)` 断言、非对称分支 `[ALT_CONTENT_UNPAIRED]` 拒绝且事务零污染、L1 DAG 测试零违规。
+- [x] 前端测试 `studioFixedZoneFields.test.tsx` 通过：候选默认未勾选、结构化文本划词补标、非对称文本框引导「在 Word 中微调固定区」、PDF 画布无反写链路。
+- [x] `npm run verify`（`59 == 59` IPC、`INV-1`–`INV-8`、`check:cycles`、`check:file-size <= 800L`）全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（结构化划词改写、候选默认未勾选、双真值同步刷新、非对称文本框提示、零 console/IPC 错误），产物存于 `.agent-acceptance/2026-12-07-E09-T04/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`t04-author` / `3998328b` (reviewed by `e09-reviewer` `20fda2c9`, Tier 1 CDP & landed by `coordinator`)
+- **Claimed At**：`2026-12-07`
+- **Branch / Base SHA / Worktree**：`DONE` (`7471299`, landed `--ff-only` onto `main`)
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0 on merged `main` @ `7471299`, 59 == 59 IPC) + Tier 1 WebView2 CDP PASS (`.agent-acceptance/2026-12-07-E09-T04/`)
 - **Blocker**：`-`
-- **Next First Action**：Wait for `E09-T02` and `E09-T03` landing on `main`, then claim on `task/E09-T04-fixed-zone-field-rewriter`.
+- **Next First Action**：`DONE` (all subtasks `T01`–`T04` complete; running `E09` Tier 2 acceptance & archive).
 - **Decisions**：`U3` locked to Option A (no unowned doc-private fork shell); fixed-zone tagging only happens in structured text view (never on PDF Canvas).
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：展开 `E09` 创建任务规格。
+- `2026-12-07`：`E09-T04` 一次通过 `e09-reviewer` 审查、主线 `npm run verify`（`59 == 59` IPC）与 Tier 1 桌面 WebView2 CDP 验收（`3` 候选项默认未勾选、重复 `____` 单实例消歧 `party_b`、跨 `<w:r>` 保留首 `rPr` 划词 `party_a`、对称 `mc:AlternateContent` 同步 `alt_doc_no`、非对称分支安全拦截并引导「在 Word 中微调固定区」、右栏真值 PDF 同步刷新、0 控制台/网络错误），合入 `main`（`7471299`）。
