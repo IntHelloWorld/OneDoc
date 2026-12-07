@@ -2,8 +2,7 @@
 
 - **主任务 ID**：`E09`
 - **所属里程碑**：M2 / M3
-- **前置依赖**：[E08](../../archive/2026-12-E08-odtpl-and-template-studio-core/EPIC.md)、[E03](../../archive/2026-12-E03-layout-map-and-sync/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
-- **展开条件**：待 `E08` 全屏模板工作室底座与 `E03` `LayoutMap` 书签映射落地后，按实测接口拆建 `T01`–`T04` 规格文件与 `Handoff`，并在 [BOARD.md](../../BOARD.md) 登记子任务行及将本主任务置为 `TODO`
+- **前置依赖**：[E08](../../archive/2026-12-E08-odtpl-and-template-studio-core/EPIC.md)、[E03](../../archive/2026-12-E03-layout-map-and-sync/EPIC.md)（均已归档至 `archive/`；动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 
 ---
 
@@ -27,30 +26,26 @@
 
 ---
 
-## 2. 计划拆分范围（展开时按独立纯 PR 建档 `T01`–`T04`）
+## 2. 子任务依赖图与拆解表
 
 ```text
-(E08 + E03) ─┬─► P2-A [feat] Draft 真值会话、双真值对比画布与页数差/锚点同步
+(E08 + E03) ─┬─► T01 [feat] Draft 真值会话、双真值对比画布与页数差/锚点同步
              │      │
              │      ▼
-             ├─► P2-B [feat] 智能划区、_GoBack/TOC 一致裁剪、E03 跳页与保存新建 .od 闭环
+             ├─► T02 [feat] 智能划区、_GoBack/TOC 一致裁剪、E03 跳页与保存新建 .od 闭环
              │
-             └─► P3-A [refactor] 纯 XML run 边界原语下沉至 L0 common::xml
+             └─► T03 [refactor] 纯 XML run 边界原语下沉至 L0 common::xml
                     │
                     ▼
-                 P3-B [feat] L1 坐标级固定区字段改写、mc:AlternateContent 成对同步与结构化划词 UI
+                 T04 [feat] L1 坐标级固定区字段改写、mc:AlternateContent 成对同步与结构化划词 UI
 ```
 
-1. **`T01 [feat]` Draft 真值对比引擎与双栏画布（`P2-A`）**：
-   - `render_service` 新增受控可清理 `TemplateStudioSessionManager` 与草稿渲染请求路由（Coalesce-Only + revision 过期拒收 + 左侧零改动 `RenderCache` 复用）；
-   - 前端双栏同步/解绑配页控制器、慢文档自动降档手动全篇刷新、转换损耗诊断清单、1280px 双栏/单画布 A-B 自适应与无引擎三档降级 UI。
-2. **`T02 [feat]` 智能划区、后端一致书签裁剪、已有字段巡检与新建 `.od` 闭环（`P2-B`）**：
-   - `inspect_docx_body_structure` + `body_flow.rs` / 净化器共用无引用 `_GoBack`/`_Hlk*` 裁剪集 + `StaleToc` 提示 + `UserTopLevelRange`/`StyleOnly` 实时切换；
-   - 接入 `E03` `LayoutMap` 点击分组定位原 PDF 页与已有 `{{}}`/`DOCPROPERTY` 只读巡检；保存直达新建 `.od` 全守卫链路与移除硬编码 `"引言"`。
-3. **`T03 [refactor]` 纯 XML run 边界原语下沉 `L0 common::xml`（`P3-A`）**：
-   - 从 `L2 docx_compiler/field_xml.rs` 提取纯 XML run/文本切片基础原语至 `L0 common::xml`，零行为变化，全量回归验证。
-4. **`T04 [feat]` `L1` 固定区坐标改写器与结构化划词补标（`P3-B`）**：
-   - 启发式候选扫描（默认不勾选）+ 右栏固定区结构化文本视图手工划词 + 坐标级单实例 `{{key}}` 改写 + `mc:AlternateContent` 成对同步与 `has_fallback_coverage` 强校验；按 `U3` 决策联动 `E05` 能力。
+| 子任务 ID | 类型 | 前置依赖 | 摘要 | 详细规格 |
+| :--- | :---: | :--- | :--- | :--- |
+| `E09-T01` | `[feat]` | `E08`, `E03` | `TemplateStudioSessionManager` 草稿真值会话（Coalesce-Only）、1:1 双真值对比画布、慢文档降档与转换损耗诊断 | [T01-feat-draft-truth-session-and-dual-compare.md](./T01-feat-draft-truth-session-and-dual-compare.md) |
+| `E09-T02` | `[feat]` | `E09-T01` | `inspect_docx_body_structure` 智能划区、`_GoBack`/`_Hlk*` 一致裁剪、`StaleToc` 提示、`E03` 跳页与保存直达新建 `.od` 闭环 | [T02-feat-smart-zoning-bookmark-prune-and-create-od.md](./T02-feat-smart-zoning-bookmark-prune-and-create-od.md) |
+| `E09-T03` | `[refactor]` | `E08`, `E03` | 纯 XML run 边界与序列解析原语从 `L2 docx_compiler` 下沉至 `L0 common::xml`（零行为变化） | [T03-refactor-lower-xml-run-primitives-to-common.md](./T03-refactor-lower-xml-run-primitives-to-common.md) |
+| `E09-T04` | `[feat]` | `E09-T02`, `E09-T03` | `L1` 坐标级固定区字段改写器、`mc:AlternateContent` 成对同步（`has_fallback_coverage`）与结构化文本划词 UI | [T04-feat-fixed-zone-field-rewriter-and-structured-ui.md](./T04-feat-fixed-zone-field-rewriter-and-structured-ui.md) |
 
 ---
 
