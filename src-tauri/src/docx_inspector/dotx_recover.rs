@@ -2,7 +2,7 @@ use super::dotx_inspect::inspect_sanitized_dotx_shell;
 use super::style_analysis::analyze_docx_styles;
 use crate::models::{DotxMetadata, DotxTemplateEntry, StyleProfile};
 use crate::template_pkg::{
-    compute_shell_hash, sanitize_dotx_bytes, write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
+    compute_shell_hash, sanitize_source_word_bytes, write_sanitized_dotx_bytes, ONEDOC_META_VERSION,
 };
 use std::path::Path;
 use uuid::Uuid;
@@ -57,7 +57,7 @@ pub fn import_or_refresh_dotx_package(
     raw_source_path: Option<&Path>,
     name_override: Option<&str>,
 ) -> Result<(Vec<u8>, DotxTemplateEntry), String> {
-    let shell = sanitize_dotx_bytes(raw_bytes)?;
+    let shell = sanitize_source_word_bytes(raw_bytes)?;
     let live_hash = compute_shell_hash(&shell);
     let mut warnings = shell.warnings.clone();
     let live_slot_meta = Some(shell.slot_meta.clone());

@@ -1,13 +1,8 @@
 use super::overrides::{decode_json_pointer, is_known_optional_style_pointer};
 use super::presets::preset_gov_gbt9704;
 use super::*;
-use crate::models::{OdStyleFile, StyleProfile, TextStyleSpec};
+use crate::models::{StyleProfile, TextStyleSpec};
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{Cursor, Write};
-use uuid::Uuid;
-use zip::write::SimpleFileOptions;
-use zip::ZipWriter;
 
 #[test]
 fn test_sha256_fips_180_4_vectors() {
@@ -32,149 +27,25 @@ fn test_sha256_fips_180_4_vectors() {
 }
 
 #[test]
-fn test_ods_parse_accepts_valid_and_rejects_fake_libreoffice_zip() {
-    let mut style = preset_gov_gbt9704();
-    style.id = "custom-gov-01".to_string();
+fn test_validate_style_id_and_builtin_guards() {
+    assert!(validate_style_id("custom-alpha_01").is_ok());
+    assert!(validate_style_id("gov-gbt9704").is_ok());
 
-    let bytes = serialize_ods_file(&style).expect("serialize_ods_file failed");
-    let parsed = parse_ods_file(&bytes).expect("parse_ods_file failed");
-    assert_eq!(parsed.format, "onedoc-style");
-    assert_eq!(parsed.schema_version, 1);
-    assert_eq!(parsed.profile.id, "custom-gov-01");
-    assert_eq!(parsed.profile.schema_version, Some(1));
+    assert!(validate_style_id("").is_err());
+    assert!(validate_style_id(&"a".repeat(129)).is_err());
+    assert!(validate_style_id("../escape").is_err());
+    assert!(validate_style_id("a/b").is_err());
+    assert!(validate_style_id("a\\b").is_err());
+    assert!(validate_style_id("a\0b").is_err());
+    assert!(validate_style_id("bad.id").is_err());
+    assert!(validate_style_id("CON").is_err());
+    assert!(validate_style_id("nul").is_err());
 
-    // Reject LibreOffice Calc .ods (which is a ZIP archive!)
-    let mut zip_buf = Cursor::new(Vec::new());
-    {
-        let mut zw = ZipWriter::new(&mut zip_buf);
-        zw.start_file("mimetype", SimpleFileOptions::default())
-            .unwrap();
-        zw.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
-            .unwrap();
-        zw.finish().unwrap();
+    for builtin in BUILTIN_STYLE_IDS {
+        assert!(is_builtin_style_id(builtin), "expected builtin: {builtin}");
     }
-    let err = parse_ods_file(zip_buf.get_ref()).unwrap_err();
-    assert_eq!(err, INVALID_ODS_ERROR);
-
-    // Reject invalid JSON
-    assert_eq!(
-        parse_ods_file(b"{not valid json").unwrap_err(),
-        INVALID_ODS_ERROR
-    );
-    // Reject wrong format field
-    let wrong_fmt = br#"{"format":"other","schemaVersion":1,"profile":{}}"#;
-    assert_eq!(parse_ods_file(wrong_fmt).unwrap_err(), INVALID_ODS_ERROR);
-    // Reject schemaVersion = 0
-    let wrong_ver = serde_json::to_vec(&OdStyleFile {
-        format: ODS_FORMAT.to_string(),
-        schema_version: 0,
-        profile: style.clone(),
-    })
-    .unwrap();
-    assert_eq!(parse_ods_file(&wrong_ver).unwrap_err(), INVALID_ODS_ERROR);
-    // Reject binary garbage
-    assert_eq!(
-        parse_ods_file(&[0x00, 0xFF, 0xFE, 0x10]).unwrap_err(),
-        INVALID_ODS_ERROR
-    );
-}
-
-#[test]
-fn test_style_store_atomic_save_overwrite_delete_and_path_traversal_guard() {
-    let dir = std::env::temp_dir().join(format!("onedoc_style_store_{}", Uuid::new_v4()));
-    let _ = fs::remove_dir_all(&dir);
-
-    let mut style = preset_gov_gbt9704();
-    style.id = "custom-alpha".to_string();
-    style.name = "自定义模板 Alpha".to_string();
-
-    // Path traversal rejection
-    let mut bad = style.clone();
-    bad.id = "../escape".to_string();
-    assert!(save_installed_style(&dir, &bad).is_err());
-    bad.id = "a\\b".to_string();
-    assert!(save_installed_style(&dir, &bad).is_err());
-    bad.id = "CON".to_string();
-    assert!(save_installed_style(&dir, &bad).is_err());
-    assert!(delete_installed_style(&dir, "../escape").is_err());
-
-    // Atomic save + list
-    let saved = save_installed_style(&dir, &style).expect("save failed");
-    assert_eq!(saved.id, "custom-alpha");
-    let ods_file = dir.join("custom-alpha.ods");
-    assert!(ods_file.is_file());
-    let listed = list_installed_styles(&dir).expect("list failed");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].name, "自定义模板 Alpha");
-
-    // Atomic overwrite on Windows
-    style.name = "自定义模板 Alpha v2".to_string();
-    save_installed_style(&dir, &style).expect("overwrite failed");
-    let listed2 = list_installed_styles(&dir).expect("list2 failed");
-    assert_eq!(listed2.len(), 1);
-    assert_eq!(listed2[0].name, "自定义模板 Alpha v2");
-
-    // Export + Import (including builtin ID protection)
-    let export_path = dir.join("exported.ods");
-    export_style_ods(&style, &export_path).expect("export failed");
-    assert!(export_path.is_file());
-    let imported = import_style_ods(&dir, &export_path).expect("import failed");
-    assert_eq!(imported.id, "custom-alpha");
-
-    let builtin = preset_gov_gbt9704(); // id = "gov-gbt9704"
-    let builtin_export = dir.join("builtin_export.ods");
-    export_style_ods(&builtin, &builtin_export).expect("export builtin failed");
-    let imported_builtin = import_style_ods(&dir, &builtin_export).expect("import builtin");
-    assert_ne!(imported_builtin.id, "gov-gbt9704");
-    assert!(imported_builtin.id.starts_with("custom-gov-gbt9704-"));
-
-    // Delete actually removes file from disk
-    assert!(delete_installed_style(&dir, "custom-alpha").expect("delete failed"));
-    assert!(!ods_file.exists());
-    assert!(!delete_installed_style(&dir, "custom-alpha").expect("idempotent delete"));
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_migrate_legacy_styles_preserves_existing_and_imports_workspace_json() {
-    let root = std::env::temp_dir().join(format!("onedoc_migrate_styles_{}", Uuid::new_v4()));
-    let styles_dir = root.join("app_styles");
-    let ws_root = root.join("ws");
-    let ws_styles = ws_root.join(".onedoc").join("styles");
-    fs::create_dir_all(&ws_styles).unwrap();
-
-    let mut existing = preset_gov_gbt9704();
-    existing.id = "custom-shared".to_string();
-    existing.name = "已安装新版".to_string();
-    save_installed_style(&styles_dir, &existing).unwrap();
-
-    let mut old_dup = existing.clone();
-    old_dup.name = "旧版不应覆盖".to_string();
-
-    let mut from_ls = preset_gov_gbt9704();
-    from_ls.id = "custom-localstorage".to_string();
-    from_ls.name = "来自本地存储".to_string();
-
-    let mut from_ws = preset_gov_gbt9704();
-    from_ws.id = "custom-workspace".to_string();
-    from_ws.name = "来自工作区JSON".to_string();
-    fs::write(
-        ws_styles.join("custom-workspace.json"),
-        serde_json::to_string_pretty(&from_ws).unwrap(),
-    )
-    .unwrap();
-
-    let migrated = migrate_legacy_styles(&styles_dir, vec![old_dup, from_ls], Some(&ws_root))
-        .expect("migrate failed");
-    assert_eq!(migrated.len(), 2);
-
-    let all = list_installed_styles(&styles_dir).unwrap();
-    assert_eq!(all.len(), 3);
-    let shared = all.iter().find(|s| s.id == "custom-shared").unwrap();
-    assert_eq!(shared.name, "已安装新版");
-
-    let _ = fs::remove_dir_all(&root);
+    assert!(!is_builtin_style_id("tpl-12345678"));
+    assert!(!is_builtin_style_id("custom-alpha"));
 }
 
 #[test]

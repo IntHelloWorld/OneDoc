@@ -1,6 +1,5 @@
-use crate::docx_compiler;
 use crate::docx_inspector;
-use crate::models::{DotxTemplateEntry, StyleProfile};
+use crate::models::DotxTemplateEntry;
 use crate::od_format::{self, OdTemplateDotxWrite};
 use crate::style_store;
 use crate::style_store::presets::preset_gov_gbt9704;
@@ -8,14 +7,7 @@ use crate::template_pkg;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
-
-fn app_styles_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
-    Ok(base.join("styles"))
-}
+use uuid::Uuid;
 
 pub(crate) fn app_templates_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
@@ -135,87 +127,7 @@ pub(crate) fn resolve_od_dotx_write_mode(
     }
 }
 
-#[tauri::command]
-pub async fn list_installed_styles(app: tauri::AppHandle) -> Result<Vec<StyleProfile>, String> {
-    let dir = app_styles_dir(&app)?;
-    tokio::task::spawn_blocking(move || style_store::list_installed_styles(&dir))
-        .await
-        .map_err(|e| format!("读取已安装样式列表任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn save_installed_style(
-    app: tauri::AppHandle,
-    profile: StyleProfile,
-) -> Result<StyleProfile, String> {
-    let dir = app_styles_dir(&app)?;
-    tokio::task::spawn_blocking(move || style_store::save_installed_style(&dir, &profile))
-        .await
-        .map_err(|e| format!("保存样式配置任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn delete_installed_style(
-    app: tauri::AppHandle,
-    style_id: String,
-) -> Result<bool, String> {
-    let dir = app_styles_dir(&app)?;
-    tokio::task::spawn_blocking(move || style_store::delete_installed_style(&dir, &style_id))
-        .await
-        .map_err(|e| format!("删除样式配置任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn export_style_ods(
-    profile: StyleProfile,
-    target_path: String,
-) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || {
-        style_store::export_style_ods(&profile, Path::new(&target_path))
-    })
-    .await
-    .map_err(|e| format!("导出 .ods 样式包任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn import_style_ods(
-    app: tauri::AppHandle,
-    source_path: String,
-) -> Result<StyleProfile, String> {
-    let dir = app_styles_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        style_store::import_style_ods(&dir, Path::new(&source_path))
-    })
-    .await
-    .map_err(|e| format!("导入 .ods 样式包任务失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn migrate_legacy_styles(
-    app: tauri::AppHandle,
-    legacy_profiles: Vec<StyleProfile>,
-    workspace_root: Option<String>,
-) -> Result<Vec<StyleProfile>, String> {
-    let dir = app_styles_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let ws = workspace_root
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(Path::new);
-        style_store::migrate_legacy_styles(&dir, legacy_profiles, ws)
-    })
-    .await
-    .map_err(|e| format!("迁移历史样式任务失败: {e}"))?
-}
-
-fn list_dotx_templates_inner(
-    styles_dir: &Path,
-    templates_dir: &Path,
-) -> Result<Vec<DotxTemplateEntry>, String> {
-    let _ = template_pkg::migrate_ods_dir_to_dotx(styles_dir, templates_dir, |profile| {
-        docx_compiler::build_builtin_shell_seed(profile)
-    });
-
+fn list_dotx_templates_inner(templates_dir: &Path) -> Result<Vec<DotxTemplateEntry>, String> {
     if !templates_dir.is_dir() {
         return Ok(Vec::new());
     }
@@ -234,7 +146,8 @@ fn list_dotx_templates_inner(
         .collect();
     files.sort();
 
-    // Strictly read-only listing: parse entries directly without rewriting templates_dir/*.dotx.
+    // Strictly read-only listing: parse entries directly without rewriting templates_dir/*.dotx
+    // or reading legacy <app_data_dir>/styles/*.ods.
     let mut entries = Vec::new();
     for path in files {
         let Ok(meta_fs) = fs::metadata(&path) else {
@@ -256,14 +169,91 @@ fn list_dotx_templates_inner(
 
 #[tauri::command]
 pub async fn list_dotx_templates(app: tauri::AppHandle) -> Result<Vec<DotxTemplateEntry>, String> {
-    let styles_dir = app_styles_dir(&app)?;
     let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || list_dotx_templates_inner(&styles_dir, &templates_dir))
+    tokio::task::spawn_blocking(move || list_dotx_templates_inner(&templates_dir))
         .await
         .map_err(|e| format!("读取 .dotx 母版列表任务失败: {e}"))?
 }
 
-const MAX_LEGACY_DOC_IMPORT_BYTES: u64 = template_pkg::MAX_DOTX_ARCHIVE_BYTES * 4;
+const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+const ZIP_LOCAL_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
+
+fn check_odtpl_leading_magic(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() >= OLE2_MAGIC.len() && bytes[..OLE2_MAGIC.len()] == OLE2_MAGIC {
+        return Err(
+            "[ENCRYPTED_DOCX] 检测到受密码保护或旧版 OLE2 文档，无法作为 .odtpl 模板直接导入"
+                .to_string(),
+        );
+    }
+    if bytes.len() < ZIP_LOCAL_MAGIC.len() || bytes[..ZIP_LOCAL_MAGIC.len()] != ZIP_LOCAL_MAGIC {
+        return Err("无效的 .odtpl 模板文件：文件不是有效的 ZIP/OOXML 容器".to_string());
+    }
+    Ok(())
+}
+
+fn pin_and_save_dotx_template(
+    templates_dir: &Path,
+    entry: &DotxTemplateEntry,
+    clean_bytes: &[u8],
+) -> Result<(), String> {
+    template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, clean_bytes)?;
+    template_pkg::save_dotx_template(templates_dir, &entry.id, clean_bytes)
+}
+
+fn remap_builtin_id_in_shell(
+    shell: &mut template_pkg::SanitizedDotxShell,
+    meta: &mut crate::models::DotxMetadata,
+) {
+    let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    meta.template_id = minted_id.clone();
+    meta.profile.id = minted_id;
+    shell.existing_item_id = None;
+    meta.custom_xml_item_id = None;
+}
+
+fn import_managed_odtpl_file(
+    templates_dir: &Path,
+    src: &Path,
+    file_len: u64,
+    name_override: Option<&str>,
+) -> Result<DotxTemplateEntry, String> {
+    if file_len > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：导入 .odtpl 模板文件超过 8 MiB 上限".to_string());
+    }
+    let raw = fs::read(src).map_err(|e| format!("读取 .odtpl 模板文件失败: {e}"))?;
+    check_odtpl_leading_magic(&raw)?;
+    let (mut shell, mut entry) = template_pkg::validate_managed_odtpl_bytes(&raw)?;
+    style_store::validate_style_profile(&entry.profile)?;
+
+    if entry.shell_refreshed == Some(true) {
+        return Err(
+            "[ODTPL_HASH_DRIFT] 检测到 .odtpl 模板内容与受管 shellHash 不一致（可能经历过外部修改），已拦截静默入库，请先审查差异或使用「从 Word 制作模板」重新导入"
+                .to_string(),
+        );
+    }
+
+    let orig_warnings = std::mem::take(&mut entry.warnings);
+    let mut meta = shell
+        .existing_meta
+        .clone()
+        .ok_or_else(|| "模板缺少 OneDoc 受管 customXml 元数据".to_string())?;
+    if meta.shell_hash.is_empty() {
+        meta.shell_hash = entry.shell_hash.clone();
+    }
+    if let Some(custom_name) = name_override.map(str::trim).filter(|s| !s.is_empty()) {
+        meta.profile.name = custom_name.to_string();
+    }
+    if style_store::is_builtin_style_id(&entry.id) {
+        remap_builtin_id_in_shell(&mut shell, &mut meta);
+    }
+    let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
+    let mut saved_entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+    if saved_entry.warnings.is_empty() && !orig_warnings.is_empty() {
+        saved_entry.warnings = orig_warnings;
+    }
+    pin_and_save_dotx_template(templates_dir, &saved_entry, &clean_bytes)?;
+    Ok(saved_entry)
+}
 
 async fn import_dotx_template_inner(
     manager: &crate::render_service::RenderServiceManager,
@@ -272,19 +262,45 @@ async fn import_dotx_template_inner(
     name_override: Option<String>,
 ) -> Result<DotxTemplateEntry, String> {
     let src = PathBuf::from(source_path);
-    let meta = fs::metadata(&src).map_err(|e| format!("读取 .dotx 模板文件失败: {e}"))?;
+    let meta = fs::metadata(&src).map_err(|e| format!("读取模板文件失败: {e}"))?;
     if !meta.is_file() {
-        return Err("指定的 .dotx 路径不是普通文件".to_string());
+        return Err("指定的模板路径不是普通文件".to_string());
     }
-    let is_legacy_ext = src
+    let ext_lower = src
         .extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("doc") || e.eq_ignore_ascii_case("dot"));
-    if !is_legacy_ext && meta.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
-        return Err("安全拦截：导入 .dotx 模板文件超过 8 MiB 上限".to_string());
+        .map(|s| s.to_ascii_lowercase());
+
+    match ext_lower.as_deref() {
+        Some("odtpl") => {
+            let templates_dir_owned = templates_dir.to_path_buf();
+            let file_len = meta.len();
+            return tokio::task::spawn_blocking(move || {
+                import_managed_odtpl_file(
+                    &templates_dir_owned,
+                    &src,
+                    file_len,
+                    name_override.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| format!("导入 .odtpl 模板任务失败: {e}"))?;
+        }
+        Some("doc") | Some("dot") | Some("docx") | Some("dotx") => {}
+        Some(ext @ ("docm" | "dotm")) => {
+            return Err(format!(
+                "安全拦截：禁止导入含宏模板或文档 (.{ext})，请另存为无宏 .docx / .dotx 或 .odtpl 后导入"
+            ));
+        }
+        _ => {
+            return Err(
+                "不支持的模板文件格式，仅支持 .doc、.docx、.dotx、.dot 或 .odtpl".to_string(),
+            );
+        }
     }
-    if is_legacy_ext && meta.len() > MAX_LEGACY_DOC_IMPORT_BYTES {
-        return Err("安全拦截：导入 .doc/.dot 模板源文件超过 32 MiB 上限".to_string());
+
+    if meta.len() > template_pkg::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+        return Err("安全拦截：导入 Word 模板源文件超过 32 MiB 上限".to_string());
     }
 
     let converted = manager.ensure_docx_from_word_file(&src).await?;
@@ -298,17 +314,17 @@ async fn import_dotx_template_inner(
         if !resolved_meta.is_file() {
             return Err("解析后的模板路径不是普通文件".to_string());
         }
-        if resolved_meta.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
-            return Err("安全拦截：导入 .dotx 模板文件超过 8 MiB 上限".to_string());
+        if resolved_meta.len() > template_pkg::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+            return Err("安全拦截：解析后的 Word 模板源文件超过 32 MiB 上限".to_string());
         }
-        let raw = fs::read(&resolved_path).map_err(|e| format!("读取 .dotx 文件失败: {e}"))?;
+        let raw = fs::read(&resolved_path).map_err(|e| format!("读取模板源文件失败: {e}"))?;
         let orig = Path::new(&source_path_owned);
         let name_hint = orig
             .file_stem()
             .and_then(|s| s.to_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("导入母版");
-        let (clean_bytes, entry) = docx_inspector::import_or_refresh_dotx_package(
+        let (mut clean_bytes, mut entry) = docx_inspector::import_or_refresh_dotx_package(
             &raw,
             &preset_gov_gbt9704(),
             name_hint,
@@ -316,17 +332,22 @@ async fn import_dotx_template_inner(
             Some(&resolved_path),
             name_override.as_deref(),
         )?;
-        template_pkg::pin_dotx_snapshot(
-            &templates_dir_owned,
-            &entry.id,
-            &entry.shell_hash,
-            &clean_bytes,
-        )?;
-        template_pkg::save_dotx_template(&templates_dir_owned, &entry.id, &clean_bytes)?;
+        style_store::validate_style_profile(&entry.profile)?;
+        if style_store::is_builtin_style_id(&entry.id) {
+            let mut shell = template_pkg::sanitize_dotx_bytes(&clean_bytes)?;
+            let mut meta = shell
+                .existing_meta
+                .clone()
+                .ok_or_else(|| "模板缺少内部元数据".to_string())?;
+            remap_builtin_id_in_shell(&mut shell, &mut meta);
+            clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
+            entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
+        }
+        pin_and_save_dotx_template(&templates_dir_owned, &entry, &clean_bytes)?;
         Ok(entry)
     })
     .await
-    .map_err(|e| format!("导入 .dotx 母版任务失败: {e}"))?
+    .map_err(|e| format!("导入 Word 模板任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -431,216 +452,5 @@ pub async fn update_dotx_heading_numbering_mode(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::style_store::presets::preset_gov_gbt9704;
-    use crate::test_support::TempTestDir;
-
-    #[tokio::test]
-    async fn test_async_export_style_ods_offloads_to_blocking_pool() {
-        let tmp = TempTestDir::new("onedoc_cmd_style_async");
-        let ods_path = tmp.path().join("gbt9704.ods");
-        let out = export_style_ods(preset_gov_gbt9704(), ods_path.to_string_lossy().to_string())
-            .await
-            .expect("export_style_ods should succeed");
-        assert!(Path::new(&out).is_file());
-    }
-
-    #[test]
-    fn test_e02_t06_list_dotx_templates_migrates_ods_and_resolves_shell() {
-        let tmp = TempTestDir::new("onedoc_cmd_dotx_migrate");
-        let styles_dir = tmp.path().join("styles");
-        let templates_dir = tmp.path().join("templates");
-        let mut custom = preset_gov_gbt9704();
-        custom.id = "custom-ods-1".to_string();
-        custom.name = "旧版定制公文".to_string();
-        custom.category = "custom".to_string();
-        style_store::save_installed_style(&styles_dir, &custom).unwrap();
-        let ods_file = styles_dir.join("custom-ods-1.ods");
-        assert!(ods_file.is_file());
-
-        let listed = list_dotx_templates_inner(&styles_dir, &templates_dir).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "custom-ods-1");
-        assert_eq!(listed[0].source_kind, "ods_migrated");
-        assert!(templates_dir.join("custom-ods-1.dotx").is_file());
-        // Non-destructive: original .ods file MUST still exist on disk
-        assert!(ods_file.is_file());
-
-        // Resolve via explicit native_template_id works even for ods_migrated; auto mode stays Classic
-        let resolved_explicit = resolve_native_shell_for_export(
-            Some(&templates_dir),
-            "custom-ods-1",
-            Some("custom-ods-1"),
-            None,
-            None,
-        )
-        .unwrap();
-        assert!(resolved_explicit.is_some());
-        let resolved_optout = resolve_native_shell_for_export(
-            Some(&templates_dir),
-            "custom-ods-1",
-            Some(""),
-            None,
-            None,
-        )
-        .unwrap();
-        assert!(resolved_optout.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_import_dotx_template_accepts_zip_doc_preserves_stem_and_guards_encrypted_or_oversized(
-    ) {
-        let tmp = TempTestDir::new("onedoc_cmd_import_doc");
-        let templates_dir = tmp.path().join("templates");
-        let manager = crate::render_service::RenderServiceManager::default();
-
-        // 1. Oversized .dotx (> 8 MiB) must be blocked before reading/converting.
-        let huge_dotx = tmp.path().join("huge.dotx");
-        let mut huge_bytes = vec![0x50, 0x4B, 0x03, 0x04];
-        huge_bytes.resize((template_pkg::MAX_DOTX_ARCHIVE_BYTES as usize) + 64, b'A');
-        fs::write(&huge_dotx, &huge_bytes).unwrap();
-        let huge_err = import_dotx_template_inner(
-            &manager,
-            &templates_dir,
-            &huge_dotx.to_string_lossy(),
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(huge_err.contains("8 MiB"));
-
-        // 2. Encrypted .docx (OLE2 magic) must still fail fast as [ENCRYPTED_DOCX].
-        let enc_docx = tmp.path().join("locked.docx");
-        fs::write(&enc_docx, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
-        let enc_err =
-            import_dotx_template_inner(&manager, &templates_dir, &enc_docx.to_string_lossy(), None)
-                .await
-                .unwrap_err();
-        assert!(enc_err.contains("[ENCRYPTED_DOCX]"));
-
-        // 3. ZIP-disguised .doc passes through zero-Office, preserves original stem, and saves .dotx.
-        let zip_doc = tmp.path().join("高校报告模板.doc");
-        let doc = crate::models::DocDocument {
-            id: "doc-zip-tpl".to_string(),
-            title: "高校模板".to_string(),
-            style_profile_id: preset_gov_gbt9704().id,
-            fields: None,
-            updated_at: "2026-12-06T00:00:00Z".to_string(),
-            blocks: vec![crate::models::DocBlock::Paragraph {
-                id: "p1".to_string(),
-                runs: vec![crate::models::TextRun::plain("模板正文")],
-                align: None,
-                indent: None,
-            }],
-        };
-        let compiled =
-            crate::docx_compiler::compile_docx_bytes(&doc, &preset_gov_gbt9704()).unwrap();
-        fs::write(&zip_doc, compiled).unwrap();
-
-        let entry =
-            import_dotx_template_inner(&manager, &templates_dir, &zip_doc.to_string_lossy(), None)
-                .await
-                .expect("ZIP-disguised .doc template import should succeed");
-        assert_eq!(entry.name, "高校报告模板");
-        assert!(templates_dir.join(format!("{}.dotx", entry.id)).is_file());
-        assert!(template_pkg::load_pinned_dotx_snapshot(
-            &templates_dir,
-            &entry.id,
-            &entry.shell_hash
-        )
-        .unwrap()
-        .is_some());
-    }
-
-    #[test]
-    fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
-        let tmp = TempTestDir::new("onedoc_cmd_style_pin_ro");
-        let styles_dir = tmp.path().join("styles");
-        let templates_dir = tmp.path().join("templates");
-        fs::create_dir_all(&styles_dir).unwrap();
-        fs::create_dir_all(&templates_dir).unwrap();
-
-        let p1 = preset_gov_gbt9704();
-        let seed = docx_compiler::build_builtin_shell_seed(&p1).unwrap();
-        let bytes_v1 =
-            template_pkg::build_builtin_dotx_from_parts(seed, "external_dotx", None).unwrap();
-        let entry_v1 = template_pkg::read_dotx_entry_from_bytes(&bytes_v1).unwrap();
-        let dotx_path = templates_dir.join(format!("{}.dotx", entry_v1.id));
-        fs::write(&dotx_path, &bytes_v1).unwrap();
-
-        let mut p2 = p1.clone();
-        p2.typography.body.size_pt = 18.0;
-        let seed2 = docx_compiler::build_builtin_shell_seed(&p2).unwrap();
-        let bytes_v2 =
-            template_pkg::build_builtin_dotx_from_parts(seed2, "external_dotx", None).unwrap();
-        let entry_v2 = template_pkg::read_dotx_entry_from_bytes(&bytes_v2).unwrap();
-        assert_ne!(entry_v1.shell_hash, entry_v2.shell_hash);
-
-        let od_path = tmp.path().join("doc.od");
-        let doc = crate::models::DocDocument {
-            id: "doc-ro".to_string(),
-            title: "T".to_string(),
-            style_profile_id: entry_v1.id.clone(),
-            blocks: Vec::new(),
-            fields: None,
-            updated_at: "2026-12-06T00:00:00Z".to_string(),
-        };
-        od_format::write_od_file_with_template(
-            &od_path,
-            &doc,
-            &p1,
-            &Default::default(),
-            &od_format::OdWriteOptions {
-                existing_or_workspace_root: None,
-                source_od_path: None,
-                fallback_assets: None,
-                create_new: true,
-            },
-            od_format::OdTemplateDotxWrite::Embed(&bytes_v1),
-        )
-        .unwrap();
-
-        fs::write(&dotx_path, &bytes_v2).unwrap();
-        let before_disk = fs::read(&dotx_path).unwrap();
-        let listed = list_dotx_templates_inner(&styles_dir, &templates_dir).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(fs::read(&dotx_path).unwrap(), before_disk);
-
-        let mode_keep = resolve_od_dotx_write_mode(
-            Some(&templates_dir),
-            &entry_v1.id,
-            Some(&entry_v1.id),
-            Some(&entry_v1.shell_hash),
-            Some(&od_path),
-            None,
-            false,
-        )
-        .unwrap();
-        assert!(matches!(mode_keep, OwnedOdDotxWrite::InheritExisting));
-
-        let mode_upgrade = resolve_od_dotx_write_mode(
-            Some(&templates_dir),
-            &entry_v1.id,
-            Some(&entry_v1.id),
-            Some(&entry_v2.shell_hash),
-            Some(&od_path),
-            None,
-            false,
-        )
-        .unwrap();
-        assert!(matches!(mode_upgrade, OwnedOdDotxWrite::Embed(ref b) if b == &bytes_v2));
-
-        let mode_clear = resolve_od_dotx_write_mode(
-            Some(&templates_dir),
-            "classic",
-            Some(""),
-            None,
-            Some(&od_path),
-            None,
-            false,
-        )
-        .unwrap();
-        assert!(matches!(mode_clear, OwnedOdDotxWrite::Clear));
-    }
-}
+#[path = "style_tests.rs"]
+mod tests;

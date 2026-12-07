@@ -2,7 +2,6 @@ pub mod body_regions;
 pub mod body_sanitize;
 pub mod edit_copy;
 pub mod field_markers;
-pub mod migrate;
 pub mod package;
 pub mod payload_limits;
 pub mod sanitizer;
@@ -14,12 +13,11 @@ pub mod xml_sanitize;
 
 pub use body_regions::SlotExtractionRequest;
 pub use edit_copy::{build_editable_docx_from_dotx, check_office_lock_and_read_copy};
-pub use migrate::migrate_ods_dir_to_dotx;
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
     delete_dotx_template, load_dotx_bytes, read_dotx_entry_from_bytes, resolve_native_shell_bytes,
-    save_dotx_template, validate_template_dotx_bytes, validate_template_id,
-    write_sanitized_dotx_bytes, BuiltinShellSeed,
+    save_dotx_template, validate_managed_odtpl_bytes, validate_template_dotx_bytes,
+    validate_template_id, write_sanitized_dotx_bytes, BuiltinShellSeed,
 };
 pub use payload_limits::{
     validate_blocks_pure_text_table, validate_custom_xml_extension_size, validate_template_payload,
@@ -27,8 +25,8 @@ pub use payload_limits::{
     MAX_TEMPLATE_SNIPPETS, MAX_TEMPLATE_SNIPPET_BYTES, SUPPORTED_SKELETON_VERSION,
 };
 pub use sanitizer::{
-    extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes, sanitize_dotx_file, SanitizedDotxShell,
-    SanitizedRel,
+    extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes, sanitize_dotx_file,
+    sanitize_source_word_bytes, SanitizedDotxShell, SanitizedRel,
 };
 pub use shell_hash::compute_shell_hash;
 pub use snapshot_pin::{
@@ -45,6 +43,10 @@ pub const ONEDOC_TEMPLATE_NS: &str = "urn:onedoc:template:v2";
 pub const ONEDOC_META_VERSION: u32 = 2;
 pub const MAX_DOTX_ARCHIVE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_DOTX_ENTRIES: usize = 64;
+pub const MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_TEMPLATE_SOURCE_ENTRIES: usize = 512;
+pub const MAX_TEMPLATE_SOURCE_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_TEMPLATE_SOURCE_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[cfg(test)]
 mod fixed_zones_tests;

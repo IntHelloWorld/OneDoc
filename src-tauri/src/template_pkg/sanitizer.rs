@@ -6,7 +6,10 @@ use super::field_markers::scan_template_fields;
 use super::xml_doc_parts::sanitize_font_table_xml;
 use super::xml_meta::{read_doc_props_custom, scan_custom_xml_strict, DocPropsCustomState};
 use super::xml_sanitize::sanitize_ooxml_xml;
-use super::{MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES};
+use super::{
+    MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
+    MAX_TEMPLATE_SOURCE_ENTRIES, MAX_TEMPLATE_SOURCE_ENTRY_BYTES, MAX_TEMPLATE_SOURCE_TOTAL_BYTES,
+};
 use crate::common::image::sniff_image_format;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{
@@ -63,6 +66,14 @@ pub(crate) fn dotx_zip_limits() -> ZipLimits {
         max_entries: MAX_DOTX_ENTRIES,
         max_entry_bytes: MAX_DOTX_ARCHIVE_BYTES,
         max_total_bytes: MAX_DOTX_ARCHIVE_BYTES,
+    }
+}
+
+pub(crate) fn source_docx_zip_limits() -> ZipLimits {
+    ZipLimits {
+        max_entries: MAX_TEMPLATE_SOURCE_ENTRIES,
+        max_entry_bytes: MAX_TEMPLATE_SOURCE_ENTRY_BYTES,
+        max_total_bytes: MAX_TEMPLATE_SOURCE_TOTAL_BYTES,
     }
 }
 
@@ -288,15 +299,19 @@ fn filter_surviving_rels(
 }
 
 pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
-    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        if ext.eq_ignore_ascii_case("docm") || ext.eq_ignore_ascii_case("dotm") {
+    let ext_lower = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    if let Some(ref ext) = ext_lower {
+        if ext == "docm" || ext == "dotm" {
             return Err(format!(
                 "安全拦截：禁止导入含宏模板或文档 (.{ext})，请另存为无宏 .dotx / .docx 后导入"
             ));
         }
-        if !ext.eq_ignore_ascii_case("dotx") && !ext.eq_ignore_ascii_case("docx") {
+        if ext != "odtpl" && ext != "dotx" && ext != "docx" {
             return Err(format!(
-                "不支持的模板格式 (.{ext})，仅支持标准 .dotx 或 .docx"
+                "不支持的模板格式 (.{ext})，仅支持 .odtpl、.dotx 或 .docx"
             ));
         }
     }
@@ -304,11 +319,47 @@ pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
     if !meta.is_file() {
         return Err("模板路径不是有效文件".to_string());
     }
-    if meta.len() > MAX_DOTX_ARCHIVE_BYTES * 2 {
-        return Err("安全拦截：模板压缩包体积过大（最大支持 8 MiB 解压 shell）".to_string());
+    match ext_lower.as_deref() {
+        Some("odtpl") => {
+            if meta.len() > MAX_DOTX_ARCHIVE_BYTES {
+                return Err("安全拦截：.odtpl 模板包体积超过 8 MiB 上限".to_string());
+            }
+            let bytes = fs::read(path).map_err(|e| format!("读取 .odtpl 模板失败: {e}"))?;
+            let shell = sanitize_dotx_bytes(&bytes)?;
+            if shell.existing_meta.is_none() {
+                return Err(
+                    "该 .odtpl 文件缺少 OneDoc 受管元数据；若这是普通 Word 文档或母版，请通过「从 Word 制作模板」导入"
+                        .to_string(),
+                );
+            }
+            Ok(shell)
+        }
+        Some("dotx") | Some("docx") => {
+            if meta.len() > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+                return Err("安全拦截：源 Word 模板文件超过 32 MiB 上限".to_string());
+            }
+            let bytes = fs::read(path).map_err(|e| format!("读取 Word 模板文件失败: {e}"))?;
+            sanitize_source_word_bytes(&bytes)
+        }
+        _ => {
+            if meta.len() > MAX_DOTX_ARCHIVE_BYTES {
+                return Err("安全拦截：模板压缩包体积过大（最大支持 8 MiB 解压 shell）".to_string());
+            }
+            let bytes = fs::read(path).map_err(|e| format!("读取模板文件失败: {e}"))?;
+            sanitize_dotx_bytes(&bytes)
+        }
     }
-    let bytes = fs::read(path).map_err(|e| format!("读取模板文件失败: {e}"))?;
-    sanitize_dotx_bytes(&bytes)
+}
+
+pub fn sanitize_source_word_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
+    if (bytes.len() as u64) > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+        return Err("安全拦截：源 Word 文档体积超过 32 MiB 上限".to_string());
+    }
+    extract_and_sanitize_dotx_bytes_with_limits(
+        bytes,
+        SlotExtractionRequest::AutoCompat,
+        source_docx_zip_limits(),
+    )
 }
 
 pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
@@ -319,9 +370,22 @@ pub fn extract_and_sanitize_dotx_bytes(
     bytes: &[u8],
     mode: SlotExtractionRequest,
 ) -> Result<SanitizedDotxShell, String> {
+    extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, dotx_zip_limits())
+}
+
+pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
+    bytes: &[u8],
+    mode: SlotExtractionRequest,
+    limits: ZipLimits,
+) -> Result<SanitizedDotxShell, String> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
-    let entries = read_archive_ordered_entries_safely(&mut zip, ".dotx", dotx_zip_limits())?;
+    let archive_label = if limits.max_entries > MAX_DOTX_ENTRIES {
+        ".docx"
+    } else {
+        ".dotx"
+    };
+    let entries = read_archive_ordered_entries_safely(&mut zip, archive_label, limits)?;
 
     let (existing_meta, scanned_item_id) = scan_custom_xml_strict(&entries)?;
     let existing_item_id = scanned_item_id.or_else(|| {

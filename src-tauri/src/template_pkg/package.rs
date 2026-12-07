@@ -174,7 +174,11 @@ fn write_dotx_zip(
         zip.finish()
             .map_err(|e| format!("封装 .dotx 压缩包失败: {e}"))?;
     }
-    Ok(cursor.into_inner())
+    let out = cursor.into_inner();
+    if (out.len() as u64) > MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：生成 .dotx 压缩包超出 8 MiB 限制".to_string());
+    }
+    Ok(out)
 }
 
 pub(super) fn canonicalize_shell_doc_rels<'a>(
@@ -556,20 +560,15 @@ pub fn build_builtin_dotx_from_parts(
     build_builtin_dotx_from_parts_with_payload(seed, source_kind, double_numbering, None, None)
 }
 
-pub fn validate_template_dotx_bytes(bytes: &[u8]) -> Result<(), String> {
-    let shell = sanitize_dotx_bytes(bytes)?;
-    if shell.existing_meta.is_none() && shell.styles_xml.is_none() {
-        return Err("无效的 .dotx 模板：缺少核心样式表或 OneDoc 元数据".to_string());
-    }
-    Ok(())
-}
-
-pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
-    let shell = sanitize_dotx_bytes(bytes)?;
-    let live_hash = compute_shell_hash(&shell);
+fn dotx_entry_from_shell(
+    shell: &SanitizedDotxShell,
+    missing_meta_err: &str,
+) -> Result<DotxTemplateEntry, String> {
+    let live_hash = compute_shell_hash(shell);
     let Some(meta) = shell.existing_meta.clone() else {
-        return Err("模板包缺少 urn:onedoc:template 元数据，需要重新导入分析".to_string());
+        return Err(missing_meta_err.to_string());
     };
+    validate_template_id(&meta.template_id)?;
     let drifted = !meta.shell_hash.is_empty() && meta.shell_hash != live_hash;
     let live_fields = if shell.fields.is_empty() {
         None
@@ -595,17 +594,17 @@ pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, Str
         profile: meta.profile,
         role_map: meta.role_map,
         fonts: if meta.fonts.is_empty() {
-            shell.fonts
+            shell.fonts.clone()
         } else {
             meta.fonts
         },
-        warnings: shell.warnings,
+        warnings: shell.warnings.clone(),
         double_numbering: meta.double_numbering,
         shell_refreshed: if drifted { Some(true) } else { None },
         slot_meta: if !drifted {
-            meta.slot_meta.or(Some(shell.slot_meta))
+            meta.slot_meta.or_else(|| Some(shell.slot_meta.clone()))
         } else {
-            Some(shell.slot_meta)
+            Some(shell.slot_meta.clone())
         },
         fields: if !drifted {
             meta.fields.or(live_fields)
@@ -620,6 +619,40 @@ pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, Str
         skeleton: meta.skeleton,
         snippets: meta.snippets,
     })
+}
+
+pub fn validate_template_dotx_bytes(bytes: &[u8]) -> Result<(), String> {
+    if (bytes.len() as u64) > MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：模板包体积超过 8 MiB 上限".to_string());
+    }
+    let shell = sanitize_dotx_bytes(bytes)?;
+    let Some(ref meta) = shell.existing_meta else {
+        return Err("无效的 .odtpl / .dotx 模板：缺少 OneDoc 受管 customXml 元数据".to_string());
+    };
+    validate_template_id(&meta.template_id)?;
+    Ok(())
+}
+
+pub fn validate_managed_odtpl_bytes(
+    bytes: &[u8],
+) -> Result<(SanitizedDotxShell, DotxTemplateEntry), String> {
+    if (bytes.len() as u64) > MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：导入 .odtpl 模板文件超过 8 MiB 上限".to_string());
+    }
+    let shell = sanitize_dotx_bytes(bytes)?;
+    let entry = dotx_entry_from_shell(
+        &shell,
+        "该文件缺少 OneDoc 受管模板元数据；若这是普通 Word 文档或母版，请使用「从 Word 制作模板」导入",
+    )?;
+    Ok((shell, entry))
+}
+
+pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
+    let shell = sanitize_dotx_bytes(bytes)?;
+    dotx_entry_from_shell(
+        &shell,
+        "模板包缺少 urn:onedoc:template 元数据，需要重新导入分析",
+    )
 }
 
 pub fn load_dotx_bytes(templates_dir: &Path, template_id: &str) -> Result<Option<Vec<u8>>, String> {

@@ -466,7 +466,7 @@ pub(super) fn build_font_table_xml(style: &StyleProfile) -> Result<Vec<u8>, Stri
 }
 
 /// Builds raw OOXML parts (`BuiltinShellSeed`) for a `StyleProfile` so `template_pkg`
-/// can wrap it into a `.dotx` archive or migrate legacy `.ods` packages.
+/// can wrap it into a sanitized `.odtpl` / `.dotx` template archive.
 pub fn build_builtin_shell_seed(profile: &StyleProfile) -> Result<BuiltinShellSeed, String> {
     let mut manifest = PackageManifest::new();
     let cfg = SectionConfig::default();
@@ -521,11 +521,36 @@ pub fn build_builtin_shell_seed(profile: &StyleProfile) -> Result<BuiltinShellSe
     })
 }
 
-/// Compiles an internal `StyleProfile` (built-in preset or migrated `.ods`) into a `.dotx` archive.
+/// Compiles an internal `StyleProfile` (e.g., a built-in preset) into `.odtpl` / `.dotx` archive bytes.
 pub fn compile_builtin_dotx_bytes(
     profile: &StyleProfile,
     source_kind: &str,
 ) -> Result<Vec<u8>, String> {
     let seed = build_builtin_shell_seed(profile)?;
     build_builtin_dotx_from_parts(seed, source_kind, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style_store::presets::{preset_gov_gbt9704, preset_modern_report};
+    use crate::template_pkg::validate_managed_odtpl_bytes;
+
+    #[test]
+    fn test_builtin_shell_seed_synthesizes_valid_odtpl_bytes() {
+        for profile in [preset_gov_gbt9704(), preset_modern_report()] {
+            let expected_id = profile.id.clone();
+            let seed = build_builtin_shell_seed(&profile).expect("build_builtin_shell_seed failed");
+            let odtpl_bytes =
+                build_builtin_dotx_from_parts(seed, "builtin_preset", None).expect("build .odtpl");
+
+            let (shell, entry) = validate_managed_odtpl_bytes(&odtpl_bytes)
+                .expect("synthesized built-in .odtpl must pass strict validation");
+            assert_eq!(entry.id, expected_id);
+            assert_eq!(entry.source_kind, "builtin_preset");
+            assert_eq!(entry.shell_refreshed, None);
+            assert!(shell.existing_meta.is_some());
+            assert!(shell.styles_xml.is_some());
+        }
+    }
 }

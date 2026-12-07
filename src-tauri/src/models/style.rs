@@ -157,14 +157,6 @@ pub struct StyleProfile {
     pub table: TableStyleSpec,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OdStyleFile {
-    pub format: String,
-    pub schema_version: u32,
-    pub profile: StyleProfile,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DotxRoleMap {

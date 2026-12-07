@@ -1,11 +1,17 @@
-use super::package::{build_builtin_dotx_from_parts, read_dotx_entry_from_bytes, BuiltinShellSeed};
-use super::sanitizer::{sanitize_dotx_bytes, sanitize_dotx_file};
+use super::package::{
+    build_builtin_dotx_from_parts, validate_managed_odtpl_bytes, validate_template_dotx_bytes,
+    write_sanitized_dotx_bytes, BuiltinShellSeed,
+};
+use super::sanitizer::{sanitize_dotx_bytes, sanitize_dotx_file, sanitize_source_word_bytes};
 use super::shell_hash::compute_shell_hash;
 use super::xml_meta::{
     build_custom_xml_parts, build_doc_props_custom_xml, read_doc_props_custom,
     scan_custom_xml_for_onedoc,
 };
-use super::{migrate_ods_dir_to_dotx, MAX_DOTX_ARCHIVE_BYTES};
+use super::{
+    MAX_DOTX_ARCHIVE_BYTES, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES, MAX_TEMPLATE_SOURCE_ENTRIES,
+    ONEDOC_META_VERSION,
+};
 use crate::common::zip_guard::SafeZipEntry;
 use crate::models::{DotxMetadata, DotxRoleMap};
 use crate::test_support::TempTestDir;
@@ -15,11 +21,11 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+fn make_zip_with_method(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut zw = ZipWriter::new(&mut cursor);
-        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let opts = SimpleFileOptions::default().compression_method(method);
         for (name, bytes) in entries {
             zw.start_file(*name, opts).unwrap();
             zw.write_all(bytes).unwrap();
@@ -27,6 +33,10 @@ fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         zw.finish().unwrap();
     }
     cursor.into_inner()
+}
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    make_zip_with_method(entries, CompressionMethod::Deflated)
 }
 
 fn minimal_styles_xml() -> &'static [u8] {
@@ -296,89 +306,181 @@ fn test_e02_t06_dual_channel_customxml_namespace_scan_wps_quirks_and_shell_hash(
 }
 
 #[test]
-fn test_e02_t06_migrate_ods_to_dotx_preserves_existing_dotx_and_ods() {
-    let tmp = TempTestDir::new("onedoc_tpl_migrate");
-    let styles_dir = tmp.path().join("styles");
-    let templates_dir = tmp.path().join("templates");
-    fs::create_dir_all(&styles_dir).unwrap();
-    fs::create_dir_all(&templates_dir).unwrap();
+fn test_validate_managed_odtpl_and_dotx_rejects_plain_docx_and_flags_drift() {
+    let tmp = TempTestDir::new("onedoc_odtpl_strict");
+    let plain_docx = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/styles.xml", minimal_styles_xml()),
+    ]);
+    assert!(validate_template_dotx_bytes(&plain_docx).is_err());
 
+    let err_plain = validate_managed_odtpl_bytes(&plain_docx).unwrap_err();
+    assert!(
+        err_plain.contains("从 Word 制作模板"),
+        "expected Word template guidance, got: {err_plain}"
+    );
+    let plain_odtpl_path = tmp.path().join("renamed_plain.odtpl");
+    fs::write(&plain_odtpl_path, &plain_docx).unwrap();
+    assert!(sanitize_dotx_file(&plain_odtpl_path)
+        .unwrap_err()
+        .contains("从 Word 制作模板"));
+
+    // Build a valid managed .odtpl archive via BuiltinShellSeed
     let profile: crate::models::StyleProfile =
         serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
-    let ods_json = serde_json::json!({
-        "format": "onedoc-style",
-        "schemaVersion": 1,
-        "profile": {
-            "id": "custom-mig",
-            "name": "Migrated",
-            "description": "Desc",
-            "category": "custom",
-            "schemaVersion": 1,
-            "page": profile.page,
-            "headerFooter": profile.header_footer,
-            "colors": profile.colors,
-            "typography": profile.typography,
-            "numbering": profile.numbering,
-            "table": profile.table
+    let seed = BuiltinShellSeed {
+        profile: profile.clone(),
+        styles_xml: minimal_styles_xml().to_vec(),
+        numbering_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+        settings_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+        theme_xml: br#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OneDoc"/>"#.to_vec(),
+        font_table_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
+        headers: BTreeMap::new(),
+        footers: BTreeMap::new(),
+        doc_rels: Vec::new(),
+        sect_pr_xml: "<w:sectPr/>".to_string(),
+        fonts: vec!["宋体".to_string()],
+    };
+    let valid_odtpl = build_builtin_dotx_from_parts(seed, "external_dotx", None).unwrap();
+    assert!(validate_template_dotx_bytes(&valid_odtpl).is_ok());
+    let (_, entry) = validate_managed_odtpl_bytes(&valid_odtpl).unwrap();
+    assert_eq!(entry.id, profile.id);
+    assert_eq!(entry.shell_refreshed, None);
+
+    // Tamper word/styles.xml -> shellHash drift flagged as shell_refreshed = Some(true)
+    let mut arc = ZipArchive::new(Cursor::new(&valid_odtpl)).unwrap();
+    let mut drifted_entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for i in 0..arc.len() {
+        let mut f = arc.by_index(i).unwrap();
+        let name = f.name().to_string();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut buf).unwrap();
+        if name == "word/styles.xml" {
+            buf = String::from_utf8(buf)
+                .unwrap()
+                .replace("Normal", "NormalEdited")
+                .into_bytes();
         }
-    });
-    let ods_path = styles_dir.join("custom-mig.ods");
-    fs::write(&ods_path, serde_json::to_vec_pretty(&ods_json).unwrap()).unwrap();
+        drifted_entries.push((name, buf));
+    }
+    let drifted_refs: Vec<(&str, &[u8])> = drifted_entries
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let drifted_odtpl = make_zip(&drifted_refs);
+    let (_, drifted_entry) = validate_managed_odtpl_bytes(&drifted_odtpl).unwrap();
+    assert_eq!(drifted_entry.shell_refreshed, Some(true));
 
-    let migrated = migrate_ods_dir_to_dotx(&styles_dir, &templates_dir, |prof| {
-        Ok(BuiltinShellSeed {
-            profile: prof.clone(),
-            styles_xml: minimal_styles_xml().to_vec(),
-            numbering_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            settings_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            theme_xml: br#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OneDoc"/>"#.to_vec(),
-            font_table_xml: br#"<?xml version="1.0" encoding="UTF-8"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            headers: BTreeMap::new(),
-            footers: BTreeMap::new(),
-            doc_rels: Vec::new(),
-            sect_pr_xml: "<w:sectPr/>".to_string(),
-            fonts: vec!["宋体".to_string()],
-        })
-    })
-    .unwrap();
-    assert_eq!(migrated, vec!["custom-mig".to_string()]);
-    assert!(ods_path.is_file());
-    let dotx_bytes = fs::read(templates_dir.join("custom-mig.dotx")).unwrap();
-    let entry = read_dotx_entry_from_bytes(&dotx_bytes).unwrap();
-    assert_eq!(entry.id, "custom-mig");
-    assert_eq!(entry.source_kind, "ods_migrated");
+    // Raw oversized > 8 MiB rejected immediately
+    let mut oversized_raw = vec![0x50, 0x4B, 0x03, 0x04];
+    oversized_raw.resize((MAX_DOTX_ARCHIVE_BYTES as usize) + 64, b'X');
+    assert!(validate_managed_odtpl_bytes(&oversized_raw).is_err());
+    assert!(validate_template_dotx_bytes(&oversized_raw).is_err());
+}
 
-    // Verify [Content_Types].xml declares template.main+xml
-    let mut zip = ZipArchive::new(Cursor::new(&dotx_bytes)).unwrap();
-    let mut ct = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("[Content_Types].xml").unwrap(), &mut ct)
-        .unwrap();
-    assert!(ct.contains("wordprocessingml.template.main+xml"));
+#[test]
+fn test_dual_zip_budgets_source_media_strip_and_zip_bomb_guards() {
+    let tmp = TempTestDir::new("onedoc_dual_zip_budget");
 
-    // Second migration call is idempotent and does not overwrite
-    let migrated_again =
-        migrate_ods_dir_to_dotx(&styles_dir, &templates_dir, |_| unreachable!()).unwrap();
-    assert!(migrated_again.is_empty());
-
-    // Sanity helper check for unused symbol avoidance
-    let _: Result<Vec<u8>, String> = build_builtin_dotx_from_parts(
-        BuiltinShellSeed {
-            profile: entry.profile,
-            styles_xml: minimal_styles_xml().to_vec(),
-            numbering_xml: br#"<?xml version="1.0"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            settings_xml: br#"<?xml version="1.0"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            theme_xml: br#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OneDoc"/>"#.to_vec(),
-            font_table_xml: br#"<?xml version="1.0"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#.to_vec(),
-            headers: BTreeMap::new(),
-            footers: BTreeMap::new(),
-            doc_rels: Vec::new(),
-            sect_pr_xml: "<w:sectPr/>".to_string(),
-            fonts: Vec::new(),
-        },
-        "ods_migrated",
-        None,
+    // 1. 16 MiB raw .docx containing two 8 MiB unreferenced body PNGs strips down to <= 8 MiB .odtpl
+    let mut png_8mib =
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+            .to_vec();
+    png_8mib.resize(8 * 1024 * 1024, 0x5Au8);
+    let body_doc = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Heavy Body Image Ignored</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/body1.png"/>
+  <Relationship Id="rIdImg2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/body2.png"/>
+</Relationships>"#;
+    let heavy_docx = make_zip_with_method(
+        &[
+            ("word/document.xml", body_doc),
+            ("word/styles.xml", minimal_styles_xml()),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/media/body1.png", &png_8mib),
+            ("word/media/body2.png", &png_8mib),
+        ],
+        CompressionMethod::Stored,
     );
-    let _ = HashSet::<String>::new();
+    assert!(heavy_docx.len() as u64 > 15 * 1024 * 1024);
+    assert!(heavy_docx.len() as u64 <= MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES);
+
+    let shell = sanitize_source_word_bytes(&heavy_docx).expect("16 MiB source should sanitize");
+    assert!(shell.media.is_empty());
+    let profile: crate::models::StyleProfile =
+        serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
+    let meta = DotxMetadata {
+        template_id: "tpl-heavy-ok".to_string(),
+        shell_hash: compute_shell_hash(&shell),
+        meta_version: ONEDOC_META_VERSION,
+        source_kind: "external_dotx".to_string(),
+        profile,
+        role_map: DotxRoleMap::default(),
+        fonts: Vec::new(),
+        double_numbering: None,
+        slot_meta: Some(shell.slot_meta.clone()),
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    };
+    let clean = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    assert!((clean.len() as u64) <= MAX_DOTX_ARCHIVE_BYTES);
+    assert!(validate_managed_odtpl_bytes(&clean).is_ok());
+
+    // 2. Small-on-disk ZIP bomb (> 64 MiB total uncompressed across 4 entries <= 20 MiB each) rejected
+    let chunk_17mib = vec![0u8; 17 * 1024 * 1024];
+    let total_bomb = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/media/b1.bin", &chunk_17mib),
+        ("word/media/b2.bin", &chunk_17mib),
+        ("word/media/b3.bin", &chunk_17mib),
+        ("word/media/b4.bin", &chunk_17mib),
+    ]);
+    assert!(total_bomb.len() < 512 * 1024);
+    assert!(sanitize_source_word_bytes(&total_bomb).is_err());
+
+    // 3. Small-on-disk ZIP bomb (> 20 MiB single entry) rejected
+    let entry_21mib = vec![0u8; 21 * 1024 * 1024];
+    let single_bomb = make_zip(&[
+        ("word/document.xml", minimal_doc_xml()),
+        ("word/media/huge.bin", &entry_21mib),
+    ]);
+    assert!(sanitize_source_word_bytes(&single_bomb).is_err());
+
+    // 4. Small-on-disk ZIP bomb (> 512 entries) rejected
+    let mut many: Vec<(String, Vec<u8>)> =
+        vec![("word/document.xml".to_string(), minimal_doc_xml().to_vec())];
+    for i in 0..MAX_TEMPLATE_SOURCE_ENTRIES {
+        many.push((format!("word/p{i}.xml"), b"<x/>".to_vec()));
+    }
+    let many_refs: Vec<(&str, &[u8])> = many
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    assert!(sanitize_source_word_bytes(&make_zip(&many_refs)).is_err());
+
+    // 5. Raw source > 32 MiB rejected
+    let huge_docx_path = tmp.path().join("huge.docx");
+    let mut huge_raw = vec![0x50, 0x4B, 0x03, 0x04];
+    huge_raw.resize((MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES as usize) + 64, b'B');
+    fs::write(&huge_docx_path, &huge_raw).unwrap();
+    assert!(sanitize_source_word_bytes(&huge_raw).is_err());
+    assert!(sanitize_dotx_file(&huge_docx_path).is_err());
+
+    let _ = (
+        HashSet::<String>::new(),
+        ZipArchive::new(Cursor::new(&clean)).unwrap(),
+    );
 }
 
 #[test]

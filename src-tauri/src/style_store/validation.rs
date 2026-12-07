@@ -26,23 +26,6 @@ pub fn validate_style_id(id: &str) -> Result<&str, String> {
     Ok(id)
 }
 
-pub(super) fn sanitize_legacy_style_id(raw: &str) -> Option<String> {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-            out.push(ch);
-        } else {
-            out.push('-');
-        }
-    }
-    let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() || trimmed.len() > 128 || is_windows_reserved_name(&trimmed) {
-        None
-    } else {
-        Some(trimmed)
-    }
-}
-
 fn validate_text_spec(label: &str, spec: &TextStyleSpec) -> Result<(), String> {
     if !spec.size_pt.is_finite() || spec.size_pt <= 0.0 {
         return Err(format!("样式校验失败：{label}字号必须大于 0pt"));
