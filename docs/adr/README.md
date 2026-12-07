@@ -20,9 +20,10 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0005** | [0005-block-diff-review-and-workspace-sandbox.md](./0005-block-diff-review-and-workspace-sandbox.md) | Block-level Diff review queue & workspace security boundaries | Accepted (Partially Superseded) | [AGENT_TOOLS_AND_LINTER.md](../specs/AGENT_TOOLS_AND_LINTER.md) |
 | **ADR-0006** | [0006-pi-sidecar-and-three-channel-auth.md](./0006-pi-sidecar-and-three-channel-auth.md) | Agent backend selection, Pi Agent Sidecar & three-channel authentication | Accepted (Amended) | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
 | **ADR-0007** | [0007-od-zip-container-and-odxml.md](./0007-od-zip-container-and-odxml.md) | `.od` ZIP container, constrained XHTML (ODXML) & native crash recovery | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
-| **ADR-0008** | [0008-global-ods-style-library-overrides.md](./0008-global-ods-style-library-overrides.md) | Global `.ods` style library & document-scoped RFC 6901 overrides | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
+| **ADR-0008** | [0008-global-ods-style-library-overrides.md](./0008-global-ods-style-library-overrides.md) | Global `.ods` style library & document-scoped RFC 6901 overrides | Accepted (Partially Superseded) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0009** | [0009-lossless-docx-patcher-and-redline.md](./0009-lossless-docx-patcher-and-redline.md) | Byte-preserving lossless `.docx` patching & AST redline export | Accepted (Amended) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0010** | [0010-security-boundaries-and-image-policy.md](./0010-security-boundaries-and-image-policy.md) | Security boundaries, image whitelist policy, Known Limitations & local gates | Accepted | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
+| **ADR-0011** | [0011-odtpl-unified-template-and-studio.md](./0011-odtpl-unified-template-and-studio.md) | Unified `.odtpl` template model, `.ods` retirement & full-screen Template Studio | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 
 ---
 

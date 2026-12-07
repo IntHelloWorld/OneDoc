@@ -20,7 +20,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Modify the 13 Agent tools or `docLinter` rules** | [AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | 13 Agent tool contracts (`AUTO-GEN` synced), boolean `isError` bridge, `.od` five-tool optimistic locking/MultiEdit, and 11 `docLinter` rules |
 | **Set up Windows tooling, run tests, or run smoke checks** | [DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | Windows toolchain, `.git-blame-ignore-revs`, `npm run verify`, Vitest/Sidecar/Cargo test matrix, and 12-step desktop smoke checklist |
 | **Add a `DocBlock`, Tauri command, Agent tool, or preset** | [EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | End-to-end extension checklists backed by compile-time exhaustiveness (`match` / `assertNever` / `Record<OneDocToolName, ToolExecutor>`) |
-| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | Immutable `ADR-0001`–`ADR-0010` records (original decision text preserved; updates appended as amendments) |
+| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | Immutable `ADR-0001`–`ADR-0011` records (original decision text preserved; updates appended as amendments) |
 
 ---
 
@@ -41,7 +41,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | [docs/specs/AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | Agent harness engineers | 13 Agent tool contracts (`AUTO-GEN` index, boolean `isError`, `.od` five-tool optimistic locking/MultiEdit) & `docLinter` ruleset | Sidecar wire framing details |
 | [docs/guides/DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | All contributors | Windows setup, `.git-blame-ignore-revs`, Cargo/Vitest/Sidecar test matrix, and 12-step desktop smoke checklist | Architectural rationale |
 | [docs/guides/EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | Feature contributors | Compile-time-exhaustive recipes for adding `DocBlock`s, Tauri commands, Agent tools, and built-in style presets | Full field schemas |
-| [docs/adr/README.md](./adr/README.md) (`0001`–`0010`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
+| [docs/adr/README.md](./adr/README.md) (`0001`–`0011`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
 
 ---
 

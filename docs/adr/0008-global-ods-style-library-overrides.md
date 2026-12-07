@@ -1,6 +1,6 @@
 # ADR-0008: Global `.ods` Style Library & Document-Scoped RFC 6901 Overrides
 
-- **Status:** Accepted (2026-11)
+- **Status:** Accepted (Partially Superseded by [ADR-0011](./0011-odtpl-unified-template-and-studio.md) — 2026-12)
 - **Related Specifications:** [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md)
 
 ---
@@ -29,3 +29,11 @@ Earlier iterations stored styles inside workspace `.onedoc/styles/` folders or b
 
 - **Benefits:** Complete decoupling between machine-wide templates and single-document tweaks; portable rendering across machines via `style.json`; precise upgrade conflict detection instead of silent overwrites.
 - **Costs:** `compute_style_hash` (Canonical JSON float normalization + SHA-256) and the optional-pointer allowlist form sensitive cross-boundary contracts that MUST remain synchronized across Rust and TypeScript via Golden fingerprint tests.
+
+---
+
+## Amendments
+
+- **2026-12 (Partial Supersession by [ADR-0011](./0011-odtpl-unified-template-and-studio.md)):**
+  1. **Decision Item 1 (global `<app_data_dir>/styles/*.ods` library & 6 `.ods` IPC commands) is superseded by [ADR-0011](./0011-odtpl-unified-template-and-studio.md):** External template exchange, import, export, and sharing unify on `.odtpl` (sanitized OOXML `.dotx` ZIP + single managed `customXml/item1.xml`), while `style_store/{ods_codec.rs,store.rs}`, `template_pkg/migrate.rs`, `OdStyleFile`, legacy `localStorage` migration keys, and the 6 `.ods` IPC commands (`list_installed_styles`, `save_installed_style`, `delete_installed_style`, `export_style_ods`, `import_style_ods`, `migrate_legacy_styles`) are retired (`56 -> 50` commands). OneDoc stops reading `<app_data_dir>/styles/*.ods` while strictly never silently deleting pre-existing user `.ods` files on disk.
+  2. **Decision Item 2 remains active:** Document-scoped `.od` isolation (`style.json` bound template snapshot + RFC 6901 `overrides.json`), the synchronized optional-pointer allowlist (`is_known_optional_style_pointer`), post-merge `validate_style_profile` validation, and deterministic `compute_style_hash` (Canonical JSON + pure-Rust / pure-TS FIPS 180-4 SHA-256) remain active and unchanged.
