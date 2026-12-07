@@ -43,12 +43,12 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] 新增/更新 Vitest 组件与 store 测试覆盖：
+- [x] 新增/更新 Vitest 组件与 store 测试覆盖：
   - 工作室激活时 `Ctrl+S` 不触发底层文档保存、`Esc` 在无子弹窗时不退出工作室、脏草稿点「返回工作区」弹确认；
   - `TitleBar` / 侧边栏 / `DocxPreviewChrome` 入口正确打开全屏工作室且 `DocxConvertModal` 转换链路保持独立可用；
   - Mode B 拆分确认页与单栏真值预览三档降级状态切换渲染正确；
   - 全仓 `npm run verify`（含 `check:cycles`、`check:file-size`、`INV-1`–`INV-8`）全绿。
-- [ ] **Tier 1 + `E08` Tier 2 桌面实机验收**（证据存于 `.agent-acceptance/<YYYY-MM-DD>-E08/`）：
+- [x] **Tier 1 + `E08` Tier 2 桌面实机验收**（证据存于 `.agent-acceptance/2026-12-07-E08/report.md`）：
   - 1280×720 与 1440×900 视口布局无重叠挤压、零 console/IPC 错误；
   - Mode A 修改样式/版心保存后重新打开及导出 Word 编辑副本在 Word/WPS 中排版一致；
   - 历史 `.od` 文档（含无壳与内嵌 `template.dotx`）打开编辑导出无回归；生成完整录屏与关键 PNG 截图后方可准备归档 `E08`。
@@ -57,15 +57,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
-- **Blocker**：`E08-T04` 尚未完成。
-- **Next First Action**：待 `E08-T04` 落地后切出 `task/E08-T05-fullscreen-studio-ui` 分支实施。
+- **Claimant / Session**：`antigravity / DONE (landed on main: b1283ab, be6b87a)`
+- **Claimed At**：`2026-12-07T14:09:59+08:00` (Completed `2026-12-07T15:34:00+08:00`)
+- **Branch / Base SHA / Worktree**：`main` @ `be6b87a` (landed from `task/E08-T05-fullscreen-studio-ui` `b1283ab` + spinner fix `be6b87a`)
+- **Modified / Uncommitted**：None (clean after `chore(tasks)` commit)
+- **Last Green Command**：`npm run verify` (`be6b87a`, 319 FE + 33 Sidecar + 53 Integration + 204 Rust + `INV-1`–`INV-8` all PASS) + Tier 2 CDP (`TIER2_CDP_PASS`, 0 errors) + Word `16.0` / WPS `12.0` COM audit
+- **Blocker**：None
+- **Next First Action**：Archive Epic `E08` (`E08-T01`..`E08-T05` all `DONE`).
 - **Decisions**：本阶段聚焦单栏已有模板预览与全屏骨架/入口收口；双栏草稿对照、智能划区与保存直达新建 `.od` 延后至 `E03` 完成后的 `E09`。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-07`：根据多模型架构评审终稿拆建任务规格。
+- `2026-12-07`：Swarm（`@t05-author` / `@t05-reviewer`）完成全屏 `TemplateStudioOverlay`、入口统一、单栏真值预览与 U1 样张切换、泄露审查弹窗与 Mode B 拆分确认，合入 `main`（`b1283ab`）；实机走查发现 U1 切换未同步重置 `truthPdfRef.current` 导致加载态不显，补丁回归提交为 `be6b87a`；完成 `npm run verify` 全绿、WebView2 CDP Tier 2 实机走查（1280×720/1440×900 布局、热键与脏退出隔离、Mode A/B 回写防丢、历史 `.od` 回归、9 张无损截图及 `walkthrough.webm` 录屏、0 控制台错误）与 Microsoft Word `16.0` / WPS `12.0` COM 真值核验（证据见本地 `.agent-acceptance/2026-12-07-E08/report.md`）。
