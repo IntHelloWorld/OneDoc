@@ -15,11 +15,11 @@ import {
   formatEngineDisplayName,
   formatEngineFullName,
   formatEngineModeHint,
-  formatTruthRenderBadge,
 } from "../../lib/renderDisplay";
 import { isTauriRuntime } from "../../lib/tauri";
 import type {
   DocDocument,
+  RenderEngineKind,
   RenderEnginePreference,
 } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
@@ -47,6 +47,31 @@ export interface TemplateStudioPreviewPaneProps {
   zoning?: ReturnType<typeof useStudioZoning>;
   hideContentModeSwitch?: boolean;
   hideDualCompareButton?: boolean;
+}
+
+/**
+ * Format Studio preview engine status pill without middle-dot separators (`·`)
+ * per E10-T01 zero-middle-dot Studio copy contract.
+ */
+export function formatStudioEngineBadge(params: {
+  engineTier: "word_truth" | "libreoffice_approx" | "html_approx";
+  engine?: RenderEngineKind;
+  engineVersion?: string;
+  cached?: boolean;
+  durationMs?: number;
+}): string {
+  if (params.engineTier === "html_approx") {
+    return "HTML 近似预览";
+  }
+  const name = formatEngineDisplayName(params.engine, params.engineVersion);
+  if (params.cached) {
+    return `${name}（缓存命中）`;
+  }
+  if (typeof params.durationMs === "number" && params.durationMs >= 0) {
+    const sec = (params.durationMs / 1000).toFixed(1);
+    return `${name}（${sec}s）`;
+  }
+  return name;
 }
 
 export function TemplateStudioPreviewPane({
@@ -86,15 +111,13 @@ export function TemplateStudioPreviewPane({
       : preview.enginesStatus?.engines.find((e) => e.kind === expectedEngine)
           ?.version;
 
-  const badgeLabel =
-    preview.engineTier === "html_approx"
-      ? "HTML 近似预览"
-      : formatTruthRenderBadge({
-          engine: preview.truthPdf?.engine ?? expectedEngine,
-          engineVersion: preview.truthPdf?.engineVersion ?? expectedVer,
-          cached: preview.truthPdf?.cached,
-          durationMs: preview.truthPdf?.durationMs,
-        });
+  const badgeLabel = formatStudioEngineBadge({
+    engineTier: preview.engineTier,
+    engine: preview.truthPdf?.engine ?? expectedEngine,
+    engineVersion: preview.truthPdf?.engineVersion ?? expectedVer,
+    cached: preview.truthPdf?.cached,
+    durationMs: preview.truthPdf?.durationMs,
+  });
 
   const tierTone =
     preview.engineTier === "word_truth"

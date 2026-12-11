@@ -46,7 +46,7 @@ pub(super) fn summarize_spec(label: &str, spec: &TextStyleSpec) -> String {
     if spec.first_line_indent_chars > 0.0 {
         parts.push(format!("首行缩进 {}字符", spec.first_line_indent_chars));
     }
-    format!("{}：{}", label, parts.join(" · "))
+    format!("{}：{}", label, parts.join("，"))
 }
 
 // ---------------------------------------------------------------------------
@@ -412,7 +412,7 @@ pub(super) fn apply_section_and_hf_to_profile(
         }
     }
     if !hf_summary_parts.is_empty() {
-        summary.push(format!("页眉页脚：{}", hf_summary_parts.join(" · ")));
+        summary.push(format!("页眉页脚：{}", hf_summary_parts.join("，")));
     }
 
     let mut hf_parts_count = 0usize;
@@ -493,7 +493,7 @@ pub(super) fn apply_section_and_hf_to_profile(
             .unwrap_or_else(|| base_profile.header_footer.page_number_align.clone());
         DetectedHeaderFooterInfo {
             present: true,
-            sample_excerpt: excerpt_parts.join(" · "),
+            sample_excerpt: excerpt_parts.join(" / "),
             occurrence_count: hf_parts_count.max(1),
             spec: Some(spec),
             style_id: part.style_id.clone(),

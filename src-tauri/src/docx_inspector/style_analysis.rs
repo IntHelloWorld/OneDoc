@@ -76,7 +76,7 @@ pub fn analyze_docx_styles(
             theme_parts.push(format!("西文 {}", en));
         }
         if !theme_parts.is_empty() {
-            summary.push(format!("主题字体：{}", theme_parts.join(" · ")));
+            summary.push(format!("主题字体：{}", theme_parts.join("，")));
         }
     }
 
@@ -311,14 +311,14 @@ pub fn analyze_docx_styles(
                 "样式表预设".to_string()
             };
             summary.push(format!(
-                "表格风格（{}）：{} · 边框 {} · 表头底色 {} · 内边距 {}pt{}",
+                "表格风格（{}）：{}，边框 {}，表头底色 {}，内边距 {}pt{}",
                 scope,
                 base_profile.table.style,
                 base_profile.table.border_color,
                 base_profile.table.header_bg,
                 base_profile.table.cell_padding_pt,
                 if base_profile.table.repeat_header {
-                    " · 跨页重复表头"
+                    "，跨页重复表头"
                 } else {
                     ""
                 }
@@ -497,7 +497,7 @@ pub fn analyze_docx_styles(
         base_profile.numbering.h4_pattern = detected_patterns[3].clone().unwrap_or_default();
         summary.push(format!(
             "标题编号规范（已启用 AI/Lint/重排管理，编译不自动注入）：{}",
-            numbering_notes.join(" · ")
+            numbering_notes.join("，")
         ));
     } else if !numbering_notes.is_empty() {
         if let Some(ref p) = detected_patterns[2] {

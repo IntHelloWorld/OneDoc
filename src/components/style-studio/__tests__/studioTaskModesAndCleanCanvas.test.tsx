@@ -61,7 +61,9 @@ import type {
   StudioTemplateSaveResult,
 } from "../../../types/style";
 import { resetModalStackForTests } from "../../common/ModalDialog";
+import { StyleRoleMappingForm } from "../../common/StyleRoleMappingForm";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { formatStudioEngineBadge } from "../TemplateStudioPreviewPane";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -681,5 +683,66 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     expect(screen.getByTestId("studio-object-identity-pill").textContent).toBe(
       "模板库 / 外部母版.dotx"
     );
+  });
+
+  it("formats Studio engine badge labels without middle-dot separators", () => {
+    const badges = [
+      formatStudioEngineBadge({ engineTier: "html_approx" }),
+      formatStudioEngineBadge({
+        engineTier: "word_truth",
+        engine: "word",
+        engineVersion: "16.0",
+        cached: true,
+      }),
+      formatStudioEngineBadge({
+        engineTier: "word_truth",
+        engine: "word",
+        engineVersion: "16.0",
+        durationMs: 1200,
+      }),
+      formatStudioEngineBadge({
+        engineTier: "word_truth",
+        engine: "wps",
+      }),
+    ];
+
+    expect(badges).toEqual([
+      "HTML 近似预览",
+      "Word 16（缓存命中）",
+      "Word 16（1.2s）",
+      "WPS",
+    ]);
+    for (const label of badges) {
+      expect(label).not.toContain("·");
+    }
+  });
+
+  it("renders StyleRoleMappingForm cluster metadata without middle-dot separators", () => {
+    const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const { container } = render(
+      <StyleRoleMappingForm
+        analysis={{
+          profile,
+          summary: ["主题字体：标题中文 黑体，正文中文 宋体，西文 Times New Roman"],
+          warnings: [],
+          clusters: [
+            {
+              clusterId: "c1",
+              suggestedRole: "h1",
+              confidence: 0.92,
+              paragraphCount: 4,
+              sampleTexts: ["第一章 绪论"],
+              spec: profile.typography.h1,
+            },
+          ],
+        }}
+        roleSelections={{}}
+        onChangeRole={() => {}}
+        onResetSuggestions={() => {}}
+      />
+    );
+
+    assertCleanStudioCopy(container);
+    expect(container.textContent).toContain(`${profile.typography.h1.sizePt}pt`);
   });
 });

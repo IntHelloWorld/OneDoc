@@ -499,7 +499,7 @@ fn build_groups(
             "[正文插槽标记]".to_string()
         } else if contains_toc {
             first_non_empty_text
-                .map(|t| format!("目录 · {}", truncate_chars(t, 28)))
+                .map(|t| format!("目录：{}", truncate_chars(t, 28)))
                 .unwrap_or_else(|| "[目录 (TOC)]".to_string())
         } else if let Some(t) = first_non_empty_text {
             truncate_chars(t, 44)

@@ -225,9 +225,15 @@ export function StyleRoleMappingForm({
                       <span className="font-medium text-[#0F172A]">
                         {fontSummary}
                       </span>
-                      <span className="text-[#CBD5E1]">·</span>
+                      <span
+                        className="h-2.5 w-px bg-[rgba(15,23,42,0.12)]"
+                        aria-hidden="true"
+                      />
                       <span>{cluster.spec.sizePt}pt</span>
-                      <span className="text-[#CBD5E1]">·</span>
+                      <span
+                        className="h-2.5 w-px bg-[rgba(15,23,42,0.12)]"
+                        aria-hidden="true"
+                      />
                       <span>
                         {cluster.spec.bold ? "加粗" : "常规"}
                         {cluster.spec.italic ? " / 斜体" : ""}

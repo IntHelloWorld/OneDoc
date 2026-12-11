@@ -191,7 +191,7 @@ export function computeDraftOverridesSummary(
   }
   const labels = effectiveOverrideEntries
     .slice(0, 6)
-    .map(([ptr]) => getStylePointerLabel(ptr));
+    .map(([ptr]) => getStylePointerLabel(ptr).replace(/\s*·\s*/g, " / "));
   const suffix = overrideCount > 6 ? ` 等共 ${overrideCount} 项` : "";
   return {
     overrideCount,
