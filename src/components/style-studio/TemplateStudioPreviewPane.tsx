@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
+import { computeHeadingNumbers } from "../../lib/numbering";
 import {
   RENDER_ENGINE_KINDS,
   formatEngineDisplayName,
@@ -26,26 +27,21 @@ import type { StyleProfile } from "../../types/style";
 import { PreviewZoomControl } from "../common/PreviewZoomControl";
 import { useAnchoredPopover } from "../common/useAnchoredPopover";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
-import {
-  STUDIO_PREVIEW_SPECIMEN_BADGE,
-  type StudioPreviewContentMode,
-} from "./studioPreviewDoc";
+import { STUDIO_MICRO_SAMPLE_BADGE } from "./studioPreviewDoc";
 import { StudioDualComparePane } from "./StudioDualComparePane";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { useStudioTruthPreview } from "./useStudioTruthPreview";
-import type { useStudioZoning } from "./useStudioZoning";
 import "../docx-preview.css";
 
 export interface TemplateStudioPreviewPaneProps {
-  contentMode: StudioPreviewContentMode;
-  onChangeContentMode: (mode: StudioPreviewContentMode) => void;
   previewDoc: DocDocument;
   draft: StyleProfile;
   docIdentityKey: string;
   preview: ReturnType<typeof useStudioTruthPreview>;
   dualCompare?: ReturnType<typeof useStudioDualCompare>;
-  zoning?: ReturnType<typeof useStudioZoning>;
-  hideContentModeSwitch?: boolean;
+  specimenWatermark?: string | null;
+  highlightedBlockId?: string | null;
+  microSampleBlockIds?: readonly string[];
   hideDualCompareButton?: boolean;
 }
 
@@ -75,15 +71,14 @@ export function formatStudioEngineBadge(params: {
 }
 
 export function TemplateStudioPreviewPane({
-  contentMode,
-  onChangeContentMode,
   previewDoc,
   draft,
   docIdentityKey,
   preview,
   dualCompare,
-  zoning,
-  hideContentModeSwitch = false,
+  specimenWatermark = null,
+  highlightedBlockId = null,
+  microSampleBlockIds = [],
   hideDualCompareButton = false,
 }: TemplateStudioPreviewPaneProps) {
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
@@ -101,6 +96,35 @@ export function TemplateStudioPreviewPane({
     });
 
   const isTruth = preview.effectiveMode === "truth";
+  const microSampleSet = useMemo(
+    () => new Set(microSampleBlockIds),
+    [microSampleBlockIds]
+  );
+  const headingNumberMap = useMemo(
+    () => computeHeadingNumbers(previewDoc.blocks, draft.numbering),
+    [previewDoc.blocks, draft.numbering]
+  );
+
+  useEffect(() => {
+    if (!highlightedBlockId) return;
+    if (isTruth) {
+      preview.pdfSurfaceRef.current?.scrollToBlock(highlightedBlockId, {
+        behavior: "smooth",
+        align: "center",
+      });
+      return;
+    }
+    const host = preview.approxHostRef.current;
+    if (!host) return;
+    const nodes = host.querySelectorAll<HTMLElement>("[data-block-id]");
+    for (const node of nodes) {
+      if (node.getAttribute("data-block-id") === highlightedBlockId) {
+        node.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        break;
+      }
+    }
+  }, [highlightedBlockId, isTruth, preview.approxHostRef, preview.pdfSurfaceRef]);
+
   const expectedEngine =
     preview.renderEnginePreference !== "auto"
       ? preview.renderEnginePreference
@@ -136,7 +160,12 @@ export function TemplateStudioPreviewPane({
       : undefined;
 
   if (dualCompare?.active) {
-    return <StudioDualComparePane compare={dualCompare} zoning={zoning} />;
+    return (
+      <StudioDualComparePane
+        compare={dualCompare}
+        specimenWatermark={specimenWatermark}
+      />
+    );
   }
   const approxScaledHeight =
     preview.approxNaturalSize.height > 0
@@ -151,47 +180,15 @@ export function TemplateStudioPreviewPane({
       {/* Top Preview Bar */}
       <div className="h-11 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] px-3 flex items-center justify-between gap-2 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-          {!hideContentModeSwitch ? (
-            <div
-              role="tablist"
-              aria-label="预览内容来源"
-              className="inline-flex items-center bg-[#EEF1F5] p-0.5 rounded-lg shrink-0"
+          {specimenWatermark ? (
+            <span
+              data-testid="studio-preview-specimen-badge"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] whitespace-nowrap shrink-0"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={contentMode === "real"}
-                onClick={() => onChangeContentMode("real")}
-                className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
-                  contentMode === "real"
-                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                    : "text-[#475569] hover:text-[#0F172A] font-medium"
-                }`}
-              >
-                真实模板内容
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={contentMode === "specimen"}
-                onClick={() => onChangeContentMode("specimen")}
-                className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
-                  contentMode === "specimen"
-                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                    : "text-[#475569] hover:text-[#0F172A] font-medium"
-                }`}
-              >
-                合成样张
-              </button>
-            </div>
-          ) : null}
-
-          {!hideContentModeSwitch && contentMode === "specimen" && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] whitespace-nowrap shrink-0">
               <Eye className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-              <span>{STUDIO_PREVIEW_SPECIMEN_BADGE}</span>
+              <span>{specimenWatermark}</span>
             </span>
-          )}
+          ) : null}
 
           {isTauriRuntime() ? (
             <button
@@ -329,9 +326,18 @@ export function TemplateStudioPreviewPane({
             {!isTauriRuntime() ? (
               <div
                 ref={preview.approxHostRef}
-                className="max-w-[680px] mx-auto bg-white rounded-sm p-10 border border-[rgba(15,23,42,0.06)] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.10)] space-y-3"
+                className="max-w-[680px] mx-auto bg-white rounded-sm p-10 border border-[rgba(15,23,42,0.06)] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.10)] space-y-3 relative"
               >
-                <div className="text-[11px] font-mono text-[#64748B] flex items-center justify-between border-b border-[rgba(15,23,42,0.06)] pb-2">
+                {specimenWatermark ? (
+                  <div
+                    data-testid="studio-preview-specimen-watermark"
+                    className="absolute top-3 right-4 text-[10.5px] font-medium text-[#64748B] select-none pointer-events-none"
+                  >
+                    {specimenWatermark}
+                  </div>
+                ) : null}
+
+                <div className="text-[11px] font-mono text-[#64748B] flex items-center justify-between border-b border-[rgba(15,23,42,0.06)] pb-2 pr-24">
                   <span>
                     {draft.name} ({draft.page.size} {draft.page.widthMm}×{draft.page.heightMm} mm)
                   </span>
@@ -339,38 +345,61 @@ export function TemplateStudioPreviewPane({
                     边距 {draft.page.marginTopMm}/{draft.page.marginBottomMm}/{draft.page.marginLeftMm}/{draft.page.marginRightMm} mm
                   </span>
                 </div>
-                {previewDoc.blocks.map((block) => (
-                  <div
-                    key={block.id}
-                    data-block-id={block.id}
-                    className="text-xs text-[#0F172A] leading-relaxed"
-                  >
-                    {block.type === "title" && (
-                      <div className="text-lg font-bold text-center py-1">{block.text}</div>
-                    )}
-                    {block.type === "subtitle" && (
-                      <div className="text-xs text-[#475569] text-center">{block.text}</div>
-                    )}
-                    {block.type === "heading" && (
-                      <div className="font-semibold pt-2">
-                        H{block.level} {block.text}
-                      </div>
-                    )}
-                    {block.type === "paragraph" && (
-                      <p>{block.runs.map((r) => r.text).join("")}</p>
-                    )}
-                    {block.type === "quote" && (
-                      <blockquote className="pl-3 border-l-2 border-[#BFDBFE] text-[#475569]">
-                        {block.text}
-                      </blockquote>
-                    )}
-                    {block.type === "table" && (
-                      <div className="text-[11px] text-[#475569] border border-[rgba(15,23,42,0.08)] rounded p-2">
-                        表格示例：{block.headers.join(" / ")}（{block.rows.length} 行）
-                      </div>
-                    )}
-                  </div>
-                ))}
+                {previewDoc.blocks.map((block) => {
+                  const isHighlighted = highlightedBlockId === block.id;
+                  const isMicroSample = microSampleSet.has(block.id);
+                  const numPrefix =
+                    block.type === "heading"
+                      ? headingNumberMap.get(block.id) ?? block.numPrefix ?? ""
+                      : "";
+                  return (
+                    <div
+                      key={block.id}
+                      data-block-id={block.id}
+                      data-studio-role-highlighted={isHighlighted ? "true" : "false"}
+                      className={`text-xs text-[#0F172A] leading-relaxed transition-colors ${
+                        isHighlighted
+                          ? "bg-[#EFF6FF]/70 ring-1 ring-[#93C5FD] rounded px-2 py-1 -mx-2"
+                          : ""
+                      }`}
+                    >
+                      {isMicroSample ? (
+                        <div className="mb-1">
+                          <span
+                            data-testid="studio-micro-sample-badge"
+                            className="inline-block px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#CBD5E1] text-[10px] text-[#475569]"
+                          >
+                            {STUDIO_MICRO_SAMPLE_BADGE}
+                          </span>
+                        </div>
+                      ) : null}
+                      {block.type === "title" && (
+                        <div className="text-lg font-bold text-center py-1">{block.text}</div>
+                      )}
+                      {block.type === "subtitle" && (
+                        <div className="text-xs text-[#475569] text-center">{block.text}</div>
+                      )}
+                      {block.type === "heading" && (
+                        <div className="font-semibold pt-2">
+                          {numPrefix ? `${numPrefix}` : `H${block.level} `}{block.text}
+                        </div>
+                      )}
+                      {block.type === "paragraph" && (
+                        <p>{block.runs.map((r) => r.text).join("")}</p>
+                      )}
+                      {block.type === "quote" && (
+                        <blockquote className="pl-3 border-l-2 border-[#BFDBFE] text-[#475569]">
+                          {block.text}
+                        </blockquote>
+                      )}
+                      {block.type === "table" && (
+                        <div className="text-[11px] text-[#475569] border border-[rgba(15,23,42,0.08)] rounded p-2">
+                          表格示例：{block.headers.join(" / ")}（{block.rows.length} 行）
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div

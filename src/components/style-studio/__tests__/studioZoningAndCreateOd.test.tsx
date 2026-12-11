@@ -220,39 +220,14 @@ function makeSessionInfo(): StudioDraftSessionInfo {
 }
 
 function makeAuditReport(): TemplateLeakAuditReport {
-  return {
-    fixedZoneTexts: [],
-    embeddedImages: [],
-    outlineHeadings: [],
-    customProperties: [],
-    sanitizationNotices: [],
-    headerFooterLock: { locked: false, lockedParts: [], reasons: [] },
-  };
+  return { fixedZoneTexts: [], embeddedImages: [], outlineHeadings: [], customProperties: [], sanitizationNotices: [], headerFooterLock: { locked: false, lockedParts: [], reasons: [] } };
 }
 
-function makeOdSaveResult(
-  path: string,
-  doc: import("../../../types/document").DocDocument,
-  tpl: StyleProfile
-) {
+function makeOdSaveResult(path: string, doc: import("../../../types/document").DocDocument, tpl: StyleProfile) {
   return {
     path,
-    manifest: {
-      format: "onedoc-document",
-      schemaVersion: 1,
-      docId: doc.id,
-      title: doc.title,
-      templateId: tpl.id,
-      templateName: tpl.name,
-      templateHash: "hash-zoning-v1",
-      updatedAt: "2026-01-01T00:00:00Z",
-    },
-    docXml: "<od-doc/>",
-    document: doc,
-    assets: {},
-    assetsWritten: 0,
-    assetsRemoved: 0,
-    warnings: [],
+    manifest: { format: "onedoc-document", schemaVersion: 1, docId: doc.id, title: doc.title, templateId: tpl.id, templateName: tpl.name, templateHash: "hash-zoning-v1", updatedAt: "2026-01-01T00:00:00Z" },
+    docXml: "<od-doc/>", document: doc, assets: {}, assetsWritten: 0, assetsRemoved: 0, warnings: [],
   };
 }
 
@@ -266,76 +241,36 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     vi.clearAllMocks();
 
     testState.layoutMapByKey.set("src:studio-1", {
-      engine: "mock",
-      pageCount: 2,
-      anchors: [
-        { blockId: "odp2", page: 1, yRatio: 0.25 },
-        { blockId: "odp3", page: 1, yRatio: 0.6 },
-      ],
+      engine: "mock", pageCount: 2,
+      anchors: [{ blockId: "odp2", page: 1, yRatio: 0.25 }, { blockId: "odp3", page: 1, yRatio: 0.6 }],
     });
     testState.layoutMapByKey.set("od:studio-draft-1", {
-      engine: "mock",
-      pageCount: 2,
-      anchors: [{ blockId: "h1", page: 1, yRatio: 0.55 }],
+      engine: "mock", pageCount: 2, anchors: [{ blockId: "h1", page: 1, yRatio: 0.55 }],
     });
 
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeStructureReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId,
-      revision: req.revision,
-      docKey: "od:studio-draft-1",
-      ok: true,
-      cached: false,
-      durationMs: 9,
-      scoped: false,
-      pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`,
-      engine: "libreOffice",
-      isTruthGrade: true,
-      pages: 2,
-      warnings: [],
-      slotMeta:
-        req.zoneSelection?.mode === "styleOnly"
-          ? {
-              kind: "styleOnly",
-              hasPrefix: false,
-              hasSuffix: false,
-              slotSectionIndex: 0,
-            }
-          : {
-              kind: "userSelectedRange",
-              hasPrefix: true,
-              hasSuffix: false,
-              slotSectionIndex: 0,
-            },
+      sessionId: req.sessionId, revision: req.revision, docKey: "od:studio-draft-1",
+      ok: true, cached: false, durationMs: 9, scoped: false,
+      pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`, engine: "libreOffice", isTruthGrade: true, pages: 2, warnings: [],
+      slotMeta: req.zoneSelection?.mode === "styleOnly"
+        ? { kind: "styleOnly", hasPrefix: false, hasSuffix: false, slotSectionIndex: 0 }
+        : { kind: "userSelectedRange", hasPrefix: true, hasSuffix: false, slotSectionIndex: 0 },
     }));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue(makeAuditReport());
-    tauriMocks.saveStudioTemplate.mockImplementation(async (req) => {
-      const entry = makeSavedEntry("tpl-zoning-1", req.name || "政务标准模板");
-      return {
-        entry,
-        appliedToLibrary: req.applyToLibrary,
-        upgradedCurrentDocument: Boolean(req.upgradeCurrentDocument),
-        headerFooterLocked: true,
-        splitRoles: [],
-        warnings: [],
-      };
-    });
-    tauriMocks.writeOdFile.mockImplementation(async (path, doc, tpl) =>
-      makeOdSaveResult(path, doc, tpl)
-    );
+    tauriMocks.saveStudioTemplate.mockImplementation(async (req) => ({
+      entry: makeSavedEntry("tpl-zoning-1", req.name || "政务标准模板"),
+      appliedToLibrary: req.applyToLibrary, upgradedCurrentDocument: Boolean(req.upgradeCurrentDocument),
+      headerFooterLocked: true, splitRoles: [], warnings: [],
+    }));
+    tauriMocks.writeOdFile.mockImplementation(async (path, doc, tpl) => makeOdSaveResult(path, doc, tpl));
     tauriMocks.pickWorkspaceFolder.mockResolvedValue(null);
 
     useAppStore.setState({
       ...INITIAL_STORE_STATE,
-      workspacePath: "C:\\ws",
-      dotxTemplates: [],
-      isDirty: false,
-      odCorruptError: null,
-      agentPanelOpen: false,
-      pendingCreateFromTemplate: null,
-      styleStudioOpen: false,
-      toast: null,
+      workspacePath: "C:\\ws", dotxTemplates: [], isDirty: false, odCorruptError: null,
+      agentPanelOpen: false, pendingCreateFromTemplate: null, styleStudioOpen: false, toast: null,
     });
   });
 
@@ -352,7 +287,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     return await screen.findByRole("dialog", { name: "确认保存范围与目标" });
   }
 
-  it("loads structure, syncs StyleOnly Coalesce-Only draft refresh, enforces boundaries, expands StaleToc, aligns A|B via E03 anchor, and forwards zoneSelection to audit", async () => {
+  it("loads structure via vertical NLE rail, syncs StyleOnly Coalesce-Only draft refresh, enforces boundaries, expands StaleToc, aligns A|B via E03 anchor, and forwards zoneSelection to audit", async () => {
     window.innerWidth = 1440;
     useAppStore.getState().openTemplateStudio({
       mode: "create_from_word",
@@ -361,7 +296,9 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
 
     render(<TemplateStudioOverlay />);
 
-    const panel = await screen.findByTestId("studio-zone-picker-panel");
+    expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
+    const rail = await screen.findByTestId("studio-vertical-track-rail");
     expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledWith(
       "C:\\ws\\source.docx"
     );
@@ -375,20 +312,20 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
 
     // Fields summary + disabled boundaries notice
     expect(
-      within(panel).getByTestId("studio-zone-fields-summary").textContent
+      within(rail).getByTestId("studio-zone-fields-summary").textContent
     ).toContain("client");
     expect(
-      within(panel).getByTestId("studio-zone-fields-summary").textContent
+      within(rail).getByTestId("studio-zone-fields-summary").textContent
     ).toContain("dept");
     expect(
-      within(panel).getByTestId("studio-disabled-boundaries-summary").textContent
+      within(rail).getByTestId("studio-disabled-boundaries-summary").textContent
     ).toContain("Inside table");
 
-    // E03 LayoutMap anchor jump on StaleToc and group click
-    fireEvent.click(within(panel).getByRole("button", { name: "定位原文目录" }));
+    // E03 LayoutMap anchor jump on StaleToc and clip click
+    fireEvent.click(within(rail).getByRole("button", { name: "定位原文目录" }));
     fireEvent.click(
-      within(within(panel).getByTestId("studio-zone-group-g-body")).getByTitle(
-        /点击跳转原稿 PDF 锚点/
+      within(within(rail).getByTestId("studio-track-clip-g-body")).getByTitle(
+        /点击定位片段/
       )
     );
     expect(testState.scrollToBlockCalls).toEqual([
@@ -397,18 +334,18 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       { resetKey: "od:studio-draft-1", blockId: "h1" },
     ]);
 
-    // Un-included StaleToc card (g-toc) MUST be flagged excluded: jumps left ONLY and shows Option 1 notice outside B PDF container
+    // Un-included StaleToc clip (g-toc) MUST be flagged excluded: jumps left ONLY and shows Option 1 notice outside B PDF container
     testState.scrollToBlockCalls.length = 0;
     fireEvent.click(
-      within(within(panel).getByTestId("studio-zone-group-g-toc")).getByTitle(
-        /点击跳转原稿 PDF 锚点/
+      within(within(rail).getByTestId("studio-track-clip-g-toc")).getByTitle(
+        /点击定位片段/
       )
     );
     expect(testState.scrollToBlockCalls).toEqual([
       { resetKey: "src:studio-1", blockId: "odp2" },
     ]);
     const tocExcludedNotice = screen.getByTestId("studio-b-excluded-segment-notice");
-    expect(tocExcludedNotice.textContent).toBe("「目录」已剔除，不会进入模板");
+    expect(tocExcludedNotice.textContent).toBe("「目录（原第 1 页）」已剔除，不会进入模板");
     expect(
       within(screen.getByTestId("studio-b-pdf-container")).queryByTestId(
         "studio-b-excluded-segment-notice"
@@ -416,16 +353,16 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     ).toBeNull();
 
     // Disallowed cut boundary keeps previous range and shows reason
-    const startSelect = within(panel).getByLabelText("正文插槽起点边界");
+    const startSelect = within(rail).getByLabelText("正文插槽起点边界");
     fireEvent.change(startSelect, { target: { value: "4" } });
-    const notice = await within(panel).findByTestId("studio-boundary-notice");
+    const notice = await within(rail).findByTestId("studio-boundary-notice");
     expect(notice.textContent).toContain("Inside table");
 
     // StaleToc one-click inclusion expands selectedRange -> [1, 5) and refreshes right PDF without reopening session
     const renderCallsBeforeToc = tauriMocks.renderStudioDraftPdf.mock.calls.length;
-    fireEvent.click(within(panel).getByTestId("studio-include-toc-btn"));
+    fireEvent.click(within(rail).getByTestId("studio-include-toc-btn"));
     expect(
-      await within(panel).findByTestId("studio-toc-included-badge")
+      await within(rail).findByTestId("studio-toc-included-badge")
     ).toBeTruthy();
 
     await waitFor(() => {
@@ -449,7 +386,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     const renderCallsBeforeStyleOnly =
       tauriMocks.renderStudioDraftPdf.mock.calls.length;
 
-    fireEvent.click(within(panel).getByTestId("studio-style-only-toggle"));
+    fireEvent.click(within(rail).getByTestId("studio-style-only-toggle"));
     await waitFor(() => {
       expect(tauriMocks.renderStudioDraftPdf.mock.calls.length).toBeGreaterThan(
         renderCallsBeforeStyleOnly
@@ -509,7 +446,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       sourceDocxPath: "C:\\ws\\source.docx",
     });
     render(<TemplateStudioOverlay />);
-    await screen.findByTestId("studio-zone-picker-panel");
+    await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     const modal = await triggerTopBarSaveAndPassAudit("保存为新模板");
     fireEvent.click(within(modal).getByRole("button", { name: "仅保存模板" }));
@@ -550,7 +487,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
         <UnsavedChangesModal />
       </>
     );
-    await screen.findByTestId("studio-zone-picker-panel");
+    await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     const modal = await triggerTopBarSaveAndPassAudit("保存为新模板");
     fireEvent.click(
@@ -600,7 +537,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
         <UnsavedChangesModal />
       </>
     );
-    await screen.findByTestId("studio-zone-picker-panel");
+    await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     // 1. Trigger primary flow -> dirty guard modal opens, AI panel stays closed
     const modeBModal = await triggerTopBarSaveAndPassAudit("保存为新模板");
@@ -715,7 +652,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     fireEvent.click(screen.getByTestId("studio-attach-exemplar-btn"));
     await waitFor(() => expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(expect.objectContaining({ sourceFilePath: "C:\\ref\\visual-compare.docx" })));
     expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("studio-zone-picker-panel")).toBeNull();
+    expect(screen.queryByTestId("studio-style-only-toggle")).toBeNull();
 
     fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
     fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
@@ -733,14 +670,15 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.zoneSelection).toBeUndefined();
     cleanup();
 
-    // 2. tune_active_doc opens before/after diff cleanly with zero zoning
+    // 2. tune_active_doc opens before/after diff cleanly with zero zoning & hidden rail
     useAppStore.setState({ activeFilePath: "C:\\ws\\active.od", activeFileKind: "od" });
     useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
     render(<TemplateStudioOverlay />);
     fireEvent.click(screen.getByTestId("studio-compare-before-btn"));
     expect(screen.getByTestId("studio-before-after-pane")).toBeTruthy();
     expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("studio-zone-picker-panel")).toBeNull();
+    expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
+    expect(screen.queryByTestId("studio-track-collapsed-bar")).toBeNull();
     cleanup();
 
     // 3. create_from_word -> '仅保存模板' -> re-zone to StyleOnly -> '保存模板并新建文档' sends templateId + expectedRevision + sourceFilePath + updated zoneSelection
@@ -748,12 +686,14 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     useAppStore.setState({ dotxTemplates: [], activeFilePath: null });
     useAppStore.getState().openTemplateStudio({ mode: "create_from_word", sourceDocxPath: "C:\\ws\\source.docx" });
     render(<><TemplateStudioOverlay /><UnsavedChangesModal /></>);
-    const zonePanel = await screen.findByTestId("studio-zone-picker-panel");
+    await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
+    const railPanel = await screen.findByTestId("studio-vertical-track-rail");
     const m1 = await triggerTopBarSaveAndPassAudit("保存为新模板");
     fireEvent.click(within(m1).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(within(zonePanel).getByTestId("studio-style-only-toggle"));
+    fireEvent.click(within(railPanel).getByTestId("studio-style-only-toggle"));
     const m2 = await triggerTopBarSaveAndPassAudit("保存模板");
     fireEvent.click(within(m2).getByRole("button", { name: "保存模板并新建文档" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(2));
@@ -766,6 +706,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
   });
 
   it("collapses large disabled cut boundary lists with 等共 N 处 and expands on toggle", async () => {
+    window.innerWidth = 1680;
     const cutBoundaries = Array.from({ length: 120 }, (_, i) => ({
       cutIdx: i,
       allowed: false,

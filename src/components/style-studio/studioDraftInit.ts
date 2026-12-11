@@ -26,10 +26,6 @@ import type {
   TemplateSnippet,
 } from "../../types/style";
 import {
-  resolveDefaultPreviewContentMode,
-  type StudioPreviewContentMode,
-} from "./studioPreviewDoc";
-import {
   IDENTITY_OVERRIDE_POINTERS,
   resolveStatusBadge,
   type LevelPatternKey,
@@ -50,7 +46,6 @@ export interface InitialStudioSnapshot {
   skeletonBlocks: DocBlock[];
   snippets: TemplateSnippet[];
   sourceDocxPath?: string;
-  contentMode: StudioPreviewContentMode;
 }
 
 export function resolveStudioEntryIntent(
@@ -127,22 +122,24 @@ export function buildDuplicatedDraftProfile(
   return next;
 }
 
-const VALID_STUDIO_TABS = new Set<TemplateStudioTab>([
-  "typography",
-  "page",
-  "numbering",
-  "mapping",
-  "fields",
-]);
+const VALID_STUDIO_TABS = new Set<TemplateStudioTab>(["segment", "global"]);
 
 function normalizeInitialTab(
   requested: TemplateStudioTab | undefined,
-  studioMode: TemplateStudioMode
+  studioMode: TemplateStudioMode,
+  entryIntent?: StudioEntryIntent
 ): StudioTab {
   if (requested && VALID_STUDIO_TABS.has(requested)) {
     return requested;
   }
-  return studioMode === "create_from_word" ? "mapping" : "typography";
+  if (
+    entryIntent === "from_exemplar" ||
+    entryIntent === "attach_exemplar" ||
+    studioMode === "create_from_word"
+  ) {
+    return "segment";
+  }
+  return "global";
 }
 
 export function computeHeadingMigrationPlans(
@@ -360,7 +357,6 @@ export function buildInitialStudioSnapshot(
 ): InitialStudioSnapshot {
   const ctx = contextOverride ?? s.templateStudioContext;
   const studioMode: TemplateStudioMode = ctx?.mode ?? "tune_active_doc";
-  const initialTab = normalizeInitialTab(ctx?.initialTab, studioMode);
 
   if (ctx?.templateId) {
     const custom = s.dotxTemplates.find((d) => d.id === ctx.templateId);
@@ -368,18 +364,20 @@ export function buildInitialStudioSnapshot(
       const skeletonBlocks = custom.skeleton?.blocks ?? [];
       const snippets = custom.snippets ?? [];
       const isActiveDocTemplate = custom.id === s.templateSnapshot.id;
+      const entryIntent = resolveStudioEntryIntent(studioMode, {
+        explicitIntent: ctx.intent,
+        sourceDocxPath: ctx.sourceDocxPath,
+        isBuiltinTarget: false,
+        isNewDraft: false,
+      });
+      const initialTab = normalizeInitialTab(ctx.initialTab, studioMode, entryIntent);
       const draft =
         studioMode === "tune_active_doc" && isActiveDocTemplate
           ? cloneStyleProfile(s.effectiveStyle)
           : cloneStyleProfile(custom.profile);
       return {
         studioMode,
-        entryIntent: resolveStudioEntryIntent(studioMode, {
-          explicitIntent: ctx.intent,
-          sourceDocxPath: ctx.sourceDocxPath,
-          isBuiltinTarget: false,
-          isNewDraft: false,
-        }),
+        entryIntent,
         initialTab,
         base: cloneStyleProfile(custom.profile),
         draft,
@@ -388,30 +386,26 @@ export function buildInitialStudioSnapshot(
         skeletonBlocks,
         snippets,
         sourceDocxPath: ctx.sourceDocxPath,
-        contentMode: resolveDefaultPreviewContentMode({
-          hasFixedZones:
-            custom.sourceKind === "external_dotx" ||
-            Boolean(custom.slotMeta?.hasPrefix || custom.slotMeta?.hasSuffix),
-          skeletonCount: skeletonBlocks.length,
-        }),
       };
     }
 
     const builtin = BUILTIN_STYLE_PRESETS.find((b) => b.id === ctx.templateId);
     if (builtin) {
       const isActiveDocTemplate = builtin.id === s.templateSnapshot.id;
+      const entryIntent = resolveStudioEntryIntent(studioMode, {
+        explicitIntent: ctx.intent,
+        sourceDocxPath: ctx.sourceDocxPath,
+        isBuiltinTarget: true,
+        isNewDraft: false,
+      });
+      const initialTab = normalizeInitialTab(ctx.initialTab, studioMode, entryIntent);
       const draft =
         studioMode === "tune_active_doc" && isActiveDocTemplate
           ? cloneStyleProfile(s.effectiveStyle)
           : cloneStyleProfile(builtin);
       return {
         studioMode,
-        entryIntent: resolveStudioEntryIntent(studioMode, {
-          explicitIntent: ctx.intent,
-          sourceDocxPath: ctx.sourceDocxPath,
-          isBuiltinTarget: true,
-          isNewDraft: false,
-        }),
+        entryIntent,
         initialTab,
         base: cloneStyleProfile(builtin),
         draft,
@@ -420,24 +414,22 @@ export function buildInitialStudioSnapshot(
         skeletonBlocks: [],
         snippets: [],
         sourceDocxPath: ctx.sourceDocxPath,
-        contentMode: resolveDefaultPreviewContentMode({
-          hasFixedZones: false,
-          skeletonCount: 0,
-        }),
       };
     }
   }
 
   if (studioMode === "create_from_word") {
     const preset = BUILTIN_STYLE_PRESETS[0];
+    const entryIntent = resolveStudioEntryIntent(studioMode, {
+      explicitIntent: ctx?.intent,
+      sourceDocxPath: ctx?.sourceDocxPath,
+      isBuiltinTarget: false,
+      isNewDraft: true,
+    });
+    const initialTab = normalizeInitialTab(ctx?.initialTab, studioMode, entryIntent);
     return {
       studioMode,
-      entryIntent: resolveStudioEntryIntent(studioMode, {
-        explicitIntent: ctx?.intent,
-        sourceDocxPath: ctx?.sourceDocxPath,
-        isBuiltinTarget: false,
-        isNewDraft: true,
-      }),
+      entryIntent,
       initialTab,
       base: cloneStyleProfile(preset),
       draft: {
@@ -451,10 +443,6 @@ export function buildInitialStudioSnapshot(
       skeletonBlocks: [],
       snippets: [],
       sourceDocxPath: ctx?.sourceDocxPath,
-      contentMode: resolveDefaultPreviewContentMode({
-        hasFixedZones: false,
-        skeletonCount: 0,
-      }),
     };
   }
 
@@ -471,15 +459,17 @@ export function buildInitialStudioSnapshot(
   const useBaseForEdit =
     studioMode === "edit_library" &&
     s.dotxTemplates.some((d) => d.id === s.templateSnapshot.id);
+  const entryIntent = resolveStudioEntryIntent(studioMode, {
+    explicitIntent: ctx?.intent,
+    sourceDocxPath: ctx?.sourceDocxPath,
+    isBuiltinTarget: isBuiltinSnapshot,
+    isNewDraft: false,
+  });
+  const initialTab = normalizeInitialTab(ctx?.initialTab, studioMode, entryIntent);
 
   return {
     studioMode,
-    entryIntent: resolveStudioEntryIntent(studioMode, {
-      explicitIntent: ctx?.intent,
-      sourceDocxPath: ctx?.sourceDocxPath,
-      isBuiltinTarget: isBuiltinSnapshot,
-      isNewDraft: false,
-    }),
+    entryIntent,
     initialTab,
     base: cloneStyleProfile(s.templateSnapshot),
     draft: cloneStyleProfile(
@@ -490,12 +480,6 @@ export function buildInitialStudioSnapshot(
     skeletonBlocks,
     snippets,
     sourceDocxPath: ctx?.sourceDocxPath,
-    contentMode: resolveDefaultPreviewContentMode({
-      hasFixedZones:
-        matched?.sourceKind === "external_dotx" ||
-        Boolean(matched?.slotMeta?.hasPrefix || matched?.slotMeta?.hasSuffix),
-      skeletonCount: skeletonBlocks.length,
-    }),
   };
 }
 

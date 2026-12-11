@@ -1,54 +1,38 @@
 import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, FileUp } from "lucide-react";
 import {
-  AlertTriangle,
-  FileText,
-  FileUp,
-  Hash,
-  RotateCcw,
-  Tag,
-  Type,
-} from "lucide-react";
-import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
+  isCompactDualViewport,
+  type StudioActiveSegment,
+} from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
-import { UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
-import { NumberingAndTableTab } from "./NumberingAndTableTab";
-import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioBeforeAfterPane } from "./StudioBeforeAfterPane";
 import { StudioDualComparePane } from "./StudioDualComparePane";
-import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
+import { StudioInspectorPanel } from "./StudioInspectorPanel";
 import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
-import { StudioWordExtractPanel } from "./StudioWordExtractPanel";
+import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
+import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
+import { mergeExemplarPoolQuickClaims } from "./studioDraftDerived";
+import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
 import {
-  isNativeShellTemplateEntry,
-  type StudioTab,
-} from "./styleStudioHelpers";
-import { buildStudioPreviewDocument } from "./studioPreviewDoc";
+  STUDIO_MICRO_SAMPLE_BADGE,
+  STUDIO_PREVIEW_SPECIMEN_WATERMARK,
+  buildStudioPreviewDocument,
+  buildTuneActiveDocPreview,
+  resolveSpecimenTargetBlockId,
+} from "./studioPreviewDoc";
 import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
 import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
-import { TypographyTab } from "./TypographyTab";
 import { useStudioDualCompare } from "./useStudioDualCompare";
 import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 import { useStudioZoning } from "./useStudioZoning";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
-
-const INSPECTOR_TABS: {
-  id: StudioTab;
-  label: string;
-  icon: typeof Type;
-}[] = [
-  { id: "typography", label: "字体与段落", icon: Type },
-  { id: "page", label: "页面与页眉页脚", icon: FileText },
-  { id: "numbering", label: "多级编号与表格", icon: Hash },
-  { id: "mapping", label: "Word 范文提取", icon: FileUp },
-  { id: "fields", label: "固定区字段", icon: Tag },
-];
 
 /**
  * Full-screen mount-gated Template Studio workspace (`z-40`, outside `ModalDialog` stack).
@@ -73,9 +57,17 @@ function TemplateStudioOverlayBody() {
   );
   const [emptyExemplarSide, setEmptyExemplarSide] = useState<"a" | "b">("a");
   const [fixedZoneRevision, setFixedZoneRevision] = useState(0);
+  const [numberingGroupExpanded, setNumberingGroupExpanded] = useState(false);
+  const [savedFocusedSegment, setSavedFocusedSegment] =
+    useState<StudioActiveSegment | null>(null);
+  const [focusedHeaderSection, setFocusedHeaderSection] = useState<
+    StudioHeaderFooterSectionSummary | null
+  >(null);
 
   useEffect(() => {
     setCompareSourcePath(studio.sourceDocxPath || null);
+    setSavedFocusedSegment(null);
+    setFocusedHeaderSection(null);
   }, [studio.sourceDocxPath, studio.draft.id]);
 
   useEffect(() => {
@@ -114,25 +106,66 @@ function TemplateStudioOverlayBody() {
 
   const useRealActiveDocument =
     studio.entryIntent === "tune_active_doc" && studio.activeFileKind === "od";
+  const isGlobalTab = studio.tab === "global";
+  const previewVariant = isGlobalTab ? "specimen" : "compact";
+
+  const tunePreview = useMemo(() => {
+    if (!useRealActiveDocument) return null;
+    return buildTuneActiveDocPreview(studio.activeDoc, {
+      profile: studio.draft,
+      activeRole: studio.role,
+      isGlobalTab,
+      numberingFocused: numberingGroupExpanded,
+    });
+  }, [
+    useRealActiveDocument,
+    studio.activeDoc,
+    studio.draft,
+    studio.role,
+    isGlobalTab,
+    numberingGroupExpanded,
+  ]);
 
   const previewDoc = useMemo(() => {
-    if (useRealActiveDocument) {
+    if (tunePreview) return tunePreview.doc;
+    if (studio.entryIntent === "tune_active_doc") {
       return studio.activeDoc;
     }
     return buildStudioPreviewDocument({
-      mode: studio.contentMode,
+      variant: previewVariant,
       profile: studio.draft,
       skeletonBlocks: studio.draftSkeletonBlocks,
       hasFixedZones: hasNativeFixedZones,
     });
   }, [
-    useRealActiveDocument,
+    tunePreview,
+    studio.entryIntent,
     studio.activeDoc,
-    studio.contentMode,
+    previewVariant,
     studio.draft,
     studio.draftSkeletonBlocks,
     hasNativeFixedZones,
   ]);
+
+  const specimenWatermark = useMemo(() => {
+    if (!isGlobalTab) return null;
+    if (studio.entryIntent === "tune_active_doc") {
+      return tunePreview?.hasMicroSample ? STUDIO_MICRO_SAMPLE_BADGE : null;
+    }
+    return STUDIO_PREVIEW_SPECIMEN_WATERMARK;
+  }, [isGlobalTab, studio.entryIntent, tunePreview?.hasMicroSample]);
+
+  const highlightedBlockId = useMemo(() => {
+    if (!isGlobalTab) return null;
+    if (tunePreview) return tunePreview.targetBlockId;
+    return resolveSpecimenTargetBlockId(
+      previewDoc.blocks,
+      studio.role,
+      numberingGroupExpanded
+    );
+  }, [isGlobalTab, tunePreview, previewDoc.blocks, studio.role, numberingGroupExpanded]);
+
+  const microSampleBlockIds = tunePreview?.microSampleBlockIds ?? [];
 
   const previewOdPath =
     studio.activeFileKind === "od" &&
@@ -142,16 +175,17 @@ function TemplateStudioOverlayBody() {
       ? studio.activeFilePath
       : null;
 
-  const docIdentityKey = `${studio.draft.id}:${studio.entryIntent}:${studio.contentMode}:${studio.draftResetSeq}`;
+  const docIdentityKey = `${studio.draft.id}:${studio.entryIntent}:${studio.draftResetSeq}`;
   const targetCacheKey = useMemo(
     () =>
-      `${docIdentityKey}:${studio.matchedDraftNativeTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(studio.draftSkeletonBlocks)}`,
+      `${docIdentityKey}:${previewVariant}:${studio.matchedDraftNativeTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(previewDoc.blocks)}`,
     [
       docIdentityKey,
+      previewVariant,
       studio.matchedDraftNativeTemplate?.shellHash,
       previewOdPath,
       studio.draft,
-      studio.draftSkeletonBlocks,
+      previewDoc.blocks,
     ]
   );
 
@@ -232,7 +266,7 @@ function TemplateStudioOverlayBody() {
   });
 
   const fixedZoneFields = useStudioFixedZoneFields({
-    active: studio.tab === "fields",
+    active: studio.tab === "segment" && studio.entryIntent !== "browse_builtin",
     studioMode: studio.studioMode,
     sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
     sourceFilePath: extractionSourcePath,
@@ -251,14 +285,55 @@ function TemplateStudioOverlayBody() {
     onLibraryEntryUpdated: studio.refreshDotxLibrary,
   });
 
+  // Context Guard: clicking any segment/header in rail or preview NEVER switches away from 全局样式.
+  const handleSelectRailSegment = (segment: StudioActiveSegment) => {
+    setFocusedHeaderSection(null);
+    if (dualCompareActive) {
+      dualCompare.selectSegment(segment);
+    } else {
+      setSavedFocusedSegment(segment);
+      const anchorId = segment.sourceAnchorId ?? segment.draftBlockId;
+      if (anchorId) {
+        preview.pdfSurfaceRef.current?.scrollToBlock(anchorId, {
+          behavior: "smooth",
+          align: "center",
+        });
+      }
+    }
+  };
+
+  const handleSelectHeaderSection = (
+    section: StudioHeaderFooterSectionSummary
+  ) => {
+    setFocusedHeaderSection(section);
+    if (dualCompareActive && section.anchorBlockId) {
+      dualCompare.jumpToSourceAnchor(section.anchorBlockId);
+    }
+  };
+
   const compactViewport = isCompactDualViewport(windowWidth);
+  const showTrackRail = studio.entryIntent !== "tune_active_doc";
+  const currentActiveSegment = dualCompareActive
+    ? dualCompare.activeSegment
+    : savedFocusedSegment;
+  const effectiveExemplarPool = useMemo(
+    () =>
+      mergeExemplarPoolQuickClaims(
+        dualCompare.session?.exemplarStylePool,
+        studio.quickClaimOverrides
+      ),
+    [dualCompare.session?.exemplarStylePool, studio.quickClaimOverrides]
+  );
 
   const renderMainCanvas = () => {
     if (dualCompareActive) {
       return (
         <StudioDualComparePane
           compare={dualCompare}
-          zoning={extractionSourcePath ? zoning : undefined}
+          specimenWatermark={specimenWatermark}
+          activeRole={studio.role}
+          numberingFocused={numberingGroupExpanded}
+          isGlobalTab={isGlobalTab}
         />
       );
     }
@@ -336,12 +411,13 @@ function TemplateStudioOverlayBody() {
             {!compactViewport || emptyExemplarSide === "b" ? (
               <div className="flex-1 min-w-0 flex flex-col rounded-xl border border-slate-200/90 overflow-hidden bg-white">
                 <TemplateStudioPreviewPane
-                  contentMode={studio.contentMode}
-                  onChangeContentMode={studio.setContentMode}
                   previewDoc={previewDoc}
                   draft={studio.draft}
                   docIdentityKey={docIdentityKey}
                   preview={preview}
+                  specimenWatermark={specimenWatermark}
+                  highlightedBlockId={highlightedBlockId}
+                  microSampleBlockIds={microSampleBlockIds}
                   hideDualCompareButton={true}
                 />
               </div>
@@ -368,6 +444,9 @@ function TemplateStudioOverlayBody() {
           }
           docIdentityKey={docIdentityKey}
           initialAnchorBlockId={studio.initialAnchorBlockId}
+          specimenWatermark={specimenWatermark}
+          highlightedBlockId={highlightedBlockId}
+          microSampleBlockIds={microSampleBlockIds}
         />
       );
     }
@@ -382,19 +461,22 @@ function TemplateStudioOverlayBody() {
           afterStyle={studio.draft}
           workspacePath={workspacePath}
           docIdentityKey={docIdentityKey}
+          specimenWatermark={specimenWatermark}
+          highlightedBlockId={highlightedBlockId}
+          microSampleBlockIds={microSampleBlockIds}
         />
       );
     }
 
     return (
       <TemplateStudioPreviewPane
-        contentMode={studio.contentMode}
-        onChangeContentMode={studio.setContentMode}
         previewDoc={previewDoc}
         draft={studio.draft}
         docIdentityKey={docIdentityKey}
         preview={preview}
-        hideContentModeSwitch={studio.entryIntent === "tune_active_doc"}
+        specimenWatermark={specimenWatermark}
+        highlightedBlockId={highlightedBlockId}
+        microSampleBlockIds={microSampleBlockIds}
         hideDualCompareButton={true}
       />
     );
@@ -476,185 +558,78 @@ function TemplateStudioOverlayBody() {
         ) : null}
 
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
+          <StudioVerticalTrackRail
+            windowWidth={windowWidth}
+            visible={showTrackRail}
+            zoning={extractionSourcePath ? zoning : undefined}
+            leftLayoutMap={dualCompare.leftLayoutMap}
+            leftPages={dualCompare.leftPages}
+            activeSegment={currentActiveSegment}
+            focusedHeaderSection={focusedHeaderSection?.sectionIndex ?? null}
+            fixedZoneView={fixedZoneFields.view}
+            headerFooter={studio.draft.headerFooter}
+            headerFooterLock={studio.headerFooterLock}
+            matchedTemplate={studio.matchedDraftNativeTemplate}
+            skeletonBlocks={studio.draftSkeletonBlocks}
+            onSelectSegment={handleSelectRailSegment}
+            onSelectHeaderSection={handleSelectHeaderSection}
+            onJumpToAnchor={dualCompare.jumpToSourceAnchor}
+          />
+
           {renderMainCanvas()}
 
           {inspectorOpen ? (
-            <aside
-              data-testid="template-studio-inspector"
-              className={
-                isNarrowDrawer
-                  ? "fixed top-12 right-0 bottom-0 z-10 w-[396px] max-w-[92vw] bg-white border-l border-[rgba(15,23,42,0.08)] shadow-[-8px_0_24px_-8px_rgba(15,23,42,0.16)] flex flex-col overflow-hidden"
-                  : "w-[396px] shrink-0 bg-white border-l border-[rgba(15,23,42,0.08)] flex flex-col overflow-hidden"
+            <StudioInspectorPanel
+              isNarrowDrawer={isNarrowDrawer}
+              tab={studio.tab}
+              onChangeTab={studio.setTab}
+              entryIntent={studio.entryIntent}
+              draft={studio.draft}
+              baseTemplate={studio.baseTemplate}
+              onChangeDraft={studio.setDraft}
+              overrideCount={studio.overrideCount}
+              overrideTooltip={studio.overrideTooltip}
+              canResetToBase={studio.canResetToBase}
+              onResetToTemplateDefault={studio.handleResetToTemplateDefault}
+              role={studio.role}
+              onRoleChange={studio.setRole}
+              templateColors={studio.templateColors}
+              onUpdateSpec={studio.updateSpec}
+              exemplarStylePool={effectiveExemplarPool}
+              draftRoleMap={studio.draftRoleMap}
+              onQuickClaimRoleSource={(claimRole, sourceId) =>
+                studio.handleQuickClaimRoleSource(
+                  claimRole,
+                  sourceId,
+                  effectiveExemplarPool
+                )
               }
-            >
-              <div
-                role="tablist"
-                aria-label="模板配置分类"
-                className="px-3 py-2.5 border-b border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex flex-wrap gap-1 shrink-0"
-              >
-                {INSPECTOR_TABS.map((item) => {
-                  const Icon = item.icon;
-                  const active = studio.tab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => studio.setTab(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] transition-colors cursor-pointer ${
-                        active
-                          ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold border border-[#BFDBFE]"
-                          : "text-[#475569] hover:text-[#0F172A] hover:bg-[#EEF1F5] font-medium border border-transparent"
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="px-4 py-3 border-b border-[rgba(15,23,42,0.06)] bg-white space-y-2.5 shrink-0">
-                <div className="grid grid-cols-1 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                      模板名称
-                    </label>
-                    <input
-                      type="text"
-                      value={studio.draft.name}
-                      onChange={(e) =>
-                        studio.setDraft({
-                          ...studio.draft,
-                          name: e.target.value,
-                        })
-                      }
-                      className={UI_INPUT_CLS}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#475569] mb-1">
-                      模板用途说明
-                    </label>
-                    <input
-                      type="text"
-                      value={studio.draft.description}
-                      onChange={(e) =>
-                        studio.setDraft({
-                          ...studio.draft,
-                          description: e.target.value,
-                        })
-                      }
-                      className={`${UI_INPUT_CLS} text-[#475569]`}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {studio.overrideCount > 0 ? (
-                      <span
-                        title={studio.overrideTooltip}
-                        className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] tabular-nums"
-                      >
-                        +{studio.overrideCount} 项微调
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-[#64748B] truncate">
-                        基准：{studio.baseTemplate.name}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!studio.canResetToBase}
-                    onClick={studio.handleResetToTemplateDefault}
-                    title="将当前草稿重置回基准模板的默认参数"
-                    className={`${UI_BTN_GHOST_CLS} px-2 py-1 text-[11px] shrink-0`}
-                  >
-                    <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
-                    <span>恢复模板默认</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-4 py-4">
-                {studio.tab === "typography" ? (
-                  <TypographyTab
-                    draft={studio.draft}
-                    role={studio.role}
-                    templateColors={studio.templateColors}
-                    onRoleChange={studio.setRole}
-                    onUpdateSpec={studio.updateSpec}
-                  />
-                ) : null}
-
-                {studio.tab === "page" ? (
-                  <PageAndHeaderTab
-                    draft={studio.draft}
-                    onChangeDraft={studio.setDraft}
-                    headerFooterLock={studio.headerFooterLock}
-                    onEditFixedZonesInWord={
-                      studio.matchedDraftNativeTemplate
-                        ? studio.handleEditFixedZonesInWord
-                        : undefined
-                    }
-                    showOutlineSkeleton={studio.entryIntent !== "tune_active_doc"}
-                    skeletonBlocks={studio.draftSkeletonBlocks}
-                    onChangeSkeletonBlocks={studio.setDraftSkeletonBlocks}
-                    activeDocumentBlocks={studio.activeDoc.blocks}
-                  />
-                ) : null}
-
-                {studio.tab === "numbering" ? (
-                  <NumberingAndTableTab
-                    draft={studio.draft}
-                    draftResetSeq={studio.draftResetSeq}
-                    templateColors={studio.templateColors}
-                    sampleOutlineNumbers={studio.sampleOutlineNumbers}
-                    migrationPromptMeta={studio.migrationPromptMeta}
-                    headingMigrationChoice={studio.headingMigrationChoice}
-                    onHeadingMigrationChoiceChange={
-                      studio.setHeadingMigrationChoice
-                    }
-                    onChangeDraft={studio.setDraft}
-                    onUpdateNumbering={studio.updateNumbering}
-                    onToggleNumberingEnabled={
-                      studio.handleToggleNumberingEnabled
-                    }
-                    onSelectNumberingScheme={studio.handleSelectNumberingScheme}
-                    onToggleLevelParticipate={
-                      studio.handleToggleLevelParticipate
-                    }
-                    onAddUnnumberedTitles={studio.handleAddUnnumberedTitles}
-                    onRemoveUnnumberedTitle={
-                      studio.handleRemoveUnnumberedTitle
-                    }
-                    onResetUnnumberedTitles={studio.handleResetUnnumberedTitles}
-                  />
-                ) : null}
-
-                {studio.tab === "mapping" ? (
-                  <StudioWordExtractPanel
-                    baseProfile={studio.baseTemplate}
-                    initialSourceDocxPath={studio.sourceDocxPath}
-                    onApplyExtractedDraft={studio.handleApplyExtractedDraft}
-                  />
-                ) : null}
-
-                {studio.tab === "fields" ? (
-                  <StudioFixedZoneFieldsPanel
-                    fieldsState={fixedZoneFields}
-                    onEditFixedZonesInWord={
-                      studio.matchedDraftNativeTemplate
-                        ? studio.handleEditFixedZonesInWord
-                        : undefined
-                    }
-                  />
-                ) : null}
-              </div>
-            </aside>
+              onPickExemplar={() => void dualCompare.handlePickCompareSource()}
+              headerFooterLock={studio.headerFooterLock}
+              matchedNativeTemplate={studio.matchedDraftNativeTemplate}
+              onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
+              draftSkeletonBlocks={studio.draftSkeletonBlocks}
+              onChangeSkeletonBlocks={studio.setDraftSkeletonBlocks}
+              activeDoc={studio.activeDoc}
+              activeFileName={studio.activeFileName}
+              draftResetSeq={studio.draftResetSeq}
+              sampleOutlineNumbers={studio.sampleOutlineNumbers}
+              migrationPromptMeta={studio.migrationPromptMeta}
+              headingMigrationChoice={studio.headingMigrationChoice}
+              onHeadingMigrationChoiceChange={studio.setHeadingMigrationChoice}
+              onUpdateNumbering={studio.updateNumbering}
+              onToggleNumberingEnabled={studio.handleToggleNumberingEnabled}
+              onSelectNumberingScheme={studio.handleSelectNumberingScheme}
+              onToggleLevelParticipate={studio.handleToggleLevelParticipate}
+              onAddUnnumberedTitles={studio.handleAddUnnumberedTitles}
+              onRemoveUnnumberedTitle={studio.handleRemoveUnnumberedTitle}
+              onResetUnnumberedTitles={studio.handleResetUnnumberedTitles}
+              zoning={extractionSourcePath ? zoning : undefined}
+              activeSegment={currentActiveSegment}
+              focusedHeaderSection={focusedHeaderSection}
+              fixedZoneFields={fixedZoneFields}
+              onNumberingExpandedChange={setNumberingGroupExpanded}
+            />
           ) : null}
         </div>
       </div>
@@ -667,39 +642,19 @@ function TemplateStudioOverlayBody() {
         entryIntent={studio.entryIntent}
         isDirtyDraft={studio.isDirtyDraft}
         activeEditCopySession={studio.activeEditCopySession}
-        busyAction={
-          studio.savingTemplate ||
-          studio.importingDotx ||
-          Boolean(studio.deletingId)
-        }
+        busyAction={studio.savingTemplate || studio.importingDotx || Boolean(studio.deletingId)}
         onEditCustomTemplate={(entry) =>
-          studio.handleSelectProfile(entry.profile, {
-            intent: "edit_saved_template",
-            skeletonBlocks: entry.skeleton?.blocks,
-            snippets: entry.snippets,
-          })
+          studio.handleSelectProfile(entry.profile, { intent: "edit_saved_template", skeletonBlocks: entry.skeleton?.blocks, snippets: entry.snippets })
         }
         onEditBuiltinProfile={(profile) =>
-          studio.handleSelectProfile(profile, {
-            intent: "browse_builtin",
-          })
+          studio.handleSelectProfile(profile, { intent: "browse_builtin" })
         }
-        onDuplicateCustomTemplate={(entry) =>
-          studio.handleDuplicateLibraryTemplate(entry).then(() => undefined)
-        }
-        onDuplicateBuiltinProfile={(profile) =>
-          studio.handleDuplicateBuiltinProfile(profile).then(() => undefined)
-        }
-        onRenameCustomTemplate={(entry, nextName) =>
-          studio.handleRenameLibraryTemplate(entry, nextName).then(() => undefined)
-        }
-        onDeleteCustomTemplate={(entry) =>
-          studio.handleDeleteDotxTemplate(entry.id)
-        }
+        onDuplicateCustomTemplate={(entry) => studio.handleDuplicateLibraryTemplate(entry).then(() => undefined)}
+        onDuplicateBuiltinProfile={(profile) => studio.handleDuplicateBuiltinProfile(profile).then(() => undefined)}
+        onRenameCustomTemplate={(entry, nextName) => studio.handleRenameLibraryTemplate(entry, nextName).then(() => undefined)}
+        onDeleteCustomTemplate={(entry) => studio.handleDeleteDotxTemplate(entry.id)}
         onImportTemplate={() => studio.handleImportDotx().then(() => undefined)}
-        onExportOdtpl={(entry) =>
-          studio.handleExportLibraryEntryOdtpl(entry).then(() => undefined)
-        }
+        onExportOdtpl={(entry) => studio.handleExportLibraryEntryOdtpl(entry).then(() => undefined)}
         onReloadUpgradeDiff={() => studio.handleReloadLibraryUpgradeDiff()}
       />
 
@@ -707,9 +662,7 @@ function TemplateStudioOverlayBody() {
         {...studio.leakAuditTargetProps}
         sourceOdPath={previewOdPath ?? undefined}
         sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={
-          extractionSourcePath ? dualCompare.session?.sessionId : undefined
-        }
+        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
         onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
@@ -719,11 +672,7 @@ function TemplateStudioOverlayBody() {
 
       <StudioModeBConfirmModal
         open={studio.modeBModalOpen}
-        templateId={
-          !studio.isNewDraft && !studio.isBuiltinDraft
-            ? studio.draft.id
-            : undefined
-        }
+        templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         initialName={studio.draft.name}
         description={studio.draft.description}
@@ -736,26 +685,16 @@ function TemplateStudioOverlayBody() {
         isBuiltinSource={studio.isBuiltinDraft}
         isNewDraft={studio.isNewDraft}
         canUpgradeCurrentDoc={studio.canUpgradeCurrentDoc}
-        activeOdPath={
-          studio.activeFileKind === "od" && studio.activeFilePath
-            ? studio.activeFilePath
-            : undefined
-        }
+        activeOdPath={studio.activeFileKind === "od" && studio.activeFilePath ? studio.activeFilePath : undefined}
         sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
         sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
         sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={
-          extractionSourcePath ? dualCompare.session?.sessionId : undefined
-        }
+        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}
         defaultApplyToLibrary={true}
-        defaultUpgradeCurrentDoc={
-          studio.canUpgradeCurrentDoc &&
-          studio.entryIntent === "tune_active_doc" &&
-          !studio.hasStructuralChanges
-        }
+        defaultUpgradeCurrentDoc={studio.canUpgradeCurrentDoc && studio.entryIntent === "tune_active_doc" && !studio.hasStructuralChanges}
         onCommitSave={studio.executeCommitStudioSave}
         onRefreshLibrary={studio.refreshDotxLibrary}
         onSaveSuccess={() => {}}
@@ -778,9 +717,7 @@ function TemplateStudioOverlayBody() {
       <DotxDoubleNumberingDialog
         entry={studio.pendingDoubleNumbering}
         onCancel={studio.clearPendingDoubleNumbering}
-        onChoose={(id, mode) =>
-          void studio.resolveDoubleNumberingChoice(id, mode)
-        }
+        onChoose={(id, mode) => void studio.resolveDoubleNumberingChoice(id, mode)}
       />
     </>
   );

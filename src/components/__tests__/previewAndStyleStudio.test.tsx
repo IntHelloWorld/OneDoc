@@ -286,10 +286,10 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     fireEvent.change(nameInput, { target: { value: "未提交临时草稿名称" } });
     expect((nameInput as HTMLInputElement).value).toBe("未提交临时草稿名称");
 
-    // Switch across tabs inside modal
-    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    // Expand folded accordions inside 全局样式
+    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
     expect(screen.getByText("纸张规格与版心页边距")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "多级编号与表格" }));
+    fireEvent.click(screen.getByTestId("studio-accordion-numbering-btn"));
     expect(screen.getByText("多级标题自动编号")).toBeTruthy();
 
     // Bare Escape on wide viewport never exits Studio (or only closes narrow drawer);
@@ -327,7 +327,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     render(<TemplateStudioOverlay />);
     expect(getModalStackDepth()).toBe(0);
 
-    fireEvent.click(screen.getByRole("tab", { name: "多级编号与表格" }));
+    fireEvent.click(screen.getByTestId("studio-accordion-numbering-btn"));
     const numberingToggle = screen.getByLabelText(
       "启用自动编号"
     ) as HTMLInputElement;

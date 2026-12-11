@@ -441,7 +441,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1)
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: /固定区字段/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
 
     await waitFor(() =>
       expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenCalledWith(
@@ -669,7 +669,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     });
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("tab", { name: /固定区字段/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
 
     const cb0 = await screen.findByTestId("fz-cand-checkbox-prefix-0-3-0");
     fireEvent.click(cb0);
@@ -745,7 +745,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("tab", { name: /固定区字段/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
 
     const roCard = await screen.findByTestId("fz-readonly-guidance");
     expect(roCard.textContent).toContain("不生成无主分叉副本");

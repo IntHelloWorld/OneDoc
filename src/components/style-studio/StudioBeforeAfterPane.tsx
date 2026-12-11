@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../../lib/assertNever";
+import { computeHeadingNumbers } from "../../lib/numbering";
 import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
+import { STUDIO_MICRO_SAMPLE_BADGE } from "./studioPreviewDoc";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 
 export interface StudioBeforeAfterPaneProps {
@@ -20,19 +22,50 @@ export interface StudioBeforeAfterPaneProps {
   headingNumberingMode?: string;
   docIdentityKey: string;
   initialAnchorBlockId?: string | null;
+  specimenWatermark?: string | null;
+  highlightedBlockId?: string | null;
+  microSampleBlockIds?: readonly string[];
 }
 
 function renderHtmlBlockPreview(
   block: DocBlock,
-  style: StyleProfile
+  style: StyleProfile,
+  opts?: {
+    highlighted?: boolean;
+    microSample?: boolean;
+    numPrefix?: string;
+  }
 ): ReactNode {
   const { body, h1, h2, h3, h4 } = style.typography;
+  const wrapBlock = (node: ReactNode) => (
+    <div
+      key={block.id}
+      data-block-id={block.id}
+      data-studio-role-highlighted={opts?.highlighted ? "true" : "false"}
+      className={
+        opts?.highlighted
+          ? "bg-[#EFF6FF]/65 ring-1 ring-[#93C5FD] rounded px-2 py-1 -mx-2"
+          : undefined
+      }
+    >
+      {opts?.microSample ? (
+        <div className="mb-1">
+          <span
+            data-testid="studio-micro-sample-badge"
+            className="inline-block px-1.5 py-0.5 rounded bg-[#F1F5F9] border border-[#CBD5E1] text-[10px] text-[#475569]"
+          >
+            {STUDIO_MICRO_SAMPLE_BADGE}
+          </span>
+        </div>
+      ) : null}
+      {node}
+    </div>
+  );
+
   switch (block.type) {
     case "title":
-      return (
+      return wrapBlock(
         <div
-          key={block.id}
-          data-block-id={block.id}
           className="font-bold text-slate-900 mb-2"
           style={{
             fontFamily: `${style.typography.title.fontZh}, ${style.typography.title.fontEn}, sans-serif`,
@@ -44,10 +77,8 @@ function renderHtmlBlockPreview(
         </div>
       );
     case "subtitle":
-      return (
+      return wrapBlock(
         <div
-          key={block.id}
-          data-block-id={block.id}
           className="text-slate-600 mb-2"
           style={{
             fontFamily: `${style.typography.subtitle.fontZh}, ${style.typography.subtitle.fontEn}, sans-serif`,
@@ -67,10 +98,9 @@ function renderHtmlBlockPreview(
             : block.level === 3
               ? h3
               : h4;
-      return (
+      const prefix = opts?.numPrefix || (block.numPrefix ? `${block.numPrefix} ` : "");
+      return wrapBlock(
         <div
-          key={block.id}
-          data-block-id={block.id}
           className="font-semibold mt-3 mb-1.5"
           style={{
             fontFamily: `${spec.fontZh}, ${spec.fontEn}, sans-serif`,
@@ -78,16 +108,14 @@ function renderHtmlBlockPreview(
             color: spec.color,
           }}
         >
-          {block.numPrefix ? `${block.numPrefix} ` : ""}
+          {prefix}
           {block.text}
         </div>
       );
     }
     case "paragraph":
-      return (
+      return wrapBlock(
         <p
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 leading-relaxed"
           style={{
             fontFamily: `${body.fontZh}, ${body.fontEn}, serif`,
@@ -99,10 +127,8 @@ function renderHtmlBlockPreview(
         </p>
       );
     case "list":
-      return (
+      return wrapBlock(
         <ul
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 pl-5 list-disc space-y-1"
           style={{
             fontFamily: `${body.fontZh}, ${body.fontEn}, serif`,
@@ -118,28 +144,24 @@ function renderHtmlBlockPreview(
         </ul>
       );
     case "quote":
-      return (
+      return wrapBlock(
         <blockquote
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 pl-3 border-l-2 border-slate-300 text-slate-600 text-[12px]"
         >
           {block.text}
         </blockquote>
       );
     case "code_block":
-      return (
+      return wrapBlock(
         <pre
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 p-2.5 rounded bg-slate-100 text-[11px] font-mono text-slate-800 overflow-x-auto"
         >
           {block.code}
         </pre>
       );
     case "table":
-      return (
-        <div key={block.id} data-block-id={block.id} className="mb-2 overflow-x-auto">
+      return wrapBlock(
+        <div className="mb-2 overflow-x-auto">
           <table className="w-full border-collapse text-[11px]">
             <thead>
               <tr>
@@ -175,20 +197,16 @@ function renderHtmlBlockPreview(
         </div>
       );
     case "image":
-      return (
+      return wrapBlock(
         <div
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 rounded border border-dashed border-slate-300 px-3 py-2 text-[11px] text-slate-500"
         >
           {block.caption || block.alt || "图片区块"}
         </div>
       );
     case "toc":
-      return (
+      return wrapBlock(
         <div
-          key={block.id}
-          data-block-id={block.id}
           className="mb-2 rounded bg-slate-50 px-3 py-2 text-[11px] text-slate-600"
         >
           {block.title || "目录"}
@@ -197,12 +215,8 @@ function renderHtmlBlockPreview(
     case "section_break":
     case "divider":
     case "page_break":
-      return (
-        <hr
-          key={block.id}
-          data-block-id={block.id}
-          className="my-2 border-slate-200"
-        />
+      return wrapBlock(
+        <hr className="my-2 border-slate-200" />
       );
     default:
       return assertNever(block, "renderHtmlBlockPreview");
@@ -216,6 +230,9 @@ interface CompareColumnProps {
   previewDoc: DocDocument;
   style: StyleProfile;
   preview: ReturnType<typeof useStudioTruthPreview>;
+  specimenWatermark?: string | null;
+  highlightedBlockId?: string | null;
+  microSampleBlockIds?: readonly string[];
 }
 
 function CompareColumn({
@@ -225,8 +242,36 @@ function CompareColumn({
   previewDoc,
   style,
   preview,
+  specimenWatermark = null,
+  highlightedBlockId = null,
+  microSampleBlockIds = [],
 }: CompareColumnProps) {
   const showPdf = isTauriRuntime() && preview.effectiveMode === "truth" && Boolean(preview.pdfPath);
+  const microSet = useMemo(() => new Set(microSampleBlockIds), [microSampleBlockIds]);
+  const numMap = useMemo(
+    () => computeHeadingNumbers(previewDoc.blocks, style.numbering),
+    [previewDoc.blocks, style.numbering]
+  );
+
+  useEffect(() => {
+    if (!highlightedBlockId) return;
+    if (showPdf) {
+      preview.pdfSurfaceRef.current?.scrollToBlock(highlightedBlockId, {
+        behavior: "smooth",
+        align: "center",
+      });
+      return;
+    }
+    const host = preview.approxHostRef.current;
+    if (!host) return;
+    const nodes = host.querySelectorAll<HTMLElement>("[data-block-id]");
+    for (const node of nodes) {
+      if (node.getAttribute("data-block-id") === highlightedBlockId) {
+        node.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        break;
+      }
+    }
+  }, [highlightedBlockId, showPdf, preview.approxHostRef, preview.pdfSurfaceRef]);
 
   return (
     <div
@@ -235,13 +280,23 @@ function CompareColumn({
     >
       <div className="h-9 px-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
         <span className="text-[12px] font-medium text-slate-800 truncate">{label}</span>
-        <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
-          {preview.updating
-            ? "正在更新"
-            : preview.pagesCount > 0
-              ? `${preview.currentPage} / ${preview.pagesCount} 页`
-              : style.name}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {specimenWatermark ? (
+            <span
+              data-testid="studio-preview-specimen-watermark"
+              className="text-[10.5px] text-slate-500 whitespace-nowrap"
+            >
+              {specimenWatermark}
+            </span>
+          ) : null}
+          <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+            {preview.updating
+              ? "正在更新"
+              : preview.pagesCount > 0
+                ? `${preview.currentPage} / ${preview.pagesCount} 页`
+                : style.name}
+          </span>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto bg-[#F1F5F9]/70 p-4">
@@ -267,7 +322,14 @@ function CompareColumn({
             ref={preview.approxHostRef}
             className="mx-auto max-w-[680px] rounded-lg border border-slate-200 bg-white shadow-sm px-8 py-7"
           >
-            {previewDoc.blocks.map((block) => renderHtmlBlockPreview(block, style))}
+            {previewDoc.blocks.map((block) =>
+              renderHtmlBlockPreview(block, style, {
+                highlighted: highlightedBlockId === block.id,
+                microSample: microSet.has(block.id),
+                numPrefix:
+                  block.type === "heading" ? numMap.get(block.id) ?? "" : "",
+              })
+            )}
           </div>
         )}
       </div>
@@ -288,6 +350,9 @@ export function StudioBeforeAfterPane({
   headingNumberingMode,
   docIdentityKey,
   initialAnchorBlockId,
+  specimenWatermark = null,
+  highlightedBlockId = null,
+  microSampleBlockIds = [],
 }: StudioBeforeAfterPaneProps) {
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1440
@@ -427,6 +492,9 @@ export function StudioBeforeAfterPane({
             previewDoc={previewDoc}
             style={afterStyle}
             preview={afterPreview}
+            specimenWatermark={specimenWatermark}
+            highlightedBlockId={highlightedBlockId}
+            microSampleBlockIds={microSampleBlockIds}
           />
         ) : null}
       </div>

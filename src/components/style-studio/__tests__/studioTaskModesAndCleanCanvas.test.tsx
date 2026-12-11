@@ -293,6 +293,8 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       "当前文档"
     );
     expect(screen.queryByRole("tab", { name: "合成样张" })).toBeNull();
+    expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
+    expect(screen.queryByTestId("studio-track-collapsed-bar")).toBeNull();
     expect(screen.getByText("真实活跃文档标题")).toBeTruthy();
     expect(
       screen.getByText("这是活跃文档真实正文段落，不可被样张替换。")
@@ -485,11 +487,12 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
         mode: "edit_library",
         intent: "edit_saved_template",
         templateId: "tpl-snip-keep",
-        initialTab: "page",
+        initialTab: "global",
       });
     });
 
     render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
     // Collapsed by default, forbids snippet editor UI
     expect(screen.getByTestId("studio-outline-skeleton-section")).toBeTruthy();
     expect(screen.queryByTestId("studio-outline-add-h1")).toBeNull();

@@ -88,12 +88,7 @@ export type TemplateStudioMode =
   | "edit_library"
   | "tune_active_doc";
 
-export type TemplateStudioTab =
-  | "typography"
-  | "page"
-  | "numbering"
-  | "mapping"
-  | "fields";
+export type TemplateStudioTab = "segment" | "global";
 
 export interface TemplateStudioContext {
   mode: TemplateStudioMode;

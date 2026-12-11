@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -8,13 +9,16 @@ import {
 } from "lucide-react";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
-import { StudioZonePickerPanel } from "./StudioZonePickerPanel";
+import { resolveSpecimenTargetBlockId } from "./studioPreviewDoc";
+import type { TypographyRole } from "./styleStudioHelpers";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
-import type { useStudioZoning } from "./useStudioZoning";
 
 export interface StudioDualComparePaneProps {
   compare: ReturnType<typeof useStudioDualCompare>;
-  zoning?: ReturnType<typeof useStudioZoning>;
+  specimenWatermark?: string | null;
+  activeRole?: TypographyRole;
+  numberingFocused?: boolean;
+  isGlobalTab?: boolean;
 }
 
 function getBaseFileName(filePath?: string | null): string {
@@ -26,9 +30,33 @@ function getBaseFileName(filePath?: string | null): string {
 
 export function StudioDualComparePane({
   compare,
-  zoning,
+  specimenWatermark = null,
+  activeRole = "body",
+  numberingFocused = false,
+  isGlobalTab = false,
 }: StudioDualComparePaneProps) {
   const { session, engineTierStatus } = compare;
+
+  useEffect(() => {
+    if (!isGlobalTab || !session?.importedDoc.blocks.length) return;
+    const targetId = resolveSpecimenTargetBlockId(
+      session.importedDoc.blocks,
+      activeRole,
+      numberingFocused
+    );
+    if (targetId) {
+      compare.rightSurfaceRef.current?.scrollToBlock(targetId, {
+        behavior: "smooth",
+        align: "center",
+      });
+    }
+  }, [
+    isGlobalTab,
+    activeRole,
+    numberingFocused,
+    session?.importedDoc.blocks,
+    compare.rightSurfaceRef,
+  ]);
 
   const tierTone =
     engineTierStatus.tier === "word_truth"
@@ -137,35 +165,6 @@ export function StudioDualComparePane({
         />
       )}
 
-      {/* Smart Zoning Structure Picker & StaleToc Recommender */}
-      {zoning && (
-        <StudioZonePickerPanel
-          report={zoning.report}
-          loading={zoning.loading}
-          error={zoning.error}
-          styleOnly={zoning.styleOnly}
-          selectedRange={zoning.selectedRange}
-          boundaryNotice={zoning.boundaryNotice}
-          onDismissBoundaryNotice={zoning.clearBoundaryNotice}
-          onToggleStyleOnly={() => zoning.toggleStyleOnly()}
-          onSetStartCut={(cut) => {
-            zoning.setStartCut(cut);
-          }}
-          onSetEndCut={(cut) => {
-            zoning.setEndCut(cut);
-          }}
-          onApplyGroupRange={(range) => {
-            zoning.applyRange(range);
-          }}
-          onIncludeToc={(range) => {
-            zoning.includeTocRange(range);
-          }}
-          isTocIncluded={zoning.isTocIncluded}
-          onJumpToAnchor={compare.jumpToSourceAnchor}
-          onSelectSegment={compare.selectSegment}
-        />
-      )}
-
       {/* Independent Free-Scrolling Side-by-Side or Compact A/B Viewports */}
       <div className="flex-1 min-h-0 flex gap-2 p-2 overflow-hidden relative">
         {compare.openingSession && (
@@ -260,6 +259,14 @@ export function StudioDualComparePane({
                   </span>
                 )}
               </div>
+              {specimenWatermark ? (
+                <span
+                  data-testid="studio-b-specimen-watermark"
+                  className="text-[10.5px] text-[#64748B] shrink-0 whitespace-nowrap"
+                >
+                  {specimenWatermark}
+                </span>
+              ) : null}
             </div>
 
             {/* Option 1: Static On-Demand Excluded Segment Notice OUTSIDE & ABOVE PDF container */}

@@ -297,12 +297,15 @@ describe("E08-T05 Template Studio Workflow & Isolation", () => {
     });
     render(<TemplateStudioOverlay />);
     expect(screen.queryByRole("tab", { name: "初始与常用内容" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
     expect(screen.queryByTestId("studio-outline-skeleton-section")).toBeNull();
 
     // Switching to library preset reveals collapsed outline skeleton section in PageAndHeaderTab
     fireEvent.click(screen.getByTestId("studio-switch-to-master-btn"));
-    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    const pageBtn = screen.getByTestId("studio-accordion-page-btn");
+    if (pageBtn.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(pageBtn);
+    }
     const skeletonSection = screen.getByTestId("studio-outline-skeleton-section");
     expect(skeletonSection).toBeTruthy();
     fireEvent.click(screen.getByTestId("studio-outline-skeleton-toggle"));

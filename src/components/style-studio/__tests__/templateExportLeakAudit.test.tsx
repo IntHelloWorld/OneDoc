@@ -415,7 +415,8 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
     );
 
     // Active built-in draft gov-gbt9704 must NOT inherit lockedOther's headerFooterLock
-    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
     expect(screen.queryByTestId("studio-hf-lock-banner")).toBeNull();
   });
 });

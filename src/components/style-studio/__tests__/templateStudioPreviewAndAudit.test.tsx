@@ -67,7 +67,10 @@ import { StudioModeBConfirmModal } from "../StudioModeBConfirmModal";
 import { TemplateLeakAuditModal } from "../TemplateLeakAuditModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 import { TemplateStudioPreviewPane } from "../TemplateStudioPreviewPane";
-import { resolveDefaultPreviewContentMode } from "../studioPreviewDoc";
+import {
+  STUDIO_PREVIEW_SPECIMEN_WATERMARK,
+  buildStudioPreviewDocument,
+} from "../studioPreviewDoc";
 import {
   HTML_APPROX_BANNER,
   LIBREOFFICE_APPROX_BANNER,
@@ -163,16 +166,22 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
 
-  it("switches preview U1 modes and renders explicit 3-tier degradation banners", () => {
-    expect(
-      resolveDefaultPreviewContentMode({ hasFixedZones: false, skeletonCount: 0 })
-    ).toBe("specimen");
-    expect(
-      resolveDefaultPreviewContentMode({ hasFixedZones: true, skeletonCount: 0 })
-    ).toBe("real");
-    expect(
-      resolveDefaultPreviewContentMode({ hasFixedZones: false, skeletonCount: 2 })
-    ).toBe("real");
+  it("renders contextual specimen watermark without manual content-mode tabs and renders explicit 3-tier degradation banners", () => {
+    const compactDoc = buildStudioPreviewDocument({
+      variant: "compact",
+      profile: BUILTIN_STYLE_PRESETS[0],
+      skeletonBlocks: [],
+      hasFixedZones: true,
+    });
+    expect(compactDoc.blocks[0]?.id).toBe("studio-compact-body-slot");
+
+    const specimenDoc = buildStudioPreviewDocument({
+      variant: "specimen",
+      profile: BUILTIN_STYLE_PRESETS[0],
+      skeletonBlocks: [],
+      hasFixedZones: true,
+    });
+    expect(specimenDoc.blocks.filter((b) => b.type === "heading").length).toBeGreaterThanOrEqual(2);
 
     const basePreview: ReturnType<typeof useStudioTruthPreview> = {
       engineTier: "libreoffice_approx",
@@ -216,27 +225,23 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       handleFirstVisualReady: vi.fn(),
     };
 
-    const onChangeMode = vi.fn();
     const { rerender } = render(
       <TemplateStudioPreviewPane
-        contentMode="specimen"
-        onChangeContentMode={onChangeMode}
-        previewDoc={makeDoc()}
+        previewDoc={specimenDoc}
         draft={BUILTIN_STYLE_PRESETS[0]}
         docIdentityKey="k1"
         preview={basePreview}
+        specimenWatermark={STUDIO_PREVIEW_SPECIMEN_WATERMARK}
       />
     );
-    expect(screen.getByText("合成样张（绝不写入模板）")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "真实模板内容" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "合成样张" })).toBeNull();
+    expect(screen.getAllByText("仅预览，绝不写入").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(LIBREOFFICE_APPROX_BANNER)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "真实模板内容" }));
-    expect(onChangeMode).toHaveBeenCalledWith("real");
 
     rerender(
       <TemplateStudioPreviewPane
-        contentMode="real"
-        onChangeContentMode={onChangeMode}
-        previewDoc={makeDoc()}
+        previewDoc={compactDoc}
         draft={BUILTIN_STYLE_PRESETS[0]}
         docIdentityKey="k1"
         preview={{
@@ -245,9 +250,10 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
           degradationMessage: HTML_APPROX_BANNER,
           degradedReason: HTML_APPROX_BANNER,
         }}
+        specimenWatermark={null}
       />
     );
-    expect(screen.queryByText("合成样张（绝不写入模板）")).toBeNull();
+    expect(screen.queryByText("仅预览，绝不写入")).toBeNull();
     expect(screen.getByText(HTML_APPROX_BANNER)).toBeTruthy();
   });
 
@@ -295,8 +301,6 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       });
       return (
         <TemplateStudioPreviewPane
-          contentMode="real"
-          onChangeContentMode={vi.fn()}
           previewDoc={makeDoc()}
           draft={BUILTIN_STYLE_PRESETS[0]}
           docIdentityKey="doc-fallback-1"
@@ -635,7 +639,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       useAppStore.getState().openTemplateStudio({
         mode: "edit_library",
         templateId: "tpl-custom-2",
-        initialTab: "page",
+        initialTab: "global",
       });
     });
     render(<TemplateStudioOverlay />);
@@ -711,8 +715,6 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       });
       return (
         <TemplateStudioPreviewPane
-          contentMode={docKey === "real" ? "real" : "specimen"}
-          onChangeContentMode={vi.fn()}
           previewDoc={makeDoc()}
           draft={BUILTIN_STYLE_PRESETS[0]}
           docIdentityKey={docKey}

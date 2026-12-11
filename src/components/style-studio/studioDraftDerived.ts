@@ -15,6 +15,7 @@ import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
   DotxTemplateEntry,
+  ExemplarStylePool,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StudioTemplateSaveResult,
@@ -30,10 +31,6 @@ import {
   resolveMasterEntryIntent,
   resolveStudioEntryIntent,
 } from "./studioDraftInit";
-import {
-  resolveDefaultPreviewContentMode,
-  type StudioPreviewContentMode,
-} from "./studioPreviewDoc";
 import {
   SAMPLE_OUTLINE_BLOCKS,
   buildMigrationPromptMeta,
@@ -108,7 +105,6 @@ export function resolveSyncDraftSelectionState(params: {
   nextSkeleton: DocBlock[];
   nextSnippets: TemplateSnippet[];
   resolvedScheme: HeadingNumberingSchemeId;
-  nextContentMode: StudioPreviewContentMode;
 } {
   const {
     nextBase,
@@ -125,21 +121,12 @@ export function resolveSyncDraftSelectionState(params: {
   const nextSkeleton = skeletonBlocks ?? matchedEntry?.skeleton?.blocks ?? [];
   const nextSnippets = snippets ?? matchedEntry?.snippets ?? [];
   const resolvedScheme = resolveNumberingSchemeId(nextDraft.numbering);
-  const nextContentMode = resolveDefaultPreviewContentMode({
-    hasFixedZones:
-      matchedEntry?.sourceKind === "external_dotx" ||
-      Boolean(
-        matchedEntry?.slotMeta?.hasPrefix || matchedEntry?.slotMeta?.hasSuffix
-      ),
-    skeletonCount: nextSkeleton.length,
-  });
   return {
     clonedBase: cloneStyleProfile(nextBase),
     clonedDraft: cloneStyleProfile(nextDraft),
     nextSkeleton,
     nextSnippets,
     resolvedScheme,
-    nextContentMode,
   };
 }
 
@@ -365,5 +352,50 @@ export function resolveStudioDraftDerivations(
     canUpgradeCurrentDoc,
     isTuningActiveDocTemplate,
     nextDocOverrides,
+  };
+}
+
+export function mergeExemplarPoolQuickClaims(
+  pool: ExemplarStylePool | undefined,
+  overrides: Record<string, string | null>
+): ExemplarStylePool | undefined {
+  if (!pool || Object.keys(overrides).length === 0) return pool;
+  const roleSlots = pool.roleSlots.map((slot) => {
+    if (!Object.prototype.hasOwnProperty.call(overrides, slot.role)) {
+      return slot;
+    }
+    const sid = overrides[slot.role];
+    return sid
+      ? {
+          ...slot,
+          assignedSourceStyleIds: [sid],
+          primarySourceStyleId: sid,
+          presetFallback: false,
+          needsConfirmation: false,
+        }
+      : {
+          ...slot,
+          assignedSourceStyleIds: [],
+          primarySourceStyleId: undefined,
+          presetFallback: true,
+          needsConfirmation: false,
+        };
+  });
+  const seen = new Set(roleSlots.map((s) => s.role));
+  for (const [k, sid] of Object.entries(overrides)) {
+    if (seen.has(k)) continue;
+    roleSlots.push({
+      role: k,
+      assignedSourceStyleIds: sid ? [sid] : [],
+      primarySourceStyleId: sid ?? undefined,
+      presetFallback: !sid,
+      needsConfirmation: false,
+    });
+  }
+  return {
+    ...pool,
+    roleSlots,
+    matchedRoleCount: roleSlots.filter((s) => Boolean(s.primarySourceStyleId)).length,
+    pendingConfirmCount: roleSlots.filter((s) => s.needsConfirmation).length,
   };
 }

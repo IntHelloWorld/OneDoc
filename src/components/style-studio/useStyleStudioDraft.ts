@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import { resolveNumberingSchemeId } from "../../lib/numbering";
+import { applyStyleClaim } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri";
 import type { StudioEntryIntent, TemplateStudioMode } from "../../store/types";
 import { useAppStore } from "../../store/useAppStore";
@@ -8,6 +9,7 @@ import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
   DotxTemplateEntry,
+  ExemplarStylePool,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StudioTemplateSaveResult,
@@ -35,7 +37,6 @@ import {
   resolveMasterTarget,
   type InitialStudioSnapshot,
 } from "./studioDraftInit";
-import type { StudioPreviewContentMode } from "./studioPreviewDoc";
 import {
   buildAddedUnnumberedTitles,
   buildSelectNumberingScheme,
@@ -119,9 +120,6 @@ export function useStyleStudioDraft() {
 
   const [tab, setTab] = useState<StudioTab>(initSnap.initialTab);
   const [role, setRole] = useState<TypographyRole>("body");
-  const [contentMode, setContentMode] = useState<StudioPreviewContentMode>(
-    initSnap.contentMode
-  );
 
   const [selectedBaseSkeleton, setSelectedBaseSkeleton] = useState<DocBlock[]>(
     () => initSnap.skeletonBlocks
@@ -149,6 +147,9 @@ export function useStyleStudioDraft() {
   const [draftRoleMap, setDraftRoleMap] = useState<DotxRoleMap | undefined>(
     undefined
   );
+  const [quickClaimOverrides, setQuickClaimOverrides] = useState<
+    Record<string, string | null>
+  >({});
   const [headerFooterLock, setHeaderFooterLock] = useState<
     TemplateHeaderFooterLockInfo | undefined
   >(undefined);
@@ -208,6 +209,7 @@ export function useStyleStudioDraft() {
     setSelectedBaseSnippets(sync.nextSnippets);
     setDraftSnippets(sync.nextSnippets);
     setDraftRoleMap(opts.roleMap);
+    setQuickClaimOverrides({});
     if (opts.sourceDocxPath !== undefined) setSourceDocxPath(opts.sourceDocxPath || undefined);
     if (opts.intent) setEntryIntent(opts.intent);
     setCompareBeforeActive(false);
@@ -216,7 +218,6 @@ export function useStyleStudioDraft() {
     setDraftResetSeq((n) => n + 1);
     lastLevelPatternsRef.current = {};
     if (sync.resolvedScheme !== "none") lastActiveSchemeRef.current = sync.resolvedScheme;
-    setContentMode(sync.nextContentMode);
   };
 
   const matchedDraftNativeTemplate = useMemo(
@@ -463,6 +464,69 @@ export function useStyleStudioDraft() {
     });
   };
 
+  const handleQuickClaimRoleSource = (
+    claimRole: string,
+    sourceStyleId: string | null,
+    pool?: ExemplarStylePool
+  ) => {
+    if (!pool) return;
+    if (sourceStyleId === null) {
+      const res = applyStyleClaim({
+        currentDraft: draft,
+        pool,
+        submission: {
+          assignments: [{ role: claimRole, sourceStyleIds: [] }],
+          mode: "overwriteAll",
+        },
+        manualOverridePointers: [],
+        existingRoleMap: draftRoleMap,
+      });
+      // Reset the role back to baseTemplate preset values when presetFallback is picked
+      const nextProfile = cloneStyleProfile(res.profile);
+      if (claimRole === "headerFooter") {
+        nextProfile.headerFooter.pageNumberFont =
+          baseTemplate.headerFooter.pageNumberFont;
+        nextProfile.headerFooter.pageNumberSizePt =
+          baseTemplate.headerFooter.pageNumberSizePt;
+      } else {
+        const typKey = (
+          claimRole === "tableBody" ? "tableCell" : claimRole
+        ) as TypographyRole;
+        if (nextProfile.typography[typKey]) {
+          nextProfile.typography[typKey] = { ...baseTemplate.typography[typKey] };
+        }
+        if (claimRole === "tableHeader") {
+          nextProfile.table.headerBg = baseTemplate.table.headerBg;
+          nextProfile.table.headerTextColor = baseTemplate.table.headerTextColor;
+          nextProfile.colors.tableHeaderBg = baseTemplate.colors.tableHeaderBg;
+        }
+      }
+      setDraft(nextProfile);
+      setDraftRoleMap(res.roleMap);
+      setQuickClaimOverrides((prev) => ({ ...prev, [claimRole]: null }));
+      return;
+    }
+    const res = applyStyleClaim({
+      currentDraft: draft,
+      pool,
+      submission: {
+        assignments: [
+          {
+            role: claimRole,
+            sourceStyleIds: [sourceStyleId],
+            primarySourceStyleId: sourceStyleId,
+          },
+        ],
+        mode: "overwriteAll",
+      },
+      manualOverridePointers: [],
+      existingRoleMap: draftRoleMap,
+    });
+    setDraft(res.profile);
+    setDraftRoleMap(res.roleMap);
+    setQuickClaimOverrides((prev) => ({ ...prev, [claimRole]: sourceStyleId }));
+  };
+
   const handleResetToTemplateDefault = () => {
     const { nextDraft, resolvedScheme } = resolveResetDraftPayload(
       baseTemplate,
@@ -471,6 +535,7 @@ export function useStyleStudioDraft() {
     );
     lastLevelPatternsRef.current = {};
     setHeadingMigrationChoice(null);
+    setQuickClaimOverrides({});
     setDraftResetSeq((n) => n + 1);
     if (resolvedScheme !== "none") {
       lastActiveSchemeRef.current = resolvedScheme;
@@ -666,9 +731,10 @@ export function useStyleStudioDraft() {
     templateSnapshot, dotxTemplates, activeFileKind, activeFilePath,
     pendingDoubleNumbering, resolveDoubleNumberingChoice, clearPendingDoubleNumbering, pendingStyleAnalysis,
     baseTemplate, draft, setDraft, isNewDraft, switchedTemplateId, draftResetSeq,
-    tab, setTab, role, setRole, contentMode, setContentMode,
+    tab, setTab, role, setRole,
     draftSkeletonBlocks, setDraftSkeletonBlocks, draftSnippets, setDraftSnippets,
-    sourceDocxPath, setSourceDocxPath, draftRoleMap, headerFooterLock, setHeaderFooterLock,
+    sourceDocxPath, setSourceDocxPath, draftRoleMap, setDraftRoleMap,
+    quickClaimOverrides, handleQuickClaimRoleSource, headerFooterLock, setHeaderFooterLock,
     headingMigrationChoice, setHeadingMigrationChoice, confirmModalOpen,
     leakAuditState, leakAuditTargetProps, openLeakAuditInspect, closeLeakAudit,
     modeBModalOpen, setModeBModalOpen,
