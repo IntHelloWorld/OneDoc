@@ -354,8 +354,8 @@ export function FixedZoneTextSelector({
               <code className="mx-1 rounded bg-white px-1.5 py-0.5 font-mono text-[#0F172A] border border-[#BAE6FD]">
                 {draftSel.selectedText}
               </code>
-              （第 {draftSel.occurrenceIndex + 1} 处 · #{draftSel.paraIndex + 1}
-              {draftSel.altPaired ? " · Choice/Fallback 双分支将同步" : ""}）
+              （第 {draftSel.occurrenceIndex + 1} 处，#{draftSel.paraIndex + 1}
+              {draftSel.altPaired ? "，Choice/Fallback 双分支将同步" : ""}）
             </span>
             <button
               type="button"
@@ -409,7 +409,7 @@ export function FixedZoneTextSelector({
                   {ZONE_LABELS[para.zone] ?? para.zone}
                 </span>
                 <span className="text-[#94A3B8]">
-                  #{para.paraIndex + 1} · {para.part}
+                  #{para.paraIndex + 1} ({para.part})
                 </span>
                 {para.inTableCell && (
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
@@ -424,7 +424,7 @@ export function FixedZoneTextSelector({
                         : "bg-amber-50 text-amber-800 border border-amber-200"
                     }`}
                   >
-                    Alt:{para.altBranch === "choice" ? "Choice" : "Fallback"} ·{" "}
+                    Alt:{para.altBranch === "choice" ? "Choice" : "Fallback"}{" "}
                     {para.altPairingStatus === "paired"
                       ? `已配对 #${(para.pairedParaIndex ?? 0) + 1}`
                       : "未配对"}

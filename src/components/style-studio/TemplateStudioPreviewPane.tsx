@@ -45,6 +45,8 @@ export interface TemplateStudioPreviewPaneProps {
   preview: ReturnType<typeof useStudioTruthPreview>;
   dualCompare?: ReturnType<typeof useStudioDualCompare>;
   zoning?: ReturnType<typeof useStudioZoning>;
+  hideContentModeSwitch?: boolean;
+  hideDualCompareButton?: boolean;
 }
 
 export function TemplateStudioPreviewPane({
@@ -56,6 +58,8 @@ export function TemplateStudioPreviewPane({
   preview,
   dualCompare,
   zoning,
+  hideContentModeSwitch = false,
+  hideDualCompareButton = false,
 }: TemplateStudioPreviewPaneProps) {
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const { triggerRef, popoverRef, position } =
@@ -108,7 +112,7 @@ export function TemplateStudioPreviewPane({
       ? Math.ceil(preview.approxNaturalSize.width * preview.zoom)
       : undefined;
 
-  if (dualCompare?.active && isTauriRuntime()) {
+  if (dualCompare?.active) {
     return <StudioDualComparePane compare={dualCompare} zoning={zoning} />;
   }
   const approxScaledHeight =
@@ -124,40 +128,42 @@ export function TemplateStudioPreviewPane({
       {/* Top Preview Bar */}
       <div className="h-11 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] px-3 flex items-center justify-between gap-2 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-          <div
-            role="tablist"
-            aria-label="预览内容来源"
-            className="inline-flex items-center bg-[#EEF1F5] p-0.5 rounded-lg shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={contentMode === "real"}
-              onClick={() => onChangeContentMode("real")}
-              className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
-                contentMode === "real"
-                  ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                  : "text-[#475569] hover:text-[#0F172A] font-medium"
-              }`}
+          {!hideContentModeSwitch ? (
+            <div
+              role="tablist"
+              aria-label="预览内容来源"
+              className="inline-flex items-center bg-[#EEF1F5] p-0.5 rounded-lg shrink-0"
             >
-              真实模板内容
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={contentMode === "specimen"}
-              onClick={() => onChangeContentMode("specimen")}
-              className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
-                contentMode === "specimen"
-                  ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                  : "text-[#475569] hover:text-[#0F172A] font-medium"
-              }`}
-            >
-              合成样张
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={contentMode === "real"}
+                onClick={() => onChangeContentMode("real")}
+                className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
+                  contentMode === "real"
+                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                    : "text-[#475569] hover:text-[#0F172A] font-medium"
+                }`}
+              >
+                真实模板内容
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={contentMode === "specimen"}
+                onClick={() => onChangeContentMode("specimen")}
+                className={`px-2.5 py-1 rounded-[6px] text-[11.5px] transition-all cursor-pointer whitespace-nowrap ${
+                  contentMode === "specimen"
+                    ? "bg-white text-[#0F172A] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                    : "text-[#475569] hover:text-[#0F172A] font-medium"
+                }`}
+              >
+                合成样张
+              </button>
+            </div>
+          ) : null}
 
-          {contentMode === "specimen" && (
+          {!hideContentModeSwitch && contentMode === "specimen" && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] whitespace-nowrap shrink-0">
               <Eye className="w-3 h-3 shrink-0" strokeWidth={1.5} />
               <span>{STUDIO_PREVIEW_SPECIMEN_BADGE}</span>
@@ -207,7 +213,7 @@ export function TemplateStudioPreviewPane({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {dualCompare && isTauriRuntime() && (
+          {!hideDualCompareButton && dualCompare && isTauriRuntime() && (
             <button
               type="button"
               data-testid="studio-enter-dual-compare-btn"
@@ -271,12 +277,16 @@ export function TemplateStudioPreviewPane({
 
         {isTruth ? (
           <PdfJsSurface
+            ref={preview.pdfSurfaceRef}
             pdfPath={preview.pdfPath}
             resetKey={docIdentityKey}
             reloadNonce={preview.pdfVisualNonce}
             visible={true}
             scaleMode={preview.truthScaleMode}
             fitWidthNonce={preview.fitWidthNonce}
+            layoutMapBlockIds={preview.layoutMapBlockIds}
+            externalLayoutMap={false}
+            onFirstVisualReady={preview.handleFirstVisualReady}
             onScaleChange={preview.setMeasuredPdfScale}
             onPagesCountChange={preview.setPagesCount}
             onCurrentPageChange={preview.setCurrentPage}
@@ -294,17 +304,24 @@ export function TemplateStudioPreviewPane({
             )}
 
             {!isTauriRuntime() ? (
-              <div className="max-w-[680px] mx-auto bg-white rounded-sm p-10 border border-[rgba(15,23,42,0.06)] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.10)] space-y-3">
+              <div
+                ref={preview.approxHostRef}
+                className="max-w-[680px] mx-auto bg-white rounded-sm p-10 border border-[rgba(15,23,42,0.06)] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.10)] space-y-3"
+              >
                 <div className="text-[11px] font-mono text-[#64748B] flex items-center justify-between border-b border-[rgba(15,23,42,0.06)] pb-2">
                   <span>
-                    {draft.name} · {draft.page.size} ({draft.page.widthMm}×{draft.page.heightMm} mm)
+                    {draft.name} ({draft.page.size} {draft.page.widthMm}×{draft.page.heightMm} mm)
                   </span>
                   <span>
                     边距 {draft.page.marginTopMm}/{draft.page.marginBottomMm}/{draft.page.marginLeftMm}/{draft.page.marginRightMm} mm
                   </span>
                 </div>
                 {previewDoc.blocks.map((block) => (
-                  <div key={block.id} className="text-xs text-[#0F172A] leading-relaxed">
+                  <div
+                    key={block.id}
+                    data-block-id={block.id}
+                    className="text-xs text-[#0F172A] leading-relaxed"
+                  >
                     {block.type === "title" && (
                       <div className="text-lg font-bold text-center py-1">{block.text}</div>
                     )}
@@ -313,7 +330,7 @@ export function TemplateStudioPreviewPane({
                     )}
                     {block.type === "heading" && (
                       <div className="font-semibold pt-2">
-                        H{block.level} · {block.text}
+                        H{block.level} {block.text}
                       </div>
                     )}
                     {block.type === "paragraph" && (
@@ -454,7 +471,7 @@ export function TemplateStudioPreviewPane({
                     </div>
                     <div className="text-[10.5px] text-[#64748B] truncate">
                       {formatEngineModeHint(kind)}
-                      {ver ? ` · ${ver}` : ""}
+                      {ver ? ` (${ver})` : ""}
                     </div>
                   </div>
                   {selected && (

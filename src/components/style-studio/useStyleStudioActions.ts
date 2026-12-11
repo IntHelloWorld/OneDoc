@@ -17,7 +17,8 @@ import type {
   StyleProfile,
   TemplateSnippet,
 } from "../../types/style";
-import { STRUCTURAL_LOCK_TOOLTIP } from "./TemplateStudioTopBar";
+import { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
+import { buildDuplicatedDraftProfile } from "./studioDraftInit";
 
 export interface UseStyleStudioActionsParams {
   baseTemplate: StyleProfile;
@@ -53,6 +54,7 @@ export interface UseStyleStudioActionsParams {
   draftRoleMap?: DotxRoleMap;
   onRequestLeakAudit: (intent: "inspect" | "save" | "export") => void;
   onSavedStudioTemplate: (result: StudioTemplateSaveResult) => void;
+  onRenamedActiveTemplate?: (nextName: string, savedEntry: DotxTemplateEntry) => void;
   syncModalDraftSelection: (
     nextBase: StyleProfile,
     nextDraft: StyleProfile,
@@ -93,6 +95,7 @@ export function useStyleStudioActions({
   matchedDraftNativeTemplate,
   onRequestLeakAudit,
   onSavedStudioTemplate,
+  onRenamedActiveTemplate,
   syncModalDraftSelection,
   closeStudio,
 }: UseStyleStudioActionsParams) {
@@ -382,6 +385,101 @@ export function useStyleStudioActions({
     });
   };
 
+  const handleRenameLibraryTemplate = async (
+    entry: DotxTemplateEntry,
+    nextName: string
+  ) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return null;
+    setSavingTemplate(true);
+    try {
+      const outcome = await commitStudioTemplateSave({
+        templateId: entry.id,
+        expectedRevision: entry.templateRevision,
+        name: trimmed,
+        category: entry.category || "custom",
+        effectiveProfile: { ...entry.profile, name: trimmed },
+        applyToLibrary: true,
+        upgradeCurrentDocument: false,
+        sharedStyleConflictStrategy: "split_derived",
+        ...(entry.skeleton ? { skeleton: entry.skeleton } : {}),
+        ...(entry.snippets ? { snippets: entry.snippets } : {}),
+        ...(entry.roleMap ? { roleMap: entry.roleMap } : {}),
+      });
+      if (outcome.result) {
+        showToast("success", `已重命名模板为「${trimmed}」`);
+        if (entry.id === draft.id) {
+          onRenamedActiveTemplate?.(trimmed, outcome.result.entry);
+        }
+      } else {
+        showToast("error", outcome.error || "重命名模板失败");
+      }
+      return outcome.result;
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleDuplicateLibraryTemplate = async (entry: DotxTemplateEntry) => {
+    const dupProfile = buildDuplicatedDraftProfile(entry.profile);
+    dupProfile.name = `${(entry.name || entry.profile.name).trim()} 副本`;
+    setSavingTemplate(true);
+    try {
+      const outcome = await commitStudioTemplateSave({
+        name: dupProfile.name,
+        category: entry.category || "custom",
+        effectiveProfile: dupProfile,
+        applyToLibrary: true,
+        upgradeCurrentDocument: false,
+        sharedStyleConflictStrategy: "split_derived",
+        ...(entry.skeleton ? { skeleton: entry.skeleton } : {}),
+        ...(entry.snippets ? { snippets: entry.snippets } : {}),
+        ...(entry.roleMap ? { roleMap: entry.roleMap } : {}),
+      });
+      if (outcome.result) {
+        showToast("success", `已复制模板「${outcome.result.entry.name}」`);
+      } else {
+        showToast("error", outcome.error || "复制模板失败");
+      }
+      return outcome.result;
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleDuplicateBuiltinProfile = async (profile: StyleProfile) => {
+    const dupProfile = buildDuplicatedDraftProfile(profile);
+    dupProfile.name = `${profile.name.trim()} 副本`;
+    setSavingTemplate(true);
+    try {
+      const outcome = await commitStudioTemplateSave({
+        name: dupProfile.name,
+        category: "custom",
+        effectiveProfile: dupProfile,
+        applyToLibrary: true,
+        upgradeCurrentDocument: false,
+        sharedStyleConflictStrategy: "split_derived",
+      });
+      if (outcome.result) {
+        showToast("success", `已从内置预设复制生成「${outcome.result.entry.name}」`);
+      } else {
+        showToast("error", outcome.error || "复制内置模板失败");
+      }
+      return outcome.result;
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleExportLibraryEntryOdtpl = async (entry: DotxTemplateEntry) => {
+    return exportStudioOdtplTemplate({
+      templateId: entry.id,
+      defaultName: entry.name || entry.profile.name,
+      ...(entry.templateRevision ? { expectedRevision: entry.templateRevision } : {}),
+      profileOverride: entry.profile,
+    });
+  };
+
   return {
     importingDotx,
     savingTemplate,
@@ -396,6 +494,10 @@ export function useStyleStudioActions({
     executeCommitStudioSave,
     requestExportOdtpl,
     executeExportOdtpl,
+    handleRenameLibraryTemplate,
+    handleDuplicateLibraryTemplate,
+    handleDuplicateBuiltinProfile,
+    handleExportLibraryEntryOdtpl,
     refreshDotxLibrary: initInstalledStyles,
   };
 }

@@ -211,6 +211,9 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       approxStagingRef: { current: null },
       approxNaturalSize: { width: 0, height: 0 },
       approxError: null,
+      pdfSurfaceRef: { current: null },
+      layoutMapBlockIds: [],
+      handleFirstVisualReady: vi.fn(),
     };
 
     const onChangeMode = vi.fn();
@@ -224,7 +227,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
         preview={basePreview}
       />
     );
-    expect(screen.getByText("合成样张 · 绝不写入模板")).toBeTruthy();
+    expect(screen.getByText("合成样张（绝不写入模板）")).toBeTruthy();
     expect(screen.getByText(LIBREOFFICE_APPROX_BANNER)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "真实模板内容" }));
     expect(onChangeMode).toHaveBeenCalledWith("real");
@@ -244,7 +247,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
         }}
       />
     );
-    expect(screen.queryByText("合成样张 · 绝不写入模板")).toBeNull();
+    expect(screen.queryByText("合成样张（绝不写入模板）")).toBeNull();
     expect(screen.getByText(HTML_APPROX_BANNER)).toBeTruthy();
   });
 
@@ -442,7 +445,8 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     });
 
     const overlayRender = render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("button", { name: "泄露检查" }));
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() => {
       expect(auditIpcSpy).toHaveBeenCalledWith(
         expect.objectContaining({ templateId: builtin.id })
@@ -453,8 +457,10 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭审查" }));
 
     auditIpcSpy.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "复制新建" }));
-    fireEvent.click(screen.getByRole("button", { name: "泄露检查" }));
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-duplicate-draft"));
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "关闭审查" })).toBeTruthy();
     });
@@ -584,7 +590,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     });
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("button", { name: "保存到模板库..." }));
+    fireEvent.click(screen.getByTestId("studio-save-template-changes-btn"));
     await waitFor(() => {
       expect(
         screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
@@ -608,7 +614,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       expect(initMock).toHaveBeenCalledTimes(1);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "保存到模板库..." }));
+    fireEvent.click(screen.getByTestId("studio-save-template-changes-btn"));
     await waitFor(() => {
       expect(
         screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
@@ -652,17 +658,19 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       useAppStore.getState().openTemplateStudio({
         mode: "edit_library",
         templateId: "tpl-custom-2",
-        initialTab: "content",
+        initialTab: "page",
       });
     });
     render(<TemplateStudioOverlay />);
     expect(screen.queryByRole("button", { name: "插入文档" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "仅保存模板" }));
-    await waitFor(() => {
-      expect(screen.getByRole("checkbox")).toBeTruthy();
-    });
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
+    const leakDialog = await screen.findByRole("dialog");
+    const leakCheck = Array.from(
+      leakDialog.querySelectorAll('input[type="checkbox"]')
+    )[0] as HTMLInputElement;
+    expect(leakCheck).toBeTruthy();
+    fireEvent.click(leakCheck);
     fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
     const upgradeCb = screen
       .getByText("同时升级当前文档")

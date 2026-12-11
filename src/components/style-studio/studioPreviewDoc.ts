@@ -4,7 +4,7 @@ import type { StyleProfile } from "../../types/style";
 
 export type StudioPreviewContentMode = "real" | "specimen";
 
-export const STUDIO_PREVIEW_SPECIMEN_BADGE = "合成样张 · 绝不写入模板";
+export const STUDIO_PREVIEW_SPECIMEN_BADGE = "合成样张（绝不写入模板）";
 
 /**
  * Resolves the initial `U1` preview mode (Option A):
@@ -28,7 +28,7 @@ function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
     {
       type: "subtitle",
       id: "studio-spec-subtitle",
-      text: "合成样张预览 · 仅用于实时校对字体、段落与表格规范",
+      text: "合成样张预览：仅用于实时校对字体、段落与表格规范",
     },
     {
       type: "heading",
@@ -76,7 +76,7 @@ function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
         ],
         [
           "正文字体与字号",
-          `${profile.typography.body.fontZh} · ${profile.typography.body.sizePt}pt`,
+          `${profile.typography.body.fontZh} ${profile.typography.body.sizePt}pt`,
         ],
       ],
       colWidths: [1, 2],

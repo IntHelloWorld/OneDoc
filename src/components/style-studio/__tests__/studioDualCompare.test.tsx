@@ -1,9 +1,5 @@
 // @vitest-environment happy-dom
-import {
-  forwardRef,
-  useImperativeHandle,
-  useRef,
-} from "react";
+import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -12,15 +8,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const pdfSurfaceMocks = vi.hoisted(() => ({
-  scrollCalls: [] as Array<{
-    resetKey: string;
-    page: number;
-    yRatio: number;
-  }>,
-  mockViewportByKey: new Map<string, { page: number; yRatio: number }>(),
+  scrollToBlockCalls: [] as Array<{ resetKey: string; blockId: string }>,
+  scrollToPageCalls: [] as Array<{ resetKey: string; page: number }>,
+  scrollToPageRatioCalls: [] as Array<{ resetKey: string; page: number; yRatio: number }>,
   layoutMapByKey: new Map<string, unknown>(),
 }));
 
@@ -31,14 +25,13 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
       props: {
         pdfPath: string | null;
         resetKey?: string;
-        onPagesCountChange?: (n: number) => void;
         onLayoutMapChange?: (m: unknown) => void;
         onActiveScrollContainerChange?: (el: HTMLDivElement | null) => void;
       },
       ref: React.ForwardedRef<{
         getScrollContainer: () => HTMLDivElement | null;
-        scrollToBlock: () => boolean;
-        scrollToPage: () => boolean;
+        scrollToBlock: (blockId: string) => boolean;
+        scrollToPage: (page: number) => boolean;
         scrollToPageRatio: (page: number, yRatio: number) => boolean;
         getViewportPagePosition: () => { page: number; yRatio: number } | null;
         measureAnchors: () => { anchors: []; maxScrollY: number };
@@ -50,32 +43,30 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
       React.useEffect(() => {
         if (!props.pdfPath) return;
         const lm = pdfSurfaceMocks.layoutMapByKey.get(resetKey);
-        if (lm && props.onLayoutMapChange) {
-          props.onLayoutMapChange(lm);
-        }
+        if (lm && props.onLayoutMapChange) props.onLayoutMapChange(lm);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [props.pdfPath, resetKey]);
 
       React.useEffect(() => {
-        if (props.onActiveScrollContainerChange) {
-          props.onActiveScrollContainerChange(containerRef.current);
-        }
+        props.onActiveScrollContainerChange?.(containerRef.current);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
 
       useImperativeHandle(ref, () => ({
         getScrollContainer: () => containerRef.current,
-        scrollToBlock: () => true,
-        scrollToPage: () => true,
-        scrollToPageRatio: (page: number, yRatio: number) => {
-          pdfSurfaceMocks.scrollCalls.push({ resetKey, page, yRatio });
+        scrollToBlock: (blockId: string) => {
+          pdfSurfaceMocks.scrollToBlockCalls.push({ resetKey, blockId });
           return true;
         },
-        getViewportPagePosition: () =>
-          pdfSurfaceMocks.mockViewportByKey.get(resetKey) ?? {
-            page: 2,
-            yRatio: 0.4,
-          },
+        scrollToPage: (page: number) => {
+          pdfSurfaceMocks.scrollToPageCalls.push({ resetKey, page });
+          return true;
+        },
+        scrollToPageRatio: (page: number, yRatio: number) => {
+          pdfSurfaceMocks.scrollToPageRatioCalls.push({ resetKey, page, yRatio });
+          return true;
+        },
+        getViewportPagePosition: () => ({ page: 2, yRatio: 0.4 }),
         measureAnchors: () => ({ anchors: [], maxScrollY: 0 }),
       }));
 
@@ -90,10 +81,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
   };
 });
 
-import {
-  BUILTIN_STYLE_PRESETS,
-  cloneStyleProfile,
-} from "../../../presets/stylePresets";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import * as tauriApi from "../../../lib/tauri";
 import type { StudioZoneSelection } from "../../../types/style";
 import type {
@@ -138,12 +126,37 @@ function makeMockSession(
       ),
     },
     conversionDiagnostics: [
-      { code: "MERGED_TABLE_CELLS", severity: "warning", category: "table_merge", message: "检测到正文表格含合并单元格，已规范展开", blockId: "t1", sourceBookmark: "odp2" },
-      { code: "DIRECT_FORMAT_HEADING", severity: "info", category: "direct_heading", message: "部分标题基于直接格式推断识别" },
+      {
+        code: "MERGED_TABLE_CELLS",
+        severity: "warning",
+        category: "table_merge",
+        message: "检测到正文表格含合并单元格，已规范展开",
+        blockId: "t1",
+        sourceBookmark: "odp2",
+      },
+      {
+        code: "DIRECT_FORMAT_HEADING",
+        severity: "info",
+        category: "direct_heading",
+        message: "部分标题基于直接格式推断识别",
+      },
     ],
     anchorMappings: [
-      { sourceAnchorId: "odp0", draftBlockId: "cover", blockType: "title", sourceTopLevelIndex: 0, isPrefixFixed: true },
-      { sourceAnchorId: "odp1", draftBlockId: "s1", blockType: "heading", label: "第一章 总则", sourceTopLevelIndex: 1, isPrefixFixed: false },
+      {
+        sourceAnchorId: "odp0",
+        draftBlockId: "cover",
+        blockType: "title",
+        sourceTopLevelIndex: 0,
+        isPrefixFixed: true,
+      },
+      {
+        sourceAnchorId: "odp1",
+        draftBlockId: "s1",
+        blockType: "heading",
+        label: "第一章 总则",
+        sourceTopLevelIndex: 1,
+        isPrefixFixed: false,
+      },
     ],
     warnings: [],
     ...overrides,
@@ -170,14 +183,49 @@ function DualCompareHarness(props: {
     structureReport: props.structureReport,
   });
 
-  return <StudioDualComparePane compare={compare} />;
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="test-select-included-segment"
+        onClick={() =>
+          compare.selectSegment({
+            id: "g-body",
+            label: "第一章 总则",
+            excluded: false,
+            sourceAnchorId: "odp1",
+          })
+        }
+      >
+        select included
+      </button>
+      <button
+        type="button"
+        data-testid="test-select-excluded-segment"
+        onClick={() =>
+          compare.selectSegment({
+            id: "g-toc",
+            label: "原有目录页",
+            excluded: true,
+            sourceAnchorId: "odp0",
+            startPage: 2,
+            endPage: 3,
+          })
+        }
+      >
+        select excluded
+      </button>
+      <StudioDualComparePane compare={compare} />
+    </div>
+  );
 }
 
 describe("StudioDualComparePane & useStudioDualCompare", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    pdfSurfaceMocks.scrollCalls.length = 0;
-    pdfSurfaceMocks.mockViewportByKey.clear();
+    pdfSurfaceMocks.scrollToBlockCalls.length = 0;
+    pdfSurfaceMocks.scrollToPageCalls.length = 0;
+    pdfSurfaceMocks.scrollToPageRatioCalls.length = 0;
     pdfSurfaceMocks.layoutMapByKey.clear();
     vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValue(true);
     vi.spyOn(tauriApi, "getRenderEngines").mockResolvedValue({
@@ -210,12 +258,10 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders equal-page 1:1 lock, honest contract, loss diagnostics, and Coalesce-Only 800ms edits without cancelRender", async () => {
+  it("renders clean zero-switch A|B, loss diagnostics, Coalesce-Only 800ms edits without cancelRender, and zero middle-dots", async () => {
     vi.useFakeTimers();
     const cancelSpy = vi.spyOn(tauriApi, "cancelRender");
-    const openSpy = vi
-      .spyOn(tauriApi, "openStudioDraftSession")
-      .mockResolvedValue(makeMockSession());
+    const openSpy = vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
       ok: true,
       pdfPath: "C:\\cache\\left.pdf",
@@ -224,27 +270,24 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       pages: 4,
       durationMs: 120,
     });
-    const renderDraftSpy = vi
-      .spyOn(tauriApi, "renderStudioDraftPdf")
-      .mockResolvedValue({
-        sessionId: "ss-test-1",
-        revision: 1,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 420,
-        scoped: false,
-        pdfPath: "C:\\cache\\right-1.pdf",
-        engine: "word",
-        isTruthGrade: true,
-        pages: 4,
-        warnings: [],
-      });
+    const renderDraftSpy = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
+      sessionId: "ss-test-1",
+      revision: 1,
+      docKey: "studio-draft:ss-test-1",
+      ok: true,
+      cached: false,
+      durationMs: 420,
+      scoped: false,
+      pdfPath: "C:\\cache\\right-1.pdf",
+      engine: "word",
+      isTruthGrade: true,
+      pages: 4,
+      warnings: [],
+    });
 
     const { rerender, unmount } = render(
       <DualCompareHarness sourcePath="C:\\docs\\sample.dotx" draftSizePt={12} />
     );
-
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -252,20 +295,28 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
 
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(renderDraftSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("studio-honest-compare-contract")).toBeTruthy();
-    expect(screen.getByTestId("studio-sync-status-badge").textContent).toContain(
-      "1:1 同页锁定"
-    );
-    expect(screen.queryByTestId("studio-page-delta-badge")).toBeNull();
     expect(screen.getByTestId("studio-dual-engine-word_truth")).toBeTruthy();
+    expect(screen.getByTestId("studio-honest-compare-contract")).toBeTruthy();
 
-    // Expand conversion-loss diagnostic checklist.
+    // Legacy sync controls and noise badges MUST be absent
+    expect(screen.queryByTestId("studio-sync-status-badge")).toBeNull();
+    expect(screen.queryByTestId("studio-page-delta-badge")).toBeNull();
+    expect(screen.queryByTestId("studio-scoped-preview-select")).toBeNull();
+    expect(screen.queryByTestId("studio-slow-doc-banner")).toBeNull();
+    expect(screen.queryByText(/正文解绑|手动配页|锚点联动/)).toBeNull();
+    expect(screen.getByTestId("studio-dual-compare-pane").textContent).not.toContain("·");
+
+    // Option 1 Clean B Canvas: ONLY PdfJsSurface inside studio-b-pdf-container
+    const bPdfContainer = screen.getByTestId("studio-b-pdf-container");
+    expect(bPdfContainer.children).toHaveLength(1);
+    expect(within(bPdfContainer).queryByTestId("studio-b-excluded-segment-notice")).toBeNull();
+    expect(within(bPdfContainer).queryByTestId("studio-align-current-segment-btn")).toBeNull();
+    expect(screen.getByTestId("studio-align-current-segment-btn")).toBeTruthy();
+    expect(screen.getByTestId("studio-b-page-counter").textContent).toContain("4 页");
+
     fireEvent.click(screen.getByTestId("studio-diag-toggle-btn"));
-    expect(screen.getByTestId("studio-conversion-diag-list").textContent).toContain(
-      "合并单元格"
-    );
+    expect(screen.getByTestId("studio-conversion-diag-list").textContent).toContain("合并单元格");
 
-    // Rapid draft edits must coalesce over 800ms and NEVER call cancelRender.
     renderDraftSpy.mockResolvedValueOnce({
       sessionId: "ss-test-1",
       revision: 2,
@@ -281,13 +332,8 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       warnings: [],
     });
 
-    rerender(
-      <DualCompareHarness sourcePath="C:\\docs\\sample.dotx" draftSizePt={13} />
-    );
-    rerender(
-      <DualCompareHarness sourcePath="C:\\docs\\sample.dotx" draftSizePt={14} />
-    );
-
+    rerender(<DualCompareHarness sourcePath="C:\\docs\\sample.dotx" draftSizePt={13} />);
+    rerender(<DualCompareHarness sourcePath="C:\\docs\\sample.dotx" draftSizePt={14} />);
     expect(cancelSpy).not.toHaveBeenCalled();
     expect(renderDraftSpy).toHaveBeenCalledTimes(1);
 
@@ -296,7 +342,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-
     expect(cancelSpy).not.toHaveBeenCalled();
     expect(renderDraftSpy).toHaveBeenCalledTimes(2);
     expect(renderDraftSpy.mock.calls[1][0].revision).toBe(2);
@@ -305,33 +350,15 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     expect(tauriApi.closeStudioDraftSession).toHaveBeenCalledWith("ss-test-1");
   });
 
-  it("handles unequal pages: delta badge, unbound default, manual pair & LayoutMap anchor sync marked approximate", async () => {
-    const session = makeMockSession();
-    pdfSurfaceMocks.layoutMapByKey.set("studio-src:ss-test-1", {
-      mode: "external",
-      totalPages: 5,
-      anchors: [{ blockId: "odp1", page: 2, yRatio: 0.25, interpolated: false }],
-      byBlockId: new Map([
-        ["odp1", { blockId: "odp1", page: 2, yRatio: 0.25, interpolated: false }],
-      ]),
-    });
-    pdfSurfaceMocks.layoutMapByKey.set("studio-draft:ss-test-1", {
-      mode: "od",
-      totalPages: 7,
-      anchors: [{ blockId: "s1", page: 3, yRatio: 0.55, interpolated: false }],
-      byBlockId: new Map([
-        ["s1", { blockId: "s1", page: 3, yRatio: 0.55, interpolated: false }],
-      ]),
-    });
-
-    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(session);
+  it("scrolls A and B independently with zero cross-scroll hijack and supports one-shot alignment + Option 1 static excluded notice", async () => {
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
       ok: true,
       pdfPath: "C:\\cache\\left.pdf",
       cached: true,
       engine: "word",
       pages: 5,
-      durationMs: 100,
+      durationMs: 80,
     });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
       sessionId: "ss-test-1",
@@ -339,7 +366,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       docKey: "studio-draft:ss-test-1",
       ok: true,
       cached: false,
-      durationMs: 600,
+      durationMs: 120,
       scoped: false,
       pdfPath: "C:\\cache\\right.pdf",
       engine: "word",
@@ -349,95 +376,55 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     });
 
     render(<DualCompareHarness sourcePath="C:\\docs\\sample.dotx" />);
-
     await waitFor(() =>
-      expect(screen.getByTestId("studio-page-delta-badge").textContent).toContain(
-        "+2 页"
-      )
+      expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right.pdf")
     );
 
-    // Body defaults to unbound -> scrolling body page 2 does not force scroll right pane.
-    pdfSurfaceMocks.mockViewportByKey.set("studio-src:ss-test-1", {
-      page: 2,
-      yRatio: 0.25,
-    });
     fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-src:ss-test-1"));
-    expect(pdfSurfaceMocks.scrollCalls).toHaveLength(0);
+    fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toHaveLength(0);
+    expect(pdfSurfaceMocks.scrollToPageCalls).toHaveLength(0);
+    expect(pdfSurfaceMocks.scrollToPageRatioCalls).toHaveLength(0);
 
-    // Prefix fixed page 1 locks 1:1 without approximate mark.
-    pdfSurfaceMocks.mockViewportByKey.set("studio-src:ss-test-1", {
-      page: 1,
-      yRatio: 0.5,
-    });
-    fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-src:ss-test-1"));
-    expect(pdfSurfaceMocks.scrollCalls[0]).toEqual({
-      resetKey: "studio-draft:ss-test-1",
-      page: 1,
-      yRatio: 0.5,
-    });
-    expect(screen.queryByTestId("studio-sync-approximate-badge")).toBeNull();
+    fireEvent.click(screen.getByTestId("test-select-included-segment"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toEqual([
+      { resetKey: "studio-src:ss-test-1", blockId: "odp1" },
+      { resetKey: "studio-draft:ss-test-1", blockId: "s1" },
+    ]);
+    expect(screen.queryByTestId("studio-b-excluded-segment-notice")).toBeNull();
 
-    // Switch body sync to anchor_sync -> jumps via LayoutMap odp1 -> s1 and shows approximate badge.
-    fireEvent.click(screen.getByTestId("studio-sync-mode-anchor_sync"));
-    pdfSurfaceMocks.mockViewportByKey.set("studio-src:ss-test-1", {
-      page: 2,
-      yRatio: 0.3,
-    });
-    fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-src:ss-test-1"));
-    expect(pdfSurfaceMocks.scrollCalls[1]).toEqual({
-      resetKey: "studio-draft:ss-test-1",
-      page: 3,
-      yRatio: 0.6,
-    });
-    expect(
-      screen.getByTestId("studio-sync-approximate-badge").textContent
-    ).toContain("近似联动");
-    // Switch body sync back to unbound -> stale approximate badge must clear immediately.
-    fireEvent.click(screen.getByTestId("studio-sync-mode-unbound"));
-    expect(screen.queryByTestId("studio-sync-approximate-badge")).toBeNull();
+    pdfSurfaceMocks.scrollToBlockCalls.length = 0;
+    fireEvent.click(screen.getByTestId("test-select-excluded-segment"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toEqual([
+      { resetKey: "studio-src:ss-test-1", blockId: "odp0" },
+    ]);
+    const notice = screen.getByTestId("studio-b-excluded-segment-notice");
+    expect(notice.textContent).toBe("「原有目录页（原第 2–3 页）」已剔除，不会进入模板");
+    expect(within(screen.getByTestId("studio-b-pdf-container")).queryByTestId("studio-b-excluded-segment-notice")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("test-select-included-segment"));
+    pdfSurfaceMocks.scrollToBlockCalls.length = 0;
+    fireEvent.click(screen.getByTestId("studio-align-current-segment-btn"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toEqual([
+      { resetKey: "studio-src:ss-test-1", blockId: "odp1" },
+      { resetKey: "studio-draft:ss-test-1", blockId: "s1" },
+    ]);
   });
 
-  it("rejects cross-session stale responses and avoids spurious 800ms render after reopen/close", async () => {
+  it("rejects cross-session stale responses and avoids spurious 800ms render after reopen", async () => {
     vi.useFakeTimers();
-
-    const sessA = makeMockSession({
-      sessionId: "ss-a",
-      sourceDocKey: "studio-src:ss-a",
-      draftDocKey: "studio-draft:ss-a",
-    });
-    const sessB = makeMockSession({
-      sessionId: "ss-b",
-      sourceDocKey: "studio-src:ss-b",
-      draftDocKey: "studio-draft:ss-b",
-    });
+    const sessA = makeMockSession({ sessionId: "ss-a", sourceDocKey: "studio-src:ss-a", draftDocKey: "studio-draft:ss-a" });
+    const sessB = makeMockSession({ sessionId: "ss-b", sourceDocKey: "studio-src:ss-b", draftDocKey: "studio-draft:ss-b" });
 
     let resolveStaleDraftA!: (val: RenderStudioDraftPdfResult) => void;
-    const stalePromiseA = new Promise<RenderStudioDraftPdfResult>(
-      (resolve) => {
-        resolveStaleDraftA = resolve;
-      }
-    );
+    const stalePromiseA = new Promise<RenderStudioDraftPdfResult>((resolve) => {
+      resolveStaleDraftA = resolve;
+    });
 
-    vi.spyOn(tauriApi, "openStudioDraftSession")
-      .mockResolvedValueOnce(sessA)
-      .mockResolvedValueOnce(sessB);
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValueOnce(sessA).mockResolvedValueOnce(sessB);
     vi.spyOn(tauriApi, "renderDocxPdf")
-      .mockResolvedValueOnce({
-        ok: true,
-        pdfPath: "C:\\cache\\left-a.pdf",
-        cached: true,
-        engine: "word",
-        pages: 3,
-        durationMs: 50,
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        pdfPath: "C:\\cache\\left-b.pdf",
-        cached: true,
-        engine: "word",
-        pages: 5,
-        durationMs: 60,
-      });
+      .mockResolvedValueOnce({ ok: true, pdfPath: "C:\\cache\\left-a.pdf", cached: true, engine: "word", pages: 3, durationMs: 50 })
+      .mockResolvedValueOnce({ ok: true, pdfPath: "C:\\cache\\left-b.pdf", cached: true, engine: "word", pages: 5, durationMs: 60 });
 
     const renderDraftSpy = vi
       .spyOn(tauriApi, "renderStudioDraftPdf")
@@ -457,34 +444,22 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
         warnings: [],
       });
 
-    const { rerender } = render(
-      <DualCompareHarness sourcePath="C:\\docs\\a.docx" draftSizePt={12} />
-    );
-
+    const { rerender } = render(<DualCompareHarness sourcePath="C:\\docs\\a.docx" draftSizePt={12} />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(renderDraftSpy).toHaveBeenCalledTimes(1);
 
-    // Switch to session B while session A draft render is still in flight; also tweak draftSizePt.
-    rerender(
-      <DualCompareHarness sourcePath="C:\\docs\\b.docx" draftSizePt={14} />
-    );
-
+    rerender(<DualCompareHarness sourcePath="C:\\docs\\b.docx" draftSizePt={14} />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
-
     expect(renderDraftSpy).toHaveBeenCalledTimes(2);
-    expect(
-      screen.getByTestId("mock-dual-pdf-studio-draft:ss-b").getAttribute("data-pdf-path")
-    ).toBe("C:\\cache\\right-b.pdf");
+    expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-b").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-b.pdf");
 
-    // Late resolution from session A (including slow duration that would trigger slowDocMode)
-    // must be discarded completely and not overwrite session B's PDF, pages, or manual mode.
     await act(async () => {
       resolveStaleDraftA({
         sessionId: "ss-a",
@@ -502,16 +477,8 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       });
       await Promise.resolve();
     });
+    expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-b").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-b.pdf");
 
-    expect(
-      screen.getByTestId("mock-dual-pdf-studio-draft:ss-b").getAttribute("data-pdf-path")
-    ).toBe("C:\\cache\\right-b.pdf");
-    expect(screen.queryByTestId("studio-slow-doc-banner")).toBeNull();
-    expect(screen.getByTestId("studio-sync-status-badge").textContent).toContain(
-      "1:1 同页锁定"
-    );
-
-    // Advancing 900ms after opening session B must NOT trigger a spurious extra render from stale draftSignatureRef.
     await act(async () => {
       vi.advanceTimersByTime(900);
       await Promise.resolve();
@@ -519,144 +486,29 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     expect(renderDraftSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("dispatches only a single render on scoped preview toggle & refreshFullTruth when !manualOnlyMode and ignores cancelled results / non-OLE2 errors", async () => {
-    vi.useFakeTimers();
+  it("schedules viewport-priority previewScope first for >32 blocks then backfills full document while preserving frame and showing updating indicator", async () => {
+    const largeDocBlocks = Array.from({ length: 48 }, (_, i) => ({
+      type: "paragraph" as const,
+      id: `blk-${i}`,
+      runs: [{ text: `段落 ${i}` }],
+    }));
+    const largeSession = makeMockSession({
+      importedDoc: { id: "doc-large", title: "长文档", styleProfileId: "gov-gbt9704", updatedAt: "", blocks: largeDocBlocks },
+    });
 
-    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(
-      makeMockSession()
-    );
+    let resolveBackfill!: (val: RenderStudioDraftPdfResult) => void;
+    const backfillPromise = new Promise<RenderStudioDraftPdfResult>((resolve) => {
+      resolveBackfill = resolve;
+    });
+
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(largeSession);
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
       ok: true,
-      pdfPath: "C:\\cache\\left-fast.pdf",
+      pdfPath: "C:\\cache\\left-large.pdf",
       cached: true,
-      engine: "word",
-      pages: 4,
-      durationMs: 90,
-    });
-    const renderDraftSpy = vi
-      .spyOn(tauriApi, "renderStudioDraftPdf")
-      .mockResolvedValueOnce({
-        sessionId: "ss-test-1",
-        revision: 1,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 260,
-        scoped: false,
-        pdfPath: "C:\\cache\\right-1.pdf",
-        engine: "word",
-        isTruthGrade: true,
-        pages: 4,
-        warnings: [],
-      })
-      .mockResolvedValueOnce({
-        sessionId: "ss-test-1",
-        revision: 2,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 180,
-        scoped: true,
-        scopeLabel: "局部快速预览（第 1-16 块 · 第一章 总则）",
-        pdfPath: "C:\\cache\\right-scoped.pdf",
-        engine: "word",
-        isTruthGrade: true,
-        pages: 2,
-        warnings: [],
-      })
-      .mockResolvedValueOnce({
-        sessionId: "ss-test-1",
-        revision: 3,
-        docKey: "studio-draft:ss-test-1",
-        ok: false,
-        cached: false,
-        durationMs: 40,
-        scoped: false,
-        cancelled: true,
-        warnings: [],
-      })
-      .mockResolvedValueOnce({
-        sessionId: "ss-test-1",
-        revision: 4,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 210,
-        scoped: false,
-        pdfPath: "C:\\cache\\right-4.pdf",
-        engine: "word",
-        isTruthGrade: true,
-        pages: 4,
-        warnings: [],
-      });
-
-    render(<DualCompareHarness sourcePath="C:\\docs\\fast.docx" />);
-
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(renderDraftSpy).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("studio-slow-doc-banner")).toBeNull();
-
-    // Toggling scoped preview when !manualOnlyMode dispatches once and does NOT double-fire after 800ms.
-    fireEvent.change(screen.getByTestId("studio-scoped-preview-select"), {
-      target: { value: "0" },
-    });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(renderDraftSpy).toHaveBeenCalledTimes(2);
-
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-    });
-    expect(renderDraftSpy).toHaveBeenCalledTimes(2);
-
-    // Triggering refreshFullTruth that gets cancelled leaves previous rightPdfPath intact.
-    fireEvent.click(screen.getByTestId("studio-refresh-full-truth-btn"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(renderDraftSpy).toHaveBeenCalledTimes(3);
-    expect(
-      screen
-        .getByTestId("mock-dual-pdf-studio-draft:ss-test-1")
-        .getAttribute("data-pdf-path")
-    ).toBe("C:\\cache\\right-scoped.pdf");
-
-    // Non-OLE2 macro rejection error must show generic open error banner, never ole2_needs_docx.
-    cleanup();
-    vi.useRealTimers();
-    vi.spyOn(tauriApi, "openStudioDraftSession").mockRejectedValueOnce(
-      "安全拦截：禁止在 Template Studio 中对比含宏文档 (.docm)，请另存为无宏 .docx / .dotx"
-    );
-    render(<DualCompareHarness sourcePath="C:\\docs\\macro.docm" />);
-    await waitFor(() =>
-      expect(screen.getByTestId("studio-dual-open-error-banner").textContent).toContain(
-        ".docm"
-      )
-    );
-    expect(
-      screen.queryByTestId("studio-dual-tier-banner-ole2_needs_docx")
-    ).toBeNull();
-  });
-
-  it("auto-downgrades slow docs to manual refresh and hides page-delta in scoped preview, plus A/B & OLE2 tiers", async () => {
-    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(
-      makeMockSession()
-    );
-    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
-      ok: true,
-      pdfPath: "C:\\cache\\left.pdf",
-      cached: false,
       engine: "libreOffice",
-      pages: 6,
-      durationMs: 4200,
+      pages: 20,
+      durationMs: 200,
     });
     const draftSpy = vi
       .spyOn(tauriApi, "renderStudioDraftPdf")
@@ -666,71 +518,88 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
         docKey: "studio-draft:ss-test-1",
         ok: true,
         cached: false,
-        durationMs: 4200,
-        scoped: false,
-        pdfPath: "C:\\cache\\right-slow.pdf",
+        durationMs: 180,
+        scoped: true,
+        pdfPath: "C:\\cache\\right-priority.pdf",
         engine: "libreoffice",
         isTruthGrade: false,
-        pages: 9,
+        pages: 4,
         warnings: [],
       })
-      .mockResolvedValueOnce({
+      .mockImplementationOnce(() => backfillPromise);
+
+    render(<DualCompareHarness sourcePath="C:\\docs\\long.docx" windowWidth={1440} />);
+
+    await waitFor(() => expect(draftSpy).toHaveBeenCalledTimes(2));
+    expect(draftSpy.mock.calls[0]?.[0]?.previewScope).not.toBeUndefined();
+    expect(draftSpy.mock.calls[1]?.[0]?.previewScope).toBeUndefined();
+    expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-priority.pdf");
+    expect(screen.getByTestId("studio-b-updating-indicator")).toBeTruthy();
+    expect(screen.getByTestId("studio-dual-tier-banner-libreoffice_approx")).toBeTruthy();
+
+    await act(async () => {
+      resolveBackfill({
         sessionId: "ss-test-1",
         revision: 2,
         docKey: "studio-draft:ss-test-1",
         ok: true,
         cached: false,
-        durationMs: 300,
-        scoped: true,
-        scopeLabel: "局部快速预览（第 1-16 块 · 第一章 总则）",
-        pdfPath: "C:\\cache\\right-scoped.pdf",
+        durationMs: 900,
+        scoped: false,
+        pdfPath: "C:\\cache\\right-full.pdf",
         engine: "libreoffice",
         isTruthGrade: false,
-        pages: 2,
+        pages: 22,
         warnings: [],
       });
-
-    render(
-      <DualCompareHarness sourcePath="C:\\docs\\long.docx" windowWidth={1280} />
-    );
+      await Promise.resolve();
+    });
 
     await waitFor(() =>
-      expect(screen.getByTestId("studio-slow-doc-banner")).toBeTruthy()
+      expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-full.pdf")
     );
-    expect(screen.getByTestId("studio-page-delta-badge")).toBeTruthy();
-    expect(
-      screen.getByTestId("studio-dual-tier-banner-libreoffice_approx")
-    ).toBeTruthy();
+    expect(screen.queryByTestId("studio-b-updating-indicator")).toBeNull();
+  });
 
-    // 1280px defaults to compact single-canvas A/B toggle.
+  it("degrades cleanly to A/B toggle below 1280px (and side-by-side at >= 1280px) plus OLE2 error state", async () => {
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
+    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({ ok: true, pdfPath: "C:\\cache\\left.pdf", cached: true, engine: "word", pages: 4, durationMs: 50 });
+    vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
+      sessionId: "ss-test-1",
+      revision: 1,
+      docKey: "studio-draft:ss-test-1",
+      ok: true,
+      cached: false,
+      durationMs: 100,
+      scoped: false,
+      pdfPath: "C:\\cache\\right.pdf",
+      engine: "word",
+      isTruthGrade: true,
+      pages: 4,
+      warnings: [],
+    });
+
+    const { rerender } = render(<DualCompareHarness sourcePath="C:\\docs\\edge.docx" windowWidth={1280} />);
+    await waitFor(() => expect(screen.getByTestId("studio-compare-left-source")).toBeTruthy());
+    expect(screen.queryByTestId("studio-ab-side-toggle-btn")).toBeNull();
+
+    rerender(<DualCompareHarness sourcePath="C:\\docs\\edge.docx" windowWidth={1279} />);
     const abBtn = screen.getByTestId("studio-ab-side-toggle-btn");
     expect(screen.queryByTestId("studio-compare-left-source")).toBeNull();
     fireEvent.click(abBtn);
     expect(screen.getByTestId("studio-compare-left-source")).toBeTruthy();
 
-    // Enable scoped quick preview -> page-delta badge MUST disappear.
-    fireEvent.change(screen.getByTestId("studio-scoped-preview-select"), {
-      target: { value: "0" },
-    });
-    await waitFor(() => expect(draftSpy).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId("studio-scoped-preview-badge")).toBeTruthy();
-    expect(screen.queryByTestId("studio-page-delta-badge")).toBeNull();
-
-    // OLE2 .doc missing-engine explicit error state.
     cleanup();
     vi.spyOn(tauriApi, "openStudioDraftSession").mockRejectedValueOnce(
       "检测到旧版二进制 Word 文档 (.doc/.dot)，请在 Word/WPS 中手动将其另存为 .docx"
     );
     render(<DualCompareHarness sourcePath="C:\\docs\\legacy.doc" />);
     await waitFor(() =>
-      expect(
-        screen.getByTestId("studio-dual-tier-banner-ole2_needs_docx")
-          .textContent
-      ).toContain("另存为 .docx")
+      expect(screen.getByTestId("studio-dual-tier-banner-ole2_needs_docx").textContent).toContain("另存为 .docx")
     );
   });
 
-  it("mid-group cut boundary anchorBlockId updates effectiveAnchorMappings and drives handlePaneScroll cleanly", async () => {
+  it("mid-group cut boundary anchorBlockId updates effectiveAnchorMappings for one-shot segment alignment", async () => {
     const midSession = makeMockSession({
       anchorMappings: [
         { sourceAnchorId: "odp0", draftBlockId: "cover", blockType: "title", sourceTopLevelIndex: 0, isPrefixFixed: true },
@@ -740,36 +609,86 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     });
     vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(midSession);
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({ ok: true, pdfPath: "C:\\cache\\left-mid.pdf", cached: true, engine: "word", pages: 4, durationMs: 2 });
-    vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({ sessionId: "ss-test-1", revision: 1, docKey: "studio-draft:ss-test-1", ok: true, cached: false, durationMs: 20, scoped: false, pdfPath: "C:\\cache\\right-mid.pdf", engine: "word", isTruthGrade: true, pages: 3, warnings: [] });
+    vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
+      sessionId: "ss-test-1",
+      revision: 1,
+      docKey: "studio-draft:ss-test-1",
+      ok: true,
+      cached: false,
+      durationMs: 20,
+      scoped: false,
+      pdfPath: "C:\\cache\\right-mid.pdf",
+      engine: "word",
+      isTruthGrade: true,
+      pages: 3,
+      warnings: [],
+    });
 
     const srcAnchors = [
       { blockId: "odp0", page: 1, yRatio: 0.2, interpolated: false },
       { blockId: "odp1", page: 2, yRatio: 0.1, interpolated: false },
       { blockId: "odp2", page: 3, yRatio: 0.2, interpolated: false },
     ];
-    pdfSurfaceMocks.layoutMapByKey.set("studio-src:ss-test-1", { mode: "external", totalPages: 4, anchors: srcAnchors, byBlockId: new Map(srcAnchors.map((a) => [a.blockId, a])) });
+    pdfSurfaceMocks.layoutMapByKey.set("studio-src:ss-test-1", {
+      mode: "external",
+      totalPages: 4,
+      anchors: srcAnchors,
+      byBlockId: new Map(srcAnchors.map((a) => [a.blockId, a])),
+    });
     const draftAnchors = [
       { blockId: "cover", page: 1, yRatio: 0.2, interpolated: false },
       { blockId: "p1", page: 2, yRatio: 0.3, interpolated: false },
     ];
-    pdfSurfaceMocks.layoutMapByKey.set("studio-draft:ss-test-1", { mode: "od", totalPages: 3, anchors: draftAnchors, byBlockId: new Map(draftAnchors.map((a) => [a.blockId, a])) });
+    pdfSurfaceMocks.layoutMapByKey.set("studio-draft:ss-test-1", {
+      mode: "od",
+      totalPages: 3,
+      anchors: draftAnchors,
+      byBlockId: new Map(draftAnchors.map((a) => [a.blockId, a])),
+    });
 
     const report: DocxBodyStructureReport = {
       totalTopLevelChildren: 3,
       existingSlotChildIndices: [],
-      groups: [{ groupId: "g-0", kind: "content", title: "Merged Section", previewText: "Body", range: { startChildIdx: 0, endChildIdxExclusive: 3 }, childCount: 3, anchorBlockId: "odp0", containsToc: false, hasSectionBreak: false, hasPageBreak: false }],
-      cutBoundaries: [{ cutIdx: 0, allowed: true, anchorBlockId: "odp0" }, { cutIdx: 1, allowed: true, anchorBlockId: "odp1" }, { cutIdx: 2, allowed: true, anchorBlockId: "odp2" }, { cutIdx: 3, allowed: true }],
+      groups: [
+        {
+          groupId: "g-0",
+          kind: "content",
+          title: "Merged Section",
+          previewText: "Body",
+          range: { startChildIdx: 0, endChildIdxExclusive: 3 },
+          childCount: 3,
+          anchorBlockId: "odp0",
+          containsToc: false,
+          hasSectionBreak: false,
+          hasPageBreak: false,
+        },
+      ],
+      cutBoundaries: [
+        { cutIdx: 0, allowed: true, anchorBlockId: "odp0" },
+        { cutIdx: 1, allowed: true, anchorBlockId: "odp1" },
+        { cutIdx: 2, allowed: true, anchorBlockId: "odp2" },
+        { cutIdx: 3, allowed: true },
+      ],
       tocNotices: [],
       fieldsSummary: { totalCount: 0, placeholderKeys: [], docpropertyKeys: [], corePropertyKeys: [], fields: [] },
       warnings: [],
     };
 
-    render(<DualCompareHarness sourcePath="C:\\docs\\midcut.docx" zoneSelection={{ mode: "userTopLevelRange", startChildIdx: 2, endChildIdxExclusive: 3 }} structureReport={report} />);
-    await waitFor(() => expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-mid.pdf"));
+    render(
+      <DualCompareHarness
+        sourcePath="C:\\docs\\midcut.docx"
+        zoneSelection={{ mode: "userTopLevelRange", startChildIdx: 2, endChildIdxExclusive: 3 }}
+        structureReport={report}
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-mid.pdf")
+    );
 
-    // Page 2 holds odp1 (moved into fixed prefix by mid-group cut startChildIdx=2 -> cutBoundaries[2].anchorBlockId="odp2")
-    pdfSurfaceMocks.mockViewportByKey.set("studio-src:ss-test-1", { page: 2, yRatio: 0.55 });
-    fireEvent.scroll(screen.getByTestId("mock-dual-pdf-studio-src:ss-test-1"));
-    expect(pdfSurfaceMocks.scrollCalls.at(-1)).toEqual({ resetKey: "studio-draft:ss-test-1", page: 2, yRatio: 0.55 });
+    fireEvent.click(screen.getByTestId("studio-align-current-segment-btn"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toEqual([
+      { resetKey: "studio-src:ss-test-1", blockId: "odp2" },
+      { resetKey: "studio-draft:ss-test-1", blockId: "p1" },
+    ]);
   });
 });

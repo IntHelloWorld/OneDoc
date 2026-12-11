@@ -1,25 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildScopedPreviewCandidates,
-  computeCounterpartScrollTarget,
-  computePrefixLockedPages,
-  describeDualCompareSyncState,
+  COMPACT_SINGLE_PANE_WIDTH_PX,
+  buildViewportPriorityScope,
+  formatExcludedSegmentNotice,
+  isCompactDualViewport,
   resolveDualEngineTierStatus,
-  shouldAutoDowngradeSlowDoc,
-  shouldShowPageDeltaBadge,
+  resolveSegmentAlignmentTarget,
 } from "../dualCompareSync";
-import type { LayoutMap } from "../layoutMap";
 import type { DocDocument } from "../../../types/document";
-import type { StudioAnchorMapping } from "../../../types/studioCompare";
+import type { LayoutMap } from "../layoutMap";
 
 function makeLayoutMap(
-  mode: "external" | "od",
-  entries: Array<{ blockId: string; page: number; yRatio: number }>
+  entries: { blockId: string; page: number; yRatio?: number }[],
+  totalPages: number
 ): LayoutMap {
-  const anchors = entries.map((e) => ({ ...e, interpolated: false }));
-  const totalPages = entries.reduce((acc, e) => Math.max(acc, e.page), 1);
+  const anchors = entries.map((e) => ({
+    blockId: e.blockId,
+    page: e.page,
+    yRatio: e.yRatio ?? 0.25,
+    interpolated: false,
+  }));
   return {
-    mode,
+    mode: "od",
     totalPages,
     anchors,
     byBlockId: new Map(anchors.map((a) => [a.blockId, a])),
@@ -27,219 +29,142 @@ function makeLayoutMap(
 }
 
 describe("dualCompareSync", () => {
-  it("locks page & yRatio 1:1 when left and right pages match", () => {
-    const state = describeDualCompareSyncState({
-      leftPages: 6,
-      rightPages: 6,
-      scopedPreview: false,
-      prefixLockedPages: 0,
-      bodySyncMode: "unbound",
-    });
-    expect(state.kind).toBe("equal_lock");
-    expect(state.showPageDeltaBadge).toBe(false);
-
-    const target = computeCounterpartScrollTarget({
-      sourceSide: "left",
-      sourcePos: { page: 4, yRatio: 0.42 },
-      leftPages: 6,
-      rightPages: 6,
-      scopedPreview: false,
-      prefixLockedPages: 0,
-      bodySyncMode: "unbound",
-    });
-    expect(target).toEqual({
-      page: 4,
-      yRatio: 0.42,
-      isApproximate: false,
-      reason: "equal_lock",
-    });
+  it("treats viewport width < 1280px as compact single-column A/B toggle mode", () => {
+    expect(COMPACT_SINGLE_PANE_WIDTH_PX).toBe(1280);
+    expect(isCompactDualViewport(1024)).toBe(true);
+    expect(isCompactDualViewport(1279)).toBe(true);
+    expect(isCompactDualViewport(1280)).toBe(false);
+    expect(isCompactDualViewport(1440)).toBe(false);
   });
 
-  it("handles unequal pages: shows page delta, locks prefix pages, and keeps body unbound by default", () => {
-    const leftMap = makeLayoutMap("external", [
-      { blockId: "odp0", page: 1, yRatio: 0.1 },
-      { blockId: "odp1", page: 2, yRatio: 0.25 },
-      { blockId: "odp2", page: 4, yRatio: 0.5 },
-    ]);
-    const rightMap = makeLayoutMap("od", [
-      { blockId: "s1", page: 3, yRatio: 0.3 },
-      { blockId: "p2", page: 6, yRatio: 0.65 },
-    ]);
-    const mappings: StudioAnchorMapping[] = [
+  it("formats Option 1 excluded segment notice without middle-dots", () => {
+    const withRange = formatExcludedSegmentNotice({
+      label: "原有目录页",
+      startPage: 2,
+      endPage: 3,
+    });
+    expect(withRange).toBe("「原有目录页（原第 2–3 页）」已剔除，不会进入模板");
+    expect(withRange).not.toContain("·");
+
+    const singlePage = formatExcludedSegmentNotice({
+      label: "封面",
+      startPage: 1,
+      endPage: 1,
+    });
+    expect(singlePage).toBe("「封面（原第 1 页）」已剔除，不会进入模板");
+
+    const noPage = formatExcludedSegmentNotice({ label: "附录" });
+    expect(noPage).toBe("「附录」已剔除，不会进入模板");
+  });
+
+  it("resolves one-shot segment alignment cleanly and marks excluded segments rightBlockId: null", () => {
+    const leftLayoutMap = makeLayoutMap(
+      [
+        { blockId: "src_cover", page: 1 },
+        { blockId: "src_h1", page: 3 },
+      ],
+      5
+    );
+    const rightLayoutMap = makeLayoutMap([{ blockId: "tpl_h1", page: 1 }], 2);
+    const anchorMappings = [
       {
-        sourceAnchorId: "odp0",
-        draftBlockId: "cover",
-        blockType: "title",
-        sourceTopLevelIndex: 0,
-        isPrefixFixed: true,
-      },
-      {
-        sourceAnchorId: "odp1",
-        draftBlockId: "s1",
+        sourceAnchorId: "src_h1",
+        draftBlockId: "tpl_h1",
         blockType: "heading",
         sourceTopLevelIndex: 1,
         isPrefixFixed: false,
       },
-      {
-        sourceAnchorId: "odp2",
-        draftBlockId: "p2",
-        blockType: "paragraph",
-        sourceTopLevelIndex: 2,
-        isPrefixFixed: false,
-      },
     ];
 
-    const prefixPages = computePrefixLockedPages(
-      {
-        kind: "userSelectedRange",
-        prefixFlow: "independentPage",
-        hasPrefix: true,
-        hasSuffix: false,
-        slotSectionIndex: 1,
+    const included = resolveSegmentAlignmentTarget({
+      segment: {
+        id: "g-body",
+        label: "正文",
+        excluded: false,
+        sourceAnchorId: "src_h1",
       },
-      mappings,
-      leftMap
-    );
-    expect(prefixPages).toBe(1);
-
-    const unequalState = describeDualCompareSyncState({
-      leftPages: 5,
-      rightPages: 7,
-      scopedPreview: false,
-      prefixLockedPages: prefixPages,
-      bodySyncMode: "unbound",
+      anchorMappings,
+      leftLayoutMap,
+      rightLayoutMap,
     });
-    expect(unequalState.kind).toBe("unequal_delta");
-    expect(unequalState.pageDelta).toBe(2);
-    expect(unequalState.showPageDeltaBadge).toBe(true);
-
-    // Prefix fixed zone page 1 stays 1:1 locked without approximate flag.
-    const prefixTarget = computeCounterpartScrollTarget({
-      sourceSide: "left",
-      sourcePos: { page: 1, yRatio: 0.33 },
-      leftPages: 5,
-      rightPages: 7,
-      scopedPreview: false,
-      prefixLockedPages: prefixPages,
-      bodySyncMode: "unbound",
-    });
-    expect(prefixTarget).toEqual({
-      page: 1,
-      yRatio: 0.33,
-      isApproximate: false,
-      reason: "prefix_locked",
+    expect(included).toEqual({
+      leftAnchorId: "src_h1",
+      rightBlockId: "tpl_h1",
+      leftPage: 3,
+      rightPage: 1,
+      excluded: false,
     });
 
-    // Body page 4 with unbound mode stays decoupled (null).
-    expect(
-      computeCounterpartScrollTarget({
-        sourceSide: "left",
-        sourcePos: { page: 4, yRatio: 0.5 },
-        leftPages: 5,
-        rightPages: 7,
-        scopedPreview: false,
-        prefixLockedPages: prefixPages,
-        bodySyncMode: "unbound",
-      })
-    ).toBeNull();
-
-    // Manual pair applies explicit offset and marks isApproximate = true.
-    const pairedTarget = computeCounterpartScrollTarget({
-      sourceSide: "left",
-      sourcePos: { page: 4, yRatio: 0.5 },
-      leftPages: 5,
-      rightPages: 7,
-      scopedPreview: false,
-      prefixLockedPages: prefixPages,
-      bodySyncMode: "manual_pair",
-      manualPair: { leftPage: 2, rightPage: 4 },
+    const excluded = resolveSegmentAlignmentTarget({
+      segment: {
+        id: "g-cover",
+        label: "封面",
+        excluded: true,
+        sourceAnchorId: "src_cover",
+      },
+      anchorMappings,
+      leftLayoutMap,
+      rightLayoutMap,
     });
-    expect(pairedTarget).toEqual({
-      page: 6,
-      yRatio: 0.5,
-      isApproximate: true,
-      reason: "manual_pair",
-    });
-
-    // Anchor sync resolves LayoutMap correspondence and marks isApproximate = true.
-    const anchorTarget = computeCounterpartScrollTarget({
-      sourceSide: "left",
-      sourcePos: { page: 2, yRatio: 0.3 },
-      leftPages: 5,
-      rightPages: 7,
-      scopedPreview: false,
-      prefixLockedPages: prefixPages,
-      bodySyncMode: "anchor_sync",
-      anchorMappings: mappings,
-      leftLayoutMap: leftMap,
-      rightLayoutMap: rightMap,
-    });
-    expect(anchorTarget).toEqual({
-      page: 3,
-      yRatio: 0.35,
-      isApproximate: true,
-      reason: "anchor_sync",
-      matchedAnchorId: "odp1",
-      matchedBlockId: "s1",
+    expect(excluded).toEqual({
+      leftAnchorId: "src_cover",
+      rightBlockId: null,
+      leftPage: 1,
+      rightPage: null,
+      excluded: true,
     });
   });
 
-  it("auto-downgrades slow docs on uncached duration >3.5s or >=25 pages and hides delta in scoped preview", () => {
-    expect(
-      shouldAutoDowngradeSlowDoc({ cached: true, durationMs: 6000, pages: 10 })
-        .shouldDowngrade
-    ).toBe(false);
-    expect(
-      shouldAutoDowngradeSlowDoc({ cached: false, durationMs: 4000, pages: 8 })
-    ).toEqual({
-      shouldDowngrade: true,
-      reason: "duration",
-      durationMs: 4000,
-      pages: 8,
-    });
-    expect(
-      shouldAutoDowngradeSlowDoc({ cached: false, durationMs: 900, pages: 25 })
-    ).toEqual({
-      shouldDowngrade: true,
-      reason: "pages",
-      durationMs: 900,
-      pages: 25,
-    });
-
-    expect(
-      shouldShowPageDeltaBadge({
-        scopedPreview: true,
-        leftPages: 25,
-        rightPages: 3,
-      })
-    ).toBe(false);
-
-    const sampleDoc: DocDocument = {
-      id: "doc-long",
-      title: "长文档",
+  it("builds viewport-priority scope only for large documents (> 32 blocks)", () => {
+    const smallDoc: DocDocument = {
+      id: "doc-small",
+      title: "Small",
       styleProfileId: "gov-gbt9704",
       updatedAt: "",
-      blocks: Array.from({ length: 30 }, (_, i) =>
-        i === 0 || i === 16
-          ? {
-              id: `h-${i}`,
-              type: "heading" as const,
-              level: 1 as const,
-              text: `第 ${i + 1} 章`,
-            }
-          : {
-              id: `p-${i}`,
-              type: "paragraph" as const,
-              runs: [{ text: `段落 ${i}` }],
-            }
-      ),
+      blocks: Array.from({ length: 32 }, (_, i) => ({
+        id: `b-${i}`,
+        type: "paragraph" as const,
+        runs: [{ text: `P ${i}` }],
+      })),
     };
-    const scopes = buildScopedPreviewCandidates(sampleDoc, 16);
-    expect(scopes).toHaveLength(2);
-    expect(scopes[0].startBlockIndex).toBe(0);
-    expect(scopes[0].endBlockIndexExclusive).toBe(16);
-    expect(scopes[1].startBlockIndex).toBe(16);
-    expect(scopes[1].endBlockIndexExclusive).toBe(30);
+    expect(buildViewportPriorityScope(smallDoc, [], null, 1, 16)).toBeNull();
+
+    const largeDoc: DocDocument = {
+      ...smallDoc,
+      id: "doc-large",
+      blocks: Array.from({ length: 60 }, (_, i) => ({
+        id: `b-${i}`,
+        type: "paragraph" as const,
+        runs: [{ text: `P ${i}` }],
+      })),
+    };
+    const leftMap = makeLayoutMap(
+      [
+        { blockId: "src_p1", page: 1 },
+        { blockId: "src_p4", page: 4 },
+      ],
+      6
+    );
+    const anchors = [
+      {
+        sourceAnchorId: "src_p1",
+        draftBlockId: "b-2",
+        blockType: "paragraph",
+        sourceTopLevelIndex: 1,
+        isPrefixFixed: false,
+      },
+      {
+        sourceAnchorId: "src_p4",
+        draftBlockId: "b-36",
+        blockType: "paragraph",
+        sourceTopLevelIndex: 4,
+        isPrefixFixed: false,
+      },
+    ];
+    const scope = buildViewportPriorityScope(largeDoc, anchors, leftMap, 4, 16);
+    expect(scope).not.toBeNull();
+    expect(scope?.startBlockIndex).toBe(28);
+    expect(scope?.endBlockIndexExclusive).toBe(44);
   });
 
   it("classifies 3-tier rendering engines plus OLE2 missing-engine prompt", () => {

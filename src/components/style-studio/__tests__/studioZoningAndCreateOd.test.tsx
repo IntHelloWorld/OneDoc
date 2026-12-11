@@ -340,6 +340,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
   });
 
   afterEach(() => {
+    window.innerWidth = 1024;
     cleanup();
     resetModalStackForTests();
     useAppStore.setState(INITIAL_STORE_STATE);
@@ -361,7 +362,8 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     return await screen.findByRole("dialog", { name: "确认保存范围与目标" });
   }
 
-  it("loads structure, syncs StyleOnly Coalesce-Only draft refresh, enforces boundaries, expands StaleToc, jumps left PDF via E03 anchor, and forwards zoneSelection to audit", async () => {
+  it("loads structure, syncs StyleOnly Coalesce-Only draft refresh, enforces boundaries, expands StaleToc, aligns A|B via E03 anchor, and forwards zoneSelection to audit", async () => {
+    window.innerWidth = 1440;
     useAppStore.getState().openTemplateStudio({
       mode: "create_from_word",
       sourceDocxPath: "C:\\ws\\source.docx",
@@ -378,9 +380,8 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1);
       expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalled();
     });
-    const splitBtn = screen.queryByTestId("studio-layout-split-btn");
-    if (splitBtn) fireEvent.click(splitBtn);
     await screen.findByTestId("mock-pdf-src:studio-1");
+    await screen.findByTestId("mock-pdf-od:studio-draft-1");
 
     // Fields summary + disabled boundaries notice
     expect(
@@ -403,7 +404,26 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     expect(testState.scrollToBlockCalls).toEqual([
       { resetKey: "src:studio-1", blockId: "odp2" },
       { resetKey: "src:studio-1", blockId: "odp3" },
+      { resetKey: "od:studio-draft-1", blockId: "h1" },
     ]);
+
+    // Un-included StaleToc card (g-toc) MUST be flagged excluded: jumps left ONLY and shows Option 1 notice outside B PDF container
+    testState.scrollToBlockCalls.length = 0;
+    fireEvent.click(
+      within(within(panel).getByTestId("studio-zone-group-g-toc")).getByTitle(
+        /点击跳转原稿 PDF 锚点/
+      )
+    );
+    expect(testState.scrollToBlockCalls).toEqual([
+      { resetKey: "src:studio-1", blockId: "odp2" },
+    ]);
+    const tocExcludedNotice = screen.getByTestId("studio-b-excluded-segment-notice");
+    expect(tocExcludedNotice.textContent).toBe("「目录」已剔除，不会进入模板");
+    expect(
+      within(screen.getByTestId("studio-b-pdf-container")).queryByTestId(
+        "studio-b-excluded-segment-notice"
+      )
+    ).toBeNull();
 
     // Disallowed cut boundary keeps previous range and shows reason
     const startSelect = within(panel).getByLabelText("正文插槽起点边界");
@@ -455,8 +475,9 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
         .getAttribute("data-pdf-path")
     ).toBe(leftPdfBefore);
 
-    // Leak audit receives latest sourceFilePath + zoneSelection
-    fireEvent.click(screen.getByRole("button", { name: "泄露检查" }));
+    // Leak audit receives latest sourceFilePath + zoneSelection via More overflow menu
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() => {
       expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -468,17 +489,19 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
   });
 
   it("renders mode-specific CTAs and '仅保存模板' saves template without creating .od or opening AI panel", async () => {
-    // 1. tune_active_doc keeps Mode B / apply_doc (never shows save_and_create_od)
+    // 1. tune_active_doc keeps task-mode CTAs (never shows save_and_create_od)
     useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
     render(<TemplateStudioOverlay />);
-    expect(screen.getByRole("button", { name: "保存到模板库..." })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "应用到当前文档" })).toBeTruthy();
+    expect(screen.getByTestId("studio-save-template-changes-btn")).toBeTruthy();
+    expect(screen.getByTestId("studio-apply-doc-btn")).toBeTruthy();
+    expect(screen.getByTestId("studio-compare-before-btn")).toBeTruthy();
+    expect(screen.getByTestId("studio-switch-to-master-btn")).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "保存模板并新建文档" })
     ).toBeNull();
     cleanup();
 
-    // 2. edit_library shows both primary & secondary CTAs
+    // 2. edit_library shows unified primary CTA and attach exemplar CTA
     const libEntry = makeSavedEntry("tpl-lib-1", "库内已有模板");
     useAppStore.setState({ dotxTemplates: [libEntry] });
     useAppStore.getState().openTemplateStudio({
@@ -486,11 +509,11 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       templateId: "tpl-lib-1",
     });
     render(<TemplateStudioOverlay />);
-    expect(screen.getByRole("button", { name: "保存模板并新建文档" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "仅保存模板" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存模板" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "挂接参考范文" })).toBeTruthy();
     cleanup();
 
-    // 3. create_from_word + '仅保存模板' -> saves template only
+    // 3. create_from_word -> primary '保存为新模板' -> '仅保存模板' -> saves template only
     useAppStore.getState().openTemplateStudio({
       mode: "create_from_word",
       sourceDocxPath: "C:\\ws\\source.docx",
@@ -498,8 +521,8 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     render(<TemplateStudioOverlay />);
     await screen.findByTestId("studio-zone-picker-panel");
 
-    const modal = await triggerTopBarSaveAndPassAudit("仅保存模板");
-    fireEvent.click(within(modal).getByRole("button", { name: "确认保存" }));
+    const modal = await triggerTopBarSaveAndPassAudit("保存为新模板");
+    fireEvent.click(within(modal).getByRole("button", { name: "仅保存模板" }));
 
     await waitFor(() => {
       expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1);
@@ -539,7 +562,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     );
     await screen.findByTestId("studio-zone-picker-panel");
 
-    const modal = await triggerTopBarSaveAndPassAudit("保存模板并新建文档");
+    const modal = await triggerTopBarSaveAndPassAudit("保存为新模板");
     fireEvent.click(
       within(modal).getByRole("button", { name: "保存模板并新建文档" })
     );
@@ -590,7 +613,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     await screen.findByTestId("studio-zone-picker-panel");
 
     // 1. Trigger primary flow -> dirty guard modal opens, AI panel stays closed
-    const modeBModal = await triggerTopBarSaveAndPassAudit("保存模板并新建文档");
+    const modeBModal = await triggerTopBarSaveAndPassAudit("保存为新模板");
     fireEvent.click(
       within(modeBModal).getByRole("button", { name: "保存模板并新建文档" })
     );
@@ -691,19 +714,21 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
   });
 
   it("isolates visual 1:1 compare from template extraction in edit_library & tune_active_doc, while re-zoning after '仅保存模板' keeps updated zoneSelection + sourceFilePath", async () => {
-    // 1. edit_library without sourceDocxPath picks visual compare docx -> NO zoning & NO leakage into audit/save
+    window.innerWidth = 1440;
+    // 1. edit_library without sourceDocxPath attaches visual compare docx -> NO zoning & NO leakage into audit/save
     const libEntry = makeSavedEntry("tpl-lib-only", "库内模板");
     useAppStore.setState({ dotxTemplates: [libEntry] });
     useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: "tpl-lib-only" });
     tauriMocks.pickStudioCompareSourceFile.mockResolvedValueOnce("C:\\ref\\visual-compare.docx");
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByTestId("studio-enter-dual-compare-btn"));
+    fireEvent.click(screen.getByTestId("studio-attach-exemplar-btn"));
     await waitFor(() => expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(expect.objectContaining({ sourceFilePath: "C:\\ref\\visual-compare.docx" })));
     expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
     expect(screen.queryByTestId("studio-zone-picker-panel")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "泄露检查" }));
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() => expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalled());
     const auditReq = tauriMocks.auditDotxTemplateLeak.mock.calls.at(-1)?.[0];
     expect(auditReq?.templateId).toBe("tpl-lib-only");
@@ -711,20 +736,19 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     expect(auditReq?.zoneSelection).toBeUndefined();
 
     fireEvent.click(screen.getByRole("button", { name: "关闭审查" }));
-    const modeB = await triggerTopBarSaveAndPassAudit("仅保存模板");
-    fireEvent.click(within(modeB).getByRole("button", { name: "确认保存" }));
+    const modeB = await triggerTopBarSaveAndPassAudit("保存模板");
+    fireEvent.click(within(modeB).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
     expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.sourceFilePath).toBeUndefined();
     expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.zoneSelection).toBeUndefined();
     cleanup();
 
-    // 2. tune_active_doc picks visual compare docx -> NO zoning & audits active doc/template, never compare docx
+    // 2. tune_active_doc opens before/after diff cleanly with zero zoning
     useAppStore.setState({ activeFilePath: "C:\\ws\\active.od", activeFileKind: "od" });
     useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
-    tauriMocks.pickStudioCompareSourceFile.mockResolvedValueOnce("C:\\ref\\tune-compare.docx");
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByTestId("studio-enter-dual-compare-btn"));
-    await waitFor(() => expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(expect.objectContaining({ sourceFilePath: "C:\\ref\\tune-compare.docx" })));
+    fireEvent.click(screen.getByTestId("studio-compare-before-btn"));
+    expect(screen.getByTestId("studio-before-after-pane")).toBeTruthy();
     expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
     expect(screen.queryByTestId("studio-zone-picker-panel")).toBeNull();
     cleanup();
@@ -735,12 +759,12 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     useAppStore.getState().openTemplateStudio({ mode: "create_from_word", sourceDocxPath: "C:\\ws\\source.docx" });
     render(<><TemplateStudioOverlay /><UnsavedChangesModal /></>);
     const zonePanel = await screen.findByTestId("studio-zone-picker-panel");
-    const m1 = await triggerTopBarSaveAndPassAudit("仅保存模板");
-    fireEvent.click(within(m1).getByRole("button", { name: "确认保存" }));
+    const m1 = await triggerTopBarSaveAndPassAudit("保存为新模板");
+    fireEvent.click(within(m1).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
 
     fireEvent.click(within(zonePanel).getByTestId("studio-style-only-toggle"));
-    const m2 = await triggerTopBarSaveAndPassAudit("保存模板并新建文档");
+    const m2 = await triggerTopBarSaveAndPassAudit("保存模板");
     fireEvent.click(within(m2).getByRole("button", { name: "保存模板并新建文档" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(2));
     expect(tauriMocks.saveStudioTemplate.mock.calls[1]?.[0]).toEqual(expect.objectContaining({

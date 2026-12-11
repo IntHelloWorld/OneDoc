@@ -1,60 +1,15 @@
 import type { DocDocument, RenderEnginesStatus } from "../../types/document";
-import type { TemplateSlotMeta } from "../../types/style";
 import type {
   StudioAnchorMapping,
   StudioPreviewScope,
 } from "../../types/studioCompare";
-import type { LayoutAnchor, LayoutMap } from "./layoutMap";
+import type { LayoutMap } from "./layoutMap";
 
-export const SLOW_DOC_DURATION_MS = 3500;
-export const SLOW_DOC_PAGE_THRESHOLD = 25;
 export const COMPACT_SINGLE_PANE_WIDTH_PX = 1280;
+const PRIORITY_VIEWPORT_MIN_BLOCKS = 32;
 
-export type DualBodySyncMode = "unbound" | "manual_pair" | "anchor_sync";
-
-export interface DualPagePairOffset {
-  leftPage: number;
-  rightPage: number;
-}
-
-export interface DualSyncTarget {
-  page: number;
-  yRatio: number;
-  isApproximate: boolean;
-  reason:
-    | "equal_lock"
-    | "prefix_locked"
-    | "manual_pair"
-    | "anchor_sync";
-  matchedAnchorId?: string;
-  matchedBlockId?: string;
-}
-
-export interface DualCompareSyncStateDescriptor {
-  kind:
-    | "unavailable"
-    | "scoped_preview"
-    | "equal_lock"
-    | "unequal_delta";
-  leftPages: number;
-  rightPages: number;
-  pageDelta: number | null;
-  prefixLockedPages: number;
-  bodySyncMode: DualBodySyncMode;
-  showPageDeltaBadge: boolean;
-}
-
-export interface SlowDocMetricsInput {
-  cached: boolean;
-  durationMs: number;
-  pages?: number;
-}
-
-export interface SlowDocDowngradeDecision {
-  shouldDowngrade: boolean;
-  reason?: "duration" | "pages";
-  durationMs: number;
-  pages: number;
+export function isCompactDualViewport(width: number): boolean {
+  return width < COMPACT_SINGLE_PANE_WIDTH_PX;
 }
 
 export type DualEngineTier =
@@ -70,315 +25,209 @@ export interface DualEngineTierStatus {
   isTruthGrade: boolean;
 }
 
-export function computePrefixLockedPages(
-  slotMeta?: TemplateSlotMeta | null,
-  anchorMappings?: StudioAnchorMapping[],
-  leftLayoutMap?: LayoutMap | null
-): number {
-  if (!slotMeta?.hasPrefix || slotMeta.prefixFlow !== "independentPage") {
-    return 0;
-  }
-  let maxFixedPage = 1;
-  if (anchorMappings && leftLayoutMap) {
-    for (const mapping of anchorMappings) {
-      if (!mapping.isPrefixFixed) continue;
-      const anchor = leftLayoutMap.byBlockId.get(mapping.sourceAnchorId);
-      if (anchor && anchor.page > maxFixedPage) {
-        maxFixedPage = anchor.page;
-      }
-    }
-  }
-  return maxFixedPage;
+export interface StudioActiveSegment {
+  id: string;
+  label: string;
+  excluded?: boolean;
+  sourceAnchorId?: string | null;
+  draftBlockId?: string | null;
+  startPage?: number;
+  endPage?: number;
 }
 
-export function shouldShowPageDeltaBadge(params: {
-  scopedPreview: boolean;
-  leftPages: number;
-  rightPages: number;
-}): boolean {
-  if (params.scopedPreview) return false;
-  return (
-    params.leftPages > 0 &&
-    params.rightPages > 0 &&
-    params.leftPages !== params.rightPages
-  );
+export interface SegmentAlignmentTarget {
+  leftAnchorId: string | null;
+  rightBlockId: string | null;
+  leftPage: number | null;
+  rightPage: number | null;
+  excluded: boolean;
 }
 
-export function describeDualCompareSyncState(params: {
-  leftPages: number;
-  rightPages: number;
-  scopedPreview: boolean;
-  prefixLockedPages: number;
-  bodySyncMode: DualBodySyncMode;
-}): DualCompareSyncStateDescriptor {
-  const {
-    leftPages,
-    rightPages,
-    scopedPreview,
-    prefixLockedPages,
-    bodySyncMode,
-  } = params;
-  if (scopedPreview) {
-    return {
-      kind: "scoped_preview",
-      leftPages,
-      rightPages,
-      pageDelta: null,
-      prefixLockedPages,
-      bodySyncMode,
-      showPageDeltaBadge: false,
-    };
+export function formatExcludedSegmentNotice(
+  segment: Pick<StudioActiveSegment, "label" | "startPage" | "endPage">
+): string {
+  const cleanLabel = segment.label.trim() || "该片段";
+  const hasStart =
+    typeof segment.startPage === "number" &&
+    Number.isFinite(segment.startPage) &&
+    segment.startPage > 0;
+  if (!hasStart) {
+    return `「${cleanLabel}」已剔除，不会进入模板`;
   }
-  if (leftPages <= 0 || rightPages <= 0) {
-    return {
-      kind: "unavailable",
-      leftPages,
-      rightPages,
-      pageDelta: null,
-      prefixLockedPages,
-      bodySyncMode,
-      showPageDeltaBadge: false,
-    };
+  const start = Math.floor(segment.startPage!);
+  const hasEnd =
+    typeof segment.endPage === "number" &&
+    Number.isFinite(segment.endPage) &&
+    segment.endPage > start;
+  if (hasEnd) {
+    return `「${cleanLabel}（原第 ${start}–${Math.floor(segment.endPage!)} 页）」已剔除，不会进入模板`;
   }
-  if (leftPages === rightPages) {
-    return {
-      kind: "equal_lock",
-      leftPages,
-      rightPages,
-      pageDelta: 0,
-      prefixLockedPages,
-      bodySyncMode,
-      showPageDeltaBadge: false,
-    };
-  }
-  return {
-    kind: "unequal_delta",
-    leftPages,
-    rightPages,
-    pageDelta: rightPages - leftPages,
-    prefixLockedPages,
-    bodySyncMode,
-    showPageDeltaBadge: true,
-  };
+  return `「${cleanLabel}（原第 ${start} 页）」已剔除，不会进入模板`;
 }
 
-function clampPage(page: number, maxPages: number): number {
-  if (maxPages <= 1) return 1;
-  return Math.max(1, Math.min(maxPages, Math.round(page)));
-}
-
-function clampRatio(yRatio: number): number {
-  if (!Number.isFinite(yRatio)) return 0;
-  return Math.round(Math.max(0, Math.min(1, yRatio)) * 10_000) / 10_000;
-}
-
-function findNearestAnchorAtPosition(
-  layoutMap: LayoutMap,
-  page: number,
-  yRatio: number
-): LayoutAnchor | null {
-  if (layoutMap.anchors.length === 0) return null;
-  let best = layoutMap.anchors[0];
-  let bestDist = Infinity;
-  const cursorScore = page + clampRatio(yRatio);
-  for (const anchor of layoutMap.anchors) {
-    const anchorScore = anchor.page + anchor.yRatio;
-    const dist = Math.abs(anchorScore - cursorScore);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = anchor;
-    }
-  }
-  return best;
-}
-
-/**
- * Computes the counterpart viewport position for dual-truth Studio comparison:
- * - Equal total pages (and non-scoped): 1:1 exact page & yRatio lock (`isApproximate: false`)
- * - Unequal total pages inside independent-page fixed prefix: 1:1 exact lock (`isApproximate: false`)
- * - Unequal total pages inside body:
- *   - `"unbound"` -> returns `null` (no blind scroll sync)
- *   - `"manual_pair"` -> user-paired page offset (`isApproximate: true`)
- *   - `"anchor_sync"` -> `LayoutMap` anchor correspondence via `odp<n> -> draftBlockId` (`isApproximate: true`)
- * - Scoped quick preview -> disables cross-scroll sync (`null`) so partial page counts never mislead.
- */
-export function computeCounterpartScrollTarget(params: {
-  sourceSide: "left" | "right";
-  sourcePos: { page: number; yRatio: number };
-  leftPages: number;
-  rightPages: number;
-  scopedPreview: boolean;
-  prefixLockedPages: number;
-  bodySyncMode: DualBodySyncMode;
-  manualPair?: DualPagePairOffset | null;
-  anchorMappings?: StudioAnchorMapping[];
+export function resolveSegmentAlignmentTarget(params: {
+  segment: StudioActiveSegment | null;
+  anchorMappings?: readonly StudioAnchorMapping[];
   leftLayoutMap?: LayoutMap | null;
   rightLayoutMap?: LayoutMap | null;
-}): DualSyncTarget | null {
+  importedDoc?: DocDocument | null;
+  fallbackLeftPage?: number;
+}): SegmentAlignmentTarget {
   const {
-    sourceSide,
-    sourcePos,
-    leftPages,
-    rightPages,
-    scopedPreview,
-    prefixLockedPages,
-    bodySyncMode,
-    manualPair,
+    segment,
     anchorMappings,
     leftLayoutMap,
     rightLayoutMap,
+    importedDoc,
+    fallbackLeftPage = 1,
   } = params;
 
-  if (scopedPreview || leftPages <= 0 || rightPages <= 0) {
+  if (segment) {
+    const mappingBySource = segment.sourceAnchorId
+      ? anchorMappings?.find((m) => m.sourceAnchorId === segment.sourceAnchorId)
+      : undefined;
+    const mappingByDraft = segment.draftBlockId
+      ? anchorMappings?.find((m) => m.draftBlockId === segment.draftBlockId)
+      : undefined;
+
+    const leftAnchorId =
+      segment.sourceAnchorId ?? mappingByDraft?.sourceAnchorId ?? null;
+    const leftPage =
+      (leftAnchorId ? leftLayoutMap?.byBlockId?.get(leftAnchorId)?.page : undefined) ??
+      segment.startPage ??
+      null;
+
+    if (segment.excluded) {
+      return {
+        leftAnchorId,
+        rightBlockId: null,
+        leftPage,
+        rightPage: null,
+        excluded: true,
+      };
+    }
+
+    let rightBlockId =
+      segment.draftBlockId ?? mappingBySource?.draftBlockId ?? null;
+    if (
+      !rightBlockId &&
+      segment.sourceAnchorId &&
+      importedDoc?.blocks.some((b) => b.id === segment.sourceAnchorId)
+    ) {
+      rightBlockId = segment.sourceAnchorId;
+    }
+    const rightPage = rightBlockId
+      ? rightLayoutMap?.byBlockId?.get(rightBlockId)?.page ?? null
+      : null;
+
+    return {
+      leftAnchorId,
+      rightBlockId,
+      leftPage,
+      rightPage,
+      excluded: false,
+    };
+  }
+
+  // Fallback alignment when no segment was explicitly clicked yet.
+  let chosenMapping: StudioAnchorMapping | undefined;
+  const nonFixedMappings = anchorMappings?.filter((m) => !m.isPrefixFixed) ?? [];
+  const preferredPool =
+    nonFixedMappings.length > 0 ? nonFixedMappings : anchorMappings ?? [];
+  const preferredSourceIds = new Set(preferredPool.map((m) => m.sourceAnchorId));
+
+  if (leftLayoutMap && leftLayoutMap.anchors.length > 0 && preferredPool.length > 0) {
+    const targetPage = Math.max(1, Math.floor(fallbackLeftPage || 1));
+    const anchorAtOrAfter =
+      leftLayoutMap.anchors.find(
+        (a) => a.page >= targetPage && preferredSourceIds.has(a.blockId)
+      ) ??
+      leftLayoutMap.anchors.find((a) => preferredSourceIds.has(a.blockId));
+    if (anchorAtOrAfter) {
+      chosenMapping = preferredPool.find(
+        (m) => m.sourceAnchorId === anchorAtOrAfter.blockId
+      );
+    }
+  }
+  if (!chosenMapping && preferredPool.length > 0) {
+    chosenMapping = preferredPool[0];
+  }
+
+  const leftAnchorId = chosenMapping?.sourceAnchorId ?? null;
+  const rightBlockId = chosenMapping?.draftBlockId ?? null;
+  const leftPage = leftAnchorId
+    ? leftLayoutMap?.byBlockId?.get(leftAnchorId)?.page ?? fallbackLeftPage ?? null
+    : fallbackLeftPage ?? null;
+  const rightPage = rightBlockId
+    ? rightLayoutMap?.byBlockId?.get(rightBlockId)?.page ?? null
+    : null;
+
+  return {
+    leftAnchorId,
+    rightBlockId,
+    leftPage,
+    rightPage,
+    excluded: false,
+  };
+}
+
+export function buildViewportPriorityScope(
+  doc: DocDocument | null | undefined,
+  anchorMappings?: readonly StudioAnchorMapping[],
+  leftLayoutMap?: LayoutMap | null,
+  visiblePage = 1,
+  windowBlocks = 16
+): StudioPreviewScope | null {
+  if (!doc || doc.blocks.length <= PRIORITY_VIEWPORT_MIN_BLOCKS) {
     return null;
   }
 
-  const targetMaxPages = sourceSide === "left" ? rightPages : leftPages;
-  const yRatio = clampRatio(sourcePos.yRatio);
-
-  if (leftPages === rightPages) {
-    return {
-      page: clampPage(sourcePos.page, targetMaxPages),
-      yRatio,
-      isApproximate: false,
-      reason: "equal_lock",
-    };
+  const total = doc.blocks.length;
+  const clampedWindow = Math.max(4, Math.min(64, Math.floor(windowBlocks)));
+  const blockIdxById = new Map<string, number>();
+  for (let i = 0; i < total; i += 1) {
+    blockIdxById.set(doc.blocks[i].id, i);
   }
 
-  if (
-    prefixLockedPages > 0 &&
-    sourcePos.page <= prefixLockedPages &&
-    sourcePos.page <= targetMaxPages
-  ) {
-    return {
-      page: clampPage(sourcePos.page, targetMaxPages),
-      yRatio,
-      isApproximate: false,
-      reason: "prefix_locked",
-    };
-  }
+  const safePage = Math.max(1, Math.floor(visiblePage || 1));
+  let focusBlockIdx: number | null = null;
 
-  if (bodySyncMode === "unbound") {
-    return null;
-  }
-
-  if (bodySyncMode === "manual_pair") {
-    const baseLeft = manualPair?.leftPage ?? prefixLockedPages + 1;
-    const baseRight = manualPair?.rightPage ?? prefixLockedPages + 1;
-    const delta = baseRight - baseLeft;
-    const targetPage =
-      sourceSide === "left"
-        ? sourcePos.page + delta
-        : sourcePos.page - delta;
-    return {
-      page: clampPage(targetPage, targetMaxPages),
-      yRatio,
-      isApproximate: true,
-      reason: "manual_pair",
-    };
-  }
-
-  // anchor_sync via E03 LayoutMap + odp<n> <-> draftBlockId correspondence.
-  if (anchorMappings && anchorMappings.length > 0 && leftLayoutMap && rightLayoutMap) {
-    const sourceMap = sourceSide === "left" ? leftLayoutMap : rightLayoutMap;
-    const targetMap = sourceSide === "left" ? rightLayoutMap : leftLayoutMap;
-    const nearest = findNearestAnchorAtPosition(sourceMap, sourcePos.page, yRatio);
-    if (nearest) {
-      const mapping =
-        sourceSide === "left"
-          ? anchorMappings.find((m) => m.sourceAnchorId === nearest.blockId)
-          : anchorMappings.find((m) => m.draftBlockId === nearest.blockId);
-      if (mapping) {
-        const targetId =
-          sourceSide === "left"
-            ? mapping.draftBlockId
-            : mapping.sourceAnchorId;
-        const targetAnchor = targetMap.byBlockId.get(targetId);
-        if (targetAnchor) {
-          const offsetWithinAnchor = yRatio - nearest.yRatio;
-          const nextRatio = clampRatio(targetAnchor.yRatio + offsetWithinAnchor);
-          return {
-            page: clampPage(targetAnchor.page, targetMaxPages),
-            yRatio: nextRatio,
-            isApproximate: true,
-            reason: "anchor_sync",
-            matchedAnchorId: mapping.sourceAnchorId,
-            matchedBlockId: mapping.draftBlockId,
-          };
-        }
+  if (leftLayoutMap?.byBlockId && anchorMappings && anchorMappings.length > 0) {
+    let bestDiff = Infinity;
+    for (const mapping of anchorMappings) {
+      const anchor = leftLayoutMap.byBlockId?.get(mapping.sourceAnchorId);
+      const idx = blockIdxById.get(mapping.draftBlockId);
+      if (!anchor || idx === undefined) continue;
+      const diff = Math.abs(anchor.page - safePage);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        focusBlockIdx = idx;
       }
     }
   }
 
-  // Conservative approximate fallback when anchor_sync is enabled before anchors populate.
-  const bodySrcSpan = Math.max(
-    1,
-    (sourceSide === "left" ? leftPages : rightPages) - prefixLockedPages
+  if (focusBlockIdx === null) {
+    const totalLeftPages = leftLayoutMap?.totalPages ?? 0;
+    if (safePage <= 1 || totalLeftPages <= 1) {
+      focusBlockIdx = 0;
+    } else {
+      const ratio = Math.min(1, Math.max(0, (safePage - 1) / (totalLeftPages - 1)));
+      focusBlockIdx = Math.round(ratio * (total - 1));
+    }
+  }
+
+  const half = Math.floor(clampedWindow / 2);
+  const start = Math.max(
+    0,
+    Math.min(total - clampedWindow, focusBlockIdx - half)
   );
-  const bodyDstSpan = Math.max(1, targetMaxPages - prefixLockedPages);
-  const relIdx = Math.max(0, sourcePos.page - prefixLockedPages - 1);
-  const mappedBodyOffset = Math.round((relIdx / bodySrcSpan) * bodyDstSpan);
+  const end = Math.min(total, start + clampedWindow);
+
   return {
-    page: clampPage(prefixLockedPages + 1 + mappedBodyOffset, targetMaxPages),
-    yRatio,
-    isApproximate: true,
-    reason: "anchor_sync",
+    startBlockIndex: start,
+    endBlockIndexExclusive: end,
+    label: `视口邻近片段预览（第 ${start + 1}-${end} 块）`,
   };
-}
-
-export function shouldAutoDowngradeSlowDoc(
-  metrics: SlowDocMetricsInput
-): SlowDocDowngradeDecision {
-  const pages = metrics.pages ?? 0;
-  if (pages >= SLOW_DOC_PAGE_THRESHOLD) {
-    return {
-      shouldDowngrade: true,
-      reason: "pages",
-      durationMs: metrics.durationMs,
-      pages,
-    };
-  }
-  if (!metrics.cached && metrics.durationMs > SLOW_DOC_DURATION_MS) {
-    return {
-      shouldDowngrade: true,
-      reason: "duration",
-      durationMs: metrics.durationMs,
-      pages,
-    };
-  }
-  return {
-    shouldDowngrade: false,
-    durationMs: metrics.durationMs,
-    pages,
-  };
-}
-
-export function buildScopedPreviewCandidates(
-  doc: DocDocument | null,
-  windowSize = 16
-): StudioPreviewScope[] {
-  if (!doc || doc.blocks.length === 0) return [];
-  const total = doc.blocks.length;
-  const clampedWindow = Math.max(4, Math.min(32, windowSize));
-  const scopes: StudioPreviewScope[] = [];
-
-  for (let start = 0; start < total; start += clampedWindow) {
-    const end = Math.min(total, start + clampedWindow);
-    const firstHeading = doc.blocks
-      .slice(start, end)
-      .find((b) => b.type === "heading" || b.type === "title");
-    const headingTag =
-      firstHeading && (firstHeading.type === "heading" || firstHeading.type === "title")
-        ? ` · ${firstHeading.text.slice(0, 14)}`
-        : "";
-    scopes.push({
-      startBlockIndex: start,
-      endBlockIndexExclusive: end,
-      label: `局部快速预览（第 ${start + 1}-${end} 块${headingTag}）`,
-    });
-    if (scopes.length >= 12) break;
-  }
-  return scopes;
 }
 
 export function resolveDualEngineTierStatus(params: {

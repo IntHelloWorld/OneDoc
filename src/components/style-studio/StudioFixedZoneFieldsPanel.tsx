@@ -240,7 +240,7 @@ export function StudioFixedZoneFieldsPanel({
                               {cand.matchedText}
                             </code>
                             <span className="text-[#64748B]">
-                              #{cand.paraIndex + 1} · {cand.part} · 第{" "}
+                              #{cand.paraIndex + 1} ({cand.part}) 第{" "}
                               {cand.occurrenceIndex + 1} 处
                             </span>
                             {cand.pairedParaIndex !== undefined && (

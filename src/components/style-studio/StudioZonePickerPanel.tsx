@@ -32,6 +32,9 @@ export interface StudioZonePickerPanelProps {
   onIncludeToc: (range: BodyChildRange) => void;
   isTocIncluded: (range: BodyChildRange) => boolean;
   onJumpToAnchor: (anchorBlockId?: string) => void;
+  onSelectSegment?: (
+    segment: import("../../lib/pdf/dualCompareSync").StudioActiveSegment
+  ) => void;
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -98,6 +101,7 @@ export function StudioZonePickerPanel({
   onIncludeToc,
   isTocIncluded,
   onJumpToAnchor,
+  onSelectSegment,
 }: StudioZonePickerPanelProps) {
   const [expanded, setExpanded] = useState(true);
   const [showAllDisabled, setShowAllDisabled] = useState(false);
@@ -388,7 +392,18 @@ export function StudioZonePickerPanel({
                 >
                   <button
                     type="button"
-                    onClick={() => onJumpToAnchor(group.anchorBlockId)}
+                    onClick={() =>
+                      onSelectSegment
+                        ? onSelectSegment({
+                            id: group.groupId,
+                            label: group.title,
+                            excluded:
+                              styleOnly ||
+                              (group.kind === "toc" && !isTocIncluded(group.range)),
+                            sourceAnchorId: group.anchorBlockId,
+                          })
+                        : onJumpToAnchor(group.anchorBlockId)
+                    }
                     title={
                       group.anchorBlockId
                         ? `点击跳转原稿 PDF 锚点 (${group.anchorBlockId})`

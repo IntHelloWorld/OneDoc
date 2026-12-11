@@ -58,7 +58,7 @@ export function DotxDoubleNumberingDialog({
               className="flex items-center justify-between text-xs text-[#0F172A]"
             >
               <span className="font-medium">
-                {hit.role.toUpperCase()} · {hit.styleName || hit.styleId}
+                {hit.role.toUpperCase()} ({hit.styleName || hit.styleId})
               </span>
               <span className="text-[11px] text-[#64748B] font-mono tabular-nums">
                 {hit.sampleFormat || `numId=${hit.numId ?? "-"}`}

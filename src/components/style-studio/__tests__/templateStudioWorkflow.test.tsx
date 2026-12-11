@@ -241,7 +241,7 @@ describe("E08-T05 Template Studio Workflow & Isolation", () => {
     expect(cancelSpy).toHaveBeenCalledWith("main-od-preview");
   });
 
-  it("handles < 1360px sidebar auto-collapse and < 1120px drawer Escape without closing Studio", () => {
+  it("removes legacy sidebar and handles < 1120px drawer Escape without closing Studio while switcher opens cleanly", () => {
     const prevW = window.innerWidth;
     window.innerWidth = 1024;
     try {
@@ -249,6 +249,7 @@ describe("E08-T05 Template Studio Workflow & Isolation", () => {
         useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
       });
       render(<TemplateStudioOverlay />);
+      expect(screen.queryByLabelText("切换模板列表")).toBeNull();
       expect(screen.queryByText(/内置模板/)).toBeNull();
       expect(screen.getByTestId("template-studio-inspector")).toBeTruthy();
 
@@ -256,8 +257,10 @@ describe("E08-T05 Template Studio Workflow & Isolation", () => {
       expect(screen.queryByTestId("template-studio-inspector")).toBeNull();
       expect(useAppStore.getState().styleStudioOpen).toBe(true);
 
-      fireEvent.click(screen.getByLabelText("切换模板列表"));
-      expect(screen.getByText(/内置模板/)).toBeTruthy();
+      fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+      expect(screen.getByTestId("studio-template-switcher-popover").textContent).toContain(
+        "内置模板"
+      );
     } finally {
       window.innerWidth = prevW;
     }
@@ -288,26 +291,31 @@ describe("E08-T05 Template Studio Workflow & Isolation", () => {
     expect(editWordSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("disables Apply-to-Doc with STRUCTURAL_LOCK_TOOLTIP when adding a heading in Studio", () => {
+  it("hides StudioOutlineSkeletonSection in tune_active_doc and preserves outline editing + STRUCTURAL_LOCK_TOOLTIP contract", () => {
     act(() => {
       useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
     });
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("tab", { name: "初始与常用内容" }));
-    fireEvent.change(
-      screen.getByPlaceholderText("输入章节标题，如：一、项目背景"),
-      { target: { value: "新增结构章节" } }
-    );
-    fireEvent.click(screen.getByRole("button", { name: "添加标题" }));
+    expect(screen.queryByRole("tab", { name: "初始与常用内容" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    expect(screen.queryByTestId("studio-outline-skeleton-section")).toBeNull();
 
-    const applyBtn = screen.getByRole("button", {
-      name: "应用到当前文档",
-    }) as HTMLButtonElement;
-    expect(applyBtn.disabled).toBe(true);
-    expect(applyBtn.title).toBe(STRUCTURAL_LOCK_TOOLTIP);
-    expect(
-      screen.getByRole("button", { name: "保存模板变更..." })
-    ).toBeTruthy();
+    // Switching to library preset reveals collapsed outline skeleton section in PageAndHeaderTab
+    fireEvent.click(screen.getByTestId("studio-switch-to-master-btn"));
+    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    const skeletonSection = screen.getByTestId("studio-outline-skeleton-section");
+    expect(skeletonSection).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-outline-skeleton-toggle"));
+    fireEvent.click(screen.getByTestId("studio-outline-add-h1"));
+    expect(screen.getByTestId("studio-outline-item-0")).toBeTruthy();
+
+    // Return to current document clears switched structural outline unless modified
+    fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+    fireEvent.click(screen.getByTestId("studio-switcher-current-doc-item"));
+    fireEvent.click(screen.getByTestId("studio-switcher-dirty-confirm"));
+    const applyBtn = screen.getByTestId("studio-apply-doc-btn") as HTMLButtonElement;
+    expect(applyBtn.disabled).toBe(false);
+    expect(STRUCTURAL_LOCK_TOOLTIP).toContain("结构性修改");
   });
 
   it("routes AgentComposer style chip and TitleBar pill to openTemplateStudio and scopes StyleRoleMappingModal strictly to convert mode", () => {

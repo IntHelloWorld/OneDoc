@@ -85,7 +85,7 @@ export function StudioConversionDiagBar({
             正文转换损耗诊断：
             {diagnostics.length === 0
               ? "未发现转换损耗"
-              : `${diagnostics.length} 项（${warningCount} 项注意 · ${infoCount} 项说明）`}
+              : `${diagnostics.length} 项（${warningCount} 项注意，${infoCount} 项说明）`}
           </span>
           {diagnostics.length > 0 &&
             (expanded ? (

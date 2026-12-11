@@ -37,6 +37,8 @@ export const LIBREOFFICE_APPROX_BANNER =
 export const HTML_APPROX_BANNER =
   "HTML 近似预览（未启用本机 Word/WPS/LibreOffice 引擎）：仅供参考，最终排版以 Word 导出为准";
 
+import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
+
 const STUDIO_DOC_KEY = "studio-preview";
 const STUDIO_RENDER_DEBOUNCE_MS = 280;
 const MIN_APPROX_ZOOM = 0.5;
@@ -62,6 +64,8 @@ export interface UseStudioTruthPreviewParams {
   targetCacheKey: string;
   docIdentityKey: string;
   suspended?: boolean;
+  docKey?: string;
+  initialAnchorBlockId?: string | null;
 }
 
 function clampApproxZoom(value: number): number {
@@ -87,6 +91,8 @@ export function useStudioTruthPreview({
   targetCacheKey,
   docIdentityKey,
   suspended = false,
+  docKey = STUDIO_DOC_KEY,
+  initialAnchorBlockId = null,
 }: UseStudioTruthPreviewParams) {
   const renderEnginePreference = useAppStore((s) => s.renderEnginePreference);
   const setRenderEnginePreference = useAppStore(
@@ -101,6 +107,8 @@ export function useStudioTruthPreview({
   const renderedTruthKeyRef = useRef<string | null>(null);
   const renderedApproxKeyRef = useRef<string | null>(null);
   const inFlightApproxRef = useRef<string | null>(null);
+  const pdfSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
+  const initialScrollDoneRef = useRef(false);
   const prevDocIdentityRef = useRef<string | null>(null);
   const prevReloadNonceRef = useRef(0);
   const prevEnginePrefRef = useRef<RenderEnginePreference>(
@@ -207,7 +215,7 @@ export function useStudioTruthPreview({
 
     let unlisten: (() => void) | undefined;
     void subscribeRenderProgress((ev) => {
-      if (!active || ev.docKey !== STUDIO_DOC_KEY) return;
+      if (!active || ev.docKey !== docKey) return;
       if (
         ev.requestId !== undefined &&
         activeRequestIdRef.current !== null &&
@@ -225,7 +233,7 @@ export function useStudioTruthPreview({
       active = false;
       unlisten?.();
     };
-  }, []);
+  }, [docKey]);
 
   const executeApproxRender = useCallback(
     async (cacheKey: string, gen: number) => {
@@ -344,7 +352,7 @@ export function useStudioTruthPreview({
         activeRequestIdRef.current = requestId;
         const hasToc = latest.previewDoc.blocks.some((b) => b.type === "toc");
         const res = await renderDocxPdf({
-          docKey: STUDIO_DOC_KEY,
+          docKey,
           requestId,
           doc: latest.previewDoc,
           style: latest.effectiveDraft,
@@ -425,7 +433,7 @@ export function useStudioTruthPreview({
       renderGenRef.current += 1;
       clearDebounce();
       if (isTauriRuntime()) {
-        void cancelRender(STUDIO_DOC_KEY).catch(() => {});
+        void cancelRender(docKey).catch(() => {});
       }
       renderedTruthKeyRef.current = null;
       renderedApproxKeyRef.current = null;
@@ -501,7 +509,7 @@ export function useStudioTruthPreview({
       renderGenRef.current += 1;
       clearDebounce();
       if (isTauriRuntime()) {
-        void cancelRender(STUDIO_DOC_KEY).catch(() => {});
+        void cancelRender(docKey).catch(() => {});
       }
     };
   }, [clearDebounce]);
@@ -567,6 +575,21 @@ export function useStudioTruthPreview({
     setReloadNonce((n) => n + 1);
   }, []);
 
+  const layoutMapBlockIds = previewDoc.blocks.map((block) => block.id);
+
+  useEffect(() => {
+    initialScrollDoneRef.current = false;
+  }, [docIdentityKey, docKey]);
+
+  const handleFirstVisualReady = useCallback(() => {
+    if (initialScrollDoneRef.current || !initialAnchorBlockId) return;
+    initialScrollDoneRef.current = true;
+    pdfSurfaceRef.current?.scrollToBlock(initialAnchorBlockId, {
+      behavior: "auto",
+      align: "center",
+    });
+  }, [initialAnchorBlockId]);
+
   const isTruth = effectiveMode === "truth";
   const pagesCount = isTruth ? truthPagesCount : approxPagesCount;
   const currentPage = isTruth ? truthCurrentPage : 1;
@@ -575,7 +598,26 @@ export function useStudioTruthPreview({
     ? truthPagesCount > 0
     : approxNaturalSize.width > 0;
 
+  useEffect(() => {
+    if (isTruth || approxLoading || initialScrollDoneRef.current || !initialAnchorBlockId) {
+      return;
+    }
+    const host = approxHostRef.current;
+    if (!host) return;
+    const nodes = host.querySelectorAll<HTMLElement>("[data-block-id]");
+    for (const node of nodes) {
+      if (node.getAttribute("data-block-id") === initialAnchorBlockId) {
+        initialScrollDoneRef.current = true;
+        node.scrollIntoView?.({ block: "center" });
+        break;
+      }
+    }
+  }, [isTruth, approxLoading, approxPagesCount, initialAnchorBlockId]);
+
   return {
+    pdfSurfaceRef,
+    layoutMapBlockIds,
+    handleFirstVisualReady,
     engineTier,
     degradationMessage,
     degradedReason,

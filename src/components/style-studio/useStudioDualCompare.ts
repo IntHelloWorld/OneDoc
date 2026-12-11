@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  buildScopedPreviewCandidates,
-  COMPACT_SINGLE_PANE_WIDTH_PX,
-  computeCounterpartScrollTarget,
-  computePrefixLockedPages,
-  describeDualCompareSyncState,
+  buildViewportPriorityScope,
+  formatExcludedSegmentNotice,
+  isCompactDualViewport,
   resolveDualEngineTierStatus,
-  shouldAutoDowngradeSlowDoc,
-  type DualBodySyncMode,
-  type DualPagePairOffset,
-  type DualSyncTarget,
-  type SlowDocDowngradeDecision,
+  resolveSegmentAlignmentTarget,
+  type SegmentAlignmentTarget,
+  type StudioActiveSegment,
 } from "../../lib/pdf/dualCompareSync";
 import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import {
@@ -96,6 +92,38 @@ function buildDraftRenderSignature(params: {
   });
 }
 
+function scrollBothPanesOneShot(
+  leftHandle: PdfJsSurfaceHandle | null,
+  rightHandle: PdfJsSurfaceHandle | null,
+  target: SegmentAlignmentTarget
+): void {
+  if (target.leftAnchorId) {
+    const ok = leftHandle?.scrollToBlock(target.leftAnchorId, {
+      behavior: "smooth",
+      align: "center",
+    });
+    if (!ok && target.leftPage) {
+      leftHandle?.scrollToPage(target.leftPage, { behavior: "smooth" });
+    }
+  } else if (target.leftPage) {
+    leftHandle?.scrollToPage(target.leftPage, { behavior: "smooth" });
+  }
+
+  if (target.excluded) return;
+
+  if (target.rightBlockId) {
+    const ok = rightHandle?.scrollToBlock(target.rightBlockId, {
+      behavior: "smooth",
+      align: "center",
+    });
+    if (!ok && target.rightPage) {
+      rightHandle?.scrollToPage(target.rightPage, { behavior: "smooth" });
+    }
+  } else if (target.rightPage) {
+    rightHandle?.scrollToPage(target.rightPage, { behavior: "smooth" });
+  }
+}
+
 export function useStudioDualCompare({
   sourceFilePath,
   onChangeSourceFilePath,
@@ -111,11 +139,9 @@ export function useStudioDualCompare({
   const [session, setSession] = useState<StudioDraftSessionInfo | null>(null);
   const [openingSession, setOpeningSession] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [enginesStatus, setEnginesStatus] = useState<RenderEnginesStatus | null>(
-    null
-  );
+  const [enginesStatus, setEnginesStatus] =
+    useState<RenderEnginesStatus | null>(null);
 
-  // Left source pane state (untouched ExternalDocx path + RenderCache)
   const [leftPdfPath, setLeftPdfPath] = useState<string | null>(null);
   const [leftPages, setLeftPages] = useState(0);
   const [leftCurrentPage, setLeftCurrentPage] = useState(1);
@@ -126,7 +152,6 @@ export function useStudioDualCompare({
     degradedToApprox?: boolean;
   } | null>(null);
 
-  // Right draft pane state (Coalesce-Only PrebuiltDocxBytes + monotonic revision)
   const [rightPdfPath, setRightPdfPath] = useState<string | null>(null);
   const [rightResult, setRightResult] =
     useState<RenderStudioDraftPdfResult | null>(null);
@@ -137,41 +162,20 @@ export function useStudioDualCompare({
   const [rightLayoutMap, setRightLayoutMap] = useState<LayoutMap | null>(null);
   const [rightRenderNonce, setRightRenderNonce] = useState(0);
 
-  // Slow-doc auto-downgrade & optional scoped preview
-  const [slowDocDecision, setSlowDocDecision] =
-    useState<SlowDocDowngradeDecision | null>(null);
-  const [manualOnlyMode, setManualOnlyMode] = useState(false);
-  const [activeScope, setActiveScope] = useState<StudioPreviewScope | null>(
-    null
-  );
+  const [activeSegment, setActiveSegment] =
+    useState<StudioActiveSegment | null>(null);
+  const [excludedSegmentNotice, setExcludedSegmentNotice] = useState<
+    string | null
+  >(null);
 
-  // Equal/unequal scroll sync controls
-  const [bodySyncMode, setBodySyncMode] =
-    useState<DualBodySyncMode>("unbound");
-  const [manualPair, setManualPair] = useState<DualPagePairOffset>({
-    leftPage: 1,
-    rightPage: 1,
-  });
-  const [lastSyncTarget, setLastSyncTarget] = useState<DualSyncTarget | null>(
-    null
-  );
-
-  // Responsive 1280px A/B layout mode
-  const isCompactViewport = windowWidth <= COMPACT_SINGLE_PANE_WIDTH_PX;
-  const [compactSingleMode, setCompactSingleMode] = useState(
-    () => windowWidth <= COMPACT_SINGLE_PANE_WIDTH_PX
-  );
+  const isCompactViewport = isCompactDualViewport(windowWidth);
+  const compactSingleMode = isCompactViewport;
   const [activeAbSide, setActiveAbSide] = useState<CompactAbSide>("draft");
   const [scaleMode, setScaleMode] = useState<PdfZoomMode>("page-width");
   const [fitWidthNonce, setFitWidthNonce] = useState(0);
 
-  useEffect(() => {
-    setCompactSingleMode(isCompactViewport);
-  }, [isCompactViewport]);
-
   const leftSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
   const rightSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
-  const suppressingScrollSideRef = useRef<"left" | "right" | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const revisionSeqRef = useRef(0);
   const completedRevisionRef = useRef(0);
@@ -179,6 +183,13 @@ export function useStudioDualCompare({
   const debounceTimerRef = useRef<number | null>(null);
   const zoneSelectionRef = useRef(zoneSelection);
   zoneSelectionRef.current = zoneSelection;
+  const rightPdfPathRef = useRef<string | null>(null);
+  rightPdfPathRef.current = rightPdfPath;
+  const leftLayoutMapRef = useRef<LayoutMap | null>(null);
+  leftLayoutMapRef.current = leftLayoutMap;
+  const leftCurrentPageRef = useRef(leftCurrentPage);
+  leftCurrentPageRef.current = leftCurrentPage;
+  const prevZoneSigRef = useRef<string | null>(null);
 
   const enginePrefStr = toExplicitEngine(renderEnginePreference);
 
@@ -189,17 +200,18 @@ export function useStudioDualCompare({
     }
   }, []);
 
-  const dispatchDraftRender = useCallback(
+  const dispatchSingleDraftRender = useCallback(
     async (
       targetSession: StudioDraftSessionInfo,
-      opts?: { scope?: StudioPreviewScope | null }
-    ) => {
+      scope: StudioPreviewScope | null,
+      keepUpdatingForBackfill = false
+    ): Promise<{ status: "rendered" | "superseded" | "error"; rev: number }> => {
       const nextRev = ++revisionSeqRef.current;
-      const scope = opts?.scope !== undefined ? opts.scope : activeScope;
-      const hasExistingPdf = Boolean(rightPdfPath);
+      const hasExistingPdf = Boolean(rightPdfPathRef.current);
       setRightRendering(!hasExistingPdf);
       setRightUpdating(hasExistingPdf);
 
+      let willBackfill = false;
       try {
         const res = await renderStudioDraftPdf({
           sessionId: targetSession.sessionId,
@@ -214,39 +226,37 @@ export function useStudioDualCompare({
         });
 
         if (activeSessionIdRef.current !== targetSession.sessionId) {
-          return;
+          return { status: "superseded", rev: nextRev };
         }
         if (
           res.cancelled ||
           res.superseded ||
           res.revision < completedRevisionRef.current
         ) {
-          return;
+          return { status: "superseded", rev: nextRev };
         }
         completedRevisionRef.current = res.revision;
         setRightResult(res);
 
         if (res.ok && res.pdfPath) {
+          rightPdfPathRef.current = res.pdfPath;
           setRightPdfPath(res.pdfPath);
           setRightRenderNonce((n) => n + 1);
-          if (typeof res.pages === "number" && res.pages > 0 && !res.scoped) {
+          if (typeof res.pages === "number" && res.pages > 0) {
             setRightPages(res.pages);
           }
-          if (!res.scoped) {
-            const decision = shouldAutoDowngradeSlowDoc({
-              cached: res.cached,
-              durationMs: res.durationMs,
-              pages: res.pages,
-            });
-            if (decision.shouldDowngrade) {
-              setSlowDocDecision(decision);
-              setManualOnlyMode(true);
-            }
+          if (
+            keepUpdatingForBackfill &&
+            revisionSeqRef.current === nextRev
+          ) {
+            willBackfill = true;
           }
+          return { status: "rendered", rev: nextRev };
         }
+        return { status: "error", rev: nextRev };
       } catch (err) {
         if (activeSessionIdRef.current !== targetSession.sessionId) {
-          return;
+          return { status: "superseded", rev: nextRev };
         }
         if (nextRev >= completedRevisionRef.current) {
           setRightResult({
@@ -262,10 +272,12 @@ export function useStudioDualCompare({
             error: String(err),
           });
         }
+        return { status: "error", rev: nextRev };
       } finally {
         if (
           activeSessionIdRef.current === targetSession.sessionId &&
-          nextRev >= revisionSeqRef.current
+          nextRev >= revisionSeqRef.current &&
+          !willBackfill
         ) {
           setRightRendering(false);
           setRightUpdating(false);
@@ -273,35 +285,111 @@ export function useStudioDualCompare({
       }
     },
     [
-      activeScope,
       effectiveDraft,
       enginePrefStr,
       headingNumberingMode,
-      rightPdfPath,
       roleMap,
       zoneSelection,
     ]
   );
 
+  const effectiveAnchorMappings = useMemo(() => {
+    const mappings = session?.anchorMappings;
+    if (!mappings) return undefined;
+    if (!zoneSelection) return mappings;
+    if (zoneSelection.mode === "styleOnly") {
+      return mappings.map((m) => ({ ...m, isPrefixFixed: false }));
+    }
+    if (zoneSelection.mode === "userTopLevelRange" && structureReport) {
+      let prefixOdpEnd: number | undefined;
+      const cutAnchor =
+        structureReport.cutBoundaries[zoneSelection.startChildIdx]?.anchorBlockId;
+      const cutMatch = cutAnchor?.match(/^odp(\d+)$/);
+      if (cutMatch) {
+        prefixOdpEnd = Number(cutMatch[1]);
+      } else if (
+        zoneSelection.startChildIdx >= structureReport.totalTopLevelChildren
+      ) {
+        prefixOdpEnd = Number.POSITIVE_INFINITY;
+      } else {
+        const coveringGroup = structureReport.groups.find(
+          (g) =>
+            g.range.endChildIdxExclusive > zoneSelection.startChildIdx &&
+            g.anchorBlockId
+        );
+        const grpMatch = coveringGroup?.anchorBlockId?.match(/^odp(\d+)$/);
+        if (grpMatch && coveringGroup) {
+          prefixOdpEnd =
+            Number(grpMatch[1]) +
+            Math.max(
+              0,
+              zoneSelection.startChildIdx - coveringGroup.range.startChildIdx
+            );
+        }
+      }
+      if (prefixOdpEnd !== undefined) {
+        const threshold = prefixOdpEnd;
+        return mappings.map((m) => ({
+          ...m,
+          isPrefixFixed: m.sourceTopLevelIndex < threshold,
+        }));
+      }
+    }
+    return mappings;
+  }, [session?.anchorMappings, structureReport, zoneSelection]);
+
+  const effectiveAnchorMappingsRef = useRef(effectiveAnchorMappings);
+  effectiveAnchorMappingsRef.current = effectiveAnchorMappings;
+
+  const dispatchDraftRender = useCallback(
+    async (targetSession: StudioDraftSessionInfo) => {
+      const priorityScope = buildViewportPriorityScope(
+        targetSession.importedDoc,
+        effectiveAnchorMappingsRef.current ?? targetSession.anchorMappings,
+        leftLayoutMapRef.current,
+        leftCurrentPageRef.current,
+        16
+      );
+      if (!priorityScope) {
+        await dispatchSingleDraftRender(targetSession, null, false);
+        return;
+      }
+      const first = await dispatchSingleDraftRender(
+        targetSession,
+        priorityScope,
+        true
+      );
+      if (
+        first.status === "rendered" &&
+        activeSessionIdRef.current === targetSession.sessionId &&
+        revisionSeqRef.current === first.rev
+      ) {
+        await dispatchSingleDraftRender(targetSession, null, false);
+      }
+    },
+    [dispatchSingleDraftRender]
+  );
+
   const dispatchDraftRenderRef = useRef(dispatchDraftRender);
   dispatchDraftRenderRef.current = dispatchDraftRender;
 
-  // Manage session open / left source render / teardown cleanly without leaking temp dirs.
   useEffect(() => {
     clearDraftDebounce();
     activeSessionIdRef.current = null;
     draftSignatureRef.current = "";
     revisionSeqRef.current = 0;
     completedRevisionRef.current = 0;
+    setActiveSegment(null);
+    setExcludedSegmentNotice(null);
 
     const trimmedPath = sourceFilePath?.trim() ?? "";
     if (!trimmedPath || !isTauriRuntime()) {
       setSession(null);
       setLeftPdfPath(null);
+      rightPdfPathRef.current = null;
       setRightPdfPath(null);
       setRightResult(null);
       setOpenError(null);
-      setLastSyncTarget(null);
       setRightRendering(false);
       setRightUpdating(false);
       return;
@@ -311,16 +399,13 @@ export function useStudioDualCompare({
     setOpeningSession(true);
     setOpenError(null);
     setLeftPdfPath(null);
+    rightPdfPathRef.current = null;
     setRightPdfPath(null);
     setRightResult(null);
     setLeftPages(0);
     setRightPages(0);
     setLeftLayoutMap(null);
     setRightLayoutMap(null);
-    setSlowDocDecision(null);
-    setManualOnlyMode(false);
-    setActiveScope(null);
-    setLastSyncTarget(null);
     setRightRendering(false);
     setRightUpdating(false);
 
@@ -352,7 +437,6 @@ export function useStudioDualCompare({
         setSession(opened);
         setOpeningSession(false);
 
-        // Render left source truth (ExternalDocx, fields = "none") & initial right draft truth in parallel.
         setLeftLoading(true);
         const leftPromise = renderDocxPdf({
           docKey: opened.sourceDocKey,
@@ -383,9 +467,7 @@ export function useStudioDualCompare({
             if (!cancelled) setLeftLoading(false);
           });
 
-        const rightPromise = dispatchDraftRenderRef.current(opened, {
-          scope: null,
-        });
+        const rightPromise = dispatchDraftRenderRef.current(opened);
         await Promise.all([leftPromise, rightPromise]);
       } catch (err) {
         if (!cancelled) {
@@ -411,9 +493,23 @@ export function useStudioDualCompare({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceFilePath]);
 
+  useEffect(() => {
+    const zoneSig = JSON.stringify(zoneSelection ?? null);
+    if (prevZoneSigRef.current === null) {
+      prevZoneSigRef.current = zoneSig;
+      return;
+    }
+    if (prevZoneSigRef.current !== zoneSig) {
+      prevZoneSigRef.current = zoneSig;
+      if (zoneSelection?.mode !== "styleOnly") {
+        setExcludedSegmentNotice(null);
+      }
+    }
+  }, [zoneSelection]);
+
   // Coalesce-Only debounce when draft style/roleMap/numbering/zoneSelection changes (NEVER calls cancelRender).
   useEffect(() => {
-    if (!session || manualOnlyMode) return;
+    if (!session) return;
     const sig = buildDraftRenderSignature({
       effectiveDraft,
       roleMap,
@@ -437,7 +533,6 @@ export function useStudioDualCompare({
     return () => clearDraftDebounce();
   }, [
     session,
-    manualOnlyMode,
     effectiveDraft,
     roleMap,
     headingNumberingMode,
@@ -446,83 +541,6 @@ export function useStudioDualCompare({
     fixedZoneRevision,
     clearDraftDebounce,
   ]);
-
-  const effectiveSlotMeta = rightResult?.slotMeta ?? session?.slotMeta;
-  const effectiveAnchorMappings = useMemo(() => {
-    const mappings = session?.anchorMappings;
-    if (!mappings) return undefined;
-    if (!zoneSelection) return mappings;
-    if (zoneSelection.mode === "styleOnly") {
-      return mappings.map((m) => ({ ...m, isPrefixFixed: false }));
-    }
-    if (zoneSelection.mode === "userTopLevelRange" && structureReport) {
-      let prefixOdpEnd: number | undefined;
-      const cutAnchor =
-        structureReport.cutBoundaries[zoneSelection.startChildIdx]?.anchorBlockId;
-      const cutMatch = cutAnchor?.match(/^odp(\d+)$/);
-      if (cutMatch) {
-        prefixOdpEnd = Number(cutMatch[1]);
-      } else if (
-        zoneSelection.startChildIdx >= structureReport.totalTopLevelChildren
-      ) {
-        prefixOdpEnd = Number.POSITIVE_INFINITY;
-      } else {
-        const coveringGroup = structureReport.groups.find(
-          (g) =>
-            g.range.endChildIdxExclusive > zoneSelection.startChildIdx &&
-            g.anchorBlockId
-        );
-        const grpMatch = coveringGroup?.anchorBlockId?.match(/^odp(\d+)$/);
-        if (grpMatch && coveringGroup) {
-          prefixOdpEnd =
-            Number(grpMatch[1]) +
-            Math.max(0, zoneSelection.startChildIdx - coveringGroup.range.startChildIdx);
-        }
-      }
-      if (prefixOdpEnd !== undefined) {
-        const threshold = prefixOdpEnd;
-        return mappings.map((m) => ({
-          ...m,
-          isPrefixFixed: m.sourceTopLevelIndex < threshold,
-        }));
-      }
-    }
-    return mappings;
-  }, [session?.anchorMappings, structureReport, zoneSelection]);
-
-  const prefixLockedPages = useMemo(
-    () =>
-      computePrefixLockedPages(
-        effectiveSlotMeta,
-        effectiveAnchorMappings,
-        leftLayoutMap
-      ),
-    [effectiveSlotMeta, effectiveAnchorMappings, leftLayoutMap]
-  );
-
-  const isScopedPreview = Boolean(activeScope || rightResult?.scoped);
-  const syncDescriptor = useMemo(
-    () =>
-      describeDualCompareSyncState({
-        leftPages,
-        rightPages,
-        scopedPreview: isScopedPreview,
-        prefixLockedPages,
-        bodySyncMode,
-      }),
-    [leftPages, rightPages, isScopedPreview, prefixLockedPages, bodySyncMode]
-  );
-
-  const scopedCandidates = useMemo(
-    () => buildScopedPreviewCandidates(session?.importedDoc ?? null),
-    [session?.importedDoc]
-  );
-
-  useEffect(() => {
-    if (syncDescriptor.kind !== "unequal_delta" || bodySyncMode === "unbound") {
-      setLastSyncTarget(null);
-    }
-  }, [syncDescriptor.kind, bodySyncMode]);
 
   const ole2MissingEngineError = isOle2ConversionError(openError, sourceFilePath)
     ? openError
@@ -546,58 +564,90 @@ export function useStudioDualCompare({
     ]
   );
 
-  const handlePaneScroll = useCallback(
-    (side: "left" | "right") => {
-      if (suppressingScrollSideRef.current === side) {
-        suppressingScrollSideRef.current = null;
-        return;
-      }
-      const sourceHandle =
-        side === "left" ? leftSurfaceRef.current : rightSurfaceRef.current;
-      const targetHandle =
-        side === "left" ? rightSurfaceRef.current : leftSurfaceRef.current;
-      const sourcePos = sourceHandle?.getViewportPagePosition();
-      if (!sourcePos) return;
+  const selectSegment = useCallback(
+    (segment: StudioActiveSegment) => {
+      const enrichedStartPage =
+        segment.startPage ??
+        (segment.sourceAnchorId
+          ? leftLayoutMap?.byBlockId?.get(segment.sourceAnchorId)?.page
+          : undefined);
+      const normalized: StudioActiveSegment = {
+        ...segment,
+        ...(enrichedStartPage !== undefined
+          ? { startPage: enrichedStartPage }
+          : {}),
+      };
+      setActiveSegment(normalized);
 
-      const target = computeCounterpartScrollTarget({
-        sourceSide: side,
-        sourcePos,
-        leftPages,
-        rightPages,
-        scopedPreview: isScopedPreview,
-        prefixLockedPages,
-        bodySyncMode,
-        manualPair,
+      const target = resolveSegmentAlignmentTarget({
+        segment: normalized,
         anchorMappings: effectiveAnchorMappings,
         leftLayoutMap,
         rightLayoutMap,
+        importedDoc: session?.importedDoc,
+        fallbackLeftPage: leftCurrentPage,
       });
-      setLastSyncTarget(target);
-      if (!target || !targetHandle) return;
 
-      suppressingScrollSideRef.current = side === "left" ? "right" : "left";
-      targetHandle.scrollToPageRatio(target.page, target.yRatio);
-      window.requestAnimationFrame(() => {
-        if (
-          suppressingScrollSideRef.current ===
-          (side === "left" ? "right" : "left")
-        ) {
-          suppressingScrollSideRef.current = null;
-        }
-      });
+      if (target.excluded) {
+        scrollBothPanesOneShot(
+          leftSurfaceRef.current,
+          rightSurfaceRef.current,
+          target
+        );
+        setExcludedSegmentNotice(formatExcludedSegmentNotice(normalized));
+        return;
+      }
+
+      setExcludedSegmentNotice(null);
+      scrollBothPanesOneShot(
+        leftSurfaceRef.current,
+        rightSurfaceRef.current,
+        target
+      );
     },
     [
-      bodySyncMode,
-      isScopedPreview,
-      leftLayoutMap,
-      leftPages,
-      manualPair,
-      prefixLockedPages,
-      rightLayoutMap,
-      rightPages,
       effectiveAnchorMappings,
+      leftCurrentPage,
+      leftLayoutMap,
+      rightLayoutMap,
+      session?.importedDoc,
     ]
   );
+
+  const alignToCurrentSegment = useCallback(() => {
+    const target = resolveSegmentAlignmentTarget({
+      segment: activeSegment,
+      anchorMappings: effectiveAnchorMappings,
+      leftLayoutMap,
+      rightLayoutMap,
+      importedDoc: session?.importedDoc,
+      fallbackLeftPage: leftCurrentPage,
+    });
+
+    if (target.excluded && activeSegment) {
+      scrollBothPanesOneShot(
+        leftSurfaceRef.current,
+        rightSurfaceRef.current,
+        target
+      );
+      setExcludedSegmentNotice(formatExcludedSegmentNotice(activeSegment));
+      return;
+    }
+
+    setExcludedSegmentNotice(null);
+    scrollBothPanesOneShot(
+      leftSurfaceRef.current,
+      rightSurfaceRef.current,
+      target
+    );
+  }, [
+    activeSegment,
+    effectiveAnchorMappings,
+    leftCurrentPage,
+    leftLayoutMap,
+    rightLayoutMap,
+    session?.importedDoc,
+  ]);
 
   const jumpToSourceAnchor = useCallback(
     (anchorId?: string | null) => {
@@ -629,54 +679,6 @@ export function useStudioDualCompare({
     [jumpToSourceAnchor]
   );
 
-  const refreshFullTruth = useCallback(() => {
-    if (!session) return;
-    clearDraftDebounce();
-    draftSignatureRef.current = buildDraftRenderSignature({
-      effectiveDraft,
-      roleMap,
-      headingNumberingMode,
-      enginePrefStr,
-      zoneSelection,
-    });
-    setActiveScope(null);
-    setLastSyncTarget(null);
-    void dispatchDraftRenderRef.current(session, { scope: null });
-  }, [
-    clearDraftDebounce,
-    effectiveDraft,
-    enginePrefStr,
-    headingNumberingMode,
-    roleMap,
-    session,
-    zoneSelection,
-  ]);
-
-  const selectScopedPreview = useCallback(
-    (scope: StudioPreviewScope | null) => {
-      clearDraftDebounce();
-      draftSignatureRef.current = buildDraftRenderSignature({
-        effectiveDraft,
-        roleMap,
-        headingNumberingMode,
-        enginePrefStr,
-        zoneSelection,
-      });
-      setActiveScope(scope);
-      setLastSyncTarget(null);
-      if (!session) return;
-      void dispatchDraftRenderRef.current(session, { scope });
-    },
-    [
-      clearDraftDebounce,
-      effectiveDraft,
-      enginePrefStr,
-      headingNumberingMode,
-      roleMap,
-      session,
-    ]
-  );
-
   const handlePickCompareSource = useCallback(async () => {
     const picked = await pickStudioCompareSourceFile();
     if (picked && onChangeSourceFilePath) {
@@ -701,6 +703,7 @@ export function useStudioDualCompare({
 
   return {
     active: Boolean(sourceFilePath?.trim()),
+    sourceFilePath,
     session,
     openingSession,
     openError,
@@ -726,24 +729,12 @@ export function useStudioDualCompare({
     setRightLayoutMap,
     rightBookmarkIds,
     rightRenderNonce,
-    slowDocDecision,
-    manualOnlyMode,
-    setManualOnlyMode,
-    activeScope,
-    scopedCandidates,
-    isScopedPreview,
-    refreshFullTruth,
-    selectScopedPreview,
-    syncDescriptor,
-    prefixLockedPages,
-    bodySyncMode,
-    setBodySyncMode,
-    manualPair,
-    setManualPair,
-    lastSyncTarget,
+    activeSegment,
+    excludedSegmentNotice,
+    selectSegment,
+    alignToCurrentSegment,
     isCompactViewport,
     compactSingleMode,
-    setCompactSingleMode,
     activeAbSide,
     setActiveAbSide,
     scaleMode,
@@ -752,7 +743,6 @@ export function useStudioDualCompare({
     triggerFitWidth: () => setFitWidthNonce((n) => n + 1),
     leftSurfaceRef,
     rightSurfaceRef,
-    handlePaneScroll,
     jumpToSourceAnchor,
     handleJumpToDiagnosticAnchor,
     handlePickCompareSource,

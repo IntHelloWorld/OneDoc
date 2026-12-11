@@ -10,11 +10,18 @@ import type {
 } from "../../types/style";
 import { PAGE_SIZES } from "./styleStudioHelpers";
 
+import { StudioOutlineSkeletonSection } from "./StudioOutlineSkeletonSection";
+import type { DocBlock } from "../../types/document";
+
 export interface PageAndHeaderTabProps {
   draft: StyleProfile;
   onChangeDraft: (next: StyleProfile) => void;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   onEditFixedZonesInWord?: () => void;
+  showOutlineSkeleton?: boolean;
+  skeletonBlocks?: DocBlock[];
+  onChangeSkeletonBlocks?: (next: DocBlock[]) => void;
+  activeDocumentBlocks?: DocBlock[];
 }
 
 export function PageAndHeaderTab({
@@ -22,6 +29,10 @@ export function PageAndHeaderTab({
   onChangeDraft,
   headerFooterLock,
   onEditFixedZonesInWord,
+  showOutlineSkeleton = false,
+  skeletonBlocks = [],
+  onChangeSkeletonBlocks,
+  activeDocumentBlocks,
 }: PageAndHeaderTabProps) {
   const knownPageSize = Object.prototype.hasOwnProperty.call(
     PAGE_SIZES,
@@ -508,6 +519,13 @@ export function PageAndHeaderTab({
           </div>
         </div>
       </div>
+      {showOutlineSkeleton && onChangeSkeletonBlocks ? (
+        <StudioOutlineSkeletonSection
+          skeletonBlocks={skeletonBlocks}
+          onChangeSkeletonBlocks={onChangeSkeletonBlocks}
+          activeDocumentBlocks={activeDocumentBlocks}
+        />
+      ) : null}
     </div>
   );
 }

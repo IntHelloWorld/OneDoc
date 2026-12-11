@@ -1,4 +1,41 @@
-import type { AppState, StoreGet, StoreSet } from "../types";
+import type {
+  AppState,
+  StoreGet,
+  StoreSet,
+  StudioEntryIntent,
+  TemplateStudioContext,
+  TemplateStudioMode,
+} from "../types";
+
+function resolveModeFromIntent(intent: StudioEntryIntent): TemplateStudioMode {
+  switch (intent) {
+    case "from_exemplar":
+      return "create_from_word";
+    case "tune_active_doc":
+      return "tune_active_doc";
+    case "attach_exemplar":
+    case "browse_builtin":
+    case "edit_saved_template":
+      return "edit_library";
+  }
+}
+
+function normalizeStudioContext(
+  context?: TemplateStudioContext
+): TemplateStudioContext {
+  if (!context) {
+    return { mode: "tune_active_doc" };
+  }
+  if (context.mode) {
+    return context;
+  }
+  return {
+    ...context,
+    mode: context.intent
+      ? resolveModeFromIntent(context.intent)
+      : "tune_active_doc",
+  };
+}
 import {
   cancelAutoSaveTimer,
   loadAutoSaveEnabled,
@@ -104,7 +141,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
   openTemplateStudio: (context) =>
     set({
       styleStudioOpen: true,
-      templateStudioContext: context ?? { mode: "tune_active_doc" },
+      templateStudioContext: normalizeStudioContext(context),
     }),
   closeTemplateStudio: () =>
     set({

@@ -107,21 +107,24 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
       expect(overlay.innerHTML).toContain("bg-[#EFF6FF]");
       expect(overlay.innerHTML).toContain('stroke-width="1.5"');
 
-      // Unified template rail groups
-      expect(
-        screen.getByText(`内置模板 (${BUILTIN_STYLE_PRESETS.length})`)
-      ).toBeTruthy();
-      expect(screen.getByText("本机模板库 (2)")).toBeTruthy();
-      expect(screen.getByText("企业技术白皮书")).toBeTruthy();
-      expect(screen.getByText("年度汇报母版.dotx")).toBeTruthy();
-      expect(screen.getByLabelText("Word 原生母版壳体")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "导入模板" })).toBeTruthy();
+      // Primary CTA uses Luminous Cobalt
+      const applyBtn = screen.getByRole("button", { name: "仅应用到本文档" });
+      expect(applyBtn.className).toContain("onedoc-cobalt-cta");
+
+      // Top-bar TemplateSwitcherPopover holds grouped templates + native .dotx lock icon
+      fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+      const popover = screen.getByTestId("studio-template-switcher-popover");
+      expect(popover.textContent).toContain("内置模板");
+      expect(popover.textContent).toContain("本机模板库");
+      expect(popover.textContent).toContain("企业技术白皮书");
+      expect(popover.textContent).toContain("年度汇报母版.dotx");
+      expect(screen.getAllByLabelText("Word 原生母版壳体").length).toBeGreaterThanOrEqual(1);
+
+      // Library manager holds 导入模板 and omits legacy .ods buttons
+      fireEvent.click(screen.getByTestId("studio-open-library-manager-btn"));
+      expect(screen.getByTestId("studio-library-import-btn")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /导入 \.ods/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /导出 \.ods/ })).toBeNull();
-
-      // Primary CTA uses Luminous Cobalt
-      const applyBtn = screen.getByRole("button", { name: "应用到当前文档" });
-      expect(applyBtn.className).toContain("onedoc-cobalt-cta");
 
       assertNoBannedUiTokens(container.innerHTML);
     } finally {
@@ -238,7 +241,7 @@ describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {
 
       // Studio runs at z-40 outside ModalDialog stack, so stack depth is 2 (stacked + confirm)
       expect(getModalStackDepth()).toBe(2);
-      expect(screen.getByRole("heading", { name: "模板工作室" })).toBeTruthy();
+      expect(screen.getByTestId("template-studio-overlay")).toBeTruthy();
       expect(
         screen.getByText("确认样式角色映射 · 生成 .od 文档")
       ).toBeTruthy();

@@ -23,9 +23,22 @@ export type StudioTab =
   | "typography"
   | "page"
   | "numbering"
-  | "content"
   | "mapping"
   | "fields";
+
+export const STRUCTURAL_LOCK_TOOLTIP =
+  "存在结构性修改（初始大纲、模板名称或跨模板切换），请使用「保存模板变更...」进行拆分确认";
+
+export function isNativeShellTemplateEntry(entry: {
+  sourceKind?: string;
+  slotMeta?: { hasPrefix?: boolean; hasSuffix?: boolean };
+}): boolean {
+  return (
+    entry.sourceKind === "external_dotx" ||
+    entry.sourceKind === "dotx" ||
+    Boolean(entry.slotMeta?.hasPrefix || entry.slotMeta?.hasSuffix)
+  );
+}
 export type TypographyRole = keyof TypographySet;
 export type LevelPatternKey =
   | "h1Pattern"

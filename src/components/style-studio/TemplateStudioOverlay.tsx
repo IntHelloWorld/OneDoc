@@ -4,11 +4,11 @@ import {
   FileText,
   FileUp,
   Hash,
-  Layers,
   RotateCcw,
   Tag,
   Type,
 } from "lucide-react";
+import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
 import { UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import { getModalStackDepth } from "../common/ModalDialog";
@@ -16,15 +16,19 @@ import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
-import { StyleTemplateSidebar } from "./StyleTemplateSidebar";
+import { StudioBeforeAfterPane } from "./StudioBeforeAfterPane";
+import { StudioDualComparePane } from "./StudioDualComparePane";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
 import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { StudioWordExtractPanel } from "./StudioWordExtractPanel";
-import type { StudioTab } from "./styleStudioHelpers";
+import {
+  isNativeShellTemplateEntry,
+  type StudioTab,
+} from "./styleStudioHelpers";
 import { buildStudioPreviewDocument } from "./studioPreviewDoc";
-import { TemplateContentTab } from "./TemplateContentTab";
 import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
+import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { TypographyTab } from "./TypographyTab";
@@ -42,7 +46,6 @@ const INSPECTOR_TABS: {
   { id: "typography", label: "字体与段落", icon: Type },
   { id: "page", label: "页面与页眉页脚", icon: FileText },
   { id: "numbering", label: "多级编号与表格", icon: Hash },
-  { id: "content", label: "初始与常用内容", icon: Layers },
   { id: "mapping", label: "Word 范文提取", icon: FileUp },
   { id: "fields", label: "固定区字段", icon: Tag },
 ];
@@ -64,27 +67,28 @@ function TemplateStudioOverlayBody() {
   const [windowWidth, setWindowWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1440
   );
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1360 : true
-  );
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [compareSourcePath, setCompareSourcePath] = useState<string | null>(
     () => studio.sourceDocxPath ?? null
   );
+  const [emptyExemplarSide, setEmptyExemplarSide] = useState<"a" | "b">("a");
   const [fixedZoneRevision, setFixedZoneRevision] = useState(0);
 
   useEffect(() => {
     setCompareSourcePath(studio.sourceDocxPath || null);
-  }, [studio.sourceDocxPath]);
+  }, [studio.sourceDocxPath, studio.draft.id]);
 
   useEffect(() => {
-    const onResize = () => {
-      const w = window.innerWidth;
-      setWindowWidth(w);
-      if (w < 1360) {
-        setSidebarOpen(false);
-      }
-    };
+    if (
+      studio.entryIntent !== "from_exemplar" &&
+      studio.entryIntent !== "attach_exemplar"
+    ) {
+      setCompareSourcePath(null);
+    }
+  }, [studio.entryIntent]);
+
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -94,10 +98,8 @@ function TemplateStudioOverlayBody() {
   useEffect(() => {
     if (!isNarrowDrawer || !inspectorOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (getModalStackDepth() > 0) return;
+      if (e.key !== "Escape" || getModalStackDepth() > 0) return;
       e.preventDefault();
-      e.stopPropagation();
       setInspectorOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -110,31 +112,37 @@ function TemplateStudioOverlayBody() {
       studio.matchedDraftNativeTemplate?.slotMeta?.hasSuffix
   );
 
-  const previewDoc = useMemo(
-    () =>
-      buildStudioPreviewDocument({
-        mode: studio.contentMode,
-        profile: studio.draft,
-        skeletonBlocks: studio.draftSkeletonBlocks,
-        hasFixedZones: hasNativeFixedZones,
-      }),
-    [
-      studio.contentMode,
-      studio.draft,
-      studio.draftSkeletonBlocks,
-      hasNativeFixedZones,
-    ]
-  );
+  const useRealActiveDocument =
+    studio.entryIntent === "tune_active_doc" && studio.activeFileKind === "od";
+
+  const previewDoc = useMemo(() => {
+    if (useRealActiveDocument) {
+      return studio.activeDoc;
+    }
+    return buildStudioPreviewDocument({
+      mode: studio.contentMode,
+      profile: studio.draft,
+      skeletonBlocks: studio.draftSkeletonBlocks,
+      hasFixedZones: hasNativeFixedZones,
+    });
+  }, [
+    useRealActiveDocument,
+    studio.activeDoc,
+    studio.contentMode,
+    studio.draft,
+    studio.draftSkeletonBlocks,
+    hasNativeFixedZones,
+  ]);
 
   const previewOdPath =
     studio.activeFileKind === "od" &&
-    studio.studioMode === "tune_active_doc" &&
+    studio.entryIntent === "tune_active_doc" &&
     studio.switchedTemplateId === null &&
     !studio.isNewDraft
       ? studio.activeFilePath
       : null;
 
-  const docIdentityKey = `${studio.draft.id}:${studio.contentMode}:${studio.draftResetSeq}`;
+  const docIdentityKey = `${studio.draft.id}:${studio.entryIntent}:${studio.contentMode}:${studio.draftResetSeq}`;
   const targetCacheKey = useMemo(
     () =>
       `${docIdentityKey}:${studio.matchedDraftNativeTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(studio.draftSkeletonBlocks)}`,
@@ -147,7 +155,18 @@ function TemplateStudioOverlayBody() {
     ]
   );
 
-  const dualCompareActive = Boolean(compareSourcePath?.trim());
+  const isExemplarMode =
+    studio.entryIntent === "from_exemplar" ||
+    studio.entryIntent === "attach_exemplar";
+  const dualCompareActive =
+    isExemplarMode && Boolean(compareSourcePath?.trim());
+  const emptyExemplarActive =
+    studio.entryIntent === "from_exemplar" && !compareSourcePath?.trim();
+  const beforeAfterTuneActive =
+    studio.entryIntent === "tune_active_doc" && studio.compareBeforeActive;
+  const beforeAfterBuiltinActive =
+    studio.entryIntent === "browse_builtin" && !dualCompareActive;
+  const beforeAfterActive = beforeAfterTuneActive || beforeAfterBuiltinActive;
 
   const preview = useStudioTruthPreview({
     previewDoc,
@@ -160,28 +179,46 @@ function TemplateStudioOverlayBody() {
       studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
     targetCacheKey,
     docIdentityKey,
-    suspended: dualCompareActive,
+    docKey: "studio-preview",
+    initialAnchorBlockId:
+      studio.entryIntent === "tune_active_doc"
+        ? studio.initialAnchorBlockId
+        : null,
+    suspended: dualCompareActive || beforeAfterActive,
   });
 
   const extractionSourcePath = studio.sourceDocxPath?.trim()
     ? studio.sourceDocxPath.trim()
     : null;
   const isExtractionCompare =
-    Boolean(extractionSourcePath) || studio.studioMode === "create_from_word";
+    Boolean(extractionSourcePath) || studio.entryIntent === "from_exemplar";
 
   const handleChangeCompareSource = (nextPath: string | null) => {
     setCompareSourcePath(nextPath);
-    // Sync换稿 path back into extraction source ONLY in Word-extraction workflows;
-    // visual 1:1 compare in edit_library / tune_active_doc must never hijack saving or audit.
-    if (nextPath && isExtractionCompare) {
-      studio.setSourceDocxPath(nextPath);
+    if (nextPath) {
+      if (isExtractionCompare) {
+        studio.setSourceDocxPath(nextPath);
+      }
+      if (studio.entryIntent !== "from_exemplar") {
+        studio.setEntryIntent("attach_exemplar");
+      }
+      studio.setCompareBeforeActive(false);
+    } else {
+      if (isExtractionCompare) {
+        studio.setSourceDocxPath(undefined);
+      }
+      if (studio.entryIntent === "attach_exemplar") {
+        studio.setEntryIntent(
+          studio.isBuiltinDraft ? "browse_builtin" : "edit_saved_template"
+        );
+      }
     }
   };
 
   const zoning = useStudioZoning(extractionSourcePath);
 
   const dualCompare = useStudioDualCompare({
-    sourceFilePath: compareSourcePath,
+    sourceFilePath: dualCompareActive ? compareSourcePath : null,
     onChangeSourceFilePath: handleChangeCompareSource,
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
@@ -214,9 +251,153 @@ function TemplateStudioOverlayBody() {
     onLibraryEntryUpdated: studio.refreshDotxLibrary,
   });
 
-  const handleOpenWordExtractTab = () => {
-    studio.setTab("mapping");
-    setInspectorOpen(true);
+  const compactViewport = isCompactDualViewport(windowWidth);
+
+  const renderMainCanvas = () => {
+    if (dualCompareActive) {
+      return (
+        <StudioDualComparePane
+          compare={dualCompare}
+          zoning={extractionSourcePath ? zoning : undefined}
+        />
+      );
+    }
+
+    if (emptyExemplarActive) {
+      return (
+        <div
+          data-testid="studio-empty-exemplar-pane"
+          className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#F4F6F9]"
+        >
+          {compactViewport ? (
+            <div className="px-3 pt-2.5 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-slate-500">
+                窄屏切换视图 (视口小于 1280px)
+              </span>
+              <div
+                data-testid="studio-empty-exemplar-toggle-btn"
+                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setEmptyExemplarSide("a")}
+                  aria-pressed={emptyExemplarSide === "a"}
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
+                    emptyExemplarSide === "a"
+                      ? "bg-blue-600 text-white"
+                      : "text-slate-600"
+                  }`}
+                >
+                  A 参考范文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEmptyExemplarSide("b")}
+                  aria-pressed={emptyExemplarSide === "b"}
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
+                    emptyExemplarSide === "b"
+                      ? "bg-blue-600 text-white"
+                      : "text-slate-600"
+                  }`}
+                >
+                  B 模板预览
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex-1 min-h-0 flex gap-3 p-3">
+            {!compactViewport || emptyExemplarSide === "a" ? (
+              <div
+                data-testid="studio-exemplar-empty-a"
+                className="flex-1 min-w-0 rounded-xl border border-slate-200/90 bg-white flex flex-col items-center justify-center p-6 text-center"
+              >
+                <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
+                  <FileUp className="w-5 h-5" strokeWidth={1.5} />
+                </div>
+                <h3 className="text-[14px] font-semibold text-slate-900">
+                  导入参考 Word 范文 (.docx)
+                </h3>
+                <p className="text-[12px] text-slate-500 max-w-xs mt-1.5 leading-relaxed">
+                  选择一份参考 Word 范文作为对照基准，自动识别标题、正文与版式结构
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void dualCompare.handlePickCompareSource()}
+                  data-testid="studio-empty-exemplar-pick-btn"
+                  className="mt-4 inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#2563EB] text-white text-[12.5px] font-medium hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+                >
+                  <FileUp className="w-4 h-4" strokeWidth={1.5} />
+                  <span>选择参考 Word 范文</span>
+                </button>
+              </div>
+            ) : null}
+
+            {!compactViewport || emptyExemplarSide === "b" ? (
+              <div className="flex-1 min-w-0 flex flex-col rounded-xl border border-slate-200/90 overflow-hidden bg-white">
+                <TemplateStudioPreviewPane
+                  contentMode={studio.contentMode}
+                  onChangeContentMode={studio.setContentMode}
+                  previewDoc={previewDoc}
+                  draft={studio.draft}
+                  docIdentityKey={docIdentityKey}
+                  preview={preview}
+                  hideDualCompareButton={true}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    if (beforeAfterTuneActive) {
+      return (
+        <StudioBeforeAfterPane
+          leftLabel="A 修改前"
+          rightLabel="B 修改后"
+          previewDoc={previewDoc}
+          beforeStyle={studio.initialActiveStyle}
+          afterStyle={studio.draft}
+          odPath={previewOdPath}
+          workspacePath={workspacePath}
+          nativeTemplateId={studio.matchedDraftNativeTemplate?.id}
+          nativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
+          headingNumberingMode={
+            studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice
+          }
+          docIdentityKey={docIdentityKey}
+          initialAnchorBlockId={studio.initialAnchorBlockId}
+        />
+      );
+    }
+
+    if (beforeAfterBuiltinActive) {
+      return (
+        <StudioBeforeAfterPane
+          leftLabel="A 预设基准"
+          rightLabel="B 模板预览"
+          previewDoc={previewDoc}
+          beforeStyle={studio.baseTemplate}
+          afterStyle={studio.draft}
+          workspacePath={workspacePath}
+          docIdentityKey={docIdentityKey}
+        />
+      );
+    }
+
+    return (
+      <TemplateStudioPreviewPane
+        contentMode={studio.contentMode}
+        onChangeContentMode={studio.setContentMode}
+        previewDoc={previewDoc}
+        draft={studio.draft}
+        docIdentityKey={docIdentityKey}
+        preview={preview}
+        hideContentModeSwitch={studio.entryIntent === "tune_active_doc"}
+        hideDualCompareButton={true}
+      />
+    );
   };
 
   return (
@@ -228,34 +409,63 @@ function TemplateStudioOverlayBody() {
         className="fixed inset-0 z-40 bg-[#F2F3F5] text-[#0F172A] flex flex-col overflow-hidden"
       >
         <TemplateStudioTopBar
-          studioMode={studio.studioMode}
-          statusBadge={studio.statusBadge}
+          entryIntent={studio.entryIntent}
+          draftName={studio.draft.name}
+          isNewDraft={studio.isNewDraft}
           isDirtyDraft={studio.isDirtyDraft}
-          isTuningActiveDocTemplate={studio.isTuningActiveDocTemplate}
           hasStructuralChanges={studio.hasStructuralChanges}
           isBuiltinDraft={studio.isBuiltinDraft}
+          isNativeMaster={Boolean(
+            studio.matchedDraftNativeTemplate &&
+              isNativeShellTemplateEntry(studio.matchedDraftNativeTemplate)
+          )}
           hasFixedZoneLinkage={studio.hasFixedZoneStyleLinkage}
           validationError={studio.validationError}
           savingTemplate={studio.savingTemplate}
           importingDotx={studio.importingDotx}
-          sidebarOpen={sidebarOpen}
+          compareBeforeActive={studio.compareBeforeActive}
           inspectorOpen={inspectorOpen}
+          sourceDocxPath={compareSourcePath ?? undefined}
+          customTemplates={studio.dotxTemplates}
+          activeTemplateId={studio.draft.id}
+          canSelectCurrentDoc={studio.canSelectCurrentDoc}
+          currentDocTitle={studio.activeFileName || studio.activeDoc.title}
+          hasEmbeddedSnapshotOnly={studio.hasEmbeddedSnapshotOnly}
+          embeddedSnapshotProfile={studio.templateSnapshot}
           onReturnToWorkspace={studio.requestReturnToWorkspace}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onSelectCurrentDoc={studio.handleSelectCurrentDoc}
+          onSelectProfile={studio.handleSelectProfile}
+          onOpenLibraryManager={() => studio.setLibraryManagerOpen(true)}
+          onToggleCompareBefore={() =>
+            studio.setCompareBeforeActive((prev) => !prev)
+          }
+          onSwitchToMaster={studio.switchToMasterTemplate}
+          onPickExemplar={() => void dualCompare.handlePickCompareSource()}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
-          onOpenWordExtractTab={handleOpenWordExtractTab}
           onDuplicateDraft={studio.handleCreateBlankCustom}
           onOpenLeakAuditInspect={() => studio.setLeakAuditIntent("inspect")}
           onExportOdtpl={studio.requestExportOdtpl}
+          onEditFixedZonesInWord={
+            studio.matchedDraftNativeTemplate
+              ? studio.handleEditFixedZonesInWord
+              : undefined
+          }
           onApplyToCurrentDoc={() => studio.requestSubmitAction("apply_doc")}
           onOpenSaveWorkflow={(postAction) =>
             studio.requestSubmitAction("save_template", postAction)
           }
+          onPrimarySaveTemplate={() =>
+            studio.requestSubmitAction(
+              "save_template",
+              studio.entryIntent !== "tune_active_doc"
+                ? "save_and_create_od"
+                : "save_only"
+            )
+          }
         />
 
-        {/* Validation Warning Banner */}
-        {studio.validationError && (
+        {studio.validationError ? (
           <div
             role="alert"
             className="px-4 py-1.5 bg-[#FDECEE] border-b border-[#F5C2C8] text-xs text-[#C2253A] flex items-center gap-2 shrink-0"
@@ -263,40 +473,12 @@ function TemplateStudioOverlayBody() {
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
             <span>{studio.validationError}</span>
           </div>
-        )}
+        ) : null}
 
-        {/* 3-Pane Studio Workspace */}
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
-          {sidebarOpen && (
-            <StyleTemplateSidebar
-              hasEmbeddedSnapshotOnly={studio.hasEmbeddedSnapshotOnly}
-              templateSnapshot={studio.templateSnapshot}
-              dotxTemplates={studio.dotxTemplates}
-              baseTemplate={studio.baseTemplate}
-              isNewDraft={studio.isNewDraft}
-              switchedTemplateId={studio.switchedTemplateId}
-              deletingId={studio.deletingId}
-              onSelectProfile={studio.handleSelectProfile}
-              onDeleteDotxTemplate={(id) =>
-                void studio.handleDeleteDotxTemplate(id)
-              }
-            />
-          )}
+          {renderMainCanvas()}
 
-          {/* Center Single-Column Truth Preview or Dual-Truth Compare Canvas */}
-          <TemplateStudioPreviewPane
-            contentMode={studio.contentMode}
-            onChangeContentMode={studio.setContentMode}
-            previewDoc={previewDoc}
-            draft={studio.draft}
-            docIdentityKey={docIdentityKey}
-            preview={preview}
-            dualCompare={dualCompare}
-            zoning={extractionSourcePath ? zoning : undefined}
-          />
-
-          {/* Right Single-Column Property Inspector (drawer below 1120px) */}
-          {inspectorOpen && (
+          {inspectorOpen ? (
             <aside
               data-testid="template-studio-inspector"
               className={
@@ -305,7 +487,6 @@ function TemplateStudioOverlayBody() {
                   : "w-[396px] shrink-0 bg-white border-l border-[rgba(15,23,42,0.08)] flex flex-col overflow-hidden"
               }
             >
-              {/* Single Canonical 5-Tab Bar */}
               <div
                 role="tablist"
                 aria-label="模板配置分类"
@@ -334,7 +515,6 @@ function TemplateStudioOverlayBody() {
                 })}
               </div>
 
-              {/* Template Identity & Draft Reset Strip */}
               <div className="px-4 py-3 border-b border-[rgba(15,23,42,0.06)] bg-white space-y-2.5 shrink-0">
                 <div className="grid grid-cols-1 gap-2">
                   <div>
@@ -399,34 +579,8 @@ function TemplateStudioOverlayBody() {
                 </div>
               </div>
 
-              {/* Inspector Scrollable Body */}
-              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-                {studio.hasFixedZoneStyleLinkage && (
-                  <div
-                    role="note"
-                    data-testid="style-studio-fixed-zone-linkage-notice"
-                    className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2.5 text-xs text-[#1E40AF] flex items-start gap-2"
-                  >
-                    <AlertTriangle
-                      className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5"
-                      strokeWidth={1.5}
-                    />
-                    <div className="space-y-0.5 leading-relaxed">
-                      <div className="font-semibold">
-                        已联动 Word 原生固定区 共享样式（
-                        {studio.matchedDraftNativeTemplate?.name}）
-                      </div>
-                      <p className="text-[11px] text-[#1D4ED8]/90">
-                        调整正文共享角色或页边距时，将同时作用于 Word 原生固定区与可编辑正文
-                        {studio.overrideCount > 0
-                          ? `（当前已覆写 ${studio.overrideCount} 项共享样式参数）。`
-                          : "。"}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {studio.tab === "typography" && (
+              <div className="flex-1 overflow-y-auto px-4 py-4">
+                {studio.tab === "typography" ? (
                   <TypographyTab
                     draft={studio.draft}
                     role={studio.role}
@@ -434,9 +588,9 @@ function TemplateStudioOverlayBody() {
                     onRoleChange={studio.setRole}
                     onUpdateSpec={studio.updateSpec}
                   />
-                )}
+                ) : null}
 
-                {studio.tab === "page" && (
+                {studio.tab === "page" ? (
                   <PageAndHeaderTab
                     draft={studio.draft}
                     onChangeDraft={studio.setDraft}
@@ -446,10 +600,14 @@ function TemplateStudioOverlayBody() {
                         ? studio.handleEditFixedZonesInWord
                         : undefined
                     }
+                    showOutlineSkeleton={studio.entryIntent !== "tune_active_doc"}
+                    skeletonBlocks={studio.draftSkeletonBlocks}
+                    onChangeSkeletonBlocks={studio.setDraftSkeletonBlocks}
+                    activeDocumentBlocks={studio.activeDoc.blocks}
                   />
-                )}
+                ) : null}
 
-                {studio.tab === "numbering" && (
+                {studio.tab === "numbering" ? (
                   <NumberingAndTableTab
                     draft={studio.draft}
                     draftResetSeq={studio.draftResetSeq}
@@ -475,31 +633,17 @@ function TemplateStudioOverlayBody() {
                     }
                     onResetUnnumberedTitles={studio.handleResetUnnumberedTitles}
                   />
-                )}
+                ) : null}
 
-                {studio.tab === "content" && (
-                  <TemplateContentTab
-                    matchedNativeTemplate={studio.matchedDraftNativeTemplate}
-                    onCloseStudio={studio.requestReturnToWorkspace}
-                    skeletonBlocks={studio.draftSkeletonBlocks}
-                    onChangeSkeletonBlocks={studio.setDraftSkeletonBlocks}
-                    snippets={studio.draftSnippets}
-                    onChangeSnippets={studio.setDraftSnippets}
-                    onRequestSaveAsTemplate={() =>
-                      studio.requestSubmitAction("save_template")
-                    }
-                  />
-                )}
-
-                {studio.tab === "mapping" && (
+                {studio.tab === "mapping" ? (
                   <StudioWordExtractPanel
                     baseProfile={studio.baseTemplate}
                     initialSourceDocxPath={studio.sourceDocxPath}
                     onApplyExtractedDraft={studio.handleApplyExtractedDraft}
                   />
-                )}
+                ) : null}
 
-                {studio.tab === "fields" && (
+                {studio.tab === "fields" ? (
                   <StudioFixedZoneFieldsPanel
                     fieldsState={fixedZoneFields}
                     onEditFixedZonesInWord={
@@ -508,12 +652,56 @@ function TemplateStudioOverlayBody() {
                         : undefined
                     }
                   />
-                )}
+                ) : null}
               </div>
             </aside>
-          )}
+          ) : null}
         </div>
       </div>
+
+      <TemplateLibraryManagerModal
+        open={studio.libraryManagerOpen}
+        onClose={() => studio.setLibraryManagerOpen(false)}
+        customTemplates={studio.dotxTemplates}
+        activeTemplateId={studio.draft.id}
+        entryIntent={studio.entryIntent}
+        isDirtyDraft={studio.isDirtyDraft}
+        activeEditCopySession={studio.activeEditCopySession}
+        busyAction={
+          studio.savingTemplate ||
+          studio.importingDotx ||
+          Boolean(studio.deletingId)
+        }
+        onEditCustomTemplate={(entry) =>
+          studio.handleSelectProfile(entry.profile, {
+            intent: "edit_saved_template",
+            skeletonBlocks: entry.skeleton?.blocks,
+            snippets: entry.snippets,
+          })
+        }
+        onEditBuiltinProfile={(profile) =>
+          studio.handleSelectProfile(profile, {
+            intent: "browse_builtin",
+          })
+        }
+        onDuplicateCustomTemplate={(entry) =>
+          studio.handleDuplicateLibraryTemplate(entry).then(() => undefined)
+        }
+        onDuplicateBuiltinProfile={(profile) =>
+          studio.handleDuplicateBuiltinProfile(profile).then(() => undefined)
+        }
+        onRenameCustomTemplate={(entry, nextName) =>
+          studio.handleRenameLibraryTemplate(entry, nextName).then(() => undefined)
+        }
+        onDeleteCustomTemplate={(entry) =>
+          studio.handleDeleteDotxTemplate(entry.id)
+        }
+        onImportTemplate={() => studio.handleImportDotx().then(() => undefined)}
+        onExportOdtpl={(entry) =>
+          studio.handleExportLibraryEntryOdtpl(entry).then(() => undefined)
+        }
+        onReloadUpgradeDiff={() => studio.handleReloadLibraryUpgradeDiff()}
+      />
 
       <TemplateLeakAuditModal
         open={studio.leakAuditIntent !== null}
@@ -578,7 +766,7 @@ function TemplateStudioOverlayBody() {
         defaultApplyToLibrary={true}
         defaultUpgradeCurrentDoc={
           studio.canUpgradeCurrentDoc &&
-          studio.studioMode === "tune_active_doc" &&
+          studio.entryIntent === "tune_active_doc" &&
           !studio.hasStructuralChanges
         }
         onCommitSave={studio.executeCommitStudioSave}

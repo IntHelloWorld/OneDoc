@@ -174,7 +174,7 @@ function SaveAsTemplateModalBody() {
             <div>
               已启用安全结构剥离：将<strong>自动清空全部「文档字段」客户填写值</strong>
               {filledFieldCount > 0 ? `（已剥离 ${filledFieldCount} 项已填字段值）` : ""}
-              {imageCount > 0 ? ` · 自动跳过 ${imageCount} 个图片区块` : ""}
+              {imageCount > 0 ? `，自动跳过 ${imageCount} 个图片区块` : ""}
               ，仅保存版式规范与 Word 原生固定区壳体。
             </div>
           </div>

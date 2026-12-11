@@ -110,7 +110,7 @@ function TemplateUpgradeDiffModalBody({ diff }: { diff: TemplateReloadDiff }) {
                 id="template-upgrade-diff-title"
                 className="text-sm font-semibold text-[#0F172A] truncate"
               >
-                确认更新模板 · {diff.candidateEntry.name}
+                确认更新模板：{diff.candidateEntry.name}
               </h2>
               <p className="text-[11px] text-[#64748B] font-mono tabular-nums">
                 快照 {diff.baseShellHash.slice(0, 12)} →{" "}
@@ -309,7 +309,7 @@ function TemplateUpgradeDiffModalBody({ diff }: { diff: TemplateReloadDiff }) {
               <Layers className="w-4 h-4 text-[#64748B] shrink-0" strokeWidth={1.5} />
               <span>
                 {diff.skeletonChanged ? "「新建时的初始内容」已更新" : ""}
-                {diff.skeletonChanged && diff.snippetsChanged ? " · " : ""}
+                {diff.skeletonChanged && diff.snippetsChanged ? "、" : ""}
                 {diff.snippetsChanged ? "「常用内容」已更新" : ""}
               </span>
             </div>

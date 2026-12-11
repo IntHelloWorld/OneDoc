@@ -25,7 +25,7 @@ import { InsertToolbar } from "../../preview/SectionChrome";
 import { FileTreeSidebar } from "../../sidebar/FileTreeSidebar";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { SaveAsTemplateModal } from "../SaveAsTemplateModal";
-import { TemplateContentTab } from "../TemplateContentTab";
+import { PageAndHeaderTab } from "../PageAndHeaderTab";
 import { TemplateUpgradeDiffModal } from "../TemplateUpgradeDiffModal";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -226,13 +226,14 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     expect(req.includeSnippets).toHaveLength(1);
   });
 
-  it("renders TemplateContentTab, FileTreeSidebar template picker, FixedZonePreviewBand, CanvasBanners, and InsertToolbar snippets", () => {
+  it("renders PageAndHeaderTab StudioOutlineSkeletonSection, FileTreeSidebar template picker, FixedZonePreviewBand, CanvasBanners, and InsertToolbar snippets", () => {
     const entry = makeTemplateEntry();
     const startEditSpy = vi.fn(async () => null);
     const reloadSpy = vi.fn(async () => null);
     const cancelSpy = vi.fn(async () => {});
     const createSpy = vi.fn(async () => true);
     const insertSnippetSpy = vi.fn();
+    const changeSkeletonSpy = vi.fn();
 
     act(() => {
       useAppStore.setState({
@@ -257,9 +258,12 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
 
     const { container } = render(
       <div>
-        <TemplateContentTab
-          matchedNativeTemplate={entry}
-          onCloseStudio={() => {}}
+        <PageAndHeaderTab
+          draft={entry.profile}
+          onChangeDraft={vi.fn()}
+          showOutlineSkeleton={true}
+          skeletonBlocks={entry.skeleton?.blocks ?? []}
+          onChangeSkeletonBlocks={changeSkeletonSpy}
         />
         <FileTreeSidebar />
         <FixedZonePreviewBand
@@ -308,7 +312,12 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     );
 
     assertNoLeakedInternalTerms(container);
-    expect(screen.getByText(/通知标题（非标题，保存前请移除）/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-outline-skeleton-toggle"));
+    expect(screen.getByTestId("studio-outline-validation-warning").textContent).toContain(
+      "仅支持标题区块"
+    );
+    fireEvent.click(screen.getByTestId("studio-outline-add-h1"));
+    expect(changeSkeletonSpy).toHaveBeenCalledTimes(1);
 
     // 1. InsertToolbar snippet popover
     fireEvent.click(screen.getByRole("button", { name: "插入常用内容" }));

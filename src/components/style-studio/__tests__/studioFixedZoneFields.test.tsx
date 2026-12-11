@@ -495,8 +495,9 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(2)
     );
 
-    // Open Leak Audit modal -> must forward sessionId to inspect rewritten shell
-    fireEvent.click(screen.getByRole("button", { name: /泄露检查/ }));
+    // Open Leak Audit modal via More menu -> must forward sessionId to inspect rewritten shell
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() =>
       expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: "sess-fields-ui" })

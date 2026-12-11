@@ -257,7 +257,9 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
 
     expect(screen.getByTestId("template-studio-overlay")).toBeTruthy();
     expect(getModalStackDepth()).toBe(0);
-    expect(screen.getByRole("heading", { name: "模板工作室" })).toBeTruthy();
+    expect(screen.getByTestId("studio-object-identity-pill").textContent).toBe(
+      "当前文档"
+    );
     expect(renderSpies.styleStudioDraftHookCalls).toBeGreaterThan(0);
 
     act(() => {
@@ -334,7 +336,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     expect(numberingToggle.checked).toBe(false);
 
     // Clicking apply opens nested layer="confirm" HeadingMigrationDialog
-    fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅应用到本文档" }));
     expect(getModalStackDepth()).toBe(1);
     expect(screen.getByRole("button", { name: "固化编号并应用" })).toBeTruthy();
 
@@ -346,7 +348,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     expect(useAppStore.getState().effectiveStyle.numbering.enabled).toBe(true);
 
     // Re-trigger confirm and choose "固化编号并应用"
-    fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅应用到本文档" }));
     expect(getModalStackDepth()).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "固化编号并应用" }));
 
@@ -414,7 +416,7 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     expect(select.value).toBe("atLeast");
     expect(screen.getByDisplayValue("20")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "应用到当前文档" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅应用到本文档" }));
     expect(useAppStore.getState().effectiveStyle.typography.body.lineSpacingRule).toBe(
       "atLeast"
     );

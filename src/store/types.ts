@@ -76,6 +76,13 @@ export interface PendingConvertOutputHint {
   outputName: string;
 }
 
+export type StudioEntryIntent =
+  | "from_exemplar"
+  | "attach_exemplar"
+  | "browse_builtin"
+  | "edit_saved_template"
+  | "tune_active_doc";
+
 export type TemplateStudioMode =
   | "create_from_word"
   | "edit_library"
@@ -85,12 +92,12 @@ export type TemplateStudioTab =
   | "typography"
   | "page"
   | "numbering"
-  | "content"
   | "mapping"
   | "fields";
 
 export interface TemplateStudioContext {
   mode: TemplateStudioMode;
+  intent?: StudioEntryIntent;
   templateId?: string;
   sourceDocxPath?: string;
   initialTab?: TemplateStudioTab;

@@ -1,297 +1,488 @@
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Check,
-  CopyPlus,
+  BookmarkPlus,
+  Columns2,
+  Copy,
   Download,
+  ExternalLink,
   FileUp,
-  FolderInput,
-  Layers,
-  Loader2,
-  PanelLeft,
+  FolderCog,
+  GitCompare,
+  Lock,
+  MoreHorizontal,
   PanelRight,
+  Save,
   ShieldCheck,
+  Upload,
 } from "lucide-react";
-import type { TemplateStudioMode } from "../../store/types";
+import type { StudioEntryIntent } from "../../store/types";
+import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
+import { UI_BTN_PRIMARY_CLS } from "../common/FormControls";
+import { resolveTopBarObjectLabel } from "./studioDraftInit";
+import { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
 import {
-  UI_BTN_COBALT_CLS,
-  UI_BTN_GHOST_CLS,
-  UI_BTN_SECONDARY_CLS,
-  UI_BTN_SOFT_COBALT_CLS,
-} from "../common/FormControls";
-import type { StatusBadgeMeta } from "./styleStudioHelpers";
+  TemplateSwitcherPopover,
+  type SwitcherProfileOptions,
+} from "./TemplateSwitcherPopover";
+
+export { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
 
 export interface TemplateStudioTopBarProps {
-  studioMode: TemplateStudioMode;
-  statusBadge: StatusBadgeMeta;
+  entryIntent: StudioEntryIntent;
+  draftName: string;
+  isNewDraft: boolean;
   isDirtyDraft: boolean;
-  isTuningActiveDocTemplate: boolean;
   hasStructuralChanges: boolean;
   isBuiltinDraft: boolean;
-  hasFixedZoneLinkage: boolean;
+  isNativeMaster: boolean;
+  hasFixedZoneLinkage?: boolean;
   validationError: string | null;
   savingTemplate: boolean;
   importingDotx: boolean;
-  sidebarOpen: boolean;
+  compareBeforeActive: boolean;
   inspectorOpen: boolean;
+  sourceDocxPath?: string;
+  customTemplates: readonly DotxTemplateEntry[];
+  activeTemplateId: string;
+  canSelectCurrentDoc: boolean;
+  currentDocTitle?: string;
+  hasEmbeddedSnapshotOnly: boolean;
+  embeddedSnapshotProfile: StyleProfile;
   onReturnToWorkspace: () => void;
-  onToggleSidebar: () => void;
+  onSelectCurrentDoc: () => void;
+  onSelectProfile: (profile: StyleProfile, options?: SwitcherProfileOptions) => void;
+  onOpenLibraryManager: () => void;
+  onToggleCompareBefore: () => void;
+  onSwitchToMaster: () => void;
+  onPickExemplar: () => void;
   onToggleInspector: () => void;
   onImportDotx: () => void;
-  onOpenWordExtractTab: () => void;
   onDuplicateDraft: () => void;
   onOpenLeakAuditInspect: () => void;
   onExportOdtpl: () => void;
+  onEditFixedZonesInWord?: () => void;
   onApplyToCurrentDoc: () => void;
-  onOpenSaveWorkflow: (
-    postSaveAction?: "save_only" | "save_and_create_od"
-  ) => void;
+  onOpenSaveWorkflow: (postAction?: "save_only" | "save_and_create_od") => void;
+  onPrimarySaveTemplate: () => void;
 }
 
-const MODE_LABELS: Record<TemplateStudioMode, string> = {
-  create_from_word: "从 Word 制作模板",
-  edit_library: "编辑模板库",
-  tune_active_doc: "调优当前文档",
-};
-
-export const STRUCTURAL_LOCK_TOOLTIP =
-  "存在结构性修改（初始大纲/常用内容/模板名称或跨模板切换），请使用「保存模板变更...」进行拆分确认";
-
 export function TemplateStudioTopBar({
-  studioMode,
-  statusBadge,
+  entryIntent,
+  draftName,
+  isNewDraft,
   isDirtyDraft,
-  isTuningActiveDocTemplate,
   hasStructuralChanges,
   isBuiltinDraft,
-  hasFixedZoneLinkage,
+  isNativeMaster,
+  hasFixedZoneLinkage = false,
   validationError,
   savingTemplate,
   importingDotx,
-  sidebarOpen,
+  compareBeforeActive,
   inspectorOpen,
+  sourceDocxPath,
+  customTemplates,
+  activeTemplateId,
+  canSelectCurrentDoc,
+  currentDocTitle,
+  hasEmbeddedSnapshotOnly,
+  embeddedSnapshotProfile,
   onReturnToWorkspace,
-  onToggleSidebar,
+  onSelectCurrentDoc,
+  onSelectProfile,
+  onOpenLibraryManager,
+  onToggleCompareBefore,
+  onSwitchToMaster,
+  onPickExemplar,
   onToggleInspector,
   onImportDotx,
-  onOpenWordExtractTab,
   onDuplicateDraft,
   onOpenLeakAuditInspect,
   onExportOdtpl,
+  onEditFixedZonesInWord,
   onApplyToCurrentDoc,
   onOpenSaveWorkflow,
+  onPrimarySaveTemplate,
 }: TemplateStudioTopBarProps) {
-  const showTuneActiveActions =
-    studioMode === "tune_active_doc" && isTuningActiveDocTemplate;
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const objectIdentityLabel = resolveTopBarObjectLabel(
+    entryIntent,
+    draftName,
+    isNewDraft
+  );
+  const switcherCurrentLabel =
+    entryIntent === "tune_active_doc"
+      ? "当前文档"
+      : isNewDraft
+        ? draftName.trim() || "新建模板"
+        : draftName.trim() || "未命名模板";
+
+  const applyDisabled =
+    savingTemplate || Boolean(validationError) || hasStructuralChanges;
+  const primarySaveDisabled = savingTemplate || Boolean(validationError);
+
+  useEffect(() => {
+    if (
+      !moreMenuOpen ||
+      typeof document === "undefined" ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target || moreMenuContainerRef.current?.contains(target)) return;
+      setMoreMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMoreMenuOpen(false);
+        moreTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [moreMenuOpen]);
+
+  const runMoreAction = (fn: () => void) => {
+    setMoreMenuOpen(false);
+    fn();
+  };
+
+  const exemplarBtnLabel =
+    entryIntent === "from_exemplar" || entryIntent === "attach_exemplar"
+      ? sourceDocxPath?.trim()
+        ? "更换参考范文"
+        : "选择参考范文"
+      : "挂接参考范文";
+
+  const primarySaveLabel =
+    entryIntent === "browse_builtin"
+      ? "另存为我的模板"
+      : isNewDraft
+        ? "保存为新模板"
+        : "保存模板";
 
   return (
-    <header className="h-12 px-3 border-b border-[rgba(15,23,42,0.08)] bg-white flex items-center justify-between gap-2 shrink-0 select-none">
-      {/* Left: Return to workspace, Title, Status badges */}
-      <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+    <header className="relative z-20 h-12 shrink-0 bg-white border-b border-[rgba(15,23,42,0.08)] px-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={onReturnToWorkspace}
-          className={`${UI_BTN_SECONDARY_CLS} px-2.5 py-1.5 shrink-0`}
+          aria-label="返回工作区"
+          data-testid="studio-return-btn"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer shrink-0"
         >
-          <ArrowLeft className="w-3.5 h-3.5 text-[#475569]" strokeWidth={1.5} />
-          <span>返回工作区</span>
+          <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <span>返回</span>
         </button>
 
-        <div className="w-px h-4 bg-[rgba(15,23,42,0.08)] shrink-0" />
+        <div className="h-4 w-px bg-[rgba(15,23,42,0.08)] shrink-0" />
 
-        <div className="w-7 h-7 rounded-lg bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0">
-          <Layers className="w-4 h-4" strokeWidth={1.5} />
-        </div>
-
-        <h1
-          id="template-studio-title"
-          className="text-[14px] font-semibold tracking-[-0.01em] text-[#0F172A] whitespace-nowrap"
-        >
-          模板工作室
-        </h1>
+        <TemplateSwitcherPopover
+          currentLabel={switcherCurrentLabel}
+          customTemplates={customTemplates}
+          activeTemplateId={activeTemplateId}
+          entryIntent={entryIntent}
+          canSelectCurrentDoc={canSelectCurrentDoc}
+          currentDocTitle={currentDocTitle}
+          hasEmbeddedSnapshotOnly={hasEmbeddedSnapshotOnly}
+          embeddedSnapshotProfile={embeddedSnapshotProfile}
+          isDirtyDraft={isDirtyDraft}
+          onSelectCurrentDoc={onSelectCurrentDoc}
+          onSelectProfile={onSelectProfile}
+          onOpenLibraryManager={onOpenLibraryManager}
+        />
 
         <span
-          className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${statusBadge.className}`}
+          id="template-studio-title"
+          data-testid="studio-object-identity-pill"
+          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-slate-100 text-[11.5px] font-medium text-slate-700 truncate max-w-[240px]"
         >
-          {statusBadge.label}
+          {isNativeMaster && entryIntent !== "tune_active_doc" ? (
+            <Lock
+              className="w-3 h-3 text-amber-600 shrink-0"
+              aria-label="Word 原生母版壳体"
+            />
+          ) : null}
+          <span className="truncate">{objectIdentityLabel}</span>
         </span>
 
-        <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] whitespace-nowrap shrink-0">
-          {MODE_LABELS[studioMode]}
-        </span>
-
-        {hasFixedZoneLinkage && (
-          <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] whitespace-nowrap shrink-0">
-            含原生固定区
-          </span>
-        )}
-
-        {isDirtyDraft && (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] whitespace-nowrap shrink-0">
+        {isDirtyDraft ? (
+          <span
+            data-testid="studio-dirty-badge"
+            className="inline-flex items-center h-6 px-2 rounded-full bg-amber-50 border border-amber-200 text-[10.5px] font-medium text-amber-800 shrink-0"
+          >
             已修改
           </span>
-        )}
+        ) : null}
+
+        {hasFixedZoneLinkage ? (
+          <span
+            data-testid="style-studio-fixed-zone-linkage-notice"
+            className="inline-flex items-center h-6 px-2 rounded-full bg-blue-50 border border-blue-200 text-[10.5px] font-medium text-blue-800 shrink-0 whitespace-nowrap"
+          >
+            已联动 Word 原生固定区 共享样式
+          </span>
+        ) : null}
       </div>
 
-      {/* Right: Rails toggles, template tools, and context-aware CTAs */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          aria-label="切换模板列表"
-          aria-pressed={sidebarOpen}
-          title={sidebarOpen ? "收起左侧模板列表" : "展开左侧模板列表"}
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-            sidebarOpen
-              ? "bg-[#EFF6FF] text-[#1D4ED8]"
-              : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
-          }`}
-        >
-          <PanelLeft className="w-4 h-4" strokeWidth={1.5} />
-        </button>
+      <div className="flex items-center gap-2 shrink-0">
+        {entryIntent === "tune_active_doc" ? (
+          <>
+            <button
+              type="button"
+              onClick={onToggleCompareBefore}
+              aria-pressed={compareBeforeActive}
+              data-testid="studio-compare-before-btn"
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                compareBeforeActive
+                  ? "bg-blue-50 border-blue-200 text-blue-700"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <GitCompare className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>对比修改前</span>
+            </button>
 
-        <button
-          type="button"
-          disabled={importingDotx}
-          onClick={onImportDotx}
-          title="导入模板 (.odtpl/.dotx/.docx/.doc/.dot)"
-          className={`${UI_BTN_GHOST_CLS} px-2 py-1.5`}
-        >
-          {importingDotx ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-          ) : (
-            <FolderInput className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
-          )}
-          <span className="hidden xl:inline">导入模板</span>
-        </button>
+            <button
+              type="button"
+              onClick={onSwitchToMaster}
+              data-testid="studio-switch-to-master-btn"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+              <span>转入编辑模板母版</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={onPickExemplar}
+            data-testid="studio-attach-exemplar-btn"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileUp className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+            <span>{exemplarBtnLabel}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={onOpenWordExtractTab}
-          title="从 Word 范文提取版式与角色映射"
-          className={`${UI_BTN_SOFT_COBALT_CLS} px-2.5 py-1.5`}
-        >
-          <FileUp className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span className="hidden lg:inline">从 Word 范文提取</span>
-        </button>
+        <div ref={moreMenuContainerRef} className="relative">
+          <button
+            ref={moreTriggerRef}
+            type="button"
+            onClick={() => setMoreMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={moreMenuOpen}
+            aria-label="更多操作"
+            data-testid="studio-more-actions-btn"
+            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span>更多</span>
+            <MoreHorizontal className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+          </button>
 
-        <button
-          type="button"
-          onClick={onDuplicateDraft}
-          title="基于当前参数复制新建自定义模板"
-          className={`${UI_BTN_GHOST_CLS} px-2 py-1.5`}
-        >
-          <CopyPlus className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.5} />
-          <span className="hidden xl:inline">复制新建</span>
-        </button>
+          {moreMenuOpen ? (
+            <div
+              role="menu"
+              aria-label="更多模板操作"
+              data-testid="studio-more-actions-menu"
+              className="absolute right-0 top-full mt-1.5 z-[70] w-[210px] rounded-xl border border-slate-200/90 bg-white shadow-[0_18px_40px_-10px_rgba(15,23,42,0.22)] py-1.5 flex flex-col"
+            >
+              {entryIntent === "tune_active_doc" ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={primarySaveDisabled}
+                    onClick={() => runMoreAction(() => onOpenSaveWorkflow())}
+                    data-testid="studio-more-save-to-library"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5 text-slate-500" />
+                    <span>保存到模板库...</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onOpenLibraryManager)}
+                    data-testid="studio-more-library-manager"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <FolderCog className="w-3.5 h-3.5 text-slate-500" />
+                    <span>管理模板库</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onOpenLeakAuditInspect)}
+                    data-testid="studio-more-leak-audit"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
+                    <span>泄露检查</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onExportOdtpl)}
+                    data-testid="studio-more-export-odtpl"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-500" />
+                    <span>导出 .odtpl</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={importingDotx}
+                    onClick={() => runMoreAction(onImportDotx)}
+                    data-testid="studio-more-import-dotx"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{importingDotx ? "正在导入..." : "导入模板"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onDuplicateDraft)}
+                    data-testid="studio-more-duplicate-draft"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-500" />
+                    <span>复制新建</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onOpenLibraryManager)}
+                    data-testid="studio-more-library-manager"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <FolderCog className="w-3.5 h-3.5 text-slate-500" />
+                    <span>管理模板库</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runMoreAction(onOpenLeakAuditInspect)}
+                    data-testid="studio-more-leak-audit"
+                    className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
+                    <span>泄露检查</span>
+                  </button>
+                  {entryIntent !== "browse_builtin" ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={
+                        isBuiltinDraft || isNewDraft
+                          ? "请先保存至本机模板库后再导出 .odtpl 文件"
+                          : "导出 .odtpl 模板包"
+                      }
+                      onClick={() => runMoreAction(onExportOdtpl)}
+                      data-testid="studio-more-export-odtpl"
+                      className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      <span>导出 .odtpl</span>
+                    </button>
+                  ) : null}
+                  {isNativeMaster && onEditFixedZonesInWord ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => runMoreAction(onEditFixedZonesInWord)}
+                      data-testid="studio-more-edit-word-zones"
+                      title={
+                        hasFixedZoneLinkage
+                          ? "Word 原生模板的固定区已锁定，可在 Word 中编辑"
+                          : "在 Word 中编辑页眉页脚与固定区"
+                      }
+                      className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Columns2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>在 Word 中编辑固定区</span>
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
+        </div>
 
-        <button
-          type="button"
-          onClick={onOpenLeakAuditInspect}
-          title="保存或导出前检查固定区文本、大纲、图片与自定义属性"
-          className={`${UI_BTN_SECONDARY_CLS} px-2.5 py-1.5`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5 text-[#0E7A5F]" strokeWidth={1.5} />
-          <span className="hidden md:inline">泄露检查</span>
-        </button>
+        {entryIntent === "tune_active_doc" ? (
+          <>
+            <button
+              type="button"
+              disabled={primarySaveDisabled}
+              onClick={() => onOpenSaveWorkflow()}
+              data-testid="studio-save-template-changes-btn"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+              <span>保存模板变更...</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={onExportOdtpl}
-          title="检查隐私并导出独立 .odtpl 模板包"
-          className={`${UI_BTN_SECONDARY_CLS} px-2.5 py-1.5`}
-        >
-          <Download className="w-3.5 h-3.5 text-[#475569]" strokeWidth={1.5} />
-          <span className="hidden lg:inline">导出 .odtpl</span>
-        </button>
+            <button
+              type="button"
+              disabled={applyDisabled}
+              onClick={onApplyToCurrentDoc}
+              title={
+                hasStructuralChanges
+                  ? STRUCTURAL_LOCK_TOOLTIP
+                  : validationError ?? undefined
+              }
+              data-testid="studio-apply-doc-btn"
+              className={`${UI_BTN_PRIMARY_CLS} h-8 px-3 text-[12px] whitespace-nowrap`}
+            >
+              <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>仅应用到本文档</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={primarySaveDisabled}
+            onClick={onPrimarySaveTemplate}
+            title={validationError ?? undefined}
+            data-testid="studio-primary-save-btn"
+            className={`${UI_BTN_PRIMARY_CLS} h-8 px-3 text-[12px] whitespace-nowrap`}
+          >
+            <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>{primarySaveLabel}</span>
+          </button>
+        )}
 
         <button
           type="button"
           onClick={onToggleInspector}
-          aria-label="切换属性配置面板"
           aria-pressed={inspectorOpen}
-          title={inspectorOpen ? "收起右侧配置检查器" : "展开右侧配置检查器"}
-          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+          aria-label={inspectorOpen ? "收起样式检视器" : "展开样式检视器"}
+          data-testid="studio-toggle-inspector-btn"
+          className={`p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
             inspectorOpen
-              ? "bg-[#EFF6FF] text-[#1D4ED8]"
-              : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5]"
+              ? "bg-slate-100 border-slate-200 text-slate-800"
+              : "bg-white border-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           }`}
         >
           <PanelRight className="w-4 h-4" strokeWidth={1.5} />
         </button>
-
-        <div className="w-px h-4 bg-[rgba(15,23,42,0.08)] mx-0.5 shrink-0" />
-
-        {showTuneActiveActions ? (
-          <>
-            {!hasStructuralChanges && (
-              <button
-                type="button"
-                disabled={savingTemplate || validationError !== null}
-                onClick={() => onOpenSaveWorkflow("save_only")}
-                className={`${UI_BTN_SECONDARY_CLS} px-3 py-1.5`}
-              >
-                <span>保存到模板库...</span>
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={
-                savingTemplate ||
-                validationError !== null ||
-                hasStructuralChanges
-              }
-              title={
-                hasStructuralChanges
-                  ? STRUCTURAL_LOCK_TOOLTIP
-                  : "仅将局部样式调整应用到当前文档"
-              }
-              onClick={onApplyToCurrentDoc}
-              className={`${
-                hasStructuralChanges ? UI_BTN_SECONDARY_CLS : UI_BTN_COBALT_CLS
-              } px-3.5 py-1.5`}
-            >
-              <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>应用到当前文档</span>
-            </button>
-            {hasStructuralChanges && (
-              <button
-                type="button"
-                disabled={savingTemplate || validationError !== null}
-                onClick={() => onOpenSaveWorkflow("save_only")}
-                className={`${UI_BTN_COBALT_CLS} px-3.5 py-1.5`}
-              >
-                {savingTemplate && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                )}
-                <span>保存模板变更...</span>
-              </button>
-            )}
-          </>
-        ) : (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={savingTemplate || validationError !== null}
-              onClick={() => onOpenSaveWorkflow("save_only")}
-              className={`${UI_BTN_SECONDARY_CLS} px-3 py-1.5`}
-            >
-              <span>{isBuiltinDraft ? "另存为新模板" : "仅保存模板"}</span>
-            </button>
-            <button
-              type="button"
-              disabled={savingTemplate || validationError !== null}
-              onClick={() => onOpenSaveWorkflow("save_and_create_od")}
-              className={`${UI_BTN_COBALT_CLS} px-4 py-1.5`}
-            >
-              {savingTemplate ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-              ) : (
-                <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-              )}
-              <span>保存模板并新建文档</span>
-            </button>
-          </div>
-        )}
       </div>
     </header>
   );

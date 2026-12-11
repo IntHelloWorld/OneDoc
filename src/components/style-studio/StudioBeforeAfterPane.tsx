@@ -1,0 +1,435 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { DocBlock, DocDocument } from "../../types/document";
+import type { StyleProfile } from "../../types/style";
+import { assertNever } from "../../lib/assertNever";
+import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
+import { isTauriRuntime } from "../../lib/tauri/runtime";
+import { PdfJsSurface } from "../pdf/PdfJsSurface";
+import { useStudioTruthPreview } from "./useStudioTruthPreview";
+
+export interface StudioBeforeAfterPaneProps {
+  leftLabel: string;
+  rightLabel: string;
+  previewDoc: DocDocument;
+  beforeStyle: StyleProfile;
+  afterStyle: StyleProfile;
+  odPath?: string | null;
+  workspacePath?: string | null;
+  nativeTemplateId?: string;
+  nativeShellHash?: string;
+  headingNumberingMode?: string;
+  docIdentityKey: string;
+  initialAnchorBlockId?: string | null;
+}
+
+function renderHtmlBlockPreview(
+  block: DocBlock,
+  style: StyleProfile
+): ReactNode {
+  const { body, h1, h2, h3, h4 } = style.typography;
+  switch (block.type) {
+    case "title":
+      return (
+        <div
+          key={block.id}
+          data-block-id={block.id}
+          className="font-bold text-slate-900 mb-2"
+          style={{
+            fontFamily: `${style.typography.title.fontZh}, ${style.typography.title.fontEn}, sans-serif`,
+            fontSize: `${style.typography.title.sizePt}pt`,
+            color: style.typography.title.color,
+          }}
+        >
+          {block.text}
+        </div>
+      );
+    case "subtitle":
+      return (
+        <div
+          key={block.id}
+          data-block-id={block.id}
+          className="text-slate-600 mb-2"
+          style={{
+            fontFamily: `${style.typography.subtitle.fontZh}, ${style.typography.subtitle.fontEn}, sans-serif`,
+            fontSize: `${style.typography.subtitle.sizePt}pt`,
+            color: style.typography.subtitle.color,
+          }}
+        >
+          {block.text}
+        </div>
+      );
+    case "heading": {
+      const spec =
+        block.level === 1
+          ? h1
+          : block.level === 2
+            ? h2
+            : block.level === 3
+              ? h3
+              : h4;
+      return (
+        <div
+          key={block.id}
+          data-block-id={block.id}
+          className="font-semibold mt-3 mb-1.5"
+          style={{
+            fontFamily: `${spec.fontZh}, ${spec.fontEn}, sans-serif`,
+            fontSize: `${Math.min(20, spec.sizePt)}pt`,
+            color: spec.color,
+          }}
+        >
+          {block.numPrefix ? `${block.numPrefix} ` : ""}
+          {block.text}
+        </div>
+      );
+    }
+    case "paragraph":
+      return (
+        <p
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 leading-relaxed"
+          style={{
+            fontFamily: `${body.fontZh}, ${body.fontEn}, serif`,
+            fontSize: `${body.sizePt}pt`,
+            color: body.color,
+          }}
+        >
+          {block.runs.map((run) => run.text).join("")}
+        </p>
+      );
+    case "list":
+      return (
+        <ul
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 pl-5 list-disc space-y-1"
+          style={{
+            fontFamily: `${body.fontZh}, ${body.fontEn}, serif`,
+            fontSize: `${body.sizePt}pt`,
+            color: body.color,
+          }}
+        >
+          {block.items.map((item, idx) => (
+            <li key={`${block.id}_${idx}`}>
+              {item.map((run) => run.text).join("")}
+            </li>
+          ))}
+        </ul>
+      );
+    case "quote":
+      return (
+        <blockquote
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 pl-3 border-l-2 border-slate-300 text-slate-600 text-[12px]"
+        >
+          {block.text}
+        </blockquote>
+      );
+    case "code_block":
+      return (
+        <pre
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 p-2.5 rounded bg-slate-100 text-[11px] font-mono text-slate-800 overflow-x-auto"
+        >
+          {block.code}
+        </pre>
+      );
+    case "table":
+      return (
+        <div key={block.id} data-block-id={block.id} className="mb-2 overflow-x-auto">
+          <table className="w-full border-collapse text-[11px]">
+            <thead>
+              <tr>
+                {block.headers.map((header, idx) => (
+                  <th
+                    key={`${block.id}_h_${idx}`}
+                    className="border border-slate-300 px-2 py-1 text-left font-semibold"
+                    style={{
+                      backgroundColor: style.table.headerBg,
+                      color: style.table.headerTextColor,
+                    }}
+                  >
+                    {header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.slice(0, 4).map((row, rIdx) => (
+                <tr key={`${block.id}_r_${rIdx}`}>
+                  {row.map((cell, cIdx) => (
+                    <td
+                      key={`${block.id}_c_${rIdx}_${cIdx}`}
+                      className="border border-slate-200 px-2 py-1 text-slate-700"
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case "image":
+      return (
+        <div
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 rounded border border-dashed border-slate-300 px-3 py-2 text-[11px] text-slate-500"
+        >
+          {block.caption || block.alt || "图片区块"}
+        </div>
+      );
+    case "toc":
+      return (
+        <div
+          key={block.id}
+          data-block-id={block.id}
+          className="mb-2 rounded bg-slate-50 px-3 py-2 text-[11px] text-slate-600"
+        >
+          {block.title || "目录"}
+        </div>
+      );
+    case "section_break":
+    case "divider":
+    case "page_break":
+      return (
+        <hr
+          key={block.id}
+          data-block-id={block.id}
+          className="my-2 border-slate-200"
+        />
+      );
+    default:
+      return assertNever(block, "renderHtmlBlockPreview");
+  }
+}
+
+interface CompareColumnProps {
+  label: string;
+  resetKey: string;
+  testId: string;
+  previewDoc: DocDocument;
+  style: StyleProfile;
+  preview: ReturnType<typeof useStudioTruthPreview>;
+}
+
+function CompareColumn({
+  label,
+  resetKey,
+  testId,
+  previewDoc,
+  style,
+  preview,
+}: CompareColumnProps) {
+  const showPdf = isTauriRuntime() && preview.effectiveMode === "truth" && Boolean(preview.pdfPath);
+
+  return (
+    <div
+      data-testid={testId}
+      className="flex-1 min-w-0 flex flex-col border border-slate-200/90 rounded-xl bg-white overflow-hidden"
+    >
+      <div className="h-9 px-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
+        <span className="text-[12px] font-medium text-slate-800 truncate">{label}</span>
+        <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+          {preview.updating
+            ? "正在更新"
+            : preview.pagesCount > 0
+              ? `${preview.currentPage} / ${preview.pagesCount} 页`
+              : style.name}
+        </span>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-auto bg-[#F1F5F9]/70 p-4">
+        {showPdf ? (
+          <PdfJsSurface
+            ref={preview.pdfSurfaceRef}
+            pdfPath={preview.pdfPath}
+            resetKey={resetKey}
+            reloadNonce={preview.pdfVisualNonce}
+            visible={true}
+            scaleMode={preview.truthScaleMode}
+            fitWidthNonce={preview.fitWidthNonce}
+            layoutMapBlockIds={preview.layoutMapBlockIds}
+            externalLayoutMap={false}
+            onFirstVisualReady={preview.handleFirstVisualReady}
+            onScaleChange={preview.setMeasuredPdfScale}
+            onPagesCountChange={preview.setPagesCount}
+            onCurrentPageChange={preview.setCurrentPage}
+            onLoadStateChange={preview.handlePdfLoadStateChange}
+          />
+        ) : (
+          <div
+            ref={preview.approxHostRef}
+            className="mx-auto max-w-[680px] rounded-lg border border-slate-200 bg-white shadow-sm px-8 py-7"
+          >
+            {previewDoc.blocks.map((block) => renderHtmlBlockPreview(block, style))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function StudioBeforeAfterPane({
+  leftLabel,
+  rightLabel,
+  previewDoc,
+  beforeStyle,
+  afterStyle,
+  odPath,
+  workspacePath,
+  nativeTemplateId,
+  nativeShellHash,
+  headingNumberingMode,
+  docIdentityKey,
+  initialAnchorBlockId,
+}: StudioBeforeAfterPaneProps) {
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1440
+  );
+  const [activeSide, setActiveSide] = useState<"a" | "b">("b");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const compactSingleMode = isCompactDualViewport(viewportWidth);
+
+  const docBlocksKey = useMemo(
+    () => JSON.stringify(previewDoc.blocks),
+    [previewDoc.blocks]
+  );
+  const beforeTargetCacheKey = useMemo(
+    () =>
+      `studio-before:${docIdentityKey}:${nativeShellHash ?? "pure"}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(beforeStyle)}:${docBlocksKey}`,
+    [
+      docIdentityKey,
+      nativeShellHash,
+      odPath,
+      headingNumberingMode,
+      beforeStyle,
+      docBlocksKey,
+    ]
+  );
+  const afterTargetCacheKey = useMemo(
+    () =>
+      `studio-after:${docIdentityKey}:${nativeShellHash ?? "pure"}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(afterStyle)}:${docBlocksKey}`,
+    [
+      docIdentityKey,
+      nativeShellHash,
+      odPath,
+      headingNumberingMode,
+      afterStyle,
+      docBlocksKey,
+    ]
+  );
+
+  const beforePreview = useStudioTruthPreview({
+    previewDoc,
+    effectiveDraft: beforeStyle,
+    nativeTemplateId,
+    nativeShellHash,
+    odPath,
+    workspacePath,
+    headingNumberingMode,
+    targetCacheKey: beforeTargetCacheKey,
+    docIdentityKey,
+    docKey: "studio-preview-before",
+    suspended: compactSingleMode && activeSide !== "a",
+  });
+
+  const afterPreview = useStudioTruthPreview({
+    previewDoc,
+    effectiveDraft: afterStyle,
+    nativeTemplateId,
+    nativeShellHash,
+    odPath,
+    workspacePath,
+    headingNumberingMode,
+    targetCacheKey: afterTargetCacheKey,
+    docIdentityKey,
+    docKey: "studio-preview",
+    initialAnchorBlockId,
+    suspended: compactSingleMode && activeSide !== "b",
+  });
+
+  return (
+    <div
+      data-testid="studio-before-after-pane"
+      className="flex-1 min-h-0 flex flex-col gap-2.5 p-3 bg-[#F4F6F9]"
+    >
+      {compactSingleMode ? (
+        <div
+          data-testid="studio-before-after-toggle-bar"
+          className="flex items-center justify-between gap-2 px-1 shrink-0"
+        >
+          <span className="text-[11px] text-slate-500">
+            窄屏切换对照 (视口小于 1280px)
+          </span>
+          <div
+            data-testid="studio-before-after-toggle-btn"
+            className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveSide("a")}
+              aria-pressed={activeSide === "a"}
+              data-testid="studio-before-after-tab-a"
+              className={`h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                activeSide === "a"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {leftLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSide("b")}
+              aria-pressed={activeSide === "b"}
+              data-testid="studio-before-after-tab-b"
+              className={`h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                activeSide === "b"
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {rightLabel}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex-1 min-h-0 flex gap-3">
+        {!compactSingleMode || activeSide === "a" ? (
+          <CompareColumn
+            label={leftLabel}
+            resetKey={`${docIdentityKey}::before`}
+            testId="studio-before-after-col-a"
+            previewDoc={previewDoc}
+            style={beforeStyle}
+            preview={beforePreview}
+          />
+        ) : null}
+        {!compactSingleMode || activeSide === "b" ? (
+          <CompareColumn
+            label={rightLabel}
+            resetKey={`${docIdentityKey}::after`}
+            testId="studio-before-after-col-b"
+            previewDoc={previewDoc}
+            style={afterStyle}
+            preview={afterPreview}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
