@@ -2,7 +2,7 @@
 
 - **主任务 ID**：`E11`
 - **所属里程碑**：M3（Style Studio Refactor Phase 2）
-- **前置依赖**：[E10](../E10-style-studio-shell-and-style-claim/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
+- **前置依赖**：[E10](../../archive/2026-12-E10-style-studio-shell-and-style-claim/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 - **视觉定稿参考**：`.stitch/designs/05-studio-ab-zoning-fields.png`、`.stitch/designs/06-studio-expanded-rail-global-styles.png`
 
 ---
