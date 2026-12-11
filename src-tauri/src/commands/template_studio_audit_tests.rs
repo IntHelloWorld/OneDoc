@@ -3,9 +3,14 @@ use super::{
     build_rich_three_section_dotx, build_zip_bytes, default_save_req, empty_audit_req,
     import_raw_dotx_to_library,
 };
+use crate::commands::template_studio_export::{
+    audit_dotx_template_leak_inner, export_odtpl_template_inner,
+};
+use crate::docx_compiler;
 use crate::models::{
     DocBlock, DocDocument, DocxBodyStructureReport, DocxCutBoundary, SharedStyleSplitInfo,
-    StudioZoneSelection, TemplateHeaderFooterLockInfo, TemplateLeakCustomPropItem,
+    StudioZoneSelection, TemplateHeaderFooterLockInfo, TemplateLeakAuditReport,
+    TemplateLeakAuditRequest, TemplateLeakCustomPropItem, TemplateLeakDocPropItem,
     TemplateLeakHeadingItem, TemplateLeakImageItem, TemplateLeakTextItem,
     TemplateSanitizationNotice, TemplateSkeleton, TemplateSlotKind, TextRun,
 };
@@ -346,6 +351,11 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
                 part: None,
             }],
             header_footer_lock: TemplateHeaderFooterLockInfo::default(),
+            doc_props_items: vec![TemplateLeakDocPropItem {
+                part: "docProps/core.xml".to_string(),
+                key: "creator".to_string(),
+                value: "OneDoc".to_string(),
+            }],
         })
         .unwrap(),
         serde_json::to_string(&SharedStyleSplitInfo {
@@ -478,4 +488,152 @@ fn save_studio_template_with_source_file_and_user_top_level_range_preserves_zone
     assert_eq!(slot_meta.kind, TemplateSlotKind::UserSelectedRange);
     assert!(slot_meta.has_prefix);
     assert!(slot_meta.has_suffix);
+}
+
+#[test]
+fn net_odtpl_audit_excludes_body_false_positives_and_strips_metadata_on_export() {
+    let dir = TempTestDir::new("net_odtpl_export_audit");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    // 1. Built-in clean template reports 0 items across all categories in net-package audit
+    let builtin_report = audit_dotx_template_leak_inner(
+        &templates_dir,
+        TemplateLeakAuditRequest {
+            template_id: Some("gov-gbt9704".to_string()),
+            net_package: Some(true),
+            ..empty_audit_req()
+        },
+    )
+    .unwrap();
+    assert!(builtin_report.fixed_zone_texts.is_empty());
+    assert!(builtin_report.embedded_images.is_empty());
+    assert!(builtin_report.doc_props_items.is_empty());
+    assert!(builtin_report.custom_properties.is_empty());
+
+    // 2. StyleOnly net-.odtpl from a .docx with sensitive body text, body image, and docProps
+    let src_docx = dir.path().join("body_and_props.docx");
+    let doc_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<w:body>"#,
+        r#"<w:p><w:r><w:t>Excluded Secret Body Paragraph</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:drawing><w:blip r:embed="rIdBodyImg"/></w:drawing></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#,
+        r#"</w:body></w:document>"#
+    );
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdBodyImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/body_img.png"/></Relationships>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
+    let core_xml = r#"<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Author Leak</dc:creator><cp:lastModifiedBy>Editor Leak</cp:lastModifiedBy></cp:coreProperties>"#;
+    let app_xml = r#"<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Leak Corp</Company><Manager>Mgr Leak</Manager></Properties>"#;
+    let custom_xml = r#"<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Classification"><vt:lpwstr>Internal Only</vt:lpwstr></property></Properties>"#;
+    let docx_bytes = build_zip_bytes(&[
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels.as_bytes()),
+        ("word/document.xml", doc_xml.as_bytes()),
+        ("word/styles.xml", styles_xml.as_bytes()),
+        ("word/media/body_img.png", super::MINIMAL_2X2_PNG),
+        ("docProps/core.xml", core_xml.as_bytes()),
+        ("docProps/app.xml", app_xml.as_bytes()),
+        ("docProps/custom.xml", custom_xml.as_bytes()),
+    ]);
+    fs::write(&src_docx, &docx_bytes).unwrap();
+
+    let net_audit = audit_dotx_template_leak_inner(
+        &templates_dir,
+        TemplateLeakAuditRequest {
+            source_file_path: Some(src_docx.to_string_lossy().to_string()),
+            zone_selection: Some(StudioZoneSelection::StyleOnly),
+            net_package: Some(true),
+            ..empty_audit_req()
+        },
+    )
+    .unwrap();
+    assert!(
+        net_audit.fixed_zone_texts.is_empty(),
+        "excluded body text must never cause fixed-zone false positives"
+    );
+    assert!(
+        net_audit.embedded_images.is_empty(),
+        "body-only image must be pruned from net StyleOnly .odtpl"
+    );
+    assert!(net_audit
+        .doc_props_items
+        .iter()
+        .any(|item| item.key == "creator" && item.value == "Author Leak"));
+    assert!(net_audit
+        .doc_props_items
+        .iter()
+        .any(|item| item.key == "Company" && item.value == "Leak Corp"));
+    assert!(net_audit
+        .doc_props_items
+        .iter()
+        .any(|item| item.key == "Classification" && item.value == "Internal Only"));
+
+    // Same StyleOnly net-.odtpl with strip_metadata=true has zero items across every category
+    let clean_net_audit = audit_dotx_template_leak_inner(
+        &templates_dir,
+        TemplateLeakAuditRequest {
+            source_file_path: Some(src_docx.to_string_lossy().to_string()),
+            zone_selection: Some(StudioZoneSelection::StyleOnly),
+            net_package: Some(true),
+            strip_metadata: Some(true),
+            ..empty_audit_req()
+        },
+    )
+    .unwrap();
+    assert!(clean_net_audit.fixed_zone_texts.is_empty());
+    assert!(clean_net_audit.embedded_images.is_empty());
+    assert!(clean_net_audit.doc_props_items.is_empty());
+
+    // 3. Custom saved template carrying docProps metadata: audit detects it; export with strip_metadata strips it cleanly
+    let saved = save_studio_template_inner(
+        &templates_dir,
+        default_save_req(None, None, "带属性母版", preset_gov_gbt9704()),
+    )
+    .unwrap();
+    let orig_dotx = template_pkg::load_dotx_bytes(&templates_dir, &saved.entry.id)
+        .unwrap()
+        .unwrap();
+    let with_meta = template_pkg::preserve_doc_props_into_odtpl(&orig_dotx, &docx_bytes).unwrap();
+    fs::write(
+        templates_dir.join(format!("{}.dotx", saved.entry.id)),
+        &with_meta,
+    )
+    .unwrap();
+
+    let rev_with_meta = template_pkg::compute_template_revision(&with_meta);
+    let pre_export_audit = audit_dotx_template_leak_inner(
+        &templates_dir,
+        TemplateLeakAuditRequest {
+            template_id: Some(saved.entry.id.clone()),
+            expected_revision: Some(rev_with_meta.clone()),
+            net_package: Some(true),
+            ..empty_audit_req()
+        },
+    )
+    .unwrap();
+    assert!(pre_export_audit
+        .doc_props_items
+        .iter()
+        .any(|d| d.key == "creator"));
+
+    let out_stripped = dir.path().join("stripped_export.odtpl");
+    export_odtpl_template_inner(
+        &templates_dir,
+        &saved.entry.id,
+        &out_stripped.to_string_lossy(),
+        Some(&rev_with_meta),
+        Some(&saved.entry.profile),
+        Some(true),
+    )
+    .unwrap();
+    let exported_bytes = fs::read(&out_stripped).unwrap();
+    template_pkg::validate_managed_odtpl_bytes(&exported_bytes).unwrap();
+    let exported_audit = template_pkg::scan_odtpl_bytes_leak_audit(&exported_bytes, None).unwrap();
+    assert!(exported_audit.doc_props_items.is_empty());
+    assert!(exported_audit.custom_properties.is_empty());
 }

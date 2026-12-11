@@ -614,6 +614,9 @@ export function createTemplateEditActions(
           ...(params.profileOverride !== undefined
             ? { profileOverride: params.profileOverride }
             : {}),
+          ...(params.stripMetadata !== undefined
+            ? { stripMetadata: params.stripMetadata }
+            : {}),
         });
         get().showToast("success", `已导出 .odtpl 模板包：${savedPath}`);
         return savedPath;

@@ -15,10 +15,24 @@ import type {
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
   StyleProfile,
+  TemplateLeakAuditReport,
+  TemplateSkeleton,
   TemplateSnippet,
 } from "../../types/style";
-import { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
+import {
+  STRUCTURAL_LOCK_TOOLTIP,
+  summarizeExportLeakRisks,
+} from "./styleStudioHelpers";
 import { buildDuplicatedDraftProfile } from "./studioDraftInit";
+
+export interface ExportOdtplTarget {
+  templateId: string;
+  defaultName: string;
+  expectedRevision?: string;
+  expectedShellHash?: string;
+  profileOverride?: StyleProfile;
+  draftSkeleton?: TemplateSkeleton;
+}
 
 export interface UseStyleStudioActionsParams {
   baseTemplate: StyleProfile;
@@ -52,7 +66,11 @@ export interface UseStyleStudioActionsParams {
   draftSkeletonBlocks: DocBlock[];
   draftSnippets: TemplateSnippet[];
   draftRoleMap?: DotxRoleMap;
-  onRequestLeakAudit: (intent: "inspect" | "save" | "export") => void;
+  onOpenModeBConfirm: () => void;
+  onOpenExportLeakAudit: (
+    target: ExportOdtplTarget,
+    initialReport: TemplateLeakAuditReport
+  ) => void;
   onSavedStudioTemplate: (result: StudioTemplateSaveResult) => void;
   onRenamedActiveTemplate?: (nextName: string, savedEntry: DotxTemplateEntry) => void;
   syncModalDraftSelection: (
@@ -93,7 +111,9 @@ export function useStyleStudioActions({
   setPendingSubmitAction,
   hasStructuralChanges,
   matchedDraftNativeTemplate,
-  onRequestLeakAudit,
+  draftSkeletonBlocks,
+  onOpenModeBConfirm,
+  onOpenExportLeakAudit,
   onSavedStudioTemplate,
   onRenamedActiveTemplate,
   syncModalDraftSelection,
@@ -112,12 +132,16 @@ export function useStyleStudioActions({
   const exportStudioOdtplTemplate = useAppStore(
     (s) => s.exportStudioOdtplTemplate
   );
+  const auditStudioTemplateLeak = useAppStore(
+    (s) => s.auditStudioTemplateLeak
+  );
   const initInstalledStyles = useAppStore((s) => s.initInstalledStyles);
   const updateDocument = useAppStore((s) => s.updateDocument);
   const showToast = useAppStore((s) => s.showToast);
 
   const [importingDotx, setImportingDotx] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
+  const [exportingOdtpl, setExportingOdtpl] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [savePostAction, setSavePostAction] = useState<
     "save_only" | "save_and_create_od"
@@ -300,10 +324,10 @@ export function useStyleStudioActions({
       return;
     }
 
-    // Save template workflow passes through mandatory Leak Audit -> Mode B Confirm.
+    // Local template saves execute silently without opening the export-only leak audit modal.
     setSavePostAction(postSaveAction);
     getSanitizedDraft();
-    onRequestLeakAudit("save");
+    onOpenModeBConfirm();
   };
 
   const handleConfirmDialogDecision = (mode: "apply" | "skip") => {
@@ -315,7 +339,7 @@ export function useStyleStudioActions({
       setConfirmModalOpen(false);
       setPendingSubmitAction(null);
       getSanitizedDraft();
-      onRequestLeakAudit("save");
+      onOpenModeBConfirm();
     }
   };
 
@@ -360,26 +384,88 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestExportOdtpl = () => {
+  const executeExportOdtpl = async (
+    target?: ExportOdtplTarget,
+    stripMetadata = false
+  ) => {
+    const resolved = target ?? {
+      templateId: draft.id,
+      defaultName: draft.name,
+      ...(matchedDraftNativeTemplate?.templateRevision
+        ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
+        : {}),
+      profileOverride: getSanitizedDraft(),
+    };
+    return exportStudioOdtplTemplate({
+      templateId: resolved.templateId,
+      defaultName: resolved.defaultName,
+      ...(resolved.expectedRevision
+        ? { expectedRevision: resolved.expectedRevision }
+        : {}),
+      ...(resolved.profileOverride
+        ? { profileOverride: resolved.profileOverride }
+        : {}),
+      stripMetadata,
+    });
+  };
+
+  const auditAndExportOdtplTarget = async (
+    target: ExportOdtplTarget
+  ): Promise<string | null> => {
+    if (exportingOdtpl) return null;
+    setExportingOdtpl(true);
+    try {
+      const report = await auditStudioTemplateLeak({
+        templateId: target.templateId,
+        ...(target.expectedShellHash
+          ? { expectedShellHash: target.expectedShellHash }
+          : {}),
+        ...(target.expectedRevision
+          ? { expectedRevision: target.expectedRevision }
+          : {}),
+        ...(target.draftSkeleton
+          ? { draftSkeleton: target.draftSkeleton }
+          : {}),
+        ...(target.profileOverride
+          ? { profileOverride: target.profileOverride }
+          : {}),
+        netPackage: true,
+      });
+      if (!report) return null;
+      if (summarizeExportLeakRisks(report).totalRisks === 0) {
+        return executeExportOdtpl(target, false);
+      }
+      onOpenExportLeakAudit(target, report);
+      return null;
+    } finally {
+      setExportingOdtpl(false);
+    }
+  };
+
+  const requestExportOdtpl = async () => {
     if (isNewDraft || isBuiltinDraft || !draft.id) {
       showToast("info", "请先将模板保存至本机模板库后再导出 .odtpl 文件");
-      return;
+      return null;
     }
     if (validationError) {
       showToast("error", `模板样式校验失败：${validationError}`);
-      return;
+      return null;
     }
-    getSanitizedDraft();
-    onRequestLeakAudit("export");
-  };
-
-  const executeExportOdtpl = async () => {
     const effectiveDraft = getSanitizedDraft();
-    return exportStudioOdtplTemplate({
+    const headingBlocks = draftSkeletonBlocks.filter(
+      (b) => b.type === "heading"
+    );
+    return auditAndExportOdtplTarget({
       templateId: effectiveDraft.id,
       defaultName: effectiveDraft.name,
       ...(matchedDraftNativeTemplate?.templateRevision
         ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
+        : {}),
+      ...(matchedDraftNativeTemplate?.shellHash
+        ? { expectedShellHash: matchedDraftNativeTemplate.shellHash }
+        : {}),
+      ...(headingBlocks.length > 0
+        ? { draftSkeleton: { version: 1, blocks: headingBlocks } }
         : {}),
       profileOverride: effectiveDraft,
     });
@@ -472,10 +558,14 @@ export function useStyleStudioActions({
   };
 
   const handleExportLibraryEntryOdtpl = async (entry: DotxTemplateEntry) => {
-    return exportStudioOdtplTemplate({
+    return auditAndExportOdtplTarget({
       templateId: entry.id,
       defaultName: entry.name || entry.profile.name,
-      ...(entry.templateRevision ? { expectedRevision: entry.templateRevision } : {}),
+      ...(entry.templateRevision
+        ? { expectedRevision: entry.templateRevision }
+        : {}),
+      ...(entry.shellHash ? { expectedShellHash: entry.shellHash } : {}),
+      ...(entry.skeleton ? { draftSkeleton: entry.skeleton } : {}),
       profileOverride: entry.profile,
     });
   };

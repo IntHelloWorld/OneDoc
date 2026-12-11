@@ -370,24 +370,20 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     render(
       <TemplateLeakAuditModal
         open={true}
-        intent="save"
+        intent="inspect"
         templateId="tpl-custom-1"
         draftSkeletonBlocks={skeleton}
         hasNativeTemplate={true}
         onUpdateSkeletonBlocks={onUpdateSkel}
         onEditFixedZonesInWord={vi.fn()}
-        onClose={vi.fn()}
-        onProceed={onProceed}
+        onClose={onProceed}
+        onProceed={vi.fn()}
       />
     );
 
     await waitFor(() => {
       expect(screen.getByText("XX集团机密")).toBeTruthy();
     });
-    const proceedBtn = screen.getByRole("button", {
-      name: "确认并保存",
-    }) as HTMLButtonElement;
-    expect(proceedBtn.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "泛化" }));
     expect(onUpdateSkel).toHaveBeenCalledTimes(1);
@@ -395,9 +391,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     fireEvent.click(screen.getByLabelText("删除章节 2026年XX客户项目汇报"));
     expect(onUpdateSkel).toHaveBeenLastCalledWith([]);
 
-    fireEvent.click(screen.getByRole("checkbox"));
-    expect(proceedBtn.disabled).toBe(false);
-    fireEvent.click(proceedBtn);
+    fireEvent.click(screen.getByRole("button", { name: "关闭审查" }));
     expect(onProceed).toHaveBeenCalledTimes(1);
   });
 
@@ -591,17 +585,9 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
 
     render(<TemplateStudioOverlay />);
     fireEvent.click(screen.getByTestId("studio-save-template-changes-btn"));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
-      ).toBeTruthy();
-    });
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
+    expect(screen.queryByTestId("template-leak-audit-modal")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认保存" }));
     await waitFor(() => {
       expect(commitMock.mock.calls[0][0].expectedRevision).toBe("rev-2");
       expect(
@@ -615,16 +601,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     });
 
     fireEvent.click(screen.getByTestId("studio-save-template-changes-btn"));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
-      ).toBeTruthy();
-    });
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: /我已核对以上固定区文本/ })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认保存" }));
     await waitFor(() => {
       expect(commitMock.mock.calls[1][0].expectedRevision).toBe("rev-3");
     });
@@ -665,15 +642,8 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     expect(screen.queryByRole("button", { name: "插入文档" })).toBeNull();
 
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
-    const leakDialog = await screen.findByRole("dialog");
-    const leakCheck = Array.from(
-      leakDialog.querySelectorAll('input[type="checkbox"]')
-    )[0] as HTMLInputElement;
-    expect(leakCheck).toBeTruthy();
-    fireEvent.click(leakCheck);
-    fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
-    const upgradeCb = screen
-      .getByText("同时升级当前文档")
+    expect(screen.queryByTestId("template-leak-audit-modal")).toBeNull();
+    const upgradeCb = (await screen.findByText("同时升级当前文档"))
       .closest("label")
       ?.querySelector("input") as HTMLInputElement;
     expect(upgradeCb.disabled).toBe(true);

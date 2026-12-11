@@ -428,9 +428,11 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       ).toBe(false)
     );
     fireEvent.click(within(modal).getByTestId("studio-library-export-tpl-a"));
-    expect(exportMock).toHaveBeenCalledWith(
-      expect.objectContaining({ templateId: "tpl-a" })
-    );
+    await waitFor(() => {
+      expect(exportMock).toHaveBeenCalledWith(
+        expect.objectContaining({ templateId: "tpl-a" })
+      );
+    });
 
     // Duplicate
     fireEvent.click(within(modal).getByTestId("studio-library-duplicate-tpl-b"));
@@ -499,16 +501,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       "自动过滤正文与图片等非标题区块"
     );
 
-    // Saving preserves existing snippets pass-through without snippet editor UI
+    // Saving silently routes to Mode B Confirm without opening leak audit modal and preserves snippets
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
-    const leakDialog = await screen.findByRole("dialog");
-    const leakCb = leakDialog.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
-    if (leakCb && !leakCb.checked) fireEvent.click(leakCb);
-    const confirmAuditBtn = (await within(leakDialog).findByRole("button", {
-      name: "确认并保存",
-    })) as HTMLButtonElement;
-    await waitFor(() => expect(confirmAuditBtn.disabled).toBe(false));
-    fireEvent.click(confirmAuditBtn);
+    expect(screen.queryByTestId("template-leak-audit-modal")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(commitMock).toHaveBeenCalledTimes(1));
     expect(commitMock.mock.calls[0]?.[0]?.snippets).toHaveLength(1);

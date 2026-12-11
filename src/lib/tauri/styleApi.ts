@@ -206,6 +206,7 @@ export async function exportOdtplTemplate(params: {
   outputPath: string;
   expectedRevision?: string;
   profileOverride?: StyleProfile;
+  stripMetadata?: boolean;
 }): Promise<string> {
   return invoke<string>("export_odtpl_template", {
     templateId: params.templateId,
@@ -215,6 +216,9 @@ export async function exportOdtplTemplate(params: {
       : {}),
     ...(params.profileOverride !== undefined
       ? { profileOverride: params.profileOverride }
+      : {}),
+    ...(params.stripMetadata !== undefined
+      ? { stripMetadata: params.stripMetadata }
       : {}),
   });
 }

@@ -6,5 +6,6 @@ pub mod render;
 pub mod style;
 pub mod template_ops;
 pub mod template_studio;
+pub mod template_studio_export;
 pub mod template_studio_fields;
 pub mod workspace;

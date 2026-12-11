@@ -1,7 +1,6 @@
 use super::*;
-use crate::commands::template_studio::{
-    audit_dotx_template_leak_with_override_inner, save_studio_template_with_override_inner,
-};
+use crate::commands::template_studio::save_studio_template_with_override_inner;
+use crate::commands::template_studio_export::audit_dotx_template_leak_with_override_inner;
 use crate::models::{
     DocBlock, DocDocument, FixedZoneAltBranch, FixedZoneFieldRewriteOp,
     OpenStudioDraftSessionRequest, StudioTemplateSaveRequest, TemplateLeakAuditRequest, TextRun,
@@ -209,6 +208,7 @@ fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_
             expected_revision: None,
             draft_skeleton: None,
             zone_selection: None,
+            ..Default::default()
         },
         Some(ov_shell.clone()),
     )

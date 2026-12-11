@@ -1,4 +1,6 @@
 use super::body_sanitize::collect_referenced_rids_ns;
+use super::doc_props::scan_foreign_custom_doc_props;
+use super::package::validate_managed_odtpl_bytes;
 use super::sanitizer::SanitizedDotxShell;
 use super::xml_sanitize::parse_field_instruction;
 use crate::common::image::{parse_image_dimensions, sniff_image_format};
@@ -6,7 +8,7 @@ use crate::common::xml::{attr_val, local_name_str};
 use crate::common::zip_guard::resolve_ooxml_target;
 use crate::models::{
     DocBlock, TemplateHeaderFooterLockInfo, TemplateLeakAuditReport, TemplateLeakCustomPropItem,
-    TemplateLeakHeadingItem, TemplateLeakImageItem, TemplateLeakTextItem,
+    TemplateLeakDocPropItem, TemplateLeakHeadingItem, TemplateLeakImageItem, TemplateLeakTextItem,
     TemplateSanitizationNotice, TemplateSkeleton,
 };
 use quick_xml::events::Event;
@@ -595,12 +597,13 @@ fn scan_sanitization_notices(shell: &SanitizedDotxShell) -> Vec<TemplateSanitiza
     notices
 }
 
-pub fn scan_template_leak_audit(
+pub fn scan_template_leak_audit_with_doc_props(
     shell: &SanitizedDotxShell,
     template_id: Option<&str>,
     shell_hash: Option<&str>,
     template_revision: Option<&str>,
     draft_skeleton: Option<&TemplateSkeleton>,
+    extra_doc_props: Vec<TemplateLeakDocPropItem>,
 ) -> TemplateLeakAuditReport {
     let mut fixed_zone_texts = Vec::new();
     let mut seen_texts = HashSet::new();
@@ -637,6 +640,18 @@ pub fn scan_template_leak_audit(
     let sanitization_notices = scan_sanitization_notices(shell);
     let header_footer_lock = inspect_header_footer_lock(shell);
 
+    let mut doc_props_items = extra_doc_props;
+    let mut seen_doc_props: HashSet<(String, String, String)> = doc_props_items
+        .iter()
+        .map(|item| (item.part.clone(), item.key.clone(), item.value.clone()))
+        .collect();
+    scan_foreign_custom_doc_props(
+        &shell.fields,
+        &shell.doc_props_custom.foreign_props,
+        &mut seen_doc_props,
+        &mut doc_props_items,
+    );
+
     TemplateLeakAuditReport {
         template_id: template_id.map(str::to_string),
         shell_hash: shell_hash.map(str::to_string),
@@ -647,5 +662,47 @@ pub fn scan_template_leak_audit(
         custom_properties,
         sanitization_notices,
         header_footer_lock,
+        doc_props_items,
     }
 }
+
+pub fn scan_template_leak_audit(
+    shell: &SanitizedDotxShell,
+    template_id: Option<&str>,
+    shell_hash: Option<&str>,
+    template_revision: Option<&str>,
+    draft_skeleton: Option<&TemplateSkeleton>,
+) -> TemplateLeakAuditReport {
+    scan_template_leak_audit_with_doc_props(
+        shell,
+        template_id,
+        shell_hash,
+        template_revision,
+        draft_skeleton,
+        Vec::new(),
+    )
+}
+
+pub fn scan_odtpl_bytes_leak_audit(
+    bytes: &[u8],
+    draft_skeleton: Option<&TemplateSkeleton>,
+) -> Result<TemplateLeakAuditReport, String> {
+    let (shell, entry) = validate_managed_odtpl_bytes(bytes)?;
+    let doc_props_items = super::doc_props::scan_doc_props_from_zip_bytes(
+        bytes,
+        &shell.fields,
+        Some(&shell.doc_props_custom.foreign_props),
+    )?;
+    Ok(scan_template_leak_audit_with_doc_props(
+        &shell,
+        Some(&entry.id),
+        Some(&entry.shell_hash),
+        entry.template_revision.as_deref(),
+        draft_skeleton,
+        doc_props_items,
+    ))
+}
+
+#[cfg(test)]
+#[path = "leak_audit_tests.rs"]
+mod tests;

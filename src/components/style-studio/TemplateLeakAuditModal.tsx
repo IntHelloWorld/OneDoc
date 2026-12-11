@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,6 +17,7 @@ import { useAppStore } from "../../store/useAppStore";
 import type { DocBlock } from "../../types/document";
 import type {
   StudioZoneSelection,
+  StyleProfile,
   TemplateLeakAuditReport,
 } from "../../types/style";
 import {
@@ -26,10 +27,12 @@ import {
   UI_INPUT_CLS,
 } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
+import { summarizeExportLeakRisks } from "./styleStudioHelpers";
 
 export interface TemplateLeakAuditModalProps {
   open: boolean;
-  intent: "inspect" | "save" | "export";
+  intent: "inspect" | "export";
+  initialReport?: TemplateLeakAuditReport;
   templateId?: string;
   sourceOdPath?: string;
   sourceFilePath?: string;
@@ -37,13 +40,14 @@ export interface TemplateLeakAuditModalProps {
   zoneSelection?: StudioZoneSelection;
   expectedShellHash?: string;
   expectedRevision?: string;
+  profileOverride?: StyleProfile;
   draftSkeletonBlocks: readonly DocBlock[];
   hasNativeTemplate: boolean;
   onUpdateSkeletonBlocks: (next: DocBlock[]) => void;
   onEditFixedZonesInWord?: () => void;
   onAuditReportLoaded?: (report: TemplateLeakAuditReport) => void;
   onClose: () => void;
-  onProceed: () => void;
+  onProceed: (opts: { stripMetadata: boolean }) => void;
 }
 
 const ZONE_LABELS: Record<"prefix" | "suffix" | "header" | "footer", string> = {
@@ -71,6 +75,7 @@ export function TemplateLeakAuditModal(props: TemplateLeakAuditModalProps) {
 
 function TemplateLeakAuditModalBody({
   intent,
+  initialReport,
   templateId,
   sourceOdPath,
   sourceFilePath,
@@ -78,6 +83,7 @@ function TemplateLeakAuditModalBody({
   zoneSelection,
   expectedShellHash,
   expectedRevision,
+  profileOverride,
   draftSkeletonBlocks,
   hasNativeTemplate,
   onUpdateSkeletonBlocks,
@@ -90,49 +96,81 @@ function TemplateLeakAuditModalBody({
     (s) => s.auditStudioTemplateLeak
   );
 
-  const [loading, setLoading] = useState(true);
-  const [report, setReport] = useState<TemplateLeakAuditReport | null>(null);
+  const [loading, setLoading] = useState(() => !initialReport);
+  const [report, setReport] = useState<TemplateLeakAuditReport | null>(
+    () => initialReport ?? null
+  );
   const [confirmed, setConfirmed] = useState(false);
+  const [stripMetadata, setStripMetadata] = useState(false);
+  const initialReportConsumedRef = useRef(Boolean(initialReport));
 
-  const runAudit = useCallback(async () => {
-    setLoading(true);
-    try {
-      const skeletonBlocks = draftSkeletonBlocks.filter((b) => b.type === "heading");
-      const res = await auditStudioTemplateLeak({
-        ...(templateId ? { templateId } : {}),
-        ...(sourceOdPath ? { sourceOdPath } : {}),
-        ...(sourceFilePath ? { sourceFilePath } : {}),
-        ...(studioSessionId ? { sessionId: studioSessionId } : {}),
-        ...(zoneSelection ? { zoneSelection } : {}),
-        ...(expectedShellHash ? { expectedShellHash } : {}),
-        ...(expectedRevision ? { expectedRevision } : {}),
-        ...(skeletonBlocks.length > 0
-          ? { draftSkeleton: { version: 1, blocks: skeletonBlocks } }
-          : {}),
-      });
-      setReport(res);
-      if (res) {
-        onAuditReportLoaded?.(res);
+  const runAudit = useCallback(
+    async (nextStrip?: boolean) => {
+      setLoading(true);
+      try {
+        const skeletonBlocks = draftSkeletonBlocks.filter(
+          (b) => b.type === "heading"
+        );
+        const useExportSavedTarget = intent === "export" && Boolean(templateId);
+        const res = await auditStudioTemplateLeak({
+          ...(templateId ? { templateId } : {}),
+          ...(!useExportSavedTarget && sourceOdPath ? { sourceOdPath } : {}),
+          ...(!useExportSavedTarget && sourceFilePath
+            ? { sourceFilePath }
+            : {}),
+          ...(!useExportSavedTarget && studioSessionId
+            ? { sessionId: studioSessionId }
+            : {}),
+          ...(!useExportSavedTarget && zoneSelection
+            ? { zoneSelection }
+            : {}),
+          ...(expectedShellHash ? { expectedShellHash } : {}),
+          ...(expectedRevision ? { expectedRevision } : {}),
+          ...(profileOverride ? { profileOverride } : {}),
+          ...(intent === "export"
+            ? {
+                netPackage: true,
+                stripMetadata: nextStrip ?? stripMetadata,
+              }
+            : {}),
+          ...(!useExportSavedTarget && skeletonBlocks.length > 0
+            ? { draftSkeleton: { version: 1, blocks: skeletonBlocks } }
+            : {}),
+        });
+        setReport(res);
+        if (res) {
+          onAuditReportLoaded?.(res);
+        }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    auditStudioTemplateLeak,
-    templateId,
-    sourceOdPath,
-    sourceFilePath,
-    zoneSelection,
-    expectedShellHash,
-    expectedRevision,
-    draftSkeletonBlocks,
-    onAuditReportLoaded,
-  ]);
+    },
+    [
+      auditStudioTemplateLeak,
+      templateId,
+      sourceOdPath,
+      sourceFilePath,
+      studioSessionId,
+      zoneSelection,
+      expectedShellHash,
+      expectedRevision,
+      profileOverride,
+      intent,
+      stripMetadata,
+      draftSkeletonBlocks,
+      onAuditReportLoaded,
+    ]
+  );
 
   const zoneSig = JSON.stringify(zoneSelection ?? null);
   useEffect(() => {
+    if (initialReportConsumedRef.current && initialReport) {
+      initialReportConsumedRef.current = false;
+      onAuditReportLoaded?.(initialReport);
+      return;
+    }
     void runAudit();
-    // Intentionally run on mount / target identity / zoneSelection change only so inline heading edits do not re-trigger fetch.
+    // Run on mount/target change only so inline outline edits do not re-trigger fetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateId, sourceOdPath, sourceFilePath, zoneSig]);
 
@@ -140,15 +178,18 @@ function TemplateLeakAuditModalBody({
     (b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading"
   );
 
-  const hasRiskItems =
-    (report?.fixedZoneTexts.length ?? 0) > 0 ||
-    (report?.embeddedImages.length ?? 0) > 0 ||
-    liveHeadings.length > 0 ||
-    (report?.customProperties.length ?? 0) > 0 ||
-    (report?.sanitizationNotices.length ?? 0) > 0;
+  const exportSummary = report ? summarizeExportLeakRisks(report) : null;
+  const remainingNonMetaRisks = exportSummary
+    ? exportSummary.prefixSuffixItems.length +
+      exportSummary.headerFooterItems.length +
+      exportSummary.embeddedImages.length
+    : 0;
+  const hasMetadataRisks = (exportSummary?.metadataItems.length ?? 0) > 0;
+  const needsExportConfirmation =
+    remainingNonMetaRisks > 0 || (hasMetadataRisks && !stripMetadata);
 
-  const canProceed =
-    !loading && report !== null && (!hasRiskItems || confirmed);
+  const canProceedExport =
+    !loading && report !== null && (!needsExportConfirmation || confirmed);
 
   const handleHeadingEdit = (blockId: string, nextText: string) => {
     onUpdateSkeletonBlocks(
@@ -178,7 +219,6 @@ function TemplateLeakAuditModalBody({
         data-testid="template-leak-audit-modal"
         className="flex flex-col flex-1 min-h-0"
       >
-        {/* Header */}
         <div className="px-5 py-3.5 border-b border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0">
@@ -189,12 +229,14 @@ function TemplateLeakAuditModalBody({
                 id="leak-audit-modal-title"
                 className="text-sm font-semibold text-[#0F172A] truncate"
               >
-                模板泄露检查与隐私核对
+                {intent === "export"
+                  ? "导出 .odtpl 泄露风险检查"
+                  : "模板泄露检查与隐私核对"}
               </h2>
               <p className="text-[11px] text-[#64748B] truncate mt-0.5">
                 {intent === "export"
-                  ? "导出 .odtpl 前请确认固定区、初始大纲、图片与自定义属性均已脱敏"
-                  : "保存或共享模板前检查潜在敏感字面文本，支持直接修改或删除章节标题"}
+                  ? "已对最终净导出 .odtpl 包完成扫描，请确认或剥离以下风险项后再导出"
+                  : "查看模板固定区文本、图片、文档属性及初始大纲标题，核对是否存在敏感内容"}
               </p>
             </div>
           </div>
@@ -224,17 +266,114 @@ function TemplateLeakAuditModalBody({
           </div>
         </div>
 
-        {/* Scrollable Audit Findings */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-[#0F172A] bg-white">
           {loading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#475569]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" strokeWidth={1.5} />
-              <span>正在扫描模板壳体与初始大纲中的潜在隐私风险...</span>
+              <span>正在扫描净模板包中的潜在隐私风险...</span>
             </div>
-          ) : !report ? (
+          ) : !report || !exportSummary ? (
             <div className="p-4 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-[#C2253A]">
               无法完成模板泄露扫描，请检查模板状态后重试。
             </div>
+          ) : intent === "export" ? (
+            <>
+              <ExportTextListCard
+                title="1. 固定区字面文本"
+                emptyText="无固定区字面文本风险"
+                items={exportSummary.prefixSuffixItems}
+                headerAction={
+                  hasNativeTemplate && onEditFixedZonesInWord ? (
+                    <button
+                      type="button"
+                      onClick={onEditFixedZonesInWord}
+                      className={`${UI_BTN_SECONDARY_CLS} px-2.5 py-1 text-[11px]`}
+                    >
+                      <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                      <span>在 Word 中编辑固定区</span>
+                    </button>
+                  ) : undefined
+                }
+              />
+
+              <ExportTextListCard
+                title="2. 页眉与页脚文本"
+                emptyText="无页眉/页脚字面文本风险"
+                items={exportSummary.headerFooterItems}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
+                    <span>3. 嵌入图片资产 ({exportSummary.embeddedImages.length})</span>
+                  </div>
+                  {exportSummary.embeddedImages.length === 0 ? (
+                    <p className="text-[11px] text-[#0E7A5F]">无保留嵌入图片资产</p>
+                  ) : (
+                    <ul className="space-y-1 text-[11px] text-[#475569] max-h-32 overflow-y-auto">
+                      {exportSummary.embeddedImages.map((img) => (
+                        <li key={img.path} className="truncate">
+                          {img.path} ({img.format}, {img.widthPx}×{img.heightPx})
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                    <FileWarning className="w-3.5 h-3.5 text-[#B45309]" strokeWidth={1.5} />
+                    <span>4. 文档属性元数据 ({exportSummary.metadataItems.length})</span>
+                  </div>
+                  {exportSummary.metadataItems.length === 0 ? (
+                    <p className="text-[11px] text-[#0E7A5F]">无残余作者、单位或自定义属性</p>
+                  ) : (
+                    <ul className="space-y-1 text-[11px] max-h-32 overflow-y-auto">
+                      {exportSummary.metadataItems.map((meta, idx) => (
+                        <li
+                          key={`${meta.part}-${meta.key}-${idx}`}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate text-[#0F172A]">
+                            {meta.key}: {meta.value}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#64748B] shrink-0">
+                            {meta.part.replace("docProps/", "")}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {hasMetadataRisks && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#FDE68A] bg-[#FEF3C7]/60 text-xs text-[#92400E] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={stripMetadata}
+                    onChange={(e) => setStripMetadata(e.target.checked)}
+                    className="mt-0.5 rounded accent-[#D97706] cursor-pointer"
+                  />
+                  <span>导出时自动剥离作者、单位等文档属性元数据</span>
+                </label>
+              )}
+
+              {needsExportConfirmation && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 text-xs text-[#1E3A8A] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                    className="mt-0.5 rounded accent-[#2563EB] cursor-pointer"
+                  />
+                  <span>
+                    我已核对以上固定区文本、页眉页脚、图片与文档属性，确认不包含敏感隐私内容
+                  </span>
+                </label>
+              )}
+            </>
           ) : (
             <>
               {report.headerFooterLock.locked && (
@@ -252,7 +391,6 @@ function TemplateLeakAuditModalBody({
                 </div>
               )}
 
-              {/* 1. Interactive Heading Outline Review */}
               <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#0F172A]">
@@ -312,13 +450,12 @@ function TemplateLeakAuditModalBody({
                 )}
               </div>
 
-              {/* 2. Fixed Zone Literal Texts */}
-              <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#0F172A]">
-                    原生固定区字面文本（{report.fixedZoneTexts.length} 处）
-                  </span>
-                  {hasNativeTemplate && onEditFixedZonesInWord && (
+              <ExportTextListCard
+                title="原生固定区字面文本"
+                emptyText="未发现需要核对的固定区字面文本"
+                items={report.fixedZoneTexts}
+                headerAction={
+                  hasNativeTemplate && onEditFixedZonesInWord ? (
                     <button
                       type="button"
                       onClick={onEditFixedZonesInWord}
@@ -327,36 +464,10 @@ function TemplateLeakAuditModalBody({
                       <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
                       <span>在 Word 中编辑固定区</span>
                     </button>
-                  )}
-                </div>
-                {report.fixedZoneTexts.length === 0 ? (
-                  <div className="text-[11px] text-[#0E7A5F] flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span>未发现需要核对的固定区字面文本</span>
-                  </div>
-                ) : (
-                  <ul className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {report.fixedZoneTexts.map((item, idx) => (
-                      <li
-                        key={`${item.part}-${idx}`}
-                        className="flex items-start gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-[rgba(15,23,42,0.06)] text-[11.5px]"
-                      >
-                        <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] text-[10px] font-medium shrink-0">
-                          {ZONE_LABELS[item.zone]}
-                        </span>
-                        <span className="text-[#0F172A] break-all flex-1">
-                          {item.text}
-                        </span>
-                        <span className="text-[10px] font-mono text-[#94A3B8] shrink-0">
-                          {item.part}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+                  ) : undefined
+                }
+              />
 
-              {/* 3. Embedded Images & Custom Properties */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
@@ -379,38 +490,58 @@ function TemplateLeakAuditModalBody({
                 <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
                     <FileWarning className="w-3.5 h-3.5 text-[#B45309]" strokeWidth={1.5} />
-                    <span>文档自定义属性 ({report.customProperties.length})</span>
+                    <span>文档属性与自定义属性 ({exportSummary.metadataItems.length || report.customProperties.length})</span>
                   </div>
-                  {report.customProperties.length === 0 ? (
-                    <p className="text-[11px] text-[#64748B]">无第三方自定义属性</p>
+                  {exportSummary.metadataItems.length === 0 &&
+                  report.customProperties.length === 0 ? (
+                    <p className="text-[11px] text-[#64748B]">无第三方文档属性或自定义属性</p>
                   ) : (
                     <ul className="space-y-1 text-[11px]">
-                      {report.customProperties.map((prop) => (
+                      {exportSummary.metadataItems.map((meta, idx) => (
                         <li
-                          key={prop.name}
+                          key={`${meta.part}-${meta.key}-${idx}`}
                           className="flex items-center justify-between gap-2"
                         >
                           <span className="truncate text-[#0F172A]">
-                            {prop.name}
-                            {prop.valuePreview ? ` (${prop.valuePreview})` : ""}
+                            {meta.key}: {meta.value}
                           </span>
-                          <span
-                            className={`px-1.5 py-px rounded text-[10px] shrink-0 ${
-                              prop.willStripOnSave
-                                ? "bg-[#E3F6EF] text-[#0E7A5F]"
-                                : "bg-[#FEF3C7] text-[#B45309]"
-                            }`}
-                          >
-                            {prop.willStripOnSave ? "保存时自动剥离" : "字段引用"}
+                          <span className="text-[10px] font-mono text-[#64748B] shrink-0">
+                            {meta.part.replace("docProps/", "")}
                           </span>
                         </li>
                       ))}
+                      {report.customProperties
+                        .filter(
+                          (p) =>
+                            !exportSummary.metadataItems.some(
+                              (m) => m.part === "docProps/custom.xml" && m.key === p.name
+                            )
+                        )
+                        .map((prop) => (
+                          <li
+                            key={prop.name}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate text-[#0F172A]">
+                              {prop.name}
+                              {prop.valuePreview ? ` (${prop.valuePreview})` : ""}
+                            </span>
+                            <span
+                              className={`px-1.5 py-px rounded text-[10px] shrink-0 ${
+                                prop.willStripOnSave
+                                  ? "bg-[#E3F6EF] text-[#0E7A5F]"
+                                  : "bg-[#FEF3C7] text-[#B45309]"
+                              }`}
+                            >
+                              {prop.willStripOnSave ? "保存时自动剥离" : "字段引用"}
+                            </span>
+                          </li>
+                        ))}
                     </ul>
                   )}
                 </div>
               </div>
 
-              {/* 4. Sanitization Notices */}
               {report.sanitizationNotices.length > 0 && (
                 <div className="rounded-xl border border-[#FDE68A] bg-[#FEF3C7]/60 p-3.5 space-y-1.5">
                   <div className="flex items-center gap-1.5 font-semibold text-[#92400E]">
@@ -427,26 +558,10 @@ function TemplateLeakAuditModalBody({
                   </ul>
                 </div>
               )}
-
-              {/* Explicit Confirmation Checkbox when any risk item exists during save/export */}
-              {intent !== "inspect" && hasRiskItems && (
-                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 text-xs text-[#1E3A8A] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={confirmed}
-                    onChange={(e) => setConfirmed(e.target.checked)}
-                    className="mt-0.5 rounded accent-[#2563EB] cursor-pointer"
-                  />
-                  <span>
-                    我已核对以上固定区文本、章节大纲、图片与自定义属性，确认不包含敏感隐私内容
-                  </span>
-                </label>
-              )}
             </>
           )}
         </div>
 
-        {/* Footer */}
         <div className="px-5 py-3 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-end gap-2 shrink-0">
           {intent === "inspect" ? (
             <button
@@ -469,21 +584,63 @@ function TemplateLeakAuditModalBody({
               </button>
               <button
                 type="button"
-                disabled={!canProceed}
-                onClick={onProceed}
+                disabled={!canProceedExport}
+                onClick={() => onProceed({ stripMetadata })}
                 className={`${UI_BTN_COBALT_CLS} px-4`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>
-                  {intent === "export"
-                    ? "确认并导出 .odtpl"
-                    : "确认并保存"}
-                </span>
+                <span>确认并导出 .odtpl</span>
               </button>
             </>
           )}
         </div>
       </div>
     </ModalDialog>
+  );
+}
+
+function ExportTextListCard({
+  title,
+  emptyText,
+  items,
+  headerAction,
+}: {
+  title: string;
+  emptyText: string;
+  items: TemplateLeakAuditReport["fixedZoneTexts"];
+  headerAction?: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-[#0F172A]">
+          {title} ({items.length} 处)
+        </span>
+        {headerAction}
+      </div>
+      {items.length === 0 ? (
+        <div className="text-[11px] text-[#0E7A5F] flex items-center gap-1.5">
+          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <span>{emptyText}</span>
+        </div>
+      ) : (
+        <ul className="space-y-1.5 max-h-36 overflow-y-auto">
+          {items.map((item, idx) => (
+            <li
+              key={`${item.part}-${idx}`}
+              className="flex items-start gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-[rgba(15,23,42,0.06)] text-[11.5px]"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] text-[10px] font-medium shrink-0">
+                {ZONE_LABELS[item.zone]}
+              </span>
+              <span className="text-[#0F172A] break-all flex-1">{item.text}</span>
+              <span className="text-[10px] font-mono text-[#94A3B8] shrink-0">
+                {item.part}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

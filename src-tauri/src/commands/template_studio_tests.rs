@@ -1,6 +1,7 @@
 use super::*;
+use crate::commands::template_studio_export::export_odtpl_template_inner;
 use crate::docx_inspector;
-use crate::models::{DotxRoleMap, DotxTemplateEntry, StyleProfile};
+use crate::models::{DotxRoleMap, DotxTemplateEntry, StyleProfile, TemplateLeakAuditRequest};
 use crate::style_store::presets::{preset_gov_gbt9704, preset_modern_report};
 use crate::test_support::TempTestDir;
 use std::fs;
@@ -166,14 +167,7 @@ pub(super) fn default_save_req(
 
 pub(super) fn empty_audit_req() -> TemplateLeakAuditRequest {
     TemplateLeakAuditRequest {
-        template_id: None,
-        source_od_path: None,
-        source_file_path: None,
-        session_id: None,
-        expected_shell_hash: None,
-        expected_revision: None,
-        draft_skeleton: None,
-        zone_selection: None,
+        ..Default::default()
     }
 }
 
@@ -399,6 +393,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         &out_builtin.to_string_lossy(),
         None,
         None,
+        None,
     )
     .unwrap();
     let exported_bytes = fs::read(&out_builtin).unwrap();
@@ -412,6 +407,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         &dir.path().join("bad.odtpl").to_string_lossy(),
         None,
         Some(&wrong_profile),
+        None,
     )
     .is_err());
 
@@ -421,6 +417,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         &split_res.entry.id,
         &out_custom.to_string_lossy(),
         split_res.entry.template_revision.as_deref(),
+        None,
         None,
     )
     .unwrap();

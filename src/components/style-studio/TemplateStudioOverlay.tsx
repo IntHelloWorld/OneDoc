@@ -444,8 +444,8 @@ function TemplateStudioOverlayBody() {
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
           onDuplicateDraft={studio.handleCreateBlankCustom}
-          onOpenLeakAuditInspect={() => studio.setLeakAuditIntent("inspect")}
-          onExportOdtpl={studio.requestExportOdtpl}
+          onOpenLeakAuditInspect={studio.openLeakAuditInspect}
+          onExportOdtpl={() => void studio.requestExportOdtpl()}
           onEditFixedZonesInWord={
             studio.matchedDraftNativeTemplate
               ? studio.handleEditFixedZonesInWord
@@ -704,17 +704,13 @@ function TemplateStudioOverlayBody() {
       />
 
       <TemplateLeakAuditModal
-        open={studio.leakAuditIntent !== null}
-        intent={studio.leakAuditIntent ?? "inspect"}
-        templateId={!studio.isNewDraft ? studio.draft.id : undefined}
+        {...studio.leakAuditTargetProps}
         sourceOdPath={previewOdPath ?? undefined}
         sourceFilePath={extractionSourcePath ?? undefined}
         studioSessionId={
           extractionSourcePath ? dualCompare.session?.sessionId : undefined
         }
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
-        expectedShellHash={studio.matchedDraftNativeTemplate?.shellHash}
-        expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
         hasNativeTemplate={Boolean(studio.matchedDraftNativeTemplate)}
         onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
@@ -726,8 +722,8 @@ function TemplateStudioOverlayBody() {
         onAuditReportLoaded={(report) =>
           studio.setHeaderFooterLock(report.headerFooterLock)
         }
-        onClose={() => studio.setLeakAuditIntent(null)}
-        onProceed={studio.handleLeakAuditProceed}
+        onClose={studio.closeLeakAudit}
+        onProceed={(opts) => void studio.handleLeakAuditProceed(opts)}
       />
 
       <StudioModeBConfirmModal

@@ -13,6 +13,7 @@ import type {
   StudioTemplateSaveResult,
   StyleProfile,
   TemplateHeaderFooterLockInfo,
+  TemplateLeakAuditReport,
   TemplateSnippet,
   TextStyleSpec,
 } from "../../types/style";
@@ -44,7 +45,16 @@ import {
   type StudioTab,
   type TypographyRole,
 } from "./styleStudioHelpers";
-import { useStyleStudioActions } from "./useStyleStudioActions";
+import { useStyleStudioActions, type ExportOdtplTarget } from "./useStyleStudioActions";
+
+export type LeakAuditModalState =
+  | { intent: "inspect" }
+  | {
+      intent: "export";
+      initialReport: TemplateLeakAuditReport;
+      target: ExportOdtplTarget;
+    }
+  | null;
 
 export type SelectProfileOptions = ProfileSelectionOptionsLike;
 
@@ -151,9 +161,8 @@ export function useStyleStudioDraft() {
     "apply_doc" | "save_template" | null
   >(null);
 
-  const [leakAuditIntent, setLeakAuditIntent] = useState<
-    "inspect" | "save" | "export" | null
-  >(null);
+  const [leakAuditState, setLeakAuditState] =
+    useState<LeakAuditModalState>(null);
   const [modeBModalOpen, setModeBModalOpen] = useState(false);
   const [unsavedExitOpen, setUnsavedExitOpen] = useState(false);
 
@@ -483,7 +492,7 @@ export function useStyleStudioDraft() {
     setOpenedSkeleton(sync.savedSkeleton);
     setOpenedSnippets(sync.savedSnippets);
     setModeBModalOpen(false);
-    setLeakAuditIntent(null);
+    setLeakAuditState(null);
     if (sync.stayInLibraryEdit) setStudioMode("edit_library");
     syncModalDraftSelection(sync.savedProfile, sync.savedProfile, {
       isNew: false,
@@ -543,7 +552,9 @@ export function useStyleStudioDraft() {
     setConfirmModalOpen, pendingSubmitAction, setPendingSubmitAction,
     hasStructuralChanges, matchedDraftNativeTemplate,
     draftSkeletonBlocks, draftSnippets, draftRoleMap,
-    onRequestLeakAudit: (intent) => setLeakAuditIntent(intent),
+    onOpenModeBConfirm: () => setModeBModalOpen(true),
+    onOpenExportLeakAudit: (target, initialReport) =>
+      setLeakAuditState({ intent: "export", target, initialReport }),
     onSavedStudioTemplate: handleSavedStudioTemplate,
     onRenamedActiveTemplate: handleRenamedActiveTemplate,
     syncModalDraftSelection, closeStudio: closeTemplateStudio,
@@ -576,15 +587,38 @@ export function useStyleStudioDraft() {
     });
   };
 
-  const handleLeakAuditProceed = () => {
-    const currentIntent = leakAuditIntent;
-    setLeakAuditIntent(null);
-    if (currentIntent === "save") {
-      setModeBModalOpen(true);
-    } else if (currentIntent === "export") {
-      void actions.executeExportOdtpl();
+  const handleLeakAuditProceed = async (opts?: { stripMetadata?: boolean }) => {
+    const current = leakAuditState;
+    setLeakAuditState(null);
+    if (current?.intent === "export") {
+      await actions.executeExportOdtpl(
+        current.target,
+        Boolean(opts?.stripMetadata)
+      );
     }
   };
+
+  const openLeakAuditInspect = () => setLeakAuditState({ intent: "inspect" });
+  const closeLeakAudit = () => setLeakAuditState(null);
+
+  const leakAuditTargetProps =
+    leakAuditState?.intent === "export"
+      ? {
+          open: true,
+          intent: "export" as const,
+          initialReport: leakAuditState.initialReport,
+          templateId: leakAuditState.target.templateId,
+          expectedShellHash: leakAuditState.target.expectedShellHash,
+          expectedRevision: leakAuditState.target.expectedRevision,
+          profileOverride: leakAuditState.target.profileOverride,
+        }
+      : {
+          open: leakAuditState?.intent === "inspect",
+          intent: "inspect" as const,
+          templateId: !isNewDraft ? draft.id : undefined,
+          expectedShellHash: matchedDraftNativeTemplate?.shellHash,
+          expectedRevision: matchedDraftNativeTemplate?.templateRevision,
+        };
 
   const initialAnchorBlockId =
     entryIntent === "tune_active_doc"
@@ -605,7 +639,8 @@ export function useStyleStudioDraft() {
     draftSkeletonBlocks, setDraftSkeletonBlocks, draftSnippets, setDraftSnippets,
     sourceDocxPath, setSourceDocxPath, draftRoleMap, headerFooterLock, setHeaderFooterLock,
     headingMigrationChoice, setHeadingMigrationChoice, confirmModalOpen,
-    leakAuditIntent, setLeakAuditIntent, modeBModalOpen, setModeBModalOpen,
+    leakAuditState, leakAuditTargetProps, openLeakAuditInspect, closeLeakAudit,
+    modeBModalOpen, setModeBModalOpen,
     unsavedExitOpen, setUnsavedExitOpen, matchedDraftNativeTemplate,
     updateSpec, updateNumbering, handleToggleNumberingEnabled, handleSelectNumberingScheme,
     handleToggleLevelParticipate, handleAddUnnumberedTitles, handleRemoveUnnumberedTitle, handleResetUnnumberedTitles,

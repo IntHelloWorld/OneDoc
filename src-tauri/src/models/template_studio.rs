@@ -46,6 +46,14 @@ pub struct TemplateLeakCustomPropItem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TemplateLeakDocPropItem {
+    pub part: String,
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TemplateSanitizationNotice {
     pub code: String,
     pub severity: String,
@@ -81,6 +89,12 @@ pub struct TemplateLeakAuditRequest {
     pub draft_skeleton: Option<TemplateSkeleton>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_selection: Option<StudioZoneSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_override: Option<StyleProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_metadata: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_package: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +112,8 @@ pub struct TemplateLeakAuditReport {
     pub custom_properties: Vec<TemplateLeakCustomPropItem>,
     pub sanitization_notices: Vec<TemplateSanitizationNotice>,
     pub header_footer_lock: TemplateHeaderFooterLockInfo,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doc_props_items: Vec<TemplateLeakDocPropItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

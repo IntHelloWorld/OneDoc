@@ -348,17 +348,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
 
   async function triggerTopBarSaveAndPassAudit(buttonLabel: string) {
     fireEvent.click(screen.getByRole("button", { name: buttonLabel }));
-    const confirmBtn = await screen.findByRole("button", {
-      name: "确认并保存",
-    });
-    const confirmCheckbox = screen.queryByLabelText(/我已核对以上固定区文本/);
-    if (confirmCheckbox) {
-      fireEvent.click(confirmCheckbox);
-    }
-    await waitFor(() => {
-      expect((confirmBtn as HTMLButtonElement).disabled).toBe(false);
-    });
-    fireEvent.click(confirmBtn);
+    expect(screen.queryByTestId("template-leak-audit-modal")).toBeNull();
     return await screen.findByRole("dialog", { name: "确认保存范围与目标" });
   }
 

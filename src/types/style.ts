@@ -414,6 +414,12 @@ export type StudioZoneSelection =
     }
   | { mode: "styleOnly" };
 
+export interface TemplateLeakDocPropItem {
+  part: string;
+  key: string;
+  value: string;
+}
+
 export interface TemplateLeakAuditRequest {
   sessionId?: string;
   templateId?: string;
@@ -423,6 +429,9 @@ export interface TemplateLeakAuditRequest {
   expectedRevision?: string;
   draftSkeleton?: TemplateSkeleton;
   zoneSelection?: StudioZoneSelection;
+  profileOverride?: StyleProfile;
+  stripMetadata?: boolean;
+  netPackage?: boolean;
 }
 
 export interface TemplateLeakAuditReport {
@@ -435,6 +444,7 @@ export interface TemplateLeakAuditReport {
   customProperties: TemplateLeakCustomPropItem[];
   sanitizationNotices: TemplateSanitizationNotice[];
   headerFooterLock: TemplateHeaderFooterLockInfo;
+  docPropsItems?: TemplateLeakDocPropItem[];
 }
 
 export interface SharedStyleSplitInfo {

@@ -16,6 +16,10 @@ import type {
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StyleProfile,
+  TemplateLeakAuditReport,
+  TemplateLeakDocPropItem,
+  TemplateLeakImageItem,
+  TemplateLeakTextItem,
   TypographySet,
 } from "../../types/style";
 
@@ -405,4 +409,55 @@ export function prepareProfileForSaveAsTemplate(
         category: effectiveDraft.category || "custom",
       };
   return { prepared, isUpdatingExisting };
+}
+
+export interface ExportLeakRiskSummary {
+  prefixSuffixItems: TemplateLeakTextItem[];
+  headerFooterItems: TemplateLeakTextItem[];
+  embeddedImages: TemplateLeakImageItem[];
+  metadataItems: TemplateLeakDocPropItem[];
+  totalRisks: number;
+}
+
+export function summarizeExportLeakRisks(
+  report: TemplateLeakAuditReport
+): ExportLeakRiskSummary {
+  const prefixSuffixItems = report.fixedZoneTexts.filter(
+    (item) => item.zone === "prefix" || item.zone === "suffix"
+  );
+  const headerFooterItems = report.fixedZoneTexts.filter(
+    (item) => item.zone === "header" || item.zone === "footer"
+  );
+  const embeddedImages = report.embeddedImages;
+
+  const metadataItems: TemplateLeakDocPropItem[] = [
+    ...(report.docPropsItems ?? []),
+  ];
+  const seenCustomKeys = new Set(
+    metadataItems
+      .filter((d) => d.part === "docProps/custom.xml")
+      .map((d) => d.key)
+  );
+  for (const prop of report.customProperties) {
+    if ((!prop.referencedByField || Boolean(prop.valuePreview)) && !seenCustomKeys.has(prop.name)) {
+      seenCustomKeys.add(prop.name);
+      metadataItems.push({
+        part: "docProps/custom.xml",
+        key: prop.name,
+        value: prop.valuePreview ?? "(未引用自定义属性)",
+      });
+    }
+  }
+
+  return {
+    prefixSuffixItems,
+    headerFooterItems,
+    embeddedImages,
+    metadataItems,
+    totalRisks:
+      prefixSuffixItems.length +
+      headerFooterItems.length +
+      embeddedImages.length +
+      metadataItems.length,
+  };
 }

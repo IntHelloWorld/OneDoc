@@ -35,7 +35,7 @@ pub(in crate::commands) fn resolve_od_lookup_id(payload: &OdPackagePayload) -> O
         })
 }
 
-pub(super) fn empty_builtin_audit_report(
+pub(in crate::commands) fn empty_builtin_audit_report(
     tid: &str,
     draft_skeleton: Option<&TemplateSkeleton>,
 ) -> TemplateLeakAuditReport {
@@ -49,6 +49,7 @@ pub(super) fn empty_builtin_audit_report(
         custom_properties: Vec::new(),
         sanitization_notices: Vec::new(),
         header_footer_lock: TemplateHeaderFooterLockInfo::default(),
+        doc_props_items: Vec::new(),
     }
 }
 
@@ -183,7 +184,7 @@ pub(super) fn resolve_next_snippets(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn bake_existing_shell_bytes(
+pub(in crate::commands) fn bake_existing_shell_bytes(
     base_bytes: &[u8],
     target_id: &str,
     profile: &StyleProfile,
@@ -217,7 +218,7 @@ pub(super) fn bake_existing_shell_bytes(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn bake_sanitized_shell_to_dotx(
+pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
     mut shell: template_pkg::SanitizedDotxShell,
     target_id: &str,
     profile: &StyleProfile,

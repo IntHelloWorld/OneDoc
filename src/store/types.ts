@@ -302,6 +302,7 @@ export interface AppState {
     defaultName: string;
     expectedRevision?: string;
     profileOverride?: StyleProfile;
+    stripMetadata?: boolean;
     explicitOutputPath?: string;
   }) => Promise<string | null>;
   insertTemplateSnippet: (snippet: TemplateSnippet) => boolean;

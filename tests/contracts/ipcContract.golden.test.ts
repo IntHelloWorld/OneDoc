@@ -563,6 +563,8 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
     };
     const sampleAuditReq: TemplateLeakAuditRequest = {
       sourceFilePath: "/tmp/source.docx",
+      netPackage: true,
+      stripMetadata: false,
       zoneSelection: {
         mode: "userTopLevelRange",
         startChildIdx: 1,
