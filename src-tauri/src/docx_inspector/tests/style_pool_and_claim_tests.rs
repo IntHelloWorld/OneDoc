@@ -136,6 +136,10 @@ fn test_exemplar_style_pool_excerpts_counts_table_split_and_fallbacks() {
         .style_pool
         .as_ref()
         .expect("analyze_docx_styles must populate style_pool");
+    assert!(
+        pool.cards.iter().all(|c| !c.display_name.contains('·')),
+        "exemplar style pool card display names must not contain middle-dot separators"
+    );
 
     // Body card: single-line sampleExcerpt <= 60 chars and occurrenceCount == 2
     let body_card = pool

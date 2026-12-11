@@ -72,15 +72,15 @@ fn is_default_body_style(
 
 fn role_direct_display_name(role: &str) -> String {
     match role {
-        "title" => "直接格式 · 主标题",
-        "subtitle" => "直接格式 · 副标题",
-        "h1" => "直接格式 · 一级标题",
-        "h2" => "直接格式 · 二级标题",
-        "h3" => "直接格式 · 三级标题",
-        "h4" => "直接格式 · 四级标题",
-        "quote" => "直接格式 · 引文",
-        "caption" => "直接格式 · 题注",
-        _ => "直接格式 · 段落",
+        "title" => "直接格式：主标题",
+        "subtitle" => "直接格式：副标题",
+        "h1" => "直接格式：一级标题",
+        "h2" => "直接格式：二级标题",
+        "h3" => "直接格式：三级标题",
+        "h4" => "直接格式：四级标题",
+        "quote" => "直接格式：引文",
+        "caption" => "直接格式：题注",
+        _ => "直接格式：段落",
     }
     .to_string()
 }
@@ -354,7 +354,7 @@ pub(super) fn assemble_exemplar_style_pool(
         if has_real_tables || tinfo.header_spec.is_some() {
             let card_id = alloc_unique_card_id(&mut used_ids, "tableHeader".to_string());
             let display_name = match &tinfo.table_style_name {
-                Some(name) => format!("表格表头 · {name}"),
+                Some(name) => format!("表格表头（{name}）"),
                 None => "表格表头".to_string(),
             };
             let header_occ = if has_real_tables {
@@ -387,7 +387,7 @@ pub(super) fn assemble_exemplar_style_pool(
         if (has_real_tables && tinfo.body_occurrence_count > 0) || tinfo.cell_spec.is_some() {
             let card_id = alloc_unique_card_id(&mut used_ids, "tableBody".to_string());
             let display_name = match &tinfo.table_style_name {
-                Some(name) => format!("表格正文 · {name}"),
+                Some(name) => format!("表格正文（{name}）"),
                 None => "表格正文".to_string(),
             };
             card_confidence.insert(card_id.clone(), 0.9);
