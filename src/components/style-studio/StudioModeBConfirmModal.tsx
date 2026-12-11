@@ -119,6 +119,11 @@ function StudioModeBConfirmModalBody({
     errorMsg?.includes("[SHARED_STYLE_CONFLICT]")
   );
   const isCasConflict = Boolean(errorMsg?.includes("[TEMPLATE_CAS_CONFLICT]"));
+  const defaultConflictStrategy: "reject" | "split_derived" =
+    roleMap?.primaryContentOwners &&
+    Object.keys(roleMap.primaryContentOwners).length > 0
+      ? "split_derived"
+      : "reject";
 
   const executeSave = async (
     strategy: "reject" | "split_derived",
@@ -371,7 +376,9 @@ function StudioModeBConfirmModalBody({
                   (!applyToLibrary && !upgradeCurrentDocument) ||
                   !targetName.trim()
                 }
-                onClick={() => void executeSave("reject", "save_only")}
+                onClick={() =>
+                  void executeSave(defaultConflictStrategy, "save_only")
+                }
                 className={`${UI_BTN_SECONDARY_CLS} px-3`}
               >
                 <span>仅保存模板</span>
@@ -383,7 +390,12 @@ function StudioModeBConfirmModalBody({
                   !applyToLibrary ||
                   !targetName.trim()
                 }
-                onClick={() => void executeSave("reject", "save_and_create_od")}
+                onClick={() =>
+                  void executeSave(
+                    defaultConflictStrategy,
+                    "save_and_create_od"
+                  )
+                }
                 className={`${UI_BTN_COBALT_CLS} px-4`}
               >
                 {submitting ? (
@@ -402,7 +414,9 @@ function StudioModeBConfirmModalBody({
                 (!applyToLibrary && !upgradeCurrentDocument) ||
                 !targetName.trim()
               }
-              onClick={() => void executeSave("reject", "save_only")}
+              onClick={() =>
+                void executeSave(defaultConflictStrategy, "save_only")
+              }
               className={`${UI_BTN_COBALT_CLS} px-4`}
             >
               {submitting ? (

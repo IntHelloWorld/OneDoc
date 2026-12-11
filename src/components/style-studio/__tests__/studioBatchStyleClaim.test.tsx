@@ -91,8 +91,15 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocxBodyStructureReport, StudioDraftSessionInfo } from "../../../types/studioCompare";
-import type { DotxTemplateEntry, DoubleNumberingReport, ExemplarStylePool } from "../../../types/style";
+import type {
+  DotxTemplateEntry,
+  DoubleNumberingReport,
+  ExemplarStylePool,
+  StudioTemplateSaveRequest,
+  StudioTemplateSaveResult,
+} from "../../../types/style";
 import { getModalStackDepth, resetModalStackForTests } from "../../common/ModalDialog";
+import { StudioModeBConfirmModal } from "../StudioModeBConfirmModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -639,5 +646,92 @@ describe("E10-T04 Batch Style Claim Modal, Undoable Banner & Confirmed Double-Nu
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     expect(screen.getByTestId("dotx-double-numbering-dialog")).toBeTruthy();
     expect(screen.queryByTestId("studio-mode-b-confirm-modal")).toBeNull();
+  });
+
+  it("defaults StudioModeBConfirmModal strategy to split_derived when primaryContentOwners indicates explicit 1-to-many claim and reject otherwise", async () => {
+    const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const onCommitSave = vi.fn<
+      (
+        request: StudioTemplateSaveRequest,
+        postSaveAction?: "save_only" | "save_and_create_od"
+      ) => Promise<
+        | { result: StudioTemplateSaveResult; error?: undefined }
+        | { result: null; error: string }
+      >
+    >(async () => ({
+      result: {
+        entry: makeSavedDotxEntry("tpl-split-check"),
+        appliedToLibrary: true,
+        upgradedCurrentDocument: false,
+        headerFooterLocked: false,
+        splitRoles: [],
+        warnings: [],
+      },
+    }));
+
+    const { rerender } = render(
+      <StudioModeBConfirmModal
+        open
+        initialName="共享样式自动派生模板"
+        description=""
+        category="custom"
+        effectiveProfile={profile}
+        roleMap={{
+          body: "Normal",
+          tableBody: "Normal",
+          primaryContentOwners: { "para:Normal": "body" },
+        }}
+        skeletonBlocks={[]}
+        snippets={[]}
+        hasStructuralChanges={false}
+        isBuiltinSource={false}
+        isNewDraft
+        canUpgradeCurrentDoc={false}
+        savePostAction="save_and_create_od"
+        defaultApplyToLibrary
+        defaultUpgradeCurrentDoc={false}
+        onCommitSave={onCommitSave}
+        onRefreshLibrary={async () => {}}
+        onSaveSuccess={() => {}}
+        onClose={() => {}}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "仅保存模板" }));
+    });
+    expect(onCommitSave).toHaveBeenCalledTimes(1);
+    expect(onCommitSave.mock.calls[0]?.[0].sharedStyleConflictStrategy).toBe("split_derived");
+
+    onCommitSave.mockClear();
+    rerender(
+      <StudioModeBConfirmModal
+        open
+        initialName="无一对多默认模板"
+        description=""
+        category="custom"
+        effectiveProfile={profile}
+        roleMap={{ h1: "Heading1", body: "Normal" }}
+        skeletonBlocks={[]}
+        snippets={[]}
+        hasStructuralChanges={false}
+        isBuiltinSource={false}
+        isNewDraft
+        canUpgradeCurrentDoc={false}
+        savePostAction="save_only"
+        defaultApplyToLibrary
+        defaultUpgradeCurrentDoc={false}
+        onCommitSave={onCommitSave}
+        onRefreshLibrary={async () => {}}
+        onSaveSuccess={() => {}}
+        onClose={() => {}}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    });
+    expect(onCommitSave).toHaveBeenCalledTimes(1);
+    expect(onCommitSave.mock.calls[0]?.[0].sharedStyleConflictStrategy).toBe("reject");
   });
 });
