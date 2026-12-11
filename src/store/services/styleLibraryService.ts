@@ -411,9 +411,15 @@ export function createStyleLibraryActions(
       const shouldSyncSameHash =
         state.activeNativeTemplate?.id === entry.id &&
         state.activeNativeTemplate.shellHash === entry.shellHash;
+      const importKey = `${entry.id}:${entry.shellHash}`;
+      const nextResolvedKeys = { ...state.resolvedDoubleNumberingKeys };
+      if (entry.doubleNumbering?.hasNativeHeadingNumbering) {
+        delete nextResolvedKeys[importKey];
+      }
       set({
         dotxTemplates: list,
         templateUpgradeBanner: banner,
+        resolvedDoubleNumberingKeys: nextResolvedKeys,
         ...(shouldSyncSameHash
           ? {
               activeNativeTemplate: entry,
@@ -499,10 +505,15 @@ export function createStyleLibraryActions(
                 state.document.fields
               )
             : state.templateUpgradeBanner;
+        const resolvedKey = `${updated!.id}:${updated!.shellHash}`;
         return {
           dotxTemplates: nextList,
           activeNativeTemplate: nextActiveNative,
           templateUpgradeBanner: banner,
+          resolvedDoubleNumberingKeys: {
+            ...state.resolvedDoubleNumberingKeys,
+            [resolvedKey]: mode,
+          },
           pendingDoubleNumbering: null,
           styleVersion: state.styleVersion + 1,
         };

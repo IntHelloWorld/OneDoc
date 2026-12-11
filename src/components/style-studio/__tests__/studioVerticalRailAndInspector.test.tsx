@@ -559,6 +559,6 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
 
     expect(screen.getByTestId("studio-open-batch-claim-btn").textContent).toContain("批量匹配 / 认领范文样式");
     fireEvent.click(screen.getByTestId("studio-open-batch-claim-btn"));
-    expect(screen.getByText(/可在下方各角色/)).toBeTruthy();
+    expect(screen.getByTestId("batch-style-claim-modal")).toBeTruthy();
   });
 });

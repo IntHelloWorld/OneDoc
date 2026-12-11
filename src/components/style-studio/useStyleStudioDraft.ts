@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import { resolveNumberingSchemeId } from "../../lib/numbering";
-import { applyStyleClaim } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri";
 import type { StudioEntryIntent, TemplateStudioMode } from "../../store/types";
 import { useAppStore } from "../../store/useAppStore";
@@ -9,7 +8,6 @@ import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
   DotxTemplateEntry,
-  ExemplarStylePool,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StudioTemplateSaveResult,
@@ -47,6 +45,7 @@ import {
   type TypographyRole,
 } from "./styleStudioHelpers";
 import { useStyleStudioActions, type ExportOdtplTarget } from "./useStyleStudioActions";
+import { useStudioStyleClaim } from "./useStudioStyleClaim";
 
 export type LeakAuditModalState =
   | { intent: "inspect" }
@@ -76,12 +75,16 @@ export function useStyleStudioDraft() {
   const activeDoc = useAppStore((s) => s.document);
   const docOverrides = useAppStore((s) => s.docOverrides);
   const pendingDoubleNumbering = useAppStore((s) => s.pendingDoubleNumbering);
+  const resolvedDoubleNumberingKeys = useAppStore(
+    (s) => s.resolvedDoubleNumberingKeys
+  );
   const resolveDoubleNumberingChoice = useAppStore(
     (s) => s.resolveDoubleNumberingChoice
   );
   const clearPendingDoubleNumbering = useAppStore(
     (s) => s.clearPendingDoubleNumbering
   );
+  const showToast = useAppStore((s) => s.showToast);
   const pendingStyleAnalysis = useAppStore((s) => s.pendingStyleAnalysis);
   const auditStudioTemplateLeak = useAppStore((s) => s.auditStudioTemplateLeak);
   const startEditDotxInWord = useAppStore((s) => s.startEditDotxInWord);
@@ -147,9 +150,6 @@ export function useStyleStudioDraft() {
   const [draftRoleMap, setDraftRoleMap] = useState<DotxRoleMap | undefined>(
     undefined
   );
-  const [quickClaimOverrides, setQuickClaimOverrides] = useState<
-    Record<string, string | null>
-  >({});
   const [headerFooterLock, setHeaderFooterLock] = useState<
     TemplateHeaderFooterLockInfo | undefined
   >(undefined);
@@ -177,6 +177,44 @@ export function useStyleStudioDraft() {
     {}
   );
   const hfAuditSeqRef = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const matchedDraftNativeTemplate = useMemo(
+    () =>
+      isNewDraft
+        ? null
+        : findTemplateEntryInLibrary(draft.id, dotxTemplates, activeNativeTemplate),
+    [isNewDraft, dotxTemplates, activeNativeTemplate, draft.id]
+  );
+
+  const claim = useStudioStyleClaim({
+    draft,
+    draftRef,
+    setDraft,
+    baseTemplate,
+    draftRoleMap,
+    setDraftRoleMap,
+    initialBase: initSnap.base,
+    initialDraft: initSnap.draft,
+    matchedDraftNativeTemplate,
+    resolvedDoubleNumberingKeys,
+    resolveDoubleNumberingChoice,
+    entryIntent,
+    showToast,
+  });
+
+  const setDraftFromUser = useCallback(
+    (updater: SetStateAction<StyleProfile>) => {
+      const prev = draftRef.current;
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next === prev) return;
+      draftRef.current = next;
+      setDraft(next);
+      claim.recordManualDraftDiff(prev, next);
+    },
+    [claim.recordManualDraftDiff]
+  );
 
   const syncModalDraftSelection = (
     nextBase: StyleProfile,
@@ -201,6 +239,7 @@ export function useStyleStudioDraft() {
       activeNativeTemplate,
     });
     setBaseTemplate(sync.clonedBase);
+    draftRef.current = sync.clonedDraft;
     setDraft(sync.clonedDraft);
     setIsNewDraft(opts.isNew);
     setSwitchedTemplateId(opts.switchedId);
@@ -209,7 +248,7 @@ export function useStyleStudioDraft() {
     setSelectedBaseSnippets(sync.nextSnippets);
     setDraftSnippets(sync.nextSnippets);
     setDraftRoleMap(opts.roleMap);
-    setQuickClaimOverrides({});
+    claim.resetClaimForSwitch(sync.clonedBase, sync.clonedDraft);
     if (opts.sourceDocxPath !== undefined) setSourceDocxPath(opts.sourceDocxPath || undefined);
     if (opts.intent) setEntryIntent(opts.intent);
     setCompareBeforeActive(false);
@@ -219,14 +258,6 @@ export function useStyleStudioDraft() {
     lastLevelPatternsRef.current = {};
     if (sync.resolvedScheme !== "none") lastActiveSchemeRef.current = sync.resolvedScheme;
   };
-
-  const matchedDraftNativeTemplate = useMemo(
-    () =>
-      isNewDraft
-        ? null
-        : findTemplateEntryInLibrary(draft.id, dotxTemplates, activeNativeTemplate),
-    [isNewDraft, dotxTemplates, activeNativeTemplate, draft.id]
-  );
 
   // Populate Header/Footer fixed-zone lock info automatically for Word native templates.
   useEffect(() => {
@@ -294,7 +325,7 @@ export function useStyleStudioDraft() {
   }, [transitionDirection]);
 
   const updateSpec = (patch: Partial<TextStyleSpec>) => {
-    setDraft((prev) => ({
+    setDraftFromUser((prev) => ({
       ...prev,
       typography: {
         ...prev.typography,
@@ -309,7 +340,7 @@ export function useStyleStudioDraft() {
   const updateNumbering = (
     updater: (prev: HeadingNumbering) => HeadingNumbering
   ) => {
-    setDraft((prev) => {
+    setDraftFromUser((prev) => {
       const nextNum = updater(prev.numbering);
       const nextScheme = resolveNumberingSchemeId(nextNum);
       if (nextScheme !== "none") {
@@ -442,89 +473,13 @@ export function useStyleStudioDraft() {
     setEntryIntent(nextIntent);
     setCompareBeforeActive(false);
     setSwitchedTemplateId(null);
+    draftRef.current = next;
     setDraft(next);
     setIsNewDraft(true);
     setDraftRoleMap(undefined);
+    claim.resetClaimForSwitch(baseTemplate, next);
     setHeaderFooterLock(undefined);
     setDraftResetSeq((n) => n + 1);
-  };
-
-  const handleApplyExtractedDraft = (params: {
-    profile: StyleProfile;
-    sourceDocxPath: string;
-    roleMap?: DotxRoleMap;
-  }) => {
-    syncModalDraftSelection(baseTemplate, params.profile, {
-      isNew: true,
-      switchedId: null,
-      skeletonBlocks: draftSkeletonBlocks,
-      snippets: draftSnippets,
-      roleMap: params.roleMap,
-      sourceDocxPath: params.sourceDocxPath,
-    });
-  };
-
-  const handleQuickClaimRoleSource = (
-    claimRole: string,
-    sourceStyleId: string | null,
-    pool?: ExemplarStylePool
-  ) => {
-    if (!pool) return;
-    if (sourceStyleId === null) {
-      const res = applyStyleClaim({
-        currentDraft: draft,
-        pool,
-        submission: {
-          assignments: [{ role: claimRole, sourceStyleIds: [] }],
-          mode: "overwriteAll",
-        },
-        manualOverridePointers: [],
-        existingRoleMap: draftRoleMap,
-      });
-      // Reset the role back to baseTemplate preset values when presetFallback is picked
-      const nextProfile = cloneStyleProfile(res.profile);
-      if (claimRole === "headerFooter") {
-        nextProfile.headerFooter.pageNumberFont =
-          baseTemplate.headerFooter.pageNumberFont;
-        nextProfile.headerFooter.pageNumberSizePt =
-          baseTemplate.headerFooter.pageNumberSizePt;
-      } else {
-        const typKey = (
-          claimRole === "tableBody" ? "tableCell" : claimRole
-        ) as TypographyRole;
-        if (nextProfile.typography[typKey]) {
-          nextProfile.typography[typKey] = { ...baseTemplate.typography[typKey] };
-        }
-        if (claimRole === "tableHeader") {
-          nextProfile.table.headerBg = baseTemplate.table.headerBg;
-          nextProfile.table.headerTextColor = baseTemplate.table.headerTextColor;
-          nextProfile.colors.tableHeaderBg = baseTemplate.colors.tableHeaderBg;
-        }
-      }
-      setDraft(nextProfile);
-      setDraftRoleMap(res.roleMap);
-      setQuickClaimOverrides((prev) => ({ ...prev, [claimRole]: null }));
-      return;
-    }
-    const res = applyStyleClaim({
-      currentDraft: draft,
-      pool,
-      submission: {
-        assignments: [
-          {
-            role: claimRole,
-            sourceStyleIds: [sourceStyleId],
-            primarySourceStyleId: sourceStyleId,
-          },
-        ],
-        mode: "overwriteAll",
-      },
-      manualOverridePointers: [],
-      existingRoleMap: draftRoleMap,
-    });
-    setDraft(res.profile);
-    setDraftRoleMap(res.roleMap);
-    setQuickClaimOverrides((prev) => ({ ...prev, [claimRole]: sourceStyleId }));
   };
 
   const handleResetToTemplateDefault = () => {
@@ -535,11 +490,13 @@ export function useStyleStudioDraft() {
     );
     lastLevelPatternsRef.current = {};
     setHeadingMigrationChoice(null);
-    setQuickClaimOverrides({});
+    setDraftRoleMap(undefined);
+    claim.resetClaimToDefault();
     setDraftResetSeq((n) => n + 1);
     if (resolvedScheme !== "none") {
       lastActiveSchemeRef.current = resolvedScheme;
     }
+    draftRef.current = nextDraft;
     setDraft(nextDraft);
     setDraftSkeletonBlocks(selectedBaseSkeleton);
     setDraftSnippets(selectedBaseSnippets);
@@ -617,6 +574,10 @@ export function useStyleStudioDraft() {
     setConfirmModalOpen, pendingSubmitAction, setPendingSubmitAction,
     hasStructuralChanges, matchedDraftNativeTemplate,
     draftSkeletonBlocks, draftSnippets, draftRoleMap,
+    doubleNumberingState: claim.doubleNumberingState,
+    resolvedDoubleNumberingKeys,
+    onResolveDoubleNumbering: claim.markDoubleNumberingResolved,
+    onOpenBatchClaim: () => claim.setBatchClaimModalOpen(true),
     onOpenModeBConfirm: () => setModeBModalOpen(true),
     onOpenExportLeakAudit: (target, initialReport) =>
       setLeakAuditState({ intent: "export", target, initialReport }),
@@ -730,18 +691,19 @@ export function useStyleStudioDraft() {
     handleSelectCurrentDoc, switchToMasterTemplate, attachExemplar, handleReloadLibraryUpgradeDiff,
     templateSnapshot, dotxTemplates, activeFileKind, activeFilePath,
     pendingDoubleNumbering, resolveDoubleNumberingChoice, clearPendingDoubleNumbering, pendingStyleAnalysis,
-    baseTemplate, draft, setDraft, isNewDraft, switchedTemplateId, draftResetSeq,
+    baseTemplate, draft, setDraft: setDraftFromUser, isNewDraft, switchedTemplateId, draftResetSeq,
     tab, setTab, role, setRole,
     draftSkeletonBlocks, setDraftSkeletonBlocks, draftSnippets, setDraftSnippets,
     sourceDocxPath, setSourceDocxPath, draftRoleMap, setDraftRoleMap,
-    quickClaimOverrides, handleQuickClaimRoleSource, headerFooterLock, setHeaderFooterLock,
+    ...claim,
+    headerFooterLock, setHeaderFooterLock,
     headingMigrationChoice, setHeadingMigrationChoice, confirmModalOpen,
     leakAuditState, leakAuditTargetProps, openLeakAuditInspect, closeLeakAudit,
     modeBModalOpen, setModeBModalOpen,
     unsavedExitOpen, setUnsavedExitOpen, matchedDraftNativeTemplate,
     updateSpec, updateNumbering, handleToggleNumberingEnabled, handleSelectNumberingScheme,
     handleToggleLevelParticipate, handleAddUnnumberedTitles, handleRemoveUnnumberedTitle, handleResetUnnumberedTitles,
-    handleSelectProfile, handleCreateBlankCustom, handleApplyExtractedDraft, handleResetToTemplateDefault,
+    handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
     handleLeakAuditProceed, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
     ...actions,
     refreshDotxLibrary: handleRefreshLibraryEntry,

@@ -48,7 +48,11 @@ export function resolveRoleSourceLabel(
       const card = pool.cards.find(
         (c) => c.sourceStyleId === slot.primarySourceStyleId
       );
-      if (card) return card.displayName;
+      if (card) {
+        return slot.assignedSourceStyleIds.length > 1
+          ? `${card.displayName} 等${slot.assignedSourceStyleIds.length}项`
+          : card.displayName;
+      }
     }
   }
   const mappedId = draftRoleMap?.[claimRole as keyof DotxRoleMap];

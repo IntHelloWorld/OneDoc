@@ -48,6 +48,7 @@ export type StyleSlice = Pick<
   | "dotxTemplates"
   | "activeNativeTemplate"
   | "pendingDoubleNumbering"
+  | "resolvedDoubleNumberingKeys"
   | "pendingClearDotxOnSave"
   | "activeEditCopySession"
   | "pendingTemplateReloadDiff"
@@ -108,6 +109,7 @@ export function createStyleSlice(
     dotxTemplates: [],
     activeNativeTemplate: null,
     pendingDoubleNumbering: null,
+    resolvedDoubleNumberingKeys: {},
     pendingClearDotxOnSave: false,
     activeEditCopySession: null,
     pendingTemplateReloadDiff: null,

@@ -508,6 +508,18 @@ export function createTemplateEditActions(
           ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
         : latest.dotxTemplates;
 
+      const resolvedPatch =
+        request.headingNumberingMode === "native" ||
+        request.headingNumberingMode === "suppress"
+          ? {
+              resolvedDoubleNumberingKeys: {
+                ...latest.resolvedDoubleNumberingKeys,
+                [`${res.entry.id}:${res.entry.shellHash}`]:
+                  request.headingNumberingMode,
+              },
+            }
+          : {};
+
       if (res.upgradedCurrentDocument) {
         const nextSnap = cloneStyleProfile(normalizeProfileSchema(res.entry.profile));
         const nextOverrides = filterDocumentOverrides(
@@ -560,6 +572,7 @@ export function createTemplateEditActions(
           odDocXml: repr.odDocXml,
           rawText: repr.rawText,
           templateUpgradeBanner: null,
+          ...resolvedPatch,
           styleVersion: latest.styleVersion + 1,
           ...(blocksChanged
             ? { docContentVersion: latest.docContentVersion + 1 }
@@ -588,8 +601,11 @@ export function createTemplateEditActions(
         set({
           dotxTemplates: nextDotxTemplates,
           templateUpgradeBanner: nextBanner,
+          ...resolvedPatch,
           styleVersion: latest.styleVersion + 1,
         });
+      } else if (Object.keys(resolvedPatch).length > 0) {
+        set(resolvedPatch);
       }
 
       return { result: res };

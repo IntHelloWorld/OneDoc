@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, FileUp } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
   isCompactDualViewport,
   type StudioActiveSegment,
 } from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
 import { getModalStackDepth } from "../common/ModalDialog";
+import { BatchStyleClaimModal } from "./BatchStyleClaimModal";
 import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
 import { StudioBeforeAfterPane } from "./StudioBeforeAfterPane";
 import { StudioDualComparePane } from "./StudioDualComparePane";
+import { StudioEmptyExemplarPane } from "./StudioEmptyExemplarPane";
 import { StudioInspectorPanel } from "./StudioInspectorPanel";
 import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
+import { StudioStyleClaimBanner } from "./StudioStyleClaimBanner";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
-import { mergeExemplarPoolQuickClaims } from "./studioDraftDerived";
 import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
 import {
   STUDIO_MICRO_SAMPLE_BADGE,
@@ -97,6 +99,21 @@ function TemplateStudioOverlayBody() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isNarrowDrawer, inspectorOpen]);
+
+  useEffect(() => {
+    if (!studio.canUndoBatchClaim) return;
+    const onUndoKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (getModalStackDepth() > 0) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      e.preventDefault();
+      studio.undoBatchClaim();
+    };
+    window.addEventListener("keydown", onUndoKeyDown);
+    return () => window.removeEventListener("keydown", onUndoKeyDown);
+  }, [studio.canUndoBatchClaim, studio.undoBatchClaim]);
 
   const hasNativeFixedZones = Boolean(
     studio.matchedDraftNativeTemplate?.sourceKind === "external_dotx" ||
@@ -209,8 +226,7 @@ function TemplateStudioOverlayBody() {
     nativeShellHash: studio.matchedDraftNativeTemplate?.shellHash,
     odPath: previewOdPath,
     workspacePath,
-    headingNumberingMode:
-      studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
+    headingNumberingMode: studio.effectiveHeadingNumberingMode,
     targetCacheKey,
     docIdentityKey,
     docKey: "studio-preview",
@@ -256,8 +272,7 @@ function TemplateStudioOverlayBody() {
     onChangeSourceFilePath: handleChangeCompareSource,
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
-    headingNumberingMode:
-      studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice,
+    headingNumberingMode: studio.effectiveHeadingNumberingMode,
     renderEnginePreference: preview.renderEnginePreference,
     windowWidth,
     zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
@@ -316,14 +331,14 @@ function TemplateStudioOverlayBody() {
   const currentActiveSegment = dualCompareActive
     ? dualCompare.activeSegment
     : savedFocusedSegment;
-  const effectiveExemplarPool = useMemo(
-    () =>
-      mergeExemplarPoolQuickClaims(
-        dualCompare.session?.exemplarStylePool,
-        studio.quickClaimOverrides
-      ),
-    [dualCompare.session?.exemplarStylePool, studio.quickClaimOverrides]
-  );
+
+  useEffect(() => {
+    studio.setExemplarSession(dualCompare.session);
+  }, [dualCompare.session, studio.setExemplarSession]);
+
+  const sourceFileName = extractionSourcePath
+    ? extractionSourcePath.split(/[\\/]/).pop() || extractionSourcePath
+    : undefined;
 
   const renderMainCanvas = () => {
     if (dualCompareActive) {
@@ -340,90 +355,19 @@ function TemplateStudioOverlayBody() {
 
     if (emptyExemplarActive) {
       return (
-        <div
-          data-testid="studio-empty-exemplar-pane"
-          className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#F4F6F9]"
-        >
-          {compactViewport ? (
-            <div className="px-3 pt-2.5 flex items-center justify-between gap-2 shrink-0">
-              <span className="text-[11px] text-slate-500">
-                窄屏切换视图 (视口小于 1280px)
-              </span>
-              <div
-                data-testid="studio-empty-exemplar-toggle-btn"
-                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => setEmptyExemplarSide("a")}
-                  aria-pressed={emptyExemplarSide === "a"}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
-                    emptyExemplarSide === "a"
-                      ? "bg-blue-600 text-white"
-                      : "text-slate-600"
-                  }`}
-                >
-                  A 参考范文
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEmptyExemplarSide("b")}
-                  aria-pressed={emptyExemplarSide === "b"}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
-                    emptyExemplarSide === "b"
-                      ? "bg-blue-600 text-white"
-                      : "text-slate-600"
-                  }`}
-                >
-                  B 模板预览
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="flex-1 min-h-0 flex gap-3 p-3">
-            {!compactViewport || emptyExemplarSide === "a" ? (
-              <div
-                data-testid="studio-exemplar-empty-a"
-                className="flex-1 min-w-0 rounded-xl border border-slate-200/90 bg-white flex flex-col items-center justify-center p-6 text-center"
-              >
-                <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
-                  <FileUp className="w-5 h-5" strokeWidth={1.5} />
-                </div>
-                <h3 className="text-[14px] font-semibold text-slate-900">
-                  导入参考 Word 范文 (.docx)
-                </h3>
-                <p className="text-[12px] text-slate-500 max-w-xs mt-1.5 leading-relaxed">
-                  选择一份参考 Word 范文作为对照基准，自动识别标题、正文与版式结构
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void dualCompare.handlePickCompareSource()}
-                  data-testid="studio-empty-exemplar-pick-btn"
-                  className="mt-4 inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#2563EB] text-white text-[12.5px] font-medium hover:bg-[#1D4ED8] transition-colors cursor-pointer"
-                >
-                  <FileUp className="w-4 h-4" strokeWidth={1.5} />
-                  <span>选择参考 Word 范文</span>
-                </button>
-              </div>
-            ) : null}
-
-            {!compactViewport || emptyExemplarSide === "b" ? (
-              <div className="flex-1 min-w-0 flex flex-col rounded-xl border border-slate-200/90 overflow-hidden bg-white">
-                <TemplateStudioPreviewPane
-                  previewDoc={previewDoc}
-                  draft={studio.draft}
-                  docIdentityKey={docIdentityKey}
-                  preview={preview}
-                  specimenWatermark={specimenWatermark}
-                  highlightedBlockId={highlightedBlockId}
-                  microSampleBlockIds={microSampleBlockIds}
-                  hideDualCompareButton={true}
-                />
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <StudioEmptyExemplarPane
+          compactViewport={compactViewport}
+          emptyExemplarSide={emptyExemplarSide}
+          onChangeSide={setEmptyExemplarSide}
+          onPickCompareSource={() => void dualCompare.handlePickCompareSource()}
+          previewDoc={previewDoc}
+          draft={studio.draft}
+          docIdentityKey={docIdentityKey}
+          preview={preview}
+          specimenWatermark={specimenWatermark}
+          highlightedBlockId={highlightedBlockId}
+          microSampleBlockIds={microSampleBlockIds}
+        />
       );
     }
 
@@ -439,9 +383,7 @@ function TemplateStudioOverlayBody() {
           workspacePath={workspacePath}
           nativeTemplateId={studio.matchedDraftNativeTemplate?.id}
           nativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
-          headingNumberingMode={
-            studio.matchedDraftNativeTemplate?.doubleNumbering?.recommendedChoice
-          }
+          headingNumberingMode={studio.effectiveHeadingNumberingMode}
           docIdentityKey={docIdentityKey}
           initialAnchorBlockId={studio.initialAnchorBlockId}
           specimenWatermark={specimenWatermark}
@@ -557,6 +499,18 @@ function TemplateStudioOverlayBody() {
           </div>
         ) : null}
 
+        <StudioStyleClaimBanner
+          visible={studio.showClaimBanner}
+          stats={studio.summaryStats}
+          doubleNumberingStatus={studio.doubleNumberingState.status}
+          canUndo={studio.canUndoBatchClaim}
+          onOpenBatchClaim={() => studio.setBatchClaimModalOpen(true)}
+          onUndoBatchClaim={() => {
+            studio.undoBatchClaim();
+          }}
+          onDismiss={studio.dismissClaimBanner}
+        />
+
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
           <StudioVerticalTrackRail
             windowWidth={windowWidth}
@@ -595,14 +549,19 @@ function TemplateStudioOverlayBody() {
               onRoleChange={studio.setRole}
               templateColors={studio.templateColors}
               onUpdateSpec={studio.updateSpec}
-              exemplarStylePool={effectiveExemplarPool}
+              exemplarStylePool={studio.effectiveExemplarPool}
               draftRoleMap={studio.draftRoleMap}
               onQuickClaimRoleSource={(claimRole, sourceId) =>
-                studio.handleQuickClaimRoleSource(
+                studio.quickClaimRoleSource(
                   claimRole,
                   sourceId,
-                  effectiveExemplarPool
+                  studio.effectiveExemplarPool
                 )
+              }
+              onOpenBatchClaim={
+                studio.effectiveExemplarPool || studio.doubleNumberingState.report
+                  ? () => studio.setBatchClaimModalOpen(true)
+                  : undefined
               }
               onPickExemplar={() => void dualCompare.handlePickCompareSource()}
               headerFooterLock={studio.headerFooterLock}
@@ -679,6 +638,7 @@ function TemplateStudioOverlayBody() {
         category={studio.draft.category}
         effectiveProfile={studio.draft}
         roleMap={studio.draftRoleMap}
+        headingNumberingMode={studio.effectiveHeadingNumberingMode}
         skeletonBlocks={studio.draftSkeletonBlocks}
         snippets={studio.draftSnippets}
         hasStructuralChanges={studio.hasStructuralChanges}
@@ -715,9 +675,56 @@ function TemplateStudioOverlayBody() {
       />
 
       <DotxDoubleNumberingDialog
-        entry={studio.pendingDoubleNumbering}
-        onCancel={studio.clearPendingDoubleNumbering}
-        onChoose={(id, mode) => void studio.resolveDoubleNumberingChoice(id, mode)}
+        entry={
+          studio.pendingDeliveryGate
+            ? studio.pendingDeliveryGate.kind === "export_library_entry"
+              ? studio.pendingDeliveryGate.entry
+              : {
+                  id: studio.matchedDraftNativeTemplate?.id ?? studio.draft.id,
+                  name: sourceFileName || studio.draft.name,
+                  doubleNumbering: studio.doubleNumberingState.report ?? undefined,
+                }
+            : studio.pendingDoubleNumbering
+        }
+        pendingActionLabel={studio.pendingDeliveryGate?.label}
+        onCancel={
+          studio.pendingDeliveryGate
+            ? studio.cancelPendingDeliveryGate
+            : studio.clearPendingDoubleNumbering
+        }
+        onChoose={(id, mode) => {
+          if (studio.pendingDeliveryGate) {
+            void studio.resolvePendingDeliveryGate(mode);
+          } else {
+            void studio.markDoubleNumberingResolved(mode, id);
+          }
+        }}
+        onInspectBatchClaim={
+          studio.pendingDeliveryGate
+            ? studio.inspectBatchClaimFromDeliveryGate
+            : studio.effectiveExemplarPool ||
+                studio.pendingDoubleNumbering?.doubleNumbering
+              ? () => {
+                  studio.clearPendingDoubleNumbering();
+                  studio.setBatchClaimModalOpen(true);
+                }
+              : undefined
+        }
+      />
+
+      <BatchStyleClaimModal
+        open={studio.batchClaimModalOpen}
+        sourceFileName={sourceFileName}
+        rawPool={studio.rawPool}
+        currentDraft={studio.draft}
+        initialSubmission={studio.appliedSubmission}
+        manualOverridePointers={studio.manualOverridePointers}
+        doubleNumberingState={studio.doubleNumberingState}
+        onApply={studio.applyBatchSubmission}
+        onConfirmDoubleNumberingOnly={(mode) => {
+          void studio.markDoubleNumberingResolved(mode);
+        }}
+        onClose={() => studio.setBatchClaimModalOpen(false)}
       />
     </>
   );

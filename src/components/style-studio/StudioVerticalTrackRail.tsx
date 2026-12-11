@@ -19,6 +19,7 @@ import type {
   TemplateHeaderFooterLockInfo,
 } from "../../types/style";
 import type { useStudioZoning } from "./useStudioZoning";
+import { getModalStackDepth } from "../common/ModalDialog";
 import { StudioTrackClipCard } from "./StudioTrackClipCard";
 import { StudioTrackCollapsedBar } from "./StudioTrackCollapsedBar";
 import {
@@ -89,9 +90,9 @@ export function StudioVerticalTrackRail({
   useEffect(() => {
     if (!drawerOpen || isWideViewport) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setDrawerOpen(false);
-      }
+      if (e.key !== "Escape" || getModalStackDepth() > 0) return;
+      e.preventDefault();
+      setDrawerOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

@@ -23,7 +23,22 @@ import {
   STRUCTURAL_LOCK_TOOLTIP,
   summarizeExportLeakRisks,
 } from "./styleStudioHelpers";
+import type { ResolvedDoubleNumberingState } from "./studioClaimModel";
 import { buildDuplicatedDraftProfile } from "./studioDraftInit";
+
+export type PendingDeliveryGateAction =
+  | { kind: "apply_doc"; label: string }
+  | {
+      kind: "save_template";
+      postSaveAction: "save_only" | "save_and_create_od";
+      label: string;
+    }
+  | { kind: "export_odtpl"; label: string }
+  | {
+      kind: "export_library_entry";
+      entry: DotxTemplateEntry;
+      label: string;
+    };
 
 export interface ExportOdtplTarget {
   templateId: string;
@@ -66,6 +81,13 @@ export interface UseStyleStudioActionsParams {
   draftSkeletonBlocks: DocBlock[];
   draftSnippets: TemplateSnippet[];
   draftRoleMap?: DotxRoleMap;
+  doubleNumberingState?: ResolvedDoubleNumberingState;
+  resolvedDoubleNumberingKeys?: Record<string, "native" | "suppress">;
+  onResolveDoubleNumbering?: (
+    mode: "native" | "suppress",
+    explicitTemplateId?: string
+  ) => Promise<void>;
+  onOpenBatchClaim?: () => void;
   onOpenModeBConfirm: () => void;
   onOpenExportLeakAudit: (
     target: ExportOdtplTarget,
@@ -112,6 +134,10 @@ export function useStyleStudioActions({
   hasStructuralChanges,
   matchedDraftNativeTemplate,
   draftSkeletonBlocks,
+  doubleNumberingState,
+  resolvedDoubleNumberingKeys,
+  onResolveDoubleNumbering,
+  onOpenBatchClaim,
   onOpenModeBConfirm,
   onOpenExportLeakAudit,
   onSavedStudioTemplate,
@@ -146,6 +172,8 @@ export function useStyleStudioActions({
   const [savePostAction, setSavePostAction] = useState<
     "save_only" | "save_and_create_od"
   >("save_only");
+  const [pendingDeliveryGate, setPendingDeliveryGate] =
+    useState<PendingDeliveryGateAction | null>(null);
 
   const getSanitizedDraft = (): StyleProfile => {
     const sanitizedNumbering = sanitizeNumberingPatternsOnCommit(
@@ -299,7 +327,8 @@ export function useStyleStudioActions({
 
   const requestSubmitAction = (
     action: "apply_doc" | "save_template",
-    postSaveAction: "save_only" | "save_and_create_od" = "save_only"
+    postSaveAction: "save_only" | "save_and_create_od" = "save_only",
+    skipDoubleNumberingGate = false
   ) => {
     if (validationError) {
       showToast(
@@ -310,11 +339,26 @@ export function useStyleStudioActions({
       );
       return;
     }
+    if (action === "apply_doc" && hasStructuralChanges) {
+      showToast("info", STRUCTURAL_LOCK_TOOLTIP);
+      return;
+    }
+    if (
+      !skipDoubleNumberingGate &&
+      doubleNumberingState?.status === "confirm_needed"
+    ) {
+      setPendingDeliveryGate(
+        action === "apply_doc"
+          ? { kind: "apply_doc", label: "应用到当前文档" }
+          : {
+              kind: "save_template",
+              postSaveAction,
+              label: "保存模板",
+            }
+      );
+      return;
+    }
     if (action === "apply_doc") {
-      if (hasStructuralChanges) {
-        showToast("info", STRUCTURAL_LOCK_TOOLTIP);
-        return;
-      }
       if (hasMigrationWork && headingMigrationChoice === null) {
         setPendingSubmitAction("apply_doc");
         setConfirmModalOpen(true);
@@ -442,13 +486,23 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestExportOdtpl = async () => {
+  const requestExportOdtpl = async (skipDoubleNumberingGate = false) => {
     if (isNewDraft || isBuiltinDraft || !draft.id) {
       showToast("info", "请先将模板保存至本机模板库后再导出 .odtpl 文件");
       return null;
     }
     if (validationError) {
       showToast("error", `模板样式校验失败：${validationError}`);
+      return null;
+    }
+    if (
+      !skipDoubleNumberingGate &&
+      doubleNumberingState?.status === "confirm_needed"
+    ) {
+      setPendingDeliveryGate({
+        kind: "export_odtpl",
+        label: "导出 .odtpl 模板包",
+      });
       return null;
     }
     const effectiveDraft = getSanitizedDraft();
@@ -557,7 +611,26 @@ export function useStyleStudioActions({
     }
   };
 
-  const handleExportLibraryEntryOdtpl = async (entry: DotxTemplateEntry) => {
+  const handleExportLibraryEntryOdtpl = async (
+    entry: DotxTemplateEntry,
+    skipDoubleNumberingGate = false
+  ) => {
+    const entryResolved = Boolean(
+      resolvedDoubleNumberingKeys?.[`${entry.id}:${entry.shellHash}`]
+    );
+    const entryConfirmNeeded =
+      entry.doubleNumbering?.hasNativeHeadingNumbering &&
+      entry.doubleNumbering?.severity === "confirmed" &&
+      !entryResolved &&
+      !(entry.id === draft.id && doubleNumberingState?.status === "resolved");
+    if (!skipDoubleNumberingGate && entryConfirmNeeded) {
+      setPendingDeliveryGate({
+        kind: "export_library_entry",
+        entry,
+        label: "导出 .odtpl 模板包",
+      });
+      return null;
+    }
     return auditAndExportOdtplTarget({
       templateId: entry.id,
       defaultName: entry.name || entry.profile.name,
@@ -570,11 +643,43 @@ export function useStyleStudioActions({
     });
   };
 
+  const resolvePendingDeliveryGate = async (mode: "native" | "suppress") => {
+    const pending = pendingDeliveryGate;
+    setPendingDeliveryGate(null);
+    if (!pending) return;
+    const explicitTplId =
+      pending.kind === "export_library_entry" ? pending.entry.id : undefined;
+    await onResolveDoubleNumbering?.(mode, explicitTplId);
+
+    if (pending.kind === "apply_doc") {
+      requestSubmitAction("apply_doc", "save_only", true);
+    } else if (pending.kind === "save_template") {
+      requestSubmitAction("save_template", pending.postSaveAction, true);
+    } else if (pending.kind === "export_odtpl") {
+      await requestExportOdtpl(true);
+    } else if (pending.kind === "export_library_entry") {
+      await handleExportLibraryEntryOdtpl(pending.entry, true);
+    }
+  };
+
+  const cancelPendingDeliveryGate = () => {
+    setPendingDeliveryGate(null);
+  };
+
+  const inspectBatchClaimFromDeliveryGate = () => {
+    setPendingDeliveryGate(null);
+    onOpenBatchClaim?.();
+  };
+
   return {
     importingDotx,
     savingTemplate,
     deletingId,
     savePostAction,
+    pendingDeliveryGate,
+    resolvePendingDeliveryGate,
+    cancelPendingDeliveryGate,
+    inspectBatchClaimFromDeliveryGate,
     getSanitizedDraft,
     handleImportDotx,
     handleDeleteDotxTemplate,

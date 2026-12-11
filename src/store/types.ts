@@ -146,6 +146,7 @@ export interface AppState {
   dotxTemplates: DotxTemplateEntry[];
   activeNativeTemplate: DotxTemplateEntry | null;
   pendingDoubleNumbering: DotxTemplateEntry | null;
+  resolvedDoubleNumberingKeys: Record<string, "native" | "suppress">;
   pendingClearDotxOnSave: boolean;
   activeEditCopySession: TemplateEditCopySessionInfo | null;
   pendingTemplateReloadDiff: TemplateReloadDiff | null;

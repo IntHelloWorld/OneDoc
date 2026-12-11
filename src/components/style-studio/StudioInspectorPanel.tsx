@@ -141,7 +141,6 @@ export function StudioInspectorPanel({
   const [typographyOpen, setTypographyOpen] = useState(true);
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
-  const [batchClaimTip, setBatchClaimTip] = useState<string | null>(null);
 
   const pendingConfirmCount = exemplarStylePool?.pendingConfirmCount ?? 0;
   const markedFieldCount = fixedZoneFields.view?.fields.length ?? 0;
@@ -237,11 +236,7 @@ export function StudioInspectorPanel({
     }
     if (!exemplarStylePool && onPickExemplar) {
       onPickExemplar();
-      return;
     }
-    setBatchClaimTip(
-      "可在下方各角色「来源 ▾」就地切换认领样式；批量匹配弹窗将在下一步接入。"
-    );
   };
 
   const pageMetaSummary = `${draft.page.size} ${draft.page.widthMm}×${draft.page.heightMm}mm`;
@@ -448,19 +443,6 @@ export function StudioInspectorPanel({
               <span className="text-[#64748B] text-[13px] shrink-0">›</span>
             </button>
 
-            {batchClaimTip ? (
-              <div className="px-2.5 py-1.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] text-[#1E3A8A] flex items-center justify-between gap-2">
-                <span>{batchClaimTip}</span>
-                <button
-                  type="button"
-                  onClick={() => setBatchClaimTip(null)}
-                  className="underline shrink-0 cursor-pointer"
-                >
-                  关闭
-                </button>
-              </div>
-            ) : null}
-
             {/* Template Name / Description / Reset Card */}
             <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 space-y-2">
               <div>
@@ -522,14 +504,14 @@ export function StudioInspectorPanel({
             {/* Accordion Group 1: Typography & Paragraphs (Expanded by default) */}
             <section
               data-testid="studio-global-group-typography"
-              className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] overflow-hidden"
+              className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] overflow-visible"
             >
               <button
                 type="button"
                 data-testid="studio-accordion-typography-btn"
                 aria-expanded={typographyOpen}
                 onClick={() => setTypographyOpen((v) => !v)}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#ECEEF1]/60 transition-colors cursor-pointer"
+                className="w-full px-3 py-2 rounded-t-xl flex items-center justify-between gap-2 text-left hover:bg-[#ECEEF1]/60 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[#0F172A]">
                   <Type className="w-3.5 h-3.5 text-[#2563EB]" strokeWidth={1.5} />
