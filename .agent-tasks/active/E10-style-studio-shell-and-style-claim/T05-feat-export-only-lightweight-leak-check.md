@@ -49,13 +49,14 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` / `e9e73fb` (`ae0bd75` + `e9e73fb`) / `e:/Projects/OneDoc`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` + Tier 1 live WebView2 CDP acceptance (`2026-12-11`)
 - **Blocker**：`-`
-- **Next First Action**：待 `E10-T01` 落地后切出 `task/E10-T05-export-leak-audit`，先盘点 `leak_audit.rs` 现有扫描项并解耦本地保存与外发导出路径。
+- **Next First Action**：Proceed to rebase, review, and land `E10-T02`.
 - **Decisions**：外发核验必须针对最终净版 `.odtpl` 生成包而非源范文全量扫描；无风险必须静默放行。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E10-T05` 规格。
+- `2026-12-11`：完成 `E10-T05` 后端净包 `docProps` + 四类泄露扫描与元数据剥离重构，解耦本地静默保存与仅导出 `.odtpl` 核验流程；经独立 `wave2-reviewer` 审校与二次复核 `APPROVE` 后 `--ff-only` 落地 `main`（`ae0bd75` + `e9e73fb`）。全栈 `npm run verify` 全绿；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（本地保存直出 `ModeB` 零阻断、风险包 `.odtpl` 导出四类弹窗拦截及带 `stripMetadata` 导出、净版包零风险静默直出，`0/0/0` console/page/network 与零 UI chrome `·`，完整证据见 `.agent-acceptance/2026-12-11-E10-T05/report.md`）全部通过。
