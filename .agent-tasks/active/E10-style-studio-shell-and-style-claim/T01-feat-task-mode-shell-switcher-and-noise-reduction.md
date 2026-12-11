@@ -53,13 +53,13 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
+- **Claimant / Session**：`swarm:e10-t01` (coordinated by main session)
+- **Claimed At**：`2026-12-11T12:05:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/E10-T01-task-mode-shell` / `55d302d` / shared swarm worktree
+- **Modified / Uncommitted**：`e10-t01` implementing task-mode shell, top-bar switcher/library manager, zero-switch A|B compare, and Option 1 clean B canvas on isolated task branch
 - **Last Green Command**：`-`
 - **Blocker**：`-`
-- **Next First Action**：从 `main` 切出 `task/E10-T01-task-mode-shell`，对照 `.stitch/designs/05-studio-ab-zoning-fields.png` 重构顶栏、模板切换器、分态画布与纯净 B 栏。
+- **Next First Action**：Wait for `e10-t01` completion, run independent review, rebase onto `main` after `E10-T03`, verify `npm run verify` + Tier 1 CDP acceptance, and merge `--ff-only`.
 - **Decisions**：工作室内一律禁用 `·` 中圆点，严格执行做法 1（画布外顶部静态按需剔除提示）；在 `E12` 前不暴露任何伪第二正文区入口。
 
 ## 6. 进度日志（追加写）

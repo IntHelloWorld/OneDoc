@@ -49,15 +49,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`-` (completed by `swarm:e10-t03` & landed on `main`)
+- **Claimed At**：`2026-12-11T12:05:00+08:00`
+- **Branch / Base SHA / Worktree**：`main` / `7260e0c` / main checkout
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run test:sidecar && npm run test:integration && npm run check:cycles && npm run check:file-size && npm run build && npm run test:rust && npm run check:rust && npm run check:docs` (plus isolated `studioDualCompare.test.tsx` 6/6 and `e10-t03` / `reviewer` full `npm run verify` on `7260e0c`)
 - **Blocker**：`-`
-- **Next First Action**：待认领后从 `main` 切出 `task/E10-T03-style-pool-claim-backend`（可与 `E10-T01` 并行启动，注意协商 `src/types/style.ts` 与 `lib.rs` 热点），先检查 `src-tauri/src/docx_inspector/style_analysis.rs` 现有输出结构并设计增量扩展。
-- **Decisions**：多对一强制显式唯一 `primarySourceStyleId`；绝不静默平均样式属性；绝对不触碰 `compute_style_hash`。
+- **Next First Action**：`E10-T03` 已合入 `main`（`7260e0c`）；可解锁 `E10-T04`（待 `E10-T02` 完成）。
+- **Decisions**：多对一强制显式唯一 `primarySourceStyleId`；绝不静默平均样式属性；绝对不触碰 `compute_style_hash`；Tauri 命令计数同步更新至 `61 == 61`。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E10-T03` 规格。
+- `2026-12-11`：合入 `main` 提交 `7260e0c [feat] E10-T03: add exemplar style pool, claim plan contract, and double-numbering preview`。落地 `ExemplarStylePool`（例句/出现次数/表头表体分离/缺失回退）、Rust+TS 同构认领规划与 `DotxRoleMap` 别名/内容归属、手调增量保护计划、`DoubleNumberingReport` 分级与可视对比串及 `plan_style_claim`/`apply_style_claim`（`61 == 61` 命令）；`reviewer` 独立审查通过，`e10-t03` 工作树与 `main` 上 `test:rust`（235+20）、`check:rust`、`test:sidecar`、`test:integration`、`check:cycles`、`check:file-size`、`build`、`check:docs` 全绿（Tier 0，无 UI 变更；另未触及 `E10-T03` 的 `studioDualCompare.test.tsx` 在单跑 6/6 通过）。
