@@ -53,15 +53,16 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`swarm:e10-t01` (coordinated by main session)
-- **Claimed At**：`2026-12-11T12:05:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/E10-T01-task-mode-shell` / `55d302d` / shared swarm worktree
-- **Modified / Uncommitted**：`e10-t01` implementing task-mode shell, top-bar switcher/library manager, zero-switch A|B compare, and Option 1 clean B canvas on isolated task branch
-- **Last Green Command**：`-`
+- **Claimant / Session**：`-`
+- **Claimed At**：`-`
+- **Branch / Base SHA / Worktree**：`main` / `4b876de` (+ Tier 1 follow-up fix `0bd00ed`) / `e:/Projects/OneDoc`
+- **Modified / Uncommitted**：`-`
+- **Last Green Command**：`npm run verify` + Tier 1 live WebView2 CDP acceptance (`2026-12-11`)
 - **Blocker**：`-`
-- **Next First Action**：Wait for `e10-t01` completion, run independent review, rebase onto `main` after `E10-T03`, verify `npm run verify` + Tier 1 CDP acceptance, and merge `--ff-only`.
+- **Next First Action**：Proceed to `E10` Wave 2 (`E10-T02` + `E10-T05`).
 - **Decisions**：工作室内一律禁用 `·` 中圆点，严格执行做法 1（画布外顶部静态按需剔除提示）；在 `E12` 前不暴露任何伪第二正文区入口。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E10-T01` 规格。
+- `2026-12-11`：完成 `E10-T01` 开发、独立 `reviewer` 审校与问题修复，以 `--ff-only` 落地 `main`（`4b876de` + Tier 1 发现的零中圆点残留修复 `0bd00ed`）。全栈 `npm run verify` 全绿；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（5 大场景覆盖 `tune_active_doc` 单栏与 `[对比修改前]`、顶栏切换器与管理弹窗、`from_exemplar` 零开关双栏、`1180x860` 单栏降级、做法 1 画布外静态剔除提示、`edit_saved_template` 单栏 B 与零 UI chrome `·` 校验，console/page/network `0/0/0`，完整截图与 `results.json` 报告见 `.agent-acceptance/2026-12-11-E10-T01/report.md`）全部通过。
