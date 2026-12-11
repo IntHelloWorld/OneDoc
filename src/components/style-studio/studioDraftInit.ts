@@ -499,6 +499,7 @@ export function computeStudioDraftStatus(params: {
   switchedTemplateId: string | null;
   templateSnapshotId: string;
   draftRoleMap?: DotxRoleMap;
+  openedRoleMap?: DotxRoleMap;
   isPreviewingDifferentTemplate: boolean;
 }): {
   hasStructuralChanges: boolean;
@@ -547,12 +548,15 @@ export function computeStudioDraftStatus(params: {
     params.openedSnippets.length > 0 ? [...params.openedSnippets] : undefined,
     params.draftSnippets.length > 0 ? [...params.draftSnippets] : undefined
   );
+  const roleMapDirty =
+    JSON.stringify(params.draftRoleMap ?? null) !==
+    JSON.stringify(params.openedRoleMap ?? null);
 
   const isDirtyDraft =
     draftModified ||
     skelDirty ||
     snipDirty ||
-    Boolean(params.draftRoleMap) ||
+    roleMapDirty ||
     params.isPreviewingDifferentTemplate;
 
   return { hasStructuralChanges, isDirtyDraft };

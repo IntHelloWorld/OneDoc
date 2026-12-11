@@ -15,7 +15,6 @@ import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
   DotxTemplateEntry,
-  ExemplarStylePool,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StudioTemplateSaveResult,
@@ -223,6 +222,7 @@ export interface StudioDraftDerivationsParams {
   studioMode: TemplateStudioMode;
   dotxTemplates: readonly DotxTemplateEntry[];
   draftRoleMap?: DotxRoleMap;
+  openedRoleMap?: DotxRoleMap;
   matchedDraftNativeTemplate: DotxTemplateEntry | null;
 }
 
@@ -251,6 +251,7 @@ export function resolveStudioDraftDerivations(
     studioMode,
     dotxTemplates,
     draftRoleMap,
+    openedRoleMap,
     matchedDraftNativeTemplate,
   } = params;
 
@@ -313,6 +314,7 @@ export function resolveStudioDraftDerivations(
     switchedTemplateId,
     templateSnapshotId,
     draftRoleMap,
+    openedRoleMap,
     isPreviewingDifferentTemplate: flags.isPreviewingDifferentTemplate,
   });
 
@@ -352,50 +354,5 @@ export function resolveStudioDraftDerivations(
     canUpgradeCurrentDoc,
     isTuningActiveDocTemplate,
     nextDocOverrides,
-  };
-}
-
-export function mergeExemplarPoolQuickClaims(
-  pool: ExemplarStylePool | undefined,
-  overrides: Record<string, string | null>
-): ExemplarStylePool | undefined {
-  if (!pool || Object.keys(overrides).length === 0) return pool;
-  const roleSlots = pool.roleSlots.map((slot) => {
-    if (!Object.prototype.hasOwnProperty.call(overrides, slot.role)) {
-      return slot;
-    }
-    const sid = overrides[slot.role];
-    return sid
-      ? {
-          ...slot,
-          assignedSourceStyleIds: [sid],
-          primarySourceStyleId: sid,
-          presetFallback: false,
-          needsConfirmation: false,
-        }
-      : {
-          ...slot,
-          assignedSourceStyleIds: [],
-          primarySourceStyleId: undefined,
-          presetFallback: true,
-          needsConfirmation: false,
-        };
-  });
-  const seen = new Set(roleSlots.map((s) => s.role));
-  for (const [k, sid] of Object.entries(overrides)) {
-    if (seen.has(k)) continue;
-    roleSlots.push({
-      role: k,
-      assignedSourceStyleIds: sid ? [sid] : [],
-      primarySourceStyleId: sid ?? undefined,
-      presetFallback: !sid,
-      needsConfirmation: false,
-    });
-  }
-  return {
-    ...pool,
-    roleSlots,
-    matchedRoleCount: roleSlots.filter((s) => Boolean(s.primarySourceStyleId)).length,
-    pendingConfirmCount: roleSlots.filter((s) => s.needsConfirmation).length,
   };
 }

@@ -150,6 +150,9 @@ export function useStyleStudioDraft() {
   const [draftRoleMap, setDraftRoleMap] = useState<DotxRoleMap | undefined>(
     undefined
   );
+  const [openedRoleMap, setOpenedRoleMap] = useState<DotxRoleMap | undefined>(
+    undefined
+  );
   const [headerFooterLock, setHeaderFooterLock] = useState<
     TemplateHeaderFooterLockInfo | undefined
   >(undefined);
@@ -227,6 +230,7 @@ export function useStyleStudioDraft() {
       roleMap?: DotxRoleMap;
       sourceDocxPath?: string;
       intent?: StudioEntryIntent;
+      preserveClaimSession?: boolean;
     }
   ) => {
     const sync = resolveSyncDraftSelectionState({
@@ -247,8 +251,12 @@ export function useStyleStudioDraft() {
     setDraftSkeletonBlocks(sync.nextSkeleton);
     setSelectedBaseSnippets(sync.nextSnippets);
     setDraftSnippets(sync.nextSnippets);
-    setDraftRoleMap(opts.roleMap);
-    claim.resetClaimForSwitch(sync.clonedBase, sync.clonedDraft);
+    setDraftRoleMap(opts.roleMap ? structuredClone(opts.roleMap) : undefined);
+    if (opts.preserveClaimSession) {
+      claim.rebaseAfterTemplateSave(sync.clonedBase, sync.clonedDraft);
+    } else {
+      claim.resetClaimForSwitch(sync.clonedBase, sync.clonedDraft);
+    }
     if (opts.sourceDocxPath !== undefined) setSourceDocxPath(opts.sourceDocxPath || undefined);
     if (opts.intent) setEntryIntent(opts.intent);
     setCompareBeforeActive(false);
@@ -293,7 +301,7 @@ export function useStyleStudioDraft() {
         selectedBaseSkeleton, openedSkeleton, draftSkeletonBlocks,
         selectedBaseSnippets, openedSnippets, draftSnippets,
         isNewDraft, switchedTemplateId, templateSnapshotId: templateSnapshot.id,
-        studioMode, dotxTemplates, draftRoleMap, matchedDraftNativeTemplate,
+        studioMode, dotxTemplates, draftRoleMap, openedRoleMap, matchedDraftNativeTemplate,
       }),
     [
       activeFileKind, activeFileName, activeFilePath, activeDoc.blocks,
@@ -301,7 +309,7 @@ export function useStyleStudioDraft() {
       selectedBaseSkeleton, openedSkeleton, draftSkeletonBlocks,
       selectedBaseSnippets, openedSnippets, draftSnippets,
       isNewDraft, switchedTemplateId, templateSnapshot.id, studioMode,
-      dotxTemplates, draftRoleMap, matchedDraftNativeTemplate,
+      dotxTemplates, draftRoleMap, openedRoleMap, matchedDraftNativeTemplate,
     ]
   );
 
@@ -412,6 +420,7 @@ export function useStyleStudioDraft() {
     setOpenedDraftSnapshot(cloneStyleProfile(p));
     setOpenedSkeleton(nextSkeleton);
     setOpenedSnippets(nextSnippets);
+    setOpenedRoleMap(opts.roleMap ? structuredClone(opts.roleMap) : undefined);
     syncModalDraftSelection(p, p, {
       isNew: Boolean(opts.isNew),
       switchedId: nextIntent === "tune_active_doc" ? null : p.id,
@@ -433,6 +442,7 @@ export function useStyleStudioDraft() {
     setOpenedDraftSnapshot(cloneStyleProfile(snap.draft));
     setOpenedSkeleton(snap.skeletonBlocks);
     setOpenedSnippets(snap.snippets);
+    setOpenedRoleMap(undefined);
     syncModalDraftSelection(snap.base, snap.draft, {
       isNew: snap.isNew,
       switchedId: snap.switchedId,
@@ -477,6 +487,7 @@ export function useStyleStudioDraft() {
     setDraft(next);
     setIsNewDraft(true);
     setDraftRoleMap(undefined);
+    setOpenedRoleMap(undefined);
     claim.resetClaimForSwitch(baseTemplate, next);
     setHeaderFooterLock(undefined);
     setDraftResetSeq((n) => n + 1);
@@ -510,9 +521,13 @@ export function useStyleStudioDraft() {
       entryIntent,
       sourceDocxPath,
     });
+    const savedRoleMap = claim.exemplarSession
+      ? draftRoleMap ?? res.entry.roleMap
+      : res.entry.roleMap ?? draftRoleMap;
     setOpenedDraftSnapshot(cloneStyleProfile(sync.savedProfile));
     setOpenedSkeleton(sync.savedSkeleton);
     setOpenedSnippets(sync.savedSnippets);
+    setOpenedRoleMap(savedRoleMap ? structuredClone(savedRoleMap) : undefined);
     setModeBModalOpen(false);
     setLeakAuditState(null);
     if (sync.stayInLibraryEdit) setStudioMode("edit_library");
@@ -521,7 +536,9 @@ export function useStyleStudioDraft() {
       switchedId: sync.switchedId,
       skeletonBlocks: sync.savedSkeleton,
       snippets: sync.savedSnippets,
+      roleMap: savedRoleMap,
       intent: sync.nextIntent,
+      preserveClaimSession: true,
     });
   };
 
@@ -602,6 +619,7 @@ export function useStyleStudioDraft() {
     setOpenedDraftSnapshot(cloneStyleProfile(prof));
     setOpenedSkeleton(skel);
     setOpenedSnippets(snip);
+    setOpenedRoleMap(latest.roleMap ? structuredClone(latest.roleMap) : undefined);
     syncModalDraftSelection(prof, prof, {
       isNew: false,
       switchedId:
@@ -610,6 +628,7 @@ export function useStyleStudioDraft() {
           : latest.id,
       skeletonBlocks: skel,
       snippets: snip,
+      roleMap: latest.roleMap,
     });
   };
 

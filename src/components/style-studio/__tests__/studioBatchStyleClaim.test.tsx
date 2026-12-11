@@ -327,13 +327,28 @@ describe("E10-T04 Batch Style Claim Modal, Undoable Banner & Confirmed Double-Nu
     fireEvent.change(sizeInput, { target: { value: "19.5" } });
     fireEvent.blur(sizeInput);
 
-    // Open BatchStyleClaimModal
+    // Open BatchStyleClaimModal; both DN choice buttons start unselected while confirm_needed
     fireEvent.click(screen.getByTestId("studio-claim-banner-open-btn"));
     const modal = screen.getByTestId("batch-style-claim-modal");
     expect(modal.textContent).not.toContain("·");
     expect(within(modal).getByText("批量样式认领")).toBeTruthy();
     expect(within(modal).getByTestId("claim-role-slot-tableHeader")).toBeTruthy();
     expect(within(modal).getByTestId("claim-role-slot-tableBody")).toBeTruthy();
+
+    const dnNativeBtn = within(modal).getByTestId("batch-claim-dn-native-btn");
+    const dnSuppressBtn = within(modal).getByTestId("batch-claim-dn-suppress-btn");
+    expect(dnNativeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(dnSuppressBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(dnNativeBtn.className).not.toContain("bg-[#2563EB]");
+
+    // Cancelled drag clears draggingSourceId cleanly on dragEnd
+    const boldCard = within(modal).getByTestId("claim-pool-card-card:UnassignedBold");
+    fireEvent.dragStart(boldCard);
+    expect(modal.getAttribute("data-dragging-source")).toBe("card:UnassignedBold");
+    fireEvent.dragEnd(boldCard);
+    expect(modal.getAttribute("data-dragging-source")).toBeNull();
+    // Clear selection from the dragStart above before exercising click-to-claim toggle below
+    fireEvent.click(boldCard);
 
     const dnBanner = within(modal).getByTestId("batch-claim-double-numbering-banner");
     expect(dnBanner.querySelector("del")?.textContent).toBe("第一章");
@@ -530,5 +545,99 @@ describe("E10-T04 Batch Style Claim Modal, Undoable Banner & Confirmed Double-Nu
     expect(within(modal).getByTestId("claim-role-fallback-body")).toBeTruthy();
     fireEvent.click(within(modal).getByTestId("batch-claim-apply-btn"));
     expect(within(screen.getByTestId("studio-role-row-body")).getByText(/10\.5/)).toBeTruthy();
+  });
+
+  it("keeps resolved double-numbering and roleMap across from_exemplar Save -> Export, isolates unrelated library exports, and preserves primaryContentOwners on quick-claim", async () => {
+    await act(async () => {
+      useAppStore.getState().openTemplateStudio({
+        mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\2025年度项目立项申报书.docx",
+      });
+    });
+    render(<TemplateStudioOverlay />);
+    await screen.findByTestId("studio-style-claim-banner");
+
+    // Configure 1-to-many shared source (para:Normal -> body + tableBody) then save via delivery gate
+    fireEvent.click(screen.getByTestId("studio-claim-banner-open-btn"));
+    const claimModal = screen.getByTestId("batch-style-claim-modal");
+    fireEvent.click(within(claimModal).getByTestId("claim-pool-also-use-para:Normal"));
+    fireEvent.click(within(claimModal).getByTestId("claim-pool-also-use-opt-para:Normal-tableBody"));
+    fireEvent.click(within(claimModal).getByTestId("batch-claim-apply-btn"));
+
+    // Quick-claim H1 -> must preserve primaryContentOwners for para:Normal!
+    fireEvent.click(screen.getByTestId("studio-tab-global"));
+    fireEvent.click(screen.getByTestId("studio-role-claim-h1"));
+    fireEvent.click(within(screen.getByTestId("studio-role-claim-menu-h1")).getByRole("menuitem", { name: /子标题 A/ }));
+
+    // Save from exemplar triggers confirmed double-numbering delivery gate -> resolve once -> Save
+    fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
+    const saveGate = screen.getByTestId("dotx-double-numbering-dialog");
+    await act(async () => {
+      fireEvent.click(within(saveGate).getByTestId("double-numbering-choose-suppress-btn"));
+    });
+    const modeBModal = await screen.findByTestId("studio-mode-b-confirm-modal");
+    await act(async () => {
+      fireEvent.click(within(modeBModal).getByRole("button", { name: "仅保存模板" }));
+    });
+    await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
+
+    const savedReq = tauriMocks.saveStudioTemplate.mock.calls[0][0];
+    expect(savedReq.headingNumberingMode).toBe("suppress");
+    expect(savedReq.roleMap).toEqual(
+      expect.objectContaining({
+        h1: "SubStyleA",
+        body: "Normal",
+        tableBody: "Normal",
+        roleAliases: { h2: ["SubStyleA", "LegacyH2"] },
+        primaryContentOwners: expect.objectContaining({
+          "para:Normal": "body",
+        }),
+      })
+    );
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    expect(screen.getByTestId("studio-role-claim-h1").textContent).toContain("来源：子标题 A");
+
+    // Exporting .odtpl right after Save must NOT re-prompt DotxDoubleNumberingDialog
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("studio-more-export-odtpl"));
+    });
+    await waitFor(() => expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("dotx-double-numbering-dialog")).toBeNull();
+    cleanup();
+
+    // Cross-template isolation: exporting an unrelated library entry MUST NOT resolve active draft's conflict
+    const activeConfirmed = makeSavedDotxEntry("tpl-active-dn", makeConfirmedDn());
+    const otherConfirmed = makeSavedDotxEntry("tpl-other-dn", makeConfirmedDn());
+    otherConfirmed.shellHash = "hash-other-dn";
+    useAppStore.setState({
+      dotxTemplates: [activeConfirmed, otherConfirmed],
+      activeNativeTemplate: activeConfirmed,
+      resolvedDoubleNumberingKeys: {},
+    });
+    await act(async () => {
+      useAppStore.getState().openTemplateStudio({
+        mode: "edit_library", intent: "edit_saved_template", templateId: activeConfirmed.id,
+      });
+    });
+
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-library-manager"));
+    const libModal = screen.getByTestId("template-library-manager-modal");
+    fireEvent.click(within(libModal).getByTestId("studio-library-export-tpl-other-dn"));
+    const otherGate = screen.getByTestId("dotx-double-numbering-dialog");
+    await act(async () => {
+      fireEvent.click(within(otherGate).getByTestId("double-numbering-choose-native-btn"));
+    });
+    await waitFor(() => {
+      expect(tauriMocks.updateDotxHeadingNumberingMode).toHaveBeenCalledWith("tpl-other-dn", "native");
+      expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledTimes(2);
+    });
+    fireEvent.click(within(libModal).getByRole("button", { name: "关闭模板库管理" }));
+
+    // Active unresolved draft must still enforce its own delivery gate on Save!
+    fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
+    expect(screen.getByTestId("dotx-double-numbering-dialog")).toBeTruthy();
+    expect(screen.queryByTestId("studio-mode-b-confirm-modal")).toBeNull();
   });
 });

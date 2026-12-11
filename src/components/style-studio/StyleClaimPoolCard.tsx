@@ -15,6 +15,7 @@ export interface StyleClaimPoolCardProps {
   selected: boolean;
   onToggleSelect: (sourceStyleId: string) => void;
   onDragStartCard: (sourceStyleId: string) => void;
+  onDragEndCard?: () => void;
   onToggleRoleAssignment: (
     sourceStyleId: string,
     role: CanonicalClaimRole
@@ -28,6 +29,7 @@ export function StyleClaimPoolCard({
   selected,
   onToggleSelect,
   onDragStartCard,
+  onDragEndCard,
   onToggleRoleAssignment,
 }: StyleClaimPoolCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -65,6 +67,7 @@ export function StyleClaimPoolCard({
         }
         onDragStartCard(card.sourceStyleId);
       }}
+      onDragEnd={() => onDragEndCard?.()}
       onClick={() => onToggleSelect(card.sourceStyleId)}
       className={`rounded-xl border p-3 transition-all cursor-pointer select-none space-y-2 ${
         selected

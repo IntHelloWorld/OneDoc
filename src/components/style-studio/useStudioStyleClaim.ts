@@ -274,7 +274,11 @@ export function useStudioStyleClaim({
 
   const markDoubleNumberingResolved = useCallback(
     async (mode: "native" | "suppress", explicitTemplateId?: string) => {
-      if (activeDoubleNumbering.key) {
+      if (
+        activeDoubleNumbering.key &&
+        (!explicitTemplateId ||
+          explicitTemplateId === activeDoubleNumbering.templateId)
+      ) {
         setResolvedConflict({
           key: activeDoubleNumbering.key,
           mode,
@@ -409,9 +413,25 @@ export function useStudioStyleClaim({
           )
         : [...baseSubmission.assignments, nextAssignment];
 
+      const rawOwners =
+        baseSubmission.primaryContentOwnerBySource ??
+        currentRoleMap?.primaryContentOwners;
+      const validOwners: Record<string, string> = {};
+      if (rawOwners) {
+        for (const [sid, ownerRole] of Object.entries(rawOwners)) {
+          const ownerAssign = nextAssignments.find((a) => a.role === ownerRole);
+          if (ownerAssign && ownerAssign.sourceStyleIds.includes(sid)) {
+            validOwners[sid] = ownerRole;
+          }
+        }
+      }
+
       const nextFullSubmission: StyleClaimSubmission = {
         ...baseSubmission,
         assignments: nextAssignments,
+        ...(Object.keys(validOwners).length > 0
+          ? { primaryContentOwnerBySource: validOwners }
+          : { primaryContentOwnerBySource: undefined }),
       };
 
       const singleRoleSub: StyleClaimSubmission = {
@@ -423,6 +443,14 @@ export function useStudioStyleClaim({
         pool,
         submission: singleRoleSub,
         manualOverridePointers: [],
+        existingRoleMap: currentRoleMap,
+      });
+
+      const roleMapRes = applyStyleClaim({
+        currentDraft,
+        pool,
+        submission: nextFullSubmission,
+        manualOverridePointers: manualPointersRef.current,
         existingRoleMap: currentRoleMap,
       });
 
@@ -442,12 +470,12 @@ export function useStudioStyleClaim({
       );
       draftRef.current = nextProfile;
       setDraft(nextProfile);
-      setDraftRoleMap(res.roleMap);
+      setDraftRoleMap(roleMapRes.roleMap);
       setAppliedSubmission(nextFullSubmission);
       setConfirmedRoles((cur) =>
         cur.includes(claimRole) ? cur : [...cur, claimRole]
       );
-      setLastPlan(res.plan);
+      setLastPlan(roleMapRes.plan);
     },
     [rawPool, draftRef, baseTemplate, setDraft, setDraftRoleMap]
   );
@@ -484,6 +512,17 @@ export function useStudioStyleClaim({
       setUndoSnapshot(null);
       setLastPlan(null);
       setResolvedConflict(null);
+    },
+    []
+  );
+
+  const rebaseAfterTemplateSave = useCallback(
+    (nextBase: StyleProfile, nextDraft: StyleProfile) => {
+      setManualOverridePointers(
+        computeManualOverridePointers(nextBase, nextDraft)
+      );
+      setUndoSnapshot(null);
+      setLastPlan(null);
     },
     []
   );
@@ -558,6 +597,7 @@ export function useStudioStyleClaim({
     undoBatchClaim,
     markDoubleNumberingResolved,
     resetClaimForSwitch,
+    rebaseAfterTemplateSave,
     resetClaimToDefault,
   };
 }

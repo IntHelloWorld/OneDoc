@@ -105,6 +105,7 @@ export interface UseStyleStudioActionsParams {
       snippets?: TemplateSnippet[];
       roleMap?: DotxRoleMap;
       sourceDocxPath?: string;
+      preserveClaimSession?: boolean;
     }
   ) => void;
   closeStudio: () => void;

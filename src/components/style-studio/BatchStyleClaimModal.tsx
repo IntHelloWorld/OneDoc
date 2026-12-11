@@ -303,6 +303,11 @@ function BatchStyleClaimModalBody({
     ? buildDoubleNumberingComparisonTokens(dnReport)
     : null;
   const dnIsRedTinted = doubleNumberingState.status === "confirm_needed";
+  const showActiveDnChoice =
+    dnUserConfirmed || doubleNumberingState.status !== "confirm_needed";
+  const activeNativeSelected = showActiveDnChoice && stagedDnChoice === "native";
+  const activeSuppressSelected =
+    showActiveDnChoice && stagedDnChoice === "suppress";
 
   return (
     <ModalDialog
@@ -315,6 +320,7 @@ function BatchStyleClaimModalBody({
     >
       <div
         data-testid="batch-style-claim-modal"
+        data-dragging-source={draggingSourceId ?? undefined}
         className="flex flex-col flex-1 min-h-0 bg-white"
       >
         {/* Header */}
@@ -431,13 +437,13 @@ function BatchStyleClaimModalBody({
               <button
                 type="button"
                 data-testid="batch-claim-dn-native-btn"
-                aria-pressed={stagedDnChoice === "native"}
+                aria-pressed={activeNativeSelected}
                 onClick={() => {
                   setStagedDnChoice("native");
                   setDnUserConfirmed(true);
                 }}
                 className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors ${
-                  stagedDnChoice === "native"
+                  activeNativeSelected
                     ? "bg-[#2563EB] text-white"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
@@ -447,13 +453,13 @@ function BatchStyleClaimModalBody({
               <button
                 type="button"
                 data-testid="batch-claim-dn-suppress-btn"
-                aria-pressed={stagedDnChoice === "suppress"}
+                aria-pressed={activeSuppressSelected}
                 onClick={() => {
                   setStagedDnChoice("suppress");
                   setDnUserConfirmed(true);
                 }}
                 className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors ${
-                  stagedDnChoice === "suppress"
+                  activeSuppressSelected
                     ? "bg-[#2563EB] text-white"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
@@ -536,6 +542,7 @@ function BatchStyleClaimModalBody({
                         setDraggingSourceId(sid);
                         setSelectedSourceId(sid);
                       }}
+                      onDragEndCard={() => setDraggingSourceId(null)}
                       onToggleRoleAssignment={handleToggleRoleAssignment}
                     />
                   );
