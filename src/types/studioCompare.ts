@@ -2,6 +2,7 @@ import type { DocDocument } from "./document";
 import type {
   DotxRoleMap,
   DoubleNumberingReport,
+  ExemplarStylePool,
   StudioZoneSelection,
   StyleProfile,
   TemplateFieldDef,
@@ -60,6 +61,7 @@ export interface StudioDraftSessionInfo {
   anchorMappings: StudioAnchorMapping[];
   warnings: string[];
   doubleNumbering?: DoubleNumberingReport;
+  exemplarStylePool?: ExemplarStylePool;
 }
 
 export interface RenderStudioDraftPdfRequest {

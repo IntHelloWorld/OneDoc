@@ -27,6 +27,12 @@ pub(super) struct InferredTableInfo {
     pub(super) header_spec: Option<TextStyleSpec>,
     pub(super) cell_spec: Option<TextStyleSpec>,
     pub(super) table_count: usize,
+    pub(super) header_sample_excerpt: Option<String>,
+    pub(super) header_occurrence_count: usize,
+    pub(super) body_sample_excerpt: Option<String>,
+    pub(super) body_occurrence_count: usize,
+    pub(super) table_style_id: Option<String>,
+    pub(super) table_style_name: Option<String>,
 }
 
 #[derive(Default)]
@@ -293,6 +299,12 @@ fn infer_table_style_from_stylesheet(
         header_spec,
         cell_spec,
         table_count: 0,
+        header_sample_excerpt: None,
+        header_occurrence_count: 0,
+        body_sample_excerpt: None,
+        body_occurrence_count: 0,
+        table_style_id: Some(chosen.style_id.clone()),
+        table_style_name: (!chosen.name.trim().is_empty()).then(|| chosen.name.clone()),
     })
 }
 
@@ -601,6 +613,53 @@ pub(super) fn infer_table_styles(
         zebra_bg.as_deref().filter(|s| *s != "transparent"),
     );
 
+    let mut header_sample_excerpt: Option<String> = None;
+    let mut header_occurrence_count = 0usize;
+    let mut body_sample_excerpt: Option<String> = None;
+    let mut body_occurrence_count = 0usize;
+    let mut table_style_votes: Vec<(String, usize)> = Vec::new();
+    for tbl in tables {
+        if let Some(ref sid) = tbl.tbl_style_id {
+            table_style_votes.push((sid.clone(), 1));
+        }
+        if let Some(row0) = tbl.rows.first() {
+            header_occurrence_count += 1;
+            if header_sample_excerpt.is_none() {
+                let cells: Vec<String> = row0
+                    .cells
+                    .iter()
+                    .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if !cells.is_empty() {
+                    header_sample_excerpt = Some(cells.join(" | "));
+                }
+            }
+        }
+        for row in tbl.rows.iter().skip(1) {
+            body_occurrence_count += 1;
+            if body_sample_excerpt.is_none() {
+                let cells: Vec<String> = row
+                    .cells
+                    .iter()
+                    .map(|c| c.text.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if !cells.is_empty() {
+                    body_sample_excerpt = Some(cells.join(" | "));
+                }
+            }
+        }
+    }
+    let table_style_id = dominant_string(&table_style_votes);
+    let table_style_name = table_style_id.as_deref().and_then(|sid| {
+        styles
+            .table_styles
+            .get(sid)
+            .map(|d| d.name.clone())
+            .filter(|n| !n.trim().is_empty())
+    });
+
     Some(InferredTableInfo {
         style: Some(dominant_style.to_string()),
         border_color: dominant_string(&border_colors),
@@ -612,5 +671,11 @@ pub(super) fn infer_table_styles(
         header_spec,
         cell_spec,
         table_count: tables.len(),
+        header_sample_excerpt,
+        header_occurrence_count,
+        body_sample_excerpt,
+        body_occurrence_count,
+        table_style_id,
+        table_style_name,
     })
 }

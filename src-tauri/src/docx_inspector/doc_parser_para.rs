@@ -465,8 +465,12 @@ impl DocParaParser {
                     *paras_in_current_section += 1;
                 }
 
+                let p_style_name = self.cur_p_style.as_deref().and(style_name);
+
                 elements.push(ParsedBodyElement::Paragraph(ParsedParagraph {
                     para_index,
+                    p_style_id: self.cur_p_style.clone(),
+                    p_style_name,
                     text: trimmed,
                     runs: settled_runs,
                     direct_align: self.cur_direct_align.clone(),

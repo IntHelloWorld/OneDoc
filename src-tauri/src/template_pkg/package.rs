@@ -555,7 +555,7 @@ pub fn build_builtin_dotx_from_parts_with_payload(
             body: Some("Normal".to_string()),
             quote: Some("OneDocQuote".to_string()),
             caption: Some("OneDocCaption".to_string()),
-            table: None,
+            ..Default::default()
         },
         fonts: shell.fonts.clone(),
         double_numbering,

@@ -376,6 +376,8 @@ pub fn golden_docx_style_analysis() -> DocxStyleAnalysis {
         ],
         warnings: vec![],
         profile: style,
+        style_pool: None,
+        double_numbering: None,
     }
 }
 

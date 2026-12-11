@@ -1,3 +1,4 @@
+mod claim;
 mod overrides;
 pub mod presets;
 mod validation;
@@ -12,6 +13,9 @@ pub const BUILTIN_STYLE_IDS: &[&str] = &[
     "bid-proposal",
 ];
 
+pub use claim::{
+    apply_style_claim, plan_style_claim, validate_style_claim_submission, CANONICAL_CLAIM_ROLES,
+};
 pub use overrides::apply_style_overrides;
 pub use validation::{
     compute_style_hash, is_builtin_style_id, validate_style_id, validate_style_profile,

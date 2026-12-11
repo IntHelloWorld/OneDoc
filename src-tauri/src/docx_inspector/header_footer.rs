@@ -1,7 +1,8 @@
 use super::style_resolve::resolve_style_from_start;
 use super::styles_xml::ParsedStylesSheet;
-use super::theme::{parse_border_edge, parse_on_off_attr, ThemeInfo};
+use super::theme::{extract_rfonts, parse_border_edge, parse_on_off_attr, ThemeInfo};
 use crate::common::xml::{attr_val, local_name_str as local_name};
+use crate::ooxml::spec::round1;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
@@ -45,6 +46,12 @@ pub(super) struct ParsedHeaderFooterPart {
     pub(super) has_numpages_field: bool,
     pub(super) page_number_format: Option<String>,
     pub(super) page_number_align: Option<String>,
+    pub(super) style_id: Option<String>,
+    pub(super) style_name: Option<String>,
+    pub(super) font_zh: Option<String>,
+    pub(super) font_en: Option<String>,
+    pub(super) size_pt: Option<f64>,
+    pub(super) align: Option<String>,
 }
 
 pub(super) fn instr_contains_field_token(instr: &str, token: &str) -> bool {
@@ -140,12 +147,15 @@ pub(super) fn parse_header_footer_xml(
     let mut in_p = false;
     let mut in_ppr = false;
     let mut in_pbdr = false;
+    let mut in_r = false;
+    let mut in_r_rpr = false;
     let mut in_t = false;
     let mut in_instr = false;
     let mut cur_p_style: Option<String> = None;
     let mut cur_jc: Option<String> = None;
     let mut cur_ptab_align: Option<String> = None;
     let mut cur_bottom_border = false;
+    let mut referenced_theme = false;
 
     // Field tracking
     let mut fld_depth: usize = 0;
@@ -169,6 +179,8 @@ pub(super) fn parse_header_footer_xml(
                         in_p = true;
                         in_ppr = false;
                         in_pbdr = false;
+                        in_r = false;
+                        in_r_rpr = false;
                         cur_p_style = None;
                         cur_jc = None;
                         cur_ptab_align = None;
@@ -182,8 +194,29 @@ pub(super) fn parse_header_footer_xml(
                         para_has_numpages = false;
                         para_annotated.clear();
                     }
-                    "pPr" if is_start && in_p => in_ppr = true,
+                    "pPr" if is_start && in_p && !in_r => in_ppr = true,
                     "pBdr" if is_start && in_ppr => in_pbdr = true,
+                    "r" if is_start && in_p => {
+                        in_r = true;
+                        in_r_rpr = false;
+                    }
+                    "rPr" if is_start && in_r => in_r_rpr = true,
+                    "rFonts" if in_r_rpr => {
+                        let (zh, en) = extract_rfonts(e, theme, &mut referenced_theme);
+                        if part.font_zh.is_none() {
+                            part.font_zh = zh;
+                        }
+                        if part.font_en.is_none() {
+                            part.font_en = en;
+                        }
+                    }
+                    "sz" if in_r_rpr && part.size_pt.is_none() => {
+                        if let Some(v) = attr_val(e, "w:val").and_then(|x| x.parse::<f64>().ok()) {
+                            if v > 0.0 {
+                                part.size_pt = Some(round1(v / 2.0));
+                            }
+                        }
+                    }
                     "pStyle" if in_ppr => {
                         cur_p_style = attr_val(e, "w:val");
                     }
@@ -318,16 +351,47 @@ pub(super) fn parse_header_footer_xml(
                     "instrText" => in_instr = false,
                     "fldSimple" => simple_fld_page_related = false,
                     "pBdr" => in_pbdr = false,
+                    "rPr" => in_r_rpr = false,
+                    "r" => {
+                        in_r = false;
+                        in_r_rpr = false;
+                    }
                     "pPr" => {
                         in_ppr = false;
                         in_pbdr = false;
                     }
                     "p" if in_p => {
                         in_p = false;
+                        in_r = false;
+                        in_r_rpr = false;
                         let style_props = cur_p_style
                             .as_deref()
                             .and_then(|sid| styles.para_styles.get(sid))
                             .map(|s| resolve_style_from_start(&styles.para_styles, s));
+                        if part.style_id.is_none() {
+                            if let Some(ref sid) = cur_p_style {
+                                part.style_id = Some(sid.clone());
+                                part.style_name = style_props
+                                    .as_ref()
+                                    .map(|s| s.name.clone())
+                                    .filter(|n| !n.is_empty());
+                            }
+                        }
+                        if part.font_zh.is_none() {
+                            part.font_zh = style_props.as_ref().and_then(|s| s.font_zh.clone());
+                        }
+                        if part.font_en.is_none() {
+                            part.font_en = style_props.as_ref().and_then(|s| s.font_en.clone());
+                        }
+                        if part.size_pt.is_none() {
+                            part.size_pt = style_props.as_ref().and_then(|s| s.size_pt);
+                        }
+                        if part.align.is_none() {
+                            part.align = cur_ptab_align
+                                .clone()
+                                .or_else(|| cur_jc.clone())
+                                .or_else(|| style_props.as_ref().and_then(|s| s.align.clone()));
+                        }
                         let has_bdr = cur_bottom_border
                             || style_props
                                 .as_ref()

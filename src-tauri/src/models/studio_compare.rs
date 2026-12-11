@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DocDocument, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateSlotMeta};
+use super::{
+    DocDocument, DotxRoleMap, DoubleNumberingReport, ExemplarStylePool, StyleProfile,
+    TemplateSlotMeta,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
@@ -86,6 +89,8 @@ pub struct StudioDraftSessionInfo {
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_numbering: Option<DoubleNumberingReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exemplar_style_pool: Option<ExemplarStylePool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -8,8 +8,11 @@ use ipc_builders::{
     golden_workspace_search_hits, golden_workspace_watch_status,
 };
 use onedoc_lib::models::{
-    DocBlock, ExtractedStyleResult, FieldCacheHints, FileTreeNode, OdSaveResult, StyleProfile,
-    WorkspaceFileContent,
+    DocBlock, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit, ExemplarRoleSlotSummary,
+    ExemplarSourceStyleCard, ExemplarStylePool, ExtractedStyleResult, FieldCacheHints,
+    FileTreeNode, OdSaveResult, RoleStyleClaimAssignment, StyleClaimApplyMode,
+    StyleClaimApplyRequest, StyleClaimApplyResult, StyleClaimPlan, StyleClaimPlanRequest,
+    StyleClaimRolePlanItem, StyleClaimSubmission, StyleProfile, WorkspaceFileContent,
 };
 use onedoc_lib::pi_sidecar::PiSidecarExitEvent;
 use onedoc_lib::recovery::RecoveryDraft;
@@ -407,4 +410,207 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
     let hints_rt_2: FieldCacheHints = serde_json::from_value(hints_with_total_val)
         .expect("round-trip FieldCacheHints with totalPages");
     assert_eq!(hints_rt_2, hints_with_total);
+}
+
+fn assert_value_no_nulls(val: &Value, context: &str) {
+    match val {
+        Value::Null => panic!("unexpected explicit JSON null in {context}"),
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                assert_value_no_nulls(item, &format!("{context}[{idx}]"));
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                assert_value_no_nulls(v, &format!("{context}.{k}"));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn test_g1_e10_t03_style_pool_and_claim_dtos_zero_null_roundtrip() {
+    let style = golden_style_profile();
+    let pool = ExemplarStylePool {
+        cards: vec![
+            ExemplarSourceStyleCard {
+                source_style_id: "para:Heading1".to_string(),
+                display_name: "标题 1".to_string(),
+                source_kind: "paragraph".to_string(),
+                preview_spec: style.typography.h1.clone(),
+                sample_excerpt: "第一章 项目说明".to_string(),
+                occurrence_count: 3,
+                auto_assigned_roles: vec!["h1".to_string()],
+                word_style_id: Some("Heading1".to_string()),
+                detected_numbering_pattern: Some("第{zh1}章 ".to_string()),
+                header_bg: None,
+            },
+            ExemplarSourceStyleCard {
+                source_style_id: "tableHeader".to_string(),
+                display_name: "表格表头".to_string(),
+                source_kind: "tableHeader".to_string(),
+                preview_spec: style.typography.table_header.clone(),
+                sample_excerpt: "指标 | 目标值".to_string(),
+                occurrence_count: 1,
+                auto_assigned_roles: vec!["tableHeader".to_string()],
+                word_style_id: None,
+                detected_numbering_pattern: None,
+                header_bg: Some("#1E3A8A".to_string()),
+            },
+        ],
+        role_slots: vec![
+            ExemplarRoleSlotSummary {
+                role: "h1".to_string(),
+                assigned_source_style_ids: vec!["para:Heading1".to_string()],
+                primary_source_style_id: Some("para:Heading1".to_string()),
+                preset_fallback: false,
+                needs_confirmation: false,
+            },
+            ExemplarRoleSlotSummary {
+                role: "caption".to_string(),
+                assigned_source_style_ids: Vec::new(),
+                primary_source_style_id: None,
+                preset_fallback: true,
+                needs_confirmation: false,
+            },
+        ],
+        matched_role_count: 1,
+        pending_confirm_count: 0,
+    };
+    let pool_val = serde_json::to_value(&pool).unwrap();
+    assert_value_no_nulls(&pool_val, "ExemplarStylePool");
+    assert!(pool_val["cards"][0].get("headerBg").is_none());
+    assert!(pool_val["cards"][1].get("wordStyleId").is_none());
+    assert!(pool_val["roleSlots"][1]
+        .get("primarySourceStyleId")
+        .is_none());
+    let pool_rt: ExemplarStylePool = serde_json::from_value(pool_val).unwrap();
+    assert_eq!(pool_rt.cards.len(), 2);
+
+    let submission = StyleClaimSubmission {
+        assignments: vec![
+            RoleStyleClaimAssignment {
+                role: "h1".to_string(),
+                source_style_ids: vec!["para:Heading1".to_string()],
+                primary_source_style_id: None,
+            },
+            RoleStyleClaimAssignment {
+                role: "caption".to_string(),
+                source_style_ids: Vec::new(),
+                primary_source_style_id: None,
+            },
+        ],
+        primary_content_owner_by_source: None,
+        mode: StyleClaimApplyMode::PreserveManual,
+    };
+    let plan_req = StyleClaimPlanRequest {
+        current_draft: style.clone(),
+        pool: pool.clone(),
+        submission: submission.clone(),
+        manual_override_pointers: vec!["/typography/h1/sizePt".to_string()],
+    };
+    let plan_req_val = serde_json::to_value(&plan_req).unwrap();
+    assert_value_no_nulls(&plan_req_val, "StyleClaimPlanRequest");
+    let _: StyleClaimPlanRequest = serde_json::from_value(plan_req_val).unwrap();
+
+    let plan = StyleClaimPlan {
+        mode: StyleClaimApplyMode::PreserveManual,
+        will_update_count: 1,
+        will_preserve_manual_count: 1,
+        updated_roles: vec!["h1".to_string()],
+        preserved_manual_roles: vec!["h1".to_string()],
+        role_items: vec![
+            StyleClaimRolePlanItem {
+                role: "h1".to_string(),
+                action: "partial_preserve_manual".to_string(),
+                primary_source_style_id: Some("para:Heading1".to_string()),
+                merged_source_style_ids: vec!["para:Heading1".to_string()],
+                is_one_to_many_derived: false,
+                preset_fallback: false,
+                updated_pointers: vec!["/typography/h1/color".to_string()],
+                preserved_manual_pointers: vec!["/typography/h1/sizePt".to_string()],
+            },
+            StyleClaimRolePlanItem {
+                role: "caption".to_string(),
+                action: "preset_fallback".to_string(),
+                primary_source_style_id: None,
+                merged_source_style_ids: Vec::new(),
+                is_one_to_many_derived: false,
+                preset_fallback: true,
+                updated_pointers: Vec::new(),
+                preserved_manual_pointers: Vec::new(),
+            },
+        ],
+        primary_content_owner_by_source: BTreeMap::new(),
+    };
+    let plan_val = serde_json::to_value(&plan).unwrap();
+    assert_value_no_nulls(&plan_val, "StyleClaimPlan");
+    assert!(plan_val["roleItems"][1]
+        .get("primarySourceStyleId")
+        .is_none());
+    let plan_rt: StyleClaimPlan = serde_json::from_value(plan_val).unwrap();
+    assert_eq!(plan_rt, plan);
+
+    let role_map = DotxRoleMap {
+        h1: Some("Heading1".to_string()),
+        table_header: Some("CorpGrid".to_string()),
+        table_body: Some("Normal".to_string()),
+        header_footer: Some("headerFooter:default".to_string()),
+        role_aliases: Some(BTreeMap::from([(
+            "h2".to_string(),
+            vec!["SubStyleA".to_string(), "LegacyH2".to_string()],
+        )])),
+        primary_content_owners: Some(BTreeMap::from([(
+            "para:Normal".to_string(),
+            "body".to_string(),
+        )])),
+        ..Default::default()
+    };
+    let apply_req = StyleClaimApplyRequest {
+        current_draft: style.clone(),
+        pool,
+        submission,
+        manual_override_pointers: Vec::new(),
+        existing_role_map: Some(role_map.clone()),
+    };
+    let apply_req_val = serde_json::to_value(&apply_req).unwrap();
+    assert_value_no_nulls(&apply_req_val, "StyleClaimApplyRequest");
+    let _: StyleClaimApplyRequest = serde_json::from_value(apply_req_val).unwrap();
+
+    let apply_res = StyleClaimApplyResult {
+        profile: style,
+        role_map: role_map.clone(),
+        plan,
+    };
+    let apply_res_val = serde_json::to_value(&apply_res).unwrap();
+    assert_value_no_nulls(&apply_res_val, "StyleClaimApplyResult");
+    let apply_res_rt: StyleClaimApplyResult = serde_json::from_value(apply_res_val).unwrap();
+    assert_eq!(apply_res_rt.role_map, role_map);
+
+    let dn = DoubleNumberingReport {
+        has_native_heading_numbering: true,
+        affected_roles: vec![DoubleNumberingStyleHit {
+            role: "h1".to_string(),
+            style_id: "Heading1".to_string(),
+            style_name: "heading 1".to_string(),
+            num_id: Some("1".to_string()),
+            ilvl: Some(0),
+            via_based_on: None,
+            sample_format: Some("chineseCounting (第%1章)".to_string()),
+            expected_heading: Some("第一章 项目说明".to_string()),
+            actual_combined_preview: Some("第一章 第一章 项目说明".to_string()),
+            severity: Some("confirmed".to_string()),
+        }],
+        recommended_choice: "native".to_string(),
+        summary: "双编号确认".to_string(),
+        severity: Some("confirmed".to_string()),
+        sample_expected_heading: Some("第一章 项目说明".to_string()),
+        sample_actual_combined_preview: Some("第一章 第一章 项目说明".to_string()),
+    };
+    let dn_val = serde_json::to_value(&dn).unwrap();
+    assert_value_no_nulls(&dn_val, "DoubleNumberingReport");
+    assert!(dn_val["affectedRoles"][0].get("viaBasedOn").is_none());
+    let dn_rt: DoubleNumberingReport = serde_json::from_value(dn_val).unwrap();
+    assert_eq!(dn_rt, dn);
 }

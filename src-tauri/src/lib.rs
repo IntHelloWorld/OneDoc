@@ -86,6 +86,8 @@ pub fn run() {
             commands::docx::extract_docx_style_profile,
             commands::docx::analyze_docx_styles,
             commands::docx::apply_role_mapping_to_profile,
+            commands::docx::plan_style_claim,
+            commands::docx::apply_style_claim,
             commands::docx::import_docx_to_ast_with_mapping,
             commands::docx::extract_docx_text,
             commands::agent::pi_sidecar_status,

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::document::DocBlock;
@@ -180,6 +182,16 @@ pub struct DotxRoleMap {
     pub caption: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_header: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_aliases: Option<BTreeMap<String, Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_content_owners: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +208,12 @@ pub struct DoubleNumberingStyleHit {
     pub via_based_on: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_combined_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -205,6 +223,12 @@ pub struct DoubleNumberingReport {
     pub affected_roles: Vec<DoubleNumberingStyleHit>,
     pub recommended_choice: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_expected_heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_actual_combined_preview: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

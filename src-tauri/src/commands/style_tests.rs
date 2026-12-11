@@ -488,6 +488,7 @@ fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
             affected_roles: Vec::new(),
             recommended_choice: "suppress".to_string(),
             summary: "test".to_string(),
+            ..Default::default()
         }),
     )
     .unwrap();

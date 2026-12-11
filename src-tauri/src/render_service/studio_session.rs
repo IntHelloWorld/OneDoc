@@ -285,7 +285,17 @@ impl TemplateStudioSessionManager {
             inspect_sanitized_dotx_shell(&shell, &analysis.profile, &analysis.profile.name)?;
         let effective_profile = inspected.profile.clone();
         let role_map = inspected.role_map.clone();
-        let double_numbering = Some(inspected.double_numbering.clone());
+        let double_numbering = match analysis.double_numbering.clone() {
+            Some(dn) if dn.has_native_heading_numbering => Some(dn),
+            other => {
+                if inspected.double_numbering.has_native_heading_numbering {
+                    Some(inspected.double_numbering.clone())
+                } else {
+                    other.or_else(|| Some(inspected.double_numbering.clone()))
+                }
+            }
+        };
+        let exemplar_style_pool = analysis.style_pool.clone();
 
         let prefix_end = if shell.slot_meta.has_prefix {
             Some(count_top_level_prefix_items(&shell.prefix_xml))
@@ -356,6 +366,7 @@ impl TemplateStudioSessionManager {
             anchor_mappings: loss_report.anchor_mappings,
             warnings,
             double_numbering,
+            exemplar_style_pool,
         })
     }
 

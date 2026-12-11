@@ -203,6 +203,16 @@ pub(super) fn resolve_effective_role_map<'a>(
     (role_map, mapped_patterns, has_consistent_h1_h2)
 }
 
+#[derive(Default, Clone, Debug)]
+pub(super) struct DetectedHeaderFooterInfo {
+    pub(super) present: bool,
+    pub(super) sample_excerpt: String,
+    pub(super) occurrence_count: usize,
+    pub(super) spec: Option<TextStyleSpec>,
+    pub(super) style_id: Option<String>,
+    pub(super) style_name: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_section_and_hf_to_profile(
     pkg: &mut DocxPackage,
@@ -213,7 +223,7 @@ pub(super) fn apply_section_and_hf_to_profile(
     even_and_odd: bool,
     base_profile: &mut StyleProfile,
     summary: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<DetectedHeaderFooterInfo, String> {
     // 6. Apply primary section page size, margins, and headers/footers
     let primary_sect = sections
         .iter()
@@ -405,7 +415,95 @@ pub(super) fn apply_section_and_hf_to_profile(
         summary.push(format!("页眉页脚：{}", hf_summary_parts.join(" · ")));
     }
 
-    Ok(())
+    let mut hf_parts_count = 0usize;
+    let mut excerpt_parts: Vec<String> = Vec::new();
+    let mut active_part: Option<&ParsedHeaderFooterPart> = None;
+
+    if let Some(ref hdr) = default_hdr {
+        if !hdr.text.is_empty() {
+            hf_parts_count += 1;
+            excerpt_parts.push(hdr.text.clone());
+            active_part = Some(hdr);
+        }
+    }
+    if let Some(ref ftr) = default_ftr {
+        let has_pn = ftr.has_page_field || ftr.has_numpages_field;
+        if has_pn || !ftr.text.is_empty() {
+            hf_parts_count += 1;
+            if !ftr.text.is_empty() {
+                excerpt_parts.push(ftr.text.clone());
+            } else if has_pn {
+                excerpt_parts.push("第 1 页".to_string());
+            }
+            if active_part.is_none() {
+                active_part = Some(ftr);
+            }
+        }
+    }
+    if let Some(ref fh) = first_hdr {
+        if !fh.text.is_empty() {
+            hf_parts_count += 1;
+            if active_part.is_none() {
+                active_part = Some(fh);
+            }
+        }
+    }
+    if let Some(ref ff) = first_ftr {
+        if !ff.text.is_empty() {
+            hf_parts_count += 1;
+            if active_part.is_none() {
+                active_part = Some(ff);
+            }
+        }
+    }
+    if let Some(ref eh) = even_hdr {
+        if !eh.text.is_empty() {
+            hf_parts_count += 1;
+            if active_part.is_none() {
+                active_part = Some(eh);
+            }
+        }
+    }
+
+    let hf_info = if let Some(part) = active_part {
+        let mut spec = base_profile.typography.body.clone();
+        spec.bold = false;
+        spec.italic = false;
+        spec.first_line_indent_chars = 0.0;
+        spec.space_before_pt = 0.0;
+        spec.space_after_pt = 0.0;
+        spec.line_spacing_rule = "multiple".to_string();
+        spec.line_spacing_value = 1.15;
+        spec.size_pt = part
+            .size_pt
+            .or(base_profile.header_footer.page_number_size_pt)
+            .unwrap_or(9.0);
+        if let Some(ref fz) = part.font_zh {
+            spec.font_zh = fz.clone();
+        } else if let Some(ref pnf) = base_profile.header_footer.page_number_font {
+            spec.font_zh = pnf.clone();
+        }
+        if let Some(ref fe) = part.font_en {
+            spec.font_en = fe.clone();
+        }
+        spec.align = part
+            .align
+            .clone()
+            .or_else(|| part.page_number_align.clone())
+            .unwrap_or_else(|| base_profile.header_footer.page_number_align.clone());
+        DetectedHeaderFooterInfo {
+            present: true,
+            sample_excerpt: excerpt_parts.join(" · "),
+            occurrence_count: hf_parts_count.max(1),
+            spec: Some(spec),
+            style_id: part.style_id.clone(),
+            style_name: part.style_name.clone(),
+        }
+    } else {
+        DetectedHeaderFooterInfo::default()
+    };
+
+    Ok(hf_info)
 }
 
 pub fn apply_role_mapping_to_profile(

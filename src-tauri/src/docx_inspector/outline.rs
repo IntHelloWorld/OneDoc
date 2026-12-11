@@ -192,6 +192,8 @@ pub(super) struct RunSample {
 #[derive(Clone, Debug)]
 pub(super) struct ParsedParagraph {
     pub(super) para_index: usize,
+    pub(super) p_style_id: Option<String>,
+    pub(super) p_style_name: Option<String>,
     pub(super) text: String,
     pub(super) runs: Vec<TextRun>,
     pub(super) direct_align: Option<String>,

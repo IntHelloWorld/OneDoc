@@ -68,7 +68,26 @@ pub fn build_custom_xml_parts_with_inherited_id(
     push_role_tag(&mut item_xml, "quote", rm.quote.as_deref());
     push_role_tag(&mut item_xml, "caption", rm.caption.as_deref());
     push_role_tag(&mut item_xml, "table", rm.table.as_deref());
+    push_role_tag(&mut item_xml, "tableHeader", rm.table_header.as_deref());
+    push_role_tag(&mut item_xml, "tableBody", rm.table_body.as_deref());
+    push_role_tag(&mut item_xml, "headerFooter", rm.header_footer.as_deref());
     item_xml.push_str("</roleMap>");
+    if let Some(ref aliases) = rm.role_aliases {
+        let aliases_json =
+            serde_json::to_string(aliases).map_err(|e| format!("序列化角色别名元数据失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<roleAliasesJson>{}</roleAliasesJson>",
+            escape_xml_text(&aliases_json)
+        ));
+    }
+    if let Some(ref owners) = rm.primary_content_owners {
+        let owners_json =
+            serde_json::to_string(owners).map_err(|e| format!("序列化内容归属元数据失败: {e}"))?;
+        item_xml.push_str(&format!(
+            "<primaryContentOwnersJson>{}</primaryContentOwnersJson>",
+            escape_xml_text(&owners_json)
+        ));
+    }
     item_xml.push_str(&format!(
         "<profileJson>{}</profileJson>",
         escape_xml_text(&profile_json)

@@ -338,6 +338,8 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
     let mut profile_json = String::new();
     let mut fonts = Vec::new();
     let mut role_map = DotxRoleMap::default();
+    let mut role_aliases_json = String::new();
+    let mut primary_owners_json = String::new();
     let mut double_num_json = String::new();
     let mut slot_meta_json = String::new();
     let mut fields_json = String::new();
@@ -422,6 +424,9 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                             "quote" => role_map.quote = Some(sid),
                             "caption" => role_map.caption = Some(sid),
                             "table" => role_map.table = Some(sid),
+                            "tableHeader" => role_map.table_header = Some(sid),
+                            "tableBody" => role_map.table_body = Some(sid),
+                            "headerFooter" => role_map.header_footer = Some(sid),
                             _ => {}
                         }
                     }
@@ -445,6 +450,12 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                         Some("profileJson") => profile_json = text_buf.trim().to_string(),
                         Some("doubleNumberingJson") => {
                             double_num_json = text_buf.trim().to_string();
+                        }
+                        Some("roleAliasesJson") => {
+                            role_aliases_json = text_buf.trim().to_string();
+                        }
+                        Some("primaryContentOwnersJson") => {
+                            primary_owners_json = text_buf.trim().to_string();
                         }
                         Some("slotMetaJson") => slot_meta_json = text_buf.trim().to_string(),
                         Some("fieldsJson") => fields_json = text_buf.trim().to_string(),
@@ -492,6 +503,18 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                 .map_err(|e| format!("模板 doubleNumberingJson 解析失败: {e}"))?,
         )
     };
+    if !role_aliases_json.is_empty() {
+        role_map.role_aliases = Some(
+            serde_json::from_str(&role_aliases_json)
+                .map_err(|e| format!("模板 roleAliasesJson 解析失败: {e}"))?,
+        );
+    }
+    if !primary_owners_json.is_empty() {
+        role_map.primary_content_owners = Some(
+            serde_json::from_str(&primary_owners_json)
+                .map_err(|e| format!("模板 primaryContentOwnersJson 解析失败: {e}"))?,
+        );
+    }
     let slot_meta: Option<TemplateSlotMeta> = if slot_meta_json.is_empty() {
         None
     } else {

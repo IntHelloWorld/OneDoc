@@ -173,6 +173,8 @@ export interface DocxStyleAnalysis {
   summary: string[];
   clusters: InferredRoleCluster[];
   warnings: string[];
+  stylePool?: ExemplarStylePool;
+  doubleNumbering?: DoubleNumberingReport;
 }
 
 export interface ExtractedStyleResult {
@@ -191,7 +193,14 @@ export interface DotxRoleMap {
   quote?: string;
   caption?: string;
   table?: string;
+  tableHeader?: string;
+  tableBody?: string;
+  headerFooter?: string;
+  roleAliases?: Record<string, string[]>;
+  primaryContentOwners?: Record<string, string>;
 }
+
+export type DoubleNumberingSeverity = "suspected" | "confirmed";
 
 export interface DoubleNumberingStyleHit {
   role: string;
@@ -201,6 +210,9 @@ export interface DoubleNumberingStyleHit {
   ilvl?: number;
   viaBasedOn?: string;
   sampleFormat?: string;
+  expectedHeading?: string;
+  actualCombinedPreview?: string;
+  severity?: DoubleNumberingSeverity | string;
 }
 
 export interface DoubleNumberingReport {
@@ -208,6 +220,9 @@ export interface DoubleNumberingReport {
   affectedRoles: DoubleNumberingStyleHit[];
   recommendedChoice: string;
   summary: string;
+  severity?: DoubleNumberingSeverity | string;
+  sampleExpectedHeading?: string;
+  sampleActualCombinedPreview?: string;
 }
 
 export type TemplateSlotFlowMode = "independentPage" | "inlineFlow";
@@ -578,4 +593,102 @@ export interface FixedZoneFieldRewriteReport {
   diagnostics: TemplateFieldDiagnostic[];
   view: FixedZoneTextView;
   updatedEntry?: DotxTemplateEntry;
+}
+
+export type ExemplarSourceKind =
+  | "paragraph"
+  | "tableHeader"
+  | "tableBody"
+  | "headerFooter"
+  | "directCluster";
+
+export interface ExemplarSourceStyleCard {
+  sourceStyleId: string;
+  displayName: string;
+  sourceKind: ExemplarSourceKind | string;
+  previewSpec: TextStyleSpec;
+  sampleExcerpt: string;
+  occurrenceCount: number;
+  autoAssignedRoles: string[];
+  wordStyleId?: string;
+  detectedNumberingPattern?: string;
+  headerBg?: string;
+}
+
+export interface ExemplarRoleSlotSummary {
+  role: string;
+  assignedSourceStyleIds: string[];
+  primarySourceStyleId?: string;
+  presetFallback: boolean;
+  needsConfirmation: boolean;
+}
+
+export interface ExemplarStylePool {
+  cards: ExemplarSourceStyleCard[];
+  roleSlots: ExemplarRoleSlotSummary[];
+  matchedRoleCount: number;
+  pendingConfirmCount: number;
+}
+
+export type StyleClaimApplyMode = "preserveManual" | "overwriteAll";
+
+export interface RoleStyleClaimAssignment {
+  role: string;
+  sourceStyleIds: string[];
+  primarySourceStyleId?: string;
+}
+
+export interface StyleClaimSubmission {
+  assignments: RoleStyleClaimAssignment[];
+  primaryContentOwnerBySource?: Record<string, string>;
+  mode: StyleClaimApplyMode;
+}
+
+export type StyleClaimRoleAction =
+  | "update"
+  | "partial_preserve_manual"
+  | "preserve_manual_all"
+  | "preset_fallback"
+  | "unchanged";
+
+export interface StyleClaimRolePlanItem {
+  role: string;
+  action: StyleClaimRoleAction | string;
+  primarySourceStyleId?: string;
+  mergedSourceStyleIds: string[];
+  isOneToManyDerived: boolean;
+  presetFallback: boolean;
+  updatedPointers: string[];
+  preservedManualPointers: string[];
+}
+
+export interface StyleClaimPlan {
+  mode: StyleClaimApplyMode;
+  willUpdateCount: number;
+  willPreserveManualCount: number;
+  updatedRoles: string[];
+  preservedManualRoles: string[];
+  roleItems: StyleClaimRolePlanItem[];
+  primaryContentOwnerBySource: Record<string, string>;
+}
+
+export interface StyleClaimPlanRequest {
+  currentDraft: StyleProfile;
+  pool: ExemplarStylePool;
+  submission: StyleClaimSubmission;
+  manualOverridePointers: string[];
+}
+
+export interface StyleClaimApplyRequest {
+  currentDraft: StyleProfile;
+  pool: ExemplarStylePool;
+  submission: StyleClaimSubmission;
+  manualOverridePointers: string[];
+  existingRoleMap?: DotxRoleMap;
+}
+
+export interface StyleClaimApplyResult {
+  profile: StyleProfile;
+  roleMap: DotxRoleMap;
+  plan: StyleClaimPlan;
 }

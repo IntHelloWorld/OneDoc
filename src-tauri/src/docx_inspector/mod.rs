@@ -14,13 +14,14 @@ mod outline;
 mod role_assign;
 mod role_cluster;
 mod style_analysis;
+mod style_pool;
 mod style_profile;
 mod style_resolve;
 mod styles_xml;
 mod table_infer;
 mod theme;
 
-use crate::models::{StyleProfile, TextStyleSpec};
+use crate::models::{DoubleNumberingReport, ExemplarStylePool, StyleProfile, TextStyleSpec};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +43,10 @@ pub struct DocxStyleAnalysis {
     pub summary: Vec<String>,
     pub clusters: Vec<InferredRoleCluster>,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_pool: Option<ExemplarStylePool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double_numbering: Option<DoubleNumberingReport>,
 }
 pub use ast_import::{extract_docx_text, import_docx_to_ast_with_mapping};
 pub use conversion_diag::{inspect_docx_conversion_losses, DocxConversionInspection};

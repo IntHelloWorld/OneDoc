@@ -1,9 +1,12 @@
 use super::doc_parser::parse_document_xml;
+use super::dotx_inspect::build_role_map_from_styles;
+use super::double_numbering::detect_double_heading_numbering_with_samples;
 use super::header_footer::parse_settings_even_odd;
 use super::image_import::{classify_image, unsupported_ext_kind, ImageClassification};
 use super::numbering_parse::{parse_numbering_xml, ParsedNumberingDef};
 use super::outline::{ParsedBodyElement, ParsedParagraph, ParsedTable};
 use super::role_assign::infer_roles;
+use super::style_pool::assemble_exemplar_style_pool;
 use super::style_profile::{
     apply_section_and_hf_to_profile, finalize_heading_colors_and_primary, summarize_spec,
 };
@@ -229,7 +232,7 @@ pub fn analyze_docx_styles(
     );
 
     // 6. Apply primary section page size, margins, and headers/footers
-    apply_section_and_hf_to_profile(
+    let hf_info = apply_section_and_hf_to_profile(
         &mut pkg,
         &rels,
         &styles,
@@ -271,7 +274,8 @@ pub fn analyze_docx_styles(
             merged_table_count
         ));
     }
-    if let Some(tinfo) = infer_table_styles(&tables, &styles, &theme, &base_profile) {
+    let inferred_table_info = infer_table_styles(&tables, &styles, &theme, &base_profile);
+    if let Some(ref tinfo) = inferred_table_info {
         if let Some(ref st) = tinfo.style {
             base_profile.table.style = st.clone();
         }
@@ -294,11 +298,11 @@ pub fn analyze_docx_styles(
         if let Some(pad) = tinfo.cell_padding_pt {
             base_profile.table.cell_padding_pt = pad;
         }
-        if let Some(hs) = tinfo.header_spec {
-            base_profile.typography.table_header = hs;
+        if let Some(ref hs) = tinfo.header_spec {
+            base_profile.typography.table_header = hs.clone();
         }
-        if let Some(cs) = tinfo.cell_spec {
-            base_profile.typography.table_cell = cs;
+        if let Some(ref cs) = tinfo.cell_spec {
+            base_profile.typography.table_cell = cs.clone();
         }
         if tinfo.table_count > 0 || tinfo.style.is_some() {
             let scope = if tinfo.table_count > 0 {
@@ -515,10 +519,68 @@ pub fn analyze_docx_styles(
         }
     }
 
+    let style_pool = assemble_exemplar_style_pool(
+        &styles,
+        &theme,
+        &paragraphs,
+        &inference,
+        inferred_table_info.as_ref(),
+        &hf_info,
+        &base_profile,
+    );
+
+    let mut heading_samples: HashMap<String, Vec<String>> = HashMap::new();
+    for p in &paragraphs {
+        let trimmed = p.text.trim();
+        if trimmed.is_empty() || p.is_toc_entry {
+            continue;
+        }
+        if let Some(cid) = inference.para_to_cluster.get(&p.para_index) {
+            if let Some(role) = inference.cluster_roles.get(cid) {
+                if matches!(role.as_str(), "h1" | "h2" | "h3" | "h4") {
+                    heading_samples
+                        .entry(role.clone())
+                        .or_default()
+                        .push(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    let mut dn_role_map = build_role_map_from_styles(&styles);
+    for slot in &style_pool.role_slots {
+        if let Some(ref primary_id) = slot.primary_source_style_id {
+            if let Some(card) = style_pool
+                .cards
+                .iter()
+                .find(|c| &c.source_style_id == primary_id)
+            {
+                if let Some(ref wid) = card.word_style_id {
+                    match slot.role.as_str() {
+                        "h1" => dn_role_map.h1 = Some(wid.clone()),
+                        "h2" => dn_role_map.h2 = Some(wid.clone()),
+                        "h3" => dn_role_map.h3 = Some(wid.clone()),
+                        "h4" => dn_role_map.h4 = Some(wid.clone()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let double_numbering = detect_double_heading_numbering_with_samples(
+        &styles,
+        &numbering,
+        &dn_role_map,
+        Some(&heading_samples),
+        Some(&base_profile.numbering),
+    );
+
     Ok(DocxStyleAnalysis {
         profile: base_profile,
         summary,
         clusters: inference.clusters,
         warnings,
+        style_pool: Some(style_pool),
+        double_numbering: Some(double_numbering),
     })
 }
