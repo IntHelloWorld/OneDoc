@@ -601,6 +601,23 @@ export function useStyleStudioDraft() {
   const openLeakAuditInspect = () => setLeakAuditState({ intent: "inspect" });
   const closeLeakAudit = () => setLeakAuditState(null);
 
+  const exportTargetNativeEntry =
+    leakAuditState?.intent === "export"
+      ? findTemplateEntryInLibrary(
+          leakAuditState.target.templateId,
+          dotxTemplates,
+          activeNativeTemplate
+        )
+      : null;
+  const leakAuditShouldSyncLock =
+    leakAuditState?.intent === "inspect" ||
+    (leakAuditState?.intent === "export" &&
+      leakAuditState.target.templateId === draft.id);
+  const leakAuditNativeTemplate =
+    leakAuditState?.intent === "export"
+      ? exportTargetNativeEntry
+      : matchedDraftNativeTemplate;
+
   const leakAuditTargetProps =
     leakAuditState?.intent === "export"
       ? {
@@ -611,6 +628,14 @@ export function useStyleStudioDraft() {
           expectedShellHash: leakAuditState.target.expectedShellHash,
           expectedRevision: leakAuditState.target.expectedRevision,
           profileOverride: leakAuditState.target.profileOverride,
+          hasNativeTemplate: Boolean(leakAuditNativeTemplate),
+          onEditFixedZonesInWord: leakAuditNativeTemplate
+            ? () => void startEditDotxInWord(leakAuditNativeTemplate.id)
+            : undefined,
+          onAuditReportLoaded: leakAuditShouldSyncLock
+            ? (report: TemplateLeakAuditReport) =>
+                setHeaderFooterLock(report.headerFooterLock)
+            : undefined,
         }
       : {
           open: leakAuditState?.intent === "inspect",
@@ -618,6 +643,12 @@ export function useStyleStudioDraft() {
           templateId: !isNewDraft ? draft.id : undefined,
           expectedShellHash: matchedDraftNativeTemplate?.shellHash,
           expectedRevision: matchedDraftNativeTemplate?.templateRevision,
+          hasNativeTemplate: Boolean(matchedDraftNativeTemplate),
+          onEditFixedZonesInWord: matchedDraftNativeTemplate
+            ? () => void startEditDotxInWord(matchedDraftNativeTemplate.id)
+            : undefined,
+          onAuditReportLoaded: (report: TemplateLeakAuditReport) =>
+            setHeaderFooterLock(report.headerFooterLock),
         };
 
   const initialAnchorBlockId =

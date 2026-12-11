@@ -21,6 +21,7 @@ import type {
   StyleClaimPlanRequest,
   StyleProfile,
   StudioTemplateSaveRequest,
+  TemplateLeakAuditReport,
   TemplateLeakAuditRequest,
 } from "../../src/types/style";
 import type {
@@ -561,15 +562,35 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
         slotSectionIndex: 0,
       },
     };
+    const sampleStyleForAudit = readRepoJsonFile<StyleProfile>(
+      ...IPC_FIXTURE_PARTS,
+      "style_profile.json"
+    );
     const sampleAuditReq: TemplateLeakAuditRequest = {
       sourceFilePath: "/tmp/source.docx",
       netPackage: true,
       stripMetadata: false,
+      profileOverride: sampleStyleForAudit,
       zoneSelection: {
         mode: "userTopLevelRange",
         startChildIdx: 1,
         endChildIdxExclusive: 3,
       },
+    };
+    const sampleAuditReportEmpty: TemplateLeakAuditReport = {
+      fixedZoneTexts: [],
+      embeddedImages: [],
+      outlineHeadings: [],
+      customProperties: [],
+      sanitizationNotices: [],
+      headerFooterLock: { locked: false, lockedParts: [], reasons: [] },
+      docPropsItems: [],
+    };
+    const sampleAuditReportWithDocProps: TemplateLeakAuditReport = {
+      ...sampleAuditReportEmpty,
+      docPropsItems: [
+        { part: "docProps/core.xml", key: "creator", value: "OneDoc" },
+      ],
     };
     const sampleSaveReq: StudioTemplateSaveRequest = {
       name: "Report",
@@ -583,6 +604,8 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
     assertNoNullValues(sampleReport, "DocxBodyStructureReport");
     assertNoNullValues(sampleDraftResult, "RenderStudioDraftPdfResult");
     assertNoNullValues(sampleAuditReq, "TemplateLeakAuditRequest");
+    assertNoNullValues(sampleAuditReportEmpty, "TemplateLeakAuditReport.empty");
+    assertNoNullValues(sampleAuditReportWithDocProps, "TemplateLeakAuditReport.docProps");
     assertNoNullValues(sampleSaveReq, "StudioTemplateSaveRequest");
   });
 

@@ -712,16 +712,7 @@ function TemplateStudioOverlayBody() {
         }
         zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
-        hasNativeTemplate={Boolean(studio.matchedDraftNativeTemplate)}
         onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
-        onEditFixedZonesInWord={
-          studio.matchedDraftNativeTemplate
-            ? studio.handleEditFixedZonesInWord
-            : undefined
-        }
-        onAuditReportLoaded={(report) =>
-          studio.setHeaderFooterLock(report.headerFooterLock)
-        }
         onClose={studio.closeLeakAudit}
         onProceed={(opts) => void studio.handleLeakAuditProceed(opts)}
       />

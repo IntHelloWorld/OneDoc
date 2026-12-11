@@ -233,3 +233,67 @@ fn scrubbed_referenced_custom_prop_without_value_triggers_no_doc_prop_leak() {
     .unwrap();
     assert!(items.is_empty());
 }
+
+#[test]
+fn preserve_doc_props_avoids_pid_collision_when_base_custom_xml_exceeds_100() {
+    let base_shell = minimal_clean_builtin_odtpl();
+    let high_pid_custom = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="100" name="onedocTemplateId"><vt:lpwstr>gov-gbt9704</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="101" name="shellHash"><vt:lpwstr>abc</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="102" name="onedocMetaVersion"><vt:i4>2</vt:i4></property></Properties>"#;
+    let raw_foreign_zip = build_zip(&[(
+        "docProps/custom.xml",
+        br#"<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="ExtraPropA"><vt:lpwstr>ValA</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ExtraPropB"><vt:lpwstr>ValB</vt:lpwstr></property></Properties>"#,
+    )]);
+
+    // Inject high-pid custom.xml into base_shell, then preserve foreign props on top
+    let mut base_entries = crate::common::zip_guard::read_archive_ordered_entries_safely(
+        &mut ZipArchive::new(Cursor::new(&base_shell)).unwrap(),
+        "test_base",
+        crate::common::zip_guard::ZipLimits::default_archive(),
+    )
+    .unwrap();
+    for e in &mut base_entries {
+        if e.name == "docProps/custom.xml" {
+            e.bytes = high_pid_custom.to_vec();
+        }
+    }
+    let mut high_pid_zip = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut high_pid_zip);
+        let opts = SimpleFileOptions::default();
+        for e in &base_entries {
+            if !e.is_dir {
+                zw.start_file(&e.name, opts).unwrap();
+                zw.write_all(&e.bytes).unwrap();
+            }
+        }
+        zw.finish().unwrap();
+    }
+
+    let merged =
+        preserve_doc_props_into_odtpl(&high_pid_zip.into_inner(), &raw_foreign_zip).unwrap();
+    let mut out_arch = ZipArchive::new(Cursor::new(&merged)).unwrap();
+    let mut custom_xml = String::new();
+    std::io::Read::read_to_string(
+        &mut out_arch.by_name("docProps/custom.xml").unwrap(),
+        &mut custom_xml,
+    )
+    .unwrap();
+    assert!(custom_xml.contains(r#"pid="100""#));
+    assert!(custom_xml.contains(r#"pid="101""#));
+    assert!(custom_xml.contains(r#"pid="102""#));
+    assert!(custom_xml.contains(r#"pid="103" name="ExtraPropA""#));
+    assert!(custom_xml.contains(r#"pid="104" name="ExtraPropB""#));
+
+    let pid_vals: Vec<&str> = custom_xml
+        .match_indices("pid=\"")
+        .map(|(idx, _)| {
+            let rest = &custom_xml[idx + 5..];
+            &rest[..rest.find('"').unwrap()]
+        })
+        .collect();
+    let unique: std::collections::HashSet<&str> = pid_vals.iter().copied().collect();
+    assert_eq!(
+        pid_vals.len(),
+        unique.len(),
+        "docProps/custom.xml must have unique pid attributes"
+    );
+}

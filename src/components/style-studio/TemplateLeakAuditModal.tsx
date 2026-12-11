@@ -488,57 +488,74 @@ function TemplateLeakAuditModalBody({
                 </div>
 
                 <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] p-3.5 space-y-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
-                    <FileWarning className="w-3.5 h-3.5 text-[#B45309]" strokeWidth={1.5} />
-                    <span>文档属性与自定义属性 ({exportSummary.metadataItems.length || report.customProperties.length})</span>
-                  </div>
-                  {exportSummary.metadataItems.length === 0 &&
-                  report.customProperties.length === 0 ? (
-                    <p className="text-[11px] text-[#64748B]">无第三方文档属性或自定义属性</p>
-                  ) : (
-                    <ul className="space-y-1 text-[11px]">
-                      {exportSummary.metadataItems.map((meta, idx) => (
-                        <li
-                          key={`${meta.part}-${meta.key}-${idx}`}
-                          className="flex items-center justify-between gap-2"
-                        >
-                          <span className="truncate text-[#0F172A]">
-                            {meta.key}: {meta.value}
-                          </span>
-                          <span className="text-[10px] font-mono text-[#64748B] shrink-0">
-                            {meta.part.replace("docProps/", "")}
-                          </span>
-                        </li>
-                      ))}
-                      {report.customProperties
-                        .filter(
-                          (p) =>
-                            !exportSummary.metadataItems.some(
-                              (m) => m.part === "docProps/custom.xml" && m.key === p.name
-                            )
+                  {(() => {
+                    const unmergedCustomProps = report.customProperties.filter(
+                      (p) =>
+                        !exportSummary.metadataItems.some(
+                          (m) =>
+                            m.part === "docProps/custom.xml" && m.key === p.name
                         )
-                        .map((prop) => (
-                          <li
-                            key={prop.name}
-                            className="flex items-center justify-between gap-2"
-                          >
-                            <span className="truncate text-[#0F172A]">
-                              {prop.name}
-                              {prop.valuePreview ? ` (${prop.valuePreview})` : ""}
-                            </span>
-                            <span
-                              className={`px-1.5 py-px rounded text-[10px] shrink-0 ${
-                                prop.willStripOnSave
-                                  ? "bg-[#E3F6EF] text-[#0E7A5F]"
-                                  : "bg-[#FEF3C7] text-[#B45309]"
-                              }`}
-                            >
-                              {prop.willStripOnSave ? "保存时自动剥离" : "字段引用"}
-                            </span>
-                          </li>
-                        ))}
-                    </ul>
-                  )}
+                    );
+                    const inspectPropCount =
+                      exportSummary.metadataItems.length +
+                      unmergedCustomProps.length;
+                    return (
+                      <>
+                        <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                          <FileWarning
+                            className="w-3.5 h-3.5 text-[#B45309]"
+                            strokeWidth={1.5}
+                          />
+                          <span>文档属性与自定义属性 ({inspectPropCount})</span>
+                        </div>
+                        {inspectPropCount === 0 ? (
+                          <p className="text-[11px] text-[#64748B]">
+                            无第三方文档属性或自定义属性
+                          </p>
+                        ) : (
+                          <ul className="space-y-1 text-[11px]">
+                            {exportSummary.metadataItems.map((meta, idx) => (
+                              <li
+                                key={`${meta.part}-${meta.key}-${idx}`}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-[#0F172A]">
+                                  {meta.key}: {meta.value}
+                                </span>
+                                <span className="text-[10px] font-mono text-[#64748B] shrink-0">
+                                  {meta.part.replace("docProps/", "")}
+                                </span>
+                              </li>
+                            ))}
+                            {unmergedCustomProps.map((prop) => (
+                              <li
+                                key={prop.name}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-[#0F172A]">
+                                  {prop.name}
+                                  {prop.valuePreview
+                                    ? ` (${prop.valuePreview})`
+                                    : ""}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-px rounded text-[10px] shrink-0 ${
+                                    prop.willStripOnSave
+                                      ? "bg-[#E3F6EF] text-[#0E7A5F]"
+                                      : "bg-[#FEF3C7] text-[#B45309]"
+                                  }`}
+                                >
+                                  {prop.willStripOnSave
+                                    ? "保存时自动剥离"
+                                    : "字段引用"}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 

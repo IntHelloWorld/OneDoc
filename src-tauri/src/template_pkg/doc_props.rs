@@ -436,7 +436,8 @@ fn append_foreign_custom_props_to_xml(
     let stripped_base = strip_foreign_props_from_custom_xml(base_custom_xml)?;
     let xml_str = String::from_utf8(stripped_base)
         .map_err(|e| format!("docProps/custom.xml UTF-8 编码错误: {e}"))?;
-    let mut next_pid: u32 = 100;
+    let base_state = read_doc_props_custom(&xml_str);
+    let mut next_pid: i64 = base_state.max_pid.max(1) + 1;
     let mut extra_xml = String::new();
     for prop in raw_foreign {
         let escaped_name = crate::common::xml::escape_xml_attr(&prop.name);

@@ -314,6 +314,19 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
 
 #[test]
 fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
+    let empty_report_json = serde_json::to_string(&TemplateLeakAuditReport::default()).unwrap();
+    assert!(!empty_report_json.contains("\"docPropsItems\""));
+    assert!(!empty_report_json.contains(":null"));
+
+    let full_req_json = serde_json::to_string(&TemplateLeakAuditRequest {
+        profile_override: Some(preset_gov_gbt9704()),
+        strip_metadata: Some(true),
+        net_package: Some(true),
+        ..empty_audit_req()
+    })
+    .unwrap();
+    assert!(!full_req_json.contains(":null"));
+
     let none_vals: Vec<String> = vec![
         serde_json::to_string(&empty_audit_req()).unwrap(),
         serde_json::to_string(&TemplateLeakAuditReport {

@@ -363,4 +363,59 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
       );
     });
   });
+
+  it("isolates headerFooterLock and Word-edit target when exporting a different library entry", async () => {
+    const builtin = BUILTIN_STYLE_PRESETS[0];
+    const lockedOther = makeCustomEntry("tpl-locked-other", "锁定异表母版");
+    const lockedReport: TemplateLeakAuditReport = {
+      ...makeRiskyReport(lockedOther.id),
+      headerFooterLock: {
+        locked: true,
+        lockedParts: ["word/header1.xml"],
+        reasons: ["包含浮动图形"],
+      },
+    };
+    const editWordSpy = vi.fn(async () => null);
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(lockedReport);
+
+    act(() => {
+      useAppStore.setState({
+        activeStyleId: builtin.id,
+        templateSnapshot: cloneStyleProfile(builtin),
+        effectiveStyle: cloneStyleProfile(builtin),
+        dotxTemplates: [lockedOther],
+        activeNativeTemplate: null,
+        startEditDotxInWord: editWordSpy,
+      });
+      useAppStore.getState().openTemplateStudio({
+        mode: "edit_library",
+        templateId: builtin.id,
+      });
+    });
+
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+    fireEvent.click(screen.getByTestId("studio-open-library-manager-btn"));
+
+    const mgr = screen.getByTestId("template-library-manager-modal");
+    fireEvent.click(
+      within(mgr).getByTestId(`studio-library-export-${lockedOther.id}`)
+    );
+
+    const auditModal = await screen.findByTestId("template-leak-audit-modal");
+    const editInWordBtn = within(auditModal).getByRole("button", {
+      name: "在 Word 中编辑固定区",
+    });
+    fireEvent.click(editInWordBtn);
+    expect(editWordSpy).toHaveBeenCalledWith(lockedOther.id);
+
+    fireEvent.click(within(auditModal).getByRole("button", { name: "取消" }));
+    fireEvent.click(
+      within(mgr).getByRole("button", { name: "关闭模板库管理" })
+    );
+
+    // Active built-in draft gov-gbt9704 must NOT inherit lockedOther's headerFooterLock
+    fireEvent.click(screen.getByRole("tab", { name: "页面与页眉页脚" }));
+    expect(screen.queryByTestId("studio-hf-lock-banner")).toBeNull();
+  });
 });
