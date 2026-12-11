@@ -53,13 +53,14 @@
 
 - **Claimant / Session**：`-`
 - **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Branch / Base SHA / Worktree**：`main` / `f504897` (+ Tier 1 follow-up fix `16d29d7`) / `e:/Projects/OneDoc`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` + Tier 1 live WebView2 CDP acceptance (`2026-12-11`)
 - **Blocker**：`-`
-- **Next First Action**：待 `E10-T01` 落地后切出 `task/E10-T02-nle-rail-inspector`，对照 `.stitch/designs/06-studio-expanded-rail-global-styles.png` 实现纵向剪辑轨与双 Tab 检查器。
+- **Next First Action**：Proceed to Wave 3 (`E10-T04`: batch style claim modal, auto-apply draft strip & double-numbering gate; note reviewer polish hints: `StudioInspectorPanel` `studio-global-group-typography` `overflow-visible` for bottom role dropdowns, `StudioVerticalTrackRail` Escape check against `getModalStackDepth()`, and height-aware playhead offset).
 - **Decisions**：仅在组件层实现纵向剪辑轨视图与状态路由；高级拆合/跨节磁吸与 A 栏段间 `✂` 操作由 `E11-T02` 接续。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E10-T02` 规格。
+- `2026-12-11`：废除 `StudioZonePickerPanel.tsx` 并落地左侧双态 NLE 纵向结构轨（`<1680px` 28px 收起色带 / `>=1680px` 236px 展开轨）、`320px` 2-Tab 检查器（`当前片段 | 全局样式` + 上下文守卫 + 角色行 `来源：...` 快捷槽）及 `仅预览，绝不写入` 语境自适应样板；基于 `main` (`502cec6`) 变基后通过独立 `wave2-reviewer` 审计 `APPROVE` 并 `--ff-only` 落地 `main`（`f504897` + Tier 1 `style_pool.rs` 零中圆点修复 `16d29d7`）。全栈 `npm run verify` 全绿；Tier 1 `npm run tauri dev` WebView2 CDP 实机验收（`tune_active_doc` 隐藏轨道、`1440px` 收起态与抽屉展开、`1680px` 常驻轨道 + 上下文守卫 + `仅预览，绝不写入` 样板、做法 1 纯净 B 剔除提示、`edit_saved_template` 展开态及零 `·`、`0/0/0` errors，完整证据见 `.agent-acceptance/2026-12-11-E10-T02/report.md`）全部通过。
