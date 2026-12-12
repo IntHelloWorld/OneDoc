@@ -396,6 +396,7 @@ export function useStudioDualCompare({
     }
 
     let cancelled = false;
+    setSession(null);
     setOpeningSession(true);
     setOpenError(null);
     setLeftPdfPath(null);

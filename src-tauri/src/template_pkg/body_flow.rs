@@ -289,24 +289,58 @@ pub(super) fn build_prefix_zone(
 
 pub(super) fn build_suffix_zone(
     infos: &[BodyChildInfo],
+    slot_start: usize,
     slot_end: usize,
     is_excluded: &[bool],
     slot_had_inline_sect_pr: bool,
-    initial_pending_hf: Vec<String>,
+    prefix_pending_hf: &[String],
     initial_trailing_sect_pr: String,
 ) -> SuffixBuildOutcome {
     let Some(last_kept) = (slot_end..infos.len()).rev().find(|&idx| !is_excluded[idx]) else {
+        let slot_inline_sects: Vec<String> = infos[slot_start..slot_end]
+            .iter()
+            .flat_map(|c| c.inline_sect_prs.iter().cloned())
+            .collect();
+        let slot_ends_section = infos[slot_start..slot_end]
+            .last()
+            .and_then(|c| c.ends_with_inline_sect_pr.clone());
+        let first_excl_suffix_sect = infos[slot_end..]
+            .iter()
+            .find_map(|c| c.inline_sect_prs.first().cloned());
+
+        let (base_trailing, inherited_sources) = if slot_end < infos.len() {
+            if let Some(slot_close) = slot_ends_section {
+                let prior_count = slot_inline_sects.len().saturating_sub(1);
+                let mut sources = prefix_pending_hf.to_vec();
+                sources.extend(slot_inline_sects.into_iter().take(prior_count));
+                (slot_close, sources)
+            } else {
+                let base = first_excl_suffix_sect.unwrap_or(initial_trailing_sect_pr);
+                let mut sources = prefix_pending_hf.to_vec();
+                sources.extend(slot_inline_sects);
+                (base, sources)
+            }
+        } else {
+            let mut sources = prefix_pending_hf.to_vec();
+            sources.extend(slot_inline_sects);
+            (initial_trailing_sect_pr, sources)
+        };
+        let trailing_sect_pr_xml = propagate_hf_into_sect_pr(&base_trailing, &inherited_sources);
         return SuffixBuildOutcome {
             suffix_xml: String::new(),
             has_suffix: false,
-            trailing_sect_pr_xml: initial_trailing_sect_pr,
+            trailing_sect_pr_xml,
             first_break_sect_pr: None,
         };
     };
 
     let mut chunks: Vec<String> = Vec::new();
     let mut kept_has_unclosed = !slot_had_inline_sect_pr;
-    let mut pending_hf = initial_pending_hf;
+    let mut pending_hf = if slot_had_inline_sect_pr {
+        Vec::new()
+    } else {
+        prefix_pending_hf.to_vec()
+    };
     let mut trailing_sect_pr = initial_trailing_sect_pr;
     let mut first_break_sect_pr: Option<String> = None;
 

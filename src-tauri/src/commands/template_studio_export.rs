@@ -342,7 +342,7 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
 
     if let Some(tid) = lookup_id {
         if style_store::is_builtin_style_id(tid) {
-            if net_package && matches!(tid, "gov-gbt9704" | "modern-report") {
+            if net_package && builtin_style_profile(tid).is_some() {
                 let net_bytes = build_net_odtpl_bytes_for_export(
                     templates_dir,
                     tid,

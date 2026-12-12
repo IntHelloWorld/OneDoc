@@ -254,3 +254,49 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
 
     assert!(prepare_builtin_exemplar_docx_inner(&app_data_dir, "non-existent").is_err());
 }
+
+#[test]
+fn audit_dotx_template_leak_net_package_supports_all_four_builtin_presets() {
+    let tmp = TempTestDir::new("e11_audit_all_four_builtins");
+    let templates_dir = tmp.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+
+    for &preset_id in BUILTIN_STYLE_IDS {
+        let net_report = crate::commands::template_studio_export::audit_dotx_template_leak_inner(
+            &templates_dir,
+            crate::models::TemplateLeakAuditRequest {
+                template_id: Some(preset_id.to_string()),
+                net_package: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("net_package audit should succeed for {preset_id}: {e}"));
+
+        assert_eq!(net_report.template_id.as_deref(), Some(preset_id));
+        assert!(
+            net_report
+                .shell_hash
+                .as_deref()
+                .is_some_and(|h| !h.is_empty()),
+            "{preset_id} netPackage audit must return compiled shellHash instead of empty fallback"
+        );
+        assert!(
+            net_report
+                .template_revision
+                .as_deref()
+                .is_some_and(|r| !r.is_empty()),
+            "{preset_id} netPackage audit must return templateRevision"
+        );
+        if preset_id == "academic-thesis" {
+            assert!(
+                net_report
+                    .fixed_zone_texts
+                    .iter()
+                    .any(|item| item.text.contains("学术研究论文")),
+                "academic-thesis netPackage audit should inspect built-in header text"
+            );
+        }
+        assert!(net_report.embedded_images.is_empty());
+        assert!(net_report.doc_props_items.is_empty());
+    }
+}

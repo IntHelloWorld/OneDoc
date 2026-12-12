@@ -380,4 +380,149 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
     expect(prepareSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId("studio-before-after-pane")).toBeTruthy();
   });
+
+  it("clears stale closed sessionId before switching sourceFilePath during pending async session open", async () => {
+    window.innerWidth = 1440;
+    const preset = BUILTIN_STYLE_PRESETS[0];
+    const docA = "C:\\docs\\exemplar-a.docx";
+    const docB = "C:\\docs\\exemplar-b.docx";
+    vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValue(true);
+    vi.spyOn(tauriApi, "subscribeRenderProgress").mockResolvedValue(async () => {});
+    vi.spyOn(tauriApi, "getRenderEngines").mockResolvedValue({
+      available: true,
+      engines: [],
+      truthPreviewSupported: true,
+      circuitBroken: false,
+    });
+    vi.spyOn(tauriApi, "inspectDocxBodyStructure").mockResolvedValue(
+      makeStructure()
+    );
+    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
+      ok: true,
+      pdfPath: "C:\\tmp\\a.pdf",
+      cached: false,
+      engine: "word",
+      pages: 1,
+      durationMs: 5,
+    });
+    vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
+      sessionId: "sess-a",
+      revision: 1,
+      docKey: "studio-b",
+      ok: true,
+      scoped: false,
+      pdfPath: "C:\\tmp\\b.pdf",
+      cached: false,
+      engine: "word",
+      pages: 1,
+      durationMs: 5,
+      warnings: [],
+    });
+    const closeSpy = vi
+      .spyOn(tauriApi, "closeStudioDraftSession")
+      .mockResolvedValue(true);
+
+    let rejectSecondOpen!: (reason?: unknown) => void;
+    const openSpy = vi
+      .spyOn(tauriApi, "openStudioDraftSession")
+      .mockResolvedValueOnce({
+        sessionId: "sess-a",
+        sourceFilePath: docA,
+        sourceRenderPath: docA,
+        sourceDocKey: "studio-a",
+        draftDocKey: "studio-b",
+        sourceKind: "docx",
+        dotxNormalizedInMemory: false,
+        convertedFromLegacy: false,
+        profile: preset,
+        roleMap: { body: "Normal" },
+        slotMeta: {
+          kind: "userSelectedRange",
+          hasPrefix: true,
+          hasSuffix: false,
+          slotSectionIndex: 1,
+        },
+        exemplarStylePool: {
+          cards: [],
+          roleSlots: [],
+          matchedRoleCount: 0,
+          pendingConfirmCount: 0,
+        },
+        importedDoc: {
+          id: "draft-a",
+          title: "范文A",
+          styleProfileId: preset.id,
+          blocks: [],
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+        conversionDiagnostics: [],
+        anchorMappings: [],
+        warnings: [],
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectSecondOpen = reject;
+          })
+      );
+
+    const budgetSpy = vi
+      .spyOn(tauriApi, "estimateStudioNetBudget")
+      .mockResolvedValue({
+        status: "ok",
+        estimatedArchiveBytes: 64_000,
+        maxArchiveBytes: 8 * 1024 * 1024,
+        bytesRatioPercent: 0.7,
+        estimatedEntryCount: 12,
+        maxEntryCount: 64,
+        entriesRatioPercent: 18.8,
+        mediaCount: 0,
+        mediaBytes: 0,
+        warnings: [],
+      });
+
+    useAppStore.getState().openTemplateStudio({
+      mode: "edit_library",
+      intent: "from_exemplar",
+      sourceDocxPath: docA,
+    });
+    render(<TemplateStudioOverlay />);
+
+    await waitFor(() =>
+      expect(budgetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "sess-a",
+        })
+      )
+    );
+
+    const pickSpy = vi
+      .spyOn(tauriApi, "pickStudioCompareSourceFile")
+      .mockResolvedValueOnce(docB);
+
+    budgetSpy.mockClear();
+    fireEvent.click(screen.getByTestId("studio-attach-exemplar-btn"));
+    await waitFor(() => expect(pickSpy).toHaveBeenCalledTimes(1));
+
+    await waitFor(() => expect(closeSpy).toHaveBeenCalledWith("sess-a"));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+
+    await waitFor(() =>
+      expect(budgetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFilePath: docB,
+        })
+      )
+    );
+    for (const call of budgetSpy.mock.calls) {
+      expect(call[0].sessionId).toBeUndefined();
+    }
+
+    rejectSecondOpen(new Error("open-b failed"));
+    await waitFor(() =>
+      expect(
+        budgetSpy.mock.calls.every((call) => call[0].sessionId === undefined)
+      ).toBe(true)
+    );
+  });
 });

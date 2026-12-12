@@ -1,10 +1,14 @@
 use super::body_regions::{extract_body_regions, SlotExtractionRequest};
 use super::net_budget::estimate_odtpl_net_budget;
-use super::sanitizer::sanitize_source_word_bytes_with_mode;
-use crate::models::{BodyChildRange, StudioZoneSelection};
-use std::io::{Cursor, Write};
+use super::package::write_sanitized_dotx_bytes;
+use super::sanitizer::{sanitize_source_word_bytes_with_mode, SanitizedDotxShell};
+use super::shell_hash::compute_shell_hash;
+use super::ONEDOC_META_VERSION;
+use crate::models::{BodyChildRange, DotxMetadata, DotxRoleMap, StudioZoneSelection};
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read, Write};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MINIMAL_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -256,4 +260,202 @@ fn net_budget_estimator_reports_ok_warning_and_exceeded_without_failing() {
     assert!(exceeded.estimated_archive_bytes > 8 * 1024 * 1024);
     assert!(exceeded.estimated_entry_count > 64);
     assert!(exceeded.warnings.len() >= 2);
+}
+
+fn make_test_meta(shell: &SanitizedDotxShell) -> DotxMetadata {
+    let profile: crate::models::StyleProfile =
+        serde_json::from_str(include_str!("../../tests/fixtures/ipc/style_profile.json")).unwrap();
+    DotxMetadata {
+        template_id: "tpl-route-a-test".to_string(),
+        shell_hash: compute_shell_hash(shell),
+        meta_version: ONEDOC_META_VERSION,
+        source_kind: "external_dotx".to_string(),
+        profile,
+        role_map: DotxRoleMap::default(),
+        fonts: Vec::new(),
+        double_numbering: None,
+        slot_meta: Some(shell.slot_meta.clone()),
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    }
+}
+
+fn unzip_odtpl_entries(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let mut arc = ZipArchive::new(Cursor::new(bytes)).expect("valid odtpl zip");
+    let mut out = BTreeMap::new();
+    for i in 0..arc.len() {
+        let mut f = arc.by_index(i).unwrap();
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).unwrap();
+        out.insert(f.name().to_string(), buf);
+    }
+    out
+}
+
+#[test]
+fn fully_excluded_suffix_inherits_excluded_prefix_hf_into_slot_and_sect_pr() {
+    let doc = wrap_doc(concat!(
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdPrefixExclHdr"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>EXCLUDED_PREFIX</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>BODY_PROSE_STRIP</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>EXCLUDED_SUFFIX_NO_SECT</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#,
+    ));
+    let hdr_xml = br#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:p><w:r><w:t>PREFIX_EXCL_HDR</w:t><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdPreImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:hdr>"#;
+    let hdr_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPreImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/prefix_hdr.png"/></Relationships>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdPrefixExclHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>"#;
+
+    let bytes = make_docx(&[
+        ("word/document.xml", doc.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/header1.xml", hdr_xml),
+        ("word/_rels/header1.xml.rels", hdr_rels),
+        ("word/media/prefix_hdr.png", MINIMAL_PNG),
+    ]);
+
+    let mode = SlotExtractionRequest::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: 2,
+        excluded_ranges: vec![
+            BodyChildRange {
+                start_child_idx: 0,
+                end_child_idx_exclusive: 1,
+            },
+            BodyChildRange {
+                start_child_idx: 2,
+                end_child_idx_exclusive: 3,
+            },
+        ],
+    };
+    let regions = extract_body_regions(&doc, mode.clone()).unwrap();
+    assert!(!regions.slot_meta.has_suffix);
+    assert!(regions.suffix_xml.is_empty());
+    assert!(regions.slot_sect_pr_xml.contains("rIdPrefixExclHdr"));
+    assert!(regions.trailing_sect_pr_xml.contains("rIdPrefixExclHdr"));
+
+    let shell = sanitize_source_word_bytes_with_mode(&bytes, mode).unwrap();
+    assert!(shell.suffix_xml.is_empty());
+    assert!(shell.slot_sect_pr_xml.contains("rIdPrefixExclHdr"));
+    assert!(shell.sect_pr_xml.contains("rIdPrefixExclHdr"));
+    assert!(shell.headers.contains_key("word/header1.xml"));
+    assert!(shell.media.contains_key("word/media/prefix_hdr.png"));
+
+    let meta = make_test_meta(&shell);
+    let odtpl = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    let entries = unzip_odtpl_entries(&odtpl);
+    let saved_doc = String::from_utf8_lossy(entries.get("word/document.xml").unwrap());
+    assert!(saved_doc.contains("rIdPrefixExclHdr"));
+    assert!(!saved_doc.contains("EXCLUDED_PREFIX"));
+    assert!(!saved_doc.contains("BODY_PROSE_STRIP"));
+    assert!(!saved_doc.contains("EXCLUDED_SUFFIX_NO_SECT"));
+    assert!(entries.contains_key("word/header1.xml"));
+    assert!(entries.contains_key("word/media/prefix_hdr.png"));
+}
+
+#[test]
+fn fully_excluded_suffix_drops_excluded_appendix_sect_pr_and_header_media() {
+    let hdr_body = br#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:p><w:r><w:t>BODY_HDR</w:t><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdBodyImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:hdr>"#;
+    let hdr_body_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdBodyImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/body_hdr.png"/></Relationships>"#;
+    let hdr_app = br#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:p><w:r><w:t>APPENDIX_HDR</w:t><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rIdAppImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:hdr>"#;
+    let hdr_app_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdAppImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/appendix_hdr.png"/></Relationships>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+      <Relationship Id="rIdBodyHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+      <Relationship Id="rIdAppendixHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>
+    </Relationships>"#;
+
+    // Subcase A: body slot has no inline sectPr; first excluded suffix child closes the body section before excluded appendix
+    let doc_excl_closes_body = wrap_doc(concat!(
+        r#"<w:p><w:r><w:t>KEEP_COVER</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>BODY_PROSE_STRIP</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdBodyHdr"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>EXCL_CLOSE_BODY</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>EXCL_APPENDIX</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdAppendixHdr"/><w:pgSz w:w="16838" w:h="11906"/></w:sectPr>"#,
+    ));
+    let bytes_a = make_docx(&[
+        ("word/document.xml", doc_excl_closes_body.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/header1.xml", hdr_body),
+        ("word/_rels/header1.xml.rels", hdr_body_rels),
+        ("word/header2.xml", hdr_app),
+        ("word/_rels/header2.xml.rels", hdr_app_rels),
+        ("word/media/body_hdr.png", MINIMAL_PNG),
+        ("word/media/appendix_hdr.png", MINIMAL_PNG),
+    ]);
+    let shell_a = sanitize_source_word_bytes_with_mode(
+        &bytes_a,
+        SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: 1,
+            end_child_idx_exclusive: 2,
+            excluded_ranges: vec![BodyChildRange {
+                start_child_idx: 2,
+                end_child_idx_exclusive: 4,
+            }],
+        },
+    )
+    .unwrap();
+    assert!(shell_a.suffix_xml.is_empty());
+    assert!(shell_a.sect_pr_xml.contains("rIdBodyHdr"));
+    assert!(!shell_a.sect_pr_xml.contains("rIdAppendixHdr"));
+    assert!(!shell_a.slot_sect_pr_xml.contains("rIdAppendixHdr"));
+    assert!(!shell_a.sect_pr_xml.contains(r#"w:w="16838""#));
+
+    let meta_a = make_test_meta(&shell_a);
+    let odtpl_a = write_sanitized_dotx_bytes(&shell_a, &meta_a).unwrap();
+    let entries_a = unzip_odtpl_entries(&odtpl_a);
+    let saved_doc_a = String::from_utf8_lossy(entries_a.get("word/document.xml").unwrap());
+    assert!(saved_doc_a.contains("rIdBodyHdr"));
+    assert!(!saved_doc_a.contains("rIdAppendixHdr"));
+    assert!(!saved_doc_a.contains("EXCL_CLOSE_BODY"));
+    assert!(!saved_doc_a.contains("EXCL_APPENDIX"));
+    assert!(!saved_doc_a.contains("BODY_PROSE_STRIP"));
+    assert!(entries_a.contains_key("word/header1.xml"));
+    assert!(entries_a.contains_key("word/media/body_hdr.png"));
+    assert!(!entries_a.contains_key("word/header2.xml"));
+    assert!(!entries_a.contains_key("word/media/appendix_hdr.png"));
+
+    // Subcase B: body slot ends with inline sectPr, followed by excluded appendix + rIdAppendixHdr
+    let doc_slot_closes_body = wrap_doc(concat!(
+        r#"<w:p><w:r><w:t>KEEP_COVER</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdBodyHdr"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>BODY_WITH_INLINE_SECT</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>EXCL_APPENDIX</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdAppendixHdr"/><w:pgSz w:w="16838" w:h="11906"/></w:sectPr>"#,
+    ));
+    let bytes_b = make_docx(&[
+        ("word/document.xml", doc_slot_closes_body.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/header1.xml", hdr_body),
+        ("word/_rels/header1.xml.rels", hdr_body_rels),
+        ("word/header2.xml", hdr_app),
+        ("word/_rels/header2.xml.rels", hdr_app_rels),
+        ("word/media/body_hdr.png", MINIMAL_PNG),
+        ("word/media/appendix_hdr.png", MINIMAL_PNG),
+    ]);
+    let shell_b = sanitize_source_word_bytes_with_mode(
+        &bytes_b,
+        SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: 1,
+            end_child_idx_exclusive: 2,
+            excluded_ranges: vec![BodyChildRange {
+                start_child_idx: 2,
+                end_child_idx_exclusive: 3,
+            }],
+        },
+    )
+    .unwrap();
+    assert!(shell_b.suffix_xml.is_empty());
+    assert!(shell_b.sect_pr_xml.contains("rIdBodyHdr"));
+    assert!(!shell_b.sect_pr_xml.contains("rIdAppendixHdr"));
+    assert!(!shell_b.slot_sect_pr_xml.contains("rIdAppendixHdr"));
+
+    let meta_b = make_test_meta(&shell_b);
+    let odtpl_b = write_sanitized_dotx_bytes(&shell_b, &meta_b).unwrap();
+    let entries_b = unzip_odtpl_entries(&odtpl_b);
+    let saved_doc_b = String::from_utf8_lossy(entries_b.get("word/document.xml").unwrap());
+    assert!(saved_doc_b.contains("rIdBodyHdr"));
+    assert!(!saved_doc_b.contains("rIdAppendixHdr"));
+    assert!(!entries_b.contains_key("word/header2.xml"));
+    assert!(!entries_b.contains_key("word/media/appendix_hdr.png"));
 }

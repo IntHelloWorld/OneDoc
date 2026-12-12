@@ -622,17 +622,13 @@ pub fn extract_body_regions_with_stories(
     let slot_had_inline_sect_pr = infos[slot_start..slot_end]
         .iter()
         .any(|c| !c.inline_sect_prs.is_empty());
-    let suffix_pending_hf = if slot_had_inline_sect_pr {
-        Vec::new()
-    } else {
-        prefix_out.pending_hf_sources.clone()
-    };
     let suffix_out = build_suffix_zone(
         &infos,
+        slot_start,
         slot_end,
         &is_excluded,
         slot_had_inline_sect_pr,
-        suffix_pending_hf,
+        &prefix_out.pending_hf_sources,
         trailing_sect_pr_xml.clone(),
     );
     let prefix_xml = prefix_out.prefix_xml;
