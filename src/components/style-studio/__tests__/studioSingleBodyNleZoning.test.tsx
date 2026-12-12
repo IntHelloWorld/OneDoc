@@ -187,6 +187,12 @@ import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 import {
   SINGLE_BODY_DISCONTINUITY_MSG,
   STATIC_TOC_WARNING_MSG,
+  assignSegmentsZoneState,
+  createInitialZoningState,
+  deriveZoneSelection,
+  resolveDragCutPreview,
+  restoreExcludedClip,
+  splitSegmentAtCut,
 } from "../studioZoningModel";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -697,5 +703,81 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     expect(
       screen.getByTestId("studio-topbar-style-only-btn").getAttribute("aria-pressed")
     ).toBe("true");
+
+    // Closing compare source resets pendingStyleOnlyImport back to unchecked
+    fireEvent.click(screen.getByRole("button", { name: "退出参考范文对照" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("studio-import-style-only-checkbox")).toBeTruthy()
+    );
+    expect(
+      (screen.getByTestId("studio-import-style-only-checkbox") as HTMLInputElement).checked
+    ).toBe(false);
+  });
+
+  it("blocks interior body exclusion in sync with Rust, clamps drag bounds, and shows lock/snap on protected section breaks", async () => {
+    // 1. Pure model: interior body segment exclusion MUST reject cleanly without corrupting excludedRanges
+    const baseReport = makeNleReport();
+    baseReport.cutBoundaries[4] = { cutIdx: 4, allowed: true, anchorBlockId: "odp5" };
+    let z = createInitialZoningState(baseReport);
+    z = splitSegmentAtCut(z, 3).state;
+    z = splitSegmentAtCut(z, 4).state; // body is now [2,3), [3,4), [4,5)
+    const midExclude = assignSegmentsZoneState(z, ["g-ch1__split_3"], "excluded");
+    expect(midExclude.ok).toBe(false);
+    expect(midExclude.reason).toBe(SINGLE_BODY_DISCONTINUITY_MSG);
+    expect(deriveZoneSelection(midExclude.state)).toEqual({
+      mode: "userTopLevelRange",
+      startChildIdx: 2,
+      endChildIdxExclusive: 5,
+      excludedRanges: [{ startChildIdx: 1, endChildIdxExclusive: 2 }],
+    });
+    // Edge exclusion & restore still work cleanly
+    const edgeExclude = assignSegmentsZoneState(z, ["g-ch1__split_4"], "excluded");
+    expect(edgeExclude.ok).toBe(true);
+    expect(restoreExcludedClip(edgeExclude.state, ["g-ch1__split_4"]).ok).toBe(true);
+    expect(resolveDragCutPreview(baseReport, 7, 2, { minCut: 0, maxCut: 4 }).effectiveCutIdx).toBe(4);
+    expect(resolveDragCutPreview(baseReport, 0, 5, { minCut: 3, maxCut: 7 }).effectiveCutIdx).toBe(3);
+
+    // 2. UI: protected <w:sectPr> boundary shows lock/snap & drag-to-edge clamps cleanly without invalid-range notice
+    const secReport = makeNleReport();
+    secReport.cutBoundaries[1] = {
+      cutIdx: 1,
+      allowed: false,
+      anchorBlockId: "odp2",
+      sectionBreakAtBoundary: true,
+      sectionIndexAfter: 2,
+      disabledReason: "跨复杂域不可拆",
+      nearestLegalCutIndex: 0,
+    };
+    tauriMocks.inspectDocxBodyStructure.mockResolvedValueOnce(secReport);
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word",
+      sourceDocxPath: "C:\\ws\\exemplar.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    await waitFor(() =>
+      expect(screen.getByTestId("studio-source-zoning-overlay")).toBeTruthy()
+    );
+    expect(screen.getByTestId("studio-a-sectpr-divider-1").textContent).toContain("跨复杂域不可拆");
+    expect(screen.getByTestId("studio-a-snap-legal-1")).toBeTruthy();
+
+    const overlay = screen.getByTestId("studio-source-zoning-overlay");
+    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue({
+      top: 0, bottom: 400, height: 400, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+    // Drag start handle all the way past end (clientY=400 -> cut 7) => clamped to <=4; #4 is inside table -> snaps to #3!
+    fireEvent.mouseDown(screen.getByTestId("studio-a-drag-handle-start"), { clientY: 90 });
+    fireEvent.mouseMove(window, { clientY: 400 });
+    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("表格需整体保留");
+    fireEvent.mouseUp(window);
+    expect(screen.queryByTestId("studio-boundary-notice")).toBeNull();
+    expect(screen.getByTestId("studio-a-drag-handle-start").getAttribute("aria-valuenow")).toBe("3");
+
+    // Drag end handle all the way to top (clientY=0 -> clamped to start+1=4; since #4 is inside table, snaps to nearest legal #5 in [4,7])
+    fireEvent.mouseDown(screen.getByTestId("studio-a-drag-handle-end"), { clientY: 200 });
+    fireEvent.mouseMove(window, { clientY: 0 });
+    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("表格需整体保留");
+    fireEvent.mouseUp(window);
+    expect(screen.queryByTestId("studio-boundary-notice")).toBeNull();
+    expect(screen.getByTestId("studio-a-drag-handle-end").getAttribute("aria-valuenow")).toBe("5");
   });
 });

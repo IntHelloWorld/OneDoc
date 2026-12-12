@@ -161,13 +161,18 @@ export function useStudioZoning(
       const { bodyRange } = deriveBodyAndExcludedRanges(
         zoningRef.current.segments
       );
-      const end =
-        bodyRange?.endChildIdxExclusive ??
-        zoningRef.current.report?.totalTopLevelChildren ??
-        cutIdx + 1;
+      const total = zoningRef.current.report?.totalTopLevelChildren;
+      const maxStart =
+        total !== undefined ? Math.max(0, total - 1) : Math.max(0, cutIdx);
+      const clampedStart = Math.max(0, Math.min(maxStart, cutIdx));
+      const rawEnd = bodyRange?.endChildIdxExclusive ?? total ?? clampedStart + 1;
+      const clampedEnd = Math.min(
+        total ?? Math.max(clampedStart + 1, rawEnd),
+        Math.max(clampedStart + 1, rawEnd)
+      );
       return applyRange({
-        startChildIdx: cutIdx,
-        endChildIdxExclusive: Math.max(cutIdx + 1, end),
+        startChildIdx: clampedStart,
+        endChildIdxExclusive: clampedEnd,
       });
     },
     [applyRange]
@@ -178,10 +183,13 @@ export function useStudioZoning(
       const { bodyRange } = deriveBodyAndExcludedRanges(
         zoningRef.current.segments
       );
-      const start = bodyRange?.startChildIdx ?? 0;
+      const total = zoningRef.current.report?.totalTopLevelChildren;
+      const maxEnd = total !== undefined ? Math.max(1, total) : Math.max(1, cutIdx);
+      const clampedEnd = Math.max(1, Math.min(maxEnd, cutIdx));
+      const start = Math.min(bodyRange?.startChildIdx ?? 0, clampedEnd - 1);
       return applyRange({
-        startChildIdx: Math.min(start, Math.max(0, cutIdx - 1)),
-        endChildIdxExclusive: cutIdx,
+        startChildIdx: Math.max(0, start),
+        endChildIdxExclusive: clampedEnd,
       });
     },
     [applyRange]

@@ -171,7 +171,27 @@ export function StudioSourceZoningOverlay({
       const active = dragStateRef.current;
       if (!active) return;
       const rawIdx = pickCutFromClientY(e.clientY);
-      const preview = resolveDragCutPreview(report, rawIdx, active.originCutIdx);
+      const maxCuts = report.totalTopLevelChildren;
+      const curRange = zoning.selectedRange;
+      const dragBounds =
+        active.edge === "start"
+          ? {
+              minCut: 0,
+              maxCut: Math.max(
+                0,
+                Math.min(maxCuts - 1, (curRange?.endChildIdxExclusive ?? maxCuts) - 1)
+              ),
+            }
+          : {
+              minCut: Math.min(maxCuts, Math.max(1, (curRange?.startChildIdx ?? 0) + 1)),
+              maxCut: maxCuts,
+            };
+      const preview = resolveDragCutPreview(
+        report,
+        rawIdx,
+        active.originCutIdx,
+        dragBounds
+      );
       const next: DragState = {
         ...active,
         previewCutIdx: preview.effectiveCutIdx,
@@ -186,10 +206,24 @@ export function StudioSourceZoningOverlay({
       dragStateRef.current = null;
       setDragState(null);
       if (!current) return;
+      const maxCuts = report.totalTopLevelChildren;
+      const curRange = zoning.selectedRange;
       if (current.edge === "start") {
-        zoning.setStartCut(current.previewCutIdx);
+        const clamped = Math.max(
+          0,
+          Math.min(
+            maxCuts - 1,
+            (curRange?.endChildIdxExclusive ?? maxCuts) - 1,
+            current.previewCutIdx
+          )
+        );
+        zoning.setStartCut(clamped);
       } else {
-        zoning.setEndCut(current.previewCutIdx);
+        const clamped = Math.min(
+          maxCuts,
+          Math.max(1, (curRange?.startChildIdx ?? 0) + 1, current.previewCutIdx)
+        );
+        zoning.setEndCut(clamped);
       }
     };
 
@@ -325,7 +359,7 @@ export function StudioSourceZoningOverlay({
           if (!bound) return null;
           if (pos.viewportTopPct < -5 || pos.viewportTopPct > 105) return null;
 
-          if (bound.sectionBreakAtBoundary) {
+          if (bound.sectionBreakAtBoundary && bound.allowed) {
             return (
               <div
                 key={`sec-${pos.cutIdx}`}
@@ -347,13 +381,37 @@ export function StudioSourceZoningOverlay({
             return (
               <div
                 key={`prot-${pos.cutIdx}`}
-                data-testid={`studio-a-protected-cut-${pos.cutIdx}`}
+                data-testid={
+                  bound.sectionBreakAtBoundary
+                    ? `studio-a-sectpr-divider-${pos.cutIdx}`
+                    : `studio-a-protected-cut-${pos.cutIdx}`
+                }
                 style={{ top: `${pos.viewportTopPct}%` }}
                 title={`${bound.disabledReason ?? "受保护边界"}${bound.nearestLegalCutIndex !== undefined ? ` 最近合法切点 #${bound.nearestLegalCutIndex}` : ""}`}
                 className="group absolute left-3 right-3 -translate-y-1/2 h-3 flex items-center justify-end pointer-events-auto"
               >
-                <div className="w-full border-t border-dotted border-[#CBD5E1]/60 group-hover:border-[#EF4444]/70" />
-                <div className="hidden group-hover:flex items-center gap-1 bg-white border border-[#FECACA] text-[#991B1B] text-[9.5px] px-1.5 py-0.5 rounded shadow-xs whitespace-nowrap">
+                <div
+                  className={`w-full border-t ${
+                    bound.sectionBreakAtBoundary
+                      ? "border-[#D97706]/70 border-dashed"
+                      : "border-dotted border-[#CBD5E1]/60 group-hover:border-[#EF4444]/70"
+                  }`}
+                />
+                {bound.sectionBreakAtBoundary ? (
+                  <span className="mr-1 px-1.5 py-0 rounded-full bg-[#FFFBEB] border border-[#FCD34D] text-[9.5px] text-[#92400E] whitespace-nowrap">
+                    分节符 第 {bound.sectionIndexAfter ?? ""} 节
+                  </span>
+                ) : null}
+                <div
+                  data-testid={
+                    bound.sectionBreakAtBoundary
+                      ? `studio-a-protected-cut-${pos.cutIdx}`
+                      : undefined
+                  }
+                  className={`${
+                    bound.sectionBreakAtBoundary ? "flex" : "hidden group-hover:flex"
+                  } items-center gap-1 bg-white border border-[#FECACA] text-[#991B1B] text-[9.5px] px-1.5 py-0.5 rounded shadow-xs whitespace-nowrap`}
+                >
                   <Lock className="w-2.5 h-2.5" strokeWidth={1.5} />
                   <span>{bound.disabledReason ?? "受保护边界不可拆"}</span>
                   {bound.nearestLegalCutIndex !== undefined ? (

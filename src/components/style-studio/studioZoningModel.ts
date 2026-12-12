@@ -248,8 +248,7 @@ export function isRangeIncludedInZoning(
 
 function validatePartition(
   report: DocxBodyStructureReport | null,
-  segments: readonly ZoningSegment[],
-  opts?: { allowExistingInternalExcluded?: BodyChildRange | null; targetZone?: StudioZoneKind }
+  segments: readonly ZoningSegment[]
 ): { ok: boolean; reason?: string } {
   const bodyIndices: number[] = [];
   for (let i = 0; i < segments.length; i++) {
@@ -259,18 +258,8 @@ function validatePartition(
   const firstBodyIdx = bodyIndices[0];
   const lastBodyIdx = bodyIndices[bodyIndices.length - 1];
   for (let i = firstBodyIdx + 1; i < lastBodyIdx; i++) {
-    const gap = segments[i];
-    if (gap.zoneState === "fixed") {
+    if (segments[i].zoneState !== "body") {
       return { ok: false, reason: SINGLE_BODY_DISCONTINUITY_MSG };
-    }
-    if (gap.zoneState === "excluded" && opts?.targetZone === "body") {
-      const wasAlreadyInsideBody =
-        opts.allowExistingInternalExcluded &&
-        gap.range.startChildIdx >= opts.allowExistingInternalExcluded.startChildIdx &&
-        gap.range.endChildIdxExclusive <= opts.allowExistingInternalExcluded.endChildIdxExclusive;
-      if (!wasAlreadyInsideBody) {
-        return { ok: false, reason: SINGLE_BODY_DISCONTINUITY_MSG };
-      }
     }
   }
   const bodyRange: BodyChildRange = {
@@ -410,10 +399,7 @@ export function assignSegmentsZoneState(
     );
   }
 
-  const check = validatePartition(state.report, nextSegments, {
-    allowExistingInternalExcluded: prevBody,
-    targetZone,
-  });
+  const check = validatePartition(state.report, nextSegments);
   if (!check.ok) {
     return {
       state: { ...state, boundaryNotice: check.reason ?? "选区状态变更无效" },
@@ -719,7 +705,8 @@ export function restoreExcludedClip(
 export function resolveDragCutPreview(
   report: DocxBodyStructureReport | null,
   targetCutIdx: number,
-  originCutIdx?: number
+  originCutIdx?: number,
+  bounds?: { minCut?: number; maxCut?: number }
 ): DragCutPreviewResult {
   if (!report || report.cutBoundaries.length === 0) {
     return {
@@ -729,13 +716,30 @@ export function resolveDragCutPreview(
       landedOnSectionBreak: false,
     };
   }
-  const clamped = Math.max(0, Math.min(report.totalTopLevelChildren, Math.round(targetCutIdx)));
+  const minCut = Math.max(0, bounds?.minCut ?? 0);
+  const maxCut = Math.min(report.totalTopLevelChildren, bounds?.maxCut ?? report.totalTopLevelChildren);
+  const loBound = Math.min(minCut, maxCut);
+  const hiBound = Math.max(minCut, maxCut);
+  const clamped = Math.max(loBound, Math.min(hiBound, Math.round(targetCutIdx)));
   const rawBoundary = report.cutBoundaries[clamped];
   let effectiveCutIdx = clamped;
   let snappedFromIllegal = false;
   let illegalReason: string | undefined;
   if (rawBoundary && !rawBoundary.allowed) {
-    if (rawBoundary.nearestLegalCutIndex !== undefined) effectiveCutIdx = rawBoundary.nearestLegalCutIndex;
+    const suggested = rawBoundary.nearestLegalCutIndex;
+    if (suggested !== undefined && suggested >= loBound && suggested <= hiBound) {
+      effectiveCutIdx = suggested;
+    } else {
+      let bestLegal = clamped;
+      let bestDist = Infinity;
+      for (let c = loBound; c <= hiBound; c++) {
+        if (report.cutBoundaries[c]?.allowed && Math.abs(c - clamped) < bestDist) {
+          bestDist = Math.abs(c - clamped);
+          bestLegal = c;
+        }
+      }
+      effectiveCutIdx = bestLegal;
+    }
     snappedFromIllegal = true;
     illegalReason = `${rawBoundary.disabledReason ?? "受保护边界不可拆"}，已吸附到最近合法切点`;
   }

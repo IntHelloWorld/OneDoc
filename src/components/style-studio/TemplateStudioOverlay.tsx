@@ -81,7 +81,14 @@ function TemplateStudioOverlayBody() {
     setSavedFocusedSegment(null);
     setFocusedHeaderSection(null);
     builtinExemplar.resetBuiltinExemplarDismissed();
+    if (!studio.sourceDocxPath?.trim()) {
+      setPendingStyleOnlyImport(false);
+    }
   }, [studio.sourceDocxPath, studio.draft.id, builtinExemplar.resetBuiltinExemplarDismissed]);
+
+  useEffect(() => {
+    setPendingStyleOnlyImport(false);
+  }, [studio.draft.id]);
 
   useEffect(() => {
     if (
@@ -275,6 +282,7 @@ function TemplateStudioOverlayBody() {
       }
       studio.setCompareBeforeActive(false);
     } else {
+      setPendingStyleOnlyImport(false);
       if (studio.entryIntent === "browse_builtin") {
         builtinExemplar.dismissBuiltinExemplar();
       }
