@@ -50,24 +50,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试 `zoning_prune_tests.rs` 等通过：含 `<w:sectPr>` 片段被剔除时后续节版式与页眉属性完整保留；受限边界返回自然语言原因与最近合法切点；TOC 识别与动态转换有效；单正文槽不连续多正文拦截正确。
-- [ ] 前端测试 `studioZoningAndCreateOd.test.tsx` 通过：单击不改态、分段/下拉/右键/`1 2 3`/`Shift+Ctrl` 批量改态、段间拆合、`StyleOnly` 一键转换、多正文拦截提示及无坐标时退回列表降级。
-- [ ] `npm run verify` 全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（含分节符磁吸告警、TOC 提示与动态转换、段间 `✂` 拆分/合并、剔除后从左轨或 B 栏提示恢复、`StyleOnly` 转换、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T02/`。
+- [x] Rust 测试 `zoning_prune_tests.rs` 等通过：含 `<w:sectPr>` 片段被剔除时后续节版式与页眉属性完整保留；受限边界返回自然语言原因与最近合法切点；TOC 识别与动态转换有效；单正文槽不连续多正文拦截正确。
+- [x] 前端测试 `studioZoningAndCreateOd.test.tsx` 与 `studioSingleBodyNleZoning.test.tsx` 通过：单击不改态、分段/下拉/右键/`1 2 3`/`Shift+Ctrl` 批量改态、段间拆合、`StyleOnly` 一键转换、多正文拦截提示及无坐标时退回列表降级。
+- [x] `npm run verify` 全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（含分节符磁吸告警、TOC 提示与动态转换、段间 `✂` 拆分/合并、剔除后从左轨或 B 栏提示恢复、`StyleOnly` 转换、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T02/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`Done (d90da9f)`
+- **Claimed At**：`2026-12-13T00:08:00+08:00`
+- **Branch / Base SHA / Worktree**：`main (merged --ff-only at d90da9f)`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0 on `verify/E11-T02` @ `d90da9f`) + Tier 1 live WebView2 CDP acceptance (`.agent-acceptance/2026-12-12-E11-T02/`, exit 0)
 - **Blocker**：`-`
-- **Next First Action**：待 `E11-T01` 合入后切出 `task/E11-T02-single-body-nle-zoning`，先检查 `body_structure.rs` 与 `body_flow.rs` 现有节属性和切点返回结构。
-- **Decisions**：拖柄松手后保留上一帧 + `正在更新` 异步重编，绝不以“60fps 实时重编”作假承诺；缺失坐标时不画伪切线。
+- **Next First Action**：Proceed to Wave 3 (`E11-T03` & `E11-T04`).
+- **Decisions**：拖柄松手后保留上一帧 + `正在更新` 异步重编，绝不以“60fps 实时重编”作假承诺；缺失坐标时不画伪切线；前后端共同拦截任何在单正文连续区内部制造“已剔除”空洞的操作，保证单正文槽契约绝对一致。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E11-T02` 规格。
+- `2026-12-13`：`t02-nle-zoning` 完成 Wave 2 Rust/前端实现与文档同步（`a923560`、`14e9918`、`1d55a3f`），并修复 `@reviewer` 指出的内段剔除一致性、拖柄边界夹紧与受保护 `<w:sectPr>`/`StyleOnly` 状态重置问题（`d90da9f`），`@reviewer` 复核 PASS；主检出 `npm run verify` 全绿（633 文件 `check:file-size` PASS、251 Rust 单测 + 20 Golden、66 FE 文件 / 395 用例、`INV-1..8` PASS）；**Tier 1** WebView2 CDP 对 `10-academic-thesis-report.docx` 实跑 PASS（产物 `.agent-acceptance/2026-12-12-E11-T02/`：单击只选中不改态、`1/2/3`/`Ctrl` 多选批量与单正文拦截、`g0` 边缘剔除与 B 栏 `正在更新`+`恢复片段`、右键拆分/合并、TOC 静态警告与转 `<od-toc/>`、`StyleOnly` 一键切换、UI 零 `·` 中点且运行期 errors = `0`）；`--ff-only` 合入 `main` 并清理分支。
