@@ -398,6 +398,16 @@ impl TemplateStudioSessionManager {
         Ok((shell, hash))
     }
 
+    pub(crate) fn get_source_bytes(&self, raw_session_id: &str) -> Result<Vec<u8>, String> {
+        let session_id = validate_session_id(raw_session_id)?;
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
+        Ok(entry.source_bytes.clone())
+    }
+
     pub(crate) fn get_rewritten_shell_for_zone(
         &self,
         raw_session_id: &str,

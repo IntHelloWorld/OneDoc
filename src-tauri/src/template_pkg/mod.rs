@@ -15,6 +15,7 @@ pub mod fixed_zone_candidates;
 pub mod fixed_zone_para;
 pub mod fixed_zone_view;
 pub mod fixed_zone_walk;
+pub mod hf_sections;
 pub mod leak_audit;
 pub mod net_budget;
 pub mod package;

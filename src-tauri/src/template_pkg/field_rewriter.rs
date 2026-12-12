@@ -175,6 +175,7 @@ fn plan_rewrites(
         return Err("至少需要提供一条固定区字段改写请求".to_string());
     }
 
+    let hf_lock = super::hf_sections::inspect_hf_field_rewrite_lock_detailed(shell);
     let mut records_by_part: HashMap<String, Vec<InternalParaRecord>> = HashMap::new();
     for op in ops {
         if !is_valid_ascii_field_key(&op.field_key) || op.field_key == "body" {
@@ -253,6 +254,14 @@ fn plan_rewrites(
                 paired_peers.push(peer_idx);
             }
             alt_keys_touched.insert(op.field_key.clone());
+        }
+
+        if let Some(reasons) = hf_lock.part_reasons.get(&op.part) {
+            return Err(format!(
+                "[HEADER_FOOTER_LOCKED] `{}` 已启用页眉页脚写入保护（{}），禁止自动改写，请使用「在 Word 中微调固定区」",
+                op.part,
+                reasons.join("；")
+            ));
         }
 
         let token = format!("{{{{{}}}}}", op.field_key);

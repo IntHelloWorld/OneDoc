@@ -1,6 +1,42 @@
 use serde::{Deserialize, Serialize};
 
-use super::{DotxTemplateEntry, StudioZoneSelection, TemplateFieldDef, TemplateFieldDiagnostic};
+use super::{
+    DotxTemplateEntry, StudioZoneSelection, TemplateFieldDef, TemplateFieldDiagnostic,
+    TemplateHeaderFooterLockInfo,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedZoneAnchorConfidence {
+    Paragraph,
+    Cell,
+    TableFallback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HfKind {
+    Default,
+    First,
+    Even,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HfSectionScope {
+    pub section_index: usize,
+    pub part: String,
+    pub zone: String,
+    pub header_footer_kind: HfKind,
+    pub scope_label: String,
+    pub link_to_previous: bool,
+    pub sync_section_indices: Vec<usize>,
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +79,16 @@ pub struct FixedZoneParaItem {
     pub para_index: usize,
     pub text: String,
     pub in_table_cell: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_confidence: Option<FixedZoneAnchorConfidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt_content_scope_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +147,10 @@ pub struct FixedZoneTextView {
     pub candidates: Vec<FixedZoneFieldCandidate>,
     pub fields: Vec<TemplateFieldDef>,
     pub diagnostics: Vec<TemplateFieldDiagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hf_scopes: Vec<HfSectionScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_footer_lock: Option<TemplateHeaderFooterLockInfo>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

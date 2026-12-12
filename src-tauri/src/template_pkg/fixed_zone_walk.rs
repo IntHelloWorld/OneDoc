@@ -23,12 +23,26 @@ struct AltScopeCapture {
     branches: Vec<AltBranchCapture>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct TableWalkFrame {
+    pub(crate) table_id: String,
+    pub(crate) row_index: usize,
+    pub(crate) col_index: usize,
+    pub(crate) nested: bool,
+}
+
 pub(crate) struct WalkCtx {
     pub(crate) part: String,
     pub(crate) zone: String,
     next_para_idx: usize,
     next_alt_idx: usize,
+    next_table_idx: usize,
+    next_top_level_idx: usize,
+    frag_depth: usize,
+    pub(crate) active_top_level_idx: Option<usize>,
     pub(crate) tc_depth: usize,
+    pub(crate) table_stack: Vec<TableWalkFrame>,
+    pub(crate) nested_table_ids: std::collections::HashSet<String>,
     pub(crate) alt_stack: Vec<(String, FixedZoneAltBranch, usize)>,
     scopes: HashMap<String, AltScopeCapture>,
     scope_order: Vec<String>,
@@ -42,7 +56,13 @@ impl WalkCtx {
             zone: zone.to_string(),
             next_para_idx: 0,
             next_alt_idx: 0,
+            next_table_idx: 0,
+            next_top_level_idx: 0,
+            frag_depth: 0,
+            active_top_level_idx: None,
             tc_depth: 0,
+            table_stack: Vec::new(),
+            nested_table_ids: std::collections::HashSet::new(),
             alt_stack: Vec::new(),
             scopes: HashMap::new(),
             scope_order: Vec::new(),
@@ -53,6 +73,18 @@ impl WalkCtx {
     fn alloc_para_idx(&mut self) -> usize {
         let idx = self.next_para_idx;
         self.next_para_idx += 1;
+        idx
+    }
+
+    fn alloc_table_id(&mut self) -> String {
+        let idx = self.next_table_idx;
+        self.next_table_idx += 1;
+        format!("{}#tbl-{idx}", self.part)
+    }
+
+    fn alloc_top_level_idx(&mut self) -> usize {
+        let idx = self.next_top_level_idx;
+        self.next_top_level_idx += 1;
         idx
     }
 
@@ -126,18 +158,82 @@ fn walk_or_rewrite_fragment_dyn(
                     "p" => {
                         let end = advance_to_matching_end(&mut reader, &mut buf)?;
                         let raw_p = &xml[pos_before..end];
+                        let prev_top = ctx.active_top_level_idx;
+                        if ctx.frag_depth == 0 {
+                            ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
+                        }
                         let para_idx = ctx.alloc_para_idx();
                         ctx.register_para_in_scopes(para_idx);
                         if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_p) {
+                            ctx.frag_depth += 1;
                             let mut nested =
                                 |frag: &str| walk_or_rewrite_fragment_dyn(frag, ctx, on_para);
-                            let items = parse_seq_container_with(inner, &mut nested)?;
-                            let new_inner = on_para(ctx, para_idx, items)?;
+                            let items = parse_seq_container_with(inner, &mut nested);
+                            ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
+                            let new_inner = on_para(ctx, para_idx, items?)?;
                             out.push_str(open_tag);
                             out.push_str(&new_inner);
                             out.push_str(close_tag);
                         } else {
                             out.push_str(raw_p);
+                        }
+                        ctx.active_top_level_idx = prev_top;
+                    }
+                    "tbl" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_tbl = &xml[pos_before..end];
+                        let prev_top = ctx.active_top_level_idx;
+                        if ctx.frag_depth == 0 {
+                            ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
+                        }
+                        let is_nested = !ctx.table_stack.is_empty();
+                        if is_nested {
+                            for parent in &ctx.table_stack {
+                                ctx.nested_table_ids.insert(parent.table_id.clone());
+                            }
+                        }
+                        let table_id = ctx.alloc_table_id();
+                        if is_nested {
+                            ctx.nested_table_ids.insert(table_id.clone());
+                        }
+                        if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_tbl)
+                        {
+                            ctx.table_stack.push(TableWalkFrame {
+                                table_id,
+                                row_index: 0,
+                                col_index: 0,
+                                nested: is_nested,
+                            });
+                            ctx.frag_depth += 1;
+                            let res = walk_or_rewrite_fragment_dyn(inner, ctx, on_para);
+                            ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
+                            ctx.table_stack.pop();
+                            out.push_str(open_tag);
+                            out.push_str(&res?);
+                            out.push_str(close_tag);
+                        } else {
+                            out.push_str(raw_tbl);
+                        }
+                        ctx.active_top_level_idx = prev_top;
+                    }
+                    "tr" => {
+                        let end = advance_to_matching_end(&mut reader, &mut buf)?;
+                        let raw_tr = &xml[pos_before..end];
+                        if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_tr) {
+                            if let Some(frame) = ctx.table_stack.last_mut() {
+                                frame.col_index = 0;
+                            }
+                            ctx.frag_depth += 1;
+                            let res = walk_or_rewrite_fragment_dyn(inner, ctx, on_para);
+                            ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
+                            if let Some(frame) = ctx.table_stack.last_mut() {
+                                frame.row_index += 1;
+                            }
+                            out.push_str(open_tag);
+                            out.push_str(&res?);
+                            out.push_str(close_tag);
+                        } else {
+                            out.push_str(raw_tr);
                         }
                     }
                     "tc" => {
@@ -145,8 +241,13 @@ fn walk_or_rewrite_fragment_dyn(
                         let raw_tc = &xml[pos_before..end];
                         if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_tc) {
                             ctx.tc_depth += 1;
+                            ctx.frag_depth += 1;
                             let res = walk_or_rewrite_fragment_dyn(inner, ctx, on_para);
+                            ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
                             ctx.tc_depth = ctx.tc_depth.saturating_sub(1);
+                            if let Some(frame) = ctx.table_stack.last_mut() {
+                                frame.col_index += 1;
+                            }
                             out.push_str(open_tag);
                             out.push_str(&res?);
                             out.push_str(close_tag);
@@ -165,8 +266,11 @@ fn walk_or_rewrite_fragment_dyn(
                             if let Some((open_tag, inner, close_tag)) =
                                 split_open_inner_close(raw_sdt)
                             {
+                                ctx.frag_depth += 1;
+                                let inner_out = walk_or_rewrite_fragment_dyn(inner, ctx, on_para);
+                                ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
                                 out.push_str(open_tag);
-                                out.push_str(&walk_or_rewrite_fragment_dyn(inner, ctx, on_para)?);
+                                out.push_str(&inner_out?);
                                 out.push_str(close_tag);
                             } else {
                                 out.push_str(raw_sdt);
@@ -181,10 +285,12 @@ fn walk_or_rewrite_fragment_dyn(
                         let scope_id = ctx.alloc_alt_scope();
                         if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_alt)
                         {
+                            ctx.frag_depth += 1;
                             let rewritten_inner =
-                                walk_alt_content_children(inner, &scope_id, ctx, on_para)?;
+                                walk_alt_content_children(inner, &scope_id, ctx, on_para);
+                            ctx.frag_depth = ctx.frag_depth.saturating_sub(1);
                             out.push_str(open_tag);
-                            out.push_str(&rewritten_inner);
+                            out.push_str(&rewritten_inner?);
                             out.push_str(close_tag);
                         } else {
                             out.push_str(raw_alt);
@@ -194,10 +300,19 @@ fn walk_or_rewrite_fragment_dyn(
                 }
             }
             Event::Empty(ref e) => {
-                if local_name_bytes(e.name().as_ref()) == b"p" {
+                let qn = e.name();
+                let local = local_name_bytes(qn.as_ref());
+                if local == b"p" {
+                    let prev_top = ctx.active_top_level_idx;
+                    if ctx.frag_depth == 0 {
+                        ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
+                    }
                     let para_idx = ctx.alloc_para_idx();
                     ctx.register_para_in_scopes(para_idx);
                     let _ = on_para(ctx, para_idx, Vec::new())?;
+                    ctx.active_top_level_idx = prev_top;
+                } else if local == b"tbl" && ctx.frag_depth == 0 {
+                    let _ = ctx.alloc_top_level_idx();
                 }
                 out.push_str(&xml[pos_before..pos_after]);
             }
@@ -431,16 +546,31 @@ pub(crate) fn collect_story_para_records(
     let mut ctx = WalkCtx::new(part, zone);
     let mut captured: Vec<InternalParaRecord> = Vec::new();
     let _ = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items| {
-        captured.push(build_para_record(
+        let mut rec = build_para_record(
             &walk.part,
             &walk.zone,
             walk.tc_depth > 0,
             &walk.alt_stack,
             para_idx,
             items,
-        ));
+        );
+        rec.top_level_item_idx = walk.active_top_level_idx;
+        if let Some(frame) = walk.table_stack.last() {
+            rec.table_id = Some(frame.table_id.clone());
+            rec.row_index = Some(frame.row_index);
+            rec.col_index = Some(frame.col_index);
+            rec.has_nested_tbl = frame.nested;
+        }
+        captured.push(rec);
         Ok(String::new())
     })?;
+    for rec in &mut captured {
+        if let Some(ref tid) = rec.table_id {
+            if ctx.nested_table_ids.contains(tid) {
+                rec.has_nested_tbl = true;
+            }
+        }
+    }
     captured.sort_by_key(|r| r.para_index);
     ctx.records = captured;
     resolve_scope_pairing(&mut ctx);

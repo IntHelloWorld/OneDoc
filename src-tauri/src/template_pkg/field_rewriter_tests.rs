@@ -1,13 +1,17 @@
 use super::field_rewriter::apply_field_rewrites_to_shell;
-use super::fixed_zone_view::build_fixed_zone_text_view;
-use super::sanitizer::SanitizedDotxShell;
+use super::fixed_zone_view::{build_fixed_zone_text_view, build_fixed_zone_text_view_with_context};
+use super::sanitizer::{sanitize_source_word_bytes_with_mode, SanitizedDotxShell};
 use super::shell_hash::compute_shell_hash;
 use super::xml_meta::DocPropsCustomState;
+use super::SlotExtractionRequest;
 use crate::models::{
-    FixedZoneAltBranch, FixedZoneAltPairingStatus, FixedZoneFieldRewriteOp, TemplateSlotKind,
-    TemplateSlotMeta,
+    FixedZoneAltBranch, FixedZoneAltPairingStatus, FixedZoneAnchorConfidence,
+    FixedZoneFieldRewriteOp, HfKind, TemplateSlotKind, TemplateSlotMeta,
 };
 use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
 
 fn make_shell(
     prefix_body: &str,
@@ -419,4 +423,212 @@ fn scans_all_heuristic_patterns_with_default_unchecked_and_rejects_reserved_keys
         );
         assert!(res.is_err(), "key `{bad_key}` must be rejected");
     }
+}
+
+fn build_zip_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+        for (name, body) in entries {
+            zw.start_file(*name, opts).expect("start_file");
+            zw.write_all(body.as_bytes()).expect("write_all");
+        }
+        zw.finish().expect("finish zip");
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn e11_t04_table_fallback_degrades_repeated_underscores_and_preserves_cell_confidence() {
+    let prefix = concat!(
+        r#"<w:p><w:r><w:t>文号：____</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>单一单元格：____</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>____</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>____</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let shell = make_shell(prefix, "", vec![]);
+    let view =
+        build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
+            .expect("view");
+
+    assert_eq!(view.paragraphs.len(), 4);
+    assert_eq!(
+        view.paragraphs[0].anchor_confidence,
+        Some(FixedZoneAnchorConfidence::Paragraph)
+    );
+    assert_eq!(
+        view.paragraphs[1].anchor_confidence,
+        Some(FixedZoneAnchorConfidence::Cell)
+    );
+    assert_eq!(view.paragraphs[1].row_index, Some(0));
+    assert_eq!(view.paragraphs[1].col_index, Some(0));
+    assert_eq!(
+        view.paragraphs[2].anchor_confidence,
+        Some(FixedZoneAnchorConfidence::TableFallback)
+    );
+    assert_eq!(view.paragraphs[2].row_index, Some(0));
+    assert_eq!(view.paragraphs[2].col_index, Some(0));
+    assert_eq!(
+        view.paragraphs[3].anchor_confidence,
+        Some(FixedZoneAnchorConfidence::TableFallback)
+    );
+    assert_eq!(view.paragraphs[3].row_index, Some(0));
+    assert_eq!(view.paragraphs[3].col_index, Some(1));
+    assert_eq!(view.paragraphs[2].table_id, view.paragraphs[3].table_id);
+}
+
+#[test]
+fn e11_t04_hf_sections_resolve_even_first_and_link_to_previous_sync_ranges() {
+    let doc_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>"#,
+        r#"<w:p><w:r><w:t>固定前缀：____</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rHdr1"/></w:sectPr></w:pPr><w:r><w:t>节1结束</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rHdr2"/><w:headerReference w:type="even" r:id="rHdr3"/></w:sectPr></w:pPr><w:r><w:t>节2正文</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>第3节尾部</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="even" r:id="rHdr4"/></w:sectPr>"#,
+        r#"</w:body></w:document>"#
+    );
+    let rels_xml = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+        r#"<Relationship Id="rHdr2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>"#,
+        r#"<Relationship Id="rHdr3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header3.xml"/>"#,
+        r#"<Relationship Id="rHdr4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header4.xml"/>"#,
+        r#"</Relationships>"#
+    );
+    let settings_xml = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:evenAndOddHeaders/></w:settings>"#;
+    let hdr_body = |txt: &str| {
+        format!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{txt}</w:t></w:r></w:p></w:hdr>"#
+        )
+    };
+    let h1 = hdr_body("节1常规：____");
+    let h2 = hdr_body("节2-3共享：____");
+    let h3 = hdr_body("节2偶数：____");
+    let h4 = hdr_body("节3偶数：____");
+    let ct_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+
+    let bytes = build_zip_bytes(&[
+        ("[Content_Types].xml", ct_xml),
+        ("word/document.xml", doc_xml),
+        ("word/_rels/document.xml.rels", rels_xml),
+        ("word/settings.xml", settings_xml),
+        ("word/header1.xml", &h1),
+        ("word/header2.xml", &h2),
+        ("word/header3.xml", &h3),
+        ("word/header4.xml", &h4),
+    ]);
+    let shell = sanitize_source_word_bytes_with_mode(&bytes, SlotExtractionRequest::AutoStrict)
+        .expect("sanitize source");
+    let view = build_fixed_zone_text_view_with_context(
+        &shell,
+        "studio_session",
+        Some("sess-hf"),
+        None,
+        None,
+        None,
+        true,
+        None,
+        Some(&bytes),
+        None,
+    )
+    .expect("view");
+
+    assert_eq!(view.paragraphs[0].anchor_block_id.as_deref(), Some("odp0"));
+    let sec2_even = view
+        .hf_scopes
+        .iter()
+        .find(|s| s.section_index == 2 && s.header_footer_kind == HfKind::Even)
+        .expect("sec 2 even scope");
+    assert!(!sec2_even.link_to_previous);
+    assert_eq!(sec2_even.sync_section_indices, vec![2]);
+    assert_eq!(sec2_even.scope_label, "第 2 节 偶数页");
+
+    let sec3_default = view
+        .hf_scopes
+        .iter()
+        .find(|s| s.section_index == 3 && s.header_footer_kind == HfKind::Default)
+        .expect("sec 3 default scope");
+    assert!(sec3_default.link_to_previous);
+    assert_eq!(sec3_default.sync_section_indices, vec![2, 3]);
+    assert_eq!(
+        sec3_default.scope_label,
+        "第 3 节 沿用上节（修改将同步第 2–3 节）"
+    );
+}
+
+#[test]
+fn e11_t04_header_footer_lock_blocks_complex_hf_parts_and_allows_unlocked_parts() {
+    let prefix = r#"<w:p><w:r><w:t>前缀：____</w:t></w:r></w:p>"#;
+    let locked_hdr = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:drawing/></w:r><w:r><w:t>锁页眉：____</w:t></w:r></w:p></w:hdr>"#;
+    let unlocked_ftr = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:fldSimple w:instr=" PAGE "/><w:r><w:t>页脚：____</w:t></w:r></w:p></w:ftr>"#;
+    let locked_ftr = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:fldSimple w:instr=" DATE "/><w:r><w:t>日期页脚：____</w:t></w:r></w:p></w:ftr>"#;
+
+    let mut shell = make_shell(prefix, "", vec![("word/header1.xml", locked_hdr)]);
+    shell
+        .footers
+        .insert("word/footer1.xml".to_string(), locked_ftr.to_string());
+    shell
+        .footers
+        .insert("word/footer2.xml".to_string(), unlocked_ftr.to_string());
+
+    let view =
+        build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
+            .expect("view");
+    let lock = view.header_footer_lock.as_ref().expect("hf lock");
+    assert!(lock.locked);
+    assert_eq!(
+        lock.locked_parts,
+        vec![
+            "word/footer1.xml".to_string(),
+            "word/header1.xml".to_string()
+        ]
+    );
+
+    let locked_cand = view
+        .candidates
+        .iter()
+        .find(|c| c.part == "word/header1.xml")
+        .expect("locked hdr cand");
+    assert!(!locked_cand.can_auto_rewrite);
+
+    let unlocked_ftr_cand = view
+        .candidates
+        .iter()
+        .find(|c| c.part == "word/footer2.xml")
+        .expect("unlocked ftr cand");
+    assert!(unlocked_ftr_cand.can_auto_rewrite);
+
+    let err = apply_field_rewrites_to_shell(
+        &shell,
+        &[FixedZoneFieldRewriteOp {
+            part: "word/header1.xml".to_string(),
+            para_index: locked_cand.para_index,
+            char_start: locked_cand.char_start,
+            char_end: locked_cand.char_end,
+            occurrence_index: locked_cand.occurrence_index,
+            expected_selected_text: locked_cand.matched_text.clone(),
+            field_key: "hdr_field".to_string(),
+        }],
+    )
+    .expect_err("locked header write must fail");
+    assert!(err.contains("[HEADER_FOOTER_LOCKED]"), "err: {err}");
+
+    let ok = apply_field_rewrites_to_shell(
+        &shell,
+        &[FixedZoneFieldRewriteOp {
+            part: "word/footer2.xml".to_string(),
+            para_index: unlocked_ftr_cand.para_index,
+            char_start: unlocked_ftr_cand.char_start,
+            char_end: unlocked_ftr_cand.char_end,
+            occurrence_index: unlocked_ftr_cand.occurrence_index,
+            expected_selected_text: unlocked_ftr_cand.matched_text.clone(),
+            field_key: "ftr_field".to_string(),
+        }],
+    )
+    .expect("unlocked footer with PAGE field must succeed");
+    assert!(ok.new_shell.footers["word/footer2.xml"].contains("{{ftr_field}}"));
 }

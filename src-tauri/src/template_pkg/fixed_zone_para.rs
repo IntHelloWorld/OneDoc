@@ -34,6 +34,11 @@ pub(crate) struct InternalParaRecord {
     pub(crate) alt_pairing_status: Option<FixedZoneAltPairingStatus>,
     pub(crate) paired_para_indices: Vec<usize>,
     pub(crate) alt_blocked_reason: Option<String>,
+    pub(crate) top_level_item_idx: Option<usize>,
+    pub(crate) table_id: Option<String>,
+    pub(crate) row_index: Option<usize>,
+    pub(crate) col_index: Option<usize>,
+    pub(crate) has_nested_tbl: bool,
 }
 
 pub(crate) fn is_ppr_element(raw: &str) -> bool {
@@ -552,6 +557,11 @@ pub(crate) fn build_para_record(
         alt_pairing_status: None,
         paired_para_indices: Vec::new(),
         alt_blocked_reason: None,
+        top_level_item_idx: None,
+        table_id: None,
+        row_index: None,
+        col_index: None,
+        has_nested_tbl: false,
     }
 }
 

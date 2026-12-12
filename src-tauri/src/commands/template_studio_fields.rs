@@ -13,7 +13,9 @@ use crate::render_service::TemplateStudioSessionManager;
 use crate::style_store;
 use crate::template_pkg;
 use crate::template_pkg::field_rewriter::apply_field_rewrites_to_shell;
-use crate::template_pkg::fixed_zone_view::build_fixed_zone_text_view;
+use crate::template_pkg::fixed_zone_view::{
+    build_fixed_zone_text_view, build_fixed_zone_text_view_with_context,
+};
 
 pub(super) fn extract_session_override(
     studio_mgr: &TemplateStudioSessionManager,
@@ -80,7 +82,8 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
         let mgr = studio_mgr
             .ok_or_else(|| "Studio 会话管理器未就绪，无法读取草稿固定区视图".to_string())?;
         let (shell, shell_hash) = mgr.get_shell_for_zone(sid, request.zone_selection.as_ref())?;
-        return build_fixed_zone_text_view(
+        let source_bytes = mgr.get_source_bytes(sid).ok();
+        return build_fixed_zone_text_view_with_context(
             &shell,
             "studio_session",
             Some(sid),
@@ -89,6 +92,8 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
             None,
             true,
             None,
+            source_bytes.as_deref(),
+            request.zone_selection.as_ref(),
         );
     }
 
@@ -171,7 +176,7 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
             read_source_file_for_audit(Path::new(file_str), request.zone_selection.as_ref())?;
         let shell_hash = template_pkg::compute_shell_hash(&shell);
         let rev = template_pkg::compute_template_revision(&bytes);
-        return build_fixed_zone_text_view(
+        return build_fixed_zone_text_view_with_context(
             &shell,
             "source_file",
             None,
@@ -180,6 +185,8 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
             Some(&rev),
             false,
             Some("源 Word 草稿会话尚在建立中；会话就绪后即可直接标定固定区字段"),
+            Some(&bytes),
+            request.zone_selection.as_ref(),
         );
     }
 
@@ -245,7 +252,8 @@ pub(crate) fn apply_fixed_zone_field_rewrites_inner(
             request.zone_selection.as_ref(),
             outcome.new_shell.clone(),
         )?;
-        let view = build_fixed_zone_text_view(
+        let source_bytes = mgr.get_source_bytes(sid).ok();
+        let view = build_fixed_zone_text_view_with_context(
             &outcome.new_shell,
             "studio_session",
             Some(sid),
@@ -254,6 +262,8 @@ pub(crate) fn apply_fixed_zone_field_rewrites_inner(
             None,
             true,
             None,
+            source_bytes.as_deref(),
+            request.zone_selection.as_ref(),
         )?;
         return Ok(FixedZoneFieldRewriteReport {
             target_kind: "studio_session".to_string(),
