@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ListTree, Lock, RotateCcw, Scissors } from "lucide-react";
 import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
@@ -16,6 +16,7 @@ export interface StudioSourceZoningOverlayProps {
   leftLayoutMap: LayoutMap;
   getScrollContainer: () => HTMLElement | null;
   onSelectSegment: (segment: StudioActiveSegment) => void;
+  onPassThroughClick?: (clientX: number, clientY: number) => void;
 }
 
 interface CutPosition {
@@ -86,39 +87,42 @@ function buildCutRatios(
   return ratios;
 }
 
-export function StudioSourceZoningOverlay({
-  zoning,
-  leftLayoutMap,
-  getScrollContainer,
-  onSelectSegment,
-}: StudioSourceZoningOverlayProps) {
-  const overlayRef = useRef<HTMLDivElement | null>(null);
-  const [scrollTick, setScrollTick] = useState(0);
-  const [dragState, setDragState] = useState<DragState | null>(null);
-  const dragStateRef = useRef<DragState | null>(null);
-  dragStateRef.current = dragState;
-  const isDragging = dragState !== null;
-  const report = zoning.report;
+function measureMountedPageBoxes(
+  sc: HTMLElement
+): Map<number, { top: number; height: number }> {
+  const pageBoxes = new Map<number, { top: number; height: number }>();
+  const scRect = sc.getBoundingClientRect();
+  const pageEls = sc.querySelectorAll<HTMLElement>(".page[data-page-number]");
+  for (let i = 0; i < pageEls.length; i += 1) {
+    const pageEl = pageEls[i];
+    const pageNum = Number.parseInt(
+      pageEl.getAttribute("data-page-number") ?? "",
+      10
+    );
+    if (!Number.isFinite(pageNum) || pageNum < 1) continue;
+    const rect = pageEl.getBoundingClientRect();
+    if (rect.height > 0) {
+      pageBoxes.set(pageNum, {
+        top: rect.top - scRect.top + sc.scrollTop,
+        height: rect.height,
+      });
+    }
+  }
+  return pageBoxes;
+}
 
-  useEffect(() => {
-    const el = getScrollContainer();
-    if (!el) return;
-    const onScroll = () => setScrollTick((n) => n + 1);
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [getScrollContainer]);
+function buildCutPositions(
+  report: DocxBodyStructureReport,
+  layoutMap: LayoutMap,
+  cutRatios: readonly number[],
+  sc: HTMLElement | null
+): CutPosition[] {
+  const hasDomViewport = sc !== null && sc.clientHeight > 0;
+  const pageBoxes = hasDomViewport && sc ? measureMountedPageBoxes(sc) : null;
 
-  const cutRatios = useMemo(() => {
-    if (!report || report.totalTopLevelChildren === 0) return [];
-    return buildCutRatios(report, leftLayoutMap);
-  }, [report, leftLayoutMap]);
-
-  const cutPositions: CutPosition[] = useMemo(() => {
-    if (!report || cutRatios.length === 0) return [];
-    const sc = getScrollContainer();
+  if (!hasDomViewport || !sc || !pageBoxes || pageBoxes.size === 0) {
     const hasScrollMetric =
       sc !== null && sc.scrollHeight > 0 && sc.clientHeight > 0;
-
     return cutRatios.map((ratio, cutIdx) => {
       let viewportTopPct = ratio * 100;
       if (hasScrollMetric && sc) {
@@ -132,8 +136,121 @@ export function StudioSourceZoningOverlay({
         boundary: report.cutBoundaries[cutIdx],
       };
     });
+  }
+
+  const n = Math.max(1, report.totalTopLevelChildren);
+  const sortedPages = Array.from(pageBoxes.entries()).sort((a, b) => a[0] - b[0]);
+  const firstPageBox = pageBoxes.get(1) ?? sortedPages[0][1];
+  const lastPageBox =
+    pageBoxes.get(Math.max(1, layoutMap.totalPages)) ??
+    sortedPages[sortedPages.length - 1][1];
+
+  const lookupAnchor = (id: string) =>
+    layoutMap.byBlockId?.get(id) ??
+    layoutMap.anchors.find((a) => a.blockId === id);
+
+  const measureAnchorDocY = (id: string): number | null => {
+    const anchor = lookupAnchor(id);
+    if (!anchor) return null;
+    const box = pageBoxes.get(anchor.page);
+    if (!box) return null;
+    return box.top + clamp01(anchor.yRatio) * box.height;
+  };
+
+  const b0 = report.cutBoundaries[0];
+  const y0 = measureAnchorDocY(b0?.anchorBlockId ?? "odp0");
+  const known: Array<{ idx: number; docY: number }> = [
+    { idx: 0, docY: y0 ?? firstPageBox.top },
+  ];
+
+  for (let c = 1; c < n; c++) {
+    const b = report.cutBoundaries[c];
+    const docY = measureAnchorDocY(b?.anchorBlockId ?? `odp${c}`);
+    if (docY !== null) {
+      known.push({ idx: c, docY });
+    }
+  }
+  known.push({ idx: n, docY: lastPageBox.top + lastPageBox.height });
+
+  const docYs: number[] = new Array(n + 1).fill(0);
+  for (let k = 0; k < known.length - 1; k++) {
+    const a = known[k];
+    const b = known[k + 1];
+    const span = Math.max(1, b.idx - a.idx);
+    for (let idx = a.idx; idx <= b.idx; idx++) {
+      const t = (idx - a.idx) / span;
+      docYs[idx] = a.docY + (b.docY - a.docY) * t;
+    }
+  }
+  for (let idx = 1; idx <= n; idx++) {
+    if (docYs[idx] < docYs[idx - 1]) {
+      docYs[idx] = docYs[idx - 1];
+    }
+  }
+
+  const totalHeight = Math.max(
+    1,
+    sc.scrollHeight,
+    lastPageBox.top + lastPageBox.height
+  );
+  return docYs.map((docY, cutIdx) => ({
+    cutIdx,
+    ratio: clamp01(docY / totalHeight),
+    viewportTopPct: ((docY - sc.scrollTop) / sc.clientHeight) * 100,
+    boundary: report.cutBoundaries[cutIdx],
+  }));
+}
+
+export function StudioSourceZoningOverlay({
+  zoning,
+  leftLayoutMap,
+  getScrollContainer,
+  onSelectSegment,
+  onPassThroughClick,
+}: StudioSourceZoningOverlayProps) {
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTick, setScrollTick] = useState(0);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  dragStateRef.current = dragState;
+  const isDragging = dragState !== null;
+  const report = zoning.report;
+
+  useEffect(() => {
+    const el = getScrollContainer();
+    if (!el) return;
+    const bump = () => setScrollTick((n) => n + 1);
+    el.addEventListener("scroll", bump, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(bump);
+      ro.observe(el);
+      if (el.firstElementChild instanceof HTMLElement) {
+        ro.observe(el.firstElementChild);
+      }
+    }
+    return () => {
+      el.removeEventListener("scroll", bump);
+      ro?.disconnect();
+    };
+  }, [getScrollContainer]);
+
+  const cutRatios = useMemo(() => {
+    if (!report || report.totalTopLevelChildren === 0) return [];
+    return buildCutRatios(report, leftLayoutMap);
+  }, [report, leftLayoutMap]);
+
+  const cutPositions: CutPosition[] = useMemo(() => {
+    if (!report || cutRatios.length === 0) return [];
+    return buildCutPositions(report, leftLayoutMap, cutRatios, getScrollContainer());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report, cutRatios, getScrollContainer, scrollTick]);
+  }, [report, leftLayoutMap, cutRatios, getScrollContainer, scrollTick]);
+
+  const handlePassThroughClick = (e: ReactMouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, [role="slider"]')) return;
+    onPassThroughClick?.(e.clientX, e.clientY);
+  };
 
   useEffect(() => {
     if (!isDragging || !report || cutPositions.length === 0) return;
@@ -365,7 +482,8 @@ export function StudioSourceZoningOverlay({
                 key={`sec-${pos.cutIdx}`}
                 data-testid={`studio-a-sectpr-divider-${pos.cutIdx}`}
                 style={{ top: `${pos.viewportTopPct}%` }}
-                className="absolute left-2 right-2 -translate-y-1/2 flex items-center gap-1 pointer-events-auto"
+                onClick={handlePassThroughClick}
+                className="absolute left-2 right-2 -translate-y-1/2 flex items-center gap-1 pointer-events-auto cursor-pointer"
               >
                 <div className="flex-1 h-[1.5px] bg-[#D97706]/70" />
                 <span className="px-1.5 py-0.5 rounded-full bg-[#FFFBEB] border border-[#FCD34D] text-[9.5px] text-[#92400E] whitespace-nowrap shadow-xs">
@@ -387,8 +505,9 @@ export function StudioSourceZoningOverlay({
                     : `studio-a-protected-cut-${pos.cutIdx}`
                 }
                 style={{ top: `${pos.viewportTopPct}%` }}
+                onClick={handlePassThroughClick}
                 title={`${bound.disabledReason ?? "受保护边界"}${bound.nearestLegalCutIndex !== undefined ? ` 最近合法切点 #${bound.nearestLegalCutIndex}` : ""}`}
-                className="group absolute left-3 right-3 -translate-y-1/2 h-3 flex items-center justify-end pointer-events-auto"
+                className="group absolute left-3 right-3 -translate-y-1/2 h-3 flex items-center justify-end pointer-events-auto cursor-pointer"
               >
                 <div
                   className={`w-full border-t ${
@@ -418,11 +537,12 @@ export function StudioSourceZoningOverlay({
                     <button
                       type="button"
                       data-testid={`studio-a-snap-legal-${pos.cutIdx}`}
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
                         zoning.splitAtCut(pos.cutIdx, {
                           snapToNearestLegal: true,
-                        })
-                      }
+                        });
+                      }}
                       className="text-[#1D4ED8] underline cursor-pointer ml-0.5"
                     >
                       吸附到 #{bound.nearestLegalCutIndex}
@@ -438,14 +558,18 @@ export function StudioSourceZoningOverlay({
               key={`cut-${pos.cutIdx}`}
               data-testid={`studio-a-cut-strip-${pos.cutIdx}`}
               style={{ top: `${pos.viewportTopPct}%` }}
-              className="group absolute left-3 right-3 -translate-y-1/2 h-4 flex items-center justify-center pointer-events-auto"
+              onClick={handlePassThroughClick}
+              className="group absolute left-3 right-3 -translate-y-1/2 h-2.5 cursor-pointer flex items-center justify-center pointer-events-auto"
             >
               <div className="w-full h-px bg-transparent group-hover:bg-[#2563EB]/55 transition-colors" />
               <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-1 bg-white/95 border border-[#BFDBFE] rounded-full px-2 py-0.5 shadow-sm text-[10px]">
                 <button
                   type="button"
                   data-testid={`studio-a-split-cut-${pos.cutIdx}`}
-                  onClick={() => zoning.splitAtCut(pos.cutIdx)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    zoning.splitAtCut(pos.cutIdx);
+                  }}
                   className="inline-flex items-center gap-0.5 text-[#1D4ED8] hover:underline cursor-pointer whitespace-nowrap"
                 >
                   <Scissors className="w-2.5 h-2.5" strokeWidth={1.5} />
@@ -455,7 +579,10 @@ export function StudioSourceZoningOverlay({
                 <button
                   type="button"
                   data-testid={`studio-a-start-cut-${pos.cutIdx}`}
-                  onClick={() => zoning.setStartCut(pos.cutIdx)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    zoning.setStartCut(pos.cutIdx);
+                  }}
                   className="text-[#334155] hover:text-[#1D4ED8] cursor-pointer whitespace-nowrap"
                 >
                   从此段开始

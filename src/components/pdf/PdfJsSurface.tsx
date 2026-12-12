@@ -16,6 +16,7 @@ import {
   clearSlotDocument,
   createViewerSlot,
   destroyPdfDocument,
+  findPageElementAtClientY,
   getSlotViewportPagePosition,
   measureSlotAnchors,
   observeSurfaceContainerResize,
@@ -132,6 +133,8 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     const desiredScaleRef = useRef<PdfZoomMode>(scaleMode);
     const visibleRef = useRef(visible);
     visibleRef.current = visible;
+    const disableTextSelectionRef = useRef(disableTextSelection);
+    disableTextSelectionRef.current = disableTextSelection;
     const prevSearchQueryRef = useRef("");
     const layoutOptionsRef = useRef({
       blockIds: layoutMapBlockIds,
@@ -169,6 +172,23 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       onFirstVisualReady,
     };
 
+    const dispatchHitTarget = (hit: PdfClickTargetResult | null) => {
+      if (!hit) return;
+      if (
+        hit.blockId &&
+        (!hit.zoneHint || !callbacksRef.current.onSelectTargetAnchor)
+      ) {
+        callbacksRef.current.onPdfBlockClick?.(hit.blockId, hit.page);
+      }
+      callbacksRef.current.onSelectTargetAnchor?.(hit.blockId, {
+        page: hit.page,
+        yRatio: hit.yRatio,
+        zoneHint: hit.zoneHint,
+        rowIndex: hit.rowIndex,
+        nearestBlockId: hit.nearestBlockId,
+      });
+    };
+
     useImperativeHandle(
       ref,
       () => ({
@@ -203,6 +223,25 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             slotsRef.current[activeSlotRef.current],
             layoutMapRef.current
           ),
+        selectTargetAtClientPoint: (_clientX, clientY) => {
+          const slot = slotsRef.current[activeSlotRef.current];
+          if (!slot) return;
+          const hasConsumer = Boolean(
+            callbacksRef.current.onPdfBlockClick ||
+              callbacksRef.current.onSelectTargetAnchor
+          );
+          if (!hasConsumer) return;
+          const pageEl = findPageElementAtClientY(slot.viewerEl, clientY);
+          if (!pageEl) return;
+          const hit = resolveClickBlockInSlot(
+            slot,
+            layoutMapRef.current,
+            pageEl,
+            clientY,
+            { ignoreSelection: disableTextSelectionRef.current }
+          );
+          dispatchHitTarget(hit);
+        },
       }),
       []
     );
@@ -579,22 +618,9 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         layoutMapRef.current,
         e.target,
         e.clientY,
-        { ignoreSelection: disableTextSelection }
+        { ignoreSelection: disableTextSelectionRef.current }
       );
-      if (!hit) return;
-      if (
-        hit.blockId &&
-        (!hit.zoneHint || !callbacksRef.current.onSelectTargetAnchor)
-      ) {
-        callbacksRef.current.onPdfBlockClick?.(hit.blockId, hit.page);
-      }
-      callbacksRef.current.onSelectTargetAnchor?.(hit.blockId, {
-        page: hit.page,
-        yRatio: hit.yRatio,
-        zoneHint: hit.zoneHint,
-        rowIndex: hit.rowIndex,
-        nearestBlockId: hit.nearestBlockId,
-      });
+      dispatchHitTarget(hit);
     };
 
     const slotStyle = (idx: 0 | 1) =>

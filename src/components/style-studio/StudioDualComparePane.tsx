@@ -263,6 +263,12 @@ export function StudioDualComparePane({
                     compare.leftSurfaceRef.current?.getScrollContainer() ?? null
                   }
                   onSelectSegment={compare.selectSegment}
+                  onPassThroughClick={(clientX, clientY) =>
+                    compare.leftSurfaceRef.current?.selectTargetAtClientPoint?.(
+                      clientX,
+                      clientY
+                    )
+                  }
                 />
               ) : null}
             </div>
