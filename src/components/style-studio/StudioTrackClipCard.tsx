@@ -1,14 +1,28 @@
-import { ChevronDown, ChevronRight, ListTree, Navigation } from "lucide-react";
+import { useState, type MouseEvent } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ListTree,
+  Navigation,
+  RotateCcw,
+  Scissors,
+} from "lucide-react";
 import type { BodyChildRange } from "../../types/studioCompare";
 import type { StudioTrackClipItem } from "./studioTrackModel";
+import { STATIC_TOC_WARNING_MSG, type StudioZoneKind } from "./studioZoningModel";
 
 export interface StudioTrackClipCardProps {
   clip: StudioTrackClipItem;
   selected: boolean;
+  multiSelected?: boolean;
   chapterCollapsed: boolean;
   styleOnly: boolean;
   onToggleChapterCollapse: () => void;
-  onSelect: () => void;
+  onSelect: (e: MouseEvent) => void;
+  onChangeZoneState?: (zone: StudioZoneKind) => void;
+  onSplitAtCut?: (cutIdx: number) => void;
+  onRestoreClip?: () => void;
+  onContextMenu?: (e: MouseEvent) => void;
   onSetStartCut?: (cutIdx: number) => void;
   onSetEndCut?: (cutIdx: number) => void;
   onApplyGroupRange?: (range: BodyChildRange) => void;
@@ -23,29 +37,36 @@ const EXCLUDED_HATCH_STYLE = {
 export function StudioTrackClipCard({
   clip,
   selected,
+  multiSelected = false,
   chapterCollapsed,
   styleOnly,
   onToggleChapterCollapse,
   onSelect,
+  onChangeZoneState,
+  onSplitAtCut,
+  onRestoreClip,
+  onContextMenu,
   onSetStartCut,
   onSetEndCut,
   onApplyGroupRange,
   onIncludeToc,
 }: StudioTrackClipCardProps) {
+  const [hovered, setHovered] = useState(false);
   const isFixed = clip.zoneState === "fixed";
   const isBody = clip.zoneState === "body";
   const isExcluded = clip.zoneState === "excluded";
   const hasSubHeadings = clip.subHeadings.length > 0;
+  const isHighlighted = selected || multiSelected;
 
   const containerCls = isFixed
-    ? selected
+    ? isHighlighted
       ? "bg-white border-2 border-[#2563EB] shadow-sm"
       : "bg-white border border-amber-300/80 hover:border-amber-400"
     : isBody
-      ? selected
+      ? isHighlighted
         ? "bg-[#EFF6FF] border-2 border-[#2563EB] shadow-sm"
         : "bg-[#EFF6FF]/65 border border-[#93C5FD]/60 hover:border-[#60A5FA]"
-      : selected
+      : isHighlighted
         ? "bg-[#F2F4F7] border-2 border-[#2563EB] shadow-sm"
         : "bg-[#F2F4F7] border border-[rgba(115,118,134,0.35)] hover:border-[rgba(115,118,134,0.6)]";
 
@@ -55,14 +76,35 @@ export function StudioTrackClipCard({
       ? "bg-[#2563EB]"
       : "bg-[#94A3B8]";
 
+  const badgeSelectCls = isFixed
+    ? "bg-amber-100 text-amber-900 border-amber-200"
+    : isBody
+      ? "bg-[#DBEAFE] text-[#1D4ED8] border-[#93C5FD]"
+      : "bg-[#E2E8F0] text-[#475569] border-[#CBD5E1]";
+
   const pageLabel =
     clip.pageSpan > 1 ? `${clip.pageSpan}页` : `P${clip.startPage}`;
+
+  const defaultMidSplitCut =
+    clip.canSplit && clip.range
+      ? clip.range.startChildIdx +
+        Math.max(
+          1,
+          Math.floor(
+            (clip.range.endChildIdxExclusive - clip.range.startChildIdx) / 2
+          )
+        )
+      : null;
 
   return (
     <div
       data-testid={`studio-track-clip-${clip.id}`}
       data-zone-state={clip.zoneState}
       data-selected={selected ? "true" : "false"}
+      data-multi-selected={multiSelected ? "true" : "false"}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onContextMenu={onContextMenu}
       style={{
         minHeight: `${clip.heightPx}px`,
         ...(isExcluded ? EXCLUDED_HATCH_STYLE : {}),
@@ -88,15 +130,15 @@ export function StudioTrackClipCard({
         </>
       ) : null}
 
-      {/* Top clickable body */}
+      {/* Top clickable body (pure selection/focus ONLY; never mutates zone state) */}
       <div className="pl-2.5 pr-1.5 pt-1.5 pb-1 flex flex-col gap-1 flex-1 min-w-0">
         <div className="flex items-start justify-between gap-1">
           <button
             type="button"
-            onClick={onSelect}
+            onClick={(e) => onSelect(e)}
             title={
               clip.anchorBlockId
-                ? `点击定位片段（${clip.anchorBlockId}）`
+                ? `点击定位片段（${clip.anchorBlockId}，支持 Shift/Ctrl 多选）`
                 : clip.title
             }
             className="flex-1 min-w-0 text-left flex items-center gap-1 cursor-pointer group"
@@ -154,10 +196,27 @@ export function StudioTrackClipCard({
             {clip.subHeadings.map((sub) => (
               <div
                 key={sub.id}
-                className="flex items-center gap-1.5 text-[10.5px] text-[#334155]"
+                className="flex items-center justify-between gap-1 text-[10.5px] text-[#334155] group/sub"
               >
-                <span className="w-1.5 h-1.5 rotate-45 bg-[#2563EB] shrink-0" />
-                <span className="truncate">{sub.title}</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rotate-45 bg-[#2563EB] shrink-0" />
+                  <span className="truncate">{sub.title}</span>
+                </div>
+                {!styleOnly && sub.range && onSplitAtCut ? (
+                  <button
+                    type="button"
+                    data-testid={`studio-clip-subsplit-${sub.id}`}
+                    title="在此处拆分"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSplitAtCut(sub.range!.startChildIdx);
+                    }}
+                    className="opacity-0 group-hover/sub:opacity-100 focus:opacity-100 px-1 rounded text-[9.5px] text-[#1D4ED8] hover:bg-[#DBEAFE] cursor-pointer shrink-0 inline-flex items-center gap-0.5"
+                  >
+                    <Scissors className="w-2.5 h-2.5" strokeWidth={1.5} />
+                    <span>拆分</span>
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>
@@ -171,30 +230,46 @@ export function StudioTrackClipCard({
           </div>
         ) : null}
 
-        {/* Status & progress counters */}
+        {/* Status badge dropdown & progress counters */}
         <div className="flex flex-wrap items-center gap-1 mt-auto pt-0.5">
-          {isFixed ? (
-            <>
-              <span className="px-1 py-0 rounded bg-amber-100 text-amber-900 text-[10px] font-medium">
-                固定区
-              </span>
-              {(clip.markedCount > 0 || clip.pendingCount > 0) ? (
-                <>
-                  <span className="px-1 py-0 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] tabular-nums">
-                    已标 {clip.markedCount}
-                  </span>
-                  <span className="px-1 py-0 rounded bg-[#F2F4F7] text-[#475569] text-[10px] tabular-nums">
-                    待核 {clip.pendingCount}
-                  </span>
-                </>
-              ) : null}
-            </>
-          ) : null}
-
-          {isBody && !clip.containsToc ? (
+          {!styleOnly && !clip.isSyntheticSaved && onChangeZoneState ? (
+            <select
+              aria-label={`设置 ${clip.title} 分区状态`}
+              data-testid={`studio-clip-zone-select-${clip.id}`}
+              value={clip.zoneState}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) =>
+                onChangeZoneState(e.target.value as StudioZoneKind)
+              }
+              className={`h-4 px-1 py-0 rounded border text-[10px] font-medium cursor-pointer outline-none ${badgeSelectCls}`}
+            >
+              <option value="fixed">固定区</option>
+              <option value="body">正文区</option>
+              <option value="excluded">已剔除</option>
+            </select>
+          ) : isFixed ? (
+            <span className="px-1 py-0 rounded bg-amber-100 text-amber-900 text-[10px] font-medium">
+              固定区
+            </span>
+          ) : isBody && !clip.containsToc ? (
             <span className="px-1 py-0 rounded bg-[#DBEAFE] text-[#1D4ED8] text-[10px] font-medium">
               正文区
             </span>
+          ) : (
+            <span className="px-1 py-0 rounded bg-[#E2E8F0] text-[#475569] text-[10px]">
+              {styleOnly ? "仅样式参考" : "已剔除"}
+            </span>
+          )}
+
+          {isFixed && (clip.markedCount > 0 || clip.pendingCount > 0) ? (
+            <>
+              <span className="px-1 py-0 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] tabular-nums">
+                已标 {clip.markedCount}
+              </span>
+              <span className="px-1 py-0 rounded bg-[#F2F4F7] text-[#475569] text-[10px] tabular-nums">
+                待核 {clip.pendingCount}
+              </span>
+            </>
           ) : null}
 
           {clip.containsToc ? (
@@ -202,28 +277,65 @@ export function StudioTrackClipCard({
               <span className="px-1 py-0 rounded bg-[#DCFCE7] text-[#166534] text-[10px] font-medium">
                 动态目录 (&lt;od-toc/&gt;)
               </span>
-            ) : (
+            ) : !styleOnly ? (
               <>
-                <span className="px-1 py-0 rounded bg-[#E2E8F0] text-[#475569] text-[10px]">
-                  已剔除
-                </span>
-                {!styleOnly && clip.range && onIncludeToc ? (
+                {clip.zoneState === "fixed" ? (
+                  <span
+                    data-testid={`studio-static-toc-warning-${clip.id}`}
+                    className="px-1 py-0 rounded bg-[#FEF2F2] text-[#991B1B] text-[9.5px] font-medium"
+                  >
+                    {STATIC_TOC_WARNING_MSG}
+                  </span>
+                ) : null}
+                {clip.range && onIncludeToc ? (
                   <button
                     type="button"
-                    onClick={() => onIncludeToc(clip.range!)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onIncludeToc(clip.range!);
+                    }}
                     className="px-1 py-0 rounded bg-amber-600 text-white text-[10px] hover:bg-amber-700 cursor-pointer"
                   >
                     纳入动态目录
                   </button>
                 ) : null}
               </>
-            )
+            ) : null
           ) : null}
 
-          {isExcluded && !clip.containsToc ? (
-            <span className="px-1 py-0 rounded bg-[#E2E8F0] text-[#475569] text-[10px]">
-              {styleOnly ? "仅样式参考" : "已剔除"}
-            </span>
+          {!styleOnly && isExcluded && onRestoreClip ? (
+            <button
+              type="button"
+              data-testid={`studio-clip-restore-${clip.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRestoreClip();
+              }}
+              className="px-1 py-0 rounded bg-white border border-[#93C5FD] text-[#1D4ED8] text-[10px] hover:bg-[#EFF6FF] cursor-pointer inline-flex items-center gap-0.5"
+            >
+              <RotateCcw className="w-2.5 h-2.5" strokeWidth={1.5} />
+              <span>恢复片段</span>
+            </button>
+          ) : null}
+
+          {!styleOnly &&
+          !clip.isSyntheticSaved &&
+          defaultMidSplitCut !== null &&
+          onSplitAtCut &&
+          (hovered || selected) ? (
+            <button
+              type="button"
+              data-testid={`studio-clip-split-${clip.id}`}
+              title="在此处拆分片段"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSplitAtCut(defaultMidSplitCut);
+              }}
+              className="ml-auto px-1 py-0 rounded bg-white border border-[rgba(15,23,42,0.14)] text-[#334155] hover:text-[#1D4ED8] hover:border-[#93C5FD] text-[9.5px] cursor-pointer inline-flex items-center gap-0.5"
+            >
+              <Scissors className="w-2.5 h-2.5" strokeWidth={1.5} />
+              <span>在此处拆分</span>
+            </button>
           ) : null}
         </div>
       </div>

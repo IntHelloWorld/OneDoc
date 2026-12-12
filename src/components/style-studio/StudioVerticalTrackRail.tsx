@@ -1,14 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  ChevronsLeft,
-  FileCode2,
-  Loader2,
-  Lock,
-  Pin,
-  Search,
-  SlidersHorizontal,
-} from "lucide-react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { ChevronsLeft, Pin, Search } from "lucide-react";
 import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { DocBlock } from "../../types/document";
@@ -18,8 +9,13 @@ import type {
   HeaderFooterConfig,
   TemplateHeaderFooterLockInfo,
 } from "../../types/style";
-import type { useStudioZoning } from "./useStudioZoning";
+import {
+  useStudioZoningShortcuts,
+  type StudioZoningController,
+} from "./useStudioZoning";
 import { getModalStackDepth } from "../common/ModalDialog";
+import { StudioClipActionsMenu } from "./StudioClipActionsMenu";
+import { StudioRailZoningToolbar } from "./StudioRailZoningToolbar";
 import { StudioTrackClipCard } from "./StudioTrackClipCard";
 import { StudioTrackCollapsedBar } from "./StudioTrackCollapsedBar";
 import {
@@ -30,12 +26,10 @@ import {
   type StudioTrackClipItem,
 } from "./studioTrackModel";
 
-const MAX_INLINE_DISABLED_BOUNDARIES = 3;
-
 export interface StudioVerticalTrackRailProps {
   windowWidth: number;
   visible: boolean;
-  zoning?: ReturnType<typeof useStudioZoning>;
+  zoning?: StudioZoningController;
   leftLayoutMap?: LayoutMap | null;
   leftPages?: number;
   activeSegment: StudioActiveSegment | null;
@@ -75,7 +69,10 @@ export function StudioVerticalTrackRail({
   const [collapsedChapterIds, setCollapsedChapterIds] = useState<Set<string>>(
     () => new Set()
   );
-  const [showAllDisabled, setShowAllDisabled] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    clip: StudioTrackClipItem;
+    position: { x: number; y: number };
+  } | null>(null);
 
   useEffect(() => {
     if (isWideViewport) {
@@ -105,6 +102,7 @@ export function StudioVerticalTrackRail({
         styleOnly: zoning?.styleOnly ?? false,
         selectedRange: zoning?.selectedRange ?? null,
         isTocIncluded: zoning?.isTocIncluded ?? (() => false),
+        segments: zoning?.segments,
         leftLayoutMap,
         leftPages,
         fixedZoneView,
@@ -118,6 +116,7 @@ export function StudioVerticalTrackRail({
       zoning?.styleOnly,
       zoning?.selectedRange,
       zoning?.isTocIncluded,
+      zoning?.segments,
       leftLayoutMap,
       leftPages,
       fixedZoneView,
@@ -141,11 +140,31 @@ export function StudioVerticalTrackRail({
     );
   }, [model.clips, normalizedQuery]);
 
+  const selectedClipId =
+    zoning?.primarySelectedClipId ?? activeSegment?.id ?? model.clips[0]?.id ?? null;
+  const multiSelectedSet = new Set(zoning?.selectedClipIds ?? []);
+  const selectedSegmentIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const clip of model.clips) {
+      if (multiSelectedSet.has(clip.id)) {
+        ids.push(...(clip.segmentIds ?? [clip.id]));
+      }
+    }
+    return ids;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model.clips, zoning?.selectedClipIds]);
+
+  const fallbackZoning = zoning ?? ({} as StudioZoningController);
+  useStudioZoningShortcuts({
+    enabled: Boolean(visible && zoning?.report && getModalStackDepth() === 0),
+    zoning: fallbackZoning,
+    resolveSegmentIdsForClip: (clipId) =>
+      model.clips.find((c) => c.id === clipId)?.segmentIds ?? [clipId],
+  });
+
   if (!visible) return null;
 
-  const isExpanded = isWideViewport
-    ? !wideCollapsed
-    : pinned || drawerOpen;
+  const isExpanded = isWideViewport ? !wideCollapsed : pinned || drawerOpen;
   const railMode = isWideViewport
     ? "inline"
     : pinned
@@ -154,8 +173,6 @@ export function StudioVerticalTrackRail({
         ? "drawer"
         : "collapsed";
 
-  const selectedClipId =
-    activeSegment?.id ?? model.clips[0]?.id ?? null;
   const selectedClipIndex = Math.max(
     0,
     filteredClips.findIndex((c) => c.id === selectedClipId)
@@ -201,7 +218,16 @@ export function StudioVerticalTrackRail({
     }
   };
 
-  const handleSelectClip = (clip: StudioTrackClipItem) => {
+  const handleSelectClip = (clip: StudioTrackClipItem, e?: MouseEvent) => {
+    if (zoning) {
+      zoning.selectClip(
+        clip.id,
+        e
+          ? { shiftKey: e.shiftKey, ctrlOrMetaKey: e.ctrlKey || e.metaKey }
+          : undefined,
+        filteredClips.map((c) => c.id)
+      );
+    }
     onSelectSegment(clipToActiveSegment(clip));
   };
 
@@ -213,14 +239,33 @@ export function StudioVerticalTrackRail({
         totalPages={model.totalPages}
         onExpand={handleExpand}
         onFocusHeaderFooter={handleFocusHeaderFooter}
-        onSelectClip={handleSelectClip}
+        onSelectClip={(clip) => handleSelectClip(clip)}
       />
     );
   }
 
-  const report = zoning?.report ?? null;
-  const disabledBoundaries =
-    report?.cutBoundaries.filter((b) => !b.allowed) ?? [];
+  const menuClip = contextMenu?.clip ?? null;
+  const menuClipSegIds = menuClip ? (menuClip.segmentIds ?? [menuClip.id]) : [];
+  const menuSplitCut =
+    menuClip?.canSplit && menuClip.range
+      ? menuClip.range.startChildIdx +
+        Math.max(
+          1,
+          Math.floor(
+            (menuClip.range.endChildIdxExclusive - menuClip.range.startChildIdx) / 2
+          )
+        )
+      : null;
+  const menuSplitBound =
+    menuSplitCut !== null ? zoning?.report?.cutBoundaries[menuSplitCut] : undefined;
+  const menuFirstSegIdx = menuClipSegIds.length
+    ? (zoning?.segments.findIndex((s) => s.id === menuClipSegIds[0]) ?? -1)
+    : -1;
+  const menuLastSegIdx = menuClipSegIds.length
+    ? (zoning?.segments.findIndex(
+        (s) => s.id === menuClipSegIds[menuClipSegIds.length - 1]
+      ) ?? -1)
+    : -1;
 
   const expandedRailNode = (
     <aside
@@ -328,219 +373,14 @@ export function StudioVerticalTrackRail({
         </div>
       </div>
 
-      {/* StyleOnly & Boundary Controls */}
+      {/* StyleOnly, Multi-select Batch & Boundary Controls */}
       {zoning ? (
-        <div className="px-2.5 pb-2 space-y-1.5 shrink-0">
-          {zoning.loading ? (
-            <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] px-1">
-              <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
-              <span>分析源文档结构中...</span>
-            </div>
-          ) : null}
-
-          {zoning.error ? (
-            <div
-              role="alert"
-              data-testid="studio-zone-error-banner"
-              className="px-2 py-1 rounded bg-[#FDECEE] border border-[#F5C2C8] text-[10.5px] text-[#C2253A] flex items-center gap-1"
-            >
-              <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-              <span className="truncate">{zoning.error}</span>
-            </div>
-          ) : null}
-
-          {report ? (
-            <div className="flex items-center justify-between gap-1.5">
-              <button
-                type="button"
-                data-testid="studio-style-only-toggle"
-                aria-pressed={zoning.styleOnly}
-                onClick={() => zoning.toggleStyleOnly()}
-                className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
-                  zoning.styleOnly
-                    ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD]"
-                    : "bg-white text-[#475569] border-[rgba(15,23,42,0.10)] hover:bg-[#F8FAFC]"
-                }`}
-              >
-                <SlidersHorizontal className="w-3 h-3" strokeWidth={1.5} />
-                <span>仅样式模式 (StyleOnly)</span>
-              </button>
-            </div>
-          ) : null}
-
-          {!zoning.styleOnly &&
-          report &&
-          report.totalTopLevelChildren > 0 &&
-          zoning.selectedRange ? (
-            <div className="grid grid-cols-2 gap-1 text-[10.5px]">
-              <label className="flex items-center gap-1 text-[#475569]">
-                <span className="shrink-0">起点</span>
-                <select
-                  aria-label="正文插槽起点边界"
-                  value={zoning.selectedRange.startChildIdx}
-                  onChange={(e) => zoning.setStartCut(Number(e.target.value))}
-                  style={{ paddingRight: "2rem" }}
-                  className="w-full h-6 pl-1.5 rounded-lg border border-[rgba(15,23,42,0.12)] bg-white text-[#0F172A] text-[10.5px]"
-                >
-                  {report.cutBoundaries
-                    .slice(0, report.totalTopLevelChildren)
-                    .map((b) => (
-                      <option
-                        key={b.cutIdx}
-                        value={b.cutIdx}
-                        disabled={!b.allowed}
-                        title={b.disabledReason}
-                      >
-                        #{b.cutIdx}
-                        {!b.allowed ? `（${b.disabledReason}）` : ""}
-                      </option>
-                    ))}
-                </select>
-              </label>
-
-              <label className="flex items-center gap-1 text-[#475569]">
-                <span className="shrink-0">终点</span>
-                <select
-                  aria-label="正文插槽终点边界"
-                  value={zoning.selectedRange.endChildIdxExclusive}
-                  onChange={(e) => zoning.setEndCut(Number(e.target.value))}
-                  style={{ paddingRight: "2rem" }}
-                  className="w-full h-6 pl-1.5 rounded-lg border border-[rgba(15,23,42,0.12)] bg-white text-[#0F172A] text-[10.5px]"
-                >
-                  {report.cutBoundaries.slice(1).map((b) => (
-                    <option
-                      key={b.cutIdx}
-                      value={b.cutIdx}
-                      disabled={!b.allowed}
-                      title={b.disabledReason}
-                    >
-                      #{b.cutIdx}
-                      {!b.allowed ? `（${b.disabledReason}）` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          ) : null}
-
-          {zoning.boundaryNotice ? (
-            <div
-              role="status"
-              data-testid="studio-boundary-notice"
-              className="px-2 py-1 rounded bg-[#FDECEE] border border-[#F5C2C8] text-[10.5px] text-[#C2253A] flex items-center justify-between gap-1"
-            >
-              <span className="truncate">{zoning.boundaryNotice}</span>
-              <button
-                type="button"
-                onClick={zoning.clearBoundaryNotice}
-                className="underline shrink-0 cursor-pointer"
-              >
-                关闭
-              </button>
-            </div>
-          ) : null}
-
-          {report?.tocNotices.map((toc) => {
-            const included = zoning.isTocIncluded(toc.range);
-            return (
-              <div
-                key={`${toc.range.startChildIdx}-${toc.range.endChildIdxExclusive}`}
-                data-testid="studio-stale-toc-notice"
-                className="px-2 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[10.5px] text-[#92400E] space-y-1"
-              >
-                <div className="leading-snug">{toc.message}</div>
-                <div className="flex items-center gap-1 flex-wrap">
-                  {toc.anchorBlockId && onJumpToAnchor ? (
-                    <button
-                      type="button"
-                      onClick={() => onJumpToAnchor(toc.anchorBlockId)}
-                      className="px-1.5 py-0.5 rounded bg-white border border-[#FCD34D] text-[10px] hover:bg-[#FEF3C7] cursor-pointer"
-                    >
-                      定位原文目录
-                    </button>
-                  ) : null}
-                  {included ? (
-                    <span
-                      data-testid="studio-toc-included-badge"
-                      className="px-1.5 py-0.5 rounded bg-[#DCFCE7] border border-[#86EFAC] text-[#166534] text-[10px] font-medium"
-                    >
-                      已纳入（&lt;od-toc/&gt;）
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="studio-include-toc-btn"
-                      onClick={() => zoning.includeTocRange(toc.range)}
-                      className="px-1.5 py-0.5 rounded bg-[#D97706] text-white text-[10px] font-medium hover:bg-[#B45309] cursor-pointer"
-                    >
-                      纳入正文区
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {report && report.fieldsSummary.totalCount > 0 ? (
-            <div
-              data-testid="studio-zone-fields-summary"
-              className="flex items-center gap-1 flex-wrap text-[10px] text-[#475569]"
-            >
-              <FileCode2 className="w-3 h-3 text-[#2563EB] shrink-0" strokeWidth={1.5} />
-              <span>字段:</span>
-              {report.fieldsSummary.placeholderKeys.map((k) => (
-                <span
-                  key={`ph-${k}`}
-                  className="px-1 py-0 rounded bg-white border border-[rgba(15,23,42,0.1)] font-mono"
-                >
-                  {`{{${k}}}`}
-                </span>
-              ))}
-              {report.fieldsSummary.docpropertyKeys.map((k) => (
-                <span
-                  key={`dp-${k}`}
-                  className="px-1 py-0 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8]"
-                >
-                  {k}
-                </span>
-              ))}
-            </div>
-          ) : null}
-
-          {disabledBoundaries.length > 0 ? (
-            <div
-              data-testid="studio-disabled-boundaries-summary"
-              className="text-[10px] text-[#64748B] space-y-0.5"
-            >
-              <div className="flex items-center gap-1 flex-wrap">
-                <Lock className="w-2.5 h-2.5 shrink-0" strokeWidth={1.5} />
-                <span>
-                  受限切分点：
-                  {(showAllDisabled
-                    ? disabledBoundaries
-                    : disabledBoundaries.slice(0, MAX_INLINE_DISABLED_BOUNDARIES)
-                  )
-                    .map((b) => `#${b.cutIdx}(${b.disabledReason})`)
-                    .join("；")}
-                  {disabledBoundaries.length > MAX_INLINE_DISABLED_BOUNDARIES &&
-                  !showAllDisabled
-                    ? ` 等共 ${disabledBoundaries.length} 处`
-                    : ""}
-                </span>
-                {disabledBoundaries.length > MAX_INLINE_DISABLED_BOUNDARIES ? (
-                  <button
-                    type="button"
-                    data-testid="studio-disabled-boundaries-toggle"
-                    onClick={() => setShowAllDisabled((v) => !v)}
-                    className="px-1 py-0 rounded bg-white border border-[rgba(15,23,42,0.12)] text-[#1D4ED8] cursor-pointer"
-                  >
-                    {showAllDisabled ? "收起" : "展开全部"}
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <StudioRailZoningToolbar
+          zoning={zoning}
+          selectedClipCount={zoning.selectedClipIds.length}
+          selectedSegmentIds={selectedSegmentIds}
+          onJumpToAnchor={onJumpToAnchor}
+        />
       ) : null}
 
       {/* Vertical Multi-Track NLE Timeline Well */}
@@ -563,18 +403,14 @@ export function StudioVerticalTrackRail({
                 >
                   <span
                     className={`font-mono text-[9.5px] tabular-nums ${
-                      isPlayhead
-                        ? "text-[#2563EB] font-semibold"
-                        : "text-[#64748B]"
+                      isPlayhead ? "text-[#2563EB] font-semibold" : "text-[#64748B]"
                     }`}
                   >
                     P{pageNum}
                   </span>
                   <span
                     className={`h-px ${
-                      isPlayhead
-                        ? "w-2 bg-[#2563EB]"
-                        : "w-1.5 bg-[rgba(115,118,134,0.5)]"
+                      isPlayhead ? "w-2 bg-[#2563EB]" : "w-1.5 bg-[rgba(115,118,134,0.5)]"
                     }`}
                   />
                   {isPlayhead ? (
@@ -591,7 +427,6 @@ export function StudioVerticalTrackRail({
 
         {/* Main Vertical Clip Track */}
         <div className="flex-1 p-1.5 relative flex flex-col gap-1.5 min-w-0">
-          {/* Playhead horizontal guide line */}
           <div
             data-testid="studio-rail-playhead-line"
             style={{ top: `${playheadTopPx}px` }}
@@ -605,13 +440,22 @@ export function StudioVerticalTrackRail({
           ) : (
             filteredClips.map((clip, idx) => {
               const isSelected = clip.id === selectedClipId;
+              const isMulti = multiSelectedSet.has(clip.id);
+              const segIds = clip.segmentIds ?? [clip.id];
               const showSectionSeam =
-                clip.hasSectionBreak && idx < filteredClips.length - 1;
+                (clip.sectionBreakAfter || clip.hasSectionBreak) &&
+                idx < filteredClips.length - 1;
+              const nextClip = filteredClips[idx + 1];
+              const seamSummary =
+                nextClip?.sectionChangeSummary ??
+                clip.sectionChangeSummary ??
+                "独立页眉";
               return (
                 <div key={clip.id} className="space-y-1.5">
                   <StudioTrackClipCard
                     clip={clip}
                     selected={isSelected}
+                    multiSelected={isMulti}
                     chapterCollapsed={collapsedChapterIds.has(clip.id)}
                     styleOnly={zoning?.styleOnly ?? false}
                     onToggleChapterCollapse={() =>
@@ -622,15 +466,47 @@ export function StudioVerticalTrackRail({
                         return next;
                       })
                     }
-                    onSelect={() => handleSelectClip(clip)}
+                    onSelect={(e) => handleSelectClip(clip, e)}
+                    onChangeZoneState={
+                      zoning
+                        ? (zone) => {
+                            if (
+                              zone === "body" &&
+                              clip.containsToc &&
+                              !clip.tocIncluded &&
+                              clip.range
+                            ) {
+                              zoning.includeTocRange(clip.range);
+                            } else {
+                              zoning.setClipZoneState(segIds, zone);
+                            }
+                          }
+                        : undefined
+                    }
+                    onSplitAtCut={
+                      zoning
+                        ? (cutIdx) =>
+                            zoning.splitAtCut(cutIdx, { snapToNearestLegal: true })
+                        : undefined
+                    }
+                    onRestoreClip={
+                      zoning ? () => zoning.restoreClip(segIds) : undefined
+                    }
+                    onContextMenu={
+                      zoning && !clip.isSyntheticSaved
+                        ? (e) => {
+                            e.preventDefault();
+                            setContextMenu({
+                              clip,
+                              position: { x: e.clientX, y: e.clientY },
+                            });
+                          }
+                        : undefined
+                    }
                     onSetStartCut={zoning ? (c) => zoning.setStartCut(c) : undefined}
                     onSetEndCut={zoning ? (c) => zoning.setEndCut(c) : undefined}
-                    onApplyGroupRange={
-                      zoning ? (r) => zoning.applyRange(r) : undefined
-                    }
-                    onIncludeToc={
-                      zoning ? (r) => zoning.includeTocRange(r) : undefined
-                    }
+                    onApplyGroupRange={zoning ? (r) => zoning.applyRange(r) : undefined}
+                    onIncludeToc={zoning ? (r) => zoning.includeTocRange(r) : undefined}
                   />
 
                   {showSectionSeam ? (
@@ -640,7 +516,7 @@ export function StudioVerticalTrackRail({
                     >
                       <div className="w-full h-px bg-[rgba(115,118,134,0.45)]" />
                       <span className="absolute px-1.5 py-0 rounded-full bg-white border border-[rgba(115,118,134,0.35)] text-[#475569] text-[9.5px] shadow-xs whitespace-nowrap">
-                        分节符 第 {clip.sectionIndex + 1} 节 独立页眉
+                        分节符 第 {clip.sectionIndex + 1} 节 {seamSummary}
                       </span>
                     </div>
                   ) : null}
@@ -650,6 +526,44 @@ export function StudioVerticalTrackRail({
           )}
         </div>
       </div>
+
+      {contextMenu && menuClip && zoning ? (
+        <StudioClipActionsMenu
+          clip={menuClip}
+          position={contextMenu.position}
+          canMergePrev={menuFirstSegIdx > 0}
+          canMergeNext={
+            menuLastSegIdx >= 0 && menuLastSegIdx < zoning.segments.length - 1
+          }
+          splitCutIdx={
+            menuSplitBound && !menuSplitBound.allowed
+              ? menuSplitBound.nearestLegalCutIndex ?? null
+              : menuSplitCut
+          }
+          splitDisabledReason={menuSplitBound?.disabledReason}
+          onClose={() => setContextMenu(null)}
+          onSplitAtCut={(cutIdx) =>
+            zoning.splitAtCut(cutIdx, { snapToNearestLegal: true })
+          }
+          onMergeWithNeighbor={(dir) => {
+            const targetId =
+              dir === "prev"
+                ? menuClipSegIds[0]
+                : menuClipSegIds[menuClipSegIds.length - 1];
+            if (targetId) zoning.mergeWithNeighbor(targetId, dir);
+          }}
+          onSetZoneState={(zone) => zoning.setClipZoneState(menuClipSegIds, zone)}
+          onMakeBodyFromClip={() => {
+            if (menuClipSegIds[0]) zoning.makeBodyFromClip(menuClipSegIds[0]);
+          }}
+          onRestoreClip={() => zoning.restoreClip(menuClipSegIds)}
+          onIncludeToc={
+            menuClip.range
+              ? () => zoning.includeTocRange(menuClip.range!)
+              : undefined
+          }
+        />
+      ) : null}
     </aside>
   );
 
@@ -662,7 +576,7 @@ export function StudioVerticalTrackRail({
           totalPages={model.totalPages}
           onExpand={handleExpand}
           onFocusHeaderFooter={handleFocusHeaderFooter}
-          onSelectClip={handleSelectClip}
+          onSelectClip={(clip) => handleSelectClip(clip)}
         />
         <div
           data-testid="studio-rail-drawer-backdrop"

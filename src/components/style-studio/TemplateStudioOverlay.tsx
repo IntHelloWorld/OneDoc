@@ -61,6 +61,7 @@ function TemplateStudioOverlayBody() {
     () => studio.sourceDocxPath ?? null
   );
   const [emptyExemplarSide, setEmptyExemplarSide] = useState<"a" | "b">("a");
+  const [pendingStyleOnlyImport, setPendingStyleOnlyImport] = useState(false);
   const [fixedZoneRevision, setFixedZoneRevision] = useState(0);
   const [numberingGroupExpanded, setNumberingGroupExpanded] = useState(false);
   const [savedFocusedSegment, setSavedFocusedSegment] =
@@ -288,7 +289,9 @@ function TemplateStudioOverlayBody() {
     }
   };
 
-  const zoning = useStudioZoning(extractionSourcePath);
+  const zoning = useStudioZoning(extractionSourcePath, {
+    initialStyleOnly: pendingStyleOnlyImport,
+  });
 
   const dualCompare = useStudioDualCompare({
     sourceFilePath: dualCompareActive ? effectiveComparePath : null,
@@ -391,6 +394,7 @@ function TemplateStudioOverlayBody() {
       return (
         <StudioDualComparePane
           compare={dualCompare}
+          zoning={extractionSourcePath ? zoning : undefined}
           specimenWatermark={specimenWatermark}
           activeRole={studio.role}
           numberingFocused={numberingGroupExpanded}
@@ -406,6 +410,8 @@ function TemplateStudioOverlayBody() {
           emptyExemplarSide={emptyExemplarSide}
           onChangeSide={setEmptyExemplarSide}
           onPickCompareSource={() => void dualCompare.handlePickCompareSource()}
+          styleOnlyOnImport={pendingStyleOnlyImport}
+          onChangeStyleOnlyOnImport={setPendingStyleOnlyImport}
           previewDoc={previewDoc}
           draft={studio.draft}
           docIdentityKey={docIdentityKey}
@@ -490,6 +496,8 @@ function TemplateStudioOverlayBody() {
               isNativeShellTemplateEntry(studio.matchedDraftNativeTemplate)
           )}
           hasFixedZoneLinkage={studio.hasFixedZoneStyleLinkage}
+          hasZoningReport={Boolean(extractionSourcePath && zoning.report)}
+          styleOnly={zoning.styleOnly}
           validationError={studio.validationError}
           savingTemplate={studio.savingTemplate}
           importingDotx={studio.importingDotx}
@@ -511,6 +519,7 @@ function TemplateStudioOverlayBody() {
           }
           onSwitchToMaster={studio.switchToMasterTemplate}
           onPickExemplar={() => void dualCompare.handlePickCompareSource()}
+          onToggleStyleOnly={() => zoning.toggleStyleOnly()}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
           onDuplicateDraft={studio.handleCreateBlankCustom}

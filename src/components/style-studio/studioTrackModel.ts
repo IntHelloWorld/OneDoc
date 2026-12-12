@@ -12,6 +12,7 @@ import type {
   HeaderFooterConfig,
   TemplateHeaderFooterLockInfo,
 } from "../../types/style";
+import type { ZoningSegment } from "./studioZoningModel";
 
 export const RAIL_EXPANDED_MIN_WIDTH = 1680;
 
@@ -22,6 +23,7 @@ export interface StudioTrackSubHeading {
   title: string;
   level: number;
   anchorBlockId?: string;
+  range?: BodyChildRange;
 }
 
 export interface StudioTrackClipItem {
@@ -40,6 +42,14 @@ export interface StudioTrackClipItem {
   containsToc?: boolean;
   tocIncluded?: boolean;
   hasSectionBreak?: boolean;
+  sectionBreakAfter?: boolean;
+  pageNumberFormat?: string;
+  pageNumberRestart?: number;
+  headerFooterChanged?: boolean;
+  sectionChangeSummary?: string;
+  segmentIds?: string[];
+  canSplit?: boolean;
+  manualSplit?: boolean;
   markedCount: number;
   pendingCount: number;
   subHeadings: StudioTrackSubHeading[];
@@ -52,6 +62,10 @@ export interface StudioHeaderFooterSectionSummary {
   statusLabel: string;
   hasHeader: boolean;
   hasFooter: boolean;
+  pageNumberFormat?: string;
+  pageNumberRestart?: number;
+  headerFooterChanged?: boolean;
+  changeSummary?: string;
   markedCount: number;
   pendingCount: number;
   locked: boolean;
@@ -78,6 +92,96 @@ export function clipToActiveSegment(
     startPage: clip.startPage,
     endPage: clip.endPage,
   };
+}
+
+export function canFoldIntoPrevBodyChapter(
+  prev: {
+    zoneState: StudioZoneKind;
+    kind: string;
+    hasSectionBreak?: boolean;
+    manualSplit?: boolean;
+    sectionIndex: number;
+  },
+  curr: {
+    zoneState: StudioZoneKind;
+    kind: string;
+    headingLevel?: number;
+    manualSplit?: boolean;
+    containsToc?: boolean;
+    sectionIndex: number;
+  }
+): boolean {
+  const isBodyChapter =
+    curr.zoneState === "body" &&
+    curr.kind === "heading_section" &&
+    (curr.headingLevel ?? 1) === 1;
+  const prevIsBodyChapter =
+    prev.zoneState === "body" &&
+    prev.kind === "heading_section" &&
+    !prev.hasSectionBreak &&
+    !prev.manualSplit &&
+    prev.sectionIndex === curr.sectionIndex;
+  return (
+    !isBodyChapter &&
+    !curr.manualSplit &&
+    prevIsBodyChapter &&
+    curr.zoneState === "body" &&
+    !curr.containsToc &&
+    (curr.kind === "heading_section" ||
+      curr.kind === "content" ||
+      curr.kind === "table")
+  );
+}
+
+export function expandSelectedClipSegmentIds(
+  segments: readonly ZoningSegment[],
+  clipIds: readonly string[],
+  styleOnly = false
+): string[] {
+  const selectedSet = new Set(clipIds);
+  const effective = segments.map((s) => ({
+    ...s,
+    effectiveZone: styleOnly ? ("excluded" as const) : s.zoneState,
+  }));
+  const groups: Array<{ rootId: string; memberIds: string[] }> = [];
+  for (const seg of effective) {
+    const prev = groups[groups.length - 1];
+    const prevSeg = prev ? effective.find((s) => s.id === prev.memberIds[prev.memberIds.length - 1]) : undefined;
+    const prevRoot = prev ? effective.find((s) => s.id === prev.rootId) : undefined;
+    if (
+      prev &&
+      prevRoot &&
+      prevSeg &&
+      canFoldIntoPrevBodyChapter(
+        {
+          zoneState: prevRoot.effectiveZone,
+          kind: prevRoot.kind,
+          hasSectionBreak: prevSeg.hasSectionBreak,
+          manualSplit: prevRoot.manualSplit,
+          sectionIndex: prevRoot.sectionIndex,
+        },
+        {
+          zoneState: seg.effectiveZone,
+          kind: seg.kind,
+          headingLevel: seg.headingLevel,
+          manualSplit: seg.manualSplit,
+          containsToc: seg.containsToc,
+          sectionIndex: seg.sectionIndex,
+        }
+      )
+    ) {
+      prev.memberIds.push(seg.id);
+    } else {
+      groups.push({ rootId: seg.id, memberIds: [seg.id] });
+    }
+  }
+  const out: string[] = [];
+  for (const g of groups) {
+    if (selectedSet.has(g.rootId) || g.memberIds.some((m) => selectedSet.has(m))) {
+      out.push(...g.memberIds);
+    }
+  }
+  return out.length > 0 ? out : [...clipIds];
 }
 
 function clampClipHeight(pageSpan: number): number {
@@ -162,22 +266,22 @@ function classifyReportGroupZone(
 }
 
 function resolveGroupStartPages(
-  groups: readonly DocxBodyGroup[],
+  items: readonly { range: BodyChildRange; anchorBlockId?: string }[],
   totalTopLevelChildren: number,
   leftLayoutMap?: LayoutMap | null,
   leftPages = 0
 ): { startPages: number[]; totalPages: number } {
   const estimatedPages = Math.max(
     1,
-    leftPages || leftLayoutMap?.totalPages || Math.max(1, groups.length)
+    leftPages || leftLayoutMap?.totalPages || Math.max(1, items.length)
   );
   const denom = Math.max(1, totalTopLevelChildren);
   const startPages: number[] = [];
   let maxSeenPage = 1;
 
-  for (const group of groups) {
-    const mappedPage = group.anchorBlockId
-      ? leftLayoutMap?.byBlockId?.get(group.anchorBlockId)?.page
+  for (const item of items) {
+    const mappedPage = item.anchorBlockId
+      ? leftLayoutMap?.byBlockId?.get(item.anchorBlockId)?.page
       : undefined;
     const rawPage =
       mappedPage ??
@@ -185,7 +289,7 @@ function resolveGroupStartPages(
         1,
         Math.min(
           estimatedPages,
-          1 + Math.floor((group.range.startChildIdx / denom) * estimatedPages)
+          1 + Math.floor((item.range.startChildIdx / denom) * estimatedPages)
         )
       );
     const monotonic = Math.max(maxSeenPage, rawPage);
@@ -204,12 +308,29 @@ function buildSectionSummariesFromReport(
   fieldCounts: ReturnType<typeof countFieldViewByZone>
 ): StudioHeaderFooterSectionSummary[] {
   const sectionAnchors = new Map<number, string | undefined>();
+  const sectionMeta = new Map<
+    number,
+    {
+      pageNumberFormat?: string;
+      pageNumberRestart?: number;
+      headerFooterChanged?: boolean;
+      changeSummary?: string;
+    }
+  >();
   let sec = 1;
   sectionAnchors.set(1, groups[0]?.anchorBlockId);
   for (let i = 0; i < groups.length; i++) {
-    if (groups[i].hasSectionBreak) {
+    const g = groups[i];
+    if (g.hasSectionBreak) {
       sec += 1;
-      sectionAnchors.set(sec, groups[i + 1]?.anchorBlockId ?? groups[i]?.anchorBlockId);
+      const next = groups[i + 1];
+      sectionAnchors.set(sec, next?.anchorBlockId ?? g.anchorBlockId);
+      sectionMeta.set(sec, {
+        pageNumberFormat: next?.pageNumberFormat ?? g.pageNumberFormat,
+        pageNumberRestart: next?.pageNumberRestart ?? g.pageNumberRestart,
+        headerFooterChanged: next?.headerFooterChanged ?? g.headerFooterChanged,
+        changeSummary: next?.sectionChangeSummary ?? g.sectionChangeSummary,
+      });
     }
   }
   const sectionCount = Math.max(1, sec);
@@ -218,25 +339,32 @@ function buildSectionSummariesFromReport(
 
   for (let sIdx = 1; sIdx <= sectionCount; sIdx++) {
     const counts = fieldCounts.headerBySection.get(sIdx) ?? { marked: 0, pending: 0 };
+    const meta = sectionMeta.get(sIdx);
     const hasHeader =
       sIdx === 1
         ? headerFooter.showHeader && !headerFooter.differentFirstPage
         : headerFooter.showHeader;
     const statusLabel = locked
       ? "锁定保护"
-      : counts.marked > 0
-        ? `已标 ${counts.marked}`
-        : hasHeader
-          ? sIdx > 1
-            ? "独立页眉"
-            : "已启用页眉"
-          : "无页眉";
+      : meta?.changeSummary
+        ? meta.changeSummary
+        : counts.marked > 0
+          ? `已标 ${counts.marked}`
+          : hasHeader
+            ? sIdx > 1
+              ? "独立页眉"
+              : "已启用页眉"
+            : "无页眉";
     result.push({
       sectionIndex: sIdx,
       label: `第 ${sIdx} 节`,
       statusLabel,
       hasHeader,
       hasFooter: headerFooter.showFooter,
+      pageNumberFormat: meta?.pageNumberFormat,
+      pageNumberRestart: meta?.pageNumberRestart,
+      headerFooterChanged: meta?.headerFooterChanged,
+      changeSummary: meta?.changeSummary,
       markedCount: counts.marked,
       pendingCount: counts.pending,
       locked,
@@ -251,6 +379,7 @@ export function buildStudioTrackModel(params: {
   styleOnly: boolean;
   selectedRange: BodyChildRange | null;
   isTocIncluded: (range: BodyChildRange) => boolean;
+  segments?: readonly ZoningSegment[];
   leftLayoutMap?: LayoutMap | null;
   leftPages?: number;
   fixedZoneView?: FixedZoneTextView | null;
@@ -264,6 +393,7 @@ export function buildStudioTrackModel(params: {
     styleOnly,
     selectedRange,
     isTocIncluded,
+    segments,
     leftLayoutMap,
     leftPages = 0,
     fixedZoneView,
@@ -275,24 +405,80 @@ export function buildStudioTrackModel(params: {
 
   const fieldCounts = countFieldViewByZone(fixedZoneView);
 
-  if (report && report.groups.length > 0) {
+  if (report && (report.groups.length > 0 || (segments && segments.length > 0))) {
+    const sourceItems: Array<{
+      id: string;
+      title: string;
+      previewText: string;
+      kind: string;
+      zoneState: StudioZoneKind;
+      range: BodyChildRange;
+      anchorBlockId?: string;
+      headingLevel?: number;
+      containsToc: boolean;
+      hasSectionBreak: boolean;
+      sectionBreakAfter?: boolean;
+      pageNumberFormat?: string;
+      pageNumberRestart?: number;
+      headerFooterChanged?: boolean;
+      sectionChangeSummary?: string;
+      manualSplit?: boolean;
+      sectionIndex: number;
+    }> =
+      segments && segments.length > 0
+        ? segments.map((seg) => ({
+            id: seg.id,
+            title: seg.title,
+            previewText: seg.previewText,
+            kind: seg.kind,
+            zoneState: styleOnly ? "excluded" : seg.zoneState,
+            range: seg.range,
+            anchorBlockId: seg.anchorBlockId,
+            headingLevel: seg.headingLevel,
+            containsToc: seg.containsToc,
+            hasSectionBreak: seg.hasSectionBreak,
+            sectionBreakAfter: seg.sectionBreakAfter,
+            pageNumberFormat: seg.pageNumberFormat,
+            pageNumberRestart: seg.pageNumberRestart,
+            headerFooterChanged: seg.headerFooterChanged,
+            sectionChangeSummary: seg.sectionChangeSummary,
+            manualSplit: seg.manualSplit,
+            sectionIndex: seg.sectionIndex,
+          }))
+        : (() => {
+            let sec = 1;
+            return report.groups.map((group) => {
+              const curSec = group.sectionIndex ?? sec;
+              if (group.hasSectionBreak) sec = curSec + 1;
+              return {
+                id: group.groupId,
+                title: group.title,
+                previewText: group.previewText,
+                kind: group.kind,
+                zoneState: classifyReportGroupZone(group, styleOnly, selectedRange, isTocIncluded),
+                range: group.range,
+                anchorBlockId: group.anchorBlockId,
+                headingLevel: group.headingLevel,
+                containsToc: group.containsToc,
+                hasSectionBreak: group.hasSectionBreak,
+                sectionBreakAfter: group.sectionBreakAfter,
+                pageNumberFormat: group.pageNumberFormat,
+                pageNumberRestart: group.pageNumberRestart,
+                headerFooterChanged: group.headerFooterChanged,
+                sectionChangeSummary: group.sectionChangeSummary,
+                sectionIndex: curSec,
+              };
+            });
+          })();
+
     const { startPages, totalPages } = resolveGroupStartPages(
-      report.groups,
+      sourceItems,
       report.totalTopLevelChildren,
       leftLayoutMap,
       leftPages
     );
 
-    const rawClips: StudioTrackClipItem[] = [];
-    let currentSection = 1;
-    for (let i = 0; i < report.groups.length; i++) {
-      const group = report.groups[i];
-      const zoneState = classifyReportGroupZone(
-        group,
-        styleOnly,
-        selectedRange,
-        isTocIncluded
-      );
+    const rawClips: StudioTrackClipItem[] = sourceItems.map((item, i) => {
       const startPage = startPages[i];
       const nextStart = startPages[i + 1];
       const endPage =
@@ -300,56 +486,61 @@ export function buildStudioTrackModel(params: {
           ? Math.max(startPage, nextStart > startPage ? nextStart - 1 : startPage)
           : Math.max(startPage, totalPages);
       const pageSpan = Math.max(1, endPage - startPage + 1);
-
-      rawClips.push({
-        id: group.groupId,
-        title: group.title,
-        previewText: group.previewText,
-        kind: group.kind,
-        zoneState,
-        sectionIndex: currentSection,
+      return {
+        id: item.id,
+        title: item.title,
+        previewText: item.previewText,
+        kind: item.kind,
+        zoneState: item.zoneState,
+        sectionIndex: item.sectionIndex,
         startPage,
         endPage,
         pageSpan,
         heightPx: clampClipHeight(pageSpan),
-        range: group.range,
-        anchorBlockId: group.anchorBlockId,
-        containsToc: group.containsToc,
-        tocIncluded: group.containsToc ? isTocIncluded(group.range) : undefined,
-        hasSectionBreak: group.hasSectionBreak,
+        range: item.range,
+        anchorBlockId: item.anchorBlockId,
+        containsToc: item.containsToc,
+        tocIncluded: item.containsToc ? !styleOnly && item.zoneState === "body" : undefined,
+        hasSectionBreak: item.hasSectionBreak,
+        sectionBreakAfter: item.sectionBreakAfter ?? item.hasSectionBreak,
+        pageNumberFormat: item.pageNumberFormat,
+        pageNumberRestart: item.pageNumberRestart,
+        headerFooterChanged: item.headerFooterChanged,
+        sectionChangeSummary: item.sectionChangeSummary,
+        segmentIds: [item.id],
+        canSplit: item.range.endChildIdxExclusive - item.range.startChildIdx > 1,
+        manualSplit: item.manualSplit,
         markedCount: 0,
         pendingCount: 0,
         subHeadings: [],
-      });
+      };
+    });
 
-      if (group.hasSectionBreak) {
-        currentSection += 1;
-      }
-    }
-
-    // Group contiguous sub-heading / body children into their H1 body chapter clip
+    // Group contiguous sub-heading / body children into their H1 body chapter clip unless manually split
     const mergedClips: StudioTrackClipItem[] = [];
     for (let i = 0; i < rawClips.length; i++) {
       const clip = rawClips[i];
+      const src = sourceItems[i];
       const prev = mergedClips[mergedClips.length - 1];
-      const isBodyChapter =
-        clip.zoneState === "body" &&
-        clip.kind === "heading_section" &&
-        (report.groups[i]?.headingLevel ?? 1) === 1;
-      const prevIsBodyChapter =
-        prev &&
-        prev.zoneState === "body" &&
-        prev.kind === "heading_section" &&
-        !prev.hasSectionBreak &&
-        prev.sectionIndex === clip.sectionIndex;
       const canFoldIntoPrevChapter =
-        !isBodyChapter &&
-        prevIsBodyChapter &&
-        clip.zoneState === "body" &&
-        !clip.containsToc &&
-        (clip.kind === "heading_section" ||
-          clip.kind === "content" ||
-          clip.kind === "table");
+        prev !== undefined &&
+        canFoldIntoPrevBodyChapter(
+          {
+            zoneState: prev.zoneState,
+            kind: prev.kind,
+            hasSectionBreak: prev.hasSectionBreak,
+            manualSplit: prev.manualSplit,
+            sectionIndex: prev.sectionIndex,
+          },
+          {
+            zoneState: clip.zoneState,
+            kind: clip.kind,
+            headingLevel: src?.headingLevel,
+            manualSplit: clip.manualSplit,
+            containsToc: clip.containsToc,
+            sectionIndex: clip.sectionIndex,
+          }
+        );
 
       if (canFoldIntoPrevChapter && prev && prev.range && clip.range) {
         prev.range = {
@@ -360,12 +551,16 @@ export function buildStudioTrackModel(params: {
         prev.pageSpan = Math.max(1, prev.endPage - prev.startPage + 1);
         prev.heightPx = clampClipHeight(prev.pageSpan);
         prev.hasSectionBreak = clip.hasSectionBreak;
+        prev.sectionBreakAfter = clip.sectionBreakAfter;
+        prev.segmentIds = [...(prev.segmentIds ?? [prev.id]), clip.id];
+        prev.canSplit = prev.range.endChildIdxExclusive - prev.range.startChildIdx > 1;
         if (clip.kind === "heading_section") {
           prev.subHeadings.push({
             id: clip.id,
             title: clip.title,
-            level: report.groups[i]?.headingLevel ?? 2,
+            level: src?.headingLevel ?? 2,
             anchorBlockId: clip.anchorBlockId,
+            range: clip.range,
           });
         }
       } else {

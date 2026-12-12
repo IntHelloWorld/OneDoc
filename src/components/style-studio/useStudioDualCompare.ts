@@ -527,6 +527,9 @@ export function useStudioDualCompare({
     draftSignatureRef.current = sig;
 
     clearDraftDebounce();
+    if (rightPdfPathRef.current) {
+      setRightUpdating(true);
+    }
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
       void dispatchDraftRenderRef.current(session);

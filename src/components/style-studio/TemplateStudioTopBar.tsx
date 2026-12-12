@@ -14,6 +14,7 @@ import {
   PanelRight,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
 } from "lucide-react";
 import type { StudioEntryIntent } from "../../store/types";
@@ -37,6 +38,8 @@ export interface TemplateStudioTopBarProps {
   isBuiltinDraft: boolean;
   isNativeMaster: boolean;
   hasFixedZoneLinkage?: boolean;
+  hasZoningReport?: boolean;
+  styleOnly?: boolean;
   validationError: string | null;
   savingTemplate: boolean;
   importingDotx: boolean;
@@ -56,6 +59,7 @@ export interface TemplateStudioTopBarProps {
   onToggleCompareBefore: () => void;
   onSwitchToMaster: () => void;
   onPickExemplar: () => void;
+  onToggleStyleOnly?: () => void;
   onToggleInspector: () => void;
   onImportDotx: () => void;
   onDuplicateDraft: () => void;
@@ -76,6 +80,8 @@ export function TemplateStudioTopBar({
   isBuiltinDraft,
   isNativeMaster,
   hasFixedZoneLinkage = false,
+  hasZoningReport = false,
+  styleOnly = false,
   validationError,
   savingTemplate,
   importingDotx,
@@ -95,6 +101,7 @@ export function TemplateStudioTopBar({
   onToggleCompareBefore,
   onSwitchToMaster,
   onPickExemplar,
+  onToggleStyleOnly,
   onToggleInspector,
   onImportDotx,
   onDuplicateDraft,
@@ -266,15 +273,34 @@ export function TemplateStudioTopBar({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={onPickExemplar}
-            data-testid="studio-attach-exemplar-btn"
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <FileUp className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
-            <span>{exemplarBtnLabel}</span>
-          </button>
+          <>
+            {hasZoningReport && onToggleStyleOnly ? (
+              <button
+                type="button"
+                aria-pressed={styleOnly}
+                data-testid="studio-topbar-style-only-btn"
+                onClick={onToggleStyleOnly}
+                title="一键清空模板固定内容并保留空白正文槽，仅提取样式规则"
+                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  styleOnly
+                    ? "bg-blue-50 border-blue-200 text-blue-700"
+                    : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>{styleOnly ? "已仅提取样式" : "仅提取样式"}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onPickExemplar}
+              data-testid="studio-attach-exemplar-btn"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileUp className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
+              <span>{exemplarBtnLabel}</span>
+            </button>
+          </>
         )}
 
         <div ref={moreMenuContainerRef} className="relative">

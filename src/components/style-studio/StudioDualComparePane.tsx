@@ -5,16 +5,20 @@ import {
   CheckCircle2,
   Crosshair,
   Loader2,
+  RotateCcw,
   X,
 } from "lucide-react";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
+import { StudioSourceZoningOverlay } from "./StudioSourceZoningOverlay";
 import { resolveSpecimenTargetBlockId } from "./studioPreviewDoc";
 import type { TypographyRole } from "./styleStudioHelpers";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
+import type { StudioZoningController } from "./useStudioZoning";
 
 export interface StudioDualComparePaneProps {
   compare: ReturnType<typeof useStudioDualCompare>;
+  zoning?: StudioZoningController;
   specimenWatermark?: string | null;
   activeRole?: TypographyRole;
   numberingFocused?: boolean;
@@ -30,12 +34,20 @@ function getBaseFileName(filePath?: string | null): string {
 
 export function StudioDualComparePane({
   compare,
+  zoning,
   specimenWatermark = null,
   activeRole = "body",
   numberingFocused = false,
   isGlobalTab = false,
 }: StudioDualComparePaneProps) {
   const { session, engineTierStatus } = compare;
+  const canRenderSourceZoningOverlay = Boolean(
+    zoning?.report &&
+      engineTierStatus.isTruthGrade &&
+      compare.leftPdfPath &&
+      compare.leftLayoutMap &&
+      compare.leftLayoutMap.anchors.length > 0
+  );
 
   useEffect(() => {
     if (!isGlobalTab || !session?.importedDoc.blocks.length) return;
@@ -207,6 +219,14 @@ export function StudioDualComparePane({
                     : "近似"}
               </span>
             </div>
+            {zoning?.report && !canRenderSourceZoningOverlay ? (
+              <div
+                data-testid="studio-a-zoning-fallback-hint"
+                className="px-3 py-1 bg-[#FFFBEB] border-b border-[#FDE68A] text-[10.5px] text-[#92400E] shrink-0 truncate"
+              >
+                当前缺少文档坐标或引擎未达真渲染级，已隐藏文档画布切割线，请在左侧结构轨使用列表拆分与合并
+              </div>
+            ) : null}
             <div className="flex-1 min-h-0 relative">
               {compare.leftPdfPath ? (
                 <PdfJsSurface
@@ -231,6 +251,16 @@ export function StudioDualComparePane({
                       : "未生成范文 PDF，当前环境使用近似文本预览"}
                 </div>
               )}
+              {canRenderSourceZoningOverlay && zoning && compare.leftLayoutMap ? (
+                <StudioSourceZoningOverlay
+                  zoning={zoning}
+                  leftLayoutMap={compare.leftLayoutMap}
+                  getScrollContainer={() =>
+                    compare.leftSurfaceRef.current?.getScrollContainer() ?? null
+                  }
+                  onSelectSegment={compare.selectSegment}
+                />
+              ) : null}
             </div>
           </section>
         )}
@@ -271,12 +301,38 @@ export function StudioDualComparePane({
 
             {/* Option 1: Static On-Demand Excluded Segment Notice OUTSIDE & ABOVE PDF container */}
             {compare.excludedSegmentNotice && (
-              <div
-                role="status"
-                data-testid="studio-b-excluded-segment-notice"
-                className="px-3 py-1.5 bg-[#F8FAFC] border-b border-[rgba(15,23,42,0.08)] text-[11px] text-[#475569] shrink-0 truncate"
-              >
-                {compare.excludedSegmentNotice}
+              <div className="px-3 py-1 bg-[#F8FAFC] border-b border-[rgba(15,23,42,0.08)] flex items-center justify-between gap-2 shrink-0">
+                <div
+                  role="status"
+                  data-testid="studio-b-excluded-segment-notice"
+                  className="text-[11px] text-[#475569] truncate"
+                >
+                  {compare.excludedSegmentNotice}
+                </div>
+                {zoning ? (
+                  <button
+                    type="button"
+                    data-testid="studio-b-restore-segment-btn"
+                    onClick={() => {
+                      const activeId = compare.activeSegment?.id;
+                      if (
+                        activeId &&
+                        zoning.segments.some((s) => s.id === activeId)
+                      ) {
+                        zoning.restoreClip([activeId]);
+                      } else {
+                        const firstExcluded = zoning.segments.find(
+                          (s) => s.zoneState === "excluded"
+                        );
+                        zoning.restoreClip(firstExcluded ? [firstExcluded.id] : []);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-[#93C5FD] text-[10.5px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                    <span>恢复片段</span>
+                  </button>
+                ) : null}
               </div>
             )}
 

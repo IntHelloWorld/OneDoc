@@ -460,6 +460,7 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
       mode: "userTopLevelRange",
       startChildIdx: 2,
       endChildIdxExclusive: 5,
+      excludedRanges: [{ startChildIdx: 1, endChildIdxExclusive: 2 }],
     });
     expect(useAppStore.getState().dotxTemplates).toHaveLength(2);
     expect(tauriMocks.writeOdFile).not.toHaveBeenCalled();

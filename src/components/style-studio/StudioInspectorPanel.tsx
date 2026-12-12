@@ -26,6 +26,7 @@ import { UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
+import { StudioSegmentFocusCard } from "./StudioSegmentFocusCard";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import {
   type MigrationPromptMeta,
@@ -146,83 +147,6 @@ export function StudioInspectorPanel({
   const markedFieldCount = fixedZoneFields.view?.fields.length ?? 0;
   const pendingCandidateCount = fixedZoneFields.view?.candidates.length ?? 0;
 
-  const focusedGroup =
-    zoning?.report?.groups.find((g) => g.groupId === activeSegment?.id) ??
-    zoning?.report?.groups[0] ??
-    null;
-
-  const focusedZoneState: "fixed" | "body" | "excluded" = (() => {
-    if (zoning?.styleOnly) return "excluded";
-    if (!focusedGroup) {
-      return activeSegment?.excluded ? "excluded" : "fixed";
-    }
-    if (focusedGroup.kind === "toc" && !zoning?.isTocIncluded(focusedGroup.range)) {
-      return "excluded";
-    }
-    if (
-      zoning?.selectedRange &&
-      (focusedGroup.range.endChildIdxExclusive <=
-        zoning.selectedRange.startChildIdx ||
-        focusedGroup.range.startChildIdx >=
-          zoning.selectedRange.endChildIdxExclusive)
-    ) {
-      return "fixed";
-    }
-    return "body";
-  })();
-
-  const handleSetFocusedZone = (targetState: "fixed" | "body" | "excluded") => {
-    if (!zoning || !focusedGroup) return;
-    if (targetState === "excluded") {
-      if (focusedGroup.kind === "toc" && zoning.isTocIncluded(focusedGroup.range)) {
-        if (
-          zoning.selectedRange &&
-          focusedGroup.range.startChildIdx === zoning.selectedRange.startChildIdx
-        ) {
-          zoning.setStartCut(focusedGroup.range.endChildIdxExclusive);
-        } else {
-          zoning.setEndCut(focusedGroup.range.startChildIdx);
-        }
-      } else {
-        zoning.toggleStyleOnly(true);
-      }
-      return;
-    }
-
-    if (zoning.styleOnly) {
-      zoning.toggleStyleOnly(false);
-    }
-
-    if (targetState === "body") {
-      if (focusedGroup.kind === "toc") {
-        zoning.includeTocRange(focusedGroup.range);
-        return;
-      }
-      const cur = zoning.selectedRange;
-      if (cur) {
-        zoning.applyRange({
-          startChildIdx: Math.min(cur.startChildIdx, focusedGroup.range.startChildIdx),
-          endChildIdxExclusive: Math.max(
-            cur.endChildIdxExclusive,
-            focusedGroup.range.endChildIdxExclusive
-          ),
-        });
-      } else {
-        zoning.applyRange(focusedGroup.range);
-      }
-      return;
-    }
-
-    // fixed
-    const cur = zoning.selectedRange;
-    if (!cur) return;
-    if (focusedGroup.range.startChildIdx <= cur.startChildIdx) {
-      zoning.setStartCut(focusedGroup.range.endChildIdxExclusive);
-    } else if (focusedGroup.range.endChildIdxExclusive >= cur.endChildIdxExclusive) {
-      zoning.setEndCut(focusedGroup.range.startChildIdx);
-    }
-  };
-
   const handleToggleNumbering = () => {
     const next = !numberingOpen;
     setNumberingOpen(next);
@@ -299,92 +223,18 @@ export function StudioInspectorPanel({
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
         {tab === "segment" ? (
           <>
-            {/* Focused Segment Card */}
-            {(activeSegment || focusedGroup || focusedHeaderSection) ? (
-              <div
-                data-testid="studio-segment-focus-card"
-                className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 space-y-2.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[12.5px] font-semibold text-[#0F172A] truncate">
-                      {focusedHeaderSection
-                        ? `${focusedHeaderSection.label} 页眉与页脚`
-                        : activeSegment?.label ?? focusedGroup?.title ?? "当前片段"}
-                    </div>
-                    <div className="text-[11px] text-[#64748B]">
-                      {focusedHeaderSection
-                        ? focusedHeaderSection.statusLabel
-                        : activeSegment?.startPage
-                          ? activeSegment.endPage &&
-                            activeSegment.endPage > activeSegment.startPage
-                            ? `第 ${activeSegment.startPage}–${activeSegment.endPage} 页`
-                            : `第 ${activeSegment.startPage} 页`
-                          : "已选结构片段"}
-                    </div>
-                  </div>
-                  {(markedFieldCount > 0 || pendingCandidateCount > 0) ? (
-                    <div className="flex items-center gap-1 shrink-0 text-[10.5px]">
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] tabular-nums">
-                        已标 {markedFieldCount}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] tabular-nums">
-                        待核 {pendingCandidateCount}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {zoning?.report && focusedGroup && !focusedHeaderSection ? (
-                  <div
-                    data-testid="studio-segment-zone-control"
-                    className="grid grid-cols-3 p-0.5 rounded-lg bg-[#ECEEF1] border border-[rgba(15,23,42,0.08)] text-[11px]"
-                  >
-                    {(
-                      [
-                        { id: "fixed", label: "固定" },
-                        { id: "body", label: "正文" },
-                        { id: "excluded", label: "剔除" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={focusedZoneState === opt.id}
-                        onClick={() => handleSetFocusedZone(opt.id)}
-                        className={`py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                          focusedZoneState === opt.id
-                            ? "bg-white text-[#0F172A] shadow-xs"
-                            : "text-[#475569] hover:text-[#0F172A]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                {focusedHeaderSection ? (
-                  <div className="pt-1 border-t border-[rgba(15,23,42,0.06)] flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-[#475569] truncate">
-                      {draft.headerFooter.showHeader
-                        ? `页眉：${draft.headerFooter.headerText || "已启用"}`
-                        : "当前节未启用页眉"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onChangeTab("global");
-                        setPageOpen(true);
-                      }}
-                      className="text-[#2563EB] hover:underline shrink-0 cursor-pointer"
-                    >
-                      编辑页眉页脚
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            <StudioSegmentFocusCard
+              zoning={zoning}
+              activeSegment={activeSegment}
+              focusedHeaderSection={focusedHeaderSection}
+              headerFooter={draft.headerFooter}
+              markedFieldCount={markedFieldCount}
+              pendingCandidateCount={pendingCandidateCount}
+              onEditHeaderFooter={() => {
+                onChangeTab("global");
+                setPageOpen(true);
+              }}
+            />
 
             {entryIntent === "tune_active_doc" ? (
               <div

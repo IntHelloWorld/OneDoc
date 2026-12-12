@@ -9,6 +9,8 @@ export interface StudioEmptyExemplarPaneProps {
   emptyExemplarSide: "a" | "b";
   onChangeSide: (side: "a" | "b") => void;
   onPickCompareSource: () => void;
+  styleOnlyOnImport?: boolean;
+  onChangeStyleOnlyOnImport?: (next: boolean) => void;
   previewDoc: DocDocument;
   draft: StyleProfile;
   docIdentityKey: string;
@@ -23,6 +25,8 @@ export function StudioEmptyExemplarPane({
   emptyExemplarSide,
   onChangeSide,
   onPickCompareSource,
+  styleOnlyOnImport = false,
+  onChangeStyleOnlyOnImport,
   previewDoc,
   draft,
   docIdentityKey,
@@ -88,6 +92,18 @@ export function StudioEmptyExemplarPane({
             <p className="text-[12px] text-slate-500 max-w-xs mt-1.5 leading-relaxed">
               选择一份参考 Word 范文作为对照基准，自动识别标题、正文与版式结构
             </p>
+            {onChangeStyleOnlyOnImport ? (
+              <label className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  data-testid="studio-import-style-only-checkbox"
+                  checked={styleOnlyOnImport}
+                  onChange={(e) => onChangeStyleOnlyOnImport(e.target.checked)}
+                  className="rounded border-slate-300 text-[#2563EB] cursor-pointer"
+                />
+                <span>导入后仅提取样式 (StyleOnly，空白正文槽)</span>
+              </label>
+            ) : null}
             <button
               type="button"
               onClick={onPickCompareSource}
