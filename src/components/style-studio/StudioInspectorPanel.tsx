@@ -19,10 +19,12 @@ import type {
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StyleProfile,
+  TemplateEditCopySessionInfo,
   TemplateHeaderFooterLockInfo,
   TextStyleSpec,
 } from "../../types/style";
 import { UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
+import type { FixedZoneLocateTarget } from "./FixedZoneTextSelector";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
@@ -90,6 +92,12 @@ export interface StudioInspectorPanelProps {
   activeSegment: StudioActiveSegment | null;
   focusedHeaderSection: StudioHeaderFooterSectionSummary | null;
   fixedZoneFields: ReturnType<typeof useStudioFixedZoneFields>;
+  locatedFieldTarget?: FixedZoneLocateTarget | null;
+  onClearLocatedFieldTarget?: () => void;
+  activeEditCopySession?: TemplateEditCopySessionInfo | null;
+  onReloadEditCopy?: () => void;
+  onCancelEditCopy?: () => void;
+  hasSourceAttached?: boolean;
   onNumberingExpandedChange?: (expanded: boolean) => void;
 }
 
@@ -137,6 +145,12 @@ export function StudioInspectorPanel({
   activeSegment,
   focusedHeaderSection,
   fixedZoneFields,
+  locatedFieldTarget = null,
+  onClearLocatedFieldTarget,
+  activeEditCopySession = null,
+  onReloadEditCopy,
+  onCancelEditCopy,
+  hasSourceAttached = false,
   onNumberingExpandedChange,
 }: StudioInspectorPanelProps) {
   const [typographyOpen, setTypographyOpen] = useState(true);
@@ -272,6 +286,15 @@ export function StudioInspectorPanel({
                 onEditFixedZonesInWord={
                   matchedNativeTemplate ? onEditFixedZonesInWord : undefined
                 }
+                onAttachExemplar={
+                  entryIntent === "edit_saved_template" ? onPickExemplar : undefined
+                }
+                hasSourceAttached={hasSourceAttached}
+                locatedTarget={locatedFieldTarget}
+                onClearLocatedTarget={onClearLocatedFieldTarget}
+                activeEditCopySession={activeEditCopySession}
+                onReloadEditCopy={onReloadEditCopy}
+                onCancelEditCopy={onCancelEditCopy}
               />
             )}
           </>

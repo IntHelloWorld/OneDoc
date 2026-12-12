@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lock, Tag } from "lucide-react";
 import { UI_BTN_PRIMARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import type {
@@ -7,10 +7,19 @@ import type {
 } from "../../types/style";
 import { validateAsciiFieldKey } from "./useStudioFixedZoneFields";
 
+export interface FixedZoneLocateTarget {
+  key: string;
+  part: string;
+  zone: string;
+  paraIndex: number;
+  clueSummary?: string;
+}
+
 export interface FixedZoneTextSelectorProps {
   paragraphs: readonly FixedZoneParaItem[];
   canEdit: boolean;
   applying: boolean;
+  locatedTarget?: FixedZoneLocateTarget | null;
   onApplySelection: (ops: FixedZoneFieldRewriteOp[]) => Promise<boolean>;
   onEditInWord?: () => void;
 }
@@ -164,6 +173,7 @@ export function FixedZoneTextSelector({
   paragraphs,
   canEdit,
   applying,
+  locatedTarget = null,
   onApplySelection,
   onEditInWord,
 }: FixedZoneTextSelectorProps) {
@@ -171,6 +181,12 @@ export function FixedZoneTextSelector({
   const [selWarn, setSelWarn] = useState<string | null>(null);
   const [fieldKey, setFieldKey] = useState("");
   const [filterText, setFilterText] = useState("");
+
+  useEffect(() => {
+    if (locatedTarget) {
+      setFilterText("");
+    }
+  }, [locatedTarget]);
 
   const visibleParas = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -398,11 +414,24 @@ export function FixedZoneTextSelector({
         {visibleParas.map((para) => {
           const segs = buildParaSegments(para);
           const paraKey = `${para.part}::${para.paraIndex}`;
+          const isLocated = Boolean(
+            locatedTarget &&
+              ((para.part === locatedTarget.part &&
+                para.paraIndex === locatedTarget.paraIndex) ||
+                (para.zone === locatedTarget.zone &&
+                  para.paraIndex === locatedTarget.paraIndex) ||
+                para.text.includes(`{{${locatedTarget.key}}}`))
+          );
           return (
             <div
               key={paraKey}
               data-testid={`fz-para-${para.part}-${para.paraIndex}`}
-              className="rounded-lg border border-[#E2E8F0] bg-white p-2.5 space-y-1.5"
+              data-located-para={isLocated ? "true" : undefined}
+              className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                isLocated
+                  ? "border-[#2563EB] bg-[#EFF6FF]/40 ring-1 ring-[#2563EB]/30"
+                  : "border-[#E2E8F0] bg-white"
+              }`}
             >
               <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                 <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-medium text-[#334155]">
@@ -411,6 +440,14 @@ export function FixedZoneTextSelector({
                 <span className="text-[#94A3B8]">
                   #{para.paraIndex + 1} ({para.part})
                 </span>
+                {isLocated ? (
+                  <span
+                    data-testid={`fz-located-pill-${locatedTarget?.key ?? ""}`}
+                    className="rounded bg-[#DBEAFE] px-1.5 py-0.5 font-medium text-[#1D4ED8]"
+                  >
+                    {`定位字段 {{${locatedTarget?.key ?? ""}}}`}
+                  </span>
+                ) : null}
                 {para.inTableCell && (
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
                     表格单元格

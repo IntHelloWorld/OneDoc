@@ -33,7 +33,8 @@ function formatFlowLabel(flow?: TemplateSlotFlowMode): string {
  */
 export function TemplateUpgradeDiffModal() {
   const diff = useAppStore((s) => s.pendingTemplateReloadDiff);
-  if (!diff) return null;
+  const styleStudioOpen = useAppStore((s) => s.styleStudioOpen);
+  if (!diff || styleStudioOpen) return null;
   return <TemplateUpgradeDiffModalBody diff={diff} />;
 }
 

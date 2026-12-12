@@ -2,16 +2,22 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  FileUp,
   RefreshCw,
   Tag,
+  X,
 } from "lucide-react";
+import type { TemplateEditCopySessionInfo } from "../../types/style";
 import {
   UI_BTN_GHOST_CLS,
   UI_BTN_PRIMARY_CLS,
   UI_BTN_SECONDARY_CLS,
   UI_INPUT_CLS,
 } from "../common/FormControls";
-import { FixedZoneTextSelector } from "./FixedZoneTextSelector";
+import {
+  FixedZoneTextSelector,
+  type FixedZoneLocateTarget,
+} from "./FixedZoneTextSelector";
 import {
   validateAsciiFieldKey,
   type useStudioFixedZoneFields,
@@ -20,6 +26,13 @@ import {
 export interface StudioFixedZoneFieldsPanelProps {
   fieldsState: ReturnType<typeof useStudioFixedZoneFields>;
   onEditFixedZonesInWord?: () => void;
+  onAttachExemplar?: () => void;
+  hasSourceAttached?: boolean;
+  locatedTarget?: FixedZoneLocateTarget | null;
+  onClearLocatedTarget?: () => void;
+  activeEditCopySession?: TemplateEditCopySessionInfo | null;
+  onReloadEditCopy?: () => void;
+  onCancelEditCopy?: () => void;
 }
 
 const TARGET_KIND_LABELS: Record<string, string> = {
@@ -32,6 +45,13 @@ const TARGET_KIND_LABELS: Record<string, string> = {
 export function StudioFixedZoneFieldsPanel({
   fieldsState,
   onEditFixedZonesInWord,
+  onAttachExemplar,
+  hasSourceAttached = false,
+  locatedTarget = null,
+  onClearLocatedTarget,
+  activeEditCopySession = null,
+  onReloadEditCopy,
+  onCancelEditCopy,
 }: StudioFixedZoneFieldsPanelProps) {
   const {
     view,
@@ -74,7 +94,18 @@ export function StudioFixedZoneFieldsPanel({
                 : "准备检查当前模板固定区…"}
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onAttachExemplar && !hasSourceAttached && (
+              <button
+                type="button"
+                data-testid="inspector-attach-exemplar-btn"
+                onClick={onAttachExemplar}
+                className={`${UI_BTN_SECONDARY_CLS} !py-1 !px-2.5 text-[11px]`}
+              >
+                <FileUp className="w-3 h-3" />
+                挂接参考范文
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void reloadView()}
@@ -97,6 +128,60 @@ export function StudioFixedZoneFieldsPanel({
             )}
           </div>
         </div>
+
+        {activeEditCopySession && (
+          <div
+            data-testid="studio-edit-copy-bar"
+            className="rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#0369A1]"
+          >
+            <span className="font-medium truncate">
+              外部固定区编辑副本已打开，保存后请点击重载校验差异
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onReloadEditCopy && (
+                <button
+                  type="button"
+                  data-testid="studio-reload-edit-copy-btn"
+                  onClick={onReloadEditCopy}
+                  className={`${UI_BTN_PRIMARY_CLS} !py-1 !px-2.5 text-[11px]`}
+                >
+                  重载对比 Diff
+                </button>
+              )}
+              {onCancelEditCopy && (
+                <button
+                  type="button"
+                  data-testid="studio-cancel-edit-copy-btn"
+                  onClick={onCancelEditCopy}
+                  className={`${UI_BTN_GHOST_CLS} !py-1 !px-2 text-[11px]`}
+                >
+                  取消编辑
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {locatedTarget && (
+          <div
+            data-testid="studio-locate-banner"
+            className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-[#1D4ED8]"
+          >
+            <span className="truncate">
+              {`正在核对字段 {{${locatedTarget.key}}}：${locatedTarget.clueSummary ?? ""}`}
+            </span>
+            {onClearLocatedTarget && (
+              <button
+                type="button"
+                aria-label="关闭定位提示"
+                onClick={onClearLocatedTarget}
+                className="p-0.5 rounded hover:bg-[#DBEAFE] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
 
         {showOwnedLibraryHint && view?.canEdit && (
           <div className="rounded border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-1.5 text-[11px] text-[#0369A1]">
@@ -291,6 +376,7 @@ export function StudioFixedZoneFieldsPanel({
               paragraphs={view.paragraphs}
               canEdit={view.canEdit}
               applying={applying}
+              locatedTarget={locatedTarget}
               onApplySelection={applyManualSelection}
               onEditInWord={onEditFixedZonesInWord}
             />

@@ -8,6 +8,7 @@ import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
   DotxTemplateEntry,
+  FixedZoneReloadFieldItem,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StudioTemplateSaveResult,
@@ -92,6 +93,16 @@ export function useStyleStudioDraft() {
   const reloadDotxEditCopySession = useAppStore(
     (s) => s.reloadDotxEditCopySession
   );
+  const pendingTemplateReloadDiff = useAppStore(
+    (s) => s.pendingTemplateReloadDiff
+  );
+  const confirmDotxUpgradeDiff = useAppStore((s) => s.confirmDotxUpgradeDiff);
+  const cancelPendingTemplateReload = useAppStore(
+    (s) => s.cancelPendingTemplateReload
+  );
+  const cancelActiveEditCopySession = useAppStore(
+    (s) => s.cancelActiveEditCopySession
+  );
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
 
   const [initSnap] = useState<InitialStudioSnapshot>(() =>
@@ -169,6 +180,11 @@ export function useStyleStudioDraft() {
     useState<LeakAuditModalState>(null);
   const [modeBModalOpen, setModeBModalOpen] = useState(false);
   const [unsavedExitOpen, setUnsavedExitOpen] = useState(false);
+  const [attachAlignStatus, setAttachAlignStatus] = useState<
+    "aligned" | "partial" | "divergent" | null
+  >(null);
+  const [locatedReloadTarget, setLocatedReloadTarget] =
+    useState<FixedZoneReloadFieldItem | null>(null);
 
   const lastActiveSchemeRef = useRef<HeadingNumberingSchemeId>(
     (() => {
@@ -204,6 +220,7 @@ export function useStyleStudioDraft() {
     resolvedDoubleNumberingKeys,
     resolveDoubleNumberingChoice,
     entryIntent,
+    attachAlignStatus,
     showToast,
   });
 
@@ -604,8 +621,30 @@ export function useStyleStudioDraft() {
   });
 
   const handleReloadLibraryUpgradeDiff = async () => {
-    await reloadDotxEditCopySession();
-    await handleRefreshLibraryEntry();
+    const diff = await reloadDotxEditCopySession();
+    if (diff) {
+      setLibraryManagerOpen(false);
+    }
+  };
+
+  const handleConfirmStudioReloadDiff = async (
+    resolutions: Record<string, "override" | "template">
+  ) => {
+    const updated = await confirmDotxUpgradeDiff(resolutions);
+    if (updated) {
+      setLocatedReloadTarget(null);
+      await handleRefreshLibraryEntry();
+    }
+  };
+
+  const handleCancelStudioReloadDiff = async () => {
+    setLocatedReloadTarget(null);
+    await cancelPendingTemplateReload();
+  };
+
+  const handleCancelEditCopySession = async () => {
+    setLocatedReloadTarget(null);
+    await cancelActiveEditCopySession();
   };
 
   const handleRefreshLibraryEntry = async () => {
@@ -708,6 +747,10 @@ export function useStyleStudioDraft() {
     initialActiveStyle, activeDoc, activeFileName, activeEditCopySession,
     initialAnchorBlockId, canSelectCurrentDoc: isTuningActiveDocTemplate,
     handleSelectCurrentDoc, switchToMasterTemplate, attachExemplar, handleReloadLibraryUpgradeDiff,
+    pendingTemplateReloadDiff, reloadDotxEditCopySession,
+    handleConfirmStudioReloadDiff, handleCancelStudioReloadDiff,
+    handleCancelEditCopySession, locatedReloadTarget, setLocatedReloadTarget,
+    attachAlignStatus, setAttachAlignStatus,
     templateSnapshot, dotxTemplates, activeFileKind, activeFilePath,
     pendingDoubleNumbering, resolveDoubleNumberingChoice, clearPendingDoubleNumbering, pendingStyleAnalysis,
     baseTemplate, draft, setDraft: setDraftFromUser, isNewDraft, switchedTemplateId, draftResetSeq,

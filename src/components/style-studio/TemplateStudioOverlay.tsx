@@ -1,22 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import {
   isCompactDualViewport,
   type StudioActiveSegment,
 } from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
+import type { FixedZoneReloadFieldItem } from "../../types/style";
+import type { StudioZoneSelection } from "../../types/studioCompare";
 import { getModalStackDepth } from "../common/ModalDialog";
-import { BatchStyleClaimModal } from "./BatchStyleClaimModal";
-import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
-import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
+import { StudioEditCopyBanner } from "./FixedZoneReloadDiffModal";
+import { StudioAttachAlignmentBanner } from "./StudioAttachAlignmentBanner";
 import { StudioBeforeAfterPane } from "./StudioBeforeAfterPane";
 import { StudioDualComparePane } from "./StudioDualComparePane";
 import { StudioEmptyExemplarPane } from "./StudioEmptyExemplarPane";
 import { StudioInspectorPanel } from "./StudioInspectorPanel";
-import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
 import { StudioNetBudgetBanner } from "./StudioNetBudgetBanner";
+import { StudioOverlayModals } from "./StudioOverlayModals";
 import { StudioStyleClaimBanner } from "./StudioStyleClaimBanner";
-import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
@@ -27,11 +27,10 @@ import {
   buildTuneActiveDocPreview,
   resolveSpecimenTargetBlockId,
 } from "./studioPreviewDoc";
-import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
-import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { useBuiltinExemplarCompare } from "./useBuiltinExemplarCompare";
+import { useStudioAttachExemplar } from "./useStudioAttachExemplar";
 import { useStudioDualCompare } from "./useStudioDualCompare";
 import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import { useStudioNetBudget } from "./useStudioNetBudget";
@@ -69,6 +68,7 @@ function TemplateStudioOverlayBody() {
   const [focusedHeaderSection, setFocusedHeaderSection] = useState<
     StudioHeaderFooterSectionSummary | null
   >(null);
+  const [reloadModalDismissed, setReloadModalDismissed] = useState(false);
 
   const builtinExemplar = useBuiltinExemplarCompare({
     entryIntent: studio.entryIntent,
@@ -84,11 +84,22 @@ function TemplateStudioOverlayBody() {
     if (!studio.sourceDocxPath?.trim()) {
       setPendingStyleOnlyImport(false);
     }
-  }, [studio.sourceDocxPath, studio.draft.id, builtinExemplar.resetBuiltinExemplarDismissed]);
+  }, [
+    studio.sourceDocxPath,
+    studio.draft.id,
+    builtinExemplar.resetBuiltinExemplarDismissed,
+  ]);
 
   useEffect(() => {
     setPendingStyleOnlyImport(false);
-  }, [studio.draft.id]);
+    studio.setLocatedReloadTarget(null);
+  }, [studio.draft.id, studio.setLocatedReloadTarget]);
+
+  useEffect(() => {
+    if (studio.pendingTemplateReloadDiff) {
+      setReloadModalDismissed(false);
+    }
+  }, [studio.pendingTemplateReloadDiff]);
 
   useEffect(() => {
     if (
@@ -139,48 +150,33 @@ function TemplateStudioOverlayBody() {
       studio.matchedDraftNativeTemplate?.slotMeta?.hasSuffix
   );
 
-  const useRealActiveDocument =
-    studio.entryIntent === "tune_active_doc" && studio.activeFileKind === "od";
+  const useRealActiveDocument = studio.entryIntent === "tune_active_doc" && studio.activeFileKind === "od";
   const isGlobalTab = studio.tab === "global";
   const previewVariant = isGlobalTab ? "specimen" : "compact";
 
-  const tunePreview = useMemo(() => {
-    if (!useRealActiveDocument) return null;
-    return buildTuneActiveDocPreview(studio.activeDoc, {
-      profile: studio.draft,
-      activeRole: studio.role,
-      isGlobalTab,
-      numberingFocused: numberingGroupExpanded,
-    });
-  }, [
-    useRealActiveDocument,
-    studio.activeDoc,
-    studio.draft,
-    studio.role,
-    isGlobalTab,
-    numberingGroupExpanded,
-  ]);
+  const tunePreview = useMemo(
+    () =>
+      useRealActiveDocument
+        ? buildTuneActiveDocPreview(studio.activeDoc, {
+            profile: studio.draft,
+            activeRole: studio.role,
+            isGlobalTab,
+            numberingFocused: numberingGroupExpanded,
+          })
+        : null,
+    [useRealActiveDocument, studio.activeDoc, studio.draft, studio.role, isGlobalTab, numberingGroupExpanded]
+  );
 
   const previewDoc = useMemo(() => {
     if (tunePreview) return tunePreview.doc;
-    if (studio.entryIntent === "tune_active_doc") {
-      return studio.activeDoc;
-    }
+    if (studio.entryIntent === "tune_active_doc") return studio.activeDoc;
     return buildStudioPreviewDocument({
       variant: previewVariant,
       profile: studio.draft,
       skeletonBlocks: studio.draftSkeletonBlocks,
       hasFixedZones: hasNativeFixedZones,
     });
-  }, [
-    tunePreview,
-    studio.entryIntent,
-    studio.activeDoc,
-    previewVariant,
-    studio.draft,
-    studio.draftSkeletonBlocks,
-    hasNativeFixedZones,
-  ]);
+  }, [tunePreview, studio.entryIntent, studio.activeDoc, previewVariant, studio.draft, studio.draftSkeletonBlocks, hasNativeFixedZones]);
 
   const specimenWatermark = useMemo(() => {
     if (!isGlobalTab) return null;
@@ -193,15 +189,10 @@ function TemplateStudioOverlayBody() {
   const highlightedBlockId = useMemo(() => {
     if (!isGlobalTab) return null;
     if (tunePreview) return tunePreview.targetBlockId;
-    return resolveSpecimenTargetBlockId(
-      previewDoc.blocks,
-      studio.role,
-      numberingGroupExpanded
-    );
+    return resolveSpecimenTargetBlockId(previewDoc.blocks, studio.role, numberingGroupExpanded);
   }, [isGlobalTab, tunePreview, previewDoc.blocks, studio.role, numberingGroupExpanded]);
 
   const microSampleBlockIds = tunePreview?.microSampleBlockIds ?? [];
-
   const previewOdPath =
     studio.activeFileKind === "od" &&
     studio.entryIntent === "tune_active_doc" &&
@@ -214,14 +205,7 @@ function TemplateStudioOverlayBody() {
   const targetCacheKey = useMemo(
     () =>
       `${docIdentityKey}:${previewVariant}:${studio.matchedDraftNativeTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(previewDoc.blocks)}`,
-    [
-      docIdentityKey,
-      previewVariant,
-      studio.matchedDraftNativeTemplate?.shellHash,
-      previewOdPath,
-      studio.draft,
-      previewDoc.blocks,
-    ]
+    [docIdentityKey, previewVariant, studio.matchedDraftNativeTemplate?.shellHash, previewOdPath, studio.draft, previewDoc.blocks]
   );
 
   const isExemplarMode =
@@ -267,43 +251,44 @@ function TemplateStudioOverlayBody() {
     : isBuiltinCompare
       ? builtinExemplar.builtinExemplarPath
       : null;
-  const isExtractionCompare =
-    Boolean(extractionSourcePath) || studio.entryIntent === "from_exemplar";
 
-  const handleChangeCompareSource = (nextPath: string | null) => {
-    setCompareSourcePath(nextPath);
-    if (nextPath) {
-      builtinExemplar.resetBuiltinExemplarDismissed();
-      if (isExtractionCompare) {
-        studio.setSourceDocxPath(nextPath);
-      }
-      if (studio.entryIntent !== "from_exemplar") {
-        studio.setEntryIntent("attach_exemplar");
-      }
-      studio.setCompareBeforeActive(false);
-    } else {
-      setPendingStyleOnlyImport(false);
-      if (studio.entryIntent === "browse_builtin") {
-        builtinExemplar.dismissBuiltinExemplar();
-      }
-      if (isExtractionCompare && studio.entryIntent !== "browse_builtin") {
-        studio.setSourceDocxPath(undefined);
-      }
-      if (studio.entryIntent === "attach_exemplar") {
-        studio.setEntryIntent(
-          studio.isBuiltinDraft ? "browse_builtin" : "edit_saved_template"
-        );
-      }
-    }
-  };
+  const zoningBridgeRef = useRef<((z: StudioZoneSelection | null | undefined) => void) | null>(
+    null
+  );
+
+  const attachExemplar = useStudioAttachExemplar({
+    draftId: studio.draft.id,
+    entryIntent: studio.entryIntent,
+    isBuiltinDraft: studio.isBuiltinDraft,
+    templateId:
+      !studio.isNewDraft && !studio.isBuiltinDraft
+        ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
+        : undefined,
+    expectedShellHash: studio.matchedDraftNativeTemplate?.shellHash,
+    matchedFields: studio.matchedDraftNativeTemplate?.fields,
+    draft: studio.draft,
+    manualOverridePointers: studio.manualOverridePointers,
+    extractionSourcePath,
+    onSetCompareSourcePath: setCompareSourcePath,
+    onSetSourceDocxPath: studio.setSourceDocxPath,
+    onSetEntryIntent: studio.setEntryIntent,
+    onSetCompareBeforeActive: studio.setCompareBeforeActive,
+    onSetAttachAlignStatus: studio.setAttachAlignStatus,
+    onResetPendingStyleOnly: () => setPendingStyleOnlyImport(false),
+    onResetBuiltinDismissed: builtinExemplar.resetBuiltinExemplarDismissed,
+    onDismissBuiltinExemplar: builtinExemplar.dismissBuiltinExemplar,
+    onApplySuggestedZoneNow: (z) => zoningBridgeRef.current?.(z),
+  });
 
   const zoning = useStudioZoning(extractionSourcePath, {
     initialStyleOnly: pendingStyleOnlyImport,
+    suggestedZoneSelection: attachExemplar.pendingSuggestedZone,
   });
+  zoningBridgeRef.current = zoning.applySuggestedZone;
 
   const dualCompare = useStudioDualCompare({
     sourceFilePath: dualCompareActive ? effectiveComparePath : null,
-    onChangeSourceFilePath: handleChangeCompareSource,
+    onChangeSourceFilePath: attachExemplar.handleChangeCompareSource,
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
@@ -316,8 +301,9 @@ function TemplateStudioOverlayBody() {
 
   const fixedZoneFields = useStudioFixedZoneFields({
     active:
-      studio.tab === "segment" &&
-      (studio.entryIntent !== "browse_builtin" || isBuiltinCompare),
+      (studio.tab === "segment" &&
+        (studio.entryIntent !== "browse_builtin" || isBuiltinCompare)) ||
+      Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff),
     studioMode: studio.studioMode,
     sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
     sourceFilePath: extractionSourcePath,
@@ -336,6 +322,32 @@ function TemplateStudioOverlayBody() {
     onSessionShellRewritten: () => setFixedZoneRevision((n) => n + 1),
     onLibraryEntryUpdated: studio.refreshDotxLibrary,
   });
+
+  useEffect(() => {
+    attachExemplar.syncKnownFieldKeys(fixedZoneFields.view?.fields);
+  }, [fixedZoneFields.view, attachExemplar.syncKnownFieldKeys]);
+
+  const handleLocateReloadItem = useCallback(
+    (item: FixedZoneReloadFieldItem) => {
+      studio.setTab("segment");
+      studio.setLocatedReloadTarget(item);
+      if (typeof document !== "undefined") {
+        document
+          .querySelector(`[data-testid="fz-para-${item.part}-${item.paraIndex}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    },
+    [studio]
+  );
+
+  const handleConfirmStudioReload = useCallback(
+    async (resolutions: Record<string, "override" | "template">) => {
+      await studio.handleConfirmStudioReloadDiff(resolutions);
+      setFixedZoneRevision((n) => n + 1);
+      await fixedZoneFields.reloadView();
+    },
+    [studio, fixedZoneFields]
+  );
 
   const netBudget = useStudioNetBudget({
     active: Boolean(
@@ -362,32 +374,21 @@ function TemplateStudioOverlayBody() {
     setFocusedHeaderSection(null);
     if (dualCompareActive) {
       dualCompare.selectSegment(segment);
-    } else {
-      setSavedFocusedSegment(segment);
-      const anchorId = segment.sourceAnchorId ?? segment.draftBlockId;
-      if (anchorId) {
-        preview.pdfSurfaceRef.current?.scrollToBlock(anchorId, {
-          behavior: "smooth",
-          align: "center",
-        });
-      }
+      return;
     }
+    setSavedFocusedSegment(segment);
+    const anchorId = segment.sourceAnchorId ?? segment.draftBlockId;
+    if (anchorId) preview.pdfSurfaceRef.current?.scrollToBlock(anchorId, { behavior: "smooth", align: "center" });
   };
 
-  const handleSelectHeaderSection = (
-    section: StudioHeaderFooterSectionSummary
-  ) => {
+  const handleSelectHeaderSection = (section: StudioHeaderFooterSectionSummary) => {
     setFocusedHeaderSection(section);
-    if (dualCompareActive && section.anchorBlockId) {
-      dualCompare.jumpToSourceAnchor(section.anchorBlockId);
-    }
+    if (dualCompareActive && section.anchorBlockId) dualCompare.jumpToSourceAnchor(section.anchorBlockId);
   };
 
   const compactViewport = isCompactDualViewport(windowWidth);
   const showTrackRail = studio.entryIntent !== "tune_active_doc";
-  const currentActiveSegment = dualCompareActive
-    ? dualCompare.activeSegment
-    : savedFocusedSegment;
+  const currentActiveSegment = dualCompareActive ? dualCompare.activeSegment : savedFocusedSegment;
 
   useEffect(() => {
     studio.setExemplarSession(dualCompare.session);
@@ -417,7 +418,7 @@ function TemplateStudioOverlayBody() {
           compactViewport={compactViewport}
           emptyExemplarSide={emptyExemplarSide}
           onChangeSide={setEmptyExemplarSide}
-          onPickCompareSource={() => void dualCompare.handlePickCompareSource()}
+          onPickCompareSource={() => void attachExemplar.pickAndAttachExemplar()}
           styleOnlyOnImport={pendingStyleOnlyImport}
           onChangeStyleOnlyOnImport={setPendingStyleOnlyImport}
           previewDoc={previewDoc}
@@ -526,7 +527,7 @@ function TemplateStudioOverlayBody() {
             studio.setCompareBeforeActive((prev) => !prev)
           }
           onSwitchToMaster={studio.switchToMasterTemplate}
-          onPickExemplar={() => void dualCompare.handlePickCompareSource()}
+          onPickExemplar={() => void attachExemplar.pickAndAttachExemplar()}
           onToggleStyleOnly={() => zoning.toggleStyleOnly()}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
@@ -572,6 +573,30 @@ function TemplateStudioOverlayBody() {
             studio.undoBatchClaim();
           }}
           onDismiss={studio.dismissClaimBanner}
+        />
+
+        <StudioAttachAlignmentBanner
+          visible={attachExemplar.showBanner}
+          report={attachExemplar.alignReport}
+          aligning={attachExemplar.aligning}
+          error={attachExemplar.alignError}
+          sourceFilePath={effectiveComparePath}
+          hasPool={Boolean(studio.rawPool?.cards.length)}
+          onOpenBatchClaim={() => studio.setBatchClaimModalOpen(true)}
+          onDetachExemplar={attachExemplar.detachExemplar}
+          onDismiss={attachExemplar.dismissBanner}
+        />
+
+        <StudioEditCopyBanner
+          session={studio.activeEditCopySession}
+          hasPendingDiff={Boolean(studio.pendingTemplateReloadDiff)}
+          modalDismissed={reloadModalDismissed}
+          onReloadDiff={() => {
+            setReloadModalDismissed(false);
+            void studio.reloadDotxEditCopySession();
+          }}
+          onReopenModal={() => setReloadModalDismissed(false)}
+          onCancelSession={() => void studio.handleCancelEditCopySession()}
         />
 
         <StudioNetBudgetBanner report={netBudget.report} />
@@ -628,7 +653,7 @@ function TemplateStudioOverlayBody() {
                   ? () => studio.setBatchClaimModalOpen(true)
                   : undefined
               }
-              onPickExemplar={() => void dualCompare.handlePickCompareSource()}
+              onPickExemplar={() => void attachExemplar.pickAndAttachExemplar()}
               headerFooterLock={studio.headerFooterLock}
               matchedNativeTemplate={studio.matchedDraftNativeTemplate}
               onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
@@ -652,144 +677,36 @@ function TemplateStudioOverlayBody() {
               activeSegment={currentActiveSegment}
               focusedHeaderSection={focusedHeaderSection}
               fixedZoneFields={fixedZoneFields}
+              locatedFieldTarget={studio.locatedReloadTarget}
+              onClearLocatedFieldTarget={() => studio.setLocatedReloadTarget(null)}
+              activeEditCopySession={studio.activeEditCopySession}
+              onReloadEditCopy={() => {
+                setReloadModalDismissed(false);
+                void studio.reloadDotxEditCopySession();
+              }}
+              onCancelEditCopy={() => void studio.handleCancelEditCopySession()}
+              hasSourceAttached={Boolean(extractionSourcePath)}
               onNumberingExpandedChange={setNumberingGroupExpanded}
             />
           ) : null}
         </div>
       </div>
 
-      <TemplateLibraryManagerModal
-        open={studio.libraryManagerOpen}
-        onClose={() => studio.setLibraryManagerOpen(false)}
-        customTemplates={studio.dotxTemplates}
-        activeTemplateId={studio.draft.id}
-        entryIntent={studio.entryIntent}
-        isDirtyDraft={studio.isDirtyDraft}
-        activeEditCopySession={studio.activeEditCopySession}
-        busyAction={studio.savingTemplate || studio.importingDotx || Boolean(studio.deletingId)}
-        onEditCustomTemplate={(entry) =>
-          studio.handleSelectProfile(entry.profile, { intent: "edit_saved_template", skeletonBlocks: entry.skeleton?.blocks, snippets: entry.snippets })
-        }
-        onEditBuiltinProfile={(profile) =>
-          studio.handleSelectProfile(profile, { intent: "browse_builtin" })
-        }
-        onDuplicateCustomTemplate={(entry) => studio.handleDuplicateLibraryTemplate(entry).then(() => undefined)}
-        onDuplicateBuiltinProfile={(profile) => studio.handleDuplicateBuiltinProfile(profile).then(() => undefined)}
-        onRenameCustomTemplate={(entry, nextName) => studio.handleRenameLibraryTemplate(entry, nextName).then(() => undefined)}
-        onDeleteCustomTemplate={(entry) => studio.handleDeleteDotxTemplate(entry.id)}
-        onImportTemplate={() => studio.handleImportDotx().then(() => undefined)}
-        onExportOdtpl={(entry) => studio.handleExportLibraryEntryOdtpl(entry).then(() => undefined)}
-        onReloadUpgradeDiff={() => studio.handleReloadLibraryUpgradeDiff()}
-      />
-
-      <TemplateLeakAuditModal
-        {...studio.leakAuditTargetProps}
-        sourceOdPath={previewOdPath ?? undefined}
-        sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
-        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
-        draftSkeletonBlocks={studio.draftSkeletonBlocks}
-        onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
-        onClose={studio.closeLeakAudit}
-        onProceed={(opts) => void studio.handleLeakAuditProceed(opts)}
-      />
-
-      <StudioModeBConfirmModal
-        open={studio.modeBModalOpen}
-        templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}
-        expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
-        initialName={studio.draft.name}
-        description={studio.draft.description}
-        category={studio.draft.category}
-        effectiveProfile={studio.draft}
-        roleMap={studio.draftRoleMap}
-        headingNumberingMode={studio.effectiveHeadingNumberingMode}
-        skeletonBlocks={studio.draftSkeletonBlocks}
-        snippets={studio.draftSnippets}
-        hasStructuralChanges={studio.hasStructuralChanges}
-        isBuiltinSource={studio.isBuiltinDraft}
-        isNewDraft={studio.isNewDraft}
-        canUpgradeCurrentDoc={studio.canUpgradeCurrentDoc}
-        activeOdPath={studio.activeFileKind === "od" && studio.activeFilePath ? studio.activeFilePath : undefined}
-        sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
-        sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
-        sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
-        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
-        savePostAction={studio.savePostAction}
-        nextDocOverrides={studio.nextDocOverrides}
-        defaultApplyToLibrary={true}
-        defaultUpgradeCurrentDoc={studio.canUpgradeCurrentDoc && studio.entryIntent === "tune_active_doc" && !studio.hasStructuralChanges}
-        onCommitSave={studio.executeCommitStudioSave}
-        onRefreshLibrary={studio.refreshDotxLibrary}
-        onSaveSuccess={() => {}}
-        onClose={() => studio.setModeBModalOpen(false)}
-      />
-
-      <StudioUnsavedExitDialog
-        open={studio.unsavedExitOpen}
-        onContinueEditing={() => studio.setUnsavedExitOpen(false)}
-        onDiscardAndExit={studio.handleDiscardAndExit}
-      />
-
-      <HeadingMigrationDialog
-        open={studio.confirmModalOpen}
-        meta={studio.migrationPromptMeta}
-        onCancel={studio.closeConfirmModal}
-        onDecide={studio.handleConfirmDialogDecision}
-      />
-
-      <DotxDoubleNumberingDialog
-        entry={
-          studio.pendingDeliveryGate
-            ? studio.pendingDeliveryGate.kind === "export_library_entry"
-              ? studio.pendingDeliveryGate.entry
-              : {
-                  id: studio.matchedDraftNativeTemplate?.id ?? studio.draft.id,
-                  name: sourceFileName || studio.draft.name,
-                  doubleNumbering: studio.doubleNumberingState.report ?? undefined,
-                }
-            : studio.pendingDoubleNumbering
-        }
-        pendingActionLabel={studio.pendingDeliveryGate?.label}
-        onCancel={
-          studio.pendingDeliveryGate
-            ? studio.cancelPendingDeliveryGate
-            : studio.clearPendingDoubleNumbering
-        }
-        onChoose={(id, mode) => {
-          if (studio.pendingDeliveryGate) {
-            void studio.resolvePendingDeliveryGate(mode);
-          } else {
-            void studio.markDoubleNumberingResolved(mode, id);
-          }
-        }}
-        onInspectBatchClaim={
-          studio.pendingDeliveryGate
-            ? studio.inspectBatchClaimFromDeliveryGate
-            : studio.effectiveExemplarPool ||
-                studio.pendingDoubleNumbering?.doubleNumbering
-              ? () => {
-                  studio.clearPendingDoubleNumbering();
-                  studio.setBatchClaimModalOpen(true);
-                }
-              : undefined
-        }
-      />
-
-      <BatchStyleClaimModal
-        open={studio.batchClaimModalOpen}
+      <StudioOverlayModals
+        studio={studio}
+        dualCompare={dualCompare}
+        zoning={zoning}
+        extractionSourcePath={extractionSourcePath}
+        previewOdPath={previewOdPath}
         sourceFileName={sourceFileName}
-        rawPool={studio.rawPool}
-        currentDraft={studio.draft}
-        initialSubmission={studio.appliedSubmission}
-        manualOverridePointers={studio.manualOverridePointers}
-        doubleNumberingState={studio.doubleNumberingState}
-        onApply={studio.applyBatchSubmission}
-        onConfirmDoubleNumberingOnly={(mode) => {
-          void studio.markDoubleNumberingResolved(mode);
-        }}
-        onClose={() => studio.setBatchClaimModalOpen(false)}
+        pendingReloadDiff={studio.pendingTemplateReloadDiff}
+        reloadModalOpen={
+          Boolean(studio.pendingTemplateReloadDiff) && !reloadModalDismissed
+        }
+        locatedFieldKey={studio.locatedReloadTarget?.key ?? null}
+        onLocateReloadItem={handleLocateReloadItem}
+        onConfirmReload={handleConfirmStudioReload}
+        onCancelReload={studio.handleCancelStudioReloadDiff}
       />
     </>
   );

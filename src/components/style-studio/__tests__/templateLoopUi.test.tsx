@@ -16,6 +16,29 @@ vi.mock("../../../lib/tauri/runtime", async (importOriginal) => {
   };
 });
 
+vi.mock("../../../lib/tauri/renderApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../lib/tauri/renderApi")>();
+  return {
+    ...actual,
+    subscribeRenderProgress: vi.fn(async () => () => {}),
+    getRenderEngines: vi.fn(async () => ({
+      available: false,
+      engines: [],
+      truthPreviewSupported: false,
+      circuitBroken: false,
+    })),
+    cancelRenderJob: vi.fn(async () => ({
+      docKey: "studio-preview",
+      cancelledQueued: false,
+      cancelledActive: false,
+    })),
+  };
+});
+
+vi.mock("../../pdf/PdfJsSurface", () => ({
+  PdfJsSurface: () => <div data-testid="mock-pdf-surface" />,
+}));
+
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DotxTemplateEntry, TemplateReloadDiff } from "../../../types/style";
@@ -24,8 +47,10 @@ import { FixedZonePreviewBand } from "../../canvas/FixedZonePreviewBand";
 import { InsertToolbar } from "../../preview/SectionChrome";
 import { FileTreeSidebar } from "../../sidebar/FileTreeSidebar";
 import { resetModalStackForTests } from "../../common/ModalDialog";
+import { FixedZoneReloadDiffModal } from "../FixedZoneReloadDiffModal";
 import { SaveAsTemplateModal } from "../SaveAsTemplateModal";
 import { PageAndHeaderTab } from "../PageAndHeaderTab";
+import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 import { TemplateUpgradeDiffModal } from "../TemplateUpgradeDiffModal";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -341,5 +366,224 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     expect(reloadButtons.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(reloadButtons[0]);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders FixedZoneReloadDiffModal with 3 field categories, one-click locate, clean UI copy, and zero-side-effect cancel/confirm", async () => {
+    const entryV1 = makeTemplateEntry();
+    const entryV2 = makeTemplateEntry();
+    entryV2.shellHash = "hash-ui-v2";
+
+    const diff: TemplateReloadDiff = {
+      sessionId: "sess-ui-3cat",
+      candidateToken: "tok-ui-3cat",
+      templateId: entryV1.id,
+      baseShellHash: entryV1.shellHash,
+      candidateShellHash: entryV2.shellHash,
+      prefixChanged: true,
+      suffixChanged: false,
+      styleChanged: false,
+      styleDiffSummary: [],
+      fieldDiff: {
+        added: [
+          {
+            key: "extra_note",
+            label: "补充说明",
+            sourceKind: "customToken",
+            locations: ["prefixBody"],
+            required: false,
+          },
+        ],
+        removed: [],
+        modified: [],
+        affectedFilledKeys: ["signer"],
+      },
+      fixedZoneFieldDiff: {
+        matched: [
+          {
+            key: "doc_no",
+            label: "发文字号",
+            status: "matched",
+            part: "prefix",
+            zone: "prefix",
+            paraIndex: 0,
+            beforeContext: "红头文件",
+            afterContext: "",
+            clueSummary: "位于前置固定区第 1 段，位置与上下文一致",
+            affectedFilled: false,
+          },
+        ],
+        needsRelocation: [
+          {
+            key: "org",
+            label: "主办单位",
+            status: "needsRelocation",
+            part: "prefix",
+            zone: "prefix",
+            paraIndex: 2,
+            beforeContext: "承办单位：",
+            afterContext: "专班",
+            clueSummary: "位于前置固定区第 3 段，周边文本上下文发生变化",
+            hint: "点击定位核对",
+            affectedFilled: false,
+          },
+        ],
+        invalidated: [
+          {
+            key: "signer",
+            label: "签发人",
+            status: "invalidated",
+            part: "suffix",
+            zone: "suffix",
+            paraIndex: 0,
+            beforeContext: "签发：",
+            afterContext: "",
+            clueSummary: "原位于后置固定区第 1 段的 {{signer}} 占位符已被移除",
+            hint: "请在固定区补标或确认移除",
+            affectedFilled: true,
+          },
+        ],
+        addedKeys: ["extra_note"],
+        summary: "共检测 3 个原有固定区字段：1 个仍匹配，1 个需重定位，1 个已失效",
+      },
+      skeletonChanged: false,
+      snippetsChanged: false,
+      warnings: [],
+      candidateEntry: entryV2,
+    };
+
+    const locateSpy = vi.fn();
+    const confirmSpy = vi.fn(async () => {});
+    const cancelSpy = vi.fn(async () => {});
+
+    const { rerender } = render(
+      <FixedZoneReloadDiffModal
+        open={true}
+        diff={diff}
+        locatedKey={null}
+        onLocateItem={locateSpy}
+        onConfirmReload={confirmSpy}
+        onCancelReload={cancelSpy}
+      />
+    );
+
+    const modal = screen.getByTestId("fixed-zone-reload-diff-modal");
+    assertNoLeakedInternalTerms(modal);
+    expect(modal.textContent).not.toContain("·");
+    expect(screen.getByTestId("fixed-zone-group-matched").textContent).toContain("{{doc_no}}");
+    expect(screen.getByTestId("fixed-zone-group-relocated").textContent).toContain("{{org}}");
+    expect(screen.getByTestId("fixed-zone-group-invalidated").textContent).toContain("{{signer}}");
+    expect(screen.getByTestId("fixed-zone-added-keys").textContent).toContain("{{extra_note}}");
+
+    fireEvent.click(screen.getByTestId("fixed-zone-locate-org"));
+    expect(locateSpy).toHaveBeenCalledWith(expect.objectContaining({ key: "org", paraIndex: 2 }));
+
+    rerender(
+      <FixedZoneReloadDiffModal
+        open={true}
+        diff={diff}
+        locatedKey="org"
+        onLocateItem={locateSpy}
+        onConfirmReload={confirmSpy}
+        onCancelReload={cancelSpy}
+      />
+    );
+    expect(screen.getByTestId("fixed-zone-located-badge-org")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("fixed-zone-reload-cancel-btn"));
+    });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("fixed-zone-reload-confirm-btn"));
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("gates TemplateUpgradeDiffModal when Studio is open and mounts FixedZoneReloadDiffModal with locate + clean cancel", async () => {
+    const entry = makeTemplateEntry();
+    const reloadSpy = vi.fn(async () => null);
+    const confirmSpy = vi.fn(async () => entry);
+    const cancelSpy = vi.fn(async () => {});
+    const diff: TemplateReloadDiff = {
+      sessionId: "sess-studio-1",
+      candidateToken: "tok-studio-1",
+      templateId: entry.id,
+      baseShellHash: entry.shellHash,
+      candidateShellHash: "hash-ui-v2",
+      prefixChanged: true,
+      suffixChanged: false,
+      styleChanged: false,
+      styleDiffSummary: [],
+      fieldDiff: { added: [], removed: [], modified: [], affectedFilledKeys: [] },
+      fixedZoneFieldDiff: {
+        matched: [],
+        needsRelocation: [
+          {
+            key: "doc_no",
+            label: "发文字号",
+            status: "needsRelocation",
+            part: "prefix",
+            zone: "prefix",
+            paraIndex: 0,
+            beforeContext: "文号：",
+            afterContext: "",
+            clueSummary: "位置偏移至前置固定区第 1 段",
+            affectedFilled: false,
+          },
+        ],
+        invalidated: [],
+        addedKeys: [],
+        summary: "1 个字段需重定位",
+      },
+      skeletonChanged: false,
+      snippetsChanged: false,
+      warnings: [],
+      candidateEntry: entry,
+    };
+
+    act(() => {
+      useAppStore.setState({
+        dotxTemplates: [entry],
+        activeEditCopySession: {
+          sessionId: "sess-studio-1",
+          templateId: entry.id,
+          templateName: entry.name,
+          baseShellHash: entry.shellHash,
+          editCopyPath: "C:\\AppData\\template-edits\\sess-studio-1.docx",
+          initialFileSha256: "abc123",
+          initialMtimeMs: 1700000000000,
+        },
+        pendingTemplateReloadDiff: diff,
+        reloadDotxEditCopySession: reloadSpy,
+        confirmDotxUpgradeDiff: confirmSpy,
+        cancelPendingTemplateReload: cancelSpy,
+      });
+      useAppStore.getState().openTemplateStudio({
+        mode: "edit_library",
+        intent: "edit_saved_template",
+        templateId: entry.id,
+      });
+    });
+
+    render(
+      <>
+        <TemplateStudioOverlay />
+        <TemplateUpgradeDiffModal />
+      </>
+    );
+
+    expect(screen.queryByTestId("template-upgrade-diff-modal")).toBeNull();
+    const reloadModal = screen.getByTestId("fixed-zone-reload-diff-modal");
+    assertNoLeakedInternalTerms(reloadModal);
+    expect(screen.getByTestId("studio-edit-copy-bar")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("fixed-zone-locate-doc_no"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("fixed-zone-reload-cancel-btn"));
+    });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });

@@ -40,6 +40,49 @@ export interface ZoneChangeResult {
 
 export interface UseStudioZoningOptions {
   initialStyleOnly?: boolean;
+  suggestedZoneSelection?: StudioZoneSelection | null;
+}
+
+function applySuggestedZoneToState(
+  baseState: ZoningState,
+  suggested: StudioZoneSelection | null | undefined
+): ZoningState {
+  if (!suggested || !baseState.report || baseState.report.totalTopLevelChildren <= 0) {
+    return baseState;
+  }
+  if (suggested.mode === "styleOnly") {
+    return {
+      ...baseState,
+      styleOnly: true,
+      boundaryNotice: null,
+      sectionWarning: null,
+    };
+  }
+  if (suggested.mode === "userTopLevelRange") {
+    const applied = applyBodyRangeDirect(baseState, {
+      startChildIdx: suggested.startChildIdx,
+      endChildIdxExclusive: suggested.endChildIdxExclusive,
+    });
+    if (!applied.ok) return baseState;
+    let next = applied.state;
+    if (suggested.excludedRanges && suggested.excludedRanges.length > 0) {
+      const excludedIds = next.segments
+        .filter((seg) =>
+          suggested.excludedRanges!.some(
+            (ex) =>
+              seg.range.startChildIdx < ex.endChildIdxExclusive &&
+              seg.range.endChildIdxExclusive > ex.startChildIdx
+          )
+        )
+        .map((seg) => seg.id);
+      if (excludedIds.length > 0) {
+        const exRes = assignSegmentsZoneState(next, excludedIds, "excluded");
+        if (exRes.ok) next = exRes.state;
+      }
+    }
+    return next;
+  }
+  return baseState;
 }
 
 function toZoneChangeResult(res: ZoningActionResult): ZoneChangeResult {
@@ -56,6 +99,10 @@ export function useStudioZoning(
 ) {
   const initialStyleOnlyRef = useRef(Boolean(options?.initialStyleOnly));
   initialStyleOnlyRef.current = Boolean(options?.initialStyleOnly);
+  const suggestedZoneRef = useRef<StudioZoneSelection | null | undefined>(
+    options?.suggestedZoneSelection
+  );
+  suggestedZoneRef.current = options?.suggestedZoneSelection;
 
   const [zoning, setZoning] = useState<ZoningState>(() =>
     createInitialZoningState(null)
@@ -103,7 +150,10 @@ export function useStudioZoning(
     void inspectDocxBodyStructure(trimmed)
       .then((res) => {
         if (cancelled) return;
-        const init = createInitialZoningState(res, initialStyleOnlyRef.current);
+        const init = applySuggestedZoneToState(
+          createInitialZoningState(res, initialStyleOnlyRef.current),
+          suggestedZoneRef.current
+        );
         zoningRef.current = init;
         setZoning(init);
       })
@@ -289,6 +339,13 @@ export function useStudioZoning(
     setReloadNonce((n) => n + 1);
   }, []);
 
+  const applySuggestedZone = useCallback(
+    (selection: StudioZoneSelection | null | undefined) => {
+      updateZoningState((prev) => applySuggestedZoneToState(prev, selection));
+    },
+    [updateZoningState]
+  );
+
   return {
     report: zoning.report,
     loading,
@@ -321,6 +378,7 @@ export function useStudioZoning(
     mergeWithNeighbor,
     makeBodyFromClip,
     restoreClip,
+    applySuggestedZone,
     refreshStructure,
   };
 }

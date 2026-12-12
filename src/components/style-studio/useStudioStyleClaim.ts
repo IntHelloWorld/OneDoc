@@ -62,6 +62,7 @@ export interface UseStudioStyleClaimParams {
     mode: "native" | "suppress"
   ) => Promise<void>;
   entryIntent: StudioEntryIntent;
+  attachAlignStatus?: "aligned" | "partial" | "divergent" | null;
   showToast?: (type: "success" | "info" | "error", text: string) => void;
 }
 
@@ -78,6 +79,7 @@ export function useStudioStyleClaim({
   resolvedDoubleNumberingKeys,
   resolveDoubleNumberingChoice,
   entryIntent,
+  attachAlignStatus = null,
   showToast,
 }: UseStudioStyleClaimParams) {
   const [exemplarSession, setExemplarSession] =
@@ -109,6 +111,10 @@ export function useStudioStyleClaim({
   appliedSubmissionRef.current = appliedSubmission;
   const confirmedRolesRef = useRef(confirmedRoles);
   confirmedRolesRef.current = confirmedRoles;
+  const attachAlignStatusRef = useRef(attachAlignStatus);
+  attachAlignStatusRef.current = attachAlignStatus;
+  const entryIntentRef = useRef(entryIntent);
+  entryIntentRef.current = entryIntent;
 
   const rawPool = exemplarSession?.exemplarStylePool;
 
@@ -150,6 +156,18 @@ export function useStudioStyleClaim({
 
     if (autoAppliedSessionIdRef.current === exemplarSession.sessionId) return;
     autoAppliedSessionIdRef.current = exemplarSession.sessionId;
+
+    if (
+      entryIntentRef.current === "attach_exemplar" &&
+      attachAlignStatusRef.current === "divergent"
+    ) {
+      setAppliedSubmission(null);
+      setConfirmedRoles([]);
+      setLastPlan(null);
+      setUndoSnapshot(null);
+      setBannerDismissed(false);
+      return;
+    }
 
     const currentDraft = draftRef.current;
     const currentRoleMap = draftRoleMapRef.current;

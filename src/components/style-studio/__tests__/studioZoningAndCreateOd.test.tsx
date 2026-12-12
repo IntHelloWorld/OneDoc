@@ -59,6 +59,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   inspectDocxBodyStructure: vi.fn(),
+  alignAttachedExemplar: vi.fn(),
   openStudioDraftSession: vi.fn(),
   renderStudioDraftPdf: vi.fn(),
   closeStudioDraftSession: vi.fn(async () => true),
@@ -93,6 +94,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
     ...actual,
     isTauriRuntime: () => testState.isTauri,
     inspectDocxBodyStructure: tauriMocks.inspectDocxBodyStructure,
+    alignAttachedExemplar: tauriMocks.alignAttachedExemplar,
     openStudioDraftSession: tauriMocks.openStudioDraftSession,
     renderStudioDraftPdf: tauriMocks.renderStudioDraftPdf,
     closeStudioDraftSession: tauriMocks.closeStudioDraftSession,
@@ -641,35 +643,69 @@ describe("E09-T02 Studio Smart Zoning, StaleToc, E03 Jump & Save-to-New-.od Loop
     expect(useAppStore.getState().agentPanelOpen).toBe(true);
   });
 
-  it("isolates visual 1:1 compare from template extraction in edit_library & tune_active_doc, while re-zoning after '仅保存模板' keeps updated zoneSelection + sourceFilePath", async () => {
+  it("supports Route A temporary re-zoning on edit_saved_template attach_exemplar while isolating tune_active_doc from zoning, and keeps updated zoneSelection across Mode A saves", async () => {
     window.innerWidth = 1440;
-    // 1. edit_library without sourceDocxPath attaches visual compare docx -> NO zoning & NO leakage into audit/save
+    // 1. edit_library without sourceDocxPath attaches exemplar -> expands A|B + Route A zoning + alignment banner -> save sends sourceFilePath + zoneSelection
     const libEntry = makeSavedEntry("tpl-lib-only", "库内模板");
     useAppStore.setState({ dotxTemplates: [libEntry] });
     useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: "tpl-lib-only" });
     tauriMocks.pickStudioCompareSourceFile.mockResolvedValueOnce("C:\\ref\\visual-compare.docx");
+    tauriMocks.alignAttachedExemplar.mockResolvedValueOnce({
+      status: "partial",
+      summary: "已保留既有手调与字段，请核对差异项",
+      shellHashMatched: false,
+      preservedOverrideCount: 1,
+      preservedOverridePointers: ["/typography/h1/sizePt"],
+      preservedFieldKeys: ["doc_no"],
+      unmatchedFieldKeys: [],
+      suggestedZoneSelection: {
+        mode: "userTopLevelRange",
+        startChildIdx: 2,
+        endChildIdxExclusive: 5,
+      },
+    });
 
     render(<TemplateStudioOverlay />);
     fireEvent.click(screen.getByTestId("studio-attach-exemplar-btn"));
-    await waitFor(() => expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(expect.objectContaining({ sourceFilePath: "C:\\ref\\visual-compare.docx" })));
-    expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("studio-style-only-toggle")).toBeNull();
+    await waitFor(() =>
+      expect(tauriMocks.alignAttachedExemplar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFilePath: "C:\\ref\\visual-compare.docx",
+          templateId: "tpl-lib-only",
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledWith(
+        "C:\\ref\\visual-compare.docx"
+      )
+    );
+    await waitFor(() =>
+      expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceFilePath: "C:\\ref\\visual-compare.docx" })
+      )
+    );
+    expect(screen.getByTestId("studio-attach-alignment-banner").textContent).toContain(
+      "已保留既有手调与字段，请核对差异项"
+    );
 
-    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
-    fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
-    await waitFor(() => expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalled());
-    const auditReq = tauriMocks.auditDotxTemplateLeak.mock.calls.at(-1)?.[0];
-    expect(auditReq?.templateId).toBe("tpl-lib-only");
-    expect(auditReq?.sourceFilePath).toBeUndefined();
-    expect(auditReq?.zoneSelection).toBeUndefined();
-
-    fireEvent.click(screen.getByRole("button", { name: "关闭审查" }));
     const modeB = await triggerTopBarSaveAndPassAudit("保存模板");
     fireEvent.click(within(modeB).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
-    expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.sourceFilePath).toBeUndefined();
-    expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.zoneSelection).toBeUndefined();
+    expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.sourceFilePath).toBe(
+      "C:\\ref\\visual-compare.docx"
+    );
+    expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.zoneSelection).toEqual({
+      mode: "userTopLevelRange",
+      startChildIdx: 2,
+      endChildIdxExclusive: 5,
+      excludedRanges: [{ startChildIdx: 1, endChildIdxExclusive: 2 }],
+    });
+
+    fireEvent.click(screen.getByTestId("studio-detach-exemplar-btn"));
+    expect(screen.queryByTestId("studio-dual-compare-pane")).toBeNull();
     cleanup();
+    vi.clearAllMocks();
 
     // 2. tune_active_doc opens before/after diff cleanly with zero zoning & hidden rail
     useAppStore.setState({ activeFilePath: "C:\\ws\\active.od", activeFileKind: "od" });
