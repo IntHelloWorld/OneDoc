@@ -208,8 +208,42 @@ export function useStudioFixedZoneFields({
     });
   }, []);
 
+  const targetResetKey = useMemo(() => {
+    const req: FixedZoneTextViewRequest | null = targetDescriptor.inspectReq;
+    if (!req) return targetDescriptor.mode;
+    return JSON.stringify({
+      mode: targetDescriptor.mode,
+      sessionId: req.sessionId ?? null,
+      sourceFilePath: req.sourceFilePath ?? null,
+      templateId: req.templateId ?? null,
+      sourceOdPath: req.sourceOdPath ?? null,
+      zoneSelection: req.zoneSelection ?? null,
+    });
+  }, [targetDescriptor.mode, targetDescriptor.inspectReq]);
+
+  const prevTargetResetKeyRef = useRef(targetResetKey);
+  useEffect(() => {
+    if (prevTargetResetKeyRef.current === targetResetKey) return;
+    prevTargetResetKeyRef.current = targetResetKey;
+    reqSeqRef.current += 1;
+    setLoading(false);
+    setView(null);
+    setErrorMsg(null);
+    setAltUnpairedMsg(null);
+    setStatusMsg(null);
+    setCheckedCandidateIds(new Set());
+    setCandidateKeys({});
+    setDismissedCandidateIds(new Set());
+    setConfirmedFixedParaKeys(new Set());
+    setActiveTargetHighlight(null);
+    setActiveHfScopeFilter(null);
+    setGlobalInventoryOpen(false);
+  }, [targetResetKey]);
+
   const reloadView = useCallback(async () => {
     if (!targetDescriptor.inspectReq) {
+      reqSeqRef.current += 1;
+      setLoading(false);
       setView(null);
       return;
     }

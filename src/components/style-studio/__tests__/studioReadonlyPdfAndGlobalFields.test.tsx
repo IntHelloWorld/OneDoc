@@ -97,46 +97,9 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
         >
           {props.onSelectTargetAnchor && (
             <>
-              <button
-                type="button"
-                data-testid="mock-pane-a-click-odp0"
-                onClick={() =>
-                  props.onSelectTargetAnchor?.("odp0", {
-                    page: 1,
-                    yRatio: 0.25,
-                    nearestBlockId: "odp0",
-                  })
-                }
-              >
-                odp0
-              </button>
-              <button
-                type="button"
-                data-testid="mock-pane-a-click-table-fallback"
-                onClick={() =>
-                  props.onSelectTargetAnchor?.("odp1", {
-                    page: 1,
-                    yRatio: 0.45,
-                    nearestBlockId: "odp1",
-                  })
-                }
-              >
-                odp1
-              </button>
-              <button
-                type="button"
-                data-testid="mock-pane-a-click-hf-sec2"
-                onClick={() =>
-                  props.onSelectTargetAnchor?.("odp4", {
-                    page: 2,
-                    yRatio: 0.05,
-                    zoneHint: "header",
-                    nearestBlockId: "odp4",
-                  })
-                }
-              >
-                hf-sec2
-              </button>
+              <button type="button" data-testid="mock-pane-a-click-odp0" onClick={() => props.onSelectTargetAnchor?.("odp0", { page: 1, yRatio: 0.25, nearestBlockId: "odp0" })}>odp0</button>
+              <button type="button" data-testid="mock-pane-a-click-table-fallback" onClick={() => props.onSelectTargetAnchor?.("odp1", { page: 1, yRatio: 0.45, nearestBlockId: "odp1" })}>odp1</button>
+              <button type="button" data-testid="mock-pane-a-click-hf-sec2" onClick={() => props.onSelectTargetAnchor?.("odp4", { page: 2, yRatio: 0.05, zoneHint: "header", nearestBlockId: "odp4" })}>hf-sec2</button>
             </>
           )}
         </div>
@@ -236,6 +199,8 @@ import {
   resolveClickBlockInSlot,
 } from "../../pdf/pdfSurfaceHelpers";
 import { resetModalStackForTests } from "../../common/ModalDialog";
+import { StudioFixedZoneFieldsPanel } from "../StudioFixedZoneFieldsPanel";
+import { useStudioFixedZoneFields } from "../useStudioFixedZoneFields";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -760,5 +725,67 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
 
     // 8. Zero `·` middle-dot separators anywhere in Studio UI chrome
     expect(container.textContent ?? "").not.toContain("·");
+  });
+
+  it("resets transient H&F filter, highlight, confirmations, dismissals, and global inventory across template switch", async () => {
+    tauriMocks.inspectFixedZoneTextView.mockImplementation(async (req) => ({
+      ...makeE11T04View(),
+      targetKind: "library_template",
+      templateId: req.templateId,
+      templateRevision: req.expectedRevision ?? "rev-1",
+    }));
+
+    function Harness({ templateId, rev }: { templateId: string; rev: string }) {
+      const fieldsState = useStudioFixedZoneFields({
+        active: true,
+        studioMode: "edit_library",
+        templateId,
+        expectedRevision: rev,
+        hasLibraryOwnership: true,
+        isBuiltin: false,
+      });
+      return <StudioFixedZoneFieldsPanel fieldsState={fieldsState} />;
+    }
+
+    const { rerender } = render(<Harness templateId="tpl-a" rev="rev-a1" />);
+    await screen.findByTestId("fz-para-prefix-0");
+
+    // Mutate all 5 transient states on tpl-a
+    fireEvent.click(screen.getByTestId("fz-para-keep-btn-prefix-3"));
+    expect(screen.getByTestId("fz-para-confirmed-fixed-prefix-3")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("fz-cand-keep-btn-c-prefix-0"));
+    expect(screen.queryByTestId("fz-cand-keep-btn-c-prefix-0")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
+    await screen.findByTestId("studio-global-fields-inventory");
+    fireEvent.click(screen.getByTestId("studio-global-field-jump-party_a-1"));
+    expect(screen.getByTestId("fz-hf-scope-banner")).toBeTruthy();
+    expect(screen.getByTestId("fz-para-word/header2.xml-0").getAttribute("data-para-targeted")).toBe("true");
+    expect(screen.queryByTestId("fz-para-prefix-0")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
+    expect(screen.getByTestId("studio-global-fields-inventory")).toBeTruthy();
+
+    // CAS revision bump on the SAME template preserves active transient state
+    rerender(<Harness templateId="tpl-a" rev="rev-a2" />);
+    await waitFor(() => expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("studio-global-fields-inventory")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
+    expect(screen.getByTestId("fz-hf-scope-banner")).toBeTruthy();
+    expect(screen.getByTestId("fz-para-word/header2.xml-0").getAttribute("data-para-targeted")).toBe("true");
+    fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
+
+    // Switching templateId resets global inventory, H&F filter, target highlight, dismissals, and confirmations
+    rerender(<Harness templateId="tpl-b" rev="rev-b1" />);
+    await waitFor(() =>
+      expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenLastCalledWith(
+        expect.objectContaining({ templateId: "tpl-b" })
+      )
+    );
+    expect(screen.queryByTestId("studio-global-fields-inventory")).toBeNull();
+    expect(screen.queryByTestId("fz-hf-scope-banner")).toBeNull();
+    expect(await screen.findByTestId("fz-para-prefix-0")).toBeTruthy();
+    expect(screen.getByTestId("fz-cand-keep-btn-c-prefix-0")).toBeTruthy();
+    expect(screen.getByTestId("fz-para-keep-btn-prefix-3")).toBeTruthy();
+    expect(screen.queryByTestId("fz-para-confirmed-fixed-prefix-3")).toBeNull();
+    expect(screen.getByTestId("fz-para-word/header2.xml-0").getAttribute("data-para-targeted")).toBe("false");
   });
 });

@@ -127,11 +127,16 @@ export function StudioFixedZoneFieldsPanel({
       const partSet = new Set(matchedHfScopes.map((s) => s.part));
       return view.paragraphs.filter((p) => partSet.has(p.part));
     }
-    if (activeHfScopeFilter.zone) {
-      return view.paragraphs.filter((p) => p.zone === activeHfScopeFilter.zone);
+    if (hfScopes.length === 0 && activeHfScopeFilter.part) {
+      const partMatches = view.paragraphs.filter((p) => p.part === activeHfScopeFilter.part);
+      if (partMatches.length > 0) return partMatches;
+    }
+    if (hfScopes.length === 0 && activeHfScopeFilter.zone) {
+      const zoneMatches = view.paragraphs.filter((p) => p.zone === activeHfScopeFilter.zone);
+      if (zoneMatches.length > 0) return zoneMatches;
     }
     return view.paragraphs;
-  }, [view, activeHfScopeFilter, matchedHfScopes]);
+  }, [view, activeHfScopeFilter, matchedHfScopes, hfScopes.length]);
 
   const scopedCandidates = useMemo(() => {
     if (!activeHfScopeFilter) return activeCandidates;
@@ -139,11 +144,14 @@ export function StudioFixedZoneFieldsPanel({
       const partSet = new Set(matchedHfScopes.map((s) => s.part));
       return activeCandidates.filter((c) => partSet.has(c.part));
     }
-    if (activeHfScopeFilter.zone) {
+    if (hfScopes.length === 0 && activeHfScopeFilter.part && view?.paragraphs.some((p) => p.part === activeHfScopeFilter.part)) {
+      return activeCandidates.filter((c) => c.part === activeHfScopeFilter.part);
+    }
+    if (hfScopes.length === 0 && activeHfScopeFilter.zone && view?.paragraphs.some((p) => p.zone === activeHfScopeFilter.zone)) {
       return activeCandidates.filter((c) => c.zone === activeHfScopeFilter.zone);
     }
     return activeCandidates;
-  }, [activeCandidates, activeHfScopeFilter, matchedHfScopes]);
+  }, [activeCandidates, activeHfScopeFilter, matchedHfScopes, hfScopes.length, view]);
 
   const activeScopeLocked = Boolean(
     activeHfScope
