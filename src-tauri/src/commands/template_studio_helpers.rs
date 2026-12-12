@@ -66,9 +66,11 @@ pub(super) fn studio_zone_to_slot_extraction(
         Some(StudioZoneSelection::UserTopLevelRange {
             start_child_idx,
             end_child_idx_exclusive,
+            excluded_ranges,
         }) => template_pkg::SlotExtractionRequest::UserTopLevelRange {
             start_child_idx: *start_child_idx,
             end_child_idx_exclusive: *end_child_idx_exclusive,
+            excluded_ranges: excluded_ranges.clone(),
         },
         Some(StudioZoneSelection::StyleOnly) => template_pkg::SlotExtractionRequest::StyleOnly,
     }

@@ -156,9 +156,11 @@ pub(crate) fn studio_zone_to_slot_request(
         Some(StudioZoneSelection::UserTopLevelRange {
             start_child_idx,
             end_child_idx_exclusive,
+            excluded_ranges,
         }) => SlotExtractionRequest::UserTopLevelRange {
             start_child_idx: *start_child_idx,
             end_child_idx_exclusive: *end_child_idx_exclusive,
+            excluded_ranges: excluded_ranges.clone(),
         },
         Some(StudioZoneSelection::StyleOnly) => SlotExtractionRequest::StyleOnly,
     }
@@ -266,6 +268,7 @@ pub(crate) fn filter_studio_doc_for_zone(
     let Some(StudioZoneSelection::UserTopLevelRange {
         start_child_idx,
         end_child_idx_exclusive,
+        excluded_ranges,
     }) = zone_selection
     else {
         return fallback_doc.clone();
@@ -279,10 +282,14 @@ pub(crate) fn filter_studio_doc_for_zone(
         return fallback_doc.clone();
     }
 
-    let selected_odps: HashSet<usize> = child_odp_indices[start..end]
-        .iter()
-        .flatten()
-        .copied()
+    let is_excluded_child = |idx: usize| -> bool {
+        excluded_ranges
+            .iter()
+            .any(|r| idx >= r.start_child_idx && idx < r.end_child_idx_exclusive)
+    };
+    let selected_odps: HashSet<usize> = (start..end)
+        .filter(|&idx| !is_excluded_child(idx))
+        .filter_map(|idx| child_odp_indices[idx])
         .collect();
 
     let mut block_to_odps: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -307,7 +314,14 @@ pub(crate) fn filter_studio_doc_for_zone(
 
     let included_toc_odp = toc_ranges
         .iter()
-        .filter(|r| r.start_child_idx >= start && r.end_child_idx_exclusive <= end)
+        .filter(|r| {
+            r.start_child_idx >= start
+                && r.end_child_idx_exclusive <= end
+                && !excluded_ranges.iter().any(|ex| {
+                    ex.start_child_idx < r.end_child_idx_exclusive
+                        && r.start_child_idx < ex.end_child_idx_exclusive
+                })
+        })
         .filter_map(|r| {
             child_odp_indices[r.start_child_idx..r.end_child_idx_exclusive]
                 .iter()

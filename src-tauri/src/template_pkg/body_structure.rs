@@ -567,6 +567,8 @@ fn suggest_recommended_range(
         {
             // Keep leading cover/TOC outside if user has an explicit front cover before Heading 1.
             h_idx
+        } else if h_idx > 0 && (groups[0].kind == "cover" || groups[0].has_section_break) {
+            1
         } else {
             0
         }

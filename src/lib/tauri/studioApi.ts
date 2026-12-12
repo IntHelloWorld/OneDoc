@@ -8,9 +8,12 @@ import type {
 } from "../../types/studioCompare";
 import type {
   ApplyFixedZoneFieldRewritesRequest,
+  BuiltinExemplarInfo,
   FixedZoneFieldRewriteReport,
   FixedZoneTextView,
   FixedZoneTextViewRequest,
+  OdtplNetBudgetReport,
+  OdtplNetBudgetRequest,
 } from "../../types/style";
 
 function cleanOpenSessionRequest(
@@ -147,4 +150,36 @@ export async function applyFixedZoneFieldRewrites(
       request: cleanApplyFixedZoneFieldRewritesRequest(request),
     }
   );
+}
+
+function cleanOdtplNetBudgetRequest(
+  request: OdtplNetBudgetRequest
+): OdtplNetBudgetRequest {
+  const clean: OdtplNetBudgetRequest = {};
+  if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
+  if (request.sourceFilePath !== undefined) {
+    clean.sourceFilePath = request.sourceFilePath;
+  }
+  if (request.templateId !== undefined) clean.templateId = request.templateId;
+  if (request.zoneSelection !== undefined) {
+    clean.zoneSelection = request.zoneSelection;
+  }
+  if (request.skeleton !== undefined) clean.skeleton = request.skeleton;
+  return clean;
+}
+
+export async function estimateStudioNetBudget(
+  request: OdtplNetBudgetRequest
+): Promise<OdtplNetBudgetReport> {
+  return invoke<OdtplNetBudgetReport>("estimate_studio_net_budget", {
+    request: cleanOdtplNetBudgetRequest(request),
+  });
+}
+
+export async function prepareBuiltinExemplarDocx(
+  presetId: string
+): Promise<BuiltinExemplarInfo> {
+  return invoke<BuiltinExemplarInfo>("prepare_builtin_exemplar_docx", {
+    presetId,
+  });
 }

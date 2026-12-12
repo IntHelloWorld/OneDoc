@@ -444,6 +444,7 @@ fn test_studio_compare_dto_zero_null_serialization() {
     let zone = StudioZoneSelection::UserTopLevelRange {
         start_child_idx: 1,
         end_child_idx_exclusive: 5,
+        excluded_ranges: vec![],
     };
     assert_json_zero_nulls(&serde_json::to_value(&diag).unwrap(), "diag");
     assert_json_zero_nulls(&serde_json::to_value(&anchor).unwrap(), "anchor");
@@ -516,6 +517,7 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
                 zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
                     start_child_idx: 2,
                     end_child_idx_exclusive: 4,
+                    excluded_ranges: vec![],
                 }),
                 ..Default::default()
             },
@@ -544,6 +546,7 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
                 zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
                     start_child_idx: 2,
                     end_child_idx_exclusive: 4,
+                    excluded_ranges: vec![],
                 }),
                 preview_scope: None,
                 engine: None,

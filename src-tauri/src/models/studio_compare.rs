@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DocDocument, DotxRoleMap, DoubleNumberingReport, ExemplarStylePool, StyleProfile,
-    TemplateSlotMeta,
+    BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, ExemplarStylePool,
+    StyleProfile, TemplateSlotMeta,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +16,8 @@ pub enum StudioZoneSelection {
     UserTopLevelRange {
         start_child_idx: usize,
         end_child_idx_exclusive: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        excluded_ranges: Vec<BodyChildRange>,
     },
     StyleOnly,
 }

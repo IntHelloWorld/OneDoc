@@ -3,6 +3,20 @@ use crate::models::{
     TextStyleSpec, TypographySet,
 };
 
+#[path = "presets_extra.rs"]
+mod presets_extra;
+pub use presets_extra::{preset_academic_thesis, preset_bid_proposal};
+
+pub fn builtin_style_profile(id: &str) -> Option<StyleProfile> {
+    match id {
+        "gov-gbt9704" => Some(preset_gov_gbt9704()),
+        "modern-report" => Some(preset_modern_report()),
+        "academic-thesis" => Some(preset_academic_thesis()),
+        "bid-proposal" => Some(preset_bid_proposal()),
+        _ => None,
+    }
+}
+
 fn gov_spec(
     font_zh: &str,
     size_pt: f64,

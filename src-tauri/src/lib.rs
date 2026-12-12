@@ -73,6 +73,8 @@ pub fn run() {
             commands::template_studio::close_studio_draft_session,
             commands::template_studio_fields::inspect_fixed_zone_text_view,
             commands::template_studio_fields::apply_fixed_zone_field_rewrites,
+            commands::template_studio_budget::estimate_studio_net_budget,
+            commands::template_studio_budget::prepare_builtin_exemplar_docx,
             commands::od::read_od_file,
             commands::od::write_od_file,
             commands::od::create_od_file,

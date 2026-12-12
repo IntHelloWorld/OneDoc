@@ -452,6 +452,7 @@ fn mode_a_inplace_save_re_zones_shell_from_source_file_and_enforces_cas() {
     req1.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
         start_child_idx: 1,
         end_child_idx_exclusive: 2,
+        excluded_ranges: vec![],
     });
     let res1 = save_studio_template_inner(&templates_dir, req1).unwrap();
     let shell1 = template_pkg::sanitize_dotx_bytes(
@@ -475,6 +476,7 @@ fn mode_a_inplace_save_re_zones_shell_from_source_file_and_enforces_cas() {
     bad_cas.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
         start_child_idx: 2,
         end_child_idx_exclusive: 3,
+        excluded_ranges: vec![],
     });
     let cas_err = save_studio_template_inner(&templates_dir, bad_cas).unwrap_err();
     assert!(cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
@@ -490,6 +492,7 @@ fn mode_a_inplace_save_re_zones_shell_from_source_file_and_enforces_cas() {
     req2.zone_selection = Some(crate::models::StudioZoneSelection::UserTopLevelRange {
         start_child_idx: 2,
         end_child_idx_exclusive: 3,
+        excluded_ranges: vec![],
     });
     let res2 = save_studio_template_inner(&templates_dir, req2).unwrap();
     assert_eq!(res2.entry.id, res1.entry.id);

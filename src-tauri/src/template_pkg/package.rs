@@ -146,15 +146,18 @@ fn ensure_rel_entry(
     });
 }
 
-fn write_dotx_zip(
+pub(super) fn serialize_dotx_zip_entries(
     entries: &BTreeMap<String, (Vec<u8>, CompressionMethod)>,
+    enforce_limits: bool,
 ) -> Result<Vec<u8>, String> {
-    validate_archive_entry_count(entries.len(), ".dotx", MAX_DOTX_ENTRIES)?;
+    if enforce_limits {
+        validate_archive_entry_count(entries.len(), ".dotx", MAX_DOTX_ENTRIES)?;
+    }
     let mut total_bytes = 0u64;
     for (name, (bytes, _)) in entries {
         validate_zip_entry_path(name)?;
         total_bytes = total_bytes.saturating_add(bytes.len() as u64);
-        if total_bytes > MAX_DOTX_ARCHIVE_BYTES {
+        if enforce_limits && total_bytes > MAX_DOTX_ARCHIVE_BYTES {
             return Err("安全拦截：生成 .dotx 压缩包超出 8 MiB 限制".to_string());
         }
     }
@@ -177,10 +180,16 @@ fn write_dotx_zip(
             .map_err(|e| format!("封装 .dotx 压缩包失败: {e}"))?;
     }
     let out = cursor.into_inner();
-    if (out.len() as u64) > MAX_DOTX_ARCHIVE_BYTES {
+    if enforce_limits && (out.len() as u64) > MAX_DOTX_ARCHIVE_BYTES {
         return Err("安全拦截：生成 .dotx 压缩包超出 8 MiB 限制".to_string());
     }
     Ok(out)
+}
+
+fn write_dotx_zip(
+    entries: &BTreeMap<String, (Vec<u8>, CompressionMethod)>,
+) -> Result<Vec<u8>, String> {
+    serialize_dotx_zip_entries(entries, true)
 }
 
 pub(super) fn canonicalize_shell_doc_rels<'a>(
@@ -234,10 +243,10 @@ pub fn canonicalize_dotx_shell_doc_rels(shell: &mut SanitizedDotxShell) {
     );
 }
 
-pub fn write_sanitized_dotx_bytes(
+pub(super) fn assemble_dotx_zip_entries(
     shell: &SanitizedDotxShell,
     meta: &DotxMetadata,
-) -> Result<Vec<u8>, String> {
+) -> Result<BTreeMap<String, (Vec<u8>, CompressionMethod)>, String> {
     validate_template_id(&meta.template_id)?;
     let custom_parts =
         build_custom_xml_parts_with_inherited_id(meta, shell.existing_item_id.as_deref())?;
@@ -444,6 +453,14 @@ pub fn write_sanitized_dotx_bytes(
         (ct.into_bytes(), CompressionMethod::Deflated),
     );
 
+    Ok(entries)
+}
+
+pub fn write_sanitized_dotx_bytes(
+    shell: &SanitizedDotxShell,
+    meta: &DotxMetadata,
+) -> Result<Vec<u8>, String> {
+    let entries = assemble_dotx_zip_entries(shell, meta)?;
     write_dotx_zip(&entries)
 }
 

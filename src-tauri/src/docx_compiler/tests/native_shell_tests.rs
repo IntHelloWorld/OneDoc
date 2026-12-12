@@ -11,8 +11,8 @@ use zip::ZipArchive;
 fn test_e02_t06_native_shell_logo_header_docpr_offset_and_part_collision_guard() {
     let png_1x1 = STANDARD.decode(TINY_PNG_B64).unwrap();
     let header_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
-<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
-  <w:p><w:r><w:drawing><wp:inline><wp:docPr id="4" name="CorpLogo"/></wp:inline></w:drawing></w:r></w:p>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+  <w:p><w:r><w:drawing><wp:inline><wp:docPr id="4" name="CorpLogo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
 </w:hdr>"#;
     let header_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

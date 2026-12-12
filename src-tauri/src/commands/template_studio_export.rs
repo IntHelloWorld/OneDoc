@@ -15,7 +15,7 @@ use crate::models::{
 use crate::od_format;
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use crate::style_store;
-use crate::style_store::presets::{preset_gov_gbt9704, preset_modern_report};
+use crate::style_store::presets::{builtin_style_profile, preset_gov_gbt9704};
 use crate::template_pkg;
 use tauri::State;
 
@@ -33,11 +33,8 @@ fn resolve_builtin_profile(
         }
         return Ok(p.clone());
     }
-    match builtin_id {
-        "gov-gbt9704" => Ok(preset_gov_gbt9704()),
-        "modern-report" => Ok(preset_modern_report()),
-        _ => Err("导出该内置预置模板需提供完整 StyleProfile 参数".to_string()),
-    }
+    builtin_style_profile(builtin_id)
+        .ok_or_else(|| "导出该内置预置模板需提供完整 StyleProfile 参数".to_string())
 }
 
 pub(crate) fn build_net_odtpl_bytes_for_export(

@@ -1,5 +1,6 @@
 import type { DocDocument } from "./document";
 import type {
+  BodyChildRange,
   DotxRoleMap,
   DoubleNumberingReport,
   ExemplarStylePool,
@@ -9,7 +10,7 @@ import type {
   TemplateSlotMeta,
 } from "./style";
 
-export type { StudioZoneSelection } from "./style";
+export type { BodyChildRange, StudioZoneSelection } from "./style";
 
 export interface StudioPreviewScope {
   startBlockIndex: number;
@@ -100,10 +101,6 @@ export interface RenderStudioDraftPdfResult {
   error?: string;
 }
 
-export interface BodyChildRange {
-  startChildIdx: number;
-  endChildIdxExclusive: number;
-}
 
 export interface DocxCutBoundary {
   cutIdx: number;

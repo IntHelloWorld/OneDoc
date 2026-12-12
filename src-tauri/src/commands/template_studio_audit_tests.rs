@@ -474,6 +474,7 @@ fn save_studio_template_with_source_file_and_user_top_level_range_preserves_zone
     let zone = StudioZoneSelection::UserTopLevelRange {
         start_child_idx: 1,
         end_child_idx_exclusive: 2,
+        excluded_ranges: vec![],
     };
     let mut audit_req = empty_audit_req();
     audit_req.source_file_path = Some(src_docx.to_string_lossy().to_string());

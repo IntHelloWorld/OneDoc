@@ -3,6 +3,7 @@ mod block_emitters;
 mod body_emitter;
 pub mod bookmarks;
 mod bookmarks_package;
+mod builtin_exemplars;
 mod builtin_shell;
 mod deliverable_props;
 mod field_emitter;
@@ -25,6 +26,10 @@ pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
 pub use bookmarks::{
     block_bookmark_name, inject_external_docx_paragraph_bookmarks, is_onedoc_block_bookmark_name,
     strip_od_bookmarks, table_row_bookmark_name, BookmarkInjectionMode, TABLE_ANCHOR_ROW_STRIDE,
+};
+pub use builtin_exemplars::{
+    build_builtin_exemplar_docx_bytes, builtin_exemplar_cache_path, ensure_builtin_exemplar_docx,
+    BUILTIN_EXEMPLAR_VERSION,
 };
 pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
 pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;

@@ -106,14 +106,8 @@ fn test_e04_t02_heavy_multisection_roundtrip_preserves_prefix_suffix_and_prunes_
         ("word/media/slot_only.png", &img),
     ]);
 
-    let shell = extract_and_sanitize_dotx_bytes(
-        &pkg,
-        SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: 5,
-            end_child_idx_exclusive: 6,
-        },
-    )
-    .expect("UserTopLevelRange extraction");
+    let shell = extract_and_sanitize_dotx_bytes(&pkg, SlotExtractionRequest::user_range(5, 6))
+        .expect("UserTopLevelRange extraction");
 
     assert_eq!(shell.slot_meta.kind, TemplateSlotKind::UserSelectedRange);
     assert!(shell.slot_meta.has_prefix);

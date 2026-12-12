@@ -404,6 +404,11 @@ export interface TemplateHeaderFooterLockInfo {
   reasons: string[];
 }
 
+export interface BodyChildRange {
+  startChildIdx: number;
+  endChildIdxExclusive: number;
+}
+
 export type StudioZoneSelection =
   | { mode: "autoCompat" }
   | { mode: "autoStrict" }
@@ -411,6 +416,7 @@ export type StudioZoneSelection =
       mode: "userTopLevelRange";
       startChildIdx: number;
       endChildIdxExclusive: number;
+      excludedRanges?: BodyChildRange[];
     }
   | { mode: "styleOnly" };
 
@@ -701,4 +707,36 @@ export interface StyleClaimApplyResult {
   profile: StyleProfile;
   roleMap: DotxRoleMap;
   plan: StyleClaimPlan;
+}
+
+export type OdtplNetBudgetStatus = "ok" | "warning" | "exceeded";
+
+export interface OdtplNetBudgetRequest {
+  sessionId?: string;
+  sourceFilePath?: string;
+  templateId?: string;
+  zoneSelection?: StudioZoneSelection;
+  skeleton?: TemplateSkeleton;
+}
+
+export interface OdtplNetBudgetReport {
+  status: OdtplNetBudgetStatus;
+  estimatedArchiveBytes: number;
+  maxArchiveBytes: number;
+  bytesRatioPercent: number;
+  estimatedEntryCount: number;
+  maxEntryCount: number;
+  entriesRatioPercent: number;
+  mediaCount: number;
+  mediaBytes: number;
+  warnings: string[];
+  largestMediaPaths?: string[];
+}
+
+export interface BuiltinExemplarInfo {
+  presetId: string;
+  exemplarPath: string;
+  version: string;
+  title: string;
+  archiveBytes: number;
 }

@@ -12,8 +12,10 @@ pub mod fixed_zone_para;
 pub mod fixed_zone_view;
 pub mod fixed_zone_walk;
 pub mod leak_audit;
+pub mod net_budget;
 pub mod package;
 pub mod payload_limits;
+mod rels_prune;
 pub mod sanitizer;
 pub mod shell_hash;
 pub mod snapshot_pin;
@@ -38,6 +40,7 @@ pub use leak_audit::{
     extract_outline_headings_from_skeleton, inspect_header_footer_lock,
     scan_odtpl_bytes_leak_audit, scan_template_leak_audit, scan_template_leak_audit_with_doc_props,
 };
+pub use net_budget::estimate_odtpl_net_budget;
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,
     canonicalize_dotx_shell_doc_rels, delete_dotx_template, load_dotx_bytes,
@@ -83,6 +86,8 @@ mod field_rewriter_tests;
 mod fixed_zones_tests;
 #[cfg(test)]
 mod pin_and_payload_tests;
+#[cfg(test)]
+mod route_a_e11_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -248,3 +248,45 @@ pub struct StudioTemplateSaveResult {
     pub split_roles: Vec<SharedStyleSplitInfo>,
     pub warnings: Vec<String>,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OdtplNetBudgetRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_selection: Option<StudioZoneSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton: Option<TemplateSkeleton>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OdtplNetBudgetReport {
+    pub status: String,
+    pub estimated_archive_bytes: u64,
+    pub max_archive_bytes: u64,
+    pub bytes_ratio_percent: f64,
+    pub estimated_entry_count: usize,
+    pub max_entry_count: usize,
+    pub entries_ratio_percent: f64,
+    pub media_count: usize,
+    pub media_bytes: u64,
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub largest_media_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinExemplarInfo {
+    pub preset_id: String,
+    pub exemplar_path: String,
+    pub version: String,
+    pub title: String,
+    pub archive_bytes: u64,
+}

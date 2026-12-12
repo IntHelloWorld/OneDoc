@@ -63,14 +63,9 @@ fn unreferenced_ephemeral_bookmarks_stripped_identically_and_cross_boundary_allo
             ("word/_rels/document.xml.rels", doc_rels),
         ],
     );
-    let shell = sanitize_source_word_bytes_with_mode(
-        &bytes,
-        SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: 1,
-            end_child_idx_exclusive: 2,
-        },
-    )
-    .expect("unreferenced _GoBack/_Hlk* across boundaries must be allowed and pruned");
+    let shell =
+        sanitize_source_word_bytes_with_mode(&bytes, SlotExtractionRequest::user_range(1, 2))
+            .expect("unreferenced _GoBack/_Hlk* across boundaries must be allowed and pruned");
 
     assert!(!shell.prefix_xml.contains("_GoBack"));
     assert!(!shell.prefix_xml.contains("bookmarkStart"));
@@ -91,15 +86,11 @@ fn referenced_ephemeral_bookmarks_rejected_across_boundaries_and_kept_in_story()
     let cross_doc = wrap_document(
         r#"<w:p><w:r><w:t>P</w:t></w:r><w:bookmarkStart w:id="5" w:name="_GoBack"/></w:p><w:p><w:r><w:t>Slot</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="_goback"><w:r><w:t>Link</w:t></w:r></w:hyperlink></w:p>"#,
     );
-    let err = extract_body_regions_with_stories(
-        &cross_doc,
-        SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: 1,
-            end_child_idx_exclusive: 2,
-        },
-        &[],
-    )
-    .expect_err("w:hyperlink/@w:anchor (case-insensitive) referencing _GoBack must reject cut");
+    let err =
+        extract_body_regions_with_stories(&cross_doc, SlotExtractionRequest::user_range(1, 2), &[])
+            .expect_err(
+                "w:hyperlink/@w:anchor (case-insensitive) referencing _GoBack must reject cut",
+            );
     assert!(err.contains("_GoBack"));
 
     // REF / PAGEREF / HYPERLINK \l in header must reject cross-boundary _Hlk* too.
@@ -113,10 +104,7 @@ fn referenced_ephemeral_bookmarks_rejected_across_boundaries_and_kept_in_story()
     ] {
         extract_body_regions_with_stories(
             &cross_hlk,
-            SlotExtractionRequest::UserTopLevelRange {
-                start_child_idx: 1,
-                end_child_idx_exclusive: 2,
-            },
+            SlotExtractionRequest::user_range(1, 2),
             &[story_ref],
         )
         .expect_err("referenced _Hlk123 across kept story must reject cross-boundary cut");
@@ -128,10 +116,7 @@ fn referenced_ephemeral_bookmarks_rejected_across_boundaries_and_kept_in_story()
     );
     extract_body_regions_with_stories(
         &cross_uncertain,
-        SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: 1,
-            end_child_idx_exclusive: 2,
-        },
+        SlotExtractionRequest::user_range(1, 2),
         &[r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>REF something</w:instrText></w:r></w:p>"#],
     )
     .expect_err("unclosed complex field must block ephemeral bookmark cross-boundary cut");
@@ -143,10 +128,7 @@ fn referenced_ephemeral_bookmarks_rejected_across_boundaries_and_kept_in_story()
     let collision_bytes = build_zip_docx(&collision_doc, &[]);
     let collision_shell = sanitize_source_word_bytes_with_mode(
         &collision_bytes,
-        SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: 1,
-            end_child_idx_exclusive: 2,
-        },
+        SlotExtractionRequest::user_range(1, 2),
     )
     .unwrap();
     assert!(collision_shell.prefix_xml.contains("KeepMe"));

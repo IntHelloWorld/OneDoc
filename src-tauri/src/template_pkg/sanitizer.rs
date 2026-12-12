@@ -4,6 +4,10 @@ use super::body_sanitize::{
 };
 use super::bookmark_prune::compute_prunable_bookmark_ids_for_xml;
 use super::field_markers::scan_template_fields;
+use super::rels_prune::{
+    collect_doc_hf_ref_rids, filter_doc_rels_and_collect_pruned_hf, filter_part_rels,
+    DocRelPrunePlan,
+};
 use super::xml_doc_parts::{
     collect_hf_rel_targets, is_word_footer_part_path, is_word_header_part_path,
     is_word_hf_part_path, sanitize_font_table_xml,
@@ -273,35 +277,6 @@ fn sanitize_rels_xml(
     Ok(out)
 }
 
-fn filter_surviving_rels(
-    rels: Vec<SanitizedRel>,
-    referenced_rids: &HashSet<String>,
-    rel_media_paths: &HashMap<String, String>,
-    used_media_paths: &mut HashSet<String>,
-    prune_unreferenced_images: bool,
-) -> Vec<SanitizedRel> {
-    let mut out = Vec::with_capacity(rels.len());
-    for rel in rels {
-        let lower_t = rel.rel_type.to_ascii_lowercase();
-        if lower_t.ends_with("/customxml") {
-            continue;
-        }
-        if lower_t.ends_with("/hyperlink") && !referenced_rids.contains(&rel.id) {
-            continue;
-        }
-        if lower_t.ends_with("/image") {
-            if prune_unreferenced_images && !referenced_rids.contains(&rel.id) {
-                continue;
-            }
-            if let Some(path) = rel_media_paths.get(&rel.id) {
-                used_media_paths.insert(path.clone());
-            }
-        }
-        out.push(rel);
-    }
-    out
-}
-
 pub fn sanitize_dotx_file(path: &Path) -> Result<SanitizedDotxShell, String> {
     let ext_lower = path
         .extension()
@@ -444,6 +419,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         .ok_or_else(|| "无效模板：缺少 word/document.xml".to_string())?;
     let doc_xml = std::str::from_utf8(doc_bytes)
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
+    let (orig_hdr_rids, orig_ftr_rids) = collect_doc_hf_ref_rids(doc_xml);
 
     let (rel_hdr_paths, rel_ftr_paths) = match entry_map.get("word/_rels/document.xml.rels") {
         Some(raw) => std::str::from_utf8(raw)
@@ -651,13 +627,19 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         &slot_sect_pr_xml,
         &doc_and_body_xmlns,
     ));
-    let raw_doc_rels = filter_surviving_rels(
+    let doc_rel_outcome = filter_doc_rels_and_collect_pruned_hf(
         doc_rels_parsed.safe_rels,
-        &doc_referenced_rids,
+        &DocRelPrunePlan {
+            referenced_rids: &doc_referenced_rids,
+            orig_hdr_rids: &orig_hdr_rids,
+            orig_ftr_rids: &orig_ftr_rids,
+        },
         &doc_rels_parsed.rel_media_paths,
         &mut used_media_paths,
-        true,
     );
+    let raw_doc_rels = doc_rel_outcome.surviving_rels;
+    let pruned_hdr_paths = doc_rel_outcome.pruned_hdr_paths;
+    let pruned_ftr_paths = doc_rel_outcome.pruned_ftr_paths;
     let doc_rels = super::package::canonicalize_shell_doc_rels(
         &raw_doc_rels,
         styles_xml.is_some(),
@@ -674,7 +656,10 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     for (path, data) in &entry_map {
         let is_hdr = is_word_header_part_path(path) || rel_hdr_paths.contains(path);
         let is_ftr = !is_hdr && (is_word_footer_part_path(path) || rel_ftr_paths.contains(path));
-        if !is_hdr && !is_ftr {
+        if (!is_hdr && !is_ftr)
+            || (is_hdr && pruned_hdr_paths.contains(path))
+            || (is_ftr && pruned_ftr_paths.contains(path))
+        {
             continue;
         }
         let xml = std::str::from_utf8(data).map_err(|_| format!("{path} 不是合法 UTF-8"))?;
@@ -713,12 +698,12 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         };
         let clean_hf = sanitize_story_xml(xml, &hf_ctx, &mut warnings, &mut diagnostics)?;
         let part_referenced_rids = collect_referenced_rids_ns(&clean_hf, &[]);
-        let kept_part_rels = filter_surviving_rels(
+        let kept_part_rels = filter_part_rels(
             parsed_part_rels.safe_rels,
             &part_referenced_rids,
             &parsed_part_rels.rel_media_paths,
             &mut used_media_paths,
-            false,
+            true,
         );
         if !kept_part_rels.is_empty() {
             part_rels.insert(rels_zip_path, kept_part_rels);

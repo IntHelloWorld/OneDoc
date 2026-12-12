@@ -2,7 +2,7 @@ use super::bookmark_prune::{
     compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories, BookmarkRefScan,
 };
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
-use crate::models::{TemplateSlotKind, TemplateSlotMeta};
+use crate::models::{BodyChildRange, TemplateSlotKind, TemplateSlotMeta};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashSet;
@@ -10,15 +10,26 @@ use std::io::Cursor;
 
 const DEFAULT_SECT_PR: &str = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1800\" w:bottom=\"1440\" w:left=\"1800\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/><w:docGrid w:linePitch=\"312\"/></w:sectPr>";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotExtractionRequest {
     AutoCompat,
     AutoStrict,
     UserTopLevelRange {
         start_child_idx: usize,
         end_child_idx_exclusive: usize,
+        excluded_ranges: Vec<BodyChildRange>,
     },
     StyleOnly,
+}
+
+impl SlotExtractionRequest {
+    pub fn user_range(start_child_idx: usize, end_child_idx_exclusive: usize) -> Self {
+        Self::UserTopLevelRange {
+            start_child_idx,
+            end_child_idx_exclusive,
+            excluded_ranges: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +53,7 @@ enum BodyZone {
     Prefix,
     Slot,
     Suffix,
+    Excluded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,7 +474,8 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
 mod body_flow;
 pub(super) use body_flow::parse_raw_body_children;
 use body_flow::{
-    detect_prefix_flow, detect_suffix_flow, style_only_regions, validate_zone_boundaries,
+    build_prefix_zone, build_suffix_zone, detect_prefix_flow, detect_suffix_flow,
+    propagate_hf_into_sect_pr, style_only_regions, validate_zone_boundaries,
 };
 
 pub(super) fn inspect_raw_body_child(
@@ -529,17 +542,39 @@ pub fn extract_body_regions_with_stories(
         })
         .collect();
 
-    let (slot_start, slot_end, kind) = match mode {
+    let (slot_start, slot_end, kind, is_excluded) = match mode {
         SlotExtractionRequest::StyleOnly => unreachable!(),
         SlotExtractionRequest::UserTopLevelRange {
             start_child_idx,
             end_child_idx_exclusive,
+            excluded_ranges,
         } => {
             if start_child_idx >= end_child_idx_exclusive || end_child_idx_exclusive > infos.len() {
                 return Err(format!(
                     "插槽选区范围无效：[{start_child_idx}, {end_child_idx_exclusive}) 超出顶层子元素数量 {}",
                     infos.len()
                 ));
+            }
+            let mut excluded = vec![false; infos.len()];
+            for r in &excluded_ranges {
+                if r.start_child_idx >= r.end_child_idx_exclusive
+                    || r.end_child_idx_exclusive > infos.len()
+                {
+                    return Err(format!(
+                        "排除选区范围无效：[{}, {}) 超出顶层子元素数量 {}",
+                        r.start_child_idx,
+                        r.end_child_idx_exclusive,
+                        infos.len()
+                    ));
+                }
+                if r.start_child_idx < end_child_idx_exclusive
+                    && start_child_idx < r.end_child_idx_exclusive
+                {
+                    return Err("当前版本支持单一连续正文区，多正文区将在后续版本开放".to_string());
+                }
+                for flag in &mut excluded[r.start_child_idx..r.end_child_idx_exclusive] {
+                    *flag = true;
+                }
             }
             if slot_hits
                 .iter()
@@ -551,6 +586,7 @@ pub fn extract_body_regions_with_stories(
                 start_child_idx,
                 end_child_idx_exclusive,
                 TemplateSlotKind::UserSelectedRange,
+                excluded,
             )
         }
         SlotExtractionRequest::AutoCompat | SlotExtractionRequest::AutoStrict => {
@@ -561,7 +597,7 @@ pub fn extract_body_regions_with_stories(
                 ));
             }
             if let Some(&(idx, kind)) = slot_hits.first() {
-                (idx, idx + 1, kind)
+                (idx, idx + 1, kind, vec![false; infos.len()])
             } else {
                 let any_non_empty = infos.iter().any(|c| c.has_non_empty_content);
                 if mode == SlotExtractionRequest::AutoStrict && any_non_empty {
@@ -582,14 +618,26 @@ pub fn extract_body_regions_with_stories(
         }
     };
 
-    let prefix_xml: String = infos[..slot_start]
+    let prefix_out = build_prefix_zone(&infos, slot_start, &is_excluded);
+    let slot_had_inline_sect_pr = infos[slot_start..slot_end]
         .iter()
-        .map(|c| c.raw_xml.as_str())
-        .collect();
-    let suffix_xml: String = infos[slot_end..]
-        .iter()
-        .map(|c| c.raw_xml.as_str())
-        .collect();
+        .any(|c| !c.inline_sect_prs.is_empty());
+    let suffix_pending_hf = if slot_had_inline_sect_pr {
+        Vec::new()
+    } else {
+        prefix_out.pending_hf_sources.clone()
+    };
+    let suffix_out = build_suffix_zone(
+        &infos,
+        slot_end,
+        &is_excluded,
+        slot_had_inline_sect_pr,
+        suffix_pending_hf,
+        trailing_sect_pr_xml.clone(),
+    );
+    let prefix_xml = prefix_out.prefix_xml;
+    let suffix_xml = suffix_out.suffix_xml;
+    let trailing_sect_pr_xml = suffix_out.trailing_sect_pr_xml;
 
     let kept_stories = std::iter::once(prefix_xml.as_str())
         .chain(std::iter::once(suffix_xml.as_str()))
@@ -607,20 +655,21 @@ pub fn extract_body_regions_with_stories(
         &bookmark_ref_scan,
     );
 
-    let (removed_body_bookmarks, surviving_bookmarks) =
-        validate_zone_boundaries(&infos, slot_start, slot_end, &prunable_doc_bookmarks)?;
+    let (removed_body_bookmarks, surviving_bookmarks) = validate_zone_boundaries(
+        &infos,
+        slot_start,
+        slot_end,
+        &is_excluded,
+        &prunable_doc_bookmarks,
+    )?;
 
-    let slot_section_index: usize = infos[..slot_start]
-        .iter()
-        .map(|c| c.inline_sect_prs.len())
-        .sum();
-    let slot_had_inline_sect_pr = infos[slot_start..slot_end]
-        .iter()
-        .any(|c| !c.inline_sect_prs.is_empty());
-    let slot_sect_pr_xml = infos[slot_start..]
+    let slot_section_index = prefix_out.section_count;
+    let raw_slot_sect_pr = infos[slot_start..]
         .iter()
         .find_map(|c| c.inline_sect_prs.first().cloned())
         .unwrap_or_else(|| trailing_sect_pr_xml.clone());
+    let slot_sect_pr_xml =
+        propagate_hf_into_sect_pr(&raw_slot_sect_pr, &prefix_out.pending_hf_sources);
 
     Ok(ExtractedBodyRegions {
         doc_root_attrs,
@@ -632,10 +681,23 @@ pub fn extract_body_regions_with_stories(
         slot_had_inline_sect_pr,
         slot_meta: TemplateSlotMeta {
             kind,
-            prefix_flow: detect_prefix_flow(&infos, slot_start, &slot_sect_pr_xml),
-            suffix_flow: detect_suffix_flow(&infos, slot_start, slot_end, &trailing_sect_pr_xml),
-            has_prefix: slot_start > 0,
-            has_suffix: slot_end < infos.len(),
+            prefix_flow: detect_prefix_flow(
+                &infos,
+                slot_start,
+                &is_excluded,
+                prefix_out.effective_last_sect_pr.as_deref(),
+                &slot_sect_pr_xml,
+            ),
+            suffix_flow: detect_suffix_flow(
+                &infos,
+                slot_start,
+                slot_end,
+                &is_excluded,
+                suffix_out.first_break_sect_pr.as_deref(),
+                &trailing_sect_pr_xml,
+            ),
+            has_prefix: prefix_out.has_prefix,
+            has_suffix: suffix_out.has_suffix,
             slot_section_index,
         },
         removed_body_bookmarks,
