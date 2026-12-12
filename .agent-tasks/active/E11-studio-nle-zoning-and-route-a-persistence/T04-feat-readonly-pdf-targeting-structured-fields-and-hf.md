@@ -47,24 +47,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试 `field_rewriter_tests.rs` 通过：分节页眉页脚适用范围与链接上节（`linkToPrevious`）解析正确、`headerFooterLock` 写保护拒绝越权、不可信单元格映射显式降级整表粒度标记。
-- [ ] 前端测试 `studioFixedZoneFields.test.tsx` 通过：A 栏禁用文本选区且点击 `odp<n>` 准确高亮右侧段落/整表、三层视觉态渲染与状态流转、页眉页脚范围明示、全局字段清单聚合跳转与新建键联想。
-- [ ] `npm run verify` 全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验 A 栏 PDF 无法文本拖选仅点击定位右侧段落、表格整表降级选择、三层视觉态切换、第 2 节页眉字段标定及与封面同名字段在全局清单汇总跳转、零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T04/`。
+- [x] Rust 测试 `field_rewriter_tests.rs` 通过：分节页眉页脚适用范围与链接上节（`linkToPrevious`）解析正确、`headerFooterLock` 写保护拒绝越权、不可信单元格映射显式降级整表粒度标记。
+- [x] 前端测试 `studioFixedZoneFields.test.tsx`、`studioReadonlyPdfAndGlobalFields.test.tsx` 及 `studioPaneAOverlayTargeting.test.tsx` 通过：A 栏禁用文本选区且点击 `odp<n>` 准确高亮右侧段落/整表（透传裁切条背景并对齐 DOM 页框）、三层视觉态渲染与状态流转、页眉页脚范围明示、全局字段清单聚合跳转与新建键联想。
+- [x] `npm run verify` 全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验 A 栏 PDF 无法文本拖选仅点击自然中点定位右侧段落、表格整表降级选择、三层视觉态切换、第 2 节页眉字段标定及与封面同名字段在全局清单汇总跳转、`headerFooterLock` 锁保护、零 console/IPC 错误），产物存于 `.agent-acceptance/2026-12-12-E11-T04/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`coordinator / 1a01eef7-ca02-4834-a050-062487b31227 (worker: t04-pdf-hf-fields)`
+- **Claimant / Session**：`- (DONE)`
 - **Claimed At**：`2026-12-13T01:02:00+08:00`
-- **Branch / Base SHA / Worktree**：`task/E11-T04-readonly-pdf-and-hf-fields / e7eab74 / swarm share`
-- **Modified / Uncommitted**：`In-flight on swarm share workspace`
-- **Last Green Command**：`npm run verify (baseline d90da9f + chore(tasks) e7eab74)`
+- **Branch / Base SHA / Worktree**：`main (landed 111eab5 from task/E11-T04-readonly-pdf-and-hf-fields) / 9a0e7f4 -> 111eab5`
+- **Modified / Uncommitted**：`-`
+- **Last Green Command**：`npm run verify (111eab5) + Tier 1 WebView2 CDP (.agent-acceptance/2026-12-12-E11-T04/) + npm run check:docs`
 - **Blocker**：`-`
-- **Next First Action**：`t04-pdf-hf-fields` implementing Pane A `disableTextSelection` + `odp<n>` paragraph/table-fallback targeting, 3-state structured field UI, per-section H&F scope + `headerFooterLock` (`hf_sections.rs`), and `GlobalFieldsInventoryView.tsx`.
-- **Decisions**：A 栏严禁启用 PDF 文本选区；同行重复空位或不确定单元格映射宁可高亮整表让用户点选，绝不猜测。
+- **Next First Action**：`Landed on main; ready for Wave 4 Epic-wide Tier 2 acceptance.`
+- **Decisions**：A 栏严禁启用 PDF 文本选区；同行重复空位或不确定单元格映射降级高亮整表与 `fz-table-fallback-picker`；`StudioSourceZoningOverlay` 裁切线非交互区域通过 `selectTargetAtClientPoint` 透传底层 PDF 定位并按 `.page` DOM 几何对齐。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E11-T04` 规格。
+- `2026-12-13`：由 `t04-pdf-hf-fields` 交付并变基至 `main` (`9a0e7f4`) 之上，根据 `@reviewer` 意见完善真实 Word 包装 `mc:AlternateContent` 文本框与非文本框锁判断（`hf_lock.rs`）及模板切换瞬态复位（`useStudioFixedZoneFields.ts`），并根据实测 CDP 反馈修复 `StudioSourceZoningOverlay` 裁切线遮挡 A 栏点击与跨页偏移（`111eab5`）；`@reviewer` 复审 PASS，主工作区 `npm run verify`（261 unit + 20 Golden、68 FE / 405 tests、`INV-1..8`）与 **Tier 1** 实时 WebView2 CDP 自然中点点击验收全绿，快进合并落入 `main`（`111eab5`）。
