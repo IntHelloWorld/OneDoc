@@ -41,24 +41,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试通过：构造含敏感正文段落、剔除页与大图片的 `.docx`，经路线 A 保存/导出后二进制解压遍历所有 XML/media，断言零正文样本与零剔除文本、媒体数量与 `8 MiB / 64 文件` 预算估算准确、4 套内置脱敏范文可无错加载并在另存后不带入正文。
-- [ ] IPC 契约测试与 `INV-1`–`INV-8` 全绿（Zero-`null` `Option<T>`、命令数量一致、`ADR-0011` 与 `STYLE_AND_OOXML.md` 同步更新路线 A 语义）。
-- [ ] `npm run verify` 全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验导入大图范文提前预警、浏览内置模板呈现统一 A|B 双栏、保存后重开为净版单 B 态，零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T01/`。
+- [x] Rust 测试通过：构造含敏感正文段落、剔除页与大图片的 `.docx`，经路线 A 保存/导出后二进制解压遍历所有 XML/media，断言零正文样本与零剔除文本、媒体数量与 `8 MiB / 64 文件` 预算估算准确、4 套内置脱敏范文可无错加载并在另存后不带入正文。
+- [x] IPC 契约测试与 `INV-1`–`INV-8` 全绿（Zero-`null` `Option<T>`、命令数量一致、`ADR-0011` 与 `STYLE_AND_OOXML.md` 同步更新路线 A 语义）。
+- [x] `npm run verify` 全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验导入大图范文提前预警、浏览内置模板呈现统一 A|B 双栏、保存后重开为净版单 B 态，零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T01/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`Done (96b6fb8)`
+- **Claimed At**：`2026-12-12T22:48:00+08:00`
+- **Branch / Base SHA / Worktree**：`main (merged --ff-only at 96b6fb8)`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify` (exit 0) + Tier 1 live WebView2 CDP acceptance (`.agent-acceptance/2026-12-12-E11-T01/`, exit 0)
 - **Blocker**：`-`
-- **Next First Action**：待 `E10` 归档/合入后切出 `task/E11-T01-route-a-net-trim`，先审阅 `src-tauri/src/template_pkg/{package.rs,sanitizer.rs,body_sanitize.rs}` 与 `ADR-0011` 中关于 `.odtpl` 包内容的条款。
-- **Decisions**：彻底执行路线 A（不设“发布版 vs 工程包”双格式，永不保存源基座）；净版预算在导入及划区时前置预警。
+- **Next First Action**：Proceed to `E11-T02`.
+- **Decisions**：彻底执行路线 A（不设“发布版 vs 工程包”双格式，永不保存源基座）；净版预算在导入及划区时前置预警；4 套内置官方脱敏范文统一走 `StudioDualComparePane` A|B 剪辑流程，保存后立即转入净版单 B 态。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E11-T01` 规格。
+- `2026-12-12`：`t01-route-a` 完成实现（`5b9df6a`、`994318a`）并修复 `@reviewer` 指出的后缀 `sectPr`/页眉页脚继承、内置导出泄露审计及会话切换残留问题（`96b6fb8`），`@reviewer` 复核 PASS；主检出 `npm run verify` 全绿（625 文件 `check:file-size` PASS、63 条 Tauri IPC 与 `INV-1..8` PASS、249 Rust 单测 + 20 Golden 全绿）；**Tier 1** WebView2 CDP 实跑验收 PASS（产物 `.agent-acceptance/2026-12-12-E11-T01/`：路线 A 保存 `.dotx` 零正文/剔除句泄露、`gov-gbt9704` 内置范文统一 A|B 另存转净版单 B、`>64` 条目预算超限拦截与 `>=75%` 预警横幅均实测通过，运行期 console/page/network errors = `0`）；`--ff-only` 合入 `main` 并清理任务分支。
