@@ -4,7 +4,10 @@ use crate::models::{
     DotxTemplateEntry, TemplateFieldDef, TemplateFieldModification, TemplateFieldSchemaDiff,
     TemplateReloadDiff, TemplateSlotKind, TextStyleSpec,
 };
-use crate::template_pkg::{compute_template_revision, sanitize_dotx_bytes, SanitizedDotxShell};
+use crate::template_pkg::{
+    classify_fixed_zone_reload_fields, compute_template_revision, sanitize_dotx_bytes,
+    SanitizedDotxShell,
+};
 
 fn strip_volatile_xml_attrs(xml: &str) -> String {
     let mut out = String::with_capacity(xml.len());
@@ -244,6 +247,8 @@ pub fn compute_template_reload_diff(
         candidate_entry.fields.as_deref().unwrap_or(&[]),
         current_doc_fields,
     );
+    let fixed_zone_field_diff =
+        classify_fixed_zone_reload_fields(&base_shell, &cand_shell, current_doc_fields)?;
 
     let skeleton_changed = base_entry.skeleton != candidate_entry.skeleton;
     let snippets_changed = base_entry.snippets != candidate_entry.snippets;
@@ -309,6 +314,7 @@ pub fn compute_template_reload_diff(
         style_changed,
         style_diff_summary,
         field_diff,
+        fixed_zone_field_diff: Some(fixed_zone_field_diff),
         skeleton_changed,
         snippets_changed,
         warnings,

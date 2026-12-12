@@ -326,6 +326,37 @@ export interface TemplateFieldSchemaDiff {
   affectedFilledKeys: string[];
 }
 
+export type FixedZoneReloadFieldStatus =
+  | "matched"
+  | "needsRelocation"
+  | "invalidated";
+
+export interface FixedZoneReloadFieldItem {
+  key: string;
+  label: string;
+  status: FixedZoneReloadFieldStatus;
+  part: string;
+  zone: string;
+  paraIndex: number;
+  beforeContext: string;
+  afterContext: string;
+  basePart?: string;
+  baseParaIndex?: number;
+  baseBeforeContext?: string;
+  baseAfterContext?: string;
+  clueSummary: string;
+  hint?: string;
+  affectedFilled: boolean;
+}
+
+export interface FixedZoneReloadFieldDiffReport {
+  matched: FixedZoneReloadFieldItem[];
+  needsRelocation: FixedZoneReloadFieldItem[];
+  invalidated: FixedZoneReloadFieldItem[];
+  addedKeys?: string[];
+  summary: string;
+}
+
 export interface TemplateReloadDiff {
   sessionId: string;
   candidateToken: string;
@@ -345,6 +376,7 @@ export interface TemplateReloadDiff {
   styleChanged: boolean;
   styleDiffSummary: string[];
   fieldDiff: TemplateFieldSchemaDiff;
+  fixedZoneFieldDiff?: FixedZoneReloadFieldDiffReport;
   skeletonChanged: boolean;
   snippetsChanged: boolean;
   warnings: string[];

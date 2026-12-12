@@ -431,6 +431,8 @@ pub struct TemplateReloadDiff {
     pub style_changed: bool,
     pub style_diff_summary: Vec<String>,
     pub field_diff: TemplateFieldSchemaDiff,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_zone_field_diff: Option<super::FixedZoneReloadFieldDiffReport>,
     pub skeleton_changed: bool,
     pub snippets_changed: bool,
     pub warnings: Vec<String>,

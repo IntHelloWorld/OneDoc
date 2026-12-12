@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AttachExemplarAlignRequest,
+  AttachExemplarAlignmentReport,
   DocxBodyStructureReport,
   OpenStudioDraftSessionRequest,
   RenderStudioDraftPdfRequest,
@@ -181,5 +183,41 @@ export async function prepareBuiltinExemplarDocx(
 ): Promise<BuiltinExemplarInfo> {
   return invoke<BuiltinExemplarInfo>("prepare_builtin_exemplar_docx", {
     presetId,
+  });
+}
+
+function cleanAttachExemplarAlignRequest(
+  request: AttachExemplarAlignRequest
+): AttachExemplarAlignRequest {
+  const clean: AttachExemplarAlignRequest = {
+    sourceFilePath: request.sourceFilePath,
+  };
+  if (request.templateId !== undefined) clean.templateId = request.templateId;
+  if (request.expectedShellHash !== undefined) {
+    clean.expectedShellHash = request.expectedShellHash;
+  }
+  if (request.currentDraft !== undefined) {
+    clean.currentDraft = request.currentDraft;
+  }
+  if (
+    request.manualOverridePointers !== undefined &&
+    request.manualOverridePointers.length > 0
+  ) {
+    clean.manualOverridePointers = request.manualOverridePointers;
+  }
+  if (
+    request.existingFieldKeys !== undefined &&
+    request.existingFieldKeys.length > 0
+  ) {
+    clean.existingFieldKeys = request.existingFieldKeys;
+  }
+  return clean;
+}
+
+export async function alignAttachedExemplar(
+  request: AttachExemplarAlignRequest
+): Promise<AttachExemplarAlignmentReport> {
+  return invoke<AttachExemplarAlignmentReport>("align_attached_exemplar", {
+    request: cleanAttachExemplarAlignRequest(request),
   });
 }

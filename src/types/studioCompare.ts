@@ -164,3 +164,47 @@ export interface DocxBodyStructureReport {
   containsToc?: boolean;
   warnings: string[];
 }
+
+export type AttachAlignStatus = "aligned" | "partial" | "divergent";
+
+export interface AttachExemplarAlignRequest {
+  sourceFilePath: string;
+  templateId?: string;
+  expectedShellHash?: string;
+  currentDraft?: StyleProfile;
+  manualOverridePointers?: string[];
+  existingFieldKeys?: string[];
+}
+
+export interface AttachAlignFieldItem {
+  key: string;
+  label: string;
+  status: "matched" | "unmatched_in_source" | "added_in_source" | string;
+  savedPart?: string;
+  sourceAnchorId?: string;
+  detail: string;
+}
+
+export interface AttachAlignReviewItem {
+  kind: "fixed_zone" | "field" | "header_footer" | "slot_mode" | string;
+  label: string;
+  detail: string;
+  anchorBlockId?: string;
+}
+
+export interface AttachExemplarAlignmentReport {
+  status: AttachAlignStatus;
+  summary: string;
+  shellHashMatched: boolean;
+  savedShellHash?: string;
+  alignedShellHash?: string;
+  preservedOverrideCount: number;
+  preservedOverridePointers?: string[];
+  preservedFieldKeys?: string[];
+  unmatchedFieldKeys?: string[];
+  fieldItems?: AttachAlignFieldItem[];
+  reviewItems?: AttachAlignReviewItem[];
+  suggestedZoneSelection?: StudioZoneSelection;
+  reconciledProfile?: StyleProfile;
+  structureReport?: DocxBodyStructureReport;
+}

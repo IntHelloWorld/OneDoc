@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type {
+  AttachExemplarAlignRequest,
+  AttachExemplarAlignmentReport,
   DocxBodyStructureReport,
   DocxCutBoundary,
 } from "../../src/types/studioCompare";
 import type {
   BuiltinExemplarInfo,
+  FixedZoneReloadFieldDiffReport,
   OdtplNetBudgetReport,
   OdtplNetBudgetRequest,
   StudioZoneSelection,
@@ -173,5 +176,105 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
       warnings: [],
     };
     assertNoNullValues(report, "DocxBodyStructureReport(E11-T02)");
+  });
+
+  it("validates E11-T03 AttachExemplarAlignmentReport and FixedZoneReloadFieldDiffReport zero-null contracts", () => {
+    const alignReq: AttachExemplarAlignRequest = {
+      sourceFilePath: "C:\\ref\\exemplar.docx",
+      templateId: "tpl-saved-1",
+      expectedShellHash: "hash-saved-1",
+      manualOverridePointers: ["/typography/h1/sizePt"],
+      existingFieldKeys: ["doc_no"],
+    };
+    const alignReport: AttachExemplarAlignmentReport = {
+      status: "partial",
+      summary: "已保留既有手调与字段，请核对差异项",
+      shellHashMatched: false,
+      savedShellHash: "hash-saved-1",
+      alignedShellHash: "hash-aligned-1",
+      preservedOverrideCount: 1,
+      preservedOverridePointers: ["/typography/h1/sizePt"],
+      preservedFieldKeys: ["doc_no"],
+      unmatchedFieldKeys: ["signer"],
+      fieldItems: [
+        {
+          key: "doc_no",
+          label: "文号",
+          status: "matched",
+          savedPart: "prefix",
+          sourceAnchorId: "odp0",
+          detail: "对齐",
+        },
+      ],
+      reviewItems: [
+        {
+          kind: "field_missing_in_exemplar",
+          label: "字段 {{signer}} 需核对",
+          detail: "参考范文中未检测到同名占位符",
+        },
+      ],
+      suggestedZoneSelection: {
+        mode: "userTopLevelRange",
+        startChildIdx: 2,
+        endChildIdxExclusive: 5,
+      },
+    };
+    const reloadFieldDiff: FixedZoneReloadFieldDiffReport = {
+      matched: [
+        {
+          key: "doc_no",
+          label: "文号",
+          status: "matched",
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 0,
+          beforeContext: "红头文件",
+          afterContext: "",
+          clueSummary: "位于前置固定区第 1 段，位置与上下文一致",
+          affectedFilled: false,
+        },
+      ],
+      needsRelocation: [
+        {
+          key: "org",
+          label: "机关",
+          status: "needsRelocation",
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 2,
+          beforeContext: "主办单位：",
+          afterContext: "专班",
+          basePart: "prefix",
+          baseParaIndex: 1,
+          clueSummary: "位置或上下文变化，请点击定位核对",
+          hint: "点击定位核对",
+          affectedFilled: false,
+        },
+      ],
+      invalidated: [
+        {
+          key: "signer",
+          label: "签发",
+          status: "invalidated",
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 3,
+          beforeContext: "签发：",
+          afterContext: "",
+          clueSummary: "字段标记已移除",
+          hint: "请在固定区补标",
+          affectedFilled: true,
+        },
+      ],
+      addedKeys: ["extra_note"],
+      summary: "仍匹配 1 个，需重定位 1 个，已失效 1 个",
+    };
+
+    assertNoNullValues(alignReq, "AttachExemplarAlignRequest(E11-T03)");
+    assertNoNullValues(alignReport, "AttachExemplarAlignmentReport(E11-T03)");
+    assertNoNullValues(
+      reloadFieldDiff,
+      "FixedZoneReloadFieldDiffReport(E11-T03)"
+    );
   });
 });

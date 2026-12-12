@@ -8,13 +8,14 @@ use ipc_builders::{
     golden_workspace_search_hits, golden_workspace_watch_status,
 };
 use onedoc_lib::models::{
-    BodyChildRange, DocBlock, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary,
-    DocxFieldSummary, DocxTocNotice, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit,
+    AttachAlignFieldItem, AttachAlignReviewItem, AttachExemplarAlignmentReport, BodyChildRange,
+    DocBlock, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary, DocxFieldSummary,
+    DocxTocNotice, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit,
     ExemplarRoleSlotSummary, ExemplarSourceStyleCard, ExemplarStylePool, ExtractedStyleResult,
-    FieldCacheHints, FileTreeNode, OdSaveResult, RoleStyleClaimAssignment, StudioZoneSelection,
-    StyleClaimApplyMode, StyleClaimApplyRequest, StyleClaimApplyResult, StyleClaimPlan,
-    StyleClaimPlanRequest, StyleClaimRolePlanItem, StyleClaimSubmission, StyleProfile,
-    WorkspaceFileContent,
+    FieldCacheHints, FileTreeNode, FixedZoneReloadFieldDiffReport, FixedZoneReloadFieldItem,
+    OdSaveResult, RoleStyleClaimAssignment, StudioZoneSelection, StyleClaimApplyMode,
+    StyleClaimApplyRequest, StyleClaimApplyResult, StyleClaimPlan, StyleClaimPlanRequest,
+    StyleClaimRolePlanItem, StyleClaimSubmission, StyleProfile, WorkspaceFileContent,
 };
 use onedoc_lib::pi_sidecar::PiSidecarExitEvent;
 use onedoc_lib::recovery::RecoveryDraft;
@@ -712,4 +713,68 @@ fn test_g1_e10_t03_style_pool_and_claim_dtos_zero_null_roundtrip() {
         serde_json::from_value::<StudioZoneSelection>(zone_val).unwrap(),
         zone_sel
     );
+
+    let align_report = AttachExemplarAlignmentReport {
+        status: "partial".to_string(),
+        summary: "已保留既有手调与字段，请核对差异项".to_string(),
+        shell_hash_matched: false,
+        saved_shell_hash: Some("hash-a".to_string()),
+        aligned_shell_hash: None,
+        preserved_override_count: 1,
+        preserved_override_pointers: vec!["/typography/body/sizePt".to_string()],
+        preserved_field_keys: vec!["doc_no".to_string()],
+        unmatched_field_keys: vec![],
+        field_items: vec![AttachAlignFieldItem {
+            key: "doc_no".to_string(),
+            label: "文号".to_string(),
+            status: "matched".to_string(),
+            saved_part: Some("prefix".to_string()),
+            source_anchor_id: None,
+            detail: "对齐".to_string(),
+        }],
+        review_items: vec![AttachAlignReviewItem {
+            kind: "zone_boundary_diff".to_string(),
+            label: "边界变化".to_string(),
+            detail: "请核对".to_string(),
+            anchor_block_id: None,
+        }],
+        suggested_zone_selection: Some(zone_sel.clone()),
+        reconciled_profile: None,
+        structure_report: None,
+    };
+    let align_val = serde_json::to_value(&align_report).unwrap();
+    assert_value_no_nulls(&align_val, "AttachExemplarAlignmentReport");
+    assert!(align_val.get("alignedShellHash").is_none());
+    assert!(align_val.get("unmatchedFieldKeys").is_none());
+    assert!(align_val.get("reconciledProfile").is_none());
+
+    let reload_diff = FixedZoneReloadFieldDiffReport {
+        matched: vec![FixedZoneReloadFieldItem {
+            key: "doc_no".to_string(),
+            label: "文号".to_string(),
+            status: "matched".to_string(),
+            part: "prefix".to_string(),
+            zone: "prefix".to_string(),
+            para_index: 0,
+            before_context: "文号：".to_string(),
+            after_context: "".to_string(),
+            base_part: None,
+            base_para_index: None,
+            base_before_context: None,
+            base_after_context: None,
+            clue_summary: "位置与上下文一致".to_string(),
+            hint: None,
+            affected_filled: false,
+        }],
+        needs_relocation: vec![],
+        invalidated: vec![],
+        added_keys: vec![],
+        summary: "已检测 1 个字段".to_string(),
+    };
+    let reload_val = serde_json::to_value(&reload_diff).unwrap();
+    assert_value_no_nulls(&reload_val, "FixedZoneReloadFieldDiffReport");
+    assert!(reload_val.get("addedKeys").is_none());
+    assert!(reload_val["matched"][0].get("hint").is_none());
+    let reload_rt: FixedZoneReloadFieldDiffReport = serde_json::from_value(reload_val).unwrap();
+    assert_eq!(reload_rt, reload_diff);
 }

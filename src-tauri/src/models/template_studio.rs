@@ -322,3 +322,107 @@ pub struct BuiltinExemplarInfo {
     pub title: String,
     pub archive_bytes: u64,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachExemplarAlignRequest {
+    pub source_file_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_shell_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_draft: Option<StyleProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_override_pointers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existing_field_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachAlignFieldItem {
+    pub key: String,
+    pub label: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_anchor_id: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachAlignReviewItem {
+    pub kind: String,
+    pub label: String,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachExemplarAlignmentReport {
+    pub status: String,
+    pub summary: String,
+    pub shell_hash_matched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_shell_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aligned_shell_hash: Option<String>,
+    pub preserved_override_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved_override_pointers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved_field_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmatched_field_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_items: Vec<AttachAlignFieldItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_items: Vec<AttachAlignReviewItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_zone_selection: Option<StudioZoneSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciled_profile: Option<StyleProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_report: Option<DocxBodyStructureReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedZoneReloadFieldItem {
+    pub key: String,
+    pub label: String,
+    pub status: String,
+    pub part: String,
+    pub zone: String,
+    pub para_index: usize,
+    pub before_context: String,
+    pub after_context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_para_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_before_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_after_context: Option<String>,
+    pub clue_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    pub affected_filled: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedZoneReloadFieldDiffReport {
+    pub matched: Vec<FixedZoneReloadFieldItem>,
+    pub needs_relocation: Vec<FixedZoneReloadFieldItem>,
+    pub invalidated: Vec<FixedZoneReloadFieldItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_keys: Vec<String>,
+    pub summary: String,
+}

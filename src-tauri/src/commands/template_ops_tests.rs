@@ -592,3 +592,136 @@ fn save_document_as_dotx_template_bakes_modified_styles_and_page_setup() {
     .unwrap();
     assert_eq!(refreshed.shell_refreshed, None);
 }
+
+#[test]
+fn test_edit_copy_reload_three_category_field_diff_and_zero_side_effect_cancel() {
+    let dir = TempTestDir::new("onedoc_tpl_ops_3cat_cancel");
+    let templates_dir = dir.path().join("templates");
+    let edit_dir = dir.path().join("template-edits");
+    let mgr = TemplateEditSessionManager::default();
+
+    let base_entry = write_minimal_source_dotx(&templates_dir, "三分类差分母版");
+    let first_session = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_entry.id,
+        None,
+        Some(&base_entry.shell_hash),
+        false,
+    )
+    .unwrap();
+    rewrite_docx_file(Path::new(&first_session.edit_copy_path), |name, bytes| {
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(bytes).unwrap();
+            let next = xml.replace(
+                "红头文件 {{doc_no}}",
+                "红头文件 {{doc_no}}</w:t></w:r></w:p><w:p><w:r><w:t>机关：{{org}}</w:t></w:r></w:p><w:p><w:r><w:t>签发：{{signer}}",
+            );
+            Some(next.into_bytes())
+        } else {
+            Some(bytes)
+        }
+    });
+    let base_diff =
+        reload_dotx_edit_copy_inner(&templates_dir, &mgr, &first_session.session_id, None).unwrap();
+    let base_multi = commit_dotx_upgrade_inner(
+        &templates_dir,
+        &mgr,
+        &first_session.session_id,
+        &base_diff.candidate_token,
+        &first_session.base_shell_hash,
+        first_session.base_template_revision.as_deref(),
+        true,
+    )
+    .unwrap();
+    let orig_bytes = template_pkg::load_dotx_bytes(&templates_dir, &base_multi.id)
+        .unwrap()
+        .unwrap();
+
+    let edit_session = export_dotx_edit_copy_inner(
+        &templates_dir,
+        &edit_dir,
+        &mgr,
+        &base_multi.id,
+        None,
+        Some(&base_multi.shell_hash),
+        false,
+    )
+    .unwrap();
+    let copy_path = PathBuf::from(&edit_session.edit_copy_path);
+    assert!(copy_path.is_file());
+
+    rewrite_docx_file(&copy_path, |name, bytes| {
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(bytes).unwrap();
+            let next = xml
+                .replace("机关：{{org}}", "新拟稿部门：{{org}} 专班")
+                .replace(
+                    "签发：{{signer}}",
+                    "签发：已手填定稿</w:t></w:r></w:p><w:p><w:r><w:t>追加 {{added_note}}",
+                );
+            Some(next.into_bytes())
+        } else {
+            Some(bytes)
+        }
+    });
+
+    let mut filled = std::collections::HashMap::new();
+    filled.insert("signer".to_string(), "王主任".to_string());
+    let diff = reload_dotx_edit_copy_inner(
+        &templates_dir,
+        &mgr,
+        &edit_session.session_id,
+        Some(&filled),
+    )
+    .unwrap();
+
+    let field_diff = diff
+        .fixed_zone_field_diff
+        .expect("reload diff should include 3-category fixed_zone_field_diff");
+    assert_eq!(
+        field_diff
+            .matched
+            .iter()
+            .map(|i| i.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["doc_no"]
+    );
+    assert_eq!(
+        field_diff
+            .needs_relocation
+            .iter()
+            .map(|i| i.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["org"]
+    );
+    assert_eq!(
+        field_diff
+            .invalidated
+            .iter()
+            .map(|i| i.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["signer"]
+    );
+    assert!(field_diff.invalidated[0].affected_filled);
+    assert_eq!(field_diff.added_keys, vec!["added_note"]);
+
+    // Reload inspection alone MUST NOT mutate on-disk saved .dotx
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_multi.id)
+            .unwrap()
+            .unwrap(),
+        orig_bytes
+    );
+
+    // Explicit cancel MUST clean edit copy & keep disk .dotx byte-for-byte identical
+    cancel_dotx_edit_copy_inner(&mgr, &edit_session.session_id).unwrap();
+    assert!(!copy_path.exists());
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &base_multi.id)
+            .unwrap()
+            .unwrap(),
+        orig_bytes
+    );
+}

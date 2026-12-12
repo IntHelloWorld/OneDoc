@@ -1,3 +1,5 @@
+pub mod attach_align;
+mod attach_anchors;
 pub mod body_regions;
 pub mod body_sanitize;
 pub mod body_structure;
@@ -6,6 +8,7 @@ pub mod bookmark_prune;
 pub mod cas_lock;
 pub mod doc_props;
 pub mod edit_copy;
+pub mod field_anchors;
 pub mod field_markers;
 pub mod field_rewriter;
 pub mod fixed_zone_candidates;
@@ -38,6 +41,7 @@ pub use doc_props::{
     preserve_doc_props_into_odtpl, scan_doc_props_from_zip_bytes, strip_odtpl_doc_props_metadata,
 };
 pub use edit_copy::{build_editable_docx_from_dotx, check_office_lock_and_read_copy};
+pub use field_anchors::classify_fixed_zone_reload_fields;
 pub use leak_audit::{
     extract_outline_headings_from_skeleton, inspect_header_footer_lock,
     scan_odtpl_bytes_leak_audit, scan_template_leak_audit, scan_template_leak_audit_with_doc_props,
@@ -82,6 +86,8 @@ pub const MAX_TEMPLATE_SOURCE_ENTRIES: usize = 512;
 pub const MAX_TEMPLATE_SOURCE_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_TEMPLATE_SOURCE_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
+#[cfg(test)]
+mod attach_diff_tests;
 #[cfg(test)]
 mod field_rewriter_tests;
 #[cfg(test)]
