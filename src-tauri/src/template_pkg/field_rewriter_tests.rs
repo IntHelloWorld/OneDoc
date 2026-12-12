@@ -632,3 +632,104 @@ fn e11_t04_header_footer_lock_blocks_complex_hf_parts_and_allows_unlocked_parts(
     .expect("unlocked footer with PAGE field must succeed");
     assert!(ok.new_shell.footers["word/footer2.xml"].contains("{{ftr_field}}"));
 }
+
+#[test]
+fn e11_t04_real_word_wrapped_alt_content_textbox_stays_unlocked_and_rewrites_both_branches() {
+    let header_xml = concat!(
+        r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" "#,
+        r#"xmlns:v="urn:schemas-microsoft-com:vml">"#,
+        r#"<w:p><w:r><mc:AlternateContent>"#,
+        r#"<mc:Choice Requires="wps"><w:drawing><wp:anchor><a:graphic><a:graphicData>"#,
+        r#"<wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>文件编号：____</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>"#,
+        r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>"#,
+        r##"<mc:Fallback><w:pict><v:shapetype id="_x0000_t202"/><v:shape type="#_x0000_t202"><v:textbox><w:txbxContent><w:p><w:r><w:t>文件编号：____</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback>"##,
+        r#"</mc:AlternateContent></w:r></w:p>"#,
+        r#"</w:hdr>"#
+    );
+    let shell = make_shell("", "", vec![("word/header1.xml", header_xml)]);
+    let view =
+        build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
+            .expect("view");
+    let lock = view.header_footer_lock.as_ref().expect("hf lock");
+    assert!(
+        !lock.locked,
+        "real-Word paired AlternateContent textbox must remain unlocked: {:?}",
+        lock.reasons
+    );
+    assert!(lock.locked_parts.is_empty());
+
+    let cand = view
+        .candidates
+        .iter()
+        .find(|c| c.part == "word/header1.xml")
+        .expect("alt textbox candidate present");
+    assert!(cand.can_auto_rewrite, "candidate must be auto-rewritable");
+
+    let out = apply_field_rewrites_to_shell(
+        &shell,
+        &[FixedZoneFieldRewriteOp {
+            part: "word/header1.xml".to_string(),
+            para_index: cand.para_index,
+            char_start: cand.char_start,
+            char_end: cand.char_end,
+            occurrence_index: cand.occurrence_index,
+            expected_selected_text: cand.matched_text.clone(),
+            field_key: "doc_serial".to_string(),
+        }],
+    )
+    .expect("paired wrapped AlternateContent textbox rewrite must succeed");
+    assert_eq!(
+        out.new_shell.headers["word/header1.xml"]
+            .matches("{{doc_serial}}")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn e11_t04_alt_content_wrapping_non_txbx_drawing_or_pic_still_locks_header() {
+    let pic_hdr = concat!(
+        r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<w:p><w:r><mc:AlternateContent>"#,
+        r#"<mc:Choice Requires="asvg"><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+        r#"<mc:Fallback><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Fallback>"#,
+        r#"</mc:AlternateContent></w:r><w:r><w:t>页眉：____</w:t></w:r></w:p>"#,
+        r#"</w:hdr>"#
+    );
+    let vml_no_txbx_ftr = concat!(
+        r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+        r#"xmlns:v="urn:schemas-microsoft-com:vml">"#,
+        r#"<w:p><w:r><mc:AlternateContent>"#,
+        r#"<mc:Choice Requires="v"><w:pict><v:shape><v:path/></v:shape></w:pict></mc:Choice>"#,
+        r#"<mc:Fallback><w:pict><v:shape><v:path/></v:shape></w:pict></mc:Fallback>"#,
+        r#"</mc:AlternateContent></w:r><w:r><w:t>页脚：____</w:t></w:r></w:p>"#,
+        r#"</w:ftr>"#
+    );
+    let mut shell = make_shell("", "", vec![("word/header1.xml", pic_hdr)]);
+    shell
+        .footers
+        .insert("word/footer1.xml".to_string(), vml_no_txbx_ftr.to_string());
+
+    let view =
+        build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
+            .expect("view");
+    let lock = view.header_footer_lock.as_ref().expect("hf lock");
+    assert!(lock.locked);
+    assert_eq!(
+        lock.locked_parts,
+        vec![
+            "word/footer1.xml".to_string(),
+            "word/header1.xml".to_string()
+        ]
+    );
+    assert!(view.candidates.iter().all(|c| !c.can_auto_rewrite));
+}

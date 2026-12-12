@@ -11,6 +11,28 @@ pub(crate) struct HfLockInspection {
     pub(crate) part_reasons: BTreeMap<String, Vec<String>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AltWrapperKind {
+    Drawing,
+    Pict,
+    Shape,
+}
+
+impl AltWrapperKind {
+    fn lock_reason(self) -> &'static str {
+        match self {
+            Self::Drawing => "页眉页脚包含浮图/绘图对象",
+            Self::Pict | Self::Shape => "页眉页脚包含 VML 图形/艺术字",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AltWrapperFrame {
+    kind: AltWrapperKind,
+    has_txbx: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct AltContentBranchTracker {
     has_choice: bool,
@@ -21,12 +43,14 @@ struct AltContentBranchTracker {
     cur_p_text: String,
     choice_paras: Vec<String>,
     fallback_paras: Vec<String>,
+    wrapper_stack: Vec<AltWrapperFrame>,
 }
 
 #[derive(Default)]
 struct LockScanState {
     reasons: Vec<String>,
     alt_stack: Vec<AltContentBranchTracker>,
+    txbx_depth: usize,
     fld_depth: usize,
     in_fld_collect: bool,
     cur_fld_instr: String,
@@ -36,6 +60,14 @@ struct LockScanState {
 fn push_unique_reason(list: &mut Vec<String>, reason: &str) {
     if !list.iter().any(|item| item == reason) {
         list.push(reason.to_string());
+    }
+}
+
+fn flush_alt_wrapper_frames(alt: &mut AltContentBranchTracker, reasons: &mut Vec<String>) {
+    while let Some(frame) = alt.wrapper_stack.pop() {
+        if !frame.has_txbx {
+            push_unique_reason(reasons, frame.kind.lock_reason());
+        }
     }
 }
 
@@ -55,15 +87,54 @@ fn is_allowed_simple_hf_field(instr: &str) -> bool {
 fn record_open_hf_element(st: &mut LockScanState, e: &BytesStart<'_>, is_start: bool) {
     let local = local_name_str(e.name().as_ref());
     match local.as_str() {
-        "drawing" => push_unique_reason(&mut st.reasons, "页眉页脚包含浮图/绘图对象"),
-        "pict" | "shape" => push_unique_reason(&mut st.reasons, "页眉页脚包含 VML 图形/艺术字"),
+        "drawing" | "pict" | "shape" => {
+            let kind = match local.as_str() {
+                "drawing" => AltWrapperKind::Drawing,
+                "pict" => AltWrapperKind::Pict,
+                _ => AltWrapperKind::Shape,
+            };
+            // Paired mc:AlternateContent textboxes wrap wps:txbx in <w:drawing> and v:textbox in
+            // <w:pict><v:shape>; defer locking inside Choice/Fallback unless no txbxContent appears
+            // or a wrapper is nested inside an active textbox.
+            if is_start && st.txbx_depth == 0 {
+                if let Some(alt) = st
+                    .alt_stack
+                    .last_mut()
+                    .filter(|alt| alt.in_choice || alt.in_fallback)
+                {
+                    alt.wrapper_stack.push(AltWrapperFrame {
+                        kind,
+                        has_txbx: false,
+                    });
+                } else {
+                    push_unique_reason(&mut st.reasons, kind.lock_reason());
+                }
+            } else {
+                push_unique_reason(&mut st.reasons, kind.lock_reason());
+            }
+        }
+        "pic" => push_unique_reason(&mut st.reasons, "页眉页脚包含浮图/绘图对象"),
+        "imagedata" | "textpath" | "group" => {
+            push_unique_reason(&mut st.reasons, "页眉页脚包含 VML 图形/艺术字");
+        }
         "tbl" => push_unique_reason(&mut st.reasons, "页眉页脚包含复杂表格"),
-        "txbxContent" if is_start => {
-            let inside_alt_branch = st
+        "txbxContent" => {
+            if is_start {
+                st.txbx_depth += 1;
+            }
+            if let Some(alt) = st
                 .alt_stack
-                .last()
-                .is_some_and(|alt| alt.in_choice || alt.in_fallback);
-            if !inside_alt_branch {
+                .last_mut()
+                .filter(|alt| alt.in_choice || alt.in_fallback)
+            {
+                if is_start {
+                    for frame in &mut alt.wrapper_stack {
+                        frame.has_txbx = true;
+                    }
+                } else {
+                    push_unique_reason(&mut st.reasons, "页眉页脚包含独立文本框");
+                }
+            } else {
                 push_unique_reason(&mut st.reasons, "页眉页脚包含独立文本框");
             }
         }
@@ -171,6 +242,30 @@ fn inspect_hf_part_lock_reasons(part_xml: &str) -> Vec<String> {
                 let local = local_name_str(e.name().as_ref());
                 match local.as_str() {
                     "instrText" => st.in_instr_text = false,
+                    "txbxContent" => st.txbx_depth = st.txbx_depth.saturating_sub(1),
+                    "drawing" | "pict" | "shape" => {
+                        let expected_kind = match local.as_str() {
+                            "drawing" => AltWrapperKind::Drawing,
+                            "pict" => AltWrapperKind::Pict,
+                            _ => AltWrapperKind::Shape,
+                        };
+                        if let Some(alt) = st
+                            .alt_stack
+                            .last_mut()
+                            .filter(|alt| alt.in_choice || alt.in_fallback)
+                        {
+                            if let Some(pos) = alt
+                                .wrapper_stack
+                                .iter()
+                                .rposition(|f| f.kind == expected_kind)
+                            {
+                                let frame = alt.wrapper_stack.remove(pos);
+                                if !frame.has_txbx {
+                                    push_unique_reason(&mut st.reasons, frame.kind.lock_reason());
+                                }
+                            }
+                        }
+                    }
                     "p" => {
                         if let Some(alt) = st.alt_stack.last_mut() {
                             if alt.in_p {
@@ -187,16 +282,19 @@ fn inspect_hf_part_lock_reasons(part_xml: &str) -> Vec<String> {
                     }
                     "Choice" => {
                         if let Some(alt) = st.alt_stack.last_mut() {
+                            flush_alt_wrapper_frames(alt, &mut st.reasons);
                             alt.in_choice = false;
                         }
                     }
                     "Fallback" => {
                         if let Some(alt) = st.alt_stack.last_mut() {
+                            flush_alt_wrapper_frames(alt, &mut st.reasons);
                             alt.in_fallback = false;
                         }
                     }
                     "AlternateContent" => {
-                        if let Some(alt) = st.alt_stack.pop() {
+                        if let Some(mut alt) = st.alt_stack.pop() {
+                            flush_alt_wrapper_frames(&mut alt, &mut st.reasons);
                             if !alt.has_choice
                                 || !alt.has_fallback
                                 || alt.choice_paras != alt.fallback_paras
@@ -215,6 +313,10 @@ fn inspect_hf_part_lock_reasons(part_xml: &str) -> Vec<String> {
             _ => {}
         }
         buf.clear();
+    }
+
+    while let Some(mut alt) = st.alt_stack.pop() {
+        flush_alt_wrapper_frames(&mut alt, &mut st.reasons);
     }
 
     st.reasons
