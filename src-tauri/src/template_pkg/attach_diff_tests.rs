@@ -211,6 +211,12 @@ fn test_attach_align_partial_and_divergent_keep_overrides_and_report_review() {
         .contains("已保留既有手调与字段，请核对差异项"));
     assert_eq!(partial.preserved_field_keys, vec!["doc_no"]);
     assert_eq!(partial.unmatched_field_keys, vec!["secret"]);
+    let secret_review = partial
+        .field_items
+        .iter()
+        .find(|f| f.key == "secret")
+        .unwrap();
+    assert!(secret_review.detail.contains("补标"));
     assert!(!partial.review_items.is_empty());
     assert!(partial.preserved_override_count >= 1);
     match partial.suggested_zone_selection {

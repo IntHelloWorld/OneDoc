@@ -274,10 +274,15 @@ pub fn align_saved_template_with_source(
         } else {
             unmatched_field_keys.push(sf.key.clone());
             let detail = if source_anchor_id.is_some() {
-                "参考范文存在对应段落位置，但未标注同名 {{key}} 字段标记，保存时将继续保留既有字段清单"
-                    .to_string()
+                format!(
+                    "参考范文存在对应段落位置但尚未标注 {{{{{}}}}}，请保存前在右侧固定区字段面板补标以免丢失",
+                    sf.key
+                )
             } else {
-                "参考范文中未检测到该 {{key}} 字段标记，已从已保存净模板清单中暂留".to_string()
+                format!(
+                    "参考范文中未检测到 {{{{{}}}}} 字段标记；如仍需保留请在保存前于固定区字段面板补标",
+                    sf.key
+                )
             };
             field_items.push(AttachAlignFieldItem {
                 key: sf.key.clone(),

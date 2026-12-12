@@ -6,13 +6,26 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
+
+const studioMocks = vi.hoisted(() => ({
+  inspectFixedZoneTextView: vi.fn(),
+}));
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../lib/tauri/runtime")>();
   return {
     ...actual,
     isTauriRuntime: () => true,
+  };
+});
+
+vi.mock("../../../lib/tauri/studioApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../lib/tauri/studioApi")>();
+  return {
+    ...actual,
+    inspectFixedZoneTextView: studioMocks.inspectFixedZoneTextView,
   };
 });
 
@@ -501,11 +514,47 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     expect(confirmSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("gates TemplateUpgradeDiffModal when Studio is open and mounts FixedZoneReloadDiffModal with locate + clean cancel", async () => {
+  it("gates TemplateUpgradeDiffModal when Studio is open, minimizes FixedZoneReloadDiffModal non-destructively on locate from global tab, scrolls post-render, reopens via banner, and supports confirm/cancel", async () => {
     const entry = makeTemplateEntry();
     const reloadSpy = vi.fn(async () => null);
     const confirmSpy = vi.fn(async () => entry);
     const cancelSpy = vi.fn(async () => {});
+    const initStylesSpy = vi.fn(async () => {});
+
+    studioMocks.inspectFixedZoneTextView.mockResolvedValue({
+      targetKind: "library_template",
+      templateId: entry.id,
+      templateName: entry.name,
+      templateRevision: "rev-1",
+      shellHash: entry.shellHash,
+      canEdit: true,
+      paragraphs: [
+        {
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 0,
+          text: "新文号位置：{{doc_no}} 专办",
+          inTableCell: false,
+          lockedSpans: [],
+          existingTokens: [
+            {
+              charStart: 6,
+              charEnd: 16,
+              rawToken: "{{doc_no}}",
+              fieldKey: "doc_no",
+            },
+          ],
+        },
+      ],
+      candidates: [],
+      fields: entry.fields ?? [],
+      diagnostics: [],
+    });
+
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+
     const diff: TemplateReloadDiff = {
       sessionId: "sess-studio-1",
       candidateToken: "tok-studio-1",
@@ -527,8 +576,8 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
             part: "prefix",
             zone: "prefix",
             paraIndex: 0,
-            beforeContext: "文号：",
-            afterContext: "",
+            beforeContext: "新文号位置：",
+            afterContext: "专办",
             clueSummary: "位置偏移至前置固定区第 1 段",
             affectedFilled: false,
           },
@@ -543,47 +592,78 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
       candidateEntry: entry,
     };
 
-    act(() => {
-      useAppStore.setState({
-        dotxTemplates: [entry],
-        activeEditCopySession: {
-          sessionId: "sess-studio-1",
+    try {
+      act(() => {
+        useAppStore.setState({
+          dotxTemplates: [entry],
+          activeEditCopySession: {
+            sessionId: "sess-studio-1",
+            templateId: entry.id,
+            templateName: entry.name,
+            baseShellHash: entry.shellHash,
+            editCopyPath: "C:\\AppData\\template-edits\\sess-studio-1.docx",
+            initialFileSha256: "abc123",
+            initialMtimeMs: 1700000000000,
+          },
+          pendingTemplateReloadDiff: diff,
+          reloadDotxEditCopySession: reloadSpy,
+          confirmDotxUpgradeDiff: confirmSpy,
+          cancelPendingTemplateReload: cancelSpy,
+          initInstalledStyles: initStylesSpy,
+        });
+        useAppStore.getState().openTemplateStudio({
+          mode: "edit_library",
+          intent: "edit_saved_template",
           templateId: entry.id,
-          templateName: entry.name,
-          baseShellHash: entry.shellHash,
-          editCopyPath: "C:\\AppData\\template-edits\\sess-studio-1.docx",
-          initialFileSha256: "abc123",
-          initialMtimeMs: 1700000000000,
-        },
-        pendingTemplateReloadDiff: diff,
-        reloadDotxEditCopySession: reloadSpy,
-        confirmDotxUpgradeDiff: confirmSpy,
-        cancelPendingTemplateReload: cancelSpy,
+        });
       });
-      useAppStore.getState().openTemplateStudio({
-        mode: "edit_library",
-        intent: "edit_saved_template",
-        templateId: entry.id,
+
+      render(
+        <>
+          <TemplateStudioOverlay />
+          <TemplateUpgradeDiffModal />
+        </>
+      );
+
+      // Start on global tab so locate must switch inspector to segment & scroll post-render
+      fireEvent.click(screen.getByTestId("studio-tab-global"));
+      expect(screen.queryByTestId("template-upgrade-diff-modal")).toBeNull();
+      const reloadModal = screen.getByTestId("fixed-zone-reload-diff-modal");
+      assertNoLeakedInternalTerms(reloadModal);
+      expect(screen.getByTestId("studio-edit-copy-bar")).toBeTruthy();
+
+      // 1. Click 定位核对 -> modal minimizes non-destructively, inspector switches to segment, pill highlighted & scrolled
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("fixed-zone-locate-doc_no"));
       });
-    });
+      expect(cancelSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("fixed-zone-reload-diff-modal")).toBeNull();
+      expect(screen.getByTestId("studio-locate-banner").textContent).toContain("{{doc_no}}");
+      await waitFor(() =>
+        expect(screen.getByTestId("fz-located-pill-doc_no")).toBeTruthy()
+      );
+      expect(scrollSpy).toHaveBeenCalled();
 
-    render(
-      <>
-        <TemplateStudioOverlay />
-        <TemplateUpgradeDiffModal />
-      </>
-    );
+      // 2. Banner offers 打开重载校验弹窗 -> reopens modal cleanly with located badge preserved
+      const reopenBtn = screen.getByTestId("studio-reopen-reload-diff-btn");
+      expect(reopenBtn.textContent).toContain("打开重载校验弹窗");
+      fireEvent.click(reopenBtn);
+      expect(screen.getByTestId("fixed-zone-reload-diff-modal")).toBeTruthy();
+      expect(screen.getByTestId("fixed-zone-located-badge-doc_no")).toBeTruthy();
 
-    expect(screen.queryByTestId("template-upgrade-diff-modal")).toBeNull();
-    const reloadModal = screen.getByTestId("fixed-zone-reload-diff-modal");
-    assertNoLeakedInternalTerms(reloadModal);
-    expect(screen.getByTestId("studio-edit-copy-bar")).toBeTruthy();
+      // 3. Confirm reload invokes confirmSpy cleanly
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("fixed-zone-reload-confirm-btn"));
+      });
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTestId("fixed-zone-locate-doc_no"));
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("fixed-zone-reload-cancel-btn"));
-    });
-    expect(cancelSpy).toHaveBeenCalledTimes(1);
-    expect(confirmSpy).not.toHaveBeenCalled();
+      // 4. Cancel keeps zero-side-effect rollback
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("fixed-zone-reload-cancel-btn"));
+      });
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
   });
 });

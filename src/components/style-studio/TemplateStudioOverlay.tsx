@@ -329,13 +329,10 @@ function TemplateStudioOverlayBody() {
 
   const handleLocateReloadItem = useCallback(
     (item: FixedZoneReloadFieldItem) => {
+      setInspectorOpen(true);
       studio.setTab("segment");
       studio.setLocatedReloadTarget(item);
-      if (typeof document !== "undefined") {
-        document
-          .querySelector(`[data-testid="fz-para-${item.part}-${item.paraIndex}"]`)
-          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      }
+      setReloadModalDismissed(true);
     },
     [studio]
   );

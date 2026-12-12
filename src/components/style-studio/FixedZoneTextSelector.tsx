@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lock, Tag } from "lucide-react";
 import { UI_BTN_PRIMARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import type {
@@ -181,6 +181,7 @@ export function FixedZoneTextSelector({
   const [selWarn, setSelWarn] = useState<string | null>(null);
   const [fieldKey, setFieldKey] = useState("");
   const [filterText, setFilterText] = useState("");
+  const paraListRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (locatedTarget) {
@@ -198,6 +199,17 @@ export function FixedZoneTextSelector({
         (ZONE_LABELS[p.zone] ?? p.zone).includes(q)
     );
   }, [paragraphs, filterText]);
+
+  useEffect(() => {
+    if (!locatedTarget || !paraListRef.current) return;
+    const targetEl = paraListRef.current.querySelector('[data-located-para="true"]');
+    if (targetEl && typeof (targetEl as HTMLElement).scrollIntoView === "function") {
+      (targetEl as HTMLElement).scrollIntoView({
+        block: "nearest",
+        behavior: "smooth",
+      });
+    }
+  }, [locatedTarget, visibleParas]);
 
   const handleMouseUp = useCallback(() => {
     if (!canEdit) return;
@@ -408,6 +420,7 @@ export function FixedZoneTextSelector({
       )}
 
       <div
+        ref={paraListRef}
         onMouseUp={handleMouseUp}
         className="max-h-72 overflow-y-auto space-y-2 pr-1"
       >
