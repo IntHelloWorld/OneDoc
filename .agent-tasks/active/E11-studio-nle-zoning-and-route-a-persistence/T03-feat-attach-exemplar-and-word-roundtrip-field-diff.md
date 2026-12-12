@@ -47,24 +47,25 @@
 
 ## 4. 验收标准与验证命令
 
-- [ ] Rust 测试通过：`[挂接参考范文]` 对齐逻辑尽量保留既有字段与样式手调；固定区副本往返 Diff 准确分类 `matched` / `needsRelocation` / `invalidated` 且取消时零副作用。
-- [ ] 前端测试 `templateLoopUi.test.tsx` 通过：净版默认 B 栏态 → 点击 `[挂接参考范文]` 展开 A|B 双栏 → 保留手调与字段 → 保存依然仅落净版；Word/WPS 副本重载弹出三分类字段 Diff 弹窗且支持取消回滚。
-- [ ] `npm run verify` 全绿。
-- [ ] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验净版重开 `[挂接参考范文]` 展开重划，以及固定区副本重载三分类 Diff 弹窗交互与取消保留原状，零 console/IPC 错误），产物存于 `.agent-acceptance/<YYYY-MM>-E11-T03/`。
+- [x] Rust 测试通过：`[挂接参考范文]` 对齐逻辑尽量保留既有字段与样式手调；固定区副本往返 Diff 准确分类 `matched` / `needsRelocation` / `invalidated` 且取消时零副作用。
+- [x] 前端测试 `templateLoopUi.test.tsx` 通过：净版默认 B 栏态 → 点击 `[挂接参考范文]` 展开 A|B 双栏 → 保留手调与字段 → 保存依然仅落净版；Word/WPS 副本重载弹出三分类字段 Diff 弹窗且支持取消回滚。
+- [x] `npm run verify` 全绿。
+- [x] **Tier 1** `npm run tauri dev` WebView2 CDP 验收通过（核验净版重开 `[挂接参考范文]` 展开重划，以及固定区副本重载三分类 Diff 弹窗交互与取消保留原状，零 console/IPC 错误），产物存于 `.agent-acceptance/2026-12-12-E11-T03/`。
 
 ---
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
+- **Claimant / Session**：`- (DONE)`
+- **Claimed At**：`2026-12-13T01:02:00+08:00`
+- **Branch / Base SHA / Worktree**：`main (landed 52b9782 from task/E11-T03-attach-exemplar-and-word-diff) / e7eab74 -> 52b9782`
 - **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Last Green Command**：`npm run verify (52b9782) + Tier 1 WebView2 CDP (.agent-acceptance/2026-12-12-E11-T03/) + npm run check:docs`
 - **Blocker**：`-`
-- **Next First Action**：待 `E11-T02` 合入后切出 `task/E11-T03-attach-exemplar-and-word-diff`，先审阅 `src-tauri/src/template_pkg/edit_copy.rs` 现有往返机制。
-- **Decisions**：`[挂接参考范文]` 只驻留单次会话内存/临时态，保存后一律不持久化源文；Word 副本重载必须先过三分类字段 Diff 确认。
+- **Next First Action**：`Landed on main; ready for E11-T04 rebase and Epic-wide Tier 2 acceptance.`
+- **Decisions**：`[挂接参考范文]` 只驻留单次会话内存/临时态，保存后一律不持久化 `sourceBaseline` 与范文正文；Word 固定区副本重载经 `FixedZoneReloadDiffModal` 严格三分类 `matched`/`needsRelocation`/`invalidated`，支持非破坏性「定位核对」最小化及「取消」零改动保留。
 
 ## 6. 进度日志（追加写）
 
 - `2026-12-10`：根据样式工作室重构终版定案创建 `E11-T03` 规格。
+- `2026-12-13`：由 `t03-attach-diff` 完成后端对齐/锚点 Diff（`attach_align.rs`、`attach_anchors.rs`、`field_anchors.rs`、`template_studio_attach.rs`，IPC 64==64 契约对齐）与前端临时挂接横幅/三分类弹窗及非破坏性定位核对（`FixedZoneReloadDiffModal.tsx`、`ReloadFieldClassificationList.tsx`、`StudioAttachAlignmentBanner.tsx`、`useStudioAttachExemplar.ts`、`StudioOverlayModals.tsx`），`@reviewer` 复审 `52b9782` PASS，主工作区 `npm run verify` 与 **Tier 1** 实时 WebView2 CDP 验收（`.agent-acceptance/2026-12-12-E11-T03/`）全绿，快进合并落入 `main`（`52b9782`）。

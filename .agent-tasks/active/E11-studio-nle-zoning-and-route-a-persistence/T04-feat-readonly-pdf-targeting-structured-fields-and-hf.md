@@ -56,13 +56,13 @@
 
 ## 5. 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session**：`-`
-- **Claimed At**：`-`
-- **Branch / Base SHA / Worktree**：`-`
-- **Modified / Uncommitted**：`-`
-- **Last Green Command**：`-`
+- **Claimant / Session**：`coordinator / 1a01eef7-ca02-4834-a050-062487b31227 (worker: t04-pdf-hf-fields)`
+- **Claimed At**：`2026-12-13T01:02:00+08:00`
+- **Branch / Base SHA / Worktree**：`task/E11-T04-readonly-pdf-and-hf-fields / e7eab74 / swarm share`
+- **Modified / Uncommitted**：`In-flight on swarm share workspace`
+- **Last Green Command**：`npm run verify (baseline d90da9f + chore(tasks) e7eab74)`
 - **Blocker**：`-`
-- **Next First Action**：待 `E11-T02` 合入后切出 `task/E11-T04-readonly-pdf-and-hf-fields`（可与 `E11-T03` 协调并行），先检查 `PdfJsSurface.tsx` 文本层选区控制与 `fixed_zone_view.rs` 现有数据结构。
+- **Next First Action**：`t04-pdf-hf-fields` implementing Pane A `disableTextSelection` + `odp<n>` paragraph/table-fallback targeting, 3-state structured field UI, per-section H&F scope + `headerFooterLock` (`hf_sections.rs`), and `GlobalFieldsInventoryView.tsx`.
 - **Decisions**：A 栏严禁启用 PDF 文本选区；同行重复空位或不确定单元格映射宁可高亮整表让用户点选，绝不猜测。
 
 ## 6. 进度日志（追加写）
