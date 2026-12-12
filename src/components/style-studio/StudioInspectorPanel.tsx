@@ -28,6 +28,7 @@ import type { FixedZoneLocateTarget } from "./FixedZoneTextSelector";
 import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
+import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import { StudioSegmentFocusCard } from "./StudioSegmentFocusCard";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import {
@@ -99,6 +100,7 @@ export interface StudioInspectorPanelProps {
   onCancelEditCopy?: () => void;
   hasSourceAttached?: boolean;
   onNumberingExpandedChange?: (expanded: boolean) => void;
+  onJumpToFieldOccurrence?: (location: FieldOccurrenceLocation) => void;
 }
 
 export function StudioInspectorPanel({
@@ -152,14 +154,15 @@ export function StudioInspectorPanel({
   onCancelEditCopy,
   hasSourceAttached = false,
   onNumberingExpandedChange,
+  onJumpToFieldOccurrence,
 }: StudioInspectorPanelProps) {
   const [typographyOpen, setTypographyOpen] = useState(true);
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
 
   const pendingConfirmCount = exemplarStylePool?.pendingConfirmCount ?? 0;
-  const markedFieldCount = fixedZoneFields.view?.fields.length ?? 0;
-  const pendingCandidateCount = fixedZoneFields.view?.candidates.length ?? 0;
+  const markedFieldCount = fixedZoneFields.markedCount;
+  const pendingCandidateCount = fixedZoneFields.pendingCount;
 
   const handleToggleNumbering = () => {
     const next = !numberingOpen;
@@ -295,6 +298,7 @@ export function StudioInspectorPanel({
                 activeEditCopySession={activeEditCopySession}
                 onReloadEditCopy={onReloadEditCopy}
                 onCancelEditCopy={onCancelEditCopy}
+                onJumpToFieldOccurrence={onJumpToFieldOccurrence}
               />
             )}
           </>

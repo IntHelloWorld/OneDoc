@@ -46,6 +46,18 @@ export interface PdfViewportPagePosition {
   yRatio: number;
 }
 
+export interface PdfTargetAnchorMeta {
+  page: number;
+  yRatio: number;
+  zoneHint?: "header" | "footer";
+  rowIndex?: number;
+  nearestBlockId?: string;
+}
+
+export interface PdfClickTargetResult extends PdfTargetAnchorMeta {
+  blockId: string;
+}
+
 export interface PdfJsSurfaceHandle {
   getScrollContainer: () => HTMLDivElement | null;
   scrollToBlock: (blockId: string, opts?: PdfScrollTargetOptions) => boolean;
@@ -82,6 +94,7 @@ export interface ViewportAnchorSnapshot {
   offsetPx: number;
 }
 
+const TEXT_LAYER_DISABLE = 0;
 const TEXT_LAYER_ENABLE = 1;
 const ANNOTATION_ENABLE_FORMS = 2;
 const LINK_TARGET_BLANK = 2;
@@ -96,7 +109,8 @@ export function createViewerSlot(
   viewerEl: HTMLDivElement,
   slotIndex: 0 | 1,
   activeSlotRef: { current: 0 | 1 },
-  callbacksRef: { current: ViewerSlotCallbacks }
+  callbacksRef: { current: ViewerSlotCallbacks },
+  options?: { disableTextSelection?: boolean }
 ): ViewerSlot {
   const eventBus = new EventBus();
   const linkService = new PDFLinkService({
@@ -116,7 +130,9 @@ export function createViewerSlot(
     // Passing undefined uses PDF.js built-in fallback Fluent bundle completely offline.
     l10n: new GenericL10n(undefined),
     removePageBorders: true,
-    textLayerMode: TEXT_LAYER_ENABLE,
+    textLayerMode: options?.disableTextSelection
+      ? TEXT_LAYER_DISABLE
+      : TEXT_LAYER_ENABLE,
     annotationMode: ANNOTATION_ENABLE_FORMS,
     abortSignal: abortController.signal,
   };
@@ -479,14 +495,17 @@ export function resolveClickBlockInSlot(
   slot: ViewerSlot | null,
   layoutMap: LayoutMap | null,
   target: EventTarget | null,
-  clientY: number
-): { blockId: string; page: number } | null {
+  clientY: number,
+  options?: { ignoreSelection?: boolean }
+): PdfClickTargetResult | null {
   if (!slot || !layoutMap) return null;
-  const selection =
-    typeof window !== "undefined"
-      ? window.getSelection()?.toString().trim() ?? ""
-      : "";
-  if (selection.length > 0) return null;
+  if (!options?.ignoreSelection) {
+    const selection =
+      typeof window !== "undefined"
+        ? window.getSelection()?.toString().trim() ?? ""
+        : "";
+    if (selection.length > 0) return null;
+  }
 
   const el =
     target instanceof HTMLElement
@@ -519,9 +538,43 @@ export function resolveClickBlockInSlot(
   const clampedRatio = Number.isFinite(yRatio)
     ? Math.max(0, Math.min(1, yRatio))
     : 0;
+
+  const pageAnchors = layoutMap.anchors.filter((a) => a.page === page);
+  const minTopOnPage =
+    pageAnchors.length > 0
+      ? Math.min(...pageAnchors.map((a) => a.yRatio))
+      : null;
+  const zoneHint: "header" | "footer" | undefined =
+    clampedRatio <= 0.11 ||
+    (minTopOnPage !== null &&
+      clampedRatio < Math.max(0.06, minTopOnPage - 0.015) &&
+      clampedRatio <= 0.22)
+      ? "header"
+      : clampedRatio >= 0.89
+        ? "footer"
+        : undefined;
+
   const resolved = resolveBlockAtPdfPosition(layoutMap, page, clampedRatio);
+  const nearestBlockId = pageAnchors[0]?.blockId ?? resolved?.blockId;
+
+  if (zoneHint) {
+    return {
+      blockId: resolved?.blockId ?? nearestBlockId ?? "",
+      page,
+      yRatio: clampedRatio,
+      zoneHint,
+      rowIndex: resolved?.rowIndex,
+      nearestBlockId,
+    };
+  }
   if (!resolved) return null;
-  return { blockId: resolved.blockId, page };
+  return {
+    blockId: resolved.blockId,
+    page,
+    yRatio: clampedRatio,
+    rowIndex: resolved.rowIndex,
+    nearestBlockId,
+  };
 }
 
 export function restoreStandbyScrollPosition(

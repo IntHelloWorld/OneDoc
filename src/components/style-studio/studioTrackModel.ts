@@ -10,6 +10,7 @@ import type {
   DotxTemplateEntry,
   FixedZoneTextView,
   HeaderFooterConfig,
+  HfSectionScope,
   TemplateHeaderFooterLockInfo,
 } from "../../types/style";
 import type { ZoningSegment } from "./studioZoningModel";
@@ -70,6 +71,7 @@ export interface StudioHeaderFooterSectionSummary {
   pendingCount: number;
   locked: boolean;
   anchorBlockId?: string;
+  hfScopes?: HfSectionScope[];
 }
 
 export interface StudioTrackModel {
@@ -197,7 +199,22 @@ function parsePartSectionNumber(part: string): number {
   return 1;
 }
 
-function countFieldViewByZone(view: FixedZoneTextView | null | undefined) {
+function resolveSectionIndicesForPart(
+  part: string,
+  hfScopes?: readonly HfSectionScope[]
+): number[] {
+  const matched =
+    hfScopes?.filter((s) => s.part === part).map((s) => s.sectionIndex) ?? [];
+  if (matched.length > 0) {
+    return Array.from(new Set(matched));
+  }
+  return [parsePartSectionNumber(part)];
+}
+
+function countFieldViewByZone(
+  view: FixedZoneTextView | null | undefined,
+  dismissedCandidateIds?: ReadonlySet<string>
+) {
   const counts = {
     prefixMarked: 0,
     prefixPending: 0,
@@ -224,17 +241,22 @@ function countFieldViewByZone(view: FixedZoneTextView | null | undefined) {
     } else if (para.zone === "suffix") {
       counts.suffixMarked += tokenCount;
     } else {
-      ensureSec(parsePartSectionNumber(para.part)).marked += tokenCount;
+      for (const sec of resolveSectionIndicesForPart(para.part, view.hfScopes)) {
+        ensureSec(sec).marked += tokenCount;
+      }
     }
   }
 
   for (const cand of view.candidates) {
+    if (dismissedCandidateIds?.has(cand.candidateId)) continue;
     if (cand.zone === "prefix") {
       counts.prefixPending += 1;
     } else if (cand.zone === "suffix") {
       counts.suffixPending += 1;
     } else {
-      ensureSec(parsePartSectionNumber(cand.part)).pending += 1;
+      for (const sec of resolveSectionIndicesForPart(cand.part, view.hfScopes)) {
+        ensureSec(sec).pending += 1;
+      }
     }
   }
 
@@ -305,7 +327,8 @@ function buildSectionSummariesFromReport(
   groups: readonly DocxBodyGroup[],
   headerFooter: HeaderFooterConfig,
   headerFooterLock: TemplateHeaderFooterLockInfo | undefined,
-  fieldCounts: ReturnType<typeof countFieldViewByZone>
+  fieldCounts: ReturnType<typeof countFieldViewByZone>,
+  hfScopes?: readonly HfSectionScope[]
 ): StudioHeaderFooterSectionSummary[] {
   const sectionAnchors = new Map<number, string | undefined>();
   const sectionMeta = new Map<
@@ -333,34 +356,47 @@ function buildSectionSummariesFromReport(
       });
     }
   }
-  const sectionCount = Math.max(1, sec);
-  const locked = Boolean(headerFooterLock?.locked);
+  const maxScopeSec =
+    hfScopes && hfScopes.length > 0
+      ? Math.max(...hfScopes.map((s) => s.sectionIndex))
+      : 1;
+  const sectionCount = Math.max(1, sec, maxScopeSec);
+  const globalLocked = Boolean(headerFooterLock?.locked);
   const result: StudioHeaderFooterSectionSummary[] = [];
 
   for (let sIdx = 1; sIdx <= sectionCount; sIdx++) {
     const counts = fieldCounts.headerBySection.get(sIdx) ?? { marked: 0, pending: 0 };
     const meta = sectionMeta.get(sIdx);
+    const secScopes = hfScopes?.filter((s) => s.sectionIndex === sIdx) ?? [];
+    const secHeaderScopes = secScopes.filter((s) => s.zone === "header");
+    const secFooterScopes = secScopes.filter((s) => s.zone === "footer");
+    const locked =
+      secScopes.length > 0 ? secScopes.some((s) => s.locked) : globalLocked;
     const hasHeader =
-      sIdx === 1
+      secHeaderScopes.length > 0 ||
+      (sIdx === 1
         ? headerFooter.showHeader && !headerFooter.differentFirstPage
-        : headerFooter.showHeader;
+        : headerFooter.showHeader);
+    const primaryScope = secHeaderScopes[0] ?? secScopes[0];
     const statusLabel = locked
       ? "锁定保护"
-      : meta?.changeSummary
-        ? meta.changeSummary
-        : counts.marked > 0
-          ? `已标 ${counts.marked}`
-          : hasHeader
-            ? sIdx > 1
-              ? "独立页眉"
-              : "已启用页眉"
-            : "无页眉";
+      : primaryScope?.linkToPrevious && primaryScope.syncSectionIndices.length > 1
+        ? `沿用上节（同步第 ${primaryScope.syncSectionIndices.join("、")} 节）`
+        : meta?.changeSummary
+          ? meta.changeSummary
+          : counts.marked > 0
+            ? `已标 ${counts.marked}`
+            : hasHeader
+              ? sIdx > 1
+                ? "独立页眉"
+                : "已启用页眉"
+              : "无页眉";
     result.push({
       sectionIndex: sIdx,
       label: `第 ${sIdx} 节`,
       statusLabel,
       hasHeader,
-      hasFooter: headerFooter.showFooter,
+      hasFooter: secFooterScopes.length > 0 || headerFooter.showFooter,
       pageNumberFormat: meta?.pageNumberFormat,
       pageNumberRestart: meta?.pageNumberRestart,
       headerFooterChanged: meta?.headerFooterChanged,
@@ -368,7 +404,8 @@ function buildSectionSummariesFromReport(
       markedCount: counts.marked,
       pendingCount: counts.pending,
       locked,
-      anchorBlockId: sectionAnchors.get(sIdx),
+      anchorBlockId: primaryScope?.anchorBlockId ?? sectionAnchors.get(sIdx),
+      hfScopes: secScopes.length > 0 ? secScopes : undefined,
     });
   }
   return result;
@@ -383,6 +420,7 @@ export function buildStudioTrackModel(params: {
   leftLayoutMap?: LayoutMap | null;
   leftPages?: number;
   fixedZoneView?: FixedZoneTextView | null;
+  dismissedCandidateIds?: ReadonlySet<string>;
   headerFooter: HeaderFooterConfig;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   matchedTemplate?: DotxTemplateEntry | null;
@@ -397,13 +435,14 @@ export function buildStudioTrackModel(params: {
     leftLayoutMap,
     leftPages = 0,
     fixedZoneView,
+    dismissedCandidateIds,
     headerFooter,
     headerFooterLock,
     matchedTemplate,
     skeletonBlocks = [],
   } = params;
 
-  const fieldCounts = countFieldViewByZone(fixedZoneView);
+  const fieldCounts = countFieldViewByZone(fixedZoneView, dismissedCandidateIds);
 
   if (report && (report.groups.length > 0 || (segments && segments.length > 0))) {
     const sourceItems: Array<{
@@ -587,11 +626,15 @@ export function buildStudioTrackModel(params: {
       report.groups,
       headerFooter,
       headerFooterLock,
-      fieldCounts
+      fieldCounts,
+      fixedZoneView?.hfScopes
     );
     const totalMarkedCount =
-      (fixedZoneView ? fixedZoneView.fields.length : report.fieldsSummary.totalCount);
-    const totalPendingCount = fixedZoneView ? fixedZoneView.candidates.length : 0;
+      fixedZoneView ? fixedZoneView.fields.length : report.fieldsSummary.totalCount;
+    const totalPendingCount = fixedZoneView
+      ? fixedZoneView.candidates.filter((c) => !dismissedCandidateIds?.has(c.candidateId))
+          .length
+      : 0;
     const pageTicks = Array.from({ length: totalPages }, (_, idx) => idx + 1);
 
     return {
@@ -682,24 +725,56 @@ export function buildStudioTrackModel(params: {
     marked: 0,
     pending: 0,
   };
-  const sections: StudioHeaderFooterSectionSummary[] = [
-    {
-      sectionIndex: 1,
-      label: "第 1 节",
-      statusLabel: headerFooterLock?.locked
-        ? "锁定保护"
-        : headerSecCounts.marked > 0
-          ? `已标 ${headerSecCounts.marked}`
-          : headerFooter.showHeader
-            ? "已启用页眉"
-            : "无页眉",
-      hasHeader: headerFooter.showHeader,
-      hasFooter: headerFooter.showFooter,
-      markedCount: headerSecCounts.marked,
-      pendingCount: headerSecCounts.pending,
-      locked: Boolean(headerFooterLock?.locked),
-    },
-  ];
+  const fallbackScopes = fixedZoneView?.hfScopes;
+  const sections: StudioHeaderFooterSectionSummary[] =
+    fallbackScopes && fallbackScopes.length > 0
+      ? Array.from(new Set(fallbackScopes.map((s) => s.sectionIndex)))
+          .sort((a, b) => a - b)
+          .map((secIdx) => {
+            const secScopes = fallbackScopes.filter((s) => s.sectionIndex === secIdx);
+            const secCounts = fieldCounts.headerBySection.get(secIdx) ?? {
+              marked: 0,
+              pending: 0,
+            };
+            const locked = secScopes.some((s) => s.locked);
+            const primary = secScopes.find((s) => s.zone === "header") ?? secScopes[0];
+            return {
+              sectionIndex: secIdx,
+              label: `第 ${secIdx} 节`,
+              statusLabel: locked
+                ? "锁定保护"
+                : primary?.linkToPrevious && primary.syncSectionIndices.length > 1
+                  ? `沿用上节（同步第 ${primary.syncSectionIndices.join("、")} 节）`
+                  : secCounts.marked > 0
+                    ? `已标 ${secCounts.marked}`
+                    : primary?.scopeLabel ?? "已启用页眉",
+              hasHeader: secScopes.some((s) => s.zone === "header") || headerFooter.showHeader,
+              hasFooter: secScopes.some((s) => s.zone === "footer") || headerFooter.showFooter,
+              markedCount: secCounts.marked,
+              pendingCount: secCounts.pending,
+              locked,
+              anchorBlockId: primary?.anchorBlockId,
+              hfScopes: secScopes,
+            };
+          })
+      : [
+          {
+            sectionIndex: 1,
+            label: "第 1 节",
+            statusLabel: headerFooterLock?.locked
+              ? "锁定保护"
+              : headerSecCounts.marked > 0
+                ? `已标 ${headerSecCounts.marked}`
+                : headerFooter.showHeader
+                  ? "已启用页眉"
+                  : "无页眉",
+            hasHeader: headerFooter.showHeader,
+            hasFooter: headerFooter.showFooter,
+            markedCount: headerSecCounts.marked,
+            pendingCount: headerSecCounts.pending,
+            locked: Boolean(headerFooterLock?.locked),
+          },
+        ];
 
   const totalPages = Math.max(1, pageCursor);
   return {
@@ -708,7 +783,10 @@ export function buildStudioTrackModel(params: {
     totalPages,
     totalMarkedCount:
       fixedZoneView?.fields.length ?? matchedTemplate?.fields?.length ?? 0,
-    totalPendingCount: fixedZoneView?.candidates.length ?? 0,
+    totalPendingCount: fixedZoneView
+      ? fixedZoneView.candidates.filter((c) => !dismissedCandidateIds?.has(c.candidateId))
+          .length
+      : 0,
     pageTicks: Array.from({ length: totalPages }, (_, idx) => idx + 1),
   };
 }

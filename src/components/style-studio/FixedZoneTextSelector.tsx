@@ -2,10 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lock, Tag } from "lucide-react";
 import { UI_BTN_PRIMARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import type {
+  FixedZoneFieldCandidate,
   FixedZoneFieldRewriteOp,
   FixedZoneParaItem,
 } from "../../types/style";
-import { validateAsciiFieldKey } from "./useStudioFixedZoneFields";
+import {
+  buildParaSegments,
+  formatCellCoordLabel,
+  formatSameNameSyncNotice,
+  paraKeyOf,
+  ZONE_LABELS,
+  type GlobalFieldInventoryGroup,
+} from "./fixedZoneSelectorModel";
+import {
+  validateAsciiFieldKey,
+  type TargetHighlightState,
+} from "./useStudioFixedZoneFields";
 
 export interface FixedZoneLocateTarget {
   key: string;
@@ -17,20 +29,23 @@ export interface FixedZoneLocateTarget {
 
 export interface FixedZoneTextSelectorProps {
   paragraphs: readonly FixedZoneParaItem[];
+  candidates?: readonly FixedZoneFieldCandidate[];
+  dismissedCandidateIds?: ReadonlySet<string>;
+  confirmedFixedParaKeys?: ReadonlySet<string>;
+  globalFields?: readonly GlobalFieldInventoryGroup[];
+  activeTargetHighlight?: TargetHighlightState | null;
   canEdit: boolean;
   applying: boolean;
   locatedTarget?: FixedZoneLocateTarget | null;
   onApplySelection: (ops: FixedZoneFieldRewriteOp[]) => Promise<boolean>;
+  onApplyCandidateQuick?: (
+    candidateId: string,
+    overrideKey?: string
+  ) => Promise<boolean>;
+  onConfirmCandidateFixed?: (candidateId: string) => void;
+  onConfirmParagraphFixed?: (part: string, paraIndex: number) => void;
+  onSelectFallbackCell?: (para: FixedZoneParaItem) => void;
   onEditInWord?: () => void;
-}
-
-interface TextSeg {
-  key: string;
-  start: number;
-  end: number;
-  text: string;
-  kind: "editable" | "locked" | "existing";
-  badgeLabel?: string;
 }
 
 interface DraftSelection {
@@ -42,13 +57,6 @@ interface DraftSelection {
   selectedText: string;
   altPaired: boolean;
 }
-
-const ZONE_LABELS: Record<string, string> = {
-  prefix: "前置固定区",
-  suffix: "后置固定区",
-  header: "页眉",
-  footer: "页脚",
-};
 
 export function countNonOverlappingOccurrencesBefore(
   haystack: string,
@@ -66,78 +74,6 @@ export function countNonOverlappingOccurrencesBefore(
     pos = idx + needle.length;
   }
   return count;
-}
-
-function buildParaSegments(para: FixedZoneParaItem): TextSeg[] {
-  const chars = Array.from(para.text);
-  const total = chars.length;
-  const markers: {
-    start: number;
-    end: number;
-    kind: "locked" | "existing";
-    label: string;
-  }[] = [];
-
-  for (const lock of para.lockedSpans) {
-    markers.push({
-      start: lock.charStart,
-      end: lock.charEnd,
-      kind: "locked",
-      label: lock.label,
-    });
-  }
-  for (const tok of para.existingTokens) {
-    const overlapsLock = para.lockedSpans.some(
-      (l) => l.charStart < tok.charEnd && l.charEnd > tok.charStart
-    );
-    if (!overlapsLock) {
-      markers.push({
-        start: tok.charStart,
-        end: tok.charEnd,
-        kind: "existing",
-        label: tok.fieldKey,
-      });
-    }
-  }
-  markers.sort((a, b) => a.start - b.start || a.end - b.end);
-
-  const out: TextSeg[] = [];
-  let cursor = 0;
-  for (let i = 0; i < markers.length; i += 1) {
-    const m = markers[i];
-    if (m.start > cursor) {
-      out.push({
-        key: `e-${cursor}-${m.start}`,
-        start: cursor,
-        end: m.start,
-        text: chars.slice(cursor, m.start).join(""),
-        kind: "editable",
-      });
-    }
-    const clampedEnd = Math.min(total, Math.max(cursor, m.end));
-    const clampedStart = Math.max(cursor, m.start);
-    if (clampedEnd > clampedStart) {
-      out.push({
-        key: `${m.kind}-${i}-${clampedStart}`,
-        start: clampedStart,
-        end: clampedEnd,
-        text: chars.slice(clampedStart, clampedEnd).join(""),
-        kind: m.kind,
-        badgeLabel: m.label,
-      });
-      cursor = clampedEnd;
-    }
-  }
-  if (cursor < total) {
-    out.push({
-      key: `e-${cursor}-${total}`,
-      start: cursor,
-      end: total,
-      text: chars.slice(cursor).join(""),
-      kind: "editable",
-    });
-  }
-  return out;
 }
 
 function resolveCharOffsetFromDomNode(
@@ -171,10 +107,19 @@ function resolveCharOffsetFromDomNode(
 
 export function FixedZoneTextSelector({
   paragraphs,
+  candidates = [],
+  dismissedCandidateIds,
+  confirmedFixedParaKeys,
+  globalFields = [],
+  activeTargetHighlight = null,
   canEdit,
   applying,
   locatedTarget = null,
   onApplySelection,
+  onApplyCandidateQuick,
+  onConfirmCandidateFixed,
+  onConfirmParagraphFixed,
+  onSelectFallbackCell,
   onEditInWord,
 }: FixedZoneTextSelectorProps) {
   const [draftSel, setDraftSel] = useState<DraftSelection | null>(null);
@@ -182,12 +127,36 @@ export function FixedZoneTextSelector({
   const [fieldKey, setFieldKey] = useState("");
   const [filterText, setFilterText] = useState("");
   const paraListRef = useRef<HTMLDivElement | null>(null);
+  const paraRefsMap = useRef<Map<string, HTMLDivElement>>(new Map());
 
   useEffect(() => {
     if (locatedTarget) {
       setFilterText("");
     }
   }, [locatedTarget]);
+
+  useEffect(() => {
+    if (!activeTargetHighlight) return;
+    let targetEl: HTMLDivElement | undefined;
+    if (
+      activeTargetHighlight.part !== undefined &&
+      activeTargetHighlight.paraIndex !== undefined
+    ) {
+      targetEl = paraRefsMap.current.get(
+        paraKeyOf(activeTargetHighlight.part, activeTargetHighlight.paraIndex)
+      );
+    } else if (activeTargetHighlight.tableId) {
+      const firstCell = paragraphs.find(
+        (p) => p.tableId === activeTargetHighlight.tableId
+      );
+      if (firstCell) {
+        targetEl = paraRefsMap.current.get(
+          paraKeyOf(firstCell.part, firstCell.paraIndex)
+        );
+      }
+    }
+    targetEl?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [activeTargetHighlight, paragraphs]);
 
   const visibleParas = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -397,11 +366,17 @@ export function FixedZoneTextSelector({
             <input
               type="text"
               data-testid="fz-manual-key-input"
+              list="fz-existing-keys-datalist"
               value={fieldKey}
               onChange={(e) => setFieldKey(e.target.value)}
               placeholder="输入 ASCII 字段键（如 party_a）"
               className={`${UI_INPUT_CLS} flex-1 !py-1 text-xs font-mono`}
             />
+            <datalist id="fz-existing-keys-datalist">
+              {globalFields.map((g) => (
+                <option key={g.fieldKey} value={g.fieldKey} />
+              ))}
+            </datalist>
             <button
               type="button"
               data-testid="fz-manual-apply-btn"
@@ -413,6 +388,37 @@ export function FixedZoneTextSelector({
               {applying ? "写入中..." : "标记为字段"}
             </button>
           </div>
+          {globalFields.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] text-[#64748B]">已有字段复用：</span>
+              {globalFields.slice(0, 8).map((g) => (
+                <button
+                  key={g.fieldKey}
+                  type="button"
+                  data-testid={`fz-suggest-key-${g.fieldKey}`}
+                  onClick={() => setFieldKey(g.fieldKey)}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] border cursor-pointer transition-colors ${
+                    fieldKey.trim() === g.fieldKey
+                      ? "bg-[#2563EB] border-[#2563EB] text-white"
+                      : "bg-white border-[#CBD5E1] text-[#334155] hover:border-[#2563EB]"
+                  }`}
+                >
+                  {g.fieldKey}
+                </button>
+              ))}
+            </div>
+          )}
+          {(() => {
+            const syncNotice = formatSameNameSyncNotice(fieldKey, globalFields);
+            return syncNotice ? (
+              <div
+                data-testid="fz-same-name-sync-notice"
+                className="text-[11px] font-medium text-[#0369A1]"
+              >
+                {syncNotice}
+              </div>
+            ) : null;
+          })()}
           {fieldKey.trim() && keyValidationErr && (
             <div className="text-[11px] text-rose-600">{keyValidationErr}</div>
           )}
@@ -424,110 +430,290 @@ export function FixedZoneTextSelector({
         onMouseUp={handleMouseUp}
         className="max-h-72 overflow-y-auto space-y-2 pr-1"
       >
-        {visibleParas.map((para) => {
-          const segs = buildParaSegments(para);
-          const paraKey = `${para.part}::${para.paraIndex}`;
-          const isLocated = Boolean(
-            locatedTarget &&
-              ((para.part === locatedTarget.part &&
-                para.paraIndex === locatedTarget.paraIndex) ||
-                (para.zone === locatedTarget.zone &&
+        {(() => {
+          const renderedTablePickers = new Set<string>();
+          return visibleParas.map((para) => {
+            const pKey = paraKeyOf(para.part, para.paraIndex);
+            const paraActiveCands = candidates.filter(
+              (c) =>
+                c.part === para.part &&
+                c.paraIndex === para.paraIndex &&
+                !dismissedCandidateIds?.has(c.candidateId)
+            );
+            const segs = buildParaSegments(
+              para,
+              paraActiveCands,
+              dismissedCandidateIds
+            );
+            const isLocated = Boolean(
+              locatedTarget &&
+                ((para.part === locatedTarget.part &&
                   para.paraIndex === locatedTarget.paraIndex) ||
-                para.text.includes(`{{${locatedTarget.key}}}`))
-          );
-          return (
-            <div
-              key={paraKey}
-              data-testid={`fz-para-${para.part}-${para.paraIndex}`}
-              data-located-para={isLocated ? "true" : undefined}
-              className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
-                isLocated
-                  ? "border-[#2563EB] bg-[#EFF6FF]/40 ring-1 ring-[#2563EB]/30"
-                  : "border-[#E2E8F0] bg-white"
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-medium text-[#334155]">
-                  {ZONE_LABELS[para.zone] ?? para.zone}
-                </span>
-                <span className="text-[#94A3B8]">
-                  #{para.paraIndex + 1} ({para.part})
-                </span>
-                {isLocated ? (
-                  <span
-                    data-testid={`fz-located-pill-${locatedTarget?.key ?? ""}`}
-                    className="rounded bg-[#DBEAFE] px-1.5 py-0.5 font-medium text-[#1D4ED8]"
-                  >
-                    {`定位字段 {{${locatedTarget?.key ?? ""}}}`}
-                  </span>
-                ) : null}
-                {para.inTableCell && (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
-                    表格单元格
-                  </span>
-                )}
-                {para.altBranch && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-medium ${
-                      para.altPairingStatus === "paired"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : "bg-amber-50 text-amber-800 border border-amber-200"
-                    }`}
-                  >
-                    Alt:{para.altBranch === "choice" ? "Choice" : "Fallback"}{" "}
-                    {para.altPairingStatus === "paired"
-                      ? `已配对 #${(para.pairedParaIndex ?? 0) + 1}`
-                      : "未配对"}
-                  </span>
-                )}
-              </div>
+                  (para.zone === locatedTarget.zone &&
+                    para.paraIndex === locatedTarget.paraIndex) ||
+                  para.text.includes(`{{${locatedTarget.key}}}`))
+            );
+            const isExactTarget =
+              activeTargetHighlight?.part === para.part &&
+              activeTargetHighlight?.paraIndex === para.paraIndex;
+            const isTableHighlight = Boolean(
+              activeTargetHighlight?.tableId &&
+                para.tableId === activeTargetHighlight.tableId
+            );
+            const showFallbackPicker =
+              isTableHighlight &&
+              para.tableId !== undefined &&
+              !renderedTablePickers.has(para.tableId);
+            if (showFallbackPicker && para.tableId) {
+              renderedTablePickers.add(para.tableId);
+            }
+            const tableCells =
+              showFallbackPicker && para.tableId
+                ? paragraphs.filter((p) => p.tableId === para.tableId)
+                : [];
+            const cellLabel = formatCellCoordLabel(para);
+            const confirmedFixed = confirmedFixedParaKeys?.has(pKey) ?? false;
 
-              <div
-                data-fz-para-key={paraKey}
-                className="select-text text-xs leading-relaxed text-[#0F172A] break-words whitespace-pre-wrap rounded bg-[#F8FAFC] px-2 py-1.5 border border-[#F1F5F9]"
-              >
-                {segs.map((seg) => {
-                  if (seg.kind === "locked") {
-                    return (
-                      <span
-                        key={seg.key}
-                        data-fz-seg-start={seg.start}
-                        data-fz-seg-end={seg.end}
-                        data-locked-span="true"
-                        title={`受保护区间：${seg.badgeLabel ?? ""}`}
-                        className="inline-flex items-center gap-0.5 mx-0.5 rounded border border-amber-200 bg-amber-50 px-1 py-0.2 text-[11px] text-amber-800 select-none"
-                      >
-                        <Lock className="w-2.5 h-2.5 shrink-0" />
-                        <span>{seg.text}</span>
-                      </span>
-                    );
+            return (
+              <div key={pKey} className="space-y-1.5">
+                {showFallbackPicker && (
+                  <div
+                    data-testid="fz-table-fallback-picker"
+                    className="rounded-lg border border-[#2563EB] bg-[#EFF6FF] p-2.5 space-y-1.5"
+                  >
+                    <div className="text-[11px] font-semibold text-[#1E40AF]">
+                      表格含重复占位或跨格结构，请从下方选择目标单元格：
+                    </div>
+                    <div className="space-y-1">
+                      {tableCells.map((cell) => {
+                        const coord =
+                          formatCellCoordLabel(cell) ?? `段落 #${cell.paraIndex + 1}`;
+                        return (
+                          <button
+                            key={paraKeyOf(cell.part, cell.paraIndex)}
+                            type="button"
+                            data-testid={`fz-table-cell-pick-${cell.part}-${cell.paraIndex}`}
+                            onClick={() => onSelectFallbackCell?.(cell)}
+                            className="w-full rounded border border-[#BFDBFE] bg-white px-2 py-1 text-left text-[11px] hover:border-[#2563EB] hover:bg-[#F8FAFC] flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-medium text-[#1E3A8A] shrink-0">
+                              {coord}
+                            </span>
+                            <span className="text-[#475569] truncate flex-1">
+                              {cell.text.trim() || "(空白单元格)"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  ref={(el) => {
+                    if (el) paraRefsMap.current.set(pKey, el);
+                    else paraRefsMap.current.delete(pKey);
+                  }}
+                  data-testid={`fz-para-${para.part}-${para.paraIndex}`}
+                  data-located-para={isLocated ? "true" : undefined}
+                  data-para-targeted={isExactTarget ? "true" : "false"}
+                  data-table-fallback-highlighted={
+                    isTableHighlight ? "true" : "false"
                   }
-                  if (seg.kind === "existing") {
-                    return (
-                      <span
-                        key={seg.key}
-                        data-fz-seg-start={seg.start}
-                        data-fz-seg-end={seg.end}
-                        className="inline-block mx-0.5 rounded border border-[#BAE6FD] bg-[#E0F2FE] px-1 font-mono text-[11px] text-[#0369A1]"
-                      >
-                        {seg.text}
-                      </span>
-                    );
-                  }
-                  return (
-                    <span
-                      key={seg.key}
-                      data-fz-seg-start={seg.start}
-                      data-fz-seg-end={seg.end}
-                    >
-                      {seg.text}
+                  className={`rounded-lg border p-2.5 space-y-1.5 transition-colors ${
+                    isExactTarget || isTableHighlight || isLocated
+                      ? "border-[#2563EB] ring-1 ring-[#93C5FD] bg-[#EFF6FF]/45"
+                      : "border-[#E2E8F0] bg-white"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-medium text-[#334155]">
+                      {ZONE_LABELS[para.zone] ?? para.zone}
                     </span>
-                  );
-                })}
+                    <span className="text-[#94A3B8]">
+                      #{para.paraIndex + 1} ({para.part})
+                    </span>
+                    {isLocated ? (
+                      <span
+                        data-testid={`fz-located-pill-${locatedTarget?.key ?? ""}`}
+                        className="rounded bg-[#DBEAFE] px-1.5 py-0.5 font-medium text-[#1D4ED8]"
+                      >
+                        {`定位字段 {{${locatedTarget?.key ?? ""}}}`}
+                      </span>
+                    ) : null}
+                    {para.inTableCell && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                        {cellLabel ?? "表格单元格"}
+                      </span>
+                    )}
+                    {para.altBranch && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-medium ${
+                          para.altPairingStatus === "paired"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border border-amber-200"
+                        }`}
+                      >
+                        Alt:{para.altBranch === "choice" ? "Choice" : "Fallback"}{" "}
+                        {para.altPairingStatus === "paired"
+                          ? `已配对 #${(para.pairedParaIndex ?? 0) + 1}`
+                          : "未配对"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    data-fz-para-key={pKey}
+                    className="select-text text-xs leading-relaxed text-[#0F172A] break-words whitespace-pre-wrap rounded bg-[#F8FAFC] px-2 py-1.5 border border-[#F1F5F9]"
+                  >
+                    {segs.map((seg) => {
+                      if (seg.kind === "locked") {
+                        return (
+                          <span
+                            key={seg.key}
+                            data-fz-seg-start={seg.start}
+                            data-fz-seg-end={seg.end}
+                            data-locked-span="true"
+                            title={`受保护区间：${seg.badgeLabel ?? ""}`}
+                            className="inline-flex items-center gap-0.5 mx-0.5 rounded border border-amber-200 bg-amber-50 px-1 py-0.2 text-[11px] text-amber-800 select-none"
+                          >
+                            <Lock className="w-2.5 h-2.5 shrink-0" />
+                            <span>{seg.text}</span>
+                          </span>
+                        );
+                      }
+                      if (seg.kind === "tagged") {
+                        return (
+                          <span
+                            key={seg.key}
+                            data-fz-seg-start={seg.start}
+                            data-fz-seg-end={seg.end}
+                            data-fz-visual-layer="tagged"
+                            data-field-key={seg.fieldKey}
+                            className="inline-block mx-0.5 rounded bg-[#2563EB] px-1.5 py-0 font-mono text-[11px] font-medium text-white"
+                          >
+                            {seg.text}
+                          </span>
+                        );
+                      }
+                      if (seg.kind === "candidate") {
+                        return (
+                          <span
+                            key={seg.key}
+                            data-fz-seg-start={seg.start}
+                            data-fz-seg-end={seg.end}
+                            data-fz-visual-layer="candidate"
+                            data-candidate-id={seg.candidate?.candidateId}
+                            className="border-b-2 border-dashed border-[#D97706] bg-[#FFFBEB]/80 text-[#92400E] px-0.5"
+                          >
+                            {seg.text}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          key={seg.key}
+                          data-fz-seg-start={seg.start}
+                          data-fz-seg-end={seg.end}
+                          data-fz-visual-layer="fixed_literal"
+                          className="text-[#0F172A]"
+                        >
+                          {seg.text}
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  {paraActiveCands.length > 0 && (
+                    <div className="space-y-1">
+                      {paraActiveCands.map((cand) => (
+                        <div
+                          key={cand.candidateId}
+                          data-testid={`fz-inline-cand-${cand.candidateId}`}
+                          className="flex items-center justify-between gap-2 rounded bg-[#FFFBEB]/70 border border-[#FDE68A] px-2 py-1 text-[11px]"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <code className="font-mono text-[#92400E] bg-white px-1 rounded border border-[#FDE68A] shrink-0">
+                              {cand.matchedText}
+                            </code>
+                            <span className="text-[#78350F] truncate">
+                              建议字段 {cand.suggestedKey}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                data-testid={`fz-cand-tag-btn-${cand.candidateId}`}
+                                disabled={!cand.canAutoRewrite || applying}
+                                onClick={() => {
+                                  if (onApplyCandidateQuick) {
+                                    void onApplyCandidateQuick(cand.candidateId);
+                                  } else {
+                                    setDraftSel({
+                                      part: cand.part,
+                                      paraIndex: cand.paraIndex,
+                                      charStart: cand.charStart,
+                                      charEnd: cand.charEnd,
+                                      occurrenceIndex: cand.occurrenceIndex,
+                                      selectedText: cand.matchedText,
+                                      altPaired: para.altPairingStatus === "paired",
+                                    });
+                                    setFieldKey(cand.suggestedKey);
+                                  }
+                                }}
+                                className="rounded bg-[#2563EB] px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-45 cursor-pointer"
+                              >
+                                标为字段
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid={`fz-cand-keep-btn-${cand.candidateId}`}
+                              disabled={applying}
+                              onClick={() => onConfirmCandidateFixed?.(cand.candidateId)}
+                              className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                            >
+                              保留固定
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {paraActiveCands.length === 0 &&
+                    para.existingTokens.length === 0 &&
+                    para.text.trim().length > 0 &&
+                    (confirmedFixed ? (
+                      <div
+                        data-testid={`fz-para-confirmed-fixed-${para.part}-${para.paraIndex}`}
+                        className="text-[10.5px] text-[#64748B]"
+                      >
+                        已确认为固定文本
+                      </div>
+                    ) : (
+                      onConfirmParagraphFixed && (
+                        <div className="flex items-center justify-end">
+                          <button
+                            type="button"
+                            data-testid={`fz-para-keep-btn-${para.part}-${para.paraIndex}`}
+                            disabled={applying}
+                            onClick={() =>
+                              onConfirmParagraphFixed(para.part, para.paraIndex)
+                            }
+                            className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10.5px] text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
+                          >
+                            保留固定
+                          </button>
+                        </div>
+                      )
+                    ))}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          });
+        })()}
       </div>
     </div>
   );

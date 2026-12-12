@@ -8,6 +8,7 @@ import type {
 import type {
   BuiltinExemplarInfo,
   FixedZoneReloadFieldDiffReport,
+  FixedZoneTextView,
   OdtplNetBudgetReport,
   OdtplNetBudgetRequest,
   StudioZoneSelection,
@@ -276,5 +277,75 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
       reloadFieldDiff,
       "FixedZoneReloadFieldDiffReport(E11-T03)"
     );
+  });
+
+  it("validates E11-T04 FixedZoneTextView anchor confidence, HfSectionScope, and headerFooterLock with zero nulls", () => {
+    const view: FixedZoneTextView = {
+      targetKind: "studio_session",
+      sessionId: "sess-1",
+      shellHash: "abc123",
+      canEdit: true,
+      paragraphs: [
+        {
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 0,
+          text: "编号：____",
+          inTableCell: false,
+          anchorBlockId: "odp0",
+          anchorConfidence: "paragraph",
+          lockedSpans: [],
+          existingTokens: [],
+        },
+        {
+          part: "prefix",
+          zone: "prefix",
+          paraIndex: 1,
+          text: "____",
+          inTableCell: true,
+          anchorBlockId: "odp1",
+          anchorConfidence: "table_fallback",
+          tableId: "prefix#tbl-0",
+          rowIndex: 0,
+          colIndex: 1,
+          lockedSpans: [],
+          existingTokens: [],
+        },
+      ],
+      candidates: [],
+      fields: [],
+      diagnostics: [],
+      hfScopes: [
+        {
+          sectionIndex: 2,
+          part: "word/header2.xml",
+          zone: "header",
+          headerFooterKind: "even",
+          scopeLabel: "第 2 节 偶数页",
+          linkToPrevious: false,
+          syncSectionIndices: [2],
+          locked: false,
+          anchorBlockId: "odp6",
+        },
+        {
+          sectionIndex: 3,
+          part: "word/header2.xml",
+          zone: "header",
+          headerFooterKind: "default",
+          scopeLabel: "第 3 节 沿用上节（修改将同步第 2–3 节）",
+          linkToPrevious: true,
+          syncSectionIndices: [2, 3],
+          locked: true,
+          lockReasons: ["页眉页脚包含浮图/绘图对象"],
+          anchorBlockId: "odp10",
+        },
+      ],
+      headerFooterLock: {
+        locked: true,
+        lockedParts: ["word/header2.xml"],
+        reasons: ["页眉页脚包含浮图/绘图对象"],
+      },
+    };
+    assertNoNullValues(view, "FixedZoneTextView(E11-T04)");
   });
 });

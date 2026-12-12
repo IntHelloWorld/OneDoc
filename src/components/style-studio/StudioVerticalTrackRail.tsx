@@ -35,6 +35,7 @@ export interface StudioVerticalTrackRailProps {
   activeSegment: StudioActiveSegment | null;
   focusedHeaderSection: number | null;
   fixedZoneView?: FixedZoneTextView | null;
+  dismissedCandidateIds?: ReadonlySet<string>;
   headerFooter: HeaderFooterConfig;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   matchedTemplate?: DotxTemplateEntry | null;
@@ -53,6 +54,7 @@ export function StudioVerticalTrackRail({
   activeSegment,
   focusedHeaderSection,
   fixedZoneView,
+  dismissedCandidateIds,
   headerFooter,
   headerFooterLock,
   matchedTemplate,
@@ -106,6 +108,7 @@ export function StudioVerticalTrackRail({
         leftLayoutMap,
         leftPages,
         fixedZoneView,
+        dismissedCandidateIds,
         headerFooter,
         headerFooterLock,
         matchedTemplate,
@@ -120,6 +123,7 @@ export function StudioVerticalTrackRail({
       leftLayoutMap,
       leftPages,
       fixedZoneView,
+      dismissedCandidateIds,
       headerFooter,
       headerFooterLock,
       matchedTemplate,

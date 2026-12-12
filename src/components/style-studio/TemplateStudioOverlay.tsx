@@ -369,6 +369,7 @@ function TemplateStudioOverlayBody() {
   // Context Guard: clicking any segment/header in rail or preview NEVER switches away from 全局样式.
   const handleSelectRailSegment = (segment: StudioActiveSegment) => {
     setFocusedHeaderSection(null);
+    fixedZoneFields.focusHfScope(null);
     if (dualCompareActive) {
       dualCompare.selectSegment(segment);
       return;
@@ -380,6 +381,9 @@ function TemplateStudioOverlayBody() {
 
   const handleSelectHeaderSection = (section: StudioHeaderFooterSectionSummary) => {
     setFocusedHeaderSection(section);
+    if (fixedZoneFields.view?.hfScopes?.some((s) => s.sectionIndex === section.sectionIndex)) {
+      fixedZoneFields.focusHfScope({ sectionIndex: section.sectionIndex });
+    }
     if (dualCompareActive && section.anchorBlockId) dualCompare.jumpToSourceAnchor(section.anchorBlockId);
   };
 
@@ -405,6 +409,7 @@ function TemplateStudioOverlayBody() {
           activeRole={studio.role}
           numberingFocused={numberingGroupExpanded}
           isGlobalTab={isGlobalTab}
+          onSelectTargetAnchor={(anchorId, meta) => fixedZoneFields.handlePaneATargetClick(anchorId, meta, { segments: zoning.segments, selectSegment: dualCompare.selectSegment, onFocusHeaderSection: setFocusedHeaderSection })}
         />
       );
     }
@@ -608,6 +613,7 @@ function TemplateStudioOverlayBody() {
             activeSegment={currentActiveSegment}
             focusedHeaderSection={focusedHeaderSection?.sectionIndex ?? null}
             fixedZoneView={fixedZoneFields.view}
+            dismissedCandidateIds={fixedZoneFields.dismissedCandidateIds}
             headerFooter={studio.draft.headerFooter}
             headerFooterLock={studio.headerFooterLock}
             matchedTemplate={studio.matchedDraftNativeTemplate}
@@ -684,6 +690,7 @@ function TemplateStudioOverlayBody() {
               onCancelEditCopy={() => void studio.handleCancelEditCopySession()}
               hasSourceAttached={Boolean(extractionSourcePath)}
               onNumberingExpandedChange={setNumberingGroupExpanded}
+              onJumpToFieldOccurrence={(loc) => { if (dualCompareActive && loc.anchorBlockId) dualCompare.jumpToSourceAnchor(loc.anchorBlockId); }}
             />
           ) : null}
         </div>

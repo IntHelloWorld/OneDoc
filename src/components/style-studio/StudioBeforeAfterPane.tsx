@@ -311,6 +311,7 @@ function CompareColumn({
             fitWidthNonce={preview.fitWidthNonce}
             layoutMapBlockIds={preview.layoutMapBlockIds}
             externalLayoutMap={false}
+            disableTextSelection={true}
             onFirstVisualReady={preview.handleFirstVisualReady}
             onScaleChange={preview.setMeasuredPdfScale}
             onPagesCountChange={preview.setPagesCount}

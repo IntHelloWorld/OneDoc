@@ -256,9 +256,12 @@ export function StudioSegmentFocusCard({
       {focusedHeaderSection ? (
         <div className="pt-1 border-t border-[rgba(15,23,42,0.06)] flex items-center justify-between gap-2 text-[11px]">
           <span className="text-[#475569] truncate">
-            {headerFooter.showHeader
-              ? `页眉：${headerFooter.headerText || "已启用"}`
-              : "当前节未启用页眉"}
+            {focusedHeaderSection.locked
+              ? `${focusedHeaderSection.label} 已开启页眉页脚保护`
+              : focusedHeaderSection.hfScopes?.[0]?.scopeLabel ??
+                (headerFooter.showHeader
+                  ? `页眉：${headerFooter.headerText || "已启用"}`
+                  : "当前节未启用页眉")}
           </span>
           <button
             type="button"

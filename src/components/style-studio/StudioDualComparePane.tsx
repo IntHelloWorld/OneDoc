@@ -8,7 +8,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { PdfJsSurface } from "../pdf/PdfJsSurface";
+import { PdfJsSurface, type PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
 import { StudioSourceZoningOverlay } from "./StudioSourceZoningOverlay";
 import { resolveSpecimenTargetBlockId } from "./studioPreviewDoc";
@@ -23,6 +23,7 @@ export interface StudioDualComparePaneProps {
   activeRole?: TypographyRole;
   numberingFocused?: boolean;
   isGlobalTab?: boolean;
+  onSelectTargetAnchor?: (anchorId: string, meta: PdfTargetAnchorMeta) => void;
 }
 
 function getBaseFileName(filePath?: string | null): string {
@@ -39,6 +40,7 @@ export function StudioDualComparePane({
   activeRole = "body",
   numberingFocused = false,
   isGlobalTab = false,
+  onSelectTargetAnchor,
 }: StudioDualComparePaneProps) {
   const { session, engineTierStatus } = compare;
   const canRenderSourceZoningOverlay = Boolean(
@@ -237,7 +239,9 @@ export function StudioDualComparePane({
                   scaleMode={compare.scaleMode}
                   fitWidthNonce={compare.fitWidthNonce}
                   externalLayoutMap={true}
+                  disableTextSelection={true}
                   layoutMapBlockIds={compare.leftBookmarkIds}
+                  onSelectTargetAnchor={onSelectTargetAnchor}
                   onLayoutMapChange={compare.setLeftLayoutMap}
                   onPagesCountChange={compare.setLeftPages}
                   onCurrentPageChange={compare.setLeftCurrentPage}

@@ -9,8 +9,34 @@ import type {
   FixedZoneFieldRewriteOp,
   FixedZoneTextView,
   FixedZoneTextViewRequest,
+  HfKind,
 } from "../../types/style";
 import type { TemplateStudioMode } from "../../store/types";
+import {
+  buildGlobalFieldsInventory,
+  paraKeyOf,
+  resolvePaneATargetAnchor,
+} from "./fixedZoneSelectorModel";
+import type { PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
+import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
+import { clipToActiveSegment } from "./studioTrackModel";
+import type { ZoningSegment } from "./studioZoningModel";
+import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
+
+export interface TargetHighlightState {
+  part?: string;
+  paraIndex?: number;
+  tableId?: string;
+  fieldKey?: string;
+  nonce: number;
+}
+
+export interface HfScopeFilterState {
+  sectionIndex?: number;
+  part?: string;
+  zone?: "header" | "footer";
+  kind?: HfKind;
+}
 
 export const ASCII_FIELD_KEY_RE = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
@@ -67,8 +93,20 @@ export function useStudioFixedZoneFields({
   const [candidateKeys, setCandidateKeys] = useState<Record<string, string>>(
     () => ({})
   );
+  const [dismissedCandidateIds, setDismissedCandidateIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [confirmedFixedParaKeys, setConfirmedFixedParaKeys] = useState<
+    Set<string>
+  >(() => new Set());
+  const [activeTargetHighlight, setActiveTargetHighlight] =
+    useState<TargetHighlightState | null>(null);
+  const [activeHfScopeFilter, setActiveHfScopeFilter] =
+    useState<HfScopeFilterState | null>(null);
+  const [globalInventoryOpen, setGlobalInventoryOpen] = useState(false);
 
   const reqSeqRef = useRef(0);
+  const highlightNonceRef = useRef(0);
 
   const targetDescriptor = useMemo(() => {
     const trimmedSession = sessionId?.trim() || undefined;
@@ -154,10 +192,20 @@ export function useStudioFixedZoneFields({
     // Candidates MUST always default unchecked (`defaultSelected: false`).
     setCheckedCandidateIds(new Set());
     const nextKeys: Record<string, string> = {};
+    const validCandIds = new Set<string>();
     for (const cand of nextView.candidates) {
       nextKeys[cand.candidateId] = cand.suggestedKey;
+      validCandIds.add(cand.candidateId);
     }
     setCandidateKeys(nextKeys);
+    setDismissedCandidateIds((prev) => {
+      if (prev.size === 0) return prev;
+      const retained = new Set<string>();
+      for (const id of prev) {
+        if (validCandIds.has(id)) retained.add(id);
+      }
+      return retained;
+    });
   }, []);
 
   const reloadView = useCallback(async () => {
@@ -268,6 +316,8 @@ export function useStudioFixedZoneFields({
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("[ALT_CONTENT_UNPAIRED]")) {
           setAltUnpairedMsg(msg.replace("[ALT_CONTENT_UNPAIRED]", "").trim());
+        } else if (msg.includes("[HEADER_FOOTER_LOCKED]")) {
+          setErrorMsg(msg.replace("[HEADER_FOOTER_LOCKED]", "").trim());
         } else {
           setErrorMsg(msg);
         }
@@ -291,10 +341,180 @@ export function useStudioFixedZoneFields({
     ]
   );
 
+  const activeCandidates = useMemo(
+    () =>
+      (view?.candidates ?? []).filter(
+        (c) => !dismissedCandidateIds.has(c.candidateId)
+      ),
+    [view, dismissedCandidateIds]
+  );
+
+  const globalFields = useMemo(
+    () => buildGlobalFieldsInventory(view),
+    [view]
+  );
+
+  const dismissCandidate = useCallback((candidateId: string) => {
+    setDismissedCandidateIds((prev) => {
+      const next = new Set(prev);
+      next.add(candidateId);
+      return next;
+    });
+    setCheckedCandidateIds((prev) => {
+      if (!prev.has(candidateId)) return prev;
+      const next = new Set(prev);
+      next.delete(candidateId);
+      return next;
+    });
+  }, []);
+
+  const confirmParagraphFixed = useCallback(
+    (part: string, paraIndex: number) => {
+      const matchingIds = (view?.candidates ?? [])
+        .filter((c) => c.part === part && c.paraIndex === paraIndex)
+        .map((c) => c.candidateId);
+      if (matchingIds.length > 0) {
+        setDismissedCandidateIds((prev) => {
+          const next = new Set(prev);
+          for (const id of matchingIds) next.add(id);
+          return next;
+        });
+        setCheckedCandidateIds((prev) => {
+          const next = new Set(prev);
+          for (const id of matchingIds) next.delete(id);
+          return next;
+        });
+      }
+      setConfirmedFixedParaKeys((prev) => {
+        const next = new Set(prev);
+        next.add(paraKeyOf(part, paraIndex));
+        return next;
+      });
+    },
+    [view]
+  );
+
+  const applySingleCandidate = useCallback(
+    async (candidateId: string, overrideKey?: string) => {
+      if (!view) return false;
+      const cand = view.candidates.find((c) => c.candidateId === candidateId);
+      if (!cand || !cand.canAutoRewrite) return false;
+      const keyToUse = (
+        overrideKey ??
+        candidateKeys[cand.candidateId] ??
+        cand.suggestedKey
+      ).trim();
+      return submitRewriteOps([
+        {
+          part: cand.part,
+          paraIndex: cand.paraIndex,
+          charStart: cand.charStart,
+          charEnd: cand.charEnd,
+          occurrenceIndex: cand.occurrenceIndex,
+          expectedSelectedText: cand.matchedText,
+          fieldKey: keyToUse,
+        },
+      ]);
+    },
+    [view, candidateKeys, submitRewriteOps]
+  );
+
+  const focusTargetParagraph = useCallback(
+    (target: Omit<TargetHighlightState, "nonce">) => {
+      const nextNonce = ++highlightNonceRef.current;
+      setGlobalInventoryOpen(false);
+      setActiveTargetHighlight({ ...target, nonce: nextNonce });
+    },
+    []
+  );
+
+  const focusHfScope = useCallback((scope: HfScopeFilterState | null) => {
+    setGlobalInventoryOpen(false);
+    setActiveHfScopeFilter(scope);
+    setActiveTargetHighlight(null);
+  }, []);
+
+  const handlePaneATargetClick = useCallback(
+    (
+      anchorId: string,
+      meta: PdfTargetAnchorMeta,
+      ctx: {
+        segments: readonly ZoningSegment[];
+        selectSegment: (seg: StudioActiveSegment) => void;
+        onFocusHeaderSection: (sec: StudioHeaderFooterSectionSummary | null) => void;
+      }
+    ) => {
+      const res = resolvePaneATargetAnchor(anchorId, meta, view);
+      if (res.kind === "hf") {
+        focusHfScope({
+          sectionIndex: res.sectionIndex,
+          part: res.scope?.part,
+          zone: res.zone,
+          kind: res.scope?.headerFooterKind,
+        });
+        ctx.onFocusHeaderSection({
+          sectionIndex: res.sectionIndex,
+          label: `第 ${res.sectionIndex} 节`,
+          statusLabel:
+            res.scope?.scopeLabel ??
+            `第 ${res.sectionIndex} 节 ${res.zone === "footer" ? "页脚" : "页眉"}`,
+          hasHeader: res.zone === "header",
+          hasFooter: res.zone === "footer",
+          markedCount: 0,
+          pendingCount: 0,
+          locked: res.scope?.locked ?? false,
+          anchorBlockId: res.scope?.anchorBlockId,
+          hfScopes: res.scope ? [res.scope] : undefined,
+        });
+        return;
+      }
+      if (res.kind === "table_fallback") {
+        ctx.onFocusHeaderSection(null);
+        focusHfScope(null);
+        focusTargetParagraph({ part: res.part, tableId: res.tableId });
+        return;
+      }
+      if (res.kind === "paragraph") {
+        ctx.onFocusHeaderSection(null);
+        focusHfScope(null);
+        focusTargetParagraph({
+          part: res.para.part,
+          paraIndex: res.para.paraIndex,
+        });
+        return;
+      }
+      const seg = ctx.segments.find((s) => s.anchorBlockId === res.anchorId);
+      if (seg) {
+        ctx.onFocusHeaderSection(null);
+        focusHfScope(null);
+        ctx.selectSegment(
+          clipToActiveSegment({
+            id: seg.id,
+            title: seg.title,
+            previewText: seg.previewText,
+            kind: seg.kind,
+            zoneState: seg.zoneState,
+            sectionIndex: seg.sectionIndex,
+            startPage: 1,
+            endPage: 1,
+            pageSpan: 1,
+            heightPx: 60,
+            range: seg.range,
+            anchorBlockId: seg.anchorBlockId,
+            markedCount: 0,
+            pendingCount: 0,
+            subHeadings: [],
+          })
+        );
+      }
+    },
+    [view, focusHfScope, focusTargetParagraph]
+  );
+
   const applyCheckedCandidates = useCallback(async () => {
     if (!view) return false;
     const ops: FixedZoneFieldRewriteOp[] = [];
-    for (const cand of view.candidates) {
+    for (const cand of activeCandidates) {
       if (!checkedCandidateIds.has(cand.candidateId)) continue;
       if (!cand.canAutoRewrite) continue;
       const chosenKey = (candidateKeys[cand.candidateId] ?? cand.suggestedKey).trim();
@@ -313,7 +533,7 @@ export function useStudioFixedZoneFields({
       return false;
     }
     return submitRewriteOps(ops);
-  }, [view, checkedCandidateIds, candidateKeys, submitRewriteOps]);
+  }, [view, activeCandidates, checkedCandidateIds, candidateKeys, submitRewriteOps]);
 
   return {
     view,
@@ -324,14 +544,31 @@ export function useStudioFixedZoneFields({
     statusMsg,
     checkedCandidateIds,
     candidateKeys,
+    activeCandidates,
+    dismissedCandidateIds,
+    confirmedFixedParaKeys,
+    globalFields,
+    markedCount: view?.fields.length ?? 0,
+    pendingCount: activeCandidates.length,
+    activeTargetHighlight,
+    activeHfScopeFilter,
+    globalInventoryOpen,
+    setGlobalInventoryOpen,
     targetMode: targetDescriptor.mode,
     showOwnedLibraryHint: targetDescriptor.hasLibraryNotice,
     ownedLibraryTemplateName: templateName,
     reloadView,
     toggleCandidate,
     setCandidateKey,
+    dismissCandidate,
+    confirmParagraphFixed,
+    applySingleCandidate,
     applyCheckedCandidates,
     applyManualSelection: submitRewriteOps,
+    focusTargetParagraph,
+    focusHfScope,
+    handlePaneATargetClick,
+    clearTargetHighlight: () => setActiveTargetHighlight(null),
     clearMessages: () => {
       setErrorMsg(null);
       setAltUnpairedMsg(null);

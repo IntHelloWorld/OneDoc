@@ -30,3 +30,23 @@
 .onedoc-pdf-surface .textLayer ::selection {
   background: rgba(79, 70, 229, 0.22);
 }
+
+.onedoc-pdf-surface--no-select,
+.onedoc-pdf-surface--no-select .pdfViewer,
+.onedoc-pdf-surface--no-select .page,
+.onedoc-pdf-surface--no-select .textLayer,
+.onedoc-pdf-surface--no-select .textLayer span {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.onedoc-pdf-surface--no-select .textLayer {
+  pointer-events: none;
+}
+
+.onedoc-pdf-surface--targetable .pdfViewer,
+.onedoc-pdf-surface--targetable .page,
+.onedoc-pdf-surface--targetable .page canvas {
+  cursor: pointer;
+}

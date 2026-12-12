@@ -696,10 +696,23 @@ export function useStudioDualCompare({
     }
   }, [onChangeSourceFilePath]);
 
-  const leftBookmarkIds = useMemo(
-    () => session?.anchorMappings.map((m) => m.sourceAnchorId),
-    [session?.anchorMappings]
-  );
+  const leftBookmarkIds = useMemo(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const total = structureReport?.totalTopLevelChildren ?? 0;
+    for (let i = 0; i < total; i += 1) {
+      const id = `odp${i}`;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const m of session?.anchorMappings ?? []) {
+      if (!seen.has(m.sourceAnchorId)) {
+        seen.add(m.sourceAnchorId);
+        ordered.push(m.sourceAnchorId);
+      }
+    }
+    return ordered.length > 0 ? ordered : undefined;
+  }, [session?.anchorMappings, structureReport?.totalTopLevelChildren]);
   const rightBookmarkIds = useMemo(
     () => session?.importedDoc.blocks.map((b) => b.id),
     [session?.importedDoc.blocks]

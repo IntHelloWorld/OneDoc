@@ -1,23 +1,29 @@
+import { useMemo } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   ExternalLink,
   FileUp,
+  Layers,
+  Lock,
   RefreshCw,
   Tag,
   X,
 } from "lucide-react";
-import type { TemplateEditCopySessionInfo } from "../../types/style";
+import type { HfSectionScope, TemplateEditCopySessionInfo } from "../../types/style";
 import {
   UI_BTN_GHOST_CLS,
   UI_BTN_PRIMARY_CLS,
   UI_BTN_SECONDARY_CLS,
   UI_INPUT_CLS,
 } from "../common/FormControls";
+import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import {
   FixedZoneTextSelector,
   type FixedZoneLocateTarget,
 } from "./FixedZoneTextSelector";
+import { GlobalFieldsInventoryView } from "./GlobalFieldsInventoryView";
 import {
   validateAsciiFieldKey,
   type useStudioFixedZoneFields,
@@ -33,6 +39,7 @@ export interface StudioFixedZoneFieldsPanelProps {
   activeEditCopySession?: TemplateEditCopySessionInfo | null;
   onReloadEditCopy?: () => void;
   onCancelEditCopy?: () => void;
+  onJumpToFieldOccurrence?: (location: FieldOccurrenceLocation) => void;
 }
 
 const TARGET_KIND_LABELS: Record<string, string> = {
@@ -52,6 +59,7 @@ export function StudioFixedZoneFieldsPanel({
   activeEditCopySession = null,
   onReloadEditCopy,
   onCancelEditCopy,
+  onJumpToFieldOccurrence,
 }: StudioFixedZoneFieldsPanelProps) {
   const {
     view,
@@ -62,20 +70,93 @@ export function StudioFixedZoneFieldsPanel({
     statusMsg,
     checkedCandidateIds,
     candidateKeys,
+    activeCandidates,
+    dismissedCandidateIds,
+    confirmedFixedParaKeys,
+    globalFields,
+    markedCount,
+    activeTargetHighlight,
+    activeHfScopeFilter,
+    globalInventoryOpen,
+    setGlobalInventoryOpen,
     showOwnedLibraryHint,
     ownedLibraryTemplateName,
     reloadView,
     toggleCandidate,
     setCandidateKey,
+    dismissCandidate,
+    confirmParagraphFixed,
+    applySingleCandidate,
     applyCheckedCandidates,
     applyManualSelection,
+    focusTargetParagraph,
+    focusHfScope,
   } = fieldsState;
 
-  const autoRewritableCheckedCount = view
-    ? view.candidates.filter(
-        (c) => c.canAutoRewrite && checkedCandidateIds.has(c.candidateId)
-      ).length
-    : 0;
+  const hfScopes: readonly HfSectionScope[] = view?.hfScopes ?? [];
+
+  const matchedHfScopes = useMemo(() => {
+    if (!activeHfScopeFilter || hfScopes.length === 0) return [] as HfSectionScope[];
+    return hfScopes.filter((s) => {
+      if (activeHfScopeFilter.part && s.part !== activeHfScopeFilter.part) return false;
+      if (
+        activeHfScopeFilter.sectionIndex !== undefined &&
+        s.sectionIndex !== activeHfScopeFilter.sectionIndex
+      ) {
+        return false;
+      }
+      if (activeHfScopeFilter.zone && s.zone !== activeHfScopeFilter.zone) {
+        return false;
+      }
+      if (
+        activeHfScopeFilter.kind &&
+        s.headerFooterKind !== activeHfScopeFilter.kind
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [activeHfScopeFilter, hfScopes]);
+
+  const activeHfScope = matchedHfScopes[0] ?? null;
+
+  const scopedParagraphs = useMemo(() => {
+    if (!view) return [];
+    if (!activeHfScopeFilter) return view.paragraphs;
+    if (matchedHfScopes.length > 0) {
+      const partSet = new Set(matchedHfScopes.map((s) => s.part));
+      return view.paragraphs.filter((p) => partSet.has(p.part));
+    }
+    if (activeHfScopeFilter.zone) {
+      return view.paragraphs.filter((p) => p.zone === activeHfScopeFilter.zone);
+    }
+    return view.paragraphs;
+  }, [view, activeHfScopeFilter, matchedHfScopes]);
+
+  const scopedCandidates = useMemo(() => {
+    if (!activeHfScopeFilter) return activeCandidates;
+    if (matchedHfScopes.length > 0) {
+      const partSet = new Set(matchedHfScopes.map((s) => s.part));
+      return activeCandidates.filter((c) => partSet.has(c.part));
+    }
+    if (activeHfScopeFilter.zone) {
+      return activeCandidates.filter((c) => c.zone === activeHfScopeFilter.zone);
+    }
+    return activeCandidates;
+  }, [activeCandidates, activeHfScopeFilter, matchedHfScopes]);
+
+  const activeScopeLocked = Boolean(
+    activeHfScope
+      ? activeHfScope.locked
+      : activeHfScopeFilter &&
+          matchedHfScopes.length > 0 &&
+          matchedHfScopes.every((s) => s.locked)
+  );
+  const effectiveCanEdit = Boolean(view?.canEdit && !activeScopeLocked);
+
+  const autoRewritableCheckedCount = scopedCandidates.filter(
+    (c) => c.canAutoRewrite && checkedCandidateIds.has(c.candidateId)
+  ).length;
 
   return (
     <div
@@ -106,6 +187,16 @@ export function StudioFixedZoneFieldsPanel({
                 挂接参考范文
               </button>
             )}
+            <button
+              type="button"
+              data-testid="studio-global-fields-btn"
+              onClick={() => setGlobalInventoryOpen(!globalInventoryOpen)}
+              className={`${UI_BTN_GHOST_CLS} !py-1 !px-2 text-[11px] border border-[#CBD5E1] bg-white`}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>全局字段 ({markedCount})</span>
+              <ChevronRight className="w-3 h-3" />
+            </button>
             <button
               type="button"
               onClick={() => void reloadView()}
@@ -258,8 +349,144 @@ export function StudioFixedZoneFieldsPanel({
         </div>
       )}
 
-      {view && (
+      {view && globalInventoryOpen && (
+        <GlobalFieldsInventoryView
+          groups={globalFields}
+          highlightedFieldKey={activeTargetHighlight?.fieldKey ?? null}
+          onBackToInspector={() => setGlobalInventoryOpen(false)}
+          onJumpToOccurrence={(loc) => {
+            if ((loc.zone === "header" || loc.zone === "footer") && loc.sectionIndex) {
+              focusHfScope({
+                sectionIndex: loc.sectionIndex,
+                part: loc.part,
+                zone: loc.zone,
+              });
+            } else {
+              focusHfScope(null);
+            }
+            focusTargetParagraph({
+              part: loc.part,
+              paraIndex: loc.paraIndex,
+              fieldKey: loc.fieldKey,
+            });
+            onJumpToFieldOccurrence?.(loc);
+          }}
+        />
+      )}
+
+      {view && !globalInventoryOpen && (
         <>
+          {hfScopes.length > 0 && (
+            <div
+              data-testid="fz-hf-scope-tabs"
+              className="flex flex-wrap items-center gap-1"
+            >
+              <button
+                type="button"
+                data-testid="fz-scope-all-btn"
+                onClick={() => focusHfScope(null)}
+                className={`rounded-md px-2 py-1 text-[10.5px] font-medium border cursor-pointer transition-colors ${
+                  !activeHfScopeFilter
+                    ? "bg-[#2563EB] border-[#2563EB] text-white"
+                    : "bg-white border-[#CBD5E1] text-[#475569] hover:border-[#94A3B8]"
+                }`}
+              >
+                全部固定区
+              </button>
+              {hfScopes.map((scope) => {
+                const selected = Boolean(
+                  activeHfScope &&
+                    activeHfScope.sectionIndex === scope.sectionIndex &&
+                    activeHfScope.zone === scope.zone &&
+                    activeHfScope.headerFooterKind === scope.headerFooterKind
+                );
+                return (
+                  <button
+                    key={`${scope.sectionIndex}-${scope.zone}-${scope.headerFooterKind}-${scope.part}`}
+                    type="button"
+                    data-testid={`fz-hf-scope-pill-${scope.sectionIndex}-${scope.zone}-${scope.headerFooterKind}`}
+                    onClick={() =>
+                      focusHfScope({
+                        sectionIndex: scope.sectionIndex,
+                        part: scope.part,
+                        zone: scope.zone === "footer" ? "footer" : "header",
+                        kind: scope.headerFooterKind,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] border cursor-pointer transition-colors ${
+                      selected
+                        ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8] font-medium"
+                        : "bg-white border-[#CBD5E1] text-[#475569] hover:border-[#94A3B8]"
+                    }`}
+                  >
+                    {scope.locked && <Lock className="w-2.5 h-2.5 text-amber-600" />}
+                    <span>
+                      {scope.zone === "footer" ? "页脚" : "页眉"} {scope.scopeLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeHfScope && (
+            <div
+              data-testid="fz-hf-scope-banner"
+              className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-[11px] text-[#1E3A8A] space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {activeHfScope.zone === "footer" ? "页脚作用域" : "页眉作用域"}：
+                  {activeHfScope.scopeLabel}
+                </span>
+                <span className="font-mono text-[10px] text-[#3B82F6]">
+                  {activeHfScope.part}
+                </span>
+              </div>
+              {activeHfScope.linkToPrevious &&
+                activeHfScope.syncSectionIndices.length > 1 && (
+                  <div className="text-[10.5px] text-[#1D4ED8]">
+                    该部件已启用「链接到前一节」，字段修改将同步生效于第{" "}
+                    {activeHfScope.syncSectionIndices.join("、")} 节。
+                  </div>
+                )}
+            </div>
+          )}
+
+          {(activeScopeLocked ||
+            (activeHfScope === null && view.headerFooterLock?.locked)) && (
+            <div
+              data-testid="fz-hf-locked-banner"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-1.5 text-[11px] text-amber-900"
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>
+                  {activeScopeLocked
+                    ? "当前页眉页脚已开启只读写入保护"
+                    : "部分页眉页脚包含复杂排版，已自动锁定写入保护"}
+                </span>
+              </div>
+              <div className="leading-relaxed">
+                原因：
+                {(activeHfScope?.lockReasons?.length
+                  ? activeHfScope.lockReasons
+                  : view.headerFooterLock?.reasons ?? ["含非页码域或复杂浮动对象"]
+                ).join("；")}
+                。请点击下方「在 Word 中微调固定区」安全修改，或切回未锁定的文字固定区继续标定。
+              </div>
+              {onEditFixedZonesInWord && (
+                <button
+                  type="button"
+                  onClick={onEditFixedZonesInWord}
+                  className="rounded-md border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+                >
+                  在 Word 中微调固定区
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -267,10 +494,10 @@ export function StudioFixedZoneFieldsPanel({
                   候选占位符扫描（默认不勾选）
                 </h4>
                 <p className="text-[11px] text-[#64748B]">
-                  启发式识别下划线空白、括号占位与日期空白；所有候选项均需手工勾选并确认字段键。
+                  启发式识别下划线空白、括号占位与日期空白；可单行标定或保留固定文字。
                 </p>
               </div>
-              {view.candidates.length > 0 && view.canEdit && (
+              {scopedCandidates.length > 0 && effectiveCanEdit && (
                 <button
                   type="button"
                   data-testid="fz-apply-candidates-btn"
@@ -286,26 +513,27 @@ export function StudioFixedZoneFieldsPanel({
               )}
             </div>
 
-            {view.candidates.length === 0 ? (
+            {scopedCandidates.length === 0 ? (
               <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-[11px] text-[#64748B]">
-                未发现待标定的常规空白占位符；仍可在下方结构化文本中直接划词将任意文字改为{" "}
+                当前范围无待核候选占位符；仍可在下方结构化文本中直接划词将任意文字改为{" "}
                 <code className="font-mono">{"{{key}}"}</code>。
               </div>
             ) : (
               <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                {view.candidates.map((cand) => {
+                {scopedCandidates.map((cand) => {
                   const checked = checkedCandidateIds.has(cand.candidateId);
                   const keyVal =
                     candidateKeys[cand.candidateId] ?? cand.suggestedKey;
                   const keyErr = validateAsciiFieldKey(keyVal);
-                  const disabled = !view.canEdit || !cand.canAutoRewrite || applying;
+                  const disabled =
+                    !effectiveCanEdit || !cand.canAutoRewrite || applying;
 
                   return (
                     <div
                       key={cand.candidateId}
                       data-testid={`fz-cand-${cand.part}-${cand.paraIndex}-${cand.charStart}-${cand.occurrenceIndex}`}
                       className={`rounded-lg border p-2 space-y-1.5 ${
-                        cand.canAutoRewrite
+                        cand.canAutoRewrite && effectiveCanEdit
                           ? "border-[#E2E8F0] bg-white"
                           : "border-amber-200 bg-amber-50/50"
                       }`}
@@ -320,21 +548,32 @@ export function StudioFixedZoneFieldsPanel({
                           className="mt-1 h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0284C7] focus:ring-[#0284C7]"
                         />
                         <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <code className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[#0F172A]">
-                              {cand.matchedText}
-                            </code>
-                            <span className="text-[#64748B]">
-                              #{cand.paraIndex + 1} ({cand.part}) 第{" "}
-                              {cand.occurrenceIndex + 1} 处
-                            </span>
-                            {cand.pairedParaIndex !== undefined && (
-                              <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                                同步 Choice + Fallback
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[#0F172A]">
+                                {cand.matchedText}
+                              </code>
+                              <span className="text-[#64748B]">
+                                #{cand.paraIndex + 1} ({cand.part}) 第{" "}
+                                {cand.occurrenceIndex + 1} 处
                               </span>
-                            )}
+                              {cand.pairedParaIndex !== undefined && (
+                                <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                                  同步 Choice + Fallback
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`fz-cand-dismiss-${cand.part}-${cand.paraIndex}-${cand.charStart}-${cand.occurrenceIndex}`}
+                              disabled={applying}
+                              onClick={() => dismissCandidate(cand.candidateId)}
+                              className="rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[10px] text-[#475569] hover:bg-[#F1F5F9] cursor-pointer shrink-0"
+                            >
+                              保留固定
+                            </button>
                           </div>
-                          {cand.canAutoRewrite ? (
+                          {cand.canAutoRewrite && effectiveCanEdit ? (
                             <div className="flex items-center gap-2">
                               <span className="text-[10px] text-[#64748B] shrink-0">
                                 字段键
@@ -342,7 +581,7 @@ export function StudioFixedZoneFieldsPanel({
                               <input
                                 type="text"
                                 value={keyVal}
-                                disabled={!view.canEdit || applying}
+                                disabled={!effectiveCanEdit || applying}
                                 onChange={(e) =>
                                   setCandidateKey(
                                     cand.candidateId,
@@ -373,11 +612,25 @@ export function StudioFixedZoneFieldsPanel({
 
           <div className="border-t border-[#E2E8F0] pt-3">
             <FixedZoneTextSelector
-              paragraphs={view.paragraphs}
-              canEdit={view.canEdit}
+              paragraphs={scopedParagraphs}
+              candidates={scopedCandidates}
+              dismissedCandidateIds={dismissedCandidateIds}
+              confirmedFixedParaKeys={confirmedFixedParaKeys}
+              globalFields={globalFields}
+              activeTargetHighlight={activeTargetHighlight}
+              canEdit={effectiveCanEdit}
               applying={applying}
               locatedTarget={locatedTarget}
               onApplySelection={applyManualSelection}
+              onApplyCandidateQuick={applySingleCandidate}
+              onConfirmCandidateFixed={dismissCandidate}
+              onConfirmParagraphFixed={confirmParagraphFixed}
+              onSelectFallbackCell={(cell) =>
+                focusTargetParagraph({
+                  part: cell.part,
+                  paraIndex: cell.paraIndex,
+                })
+              }
               onEditInWord={onEditFixedZonesInWord}
             />
           </div>

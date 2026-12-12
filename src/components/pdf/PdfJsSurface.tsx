@@ -26,11 +26,13 @@ import {
   scrollSlotToPage,
   scrollSlotToPageRatio,
   waitForViewerVisualReady,
+  type PdfClickTargetResult,
   type PdfFindSummary,
   type PdfJsSurfaceHandle,
   type PdfScrollTargetOptions,
   type PdfSurfaceAnchorMeasurement,
   type PdfSurfaceLoadState,
+  type PdfTargetAnchorMeta,
   type PdfViewportPagePosition,
   type PdfZoomMode,
   type ViewerSlot,
@@ -40,11 +42,13 @@ import "./pdf-surface.css";
 export {
   destroyPdfDocument,
   resolvePdfSourceUrl,
+  type PdfClickTargetResult,
   type PdfFindSummary,
   type PdfJsSurfaceHandle,
   type PdfScrollTargetOptions,
   type PdfSurfaceAnchorMeasurement,
   type PdfSurfaceLoadState,
+  type PdfTargetAnchorMeta,
   type PdfViewportPagePosition,
   type PdfZoomMode,
 };
@@ -66,8 +70,10 @@ export interface PdfJsSurfaceProps {
   searchBackward?: boolean;
   layoutMapBlockIds?: readonly string[];
   externalLayoutMap?: boolean;
+  disableTextSelection?: boolean;
   onLayoutMapChange?: (layoutMap: LayoutMap | null) => void;
   onPdfBlockClick?: (blockId: string, page: number) => void;
+  onSelectTargetAnchor?: (anchorId: string, meta: PdfTargetAnchorMeta) => void;
   onActiveScrollContainerChange?: (container: HTMLDivElement | null) => void;
   onScaleChange?: (scale: number) => void;
   onPagesCountChange?: (pagesCount: number) => void;
@@ -91,8 +97,10 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       searchBackward = false,
       layoutMapBlockIds,
       externalLayoutMap,
+      disableTextSelection = false,
       onLayoutMapChange,
       onPdfBlockClick,
+      onSelectTargetAnchor,
       onActiveScrollContainerChange,
       onScaleChange,
       onPagesCountChange,
@@ -139,6 +147,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     const callbacksRef = useRef({
       onLayoutMapChange,
       onPdfBlockClick,
+      onSelectTargetAnchor,
       onActiveScrollContainerChange,
       onScaleChange,
       onPagesCountChange,
@@ -150,6 +159,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     callbacksRef.current = {
       onLayoutMapChange,
       onPdfBlockClick,
+      onSelectTargetAnchor,
       onActiveScrollContainerChange,
       onScaleChange,
       onPagesCountChange,
@@ -219,8 +229,12 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       const v1 = slot1ViewerRef.current;
       if (!c0 || !v0 || !c1 || !v1) return;
 
-      const slot0 = createViewerSlot(c0, v0, 0, activeSlotRef, callbacksRef);
-      const slot1 = createViewerSlot(c1, v1, 1, activeSlotRef, callbacksRef);
+      const slot0 = createViewerSlot(c0, v0, 0, activeSlotRef, callbacksRef, {
+        disableTextSelection,
+      });
+      const slot1 = createViewerSlot(c1, v1, 1, activeSlotRef, callbacksRef, {
+        disableTextSelection,
+      });
       slotsRef.current = [slot0, slot1];
 
       return () => {
@@ -230,7 +244,17 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         slotsRef.current = [null, null];
         callbacksRef.current.onActiveScrollContainerChange?.(null);
       };
-    }, []);
+    }, [disableTextSelection]);
+
+    useEffect(() => {
+      const root = rootRef.current;
+      if (!root || !disableTextSelection) return;
+      const blockSelect = (ev: Event) => {
+        ev.preventDefault();
+      };
+      root.addEventListener("selectstart", blockSelect);
+      return () => root.removeEventListener("selectstart", blockSelect);
+    }, [disableTextSelection]);
 
     // Keep parent sync hook informed of the currently active slot scroll container.
     useEffect(() => {
@@ -545,16 +569,32 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       e: ReactMouseEvent<HTMLDivElement>
     ) => {
       if (activeSlotRef.current !== slotIdx) return;
-      if (!callbacksRef.current.onPdfBlockClick) return;
+      const hasConsumer = Boolean(
+        callbacksRef.current.onPdfBlockClick ||
+          callbacksRef.current.onSelectTargetAnchor
+      );
+      if (!hasConsumer) return;
       const hit = resolveClickBlockInSlot(
         slotsRef.current[slotIdx],
         layoutMapRef.current,
         e.target,
-        e.clientY
+        e.clientY,
+        { ignoreSelection: disableTextSelection }
       );
-      if (hit) {
-        callbacksRef.current.onPdfBlockClick(hit.blockId, hit.page);
+      if (!hit) return;
+      if (
+        hit.blockId &&
+        (!hit.zoneHint || !callbacksRef.current.onSelectTargetAnchor)
+      ) {
+        callbacksRef.current.onPdfBlockClick?.(hit.blockId, hit.page);
       }
+      callbacksRef.current.onSelectTargetAnchor?.(hit.blockId, {
+        page: hit.page,
+        yRatio: hit.yRatio,
+        zoneHint: hit.zoneHint,
+        rowIndex: hit.rowIndex,
+        nearestBlockId: hit.nearestBlockId,
+      });
     };
 
     const slotStyle = (idx: 0 | 1) =>
@@ -567,11 +607,27 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         pointerEvents: activeSlot === idx ? "auto" : "none",
       }) as const;
 
+    const surfaceClasses = [
+      "onedoc-pdf-surface",
+      disableTextSelection ? "onedoc-pdf-surface--no-select" : "",
+      disableTextSelection && (onPdfBlockClick || onSelectTargetAnchor)
+        ? "onedoc-pdf-surface--targetable"
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
     return (
       <div
         ref={rootRef}
-        className="onedoc-pdf-surface"
+        className={surfaceClasses}
         data-active-slot={activeSlot}
+        data-text-selection-disabled={disableTextSelection ? "true" : "false"}
+        onMouseDown={(e) => {
+          if (disableTextSelection && e.detail > 1) {
+            e.preventDefault();
+          }
+        }}
       >
         <div
           ref={slot0ContainerRef}

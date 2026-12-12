@@ -527,6 +527,21 @@ export interface StudioTemplateSaveResult {
 
 export type FixedZoneAltBranch = "choice" | "fallback";
 export type FixedZoneAltPairingStatus = "paired" | "unpaired";
+export type FixedZoneAnchorConfidence = "paragraph" | "cell" | "table_fallback";
+export type HfKind = "default" | "first" | "even";
+
+export interface HfSectionScope {
+  sectionIndex: number;
+  part: string;
+  zone: "header" | "footer" | string;
+  headerFooterKind: HfKind;
+  scopeLabel: string;
+  linkToPrevious: boolean;
+  syncSectionIndices: number[];
+  locked: boolean;
+  lockReasons?: string[];
+  anchorBlockId?: string;
+}
 
 export interface FixedZoneLockedSpan {
   charStart: number;
@@ -549,6 +564,11 @@ export interface FixedZoneParaItem {
   paraIndex: number;
   text: string;
   inTableCell: boolean;
+  anchorBlockId?: string;
+  anchorConfidence?: FixedZoneAnchorConfidence;
+  tableId?: string;
+  rowIndex?: number;
+  colIndex?: number;
   altContentScopeId?: string;
   altBranch?: FixedZoneAltBranch;
   altPairingStatus?: FixedZoneAltPairingStatus;
@@ -589,6 +609,8 @@ export interface FixedZoneTextView {
   candidates: FixedZoneFieldCandidate[];
   fields: TemplateFieldDef[];
   diagnostics: TemplateFieldDiagnostic[];
+  hfScopes?: HfSectionScope[];
+  headerFooterLock?: TemplateHeaderFooterLockInfo;
 }
 
 export interface FixedZoneTextViewRequest {
