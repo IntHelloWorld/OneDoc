@@ -14,6 +14,7 @@ import { StudioDualComparePane } from "./StudioDualComparePane";
 import { StudioEmptyExemplarPane } from "./StudioEmptyExemplarPane";
 import { StudioInspectorPanel } from "./StudioInspectorPanel";
 import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
+import { StudioNetBudgetBanner } from "./StudioNetBudgetBanner";
 import { StudioStyleClaimBanner } from "./StudioStyleClaimBanner";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
@@ -30,8 +31,10 @@ import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
 import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
+import { useBuiltinExemplarCompare } from "./useBuiltinExemplarCompare";
 import { useStudioDualCompare } from "./useStudioDualCompare";
 import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
+import { useStudioNetBudget } from "./useStudioNetBudget";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 import { useStudioZoning } from "./useStudioZoning";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
@@ -66,11 +69,18 @@ function TemplateStudioOverlayBody() {
     StudioHeaderFooterSectionSummary | null
   >(null);
 
+  const builtinExemplar = useBuiltinExemplarCompare({
+    entryIntent: studio.entryIntent,
+    draftId: studio.draft.id,
+    isBuiltinDraft: studio.isBuiltinDraft,
+  });
+
   useEffect(() => {
     setCompareSourcePath(studio.sourceDocxPath || null);
     setSavedFocusedSegment(null);
     setFocusedHeaderSection(null);
-  }, [studio.sourceDocxPath, studio.draft.id]);
+    builtinExemplar.resetBuiltinExemplarDismissed();
+  }, [studio.sourceDocxPath, studio.draft.id, builtinExemplar.resetBuiltinExemplarDismissed]);
 
   useEffect(() => {
     if (
@@ -209,8 +219,15 @@ function TemplateStudioOverlayBody() {
   const isExemplarMode =
     studio.entryIntent === "from_exemplar" ||
     studio.entryIntent === "attach_exemplar";
-  const dualCompareActive =
-    isExemplarMode && Boolean(compareSourcePath?.trim());
+  const isBuiltinCompare =
+    studio.entryIntent === "browse_builtin" &&
+    Boolean(builtinExemplar.builtinExemplarPath?.trim());
+  const effectiveComparePath = isExemplarMode
+    ? compareSourcePath?.trim() || null
+    : isBuiltinCompare
+      ? builtinExemplar.builtinExemplarPath
+      : null;
+  const dualCompareActive = Boolean(effectiveComparePath);
   const emptyExemplarActive =
     studio.entryIntent === "from_exemplar" && !compareSourcePath?.trim();
   const beforeAfterTuneActive =
@@ -239,13 +256,16 @@ function TemplateStudioOverlayBody() {
 
   const extractionSourcePath = studio.sourceDocxPath?.trim()
     ? studio.sourceDocxPath.trim()
-    : null;
+    : isBuiltinCompare
+      ? builtinExemplar.builtinExemplarPath
+      : null;
   const isExtractionCompare =
     Boolean(extractionSourcePath) || studio.entryIntent === "from_exemplar";
 
   const handleChangeCompareSource = (nextPath: string | null) => {
     setCompareSourcePath(nextPath);
     if (nextPath) {
+      builtinExemplar.resetBuiltinExemplarDismissed();
       if (isExtractionCompare) {
         studio.setSourceDocxPath(nextPath);
       }
@@ -254,7 +274,10 @@ function TemplateStudioOverlayBody() {
       }
       studio.setCompareBeforeActive(false);
     } else {
-      if (isExtractionCompare) {
+      if (studio.entryIntent === "browse_builtin") {
+        builtinExemplar.dismissBuiltinExemplar();
+      }
+      if (isExtractionCompare && studio.entryIntent !== "browse_builtin") {
         studio.setSourceDocxPath(undefined);
       }
       if (studio.entryIntent === "attach_exemplar") {
@@ -268,7 +291,7 @@ function TemplateStudioOverlayBody() {
   const zoning = useStudioZoning(extractionSourcePath);
 
   const dualCompare = useStudioDualCompare({
-    sourceFilePath: dualCompareActive ? compareSourcePath : null,
+    sourceFilePath: dualCompareActive ? effectiveComparePath : null,
     onChangeSourceFilePath: handleChangeCompareSource,
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
@@ -281,14 +304,17 @@ function TemplateStudioOverlayBody() {
   });
 
   const fixedZoneFields = useStudioFixedZoneFields({
-    active: studio.tab === "segment" && studio.entryIntent !== "browse_builtin",
+    active:
+      studio.tab === "segment" &&
+      (studio.entryIntent !== "browse_builtin" || isBuiltinCompare),
     studioMode: studio.studioMode,
     sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
     sourceFilePath: extractionSourcePath,
     zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
-    templateId: !studio.isNewDraft
-      ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
-      : undefined,
+    templateId:
+      !studio.isNewDraft && !studio.isBuiltinDraft
+        ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
+        : undefined,
     templateName:
       studio.matchedDraftNativeTemplate?.name ?? studio.draft.name,
     expectedRevision: studio.matchedDraftNativeTemplate?.templateRevision,
@@ -298,6 +324,26 @@ function TemplateStudioOverlayBody() {
     isBuiltin: studio.isBuiltinDraft,
     onSessionShellRewritten: () => setFixedZoneRevision((n) => n + 1),
     onLibraryEntryUpdated: studio.refreshDotxLibrary,
+  });
+
+  const netBudget = useStudioNetBudget({
+    active: Boolean(
+      extractionSourcePath?.trim() ||
+        (!studio.isNewDraft &&
+          !studio.isBuiltinDraft &&
+          studio.matchedDraftNativeTemplate)
+    ),
+    sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
+    sourceFilePath: extractionSourcePath,
+    templateId:
+      !extractionSourcePath &&
+      !studio.isNewDraft &&
+      !studio.isBuiltinDraft
+        ? studio.matchedDraftNativeTemplate?.id
+        : undefined,
+    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    skeletonBlocks: studio.draftSkeletonBlocks,
+    fixedZoneRevision,
   });
 
   // Context Guard: clicking any segment/header in rail or preview NEVER switches away from 全局样式.
@@ -449,7 +495,7 @@ function TemplateStudioOverlayBody() {
           importingDotx={studio.importingDotx}
           compareBeforeActive={studio.compareBeforeActive}
           inspectorOpen={inspectorOpen}
-          sourceDocxPath={compareSourcePath ?? undefined}
+          sourceDocxPath={effectiveComparePath ?? undefined}
           customTemplates={studio.dotxTemplates}
           activeTemplateId={studio.draft.id}
           canSelectCurrentDoc={studio.canSelectCurrentDoc}
@@ -510,6 +556,8 @@ function TemplateStudioOverlayBody() {
           }}
           onDismiss={studio.dismissClaimBanner}
         />
+
+        <StudioNetBudgetBanner report={netBudget.report} />
 
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
           <StudioVerticalTrackRail
