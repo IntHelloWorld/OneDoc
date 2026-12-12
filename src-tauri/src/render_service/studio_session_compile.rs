@@ -322,12 +322,20 @@ pub(crate) fn filter_studio_doc_for_zone(
                         && r.start_child_idx < ex.end_child_idx_exclusive
                 })
         })
-        .filter_map(|r| {
+        .map(|r| {
             child_odp_indices[r.start_child_idx..r.end_child_idx_exclusive]
                 .iter()
                 .flatten()
                 .copied()
                 .min()
+                .or_else(|| {
+                    child_odp_indices[r.end_child_idx_exclusive..end]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .min()
+                })
+                .unwrap_or(usize::MAX)
         })
         .min();
 

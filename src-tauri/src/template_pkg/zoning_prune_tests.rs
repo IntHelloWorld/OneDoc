@@ -272,3 +272,187 @@ fn test_od_header_footer_and_rel_target_paths_preserved_by_sanitizer_and_body_st
     let report = inspect_docx_body_structure_bytes(&archive).expect("inspect body structure");
     assert!(report.total_top_level_children >= 1);
 }
+
+#[test]
+fn excluded_sect_pr_segment_inherits_margins_pg_sz_hf_and_pg_num_restart_for_kept_zones_and_slot() {
+    let hdr1 = r#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>SEC1_HDR</w:t></w:r></w:p></w:hdr>"#;
+    let ftr1 = r#"<?xml version="1.0" encoding="UTF-8"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>SEC1_FTR</w:t></w:r></w:p></w:ftr>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdF1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>"#;
+
+    // Case 1: Excluded non-trailing prefix [0..1) holds full sectPr (margins, pgSz, HF, pgNumType restart),
+    // kept fixed child 1 has minimal sectPr (only w:type nextPage), and body slot [2..3) has bare trailing sectPr.
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/><w:footerReference w:type="default" r:id="rIdF1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1800" w:right="1600" w:bottom="1800" w:left="1600" w:header="720" w:footer="720" w:gutter="0"/><w:pgNumType w:fmt="decimal" w:start="1"/></w:sectPr></w:pPr><w:r><w:t>EXCLUDED_PREFACE</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr><w:r><w:t>KEPT_FIXED_INTRO</w:t></w:r></w:p>
+    <w:p><w:r><w:t>BODY_PROSE</w:t></w:r></w:p>
+    <w:sectPr><w:type w:val="nextPage"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+    let archive = build_zip_docx(
+        doc_xml,
+        &[
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/header1.xml", hdr1),
+            ("word/footer1.xml", ftr1),
+        ],
+    );
+
+    let shell = sanitize_source_word_bytes_with_mode(
+        &archive,
+        SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: 2,
+            end_child_idx_exclusive: 3,
+            excluded_ranges: vec![crate::models::BodyChildRange {
+                start_child_idx: 0,
+                end_child_idx_exclusive: 1,
+            }],
+        },
+    )
+    .expect("excluded prefix sectPr inheritance");
+
+    assert!(!shell.prefix_xml.contains("EXCLUDED_PREFACE"));
+    assert!(shell.prefix_xml.contains("KEPT_FIXED_INTRO"));
+    assert!(shell.prefix_xml.contains(r#"r:id="rIdH1""#));
+    assert!(shell.prefix_xml.contains(r#"r:id="rIdF1""#));
+    assert!(shell.prefix_xml.contains(r#"w:w="12240""#));
+    assert!(shell.prefix_xml.contains(r#"w:top="1800""#));
+    assert!(shell.prefix_xml.contains(r#"w:start="1""#));
+
+    // Verify strict CT_SectPr child order on inherited prefix sectPr:
+    // headerReference -> footerReference -> type -> pgSz -> pgMar -> pgNumType
+    let p_hdr = shell.prefix_xml.find("w:headerReference").unwrap();
+    let p_ftr = shell.prefix_xml.find("w:footerReference").unwrap();
+    let p_type = shell.prefix_xml.find("<w:type").unwrap();
+    let p_sz = shell.prefix_xml.find("<w:pgSz").unwrap();
+    let p_mar = shell.prefix_xml.find("<w:pgMar").unwrap();
+    let p_num = shell.prefix_xml.find("<w:pgNumType").unwrap();
+    assert!(p_hdr < p_ftr && p_ftr < p_type && p_type < p_sz && p_sz < p_mar && p_mar < p_num);
+
+    // Case 2: Excluded prefix directly precedes body slot (no kept prefix), trailing sectPr is bare ->
+    // slot_sect_pr_xml and sect_pr_xml inherit margins, pgSz, HF, and pgNumType restart!
+    let doc_direct_slot = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/><w:pgSz w:w="16838" w:h="11906"/><w:pgMar w:top="2100" w:right="1500" w:bottom="2100" w:left="1500"/><w:pgNumType w:fmt="upperRoman" w:start="3"/></w:sectPr></w:pPr><w:r><w:t>EXCLUDED_SEC</w:t></w:r></w:p>
+    <w:p><w:r><w:t>BODY_PROSE</w:t></w:r></w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>"#;
+    let archive2 = build_zip_docx(
+        doc_direct_slot,
+        &[
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/header1.xml", hdr1),
+        ],
+    );
+    let shell2 = sanitize_source_word_bytes_with_mode(
+        &archive2,
+        SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: 1,
+            end_child_idx_exclusive: 2,
+            excluded_ranges: vec![crate::models::BodyChildRange {
+                start_child_idx: 0,
+                end_child_idx_exclusive: 1,
+            }],
+        },
+    )
+    .expect("slot inherits from preceding excluded sectPr");
+    assert!(shell2.slot_sect_pr_xml.contains(r#"r:id="rIdH1""#));
+    assert!(shell2.slot_sect_pr_xml.contains(r#"w:w="16838""#));
+    assert!(shell2.slot_sect_pr_xml.contains(r#"w:top="2100""#));
+    assert!(shell2.slot_sect_pr_xml.contains(r#"w:start="3""#));
+    assert!(shell2.sect_pr_xml.contains(r#"w:top="2100""#));
+    assert!(shell2.headers.contains_key("word/header1.xml"));
+}
+
+#[test]
+fn inspect_body_structure_emits_section_semantics_sdt_toc_and_natural_cut_diagnostics() {
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Title"/><w:sectPr><w:headerReference w:type="default" r:id="rIdCover"/><w:pgNumType w:fmt="upperRoman" w:start="1"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr><w:r><w:t>Cover</w:t></w:r></w:p>
+    <w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>1. Intro .... 1</w:t></w:r></w:p></w:sdtContent></w:sdt>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="10" w:name="TblBm"/><w:r><w:t>Ch1</w:t></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:bookmarkEnd w:id="10"/><w:r><w:t>TblCell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK "https://example.com" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Link Part 1</w:t></w:r></w:p>
+    <w:p><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>Link Part 2</w:t></w:r></w:p>
+    <w:sectPr><w:headerReference w:type="default" r:id="rIdBody"/><w:footerReference w:type="default" r:id="rIdBodyFtr"/><w:pgNumType w:fmt="decimal" w:start="1"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+    let bytes = build_zip_docx(doc_xml, &[]);
+    let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+
+    // 1. SDT TOC detection + DocxTocNotice recommendation & static warning
+    assert_eq!(report.contains_toc, Some(true));
+    assert_eq!(report.toc_notices.len(), 1);
+    assert_eq!(report.toc_notices[0].code, "StaleToc");
+    assert_eq!(
+        report.toc_notices[0].default_action.as_deref(),
+        Some("convert_dynamic")
+    );
+    assert_eq!(
+        report.toc_notices[0].static_warning.as_deref(),
+        Some("静态目录页码不会随新文档更新")
+    );
+    assert!(report.groups[1].contains_toc);
+
+    // 2. <w:sectPr> section semantics on groups & boundaries (with zero middle-dot)
+    assert_eq!(report.groups[0].section_index, Some(1));
+    assert_eq!(report.groups[0].section_break_after, Some(true));
+    assert_eq!(
+        report.groups[0].page_number_format.as_deref(),
+        Some("upperRoman")
+    );
+    assert_eq!(report.groups[0].page_number_restart, Some(1));
+
+    let sec_boundary = &report.cut_boundaries[1];
+    assert!(sec_boundary.allowed);
+    assert_eq!(sec_boundary.section_break_at_boundary, Some(true));
+    assert_eq!(sec_boundary.section_index_after, Some(2));
+    assert_eq!(sec_boundary.page_number_format.as_deref(), Some("decimal"));
+    assert_eq!(sec_boundary.page_number_restart, Some(1));
+    assert_eq!(sec_boundary.header_footer_changed, Some(true));
+    let summary = sec_boundary.section_change_summary.as_deref().unwrap();
+    assert!(summary.contains("页码重启"));
+    assert!(summary.contains("独立页眉页脚"));
+    assert!(!summary.contains('·'));
+
+    // 3. Natural-language cut constraints + nearestLegalCutIndex
+    // Cut 3 is between child 2 and child 3 (table) crossed by TblBm -> 表格需整体保留
+    assert!(!report.cut_boundaries[3].allowed);
+    assert!(report.cut_boundaries[3]
+        .disabled_reason
+        .as_deref()
+        .unwrap()
+        .contains("表格需整体保留"));
+    assert_eq!(report.cut_boundaries[3].nearest_legal_cut_index, Some(2));
+
+    // Cut 5 is inside multi-paragraph HYPERLINK complex field -> 跨超链接不可拆
+    assert!(!report.cut_boundaries[5].allowed);
+    assert!(report.cut_boundaries[5]
+        .disabled_reason
+        .as_deref()
+        .unwrap()
+        .contains("跨超链接不可拆"));
+    assert_eq!(report.cut_boundaries[5].nearest_legal_cut_index, Some(4));
+
+    // 4. Single continuous body constraint still rejects overlapping excluded range
+    let err = extract_body_regions_with_stories(
+        doc_xml,
+        SlotExtractionRequest::UserTopLevelRange {
+            start_child_idx: 2,
+            end_child_idx_exclusive: 6,
+            excluded_ranges: vec![crate::models::BodyChildRange {
+                start_child_idx: 3,
+                end_child_idx_exclusive: 4,
+            }],
+        },
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(err, "当前版本支持单一连续正文区，多正文区将在后续版本开放");
+}

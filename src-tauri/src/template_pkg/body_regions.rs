@@ -64,9 +64,11 @@ pub(super) enum FldMarker {
 
 #[derive(Debug, Clone)]
 pub(super) struct BodyChildInfo {
+    pub(super) local_root: String,
     pub(super) raw_xml: String,
     pub(super) is_od_body_sdt: bool,
     pub(super) is_standalone_body_placeholder: bool,
+    pub(super) has_sdt_toc_gallery: bool,
     pub(super) nested_slot_error: Option<String>,
     pub(super) has_non_empty_content: bool,
     pub(super) inline_sect_prs: Vec<String>,
@@ -126,6 +128,7 @@ struct ChildInspectState<'a> {
     txbx_depth: usize,
     top_para_text: String,
     top_para_disqualified: bool,
+    has_sdt_toc_gallery: bool,
     has_non_empty_content: bool,
     nested_texts: Vec<(usize, String)>,
     nested_slot_error: Option<String>,
@@ -148,7 +151,20 @@ impl<'a> ChildInspectState<'a> {
     }
 
     fn check_sdt_tag(&mut self, e: &BytesStart<'_>) {
-        if local_name_bytes(e.name().as_ref()) != b"tag" {
+        let qn = e.name();
+        let local = local_name_bytes(qn.as_ref());
+        if local == b"docPartGallery"
+            && self.local_root == "sdt"
+            && self.stack.iter().any(|s| s == "sdtPr")
+        {
+            if let Some(val) = attr_val(e, "w:val") {
+                if val.trim().eq_ignore_ascii_case("table of contents") {
+                    self.has_sdt_toc_gallery = true;
+                }
+            }
+            return;
+        }
+        if local != b"tag" {
             return;
         }
         let parent_is_sdt_pr = self.stack.last().map(|s| s == "sdtPr").unwrap_or(false);
@@ -285,6 +301,7 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
         txbx_depth: 0,
         top_para_text: String::new(),
         top_para_disqualified: false,
+        has_sdt_toc_gallery: false,
         has_non_empty_content: !matches!(
             local_root,
             "p" | "bookmarkStart" | "bookmarkEnd" | "proofErr" | "permStart" | "permEnd"
@@ -454,9 +471,11 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
     };
 
     Ok(BodyChildInfo {
+        local_root: local_root.to_string(),
         raw_xml,
         is_od_body_sdt: st.is_od_body_sdt,
         is_standalone_body_placeholder,
+        has_sdt_toc_gallery: st.has_sdt_toc_gallery,
         nested_slot_error: st.nested_slot_error,
         has_non_empty_content: st.has_non_empty_content,
         inline_sect_prs: st.inline_sect_prs,
@@ -619,15 +638,27 @@ pub fn extract_body_regions_with_stories(
     };
 
     let prefix_out = build_prefix_zone(&infos, slot_start, &is_excluded);
-    let slot_had_inline_sect_pr = infos[slot_start..slot_end]
-        .iter()
-        .any(|c| !c.inline_sect_prs.is_empty());
+    let slot_ends_with_inline_sect_pr = infos[slot_start..slot_end]
+        .last()
+        .is_some_and(|c| c.ends_with_inline_sect_pr.is_some());
+    let slot_internal_sects: Vec<String> = {
+        let mut list: Vec<String> = infos[slot_start..slot_end]
+            .iter()
+            .flat_map(|c| c.inline_sect_prs.iter().cloned())
+            .collect();
+        if slot_ends_with_inline_sect_pr {
+            list.pop();
+        }
+        list
+    };
+    let mut slot_pending_sources = prefix_out.pending_hf_sources.clone();
+    slot_pending_sources.extend(slot_internal_sects);
     let suffix_out = build_suffix_zone(
         &infos,
         slot_start,
         slot_end,
         &is_excluded,
-        slot_had_inline_sect_pr,
+        slot_ends_with_inline_sect_pr,
         &prefix_out.pending_hf_sources,
         trailing_sect_pr_xml.clone(),
     );
@@ -660,12 +691,18 @@ pub fn extract_body_regions_with_stories(
     )?;
 
     let slot_section_index = prefix_out.section_count;
-    let raw_slot_sect_pr = infos[slot_start..]
-        .iter()
-        .find_map(|c| c.inline_sect_prs.first().cloned())
-        .unwrap_or_else(|| trailing_sect_pr_xml.clone());
-    let slot_sect_pr_xml =
-        propagate_hf_into_sect_pr(&raw_slot_sect_pr, &prefix_out.pending_hf_sources);
+    let raw_slot_sect_pr = if slot_ends_with_inline_sect_pr {
+        infos[slot_start..slot_end]
+            .last()
+            .and_then(|c| c.ends_with_inline_sect_pr.clone())
+            .unwrap_or_else(|| trailing_sect_pr_xml.clone())
+    } else {
+        infos[slot_end..]
+            .iter()
+            .find_map(|c| c.inline_sect_prs.first().cloned())
+            .unwrap_or_else(|| trailing_sect_pr_xml.clone())
+    };
+    let slot_sect_pr_xml = propagate_hf_into_sect_pr(&raw_slot_sect_pr, &slot_pending_sources);
 
     Ok(ExtractedBodyRegions {
         doc_root_attrs,
@@ -674,7 +711,7 @@ pub fn extract_body_regions_with_stories(
         suffix_xml,
         slot_sect_pr_xml: slot_sect_pr_xml.clone(),
         trailing_sect_pr_xml: trailing_sect_pr_xml.clone(),
-        slot_had_inline_sect_pr,
+        slot_had_inline_sect_pr: slot_ends_with_inline_sect_pr,
         slot_meta: TemplateSlotMeta {
             kind,
             prefix_flow: detect_prefix_flow(

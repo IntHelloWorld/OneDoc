@@ -8,11 +8,13 @@ use ipc_builders::{
     golden_workspace_search_hits, golden_workspace_watch_status,
 };
 use onedoc_lib::models::{
-    DocBlock, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit, ExemplarRoleSlotSummary,
-    ExemplarSourceStyleCard, ExemplarStylePool, ExtractedStyleResult, FieldCacheHints,
-    FileTreeNode, OdSaveResult, RoleStyleClaimAssignment, StyleClaimApplyMode,
-    StyleClaimApplyRequest, StyleClaimApplyResult, StyleClaimPlan, StyleClaimPlanRequest,
-    StyleClaimRolePlanItem, StyleClaimSubmission, StyleProfile, WorkspaceFileContent,
+    BodyChildRange, DocBlock, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary,
+    DocxFieldSummary, DocxTocNotice, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit,
+    ExemplarRoleSlotSummary, ExemplarSourceStyleCard, ExemplarStylePool, ExtractedStyleResult,
+    FieldCacheHints, FileTreeNode, OdSaveResult, RoleStyleClaimAssignment, StudioZoneSelection,
+    StyleClaimApplyMode, StyleClaimApplyRequest, StyleClaimApplyResult, StyleClaimPlan,
+    StyleClaimPlanRequest, StyleClaimRolePlanItem, StyleClaimSubmission, StyleProfile,
+    WorkspaceFileContent,
 };
 use onedoc_lib::pi_sidecar::PiSidecarExitEvent;
 use onedoc_lib::recovery::RecoveryDraft;
@@ -613,4 +615,101 @@ fn test_g1_e10_t03_style_pool_and_claim_dtos_zero_null_roundtrip() {
     assert!(dn_val["affectedRoles"][0].get("viaBasedOn").is_none());
     let dn_rt: DoubleNumberingReport = serde_json::from_value(dn_val).unwrap();
     assert_eq!(dn_rt, dn);
+
+    // E11-T02 DocxBodyStructureReport & StudioZoneSelection zero-null roundtrip
+    let report_e11 = DocxBodyStructureReport {
+        total_top_level_children: 3,
+        existing_slot_child_indices: vec![],
+        groups: vec![DocxBodyGroup {
+            group_id: "g0".to_string(),
+            kind: "cover".to_string(),
+            title: "封面".to_string(),
+            preview_text: "封面".to_string(),
+            range: BodyChildRange {
+                start_child_idx: 0,
+                end_child_idx_exclusive: 1,
+            },
+            child_count: 1,
+            anchor_block_id: Some("odp0".to_string()),
+            heading_level: None,
+            contains_toc: false,
+            has_section_break: true,
+            has_page_break: false,
+            section_index: Some(1),
+            section_break_after: Some(true),
+            page_number_format: Some("upperRoman".to_string()),
+            page_number_restart: Some(1),
+            header_footer_changed: None,
+            section_change_summary: Some("页码重启 (1)，页码格式 upperRoman".to_string()),
+        }],
+        cut_boundaries: vec![
+            DocxCutBoundary {
+                cut_idx: 0,
+                allowed: true,
+                anchor_block_id: Some("odp0".to_string()),
+                ..Default::default()
+            },
+            DocxCutBoundary {
+                cut_idx: 1,
+                allowed: true,
+                anchor_block_id: Some("odp1".to_string()),
+                disabled_reason: None,
+                nearest_legal_cut_index: None,
+                section_break_at_boundary: Some(true),
+                section_index_after: Some(2),
+                page_number_format: Some("decimal".to_string()),
+                page_number_restart: Some(1),
+                header_footer_changed: Some(true),
+                section_change_summary: Some("页码重启 (1)，独立页眉页脚".to_string()),
+            },
+            DocxCutBoundary {
+                cut_idx: 2,
+                allowed: false,
+                anchor_block_id: Some("odp2".to_string()),
+                disabled_reason: Some("表格需整体保留".to_string()),
+                nearest_legal_cut_index: Some(1),
+                ..Default::default()
+            },
+        ],
+        toc_notices: vec![DocxTocNotice {
+            code: "StaleToc".to_string(),
+            message: "检测到 TOC".to_string(),
+            range: BodyChildRange {
+                start_child_idx: 1,
+                end_child_idx_exclusive: 2,
+            },
+            anchor_block_id: Some("odp1".to_string()),
+            default_action: Some("convert_dynamic".to_string()),
+            static_warning: Some("静态目录页码不会随新文档更新".to_string()),
+        }],
+        fields_summary: DocxFieldSummary::default(),
+        recommended_range: Some(BodyChildRange {
+            start_child_idx: 2,
+            end_child_idx_exclusive: 3,
+        }),
+        contains_toc: Some(true),
+        warnings: vec![],
+    };
+    let report_val = serde_json::to_value(&report_e11).unwrap();
+    assert_value_no_nulls(&report_val, "DocxBodyStructureReport(E11-T02)");
+    assert!(report_val["cutBoundaries"][0]
+        .get("nearestLegalCutIndex")
+        .is_none());
+    let report_rt: DocxBodyStructureReport = serde_json::from_value(report_val).unwrap();
+    assert_eq!(report_rt, report_e11);
+
+    let zone_sel = StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 2,
+        end_child_idx_exclusive: 3,
+        excluded_ranges: vec![BodyChildRange {
+            start_child_idx: 1,
+            end_child_idx_exclusive: 2,
+        }],
+    };
+    let zone_val = serde_json::to_value(&zone_sel).unwrap();
+    assert_value_no_nulls(&zone_val, "StudioZoneSelection(E11-T02)");
+    assert_eq!(
+        serde_json::from_value::<StudioZoneSelection>(zone_val).unwrap(),
+        zone_sel
+    );
 }

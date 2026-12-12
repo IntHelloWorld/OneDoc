@@ -1,6 +1,7 @@
 pub mod body_regions;
 pub mod body_sanitize;
 pub mod body_structure;
+mod body_structure_diag;
 pub mod bookmark_prune;
 pub mod cas_lock;
 pub mod doc_props;
@@ -17,6 +18,7 @@ pub mod package;
 pub mod payload_limits;
 mod rels_prune;
 pub mod sanitizer;
+mod sect_pr_preserve;
 pub mod shell_hash;
 pub mod snapshot_pin;
 pub mod xml_doc_parts;

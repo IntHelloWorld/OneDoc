@@ -1,22 +1,23 @@
 use super::body_regions::{inspect_raw_body_child, parse_raw_body_children, BodyChildInfo};
+use super::body_structure_diag::{
+    build_cut_boundaries, build_toc_notices, compute_section_semantics,
+    enrich_groups_with_sections, scan_complex_fields_and_tocs,
+};
 use super::bookmark_prune::{
-    compute_prunable_bookmark_ids_from_pairs, is_ephemeral_bookmark_name,
-    scan_bookmark_refs_across_stories, BookmarkRefScan,
+    compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories,
 };
 use super::field_markers::scan_template_fields;
 use super::sanitizer::source_docx_zip_limits;
 use super::xml_doc_parts::{is_word_footer_part_path, is_word_header_part_path};
-use super::xml_sanitize::parse_field_instruction;
 use super::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{read_archive_ordered_entries_safely, SafeZipEntry};
 use crate::models::{
     BodyChildRange, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary, DocxFieldSummary,
-    DocxTocNotice,
 };
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
@@ -176,236 +177,6 @@ fn extract_child_display_meta(
     }
 }
 
-struct BodyFieldFrame {
-    begin_child: usize,
-    in_instr: bool,
-    instr: String,
-}
-
-fn handle_toc_field_tag(
-    local: &[u8],
-    e: &quick_xml::events::BytesStart<'_>,
-    child_idx: usize,
-    fld_stack: &mut Vec<BodyFieldFrame>,
-    toc_spans: &mut Vec<BodyChildRange>,
-) {
-    match local {
-        b"fldSimple" => {
-            if let Some(instr) = attr_val(e, "w:instr") {
-                if parse_field_instruction(&instr).is_some_and(|(cmd, _)| cmd == "TOC") {
-                    toc_spans.push(BodyChildRange {
-                        start_child_idx: child_idx,
-                        end_child_idx_exclusive: child_idx + 1,
-                    });
-                }
-            }
-        }
-        b"fldChar" => {
-            let ftype = attr_val(e, "w:fldCharType")
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase();
-            match ftype.as_str() {
-                "begin" => fld_stack.push(BodyFieldFrame {
-                    begin_child: child_idx,
-                    in_instr: true,
-                    instr: String::new(),
-                }),
-                "separate" => {
-                    if let Some(top) = fld_stack.last_mut() {
-                        top.in_instr = false;
-                    }
-                }
-                "end" => {
-                    if let Some(frame) = fld_stack.pop() {
-                        if parse_field_instruction(&frame.instr)
-                            .is_some_and(|(cmd, _)| cmd == "TOC")
-                        {
-                            toc_spans.push(BodyChildRange {
-                                start_child_idx: frame.begin_child,
-                                end_child_idx_exclusive: child_idx + 1,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        _ => {}
-    }
-}
-
-fn scan_complex_fields_and_tocs(infos: &[BodyChildInfo]) -> (Vec<usize>, Vec<BodyChildRange>) {
-    let mut fld_depth_at_cut = vec![0usize; infos.len() + 1];
-    let mut toc_spans: Vec<BodyChildRange> = Vec::new();
-    let mut fld_stack: Vec<BodyFieldFrame> = Vec::new();
-
-    for (child_idx, info) in infos.iter().enumerate() {
-        fld_depth_at_cut[child_idx] = fld_stack.len();
-        let mut reader = Reader::from_str(&info.raw_xml);
-        let mut buf = Vec::new();
-        let mut in_instr_text = false;
-
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Eof) | Err(_) => break,
-                Ok(Event::Start(ref e)) => {
-                    let qn = e.name();
-                    let local = local_name_bytes(qn.as_ref());
-                    if local == b"instrText" {
-                        in_instr_text = true;
-                    } else {
-                        handle_toc_field_tag(local, e, child_idx, &mut fld_stack, &mut toc_spans);
-                    }
-                }
-                Ok(Event::Empty(ref e)) => {
-                    handle_toc_field_tag(
-                        local_name_bytes(e.name().as_ref()),
-                        e,
-                        child_idx,
-                        &mut fld_stack,
-                        &mut toc_spans,
-                    );
-                }
-                Ok(Event::End(ref e)) => {
-                    if local_name_bytes(e.name().as_ref()) == b"instrText" {
-                        in_instr_text = false;
-                    }
-                }
-                Ok(Event::Text(ref t)) => {
-                    if in_instr_text && fld_stack.last().is_some_and(|f| f.in_instr) {
-                        if let Ok(decoded) = t.unescape() {
-                            if let Some(top) = fld_stack.last_mut() {
-                                top.instr.push_str(&decoded);
-                            }
-                        }
-                    }
-                }
-                Ok(Event::CData(ref c)) => {
-                    if in_instr_text && fld_stack.last().is_some_and(|f| f.in_instr) {
-                        if let Some(top) = fld_stack.last_mut() {
-                            top.instr.push_str(&String::from_utf8_lossy(c.as_ref()));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            buf.clear();
-        }
-    }
-
-    fld_depth_at_cut[infos.len()] = fld_stack.len();
-    while let Some(frame) = fld_stack.pop() {
-        if let Some((cmd, _)) = parse_field_instruction(&frame.instr) {
-            if cmd == "TOC" {
-                toc_spans.push(BodyChildRange {
-                    start_child_idx: frame.begin_child,
-                    end_child_idx_exclusive: infos.len(),
-                });
-            }
-        }
-    }
-
-    toc_spans.sort_by_key(|r| (r.start_child_idx, r.end_child_idx_exclusive));
-    let mut merged: Vec<BodyChildRange> = Vec::new();
-    for r in toc_spans {
-        if let Some(last) = merged.last_mut() {
-            if r.start_child_idx < last.end_child_idx_exclusive {
-                last.end_child_idx_exclusive =
-                    last.end_child_idx_exclusive.max(r.end_child_idx_exclusive);
-                continue;
-            }
-        }
-        merged.push(r);
-    }
-    (fld_depth_at_cut, merged)
-}
-
-fn build_cut_boundaries(
-    infos: &[BodyChildInfo],
-    child_odp_indices: &[Option<usize>],
-    fld_depth_at_cut: &[usize],
-    scan: &BookmarkRefScan,
-    prunable_ids: &HashSet<String>,
-) -> Vec<DocxCutBoundary> {
-    let n = infos.len();
-    let mut starts: Vec<(String, String, usize)> = Vec::new();
-    let mut ends_by_id: HashMap<String, Vec<usize>> = HashMap::new();
-    for (idx, info) in infos.iter().enumerate() {
-        for (id, name) in &info.bookmark_starts {
-            starts.push((id.clone(), name.clone(), idx));
-        }
-        for id in &info.bookmark_ends {
-            ends_by_id.entry(id.clone()).or_default().push(idx);
-        }
-    }
-
-    let mut cut_reasons: Vec<Option<String>> = vec![None; n + 1];
-    for cut_idx in 0..=n {
-        if fld_depth_at_cut[cut_idx] > 0 {
-            cut_reasons[cut_idx] =
-                Some("此处位于跨段落复杂域 (begin/end) 内部，不能在此切分".to_string());
-        }
-    }
-
-    for (id, name, s_idx) in starts {
-        if prunable_ids.contains(&id) {
-            continue;
-        }
-        let Some(end_indices) = ends_by_id.get(&id) else {
-            continue;
-        };
-        let label = if name.trim().is_empty() {
-            id.clone()
-        } else {
-            name.clone()
-        };
-        let reason = if is_ephemeral_bookmark_name(&name) {
-            if scan.has_uncertain_fields {
-                format!(
-                    "此处存在跨边界临时书签 ({label})，且文档含未闭合或嵌套复杂域，无法安全裁切"
-                )
-            } else if scan
-                .referenced_names_lower
-                .contains(&name.trim().to_ascii_lowercase())
-            {
-                format!("此处存在被引用的跨边界书签 ({label})，请调整选区范围")
-            } else {
-                format!("此处存在不可裁切的跨边界书签 ({label})，请调整选区范围")
-            }
-        } else {
-            format!("此处存在跨边界保留书签 ({label})，请调整选区范围")
-        };
-
-        for &e_idx in end_indices {
-            if e_idx == s_idx {
-                continue;
-            }
-            let lo = s_idx.min(e_idx);
-            let hi = s_idx.max(e_idx);
-            for slot in cut_reasons.iter_mut().take(hi + 1).skip(lo + 1) {
-                if slot.is_none() {
-                    *slot = Some(reason.clone());
-                }
-            }
-        }
-    }
-
-    cut_reasons
-        .into_iter()
-        .enumerate()
-        .map(|(cut_idx, disabled_reason)| DocxCutBoundary {
-            cut_idx,
-            allowed: disabled_reason.is_none(),
-            anchor_block_id: child_odp_indices
-                .get(cut_idx..)
-                .and_then(|tail| tail.iter().flatten().copied().next())
-                .map(|n| format!("odp{n}")),
-            disabled_reason,
-        })
-        .collect()
-}
-
 fn build_groups(
     infos: &[BodyChildInfo],
     metas: &[ChildMeta],
@@ -526,6 +297,12 @@ fn build_groups(
             contains_toc,
             has_section_break,
             has_page_break,
+            section_index: None,
+            section_break_after: None,
+            page_number_format: None,
+            page_number_restart: None,
+            header_footer_changed: None,
+            section_change_summary: None,
         });
     }
     groups
@@ -662,7 +439,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     let doc_xml = std::str::from_utf8(&raw_doc)
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
 
-    let (_, _, raw_children, _) = parse_raw_body_children(doc_xml)?;
+    let (_, _, raw_children, trailing_sect_pr) = parse_raw_body_children(doc_xml)?;
     let mut infos = Vec::with_capacity(raw_children.len());
     let mut metas = Vec::with_capacity(raw_children.len());
     let mut ext_idx = 0usize;
@@ -690,8 +467,8 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         metas.push(meta);
     }
 
-    let (fld_depth_at_cut, toc_spans) = scan_complex_fields_and_tocs(&infos);
-    for span in &toc_spans {
+    let field_scan = scan_complex_fields_and_tocs(&infos);
+    for span in &field_scan.toc_spans {
         for m in &mut metas[span.start_child_idx..span.end_child_idx_exclusive] {
             m.contains_toc = true;
         }
@@ -714,26 +491,27 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         &scan,
     );
 
+    let sec_plan = compute_section_semantics(&infos, trailing_sect_pr.as_deref());
     let cut_boundaries = build_cut_boundaries(
         &infos,
         &child_odp_indices,
-        &fld_depth_at_cut,
+        &field_scan,
         &scan,
         &prunable_ids,
+        &sec_plan,
     );
-    let groups = build_groups(&infos, &metas, &fld_depth_at_cut, &toc_spans);
-    let toc_notices: Vec<DocxTocNotice> = toc_spans
-        .into_iter()
-        .map(|range| DocxTocNotice {
-            code: "StaleToc".to_string(),
-            message: "检测到源文档目录 (TOC)，建议将目录范围纳入正文区，由 OneDoc 自动重建 <od-toc/> 目录并更新页码"
-                .to_string(),
-            anchor_block_id: metas[range.start_child_idx..range.end_child_idx_exclusive]
-                .iter()
-                .find_map(|m| m.anchor_block_id.clone()),
-            range,
-        })
-        .collect();
+    let mut groups = build_groups(
+        &infos,
+        &metas,
+        &field_scan.fld_depth_at_cut,
+        &field_scan.toc_spans,
+    );
+    enrich_groups_with_sections(&mut groups, &sec_plan);
+
+    let anchor_for_child: Vec<Option<String>> =
+        metas.iter().map(|m| m.anchor_block_id.clone()).collect();
+    let toc_notices = build_toc_notices(field_scan.toc_spans, &anchor_for_child);
+    let contains_toc = !toc_notices.is_empty();
 
     let (fields, field_diags) = scan_template_fields(&all_body_xml, "", &headers, &footers);
     for diag in field_diags {
@@ -776,6 +554,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
             toc_notices,
             fields_summary,
             recommended_range,
+            contains_toc: Some(contains_toc),
             warnings,
         },
         child_odp_indices,

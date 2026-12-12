@@ -107,6 +107,13 @@ export interface DocxCutBoundary {
   allowed: boolean;
   anchorBlockId?: string;
   disabledReason?: string;
+  nearestLegalCutIndex?: number;
+  sectionBreakAtBoundary?: boolean;
+  sectionIndexAfter?: number;
+  pageNumberFormat?: string;
+  pageNumberRestart?: number;
+  headerFooterChanged?: boolean;
+  sectionChangeSummary?: string;
 }
 
 export interface DocxBodyGroup {
@@ -121,6 +128,12 @@ export interface DocxBodyGroup {
   containsToc: boolean;
   hasSectionBreak: boolean;
   hasPageBreak: boolean;
+  sectionIndex?: number;
+  sectionBreakAfter?: boolean;
+  pageNumberFormat?: string;
+  pageNumberRestart?: number;
+  headerFooterChanged?: boolean;
+  sectionChangeSummary?: string;
 }
 
 export interface DocxTocNotice {
@@ -128,6 +141,8 @@ export interface DocxTocNotice {
   message: string;
   range: BodyChildRange;
   anchorBlockId?: string;
+  defaultAction?: string;
+  staticWarning?: string;
 }
 
 export interface DocxFieldSummary {
@@ -146,5 +161,6 @@ export interface DocxBodyStructureReport {
   tocNotices: DocxTocNotice[];
   fieldsSummary: DocxFieldSummary;
   recommendedRange?: BodyChildRange;
+  containsToc?: boolean;
   warnings: string[];
 }

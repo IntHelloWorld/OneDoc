@@ -1,9 +1,10 @@
 use super::super::bookmark_prune::BookmarkRefScan;
+pub(super) use super::super::sect_pr_preserve::propagate_sect_pr_properties as propagate_hf_into_sect_pr;
 use super::super::xml_sanitize::collect_unescaped_attrs;
 use super::{
     extract_sect_pr_type, write_event_to, BodyChildInfo, BodyZone, ExtractedBodyRegions, FldMarker,
 };
-use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
+use crate::common::xml::local_name_str;
 use crate::models::{TemplateSlotFlowMode, TemplateSlotKind, TemplateSlotMeta};
 use quick_xml::events::Event;
 use quick_xml::{Reader, Writer};
@@ -25,143 +26,7 @@ pub(super) struct SuffixBuildOutcome {
     pub(super) first_break_sect_pr: Option<String>,
 }
 
-fn parse_sect_pr_hf_refs(sect_pr_xml: &str) -> Vec<((bool, String), String)> {
-    let mut reader = Reader::from_str(sect_pr_xml);
-    let mut buf = Vec::new();
-    let mut depth = 0usize;
-    let mut cur_key: Option<(bool, String)> = None;
-    let mut cur_start: Option<usize> = None;
-    let mut refs = Vec::new();
-
-    loop {
-        let pos_before = reader.buffer_position() as usize;
-        let ev = match reader.read_event_into(&mut buf) {
-            Ok(ev) => ev,
-            Err(_) => break,
-        };
-        let pos_after = reader.buffer_position() as usize;
-        match ev {
-            Event::Eof => break,
-            Event::Start(ref e) => {
-                let qn = e.name();
-                let local = local_name_bytes(qn.as_ref());
-                if depth == 1 && (local == b"headerReference" || local == b"footerReference") {
-                    let is_hdr = local == b"headerReference";
-                    let hf_type = attr_val(e, "w:type")
-                        .unwrap_or_else(|| "default".to_string())
-                        .trim()
-                        .to_ascii_lowercase();
-                    cur_key = Some((is_hdr, hf_type));
-                    cur_start = Some(pos_before);
-                }
-                depth += 1;
-            }
-            Event::Empty(ref e) => {
-                if depth == 1 {
-                    let qn = e.name();
-                    let local = local_name_bytes(qn.as_ref());
-                    if local == b"headerReference" || local == b"footerReference" {
-                        let is_hdr = local == b"headerReference";
-                        let hf_type = attr_val(e, "w:type")
-                            .unwrap_or_else(|| "default".to_string())
-                            .trim()
-                            .to_ascii_lowercase();
-                        refs.push((
-                            (is_hdr, hf_type),
-                            sect_pr_xml[pos_before..pos_after].to_string(),
-                        ));
-                    }
-                }
-            }
-            Event::End(_) => {
-                if depth == 2 {
-                    if let (Some(k), Some(s)) = (cur_key.take(), cur_start.take()) {
-                        refs.push((k, sect_pr_xml[s..pos_after].to_string()));
-                    }
-                }
-                depth = depth.saturating_sub(1);
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-    refs
-}
-
-pub(super) fn propagate_hf_into_sect_pr(
-    target_sect_pr: &str,
-    pending_sources: &[String],
-) -> String {
-    if pending_sources.is_empty() {
-        return target_sect_pr.to_string();
-    }
-    let mut inherited_map: HashMap<(bool, String), String> = HashMap::new();
-    let mut ordered_keys: Vec<(bool, String)> = Vec::new();
-    for src in pending_sources {
-        for (key, tag_xml) in parse_sect_pr_hf_refs(src) {
-            if !inherited_map.contains_key(&key) {
-                ordered_keys.push(key.clone());
-            }
-            inherited_map.insert(key, tag_xml);
-        }
-    }
-    if ordered_keys.is_empty() {
-        return target_sect_pr.to_string();
-    }
-
-    let present_keys: HashSet<(bool, String)> = parse_sect_pr_hf_refs(target_sect_pr)
-        .into_iter()
-        .map(|(k, _)| k)
-        .collect();
-    let mut missing = String::new();
-    for key in ordered_keys {
-        if !present_keys.contains(&key) {
-            if let Some(tag) = inherited_map.get(&key) {
-                missing.push_str(tag);
-            }
-        }
-    }
-    if missing.is_empty() {
-        return target_sect_pr.to_string();
-    }
-
-    let mut reader = Reader::from_str(target_sect_pr);
-    let mut buf = Vec::new();
-    loop {
-        let pos_before = reader.buffer_position() as usize;
-        let ev = match reader.read_event_into(&mut buf) {
-            Ok(ev) => ev,
-            Err(_) => break,
-        };
-        let pos_after = reader.buffer_position() as usize;
-        match ev {
-            Event::Eof => break,
-            Event::Start(ref e) if local_name_bytes(e.name().as_ref()) == b"sectPr" => {
-                let mut out = String::with_capacity(target_sect_pr.len() + missing.len());
-                out.push_str(&target_sect_pr[..pos_after]);
-                out.push_str(&missing);
-                out.push_str(&target_sect_pr[pos_after..]);
-                return out;
-            }
-            Event::Empty(ref e) if local_name_bytes(e.name().as_ref()) == b"sectPr" => {
-                let open_without_close = target_sect_pr[pos_before..pos_after]
-                    .strip_suffix("/>")
-                    .unwrap_or(&target_sect_pr[pos_before..pos_after]);
-                let mut out = String::with_capacity(target_sect_pr.len() + missing.len() + 16);
-                out.push_str(&target_sect_pr[..pos_before]);
-                out.push_str(open_without_close);
-                out.push('>');
-                out.push_str(&missing);
-                out.push_str("</w:sectPr>");
-                out.push_str(&target_sect_pr[pos_after..]);
-                return out;
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-    target_sect_pr.to_string()
-}
+use crate::common::xml::local_name_bytes;
 
 fn patch_first_sect_pr_in_element(element_xml: &str, pending_sources: &[String]) -> String {
     if pending_sources.is_empty() {
@@ -336,10 +201,20 @@ pub(super) fn build_suffix_zone(
 
     let mut chunks: Vec<String> = Vec::new();
     let mut kept_has_unclosed = !slot_had_inline_sect_pr;
+    let slot_internal_sects: Vec<String> = if slot_had_inline_sect_pr {
+        Vec::new()
+    } else {
+        infos[slot_start..slot_end]
+            .iter()
+            .flat_map(|c| c.inline_sect_prs.iter().cloned())
+            .collect()
+    };
     let mut pending_hf = if slot_had_inline_sect_pr {
         Vec::new()
     } else {
-        prefix_pending_hf.to_vec()
+        let mut combined = prefix_pending_hf.to_vec();
+        combined.extend(slot_internal_sects);
+        combined
     };
     let mut trailing_sect_pr = initial_trailing_sect_pr;
     let mut first_break_sect_pr: Option<String> = None;
@@ -616,8 +491,8 @@ pub(super) fn detect_suffix_flow(
         return Some(TemplateSlotFlowMode::IndependentPage);
     }
     let slot_ends_section = infos[slot_start..slot_end]
-        .iter()
-        .any(|c| c.ends_with_inline_sect_pr.is_some());
+        .last()
+        .is_some_and(|c| c.ends_with_inline_sect_pr.is_some());
     if slot_ends_section || first_break_sect_pr.is_some() || first_suffix.is_pure_sect_break_para {
         let next_sect = infos[first_idx + 1..]
             .iter()

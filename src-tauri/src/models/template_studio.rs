@@ -175,7 +175,7 @@ pub struct BodyChildRange {
     pub end_child_idx_exclusive: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxCutBoundary {
     pub cut_idx: usize,
@@ -184,6 +184,20 @@ pub struct DocxCutBoundary {
     pub anchor_block_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearest_legal_cut_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_break_at_boundary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_index_after: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_restart: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_footer_changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_change_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +216,18 @@ pub struct DocxBodyGroup {
     pub contains_toc: bool,
     pub has_section_break: bool,
     pub has_page_break: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_break_after: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number_restart: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_footer_changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_change_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +238,10 @@ pub struct DocxTocNotice {
     pub range: BodyChildRange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +265,8 @@ pub struct DocxBodyStructureReport {
     pub fields_summary: DocxFieldSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_range: Option<BodyChildRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains_toc: Option<bool>,
     pub warnings: Vec<String>,
 }
 

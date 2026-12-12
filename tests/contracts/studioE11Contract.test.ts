@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type {
+  DocxBodyStructureReport,
+  DocxCutBoundary,
+} from "../../src/types/studioCompare";
+import type {
   BuiltinExemplarInfo,
   OdtplNetBudgetReport,
   OdtplNetBudgetRequest,
@@ -87,5 +91,87 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
     assertNoNullValues(okReport, "OdtplNetBudgetReport(ok)");
     assertNoNullValues(exceededReport, "OdtplNetBudgetReport(exceeded)");
     assertNoNullValues(exemplarInfo, "BuiltinExemplarInfo");
+  });
+
+  it("validates E11-T02 DocxBodyStructureReport section semantics, nearestLegalCutIndex, and TOC notice zero-null contracts", () => {
+    const boundaryDisabled: DocxCutBoundary = {
+      cutIdx: 3,
+      allowed: false,
+      anchorBlockId: "odp2",
+      disabledReason: "表格需整体保留",
+      nearestLegalCutIndex: 2,
+    };
+    const boundarySection: DocxCutBoundary = {
+      cutIdx: 1,
+      allowed: true,
+      anchorBlockId: "odp1",
+      sectionBreakAtBoundary: true,
+      sectionIndexAfter: 2,
+      pageNumberFormat: "decimal",
+      pageNumberRestart: 1,
+      headerFooterChanged: true,
+      sectionChangeSummary: "页码重启 (1)，独立页眉页脚",
+    };
+    const report: DocxBodyStructureReport = {
+      totalTopLevelChildren: 4,
+      existingSlotChildIndices: [],
+      groups: [
+        {
+          groupId: "g0",
+          kind: "cover",
+          title: "封面",
+          previewText: "封面",
+          range: { startChildIdx: 0, endChildIdxExclusive: 1 },
+          childCount: 1,
+          anchorBlockId: "odp0",
+          containsToc: false,
+          hasSectionBreak: true,
+          hasPageBreak: false,
+          sectionIndex: 1,
+          sectionBreakAfter: true,
+          pageNumberFormat: "upperRoman",
+          pageNumberRestart: 1,
+        },
+        {
+          groupId: "g1",
+          kind: "toc",
+          title: "目录",
+          previewText: "目录",
+          range: { startChildIdx: 1, endChildIdxExclusive: 2 },
+          childCount: 1,
+          anchorBlockId: "odp1",
+          containsToc: true,
+          hasSectionBreak: false,
+          hasPageBreak: false,
+          sectionIndex: 2,
+          pageNumberFormat: "decimal",
+          pageNumberRestart: 1,
+          headerFooterChanged: true,
+          sectionChangeSummary: "页码重启 (1)，独立页眉页脚",
+        },
+      ],
+      cutBoundaries: [boundarySection, boundaryDisabled],
+      tocNotices: [
+        {
+          code: "StaleToc",
+          message: "检测到源文档目录 (TOC)，建议转为 <od-toc/> 动态目录",
+          range: { startChildIdx: 1, endChildIdxExclusive: 2 },
+          anchorBlockId: "odp1",
+          defaultAction: "convert_dynamic",
+          staticWarning: "静态目录页码不会随新文档更新",
+        },
+      ],
+      fieldsSummary: {
+        totalCount: 0,
+        placeholderKeys: [],
+        docpropertyKeys: [],
+        corePropertyKeys: [],
+        fields: [],
+      },
+      recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 4 },
+      containsToc: true,
+      warnings: [],
+    };
+    assertNoNullValues(report, "DocxBodyStructureReport(E11-T02)");
   });
 });
