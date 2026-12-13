@@ -2,7 +2,7 @@
 
 - **主任务 ID**：`E12`
 - **所属里程碑**：M4（Style Studio Refactor Phase 3）
-- **前置依赖**：[E11](../E11-studio-nle-zoning-and-route-a-persistence/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
+- **前置依赖**：[E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
 - **展开门槛**：必须等待 `E11` 完成 Tier 2 验收并归档后方可展开拆解子任务；展开首步**必须先独立起草并批准多正文区专项 ADR**（如 `ADR-0012`），在此之前禁止在代码或 UI 中提前暴露任何伪可保存的第二正文区
 
 ---
