@@ -16,7 +16,7 @@ Run a bounded design discussion across three model perspectives -- **current mod
 
 - `MAX_ROUNDS = 4` (hard cap; never run Round 5)
 - `STAGNATION_LIMIT = 2` (2 consecutive rounds without stance change or new evidence freezes that dispute immediately)
-- Local `pi` target: `--model openai-codex/gpt-6.2-astra --thinking xhigh --tools read,grep,find,ls --no-mcp`
+- Local `pi` target: `$null | pi -p --model openai-codex/gpt-6.2-astra --thinking xhigh --tools "read,grep,find,ls" --no-mcp`
 
 ## Workflow
 
@@ -40,9 +40,9 @@ Remind all workers that repository files are strictly **read-only** during `/mee
 - **`opus`** (`model` = exact Opus 5.5 High model from `models`): independent panelist.
 - **`astra`** (use a fast/default model): strictly a transparent relay for `gpt-6.2-astra` (never writes its own opinions). On each round, write the round prompt (UTF-8) to `<meetingDir>/round-<N>.md`, run:
   ```powershell
-  pi -p --model openai-codex/gpt-6.2-astra --thinking xhigh --tools read,grep,find,ls --no-mcp --session-dir "<meetingDir>/pi-sessions" --session-id "<sessionId>" "@<meetingDir>/round-<N>.md" "Respond to the attached meeting prompt."
+  $null | pi -p --model openai-codex/gpt-6.2-astra --thinking xhigh --tools "read,grep,find,ls" --no-mcp --session-dir "<meetingDir>/pi-sessions" --session-id "<sessionId>" "@<meetingDir>/round-<N>.md" "Respond to the attached meeting prompt."
   ```
-  (always quote `"@..."` in PowerShell so `@` is not parsed as splatting; reuse `--session-dir` and `--session-id` across rounds; run with `WaitMsBeforeAsync: 10000`, `NotificationTimeoutSeconds: 240`), and post `pi`'s stdout verbatim on the board -- or report any non-zero error immediately to `@coordinator` and `@secretary`.
+  (always pipe `$null |` into `pi -p` so non-TTY `run_command` stdin closes immediately instead of hanging for EOF, quote `"read,grep,find,ls"` so PowerShell does not split comma-separated tools into spaces, and quote `"@..."` so `@` is not parsed as splatting; reuse `--session-dir` and `--session-id` across rounds; run with `WaitMsBeforeAsync: 10000`, `NotificationTimeoutSeconds: 240`), and post `pi`'s stdout verbatim on the board -- or report any non-zero error immediately to `@coordinator` and `@secretary`.
 - **`secretary`** (omit `model`): neutral Meeting Secretary subagent that does not take sides, maintains the consensus/dispute ledger across `@current`, `@opus`, and `@astra`, enforces stop rules, and writes the final synthesis and deadlock report.
 
 ### 3. Run Bounded Deliberation (Max 4 Rounds, Early Deadlock Stop)
