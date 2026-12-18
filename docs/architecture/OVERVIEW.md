@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (131L) & commands/* (8 Domain Modules)"]
+    R_L4["lib.rs (150L) & commands/* (8 Domain Modules)"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (131 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (150 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |

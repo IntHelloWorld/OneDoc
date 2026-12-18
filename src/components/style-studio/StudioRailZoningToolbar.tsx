@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   FileCode2,
@@ -60,7 +60,7 @@ export function StudioRailZoningToolbar({
             data-testid="studio-style-only-toggle"
             aria-pressed={zoning.styleOnly}
             onClick={() => zoning.toggleStyleOnly()}
-            title="一键清空模板内容，仅提取字体、段落与页面样式（空白正文槽）"
+            title="仅使用当前样式，不保留范文内容"
             className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
               zoning.styleOnly
                 ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD]"
@@ -68,12 +68,12 @@ export function StudioRailZoningToolbar({
             }`}
           >
             <SlidersHorizontal className="w-3 h-3" strokeWidth={1.5} />
-            <span>仅提取样式 (StyleOnly)</span>
+            <span>仅使用样式</span>
           </button>
         </div>
       ) : null}
 
-      {selectedClipCount > 1 && selectedSegmentIds.length > 0 ? (
+      {!zoning.styleOnly && selectedClipCount > 1 && selectedSegmentIds.length > 0 ? (
         <div
           data-testid="studio-multi-select-bar"
           className="p-1.5 rounded-lg bg-[#EFF6FF] border border-[#93C5FD] space-y-1"
@@ -107,61 +107,6 @@ export function StudioRailZoningToolbar({
               剔除
             </button>
           </div>
-        </div>
-      ) : null}
-
-      {!zoning.styleOnly &&
-      report &&
-      report.totalTopLevelChildren > 0 &&
-      zoning.selectedRange ? (
-        <div className="grid grid-cols-2 gap-1 text-[10.5px]">
-          <label className="flex items-center gap-1 text-[#475569]">
-            <span className="shrink-0">起点</span>
-            <select
-              aria-label="正文插槽起点边界"
-              value={zoning.selectedRange.startChildIdx}
-              onChange={(e) => zoning.setStartCut(Number(e.target.value))}
-              style={{ paddingRight: "2rem" }}
-              className="w-full h-6 pl-1.5 rounded-lg border border-[rgba(15,23,42,0.12)] bg-white text-[#0F172A] text-[10.5px]"
-            >
-              {report.cutBoundaries
-                .slice(0, report.totalTopLevelChildren)
-                .map((b) => (
-                  <option
-                    key={b.cutIdx}
-                    value={b.cutIdx}
-                    disabled={!b.allowed}
-                    title={b.disabledReason}
-                  >
-                    #{b.cutIdx}
-                    {!b.allowed ? `（${b.disabledReason}）` : ""}
-                  </option>
-                ))}
-            </select>
-          </label>
-
-          <label className="flex items-center gap-1 text-[#475569]">
-            <span className="shrink-0">终点</span>
-            <select
-              aria-label="正文插槽终点边界"
-              value={zoning.selectedRange.endChildIdxExclusive}
-              onChange={(e) => zoning.setEndCut(Number(e.target.value))}
-              style={{ paddingRight: "2rem" }}
-              className="w-full h-6 pl-1.5 rounded-lg border border-[rgba(15,23,42,0.12)] bg-white text-[#0F172A] text-[10.5px]"
-            >
-              {report.cutBoundaries.slice(1).map((b) => (
-                <option
-                  key={b.cutIdx}
-                  value={b.cutIdx}
-                  disabled={!b.allowed}
-                  title={b.disabledReason}
-                >
-                  #{b.cutIdx}
-                  {!b.allowed ? `（${b.disabledReason}）` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
       ) : null}
 
@@ -199,7 +144,7 @@ export function StudioRailZoningToolbar({
         </div>
       ) : null}
 
-      {zoning.hasStaticTocWarning ? (
+      {!zoning.styleOnly && zoning.hasStaticTocWarning ? (
         <div
           role="status"
           data-testid="studio-static-toc-warning"
@@ -209,7 +154,7 @@ export function StudioRailZoningToolbar({
         </div>
       ) : null}
 
-      {report?.tocNotices.map((toc) => {
+      {!zoning.styleOnly && report?.tocNotices.map((toc) => {
         const included = zoning.isTocIncluded(toc.range);
         const matchingSegs = zoning.segments
           .filter(
@@ -345,5 +290,97 @@ export function StudioRailZoningToolbar({
         </div>
       ) : null}
     </div>
+  );
+}
+
+
+/** An initial start pick has no shell or history entry until an end is chosen. */
+export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController }) {
+  const report = zoning?.report;
+  const labels = useMemo(() => {
+    if (!report) return [];
+    const titles: string[] = [];
+    for (const group of report.groups) {
+      const { startChildIdx, endChildIdxExclusive } = group.range;
+      const name = group.title || group.previewText;
+      for (let i = startChildIdx; i < endChildIdxExclusive; i++) {
+        titles[i] = name;
+      }
+    }
+    return titles;
+  }, [report]);
+
+  if (!zoning || zoning.styleOnly) return null;
+  if (!report || !report.totalTopLevelChildren) {
+    return (
+      <p className="text-xs text-slate-500" role="status">
+        {zoning.error ?? (zoning.loading ? "正在读取文档结构…" : "范文没有可选段落或表格。")}
+      </p>
+    );
+  }
+  const start = zoning.selectedRange?.startChildIdx ?? zoning.pendingStart;
+  const end = zoning.selectedRange?.endChildIdxExclusive;
+  const options = (isStart: boolean) =>
+    report.cutBoundaries.map(({ cutIdx, allowed, disabledReason }) => {
+      if (isStart ? cutIdx === report.totalTopLevelChildren : cutIdx === 0) return null;
+      const outOfOrder = isStart
+        ? end !== undefined && cutIdx >= end
+        : start !== null && cutIdx <= start;
+      const label = labels[isStart ? cutIdx : cutIdx - 1];
+      return (
+        <option
+          key={cutIdx}
+          value={cutIdx}
+          disabled={!allowed || outOfOrder}
+          title={disabledReason}
+        >
+          #{cutIdx} {label?.slice(0, 28)}{!allowed && disabledReason ? `（${disabledReason}）` : ""}
+        </option>
+      );
+    });
+  const controlClass = "block w-full min-w-0 mt-1.5 pl-2.5 pr-7 h-9 text-xs font-normal bg-white border border-slate-200 text-slate-700 rounded-lg";
+  return (
+    <section className="space-y-3 min-w-0 text-[13px] text-slate-800" data-testid="studio-range-picker">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold text-sm">正文范围</h3>
+        <span className="text-xs text-slate-500">
+          {zoning.selectedRange ? "已设置" : start === null ? "未设置" : "待选终点"}
+        </span>
+      </div>
+      <p className="text-xs leading-5 text-slate-500">
+        从范文中选出需要留给新文档写作的部分。范围外内容默认保留。
+      </p>
+      <label className="block font-medium">
+        正文起点
+        <select
+          className={controlClass}
+          aria-label="正文插槽起点边界"
+          value={start ?? ""}
+          onChange={(event) => zoning.setStartCut(Number(event.target.value))}
+        >
+          <option disabled value="">选择起始段落或表格</option>
+          {options(true)}
+        </select>
+      </label>
+      {start !== null ? (
+        <label className="block font-medium">
+          正文终点
+          <select
+            className={controlClass}
+            aria-label="正文插槽终点边界"
+            value={end ?? ""}
+            onChange={(event) => zoning.setEndCut(Number(event.target.value))}
+          >
+            <option disabled value="">选择结束段落或表格</option>
+            {options(false)}
+          </select>
+        </label>
+      ) : null}
+      {zoning.boundaryNotice || zoning.sectionWarning ? (
+        <p role="status" className="text-xs text-amber-800">
+          {zoning.boundaryNotice ?? zoning.sectionWarning}
+        </p>
+      ) : null}
+    </section>
   );
 }

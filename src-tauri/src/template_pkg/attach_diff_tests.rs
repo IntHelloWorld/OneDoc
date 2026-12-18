@@ -3,7 +3,7 @@ use super::body_regions::SlotExtractionRequest;
 use super::field_anchors::classify_fixed_zone_reload_fields;
 use super::sanitizer::sanitize_source_word_bytes_with_mode;
 use super::shell_hash::compute_shell_hash;
-use crate::models::{AttachExemplarAlignRequest, BodyChildRange, StudioZoneSelection};
+use crate::models::{AttachExemplarAlignRequest, StudioZoneSelection};
 use crate::style_store::presets::preset_gov_gbt9704;
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
@@ -109,6 +109,11 @@ fn test_attach_align_exact_match_retains_overrides_and_fields() {
         Some(&saved_profile),
         &source,
         &AttachExemplarAlignRequest {
+            zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
+                start_child_idx: 2,
+                end_child_idx_exclusive: 4,
+                excluded_ranges: vec![],
+            }),
             source_file_path: "exemplar.docx".to_string(),
             template_id: None,
             expected_shell_hash: Some(compute_shell_hash(&saved_shell)),
@@ -135,13 +140,36 @@ fn test_attach_align_exact_match_retains_overrides_and_fields() {
         vec!["doc_no", "org", "author", "hdr_tag"]
     );
     assert!(report.unmatched_field_keys.is_empty());
+    assert!(serde_json::to_value(&report)
+        .unwrap()
+        .get("suggestedZoneSelection")
+        .is_none());
+    let unassigned = align_saved_template_with_source(
+        &saved_shell,
+        Some(&saved_profile),
+        &source,
+        &AttachExemplarAlignRequest {
+            current_draft: Some(draft.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!unassigned.shell_hash_matched);
+    assert!(unassigned.aligned_shell_hash.is_none());
+    assert_eq!(unassigned.status, "partial");
+    assert!(unassigned.summary.contains("仅供对照"));
+    assert!(unassigned
+        .field_items
+        .iter()
+        .all(|item| item.status == "needs_review"));
+    assert!(unassigned
+        .review_items
+        .iter()
+        .all(|item| item.kind != "field_in_body_zone"));
+    assert_eq!(unassigned.unmatched_field_keys, report.preserved_field_keys);
     assert_eq!(
-        report.suggested_zone_selection,
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx: 2,
-            end_child_idx_exclusive: 4,
-            excluded_ranges: Vec::<BodyChildRange>::new(),
-        })
+        serde_json::to_value(&unassigned.reconciled_profile).unwrap(),
+        serde_json::to_value(draft).unwrap()
     );
     assert_eq!(
         report
@@ -195,6 +223,11 @@ fn test_attach_align_partial_and_divergent_keep_overrides_and_report_review() {
         Some(&saved_profile),
         &shifted_source,
         &AttachExemplarAlignRequest {
+            zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
+                start_child_idx: 3,
+                end_child_idx_exclusive: 5,
+                excluded_ranges: vec![],
+            }),
             source_file_path: "shifted.docx".to_string(),
             template_id: None,
             expected_shell_hash: None,
@@ -219,14 +252,11 @@ fn test_attach_align_partial_and_divergent_keep_overrides_and_report_review() {
     assert!(secret_review.detail.contains("补标"));
     assert!(!partial.review_items.is_empty());
     assert!(partial.preserved_override_count >= 1);
-    match partial.suggested_zone_selection {
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx, ..
-        }) => {
-            assert!(start_child_idx >= 3);
-        }
-        other => panic!("expected UserTopLevelRange, got {other:?}"),
-    }
+    assert!(serde_json::to_value(&partial)
+        .unwrap()
+        .get("suggestedZoneSelection")
+        .is_none());
+    assert!(!partial.shell_hash_matched);
 
     let unrelated_source = make_attach_test_docx(
         concat!(
@@ -240,6 +270,11 @@ fn test_attach_align_partial_and_divergent_keep_overrides_and_report_review() {
         Some(&saved_profile),
         &unrelated_source,
         &AttachExemplarAlignRequest {
+            zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
+                start_child_idx: 0,
+                end_child_idx_exclusive: 2,
+                excluded_ranges: vec![],
+            }),
             source_file_path: "unrelated.docx".to_string(),
             template_id: None,
             expected_shell_hash: None,

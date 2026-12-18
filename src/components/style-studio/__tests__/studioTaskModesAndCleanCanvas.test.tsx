@@ -236,6 +236,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       truthPreviewSupported: false,
       circuitBroken: false,
     });
+    vi.spyOn(tauriApi, "alignAttachedExemplar").mockResolvedValueOnce({
+      status: "partial", summary: "请核对原有设置", shellHashMatched: false, preservedOverrideCount: 0,
+    });
     vi.spyOn(tauriApi, "pickStudioCompareSourceFile").mockResolvedValueOnce(
       "C:\\ref\\attached.docx"
     );
@@ -624,6 +627,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       engines: [],
       truthPreviewSupported: false,
       circuitBroken: false,
+    });
+    vi.spyOn(tauriApi, "alignAttachedExemplar").mockResolvedValueOnce({
+      status: "partial", summary: "请核对原有设置", shellHashMatched: false, preservedOverrideCount: 0,
     });
     vi.spyOn(tauriApi, "pickStudioCompareSourceFile").mockResolvedValueOnce(
       "C:\\ref\\visual-a.docx"

@@ -102,7 +102,7 @@ pub(crate) fn save_studio_template_inner(
 pub(super) fn save_studio_template_with_override_inner(
     templates_dir: &Path,
     request: StudioTemplateSaveRequest,
-    mut override_shell: Option<template_pkg::SanitizedDotxShell>,
+    override_shell: Option<template_pkg::SanitizedDotxShell>,
 ) -> Result<StudioTemplateSaveResult, String> {
     if !request.apply_to_library && !request.upgrade_current_document {
         return Err("请至少选择「保存到模板库」或「升级当前文档」之一".to_string());
@@ -155,6 +155,9 @@ pub(super) fn save_studio_template_with_override_inner(
     }
     profile.schema_version = Some(profile.schema_version.unwrap_or(1).max(1));
     style_store::validate_style_profile(&profile)?;
+    if let Some(base) = &request.base_profile {
+        style_store::validate_style_profile(base)?;
+    }
 
     let next_overrides = request.next_doc_overrides.clone().unwrap_or_default();
     if !next_overrides.is_empty() {
@@ -184,6 +187,32 @@ pub(super) fn save_studio_template_with_override_inner(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let take_source = || -> Result<Option<template_pkg::SanitizedDotxShell>, String> {
+        let mut shell = match (override_shell, src_file_opt) {
+            (Some(cached), _) => {
+                template_pkg::SlotExtractionRequest::require_zone(request.zone_selection.as_ref())?;
+                cached
+            }
+            (None, Some(file)) => {
+                let path = Path::new(file);
+                let (_, shell) = read_source_file_for_audit(path, request.zone_selection.as_ref())?;
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("odtpl"))
+                {
+                    return Ok(Some(shell));
+                }
+                shell
+            }
+            (None, None) => return Ok(None),
+        };
+        // A Word reference supplies OOXML, never OneDoc authoring metadata. This
+        // applies to both disk reads and a session's in-memory field edits.
+        shell.existing_meta = None;
+        shell.existing_item_id = None;
+        Ok(Some(shell))
+    };
+
     let (clean_bytes, entry, outcome) = if request.apply_to_library {
         if let Some(tid) = req_tid {
             // Mode A in-place update of existing custom template (including re-zoning when sourceFilePath is present)
@@ -206,18 +235,8 @@ pub(super) fn save_studio_template_with_override_inner(
                     template_pkg::verify_disk_template_cas(templates_dir, valid_id, Some(exp_rev))?
                         .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
                 let old_entry = template_pkg::read_dotx_entry_from_bytes(&old_bytes)?;
-                let (clean_bytes, entry, outcome) = if let Some(src_file) = src_file_opt {
+                let (clean_bytes, entry, outcome) = if let Some(mut src_shell) = take_source()? {
                     let old_shell = template_pkg::sanitize_dotx_bytes(&old_bytes)?;
-                    let mut src_shell = match override_shell.take() {
-                        Some(cached) => cached,
-                        None => {
-                            read_source_file_for_audit(
-                                Path::new(src_file),
-                                request.zone_selection.as_ref(),
-                            )?
-                            .1
-                        }
-                    };
                     src_shell.existing_item_id = old_shell.existing_item_id;
                     let preserved_skeleton = resolve_next_skeleton(
                         old_entry.skeleton.clone(),
@@ -233,7 +252,7 @@ pub(super) fn save_studio_template_with_override_inner(
                         src_shell,
                         valid_id,
                         &profile,
-                        None,
+                        request.base_profile.as_ref().or(Some(&old_entry.profile)),
                         request.role_map.as_ref().or(Some(&old_entry.role_map)),
                         heading_mode.as_deref(),
                         preserved_skeleton,
@@ -281,32 +300,12 @@ pub(super) fn save_studio_template_with_override_inner(
             let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
             profile.id = minted_id.clone();
 
-            let (clean_bytes, entry, outcome) = if let Some(cached_shell) = override_shell.take() {
-                bake_sanitized_shell_to_dotx(
-                    cached_shell,
-                    &minted_id,
-                    &profile,
-                    None,
-                    request.role_map.as_ref(),
-                    heading_mode.as_deref(),
-                    request.skeleton.clone(),
-                    clear_skeleton,
-                    request.snippets.clone(),
-                    clear_snippets,
-                    true,
-                    Some("external_dotx"),
-                    conflict_strategy,
-                )?
-            } else if let Some(src_file) = src_file_opt {
-                let (_, shell) = read_source_file_for_audit(
-                    Path::new(src_file),
-                    request.zone_selection.as_ref(),
-                )?;
+            let (clean_bytes, entry, outcome) = if let Some(shell) = take_source()? {
                 bake_sanitized_shell_to_dotx(
                     shell,
                     &minted_id,
                     &profile,
-                    None,
+                    request.base_profile.as_ref(),
                     request.role_map.as_ref(),
                     heading_mode.as_deref(),
                     request.skeleton.clone(),
@@ -499,18 +498,23 @@ pub async fn save_studio_template(
     mut request: StudioTemplateSaveRequest,
 ) -> Result<StudioTemplateSaveResult, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
-    if let Some(ref src_path) = request.source_file_path {
+    if let (None, Some(src_path)) = (
+        request.session_id.as_ref(),
+        request.source_file_path.as_ref(),
+    ) {
         if let Some(converted) = resolve_word_source_path_if_legacy(&render_mgr, src_path).await? {
             request.source_file_path = Some(converted.to_string_lossy().to_string());
         }
     }
-    let override_shell = super::template_studio_fields::extract_session_override(
-        &studio_mgr,
-        request.session_id.as_deref(),
-        request.zone_selection.as_ref(),
-    )?;
+    let manager = studio_mgr.inner().clone();
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
+        let override_shell = super::template_studio_fields::extract_session_override(
+            &manager,
+            request.session_id.as_deref(),
+            request.zone_selection.as_ref(),
+        )?
+        .map(|(shell, _)| shell);
         save_studio_template_with_override_inner(&templates_dir, request, override_shell)
     })
     .await

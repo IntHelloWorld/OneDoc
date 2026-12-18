@@ -213,6 +213,11 @@ mod tests {
         let report = align_attached_exemplar_inner(
             &templates_dir,
             AttachExemplarAlignRequest {
+                zone_selection: Some(crate::models::StudioZoneSelection::UserTopLevelRange {
+                    start_child_idx: 1,
+                    end_child_idx_exclusive: 2,
+                    excluded_ranges: vec![],
+                }),
                 source_file_path: src_path.to_string_lossy().to_string(),
                 template_id: Some(saved_entry.id),
                 expected_shell_hash: Some(saved_entry.shell_hash),

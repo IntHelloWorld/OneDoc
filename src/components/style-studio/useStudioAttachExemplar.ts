@@ -5,11 +5,8 @@ import {
   pickStudioCompareSourceFile,
 } from "../../lib/tauri";
 import type { StudioEntryIntent } from "../../store/types";
-import type { StyleProfile, TemplateFieldDef } from "../../types/style";
-import type {
-  AttachExemplarAlignmentReport,
-  StudioZoneSelection,
-} from "../../types/studioCompare";
+import type { StudioZoneSelection, StyleProfile, TemplateFieldDef } from "../../types/style";
+import type { AttachExemplarAlignmentReport } from "../../types/studioCompare";
 
 export interface UseStudioAttachExemplarParams {
   draftId: string;
@@ -19,19 +16,15 @@ export interface UseStudioAttachExemplarParams {
   expectedShellHash?: string;
   matchedFields?: readonly TemplateFieldDef[];
   draft: StyleProfile;
-  manualOverridePointers: string[];
+  zoneSelection?: StudioZoneSelection;
   extractionSourcePath: string | null;
   onSetCompareSourcePath: (path: string | null) => void;
   onSetSourceDocxPath: (path: string | undefined) => void;
   onSetEntryIntent: (intent: StudioEntryIntent) => void;
   onSetCompareBeforeActive: (active: boolean) => void;
-  onSetAttachAlignStatus: (
-    status: "aligned" | "partial" | "divergent" | null
-  ) => void;
   onResetPendingStyleOnly: () => void;
   onResetBuiltinDismissed: () => void;
   onDismissBuiltinExemplar: () => void;
-  onApplySuggestedZoneNow?: (zone: StudioZoneSelection | null | undefined) => void;
 }
 
 export function useStudioAttachExemplar({
@@ -42,32 +35,34 @@ export function useStudioAttachExemplar({
   expectedShellHash,
   matchedFields,
   draft,
-  manualOverridePointers,
+  zoneSelection,
   extractionSourcePath,
   onSetCompareSourcePath,
   onSetSourceDocxPath,
   onSetEntryIntent,
   onSetCompareBeforeActive,
-  onSetAttachAlignStatus,
   onResetPendingStyleOnly,
   onResetBuiltinDismissed,
   onDismissBuiltinExemplar,
-  onApplySuggestedZoneNow,
 }: UseStudioAttachExemplarParams) {
   const [alignReport, setAlignReport] =
     useState<AttachExemplarAlignmentReport | null>(null);
   const [aligning, setAligning] = useState(false);
   const [alignError, setAlignError] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [pendingSuggestedZone, setPendingSuggestedZone] =
-    useState<StudioZoneSelection | null>(null);
+  const requestSeq = useRef(0);
+  const initialAlignment = useRef<{
+    draftId: string;
+    source: string;
+    report: AttachExemplarAlignmentReport;
+  } | null>(null);
   const [knownFieldKeys, setKnownFieldKeys] = useState<string[]>([]);
 
   useEffect(() => {
     setAlignReport(null);
+    setAligning(false);
     setAlignError(null);
     setBannerDismissed(false);
-    setPendingSuggestedZone(null);
     setKnownFieldKeys([]);
   }, [draftId]);
 
@@ -86,39 +81,83 @@ export function useStudioAttachExemplar({
   }, [knownFieldKeys, matchedFields]);
 
   const syncKnownFieldKeys = useCallback((fields?: readonly TemplateFieldDef[]) => {
-    if (!fields?.length) return;
+    if (!fields) return;
     setKnownFieldKeys(fields.map((f) => f.key));
   }, []);
 
-  const clearPendingAttachZone = useCallback(() => {
-    setPendingSuggestedZone(null);
-    onSetAttachAlignStatus(null);
-  }, [onSetAttachAlignStatus]);
+  // A range check reads the current draft and explicit fields once. Inspector
+  // focus, field-view refreshes and unrelated style changes never start a check.
+  const range = zoneSelection?.mode === "userTopLevelRange" ? zoneSelection : undefined;
+  const rangeKey = JSON.stringify(range);
+  const alignmentInputs = useRef({ draft, existingFieldKeys, range });
+  alignmentInputs.current = { draft, existingFieldKeys, range };
+
+  const checkAlignment = useCallback(
+    async (sourceFilePath: string, seq: number, selection?: StudioZoneSelection) => {
+      const inputs = alignmentInputs.current;
+      setBannerDismissed(false);
+      setAligning(true);
+      setAlignError(null);
+      try {
+        const report = await alignAttachedExemplar({
+          sourceFilePath,
+          ...(templateId ? { templateId } : {}),
+          ...(expectedShellHash ? { expectedShellHash } : {}),
+          ...(selection ? { zoneSelection: selection } : {}),
+          currentDraft: inputs.draft,
+          existingFieldKeys: inputs.existingFieldKeys,
+        });
+        if (seq !== requestSeq.current) return false;
+        if (!selection) {
+          initialAlignment.current = { draftId, source: sourceFilePath, report };
+        }
+        setAlignReport(report);
+        return true;
+      } catch (error) {
+        if (seq === requestSeq.current) setAlignError(String(error));
+        return false;
+      } finally {
+        if (seq === requestSeq.current) setAligning(false);
+      }
+    },
+    [draftId, expectedShellHash, templateId]
+  );
+
+  useEffect(() => {
+    setAligning(false);
+    if (entryIntent === "attach_exemplar" && extractionSourcePath) {
+      const selected = alignmentInputs.current.range;
+      const initial = initialAlignment.current;
+      setAlignError(null);
+      if (templateId && selected && isTauriRuntime()) {
+        setAlignReport(null);
+        void checkAlignment(extractionSourcePath, ++requestSeq.current, selected);
+      } else {
+        setAlignReport(
+          initial?.draftId === draftId && initial.source === extractionSourcePath
+            ? initial.report
+            : null
+        );
+      }
+    }
+    return () => {
+      requestSeq.current++;
+    };
+  }, [entryIntent, draftId, extractionSourcePath, templateId, rangeKey, checkAlignment]);
 
   const applyAttachedSource = useCallback(
-    (nextPath: string, report: AttachExemplarAlignmentReport | null) => {
+    (nextPath: string) => {
       onResetBuiltinDismissed();
-      setPendingSuggestedZone(report?.suggestedZoneSelection ?? null);
-      const st = report?.status;
-      onSetAttachAlignStatus(
-        st === "aligned" || st === "partial" || st === "divergent" ? st : null
-      );
       onSetCompareSourcePath(nextPath);
       onSetSourceDocxPath(nextPath);
       if (entryIntent !== "from_exemplar") {
         onSetEntryIntent("attach_exemplar");
       }
       onSetCompareBeforeActive(false);
-      if (nextPath === extractionSourcePath && report?.suggestedZoneSelection) {
-        onApplySuggestedZoneNow?.(report.suggestedZoneSelection);
-      }
     },
     [
       entryIntent,
-      extractionSourcePath,
-      onApplySuggestedZoneNow,
       onResetBuiltinDismissed,
-      onSetAttachAlignStatus,
       onSetCompareBeforeActive,
       onSetCompareSourcePath,
       onSetEntryIntent,
@@ -130,68 +169,41 @@ export function useStudioAttachExemplar({
     async (pickedPath: string) => {
       const trimmed = pickedPath.trim();
       if (!trimmed) return false;
-      if (entryIntent === "from_exemplar") {
+      const seq = ++requestSeq.current;
+      if (entryIntent !== "from_exemplar" && isTauriRuntime()) {
+        const aligned = await checkAlignment(trimmed, seq);
+        if (!aligned || seq !== requestSeq.current) return false;
+      } else {
         setAlignReport(null);
         setAlignError(null);
         setBannerDismissed(false);
-        applyAttachedSource(trimmed, null);
-        return true;
       }
-
-      setBannerDismissed(false);
-      setAlignError(null);
-
-      let report: AttachExemplarAlignmentReport | null = null;
-      if (isTauriRuntime()) {
-        setAligning(true);
-        try {
-          report = await alignAttachedExemplar({
-            sourceFilePath: trimmed,
-            ...(templateId ? { templateId } : {}),
-            ...(expectedShellHash ? { expectedShellHash } : {}),
-            currentDraft: draft,
-            manualOverridePointers,
-            existingFieldKeys,
-          });
-        } catch (err) {
-          const msg = String(err);
-          // Isolated Vitest Tauri mocks may leave optional invoke handlers undefined.
-          if (!msg.includes("Cannot read properties of undefined")) {
-            setAlignError(msg);
-          }
-        } finally {
-          setAligning(false);
-        }
-      }
-
-      setAlignReport(report);
-      applyAttachedSource(trimmed, report);
+      applyAttachedSource(trimmed);
       return true;
     },
-    [
-      applyAttachedSource,
-      draft,
-      entryIntent,
-      existingFieldKeys,
-      expectedShellHash,
-      manualOverridePointers,
-      templateId,
-    ]
+    [applyAttachedSource, checkAlignment, entryIntent]
   );
 
   const pickAndAttachExemplar = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    setAligning(false);
     const picked = await pickStudioCompareSourceFile();
-    if (!picked) return false;
+    if (!picked || seq !== requestSeq.current) return false;
     return attachExemplarFromPath(picked);
   }, [attachExemplarFromPath]);
 
+  const cancelPending = useCallback(() => {
+    requestSeq.current++;
+    setAligning(false);
+  }, []);
+
   const detachExemplar = useCallback(() => {
+    cancelPending();
+    initialAlignment.current = null;
     setAlignReport(null);
     setAlignError(null);
     setBannerDismissed(false);
-    setPendingSuggestedZone(null);
     onResetPendingStyleOnly();
-    onSetAttachAlignStatus(null);
     onSetCompareSourcePath(null);
     if (entryIntent === "browse_builtin") {
       onDismissBuiltinExemplar();
@@ -202,11 +214,11 @@ export function useStudioAttachExemplar({
       onSetEntryIntent(isBuiltinDraft ? "browse_builtin" : "edit_saved_template");
     }
   }, [
+    cancelPending,
     entryIntent,
     isBuiltinDraft,
     onDismissBuiltinExemplar,
     onResetPendingStyleOnly,
-    onSetAttachAlignStatus,
     onSetCompareSourcePath,
     onSetEntryIntent,
     onSetSourceDocxPath,
@@ -227,15 +239,13 @@ export function useStudioAttachExemplar({
     alignReport,
     aligning,
     alignError,
-    pendingSuggestedZone,
     showBanner:
       !bannerDismissed &&
-      entryIntent === "attach_exemplar" &&
-      Boolean(alignReport || aligning || alignError),
+      Boolean((entryIntent === "attach_exemplar" && alignReport) || aligning || alignError),
     syncKnownFieldKeys,
-    clearPendingAttachZone,
     attachExemplarFromPath,
     pickAndAttachExemplar,
+    cancelPending,
     detachExemplar,
     handleChangeCompareSource,
     dismissBanner: useCallback(() => setBannerDismissed(true), []),

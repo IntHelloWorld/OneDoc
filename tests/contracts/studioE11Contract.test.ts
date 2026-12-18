@@ -172,7 +172,6 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
         corePropertyKeys: [],
         fields: [],
       },
-      recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 4 },
       containsToc: true,
       warnings: [],
     };
@@ -214,11 +213,6 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
           detail: "参考范文中未检测到同名占位符",
         },
       ],
-      suggestedZoneSelection: {
-        mode: "userTopLevelRange",
-        startChildIdx: 2,
-        endChildIdxExclusive: 5,
-      },
     };
     const reloadFieldDiff: FixedZoneReloadFieldDiffReport = {
       matched: [
@@ -312,7 +306,6 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
           existingTokens: [],
         },
       ],
-      candidates: [],
       fields: [],
       diagnostics: [],
       hfScopes: [

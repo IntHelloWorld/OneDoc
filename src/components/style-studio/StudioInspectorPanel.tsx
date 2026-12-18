@@ -4,18 +4,15 @@ import {
   ChevronRight,
   FileText,
   Hash,
-  Layers,
+  Info,
   RotateCcw,
-  SlidersHorizontal,
   Type,
 } from "lucide-react";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { StudioEntryIntent } from "../../store/types";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type {
-  DotxRoleMap,
   DotxTemplateEntry,
-  ExemplarStylePool,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StyleProfile,
@@ -29,6 +26,7 @@ import { NumberingAndTableTab } from "./NumberingAndTableTab";
 import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
 import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
+import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 import { StudioSegmentFocusCard } from "./StudioSegmentFocusCard";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import {
@@ -37,9 +35,17 @@ import {
   type StudioTab,
   type TypographyRole,
 } from "./styleStudioHelpers";
-import { RoleQuickClaimTrigger, TypographyTab } from "./TypographyTab";
+import { TypographyTab } from "./TypographyTab";
+import { StudioRangePicker } from "./StudioRailZoningToolbar";
+import { ModalDialog } from "../common/ModalDialog";
 import type { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import type { useStudioZoning } from "./useStudioZoning";
+
+const TABS: { key: StudioTab; label: string }[] = [
+  { key: "segment", label: "当前片段" },
+  { key: "fields", label: "填写项" },
+  { key: "global", label: "全局样式" },
+];
 
 export interface StudioInspectorPanelProps {
   isNarrowDrawer: boolean;
@@ -57,13 +63,6 @@ export interface StudioInspectorPanelProps {
   onRoleChange: (next: TypographyRole) => void;
   templateColors: string[];
   onUpdateSpec: (patch: Partial<TextStyleSpec>) => void;
-  exemplarStylePool?: ExemplarStylePool;
-  draftRoleMap?: DotxRoleMap;
-  onQuickClaimRoleSource?: (
-    claimRole: string,
-    sourceStyleId: string | null
-  ) => void;
-  onOpenBatchClaim?: () => void;
   onPickExemplar?: () => void;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   matchedNativeTemplate?: DotxTemplateEntry | null;
@@ -119,10 +118,6 @@ export function StudioInspectorPanel({
   onRoleChange,
   templateColors,
   onUpdateSpec,
-  exemplarStylePool,
-  draftRoleMap,
-  onQuickClaimRoleSource,
-  onOpenBatchClaim,
   onPickExemplar,
   headerFooterLock,
   matchedNativeTemplate,
@@ -160,24 +155,16 @@ export function StudioInspectorPanel({
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
 
-  const pendingConfirmCount = exemplarStylePool?.pendingConfirmCount ?? 0;
+  const [confirmReset, setConfirmReset] = useState(false);
+  const cancelResetRef = useStudioConfirmationFocus(confirmReset);
   const markedFieldCount = fixedZoneFields.markedCount;
-  const pendingCandidateCount = fixedZoneFields.pendingCount;
+  const unassigned = !matchedNativeTemplate && zoning && !zoning.styleOnly && !zoning.selectedRange;
+  const showFields = !zoning?.styleOnly && (entryIntent !== "browse_builtin" || hasSourceAttached);
 
   const handleToggleNumbering = () => {
     const next = !numberingOpen;
     setNumberingOpen(next);
     onNumberingExpandedChange?.(next);
-  };
-
-  const handleBatchClaimClick = () => {
-    if (onOpenBatchClaim) {
-      onOpenBatchClaim();
-      return;
-    }
-    if (!exemplarStylePool && onPickExemplar) {
-      onPickExemplar();
-    }
   };
 
   const pageMetaSummary = `${draft.page.size} ${draft.page.widthMm}×${draft.page.heightMm}mm`;
@@ -187,66 +174,74 @@ export function StudioInspectorPanel({
       data-testid="template-studio-inspector"
       className={
         isNarrowDrawer
-          ? "fixed top-12 right-0 bottom-0 z-10 w-[320px] max-w-[92vw] bg-[#F2F4F7] border-l border-[rgba(15,23,42,0.08)] shadow-[-8px_0_24px_-8px_rgba(15,23,42,0.16)] flex flex-col overflow-hidden"
-          : "w-[320px] shrink-0 bg-[#F2F4F7] border-l border-[rgba(15,23,42,0.08)] flex flex-col overflow-hidden"
+          ? "w-[320px] shrink-0 max-w-[92vw] bg-white border-l border-slate-200 flex flex-col overflow-hidden max-[899px]:fixed max-[899px]:top-14 max-[899px]:right-0 max-[899px]:bottom-0 max-[899px]:z-10 max-[899px]:shadow-xl"
+          : "w-[320px] shrink-0 bg-white border-l border-[rgba(15,23,42,0.08)] flex flex-col overflow-hidden"
       }
     >
-      {/* Top Strictly 2-Tab Bar */}
       <div
         role="tablist"
         aria-label="模板检查器分类"
-        className="h-10 px-3 border-b border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] flex items-center gap-3 shrink-0"
+        className="h-12 px-3 border-b border-slate-200 flex items-center justify-between shrink-0"
+        onKeyDown={(event) => {
+          const index = TABS.findIndex((item) => item.key === tab);
+          const count = TABS.length;
+          const next = event.key === "ArrowLeft" ? (index + count - 1) % count
+            : event.key === "ArrowRight" ? (index + 1) % count
+              : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : null;
+          if (next === null) return;
+          event.preventDefault();
+          onChangeTab(TABS[next].key);
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next].focus();
+        }}
       >
-        <button
-          type="button"
-          role="tab"
-          data-testid="studio-tab-segment"
-          aria-selected={tab === "segment"}
-          onClick={() => onChangeTab("segment")}
-          className={`h-full px-1 inline-flex items-center text-[12px] border-b-2 transition-colors cursor-pointer ${
-            tab === "segment"
-              ? "border-[#2563EB] text-[#0F172A] font-semibold"
-              : "border-transparent text-[#64748B] hover:text-[#0F172A] font-medium"
-          }`}
-        >
-          当前片段
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          data-testid="studio-tab-global"
-          aria-selected={tab === "global"}
-          onClick={() => onChangeTab("global")}
-          className={`h-full px-1 inline-flex items-center gap-1.5 text-[12px] border-b-2 transition-colors cursor-pointer ${
-            tab === "global"
-              ? "border-[#2563EB] text-[#0F172A] font-semibold"
-              : "border-transparent text-[#64748B] hover:text-[#0F172A] font-medium"
-          }`}
-        >
-          <span>全局样式</span>
-          {pendingConfirmCount > 0 ? (
-            <span
-              data-testid="studio-global-pending-badge"
-              className="px-1.5 py-0 rounded-full bg-[#FEF3C7] text-[#92400E] font-mono text-[10px] tabular-nums"
-            >
-              {pendingConfirmCount}
-            </span>
-          ) : null}
-        </button>
+        {TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-label={label}
+            id={`studio-tab-${key}`}
+            data-testid={`studio-tab-${key}`}
+            aria-selected={tab === key}
+            aria-controls="studio-inspector-content"
+            tabIndex={tab === key ? 0 : -1}
+            onClick={() => onChangeTab(key)}
+            className={`h-full px-1.5 inline-flex items-center gap-1 text-[13px] border-b-2 cursor-pointer ${
+              tab === key
+                ? "border-blue-600 text-blue-600 font-semibold"
+                : "border-transparent text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            {label}
+            {key === "fields" && (
+              <span className="rounded bg-slate-100 text-[11px] leading-4 px-1 tabular-nums">
+                {markedFieldCount}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
 
-      {/* Inspector Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      <div
+        key={tab}
+        role="tabpanel"
+        id="studio-inspector-content"
+        aria-labelledby={`studio-tab-${tab}`}
+        className={tab === "segment"
+          ? "flex-1 overflow-y-auto divide-y divide-slate-200 text-[12px] text-slate-600 leading-5"
+          : "flex-1 overflow-y-auto p-3 space-y-3"}
+      >
         {tab === "segment" ? (
           <>
+            {zoning && !zoning.styleOnly && (
+              <div className="px-[18px] py-4"><StudioRangePicker zoning={zoning} /></div>
+            )}
             <StudioSegmentFocusCard
               zoning={zoning}
               activeSegment={activeSegment}
               focusedHeaderSection={focusedHeaderSection}
               headerFooter={draft.headerFooter}
               markedFieldCount={markedFieldCount}
-              pendingCandidateCount={pendingCandidateCount}
               onEditHeaderFooter={() => {
                 onChangeTab("global");
                 setPageOpen(true);
@@ -276,50 +271,60 @@ export function StudioInspectorPanel({
               </div>
             ) : null}
 
-            {entryIntent === "browse_builtin" ? (
-              <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 text-[11.5px] text-[#475569] space-y-2">
-                <div className="font-semibold text-[#0F172A]">内置预置样式</div>
-                <p className="leading-relaxed">
-                  内置样式不含固定区字段，请切换至「全局样式」查看或派生自定义模板。
+            {showFields && (
+              <section className="px-[18px] py-4">
+                <h3 className="mb-2 text-sm font-semibold text-slate-900">固定内容</h3>
+                <p>
+                  在
+                  <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => onChangeTab("fields")}>
+                    「填写项」
+                  </button>
+                  中标记每次都要替换的文字。{zoning && "无需保留的整段可以排除。"}
                 </p>
-              </div>
-            ) : (
-              <StudioFixedZoneFieldsPanel
-                fieldsState={fixedZoneFields}
-                onEditFixedZonesInWord={
-                  matchedNativeTemplate ? onEditFixedZonesInWord : undefined
-                }
-                onAttachExemplar={
-                  entryIntent === "edit_saved_template" ? onPickExemplar : undefined
-                }
-                hasSourceAttached={hasSourceAttached}
-                locatedTarget={locatedFieldTarget}
-                onClearLocatedTarget={onClearLocatedFieldTarget}
-                activeEditCopySession={activeEditCopySession}
-                onReloadEditCopy={onReloadEditCopy}
-                onCancelEditCopy={onCancelEditCopy}
-                onJumpToFieldOccurrence={onJumpToFieldOccurrence}
-              />
+              </section>
             )}
+            <section className="px-[18px] py-4">
+              <h3 className="mb-2 text-sm font-semibold text-slate-900">排版设置</h3>
+              <p>
+                在
+                <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => onChangeTab("global")}>
+                  「全局样式」
+                </button>
+                中调整标题、正文和页面布局。
+              </p>
+            </section>
           </>
+        ) : tab === "fields" ? (
+          !showFields ? (
+            <p className="text-xs leading-5 text-slate-600">仅样式模板不含固定内容，无法添加填写项。</p>
+          ) : unassigned ? (
+            <section className="py-2 space-y-2 text-xs text-slate-600 leading-5">
+              <h3 className="text-sm font-semibold text-slate-900">标记填写项</h3>
+              <p>先确定正文范围，再从固定内容中选择每次需要替换的文字。</p>
+              <button type="button" onClick={() => onChangeTab("segment")} className="text-blue-600 hover:underline cursor-pointer">
+                设置正文范围
+              </button>
+            </section>
+          ) : (
+            <StudioFixedZoneFieldsPanel
+              fieldsState={fixedZoneFields}
+              onEditFixedZonesInWord={
+                matchedNativeTemplate ? onEditFixedZonesInWord : undefined
+              }
+              onAttachExemplar={
+                entryIntent === "edit_saved_template" ? onPickExemplar : undefined
+              }
+              hasSourceAttached={hasSourceAttached}
+              locatedTarget={locatedFieldTarget}
+              onClearLocatedTarget={onClearLocatedFieldTarget}
+              activeEditCopySession={activeEditCopySession}
+              onReloadEditCopy={onReloadEditCopy}
+              onCancelEditCopy={onCancelEditCopy}
+              onJumpToFieldOccurrence={onJumpToFieldOccurrence}
+            />
+          )
         ) : (
           <>
-            {/* Batch Style-Claim Entry Button */}
-            <button
-              type="button"
-              data-testid="studio-open-batch-claim-btn"
-              onClick={handleBatchClaimClick}
-              className="w-full px-3 py-2 rounded-lg bg-white border border-[rgba(15,23,42,0.10)] hover:border-[#2563EB]/50 transition-colors flex items-center justify-between gap-2 text-left shadow-xs cursor-pointer"
-            >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <Layers className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
-                <span className="text-[12px] font-medium text-[#0F172A] truncate">
-                  批量匹配 / 认领范文样式
-                </span>
-              </span>
-              <span className="text-[#64748B] text-[13px] shrink-0">›</span>
-            </button>
-
             {/* Template Name / Description / Reset Card */}
             <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 space-y-2">
               <div>
@@ -368,7 +373,7 @@ export function StudioInspectorPanel({
                 <button
                   type="button"
                   disabled={!canResetToBase}
-                  onClick={onResetToTemplateDefault}
+                  onClick={() => setConfirmReset(true)}
                   title="将当前草稿重置回基准模板的默认参数"
                   className={`${UI_BTN_GHOST_CLS} px-2 py-1 text-[11px] shrink-0`}
                 >
@@ -407,11 +412,8 @@ export function StudioInspectorPanel({
                     draft={draft}
                     role={role}
                     templateColors={templateColors}
-                    exemplarStylePool={exemplarStylePool}
-                    draftRoleMap={draftRoleMap}
                     onRoleChange={onRoleChange}
                     onUpdateSpec={onUpdateSpec}
-                    onQuickClaimRoleSource={onQuickClaimRoleSource}
                   />
                 </div>
               ) : null}
@@ -439,13 +441,6 @@ export function StudioInspectorPanel({
                   </span>
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
-                  <RoleQuickClaimTrigger
-                    claimRole="headerFooter"
-                    roleTestKey="headerFooter"
-                    pool={exemplarStylePool}
-                    draftRoleMap={draftRoleMap}
-                    onQuickClaim={onQuickClaimRoleSource}
-                  />
                   <button
                     type="button"
                     aria-label="切换页面与页眉页脚面板"
@@ -535,18 +530,35 @@ export function StudioInspectorPanel({
         )}
       </div>
 
-      {/* Footer Micro Status */}
-      <div className="px-3 py-1.5 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-between text-[10.5px] text-[#64748B] shrink-0">
-        <span className="inline-flex items-center gap-1">
-          <SlidersHorizontal className="w-3 h-3" strokeWidth={1.5} />
-          <span>{tab === "segment" ? "片段属性与字段" : "全局排版规范"}</span>
-        </span>
-        <span className="tabular-nums">
-          {tab === "segment"
-            ? `已标 ${markedFieldCount} / 待核 ${pendingCandidateCount}`
-            : `已调 ${overrideCount}`}
-        </span>
+      <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center gap-1.5 text-[11.5px] leading-4 text-slate-500 shrink-0">
+        <Info className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+        {tab === "segment" && zoning && !zoning.styleOnly
+          ? "选择起点后再指定终点，表格始终按整表划区。"
+          : tab === "fields" ? "填写项只替换标记位置的文字。"
+            : entryIntent === "tune_active_doc" ? "调整仅应用到当前文档。" : "保存前的调整只保留在草稿中。"}
       </div>
+      {confirmReset && (
+        <ModalDialog
+          open
+          onClose={() => setConfirmReset(false)}
+          layer="confirm"
+          size="md"
+          ariaLabelledBy="studio-reset-style-title"
+          panelClassName="p-5 space-y-4"
+        >
+          <h2 id="studio-reset-style-title" className="text-sm font-semibold">恢复模板默认设置？</h2>
+          <p className="text-sm text-slate-600">
+            样式和初始大纲将恢复为「{baseTemplate.name}」的设置。正文范围和填写项保持不变。
+          </p>
+          <div className="flex justify-end gap-2 text-sm">
+            <button ref={cancelResetRef} type="button" className={UI_BTN_GHOST_CLS} onClick={() => setConfirmReset(false)}>取消</button>
+            <button type="button" className="px-3 py-1.5 rounded-md text-white bg-blue-600 cursor-pointer"
+              onClick={() => { setConfirmReset(false); onResetToTemplateDefault(); }}>
+              确认恢复
+            </button>
+          </div>
+        </ModalDialog>
+      )}
     </aside>
   );
 }

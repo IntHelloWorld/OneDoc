@@ -12,7 +12,6 @@ use crate::models::{
     TemplateSnippet,
 };
 use crate::od_format::{self, OdTemplateDotxWrite, OdWriteOptions};
-use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg::{self, ONEDOC_META_VERSION};
 
 pub(super) fn non_empty_vec<T: Clone>(items: &[T]) -> Option<Vec<T>> {
@@ -54,27 +53,6 @@ pub(in crate::commands) fn empty_builtin_audit_report(
 }
 
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-
-pub(super) fn studio_zone_to_slot_extraction(
-    zone: Option<&StudioZoneSelection>,
-) -> template_pkg::SlotExtractionRequest {
-    match zone {
-        None | Some(StudioZoneSelection::AutoCompat) => {
-            template_pkg::SlotExtractionRequest::AutoCompat
-        }
-        Some(StudioZoneSelection::AutoStrict) => template_pkg::SlotExtractionRequest::AutoStrict,
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx,
-            end_child_idx_exclusive,
-            excluded_ranges,
-        }) => template_pkg::SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: *start_child_idx,
-            end_child_idx_exclusive: *end_child_idx_exclusive,
-            excluded_ranges: excluded_ranges.clone(),
-        },
-        Some(StudioZoneSelection::StyleOnly) => template_pkg::SlotExtractionRequest::StyleOnly,
-    }
-}
 
 pub(in crate::commands) fn read_source_file_for_audit(
     path: &Path,
@@ -130,7 +108,7 @@ pub(in crate::commands) fn read_source_file_for_audit(
                         .to_string(),
                 );
             }
-            let slot_mode = studio_zone_to_slot_extraction(zone_selection);
+            let slot_mode = template_pkg::SlotExtractionRequest::require_zone(zone_selection)?;
             let shell = template_pkg::sanitize_source_word_bytes_with_mode(&bytes, slot_mode)?;
             Ok((bytes, shell))
         }
@@ -243,24 +221,16 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
     }
 
     let existing_meta = shell.existing_meta.clone();
-    let inspected_fallback = existing_meta
-        .as_ref()
-        .map(|m| m.profile.clone())
-        .or_else(|| fallback_base_profile.cloned())
-        .unwrap_or_else(preset_gov_gbt9704);
-    let inspected_before =
-        docx_inspector::inspect_sanitized_dotx_shell(&shell, &inspected_fallback, &profile.name)?;
-
     let bake_base = existing_meta
         .as_ref()
         .map(|m| m.profile.clone())
         .or_else(|| fallback_base_profile.cloned())
-        .unwrap_or_else(|| inspected_before.profile.clone());
+        .unwrap_or_else(|| profile.clone());
 
     let base_role_map = role_map_override
         .cloned()
         .or_else(|| existing_meta.as_ref().map(|m| m.role_map.clone()))
-        .unwrap_or_else(|| inspected_before.role_map.clone());
+        .unwrap_or_default();
 
     let bake_outcome = docx_compiler::bake_style_into_shell(
         &mut shell,
@@ -272,8 +242,11 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
         },
     )?;
 
-    let inspected_after =
-        docx_inspector::inspect_sanitized_dotx_shell(&shell, profile, &profile.name)?;
+    let (numbering, fonts) = docx_inspector::inspect_studio_shell_safety(
+        &shell,
+        profile,
+        &bake_outcome.updated_role_map,
+    );
 
     let next_skeleton = resolve_next_skeleton(
         existing_meta.as_ref().and_then(|m| m.skeleton.clone()),
@@ -290,7 +263,7 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
     let mut next_dn = existing_meta
         .as_ref()
         .and_then(|m| m.double_numbering.clone())
-        .or(Some(inspected_after.double_numbering));
+        .or(Some(numbering));
     if let Some(mode) = heading_numbering_mode {
         if let Some(ref mut dn) = next_dn {
             dn.recommended_choice = mode.to_string();
@@ -322,11 +295,7 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
         source_kind,
         profile: profile.clone(),
         role_map: bake_outcome.updated_role_map.clone(),
-        fonts: if inspected_after.fonts.is_empty() {
-            shell.fonts.clone()
-        } else {
-            inspected_after.fonts
-        },
+        fonts,
         double_numbering: next_dn,
         slot_meta: Some(shell.slot_meta.clone()),
         fields: non_empty_vec(&shell.fields),

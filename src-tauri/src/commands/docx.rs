@@ -1,10 +1,7 @@
 use super::style::{app_templates_dir, resolve_native_shell_for_export};
 use crate::docx_inspector::{self, DocxStyleAnalysis};
 use crate::docx_patcher;
-use crate::models::{
-    DocDocument, ExtractedStyleResult, StyleClaimApplyRequest, StyleClaimApplyResult,
-    StyleClaimPlan, StyleClaimPlanRequest, StyleProfile,
-};
+use crate::models::{DocDocument, ExtractedStyleResult, StyleProfile};
 use crate::render_service::RenderServiceManager;
 use std::collections::HashMap;
 use std::path::Path;
@@ -114,16 +111,6 @@ pub fn apply_role_mapping_to_profile(
     mapping: HashMap<String, String>,
 ) -> StyleProfile {
     docx_inspector::apply_role_mapping_to_profile(&analysis, &mapping)
-}
-
-#[tauri::command]
-pub fn plan_style_claim(request: StyleClaimPlanRequest) -> Result<StyleClaimPlan, String> {
-    crate::style_store::plan_style_claim(&request)
-}
-
-#[tauri::command]
-pub fn apply_style_claim(request: StyleClaimApplyRequest) -> Result<StyleClaimApplyResult, String> {
-    crate::style_store::apply_style_claim(&request)
 }
 
 async fn import_docx_to_ast_with_mapping_inner(

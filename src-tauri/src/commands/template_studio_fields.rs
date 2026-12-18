@@ -5,8 +5,7 @@ use super::style::app_templates_dir;
 use super::template_studio::helpers::{read_source_file_for_audit, resolve_od_lookup_id};
 use crate::models::{
     ApplyFixedZoneFieldRewritesRequest, DotxMetadata, FixedZoneFieldRewriteReport,
-    FixedZoneTextView, FixedZoneTextViewRequest, StudioZoneSelection, TemplateLeakAuditReport,
-    TemplateSkeleton,
+    FixedZoneTextView, FixedZoneTextViewRequest, StudioZoneSelection,
 };
 use crate::od_format;
 use crate::render_service::TemplateStudioSessionManager;
@@ -21,35 +20,11 @@ pub(super) fn extract_session_override(
     studio_mgr: &TemplateStudioSessionManager,
     session_id: Option<&str>,
     zone_selection: Option<&StudioZoneSelection>,
-) -> Result<Option<template_pkg::SanitizedDotxShell>, String> {
+) -> Result<Option<(template_pkg::SanitizedDotxShell, Vec<u8>)>, String> {
     let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    studio_mgr.get_rewritten_shell_for_zone(sid, zone_selection)
-}
-
-pub(super) fn build_session_override_leak_report(
-    shell: &template_pkg::SanitizedDotxShell,
-    template_id: Option<&str>,
-    source_file: Option<&str>,
-    draft_skeleton: Option<&TemplateSkeleton>,
-) -> TemplateLeakAuditReport {
-    let tpl_id = shell
-        .existing_meta
-        .as_ref()
-        .map(|m| m.template_id.clone())
-        .or_else(|| template_id.map(str::to_string));
-    let shell_hash = template_pkg::compute_shell_hash(shell);
-    let rev = source_file
-        .and_then(|p| std::fs::read(p).ok())
-        .map(|b| template_pkg::compute_template_revision(&b));
-    template_pkg::scan_template_leak_audit(
-        shell,
-        tpl_id.as_deref(),
-        Some(&shell_hash),
-        rev.as_deref(),
-        draft_skeleton,
-    )
+    studio_mgr.get_shell_for_zone(sid, zone_selection).map(Some)
 }
 
 pub(crate) fn inspect_fixed_zone_text_view_inner(
@@ -81,8 +56,8 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
     if let Some(sid) = session_id {
         let mgr = studio_mgr
             .ok_or_else(|| "Studio 会话管理器未就绪，无法读取草稿固定区视图".to_string())?;
-        let (shell, shell_hash) = mgr.get_shell_for_zone(sid, request.zone_selection.as_ref())?;
-        let source_bytes = mgr.get_source_bytes(sid).ok();
+        let (shell, source_bytes) = mgr.get_shell_for_zone(sid, request.zone_selection.as_ref())?;
+        let shell_hash = template_pkg::compute_shell_hash(&shell);
         return build_fixed_zone_text_view_with_context(
             &shell,
             "studio_session",
@@ -92,7 +67,7 @@ pub(crate) fn inspect_fixed_zone_text_view_inner(
             None,
             true,
             None,
-            source_bytes.as_deref(),
+            Some(&source_bytes),
             request.zone_selection.as_ref(),
         );
     }
@@ -242,39 +217,84 @@ pub(crate) fn apply_fixed_zone_field_rewrites_inner(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    if request.replay.is_some()
+        && (session_id.is_none() || template_id.is_some() || !request.ops.is_empty())
+    {
+        return Err("[INVALID_STUDIO_REPLAY] 历史恢复仅限草稿会话，不能同时提交新操作".to_string());
+    }
     if let Some(sid) = session_id {
         let mgr =
             studio_mgr.ok_or_else(|| "Studio 会话管理器未就绪，无法改写草稿固定区".to_string())?;
-        let (shell, _) = mgr.get_shell_for_zone(sid, request.zone_selection.as_ref())?;
-        let outcome = apply_field_rewrites_to_shell(&shell, &request.ops)?;
-        mgr.set_rewritten_shell_for_zone(
-            sid,
-            request.zone_selection.as_ref(),
-            outcome.new_shell.clone(),
-        )?;
-        let source_bytes = mgr.get_source_bytes(sid).ok();
+        let zone = request.zone_selection.as_ref();
+        let batches = request
+            .replay
+            .as_deref()
+            .unwrap_or_else(|| std::slice::from_ref(&request.ops));
+        if batches.is_empty() && zone.is_none() {
+            mgr.clear_rewritten_shell(sid)?;
+            let view = FixedZoneTextView {
+                target_kind: "studio_session".to_string(),
+                session_id: Some(sid.to_string()),
+                ..Default::default()
+            };
+            return Ok(FixedZoneFieldRewriteReport {
+                target_kind: view.target_kind.clone(),
+                session_id: view.session_id.clone(),
+                template_id: None,
+                rewritten_count: 0,
+                applied_items: Vec::new(),
+                shell_hash: String::new(),
+                template_revision: None,
+                fields: Vec::new(),
+                diagnostics: Vec::new(),
+                view,
+                updated_entry: None,
+            });
+        }
+        // Replay against the immutable source. Do not publish a partial history if any
+        // batch or the resulting view fails validation.
+        let (mut shell, source_bytes) = if request.replay.is_some() {
+            let mode = template_pkg::SlotExtractionRequest::require_zone(zone)?;
+            let bytes = mgr.get_source_bytes(sid)?;
+            let source = template_pkg::sanitize_source_word_bytes_with_mode(&bytes, mode)?;
+            (source, bytes)
+        } else {
+            mgr.get_shell_for_zone(sid, zone)?
+        };
+        let mut applied_items = Vec::new();
+        for batch in batches {
+            let outcome = apply_field_rewrites_to_shell(&shell, batch)?;
+            shell = outcome.new_shell;
+            applied_items.extend(outcome.applied_items);
+        }
+        let shell_hash = template_pkg::compute_shell_hash(&shell);
         let view = build_fixed_zone_text_view_with_context(
-            &outcome.new_shell,
+            &shell,
             "studio_session",
             Some(sid),
             None,
-            Some(&outcome.shell_hash),
+            Some(&shell_hash),
             None,
             true,
             None,
-            source_bytes.as_deref(),
-            request.zone_selection.as_ref(),
+            Some(&source_bytes),
+            zone,
         )?;
+        if batches.is_empty() {
+            mgr.clear_rewritten_shell(sid)?;
+        } else {
+            mgr.set_rewritten_shell_for_zone(sid, zone, shell)?;
+        }
         return Ok(FixedZoneFieldRewriteReport {
             target_kind: "studio_session".to_string(),
             session_id: Some(sid.to_string()),
             template_id: None,
-            rewritten_count: outcome.applied_items.len(),
-            applied_items: outcome.applied_items,
-            shell_hash: outcome.shell_hash,
+            rewritten_count: applied_items.len(),
+            applied_items,
+            shell_hash,
             template_revision: None,
-            fields: outcome.fields,
-            diagnostics: outcome.diagnostics,
+            fields: view.fields.clone(),
+            diagnostics: view.diagnostics.clone(),
             view,
             updated_entry: None,
         });

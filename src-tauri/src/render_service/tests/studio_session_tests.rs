@@ -130,7 +130,9 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
             OpenStudioDraftSessionRequest {
                 source_file_path: src_docx.to_string_lossy().to_string(),
                 session_id: Some("sess-coalesce".to_string()),
-                ..Default::default()
+                base_profile: preset_modern_report(),
+                role_map: None,
+                zone_selection: None,
             },
         )
         .await
@@ -139,6 +141,43 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
     assert_eq!(session.source_doc_key, "studio-src:sess-coalesce");
     assert_eq!(session.draft_doc_key, "studio-draft:sess-coalesce");
     assert!(!session.dotx_normalized_in_memory);
+    assert_eq!(session.role_map, crate::models::DotxRoleMap::default());
+    assert_eq!(
+        serde_json::to_value(&session.profile).unwrap(),
+        serde_json::to_value(preset_modern_report()).unwrap()
+    );
+    assert!(session.slot_meta.is_none());
+    assert!(!session.anchor_mappings.is_empty());
+    assert!(session
+        .anchor_mappings
+        .iter()
+        .all(|mapping| !mapping.is_prefix_fixed));
+    let json = serde_json::to_value(&session).unwrap();
+    assert!(json.get("slotMeta").is_none());
+    assert!(json.get("exemplarStylePool").is_none());
+    assert!(studio_mgr
+        .get_shell_for_zone(&session.session_id, None)
+        .unwrap_err()
+        .contains("STUDIO_ZONE_REQUIRED"));
+    let err = studio_mgr
+        .render_draft_pdf(
+            &render_mgr,
+            RenderStudioDraftPdfRequest {
+                session_id: session.session_id.clone(),
+                revision: 1,
+                effective_profile: session.profile.clone(),
+                role_map: None,
+                heading_numbering_mode: None,
+                doc: None,
+                zone_selection: None,
+                preview_scope: None,
+                engine: None,
+                timeout_ms: Some(3_000),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.contains("STUDIO_ZONE_REQUIRED"));
     assert_eq!(
         session.source_render_path,
         src_docx.to_string_lossy().to_string(),
@@ -173,10 +212,13 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
                     session_id: sid,
                     revision: rev,
                     effective_profile: style,
-                    role_map: None,
+                    role_map: Some(crate::models::DotxRoleMap {
+                        body: Some("Normal".to_string()),
+                        ..Default::default()
+                    }),
                     heading_numbering_mode: None,
                     doc: None,
-                    zone_selection: None,
+                    zone_selection: Some(StudioZoneSelection::AutoCompat),
                     preview_scope: None,
                     engine: None,
                     timeout_ms: Some(3_000),
@@ -236,7 +278,7 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
                 role_map: None,
                 heading_numbering_mode: None,
                 doc: None,
-                zone_selection: None,
+                zone_selection: Some(StudioZoneSelection::AutoCompat),
                 preview_scope: None,
                 engine: None,
                 timeout_ms: Some(3_000),
@@ -306,7 +348,9 @@ async fn test_studio_dotx_content_types_normalized_without_mutating_source_and_s
             OpenStudioDraftSessionRequest {
                 source_file_path: src_dotx.to_string_lossy().to_string(),
                 session_id: Some("sess-dotx".to_string()),
-                ..Default::default()
+                base_profile: preset_modern_report(),
+                role_map: None,
+                zone_selection: None,
             },
         )
         .await
@@ -411,7 +455,9 @@ async fn test_studio_ole2_doc_without_engine_surfaces_explicit_save_as_docx_prom
             OpenStudioDraftSessionRequest {
                 source_file_path: ole_doc.to_string_lossy().to_string(),
                 session_id: Some("sess-ole2".to_string()),
-                ..Default::default()
+                base_profile: preset_modern_report(),
+                role_map: None,
+                zone_selection: None,
             },
         )
         .await
@@ -519,12 +565,18 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
                     end_child_idx_exclusive: 4,
                     excluded_ranges: vec![],
                 }),
-                ..Default::default()
+                base_profile: preset_modern_report(),
+                role_map: Some(crate::models::DotxRoleMap {
+                    body: Some("ManualBody".into()),
+                    ..Default::default()
+                }),
             },
         )
         .await
         .unwrap();
 
+    assert_eq!(session.role_map.body.as_deref(), Some("ManualBody"));
+    assert!(session.slot_meta.is_some());
     // prefix_xml has child 0 (sdt) and child 1 (p) -> ExternalParagraphs odp index starts at 1 (only <w:p>), NOT 2!
     let ch1 = session
         .anchor_mappings

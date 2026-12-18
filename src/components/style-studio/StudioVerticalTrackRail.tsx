@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import { ChevronsLeft, Pin, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { FileMinus2, FilePenLine, LockKeyhole, PanelLeftClose, Pin, RotateCcw, Search } from "lucide-react";
 import type { LayoutMap } from "../../lib/pdf/layoutMap";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { DocBlock } from "../../types/document";
@@ -35,7 +35,7 @@ export interface StudioVerticalTrackRailProps {
   activeSegment: StudioActiveSegment | null;
   focusedHeaderSection: number | null;
   fixedZoneView?: FixedZoneTextView | null;
-  dismissedCandidateIds?: ReadonlySet<string>;
+  onReset?: () => void;
   headerFooter: HeaderFooterConfig;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   matchedTemplate?: DotxTemplateEntry | null;
@@ -54,7 +54,7 @@ export function StudioVerticalTrackRail({
   activeSegment,
   focusedHeaderSection,
   fixedZoneView,
-  dismissedCandidateIds,
+  onReset,
   headerFooter,
   headerFooterLock,
   matchedTemplate,
@@ -67,6 +67,9 @@ export function StudioVerticalTrackRail({
   const [pinned, setPinned] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wideCollapsed, setWideCollapsed] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const collapseRef = useRef<HTMLButtonElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [collapsedChapterIds, setCollapsedChapterIds] = useState<Set<string>>(
     () => new Set()
@@ -87,46 +90,47 @@ export function StudioVerticalTrackRail({
   }, [isWideViewport]);
 
   useEffect(() => {
-    if (!drawerOpen || isWideViewport) return;
+    if (drawerOpen && !pinned && !isWideViewport) collapseRef.current?.focus();
+  }, [drawerOpen, pinned, isWideViewport]);
+
+  useEffect(() => {
+    if (!drawerOpen || pinned || isWideViewport || contextMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || getModalStackDepth() > 0) return;
       e.preventDefault();
+      e.stopPropagation();
       setDrawerOpen(false);
+      expandRef.current?.focus();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen, isWideViewport]);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [drawerOpen, pinned, isWideViewport, contextMenu]);
 
+  const savedTemplate = zoning ? null : matchedTemplate;
   const model = useMemo(
     () =>
       buildStudioTrackModel({
         report: zoning?.report ?? null,
         styleOnly: zoning?.styleOnly ?? false,
-        selectedRange: zoning?.selectedRange ?? null,
-        isTocIncluded: zoning?.isTocIncluded ?? (() => false),
-        segments: zoning?.segments,
+        segments: zoning?.segments ?? [],
         leftLayoutMap,
         leftPages,
         fixedZoneView,
-        dismissedCandidateIds,
         headerFooter,
         headerFooterLock,
-        matchedTemplate,
+        matchedTemplate: savedTemplate,
         skeletonBlocks,
       }),
     [
       zoning?.report,
       zoning?.styleOnly,
-      zoning?.selectedRange,
-      zoning?.isTocIncluded,
       zoning?.segments,
       leftLayoutMap,
       leftPages,
       fixedZoneView,
-      dismissedCandidateIds,
       headerFooter,
       headerFooterLock,
-      matchedTemplate,
+      savedTemplate,
       skeletonBlocks,
     ]
   );
@@ -145,8 +149,8 @@ export function StudioVerticalTrackRail({
   }, [model.clips, normalizedQuery]);
 
   const selectedClipId =
-    zoning?.primarySelectedClipId ?? activeSegment?.id ?? model.clips[0]?.id ?? null;
-  const multiSelectedSet = new Set(zoning?.selectedClipIds ?? []);
+    zoning?.primarySelectedClipId ?? activeSegment?.id ?? null;
+  const multiSelectedSet = useMemo(() => new Set(zoning?.selectedClipIds), [zoning?.selectedClipIds]);
   const selectedSegmentIds = useMemo(() => {
     const ids: string[] = [];
     for (const clip of model.clips) {
@@ -155,13 +159,11 @@ export function StudioVerticalTrackRail({
       }
     }
     return ids;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model.clips, zoning?.selectedClipIds]);
+  }, [model.clips, multiSelectedSet]);
 
-  const fallbackZoning = zoning ?? ({} as StudioZoningController);
   useStudioZoningShortcuts({
-    enabled: Boolean(visible && zoning?.report && getModalStackDepth() === 0),
-    zoning: fallbackZoning,
+    enabled: Boolean(visible && zoning?.report && !zoning.styleOnly && !contextMenu),
+    zoning,
     resolveSegmentIdsForClip: (clipId) =>
       model.clips.find((c) => c.id === clipId)?.segmentIds ?? [clipId],
   });
@@ -177,25 +179,18 @@ export function StudioVerticalTrackRail({
         ? "drawer"
         : "collapsed";
 
-  const selectedClipIndex = Math.max(
-    0,
-    filteredClips.findIndex((c) => c.id === selectedClipId)
-  );
-  const activePage =
-    filteredClips[selectedClipIndex]?.startPage ??
-    activeSegment?.startPage ??
-    1;
-  const playheadTopPx = 14 + selectedClipIndex * 66;
-
   const handleExpand = () => {
     if (isWideViewport) {
       setWideCollapsed(false);
+      requestAnimationFrame(() => collapseRef.current?.focus());
     } else {
       setDrawerOpen(true);
     }
   };
 
   const handleCollapse = () => {
+    setContextMenu(null);
+    requestAnimationFrame(() => expandRef.current?.focus());
     if (isWideViewport) {
       setWideCollapsed(true);
     } else {
@@ -205,13 +200,8 @@ export function StudioVerticalTrackRail({
   };
 
   const handleTogglePin = () => {
-    if (isWideViewport) {
-      setPinned((p) => !p);
-      setWideCollapsed(false);
-    } else {
-      setPinned((prev) => !prev);
-      setDrawerOpen(true);
-    }
+    setPinned((prev) => !prev);
+    setDrawerOpen(true);
   };
 
   const handleFocusHeaderFooter = () => {
@@ -238,6 +228,7 @@ export function StudioVerticalTrackRail({
   if (!isExpanded) {
     return (
       <StudioTrackCollapsedBar
+        expandRef={expandRef}
         clips={model.clips}
         selectedClipId={selectedClipId}
         totalPages={model.totalPages}
@@ -275,171 +266,70 @@ export function StudioVerticalTrackRail({
     <aside
       data-testid="studio-vertical-track-rail"
       data-rail-mode={railMode}
-      aria-label="文档结构轨"
-      className={
-        railMode === "drawer"
-          ? "fixed top-12 left-0 bottom-0 z-20 w-[236px] bg-[#F2F4F7] border-r border-[rgba(15,23,42,0.10)] shadow-[8px_0_24px_-8px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden select-none"
-          : "w-[236px] shrink-0 h-full bg-[#F2F4F7] border-r border-[rgba(15,23,42,0.08)] flex flex-col overflow-hidden select-none"
-      }
+      aria-label="文档结构"
+      className={`w-[240px] flex flex-col bg-slate-50 border-r border-slate-200 select-none overflow-hidden ${
+        railMode === "drawer" ? "fixed top-12 left-0 bottom-0 z-20 shadow-xl" : "shrink-0 h-full"
+      }`}
     >
-      {/* Rail Header */}
-      <div className="px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[13px] font-semibold text-[#0F172A] truncate">
-            结构轨
-          </span>
-          <span
-            data-testid="studio-rail-progress-badge"
-            className="px-1.5 py-0.5 rounded bg-white border border-[rgba(15,23,42,0.08)] text-[10px] text-[#475569] tabular-nums shrink-0"
-          >
-            已标 {model.totalMarkedCount} / 待核 {model.totalPendingCount}
-          </span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
+      <div className="h-12 px-4 border-b border-slate-200 flex items-center gap-1 shrink-0">
+        <h2 className="flex-1 text-sm font-semibold text-slate-900">文档结构</h2>
+        <button
+          type="button"
+          aria-label="搜索文档结构"
+          aria-expanded={searching}
+          onClick={() => {
+            setSearching(!searching);
+            setSearchQuery("");
+          }}
+          className="p-1.5 text-slate-500 hover:bg-slate-200 rounded cursor-pointer"
+        >
+          <Search size={15} />
+        </button>
+        {!isWideViewport ? (
           <button
             type="button"
             data-testid="studio-rail-pin-btn"
             aria-pressed={pinned}
-            aria-label={pinned ? "取消钉住结构轨" : "钉住结构轨"}
-            title={pinned ? "取消钉住" : "钉住展开"}
+            aria-label={pinned ? "取消钉住文档结构" : "钉住文档结构"}
             onClick={handleTogglePin}
-            className={`w-6 h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
-              pinned
-                ? "bg-[#DBEAFE] text-[#1D4ED8]"
-                : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0]"
-            }`}
+            className={`p-1.5 hover:bg-slate-200 rounded cursor-pointer ${pinned ? "text-blue-700" : "text-slate-500"}`}
           >
-            <Pin className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Pin size={15} />
           </button>
-          <button
-            type="button"
-            data-testid="studio-rail-collapse-btn"
-            aria-label="收起结构轨"
-            title="收起结构轨"
-            onClick={handleCollapse}
-            className="w-6 h-6 rounded flex items-center justify-center text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0] transition-colors cursor-pointer"
-          >
-            <ChevronsLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
-          </button>
-        </div>
+        ) : null}
+        <button
+          type="button"
+          ref={collapseRef}
+          data-testid="studio-rail-collapse-btn"
+          aria-label="收起文档结构"
+          title="收起文档结构"
+          onClick={handleCollapse}
+          className="p-1.5 text-slate-500 hover:bg-slate-200 rounded cursor-pointer"
+        >
+          <PanelLeftClose size={17} strokeWidth={1.6} />
+        </button>
       </div>
 
-      {/* Search Bar */}
-      <div className="px-2.5 pb-2 shrink-0">
-        <div className="relative flex items-center bg-white border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1">
-          <Search className="w-3.5 h-3.5 text-[#94A3B8] mr-1.5 shrink-0" strokeWidth={1.5} />
+      {searching ? (
+        <div className="px-3 pt-3">
           <input
-            type="text"
+            autoFocus
+            type="search"
             data-testid="studio-rail-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索片段..."
+            placeholder="搜索文档结构"
             aria-label="搜索结构片段"
-            className="w-full bg-transparent border-0 p-0 text-[11.5px] text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+            className="w-full rounded-lg bg-white border border-slate-200 px-2 py-1.5 text-xs"
           />
         </div>
-      </div>
-
-      {/* Pinned Header/Footer Per-Section Group */}
-      <div className="px-2.5 pb-2 shrink-0">
-        <div
-          data-testid="studio-rail-hf-section"
-          className="rounded-lg bg-[#ECEEF1] border border-[rgba(15,23,42,0.08)] p-1.5 space-y-1"
-        >
-          <div className="flex items-center justify-between px-0.5 text-[10.5px] font-medium text-[#475569]">
-            <span>页眉与页脚（按节）</span>
-            <span className="tabular-nums text-[10px] text-[#64748B]">
-              {model.sections.length} 节
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-1">
-            {model.sections.map((sec) => {
-              const secActive = focusedHeaderSection === sec.sectionIndex;
-              return (
-                <button
-                  key={sec.sectionIndex}
-                  type="button"
-                  data-testid={`studio-rail-hf-sec-${sec.sectionIndex}`}
-                  onClick={() => onSelectHeaderSection(sec)}
-                  className={`px-1.5 py-1 rounded text-[10.5px] truncate text-left transition-colors cursor-pointer border ${
-                    secActive
-                      ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8] font-medium"
-                      : sec.markedCount > 0 || sec.hasHeader
-                        ? "bg-[#DBEAFE]/65 border-[#93C5FD]/60 text-[#1E40AF] hover:border-[#60A5FA]"
-                        : "bg-white border-[rgba(15,23,42,0.08)] text-[#475569] hover:border-[rgba(15,23,42,0.2)]"
-                  }`}
-                >
-                  {sec.label} {sec.statusLabel}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* StyleOnly, Multi-select Batch & Boundary Controls */}
-      {zoning ? (
-        <StudioRailZoningToolbar
-          zoning={zoning}
-          selectedClipCount={zoning.selectedClipIds.length}
-          selectedSegmentIds={selectedSegmentIds}
-          onJumpToAnchor={onJumpToAnchor}
-        />
       ) : null}
 
-      {/* Vertical Multi-Track NLE Timeline Well */}
-      <div
-        data-testid="studio-rail-timeline-well"
-        className="flex-1 mx-2 mb-2 rounded-lg bg-[#ECEEF1] border border-[rgba(15,23,42,0.08)] overflow-y-auto relative flex"
-      >
-        {/* Left Vertical Page-Number Ruler */}
-        <div
-          data-testid="studio-rail-page-ruler"
-          className="w-8 shrink-0 border-r border-[rgba(15,23,42,0.10)] bg-[#F2F4F7]/75 py-2 select-none flex flex-col justify-between"
-        >
-          <div className="space-y-4">
-            {model.pageTicks.map((pageNum) => {
-              const isPlayhead = pageNum === activePage;
-              return (
-                <div
-                  key={pageNum}
-                  className="flex items-center justify-end gap-0.5 pr-1 relative"
-                >
-                  <span
-                    className={`font-mono text-[9.5px] tabular-nums ${
-                      isPlayhead ? "text-[#2563EB] font-semibold" : "text-[#64748B]"
-                    }`}
-                  >
-                    P{pageNum}
-                  </span>
-                  <span
-                    className={`h-px ${
-                      isPlayhead ? "w-2 bg-[#2563EB]" : "w-1.5 bg-[rgba(115,118,134,0.5)]"
-                    }`}
-                  />
-                  {isPlayhead ? (
-                    <span
-                      data-testid="studio-rail-playhead-marker"
-                      className="absolute -right-[5px] top-1/2 -translate-y-1/2 w-0 h-0 border-y-[4px] border-y-transparent border-l-[6px] border-l-[#2563EB] z-20"
-                    />
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Main Vertical Clip Track */}
-        <div className="flex-1 p-1.5 relative flex flex-col gap-1.5 min-w-0">
-          <div
-            data-testid="studio-rail-playhead-line"
-            style={{ top: `${playheadTopPx}px` }}
-            className="absolute left-0 right-0 h-px bg-[#2563EB]/60 z-10 pointer-events-none"
-          />
-
+      <div className="flex-1 min-h-0 overflow-y-auto pb-3">
+        <div className="px-2.5 pb-3" data-testid="studio-document-tree">
           {filteredClips.length === 0 ? (
             <div className="py-8 px-2 text-center text-[11px] text-[#64748B]">
-              {normalizedQuery ? "未匹配到相关片段" : "选择参考范文后显示文档结构轨"}
+              {normalizedQuery ? "未匹配到相关片段" : "暂无文档结构"}
             </div>
           ) : (
             filteredClips.map((clip, idx) => {
@@ -450,12 +340,26 @@ export function StudioVerticalTrackRail({
                 (clip.sectionBreakAfter || clip.hasSectionBreak) &&
                 idx < filteredClips.length - 1;
               const nextClip = filteredClips[idx + 1];
-              const seamSummary =
-                nextClip?.sectionChangeSummary ??
-                clip.sectionChangeSummary ??
-                "独立页眉";
+              const seamSummary = nextClip?.sectionChangeSummary ?? clip.sectionChangeSummary;
+              const groupStart = filteredClips[idx - 1]?.zoneState !== clip.zoneState;
+              let groupSize = 1;
+              if (groupStart) {
+                while (filteredClips[idx + groupSize]?.zoneState === clip.zoneState) groupSize++;
+              }
               return (
-                <div key={clip.id} className="space-y-1.5">
+                <div key={clip.id}>
+                  {groupStart ? (
+                    <div className="flex items-center px-1.5 gap-2 pt-4 pb-2 text-xs font-medium text-slate-500">
+                      {clip.zoneState === "fixed" ? (
+                        <><LockKeyhole size={14} className="text-amber-600" /> 固定保留</>
+                      ) : clip.zoneState === "body" ? (
+                        <><FilePenLine size={14} className="text-blue-600" /> 正文范围</>
+                      ) : (
+                        <><FileMinus2 size={14} /> 已剔除</>
+                      )}
+                      <span className="ml-auto text-slate-400 tabular-nums">{groupSize}</span>
+                    </div>
+                  ) : null}
                   <StudioTrackClipCard
                     clip={clip}
                     selected={isSelected}
@@ -502,7 +406,9 @@ export function StudioVerticalTrackRail({
                             e.preventDefault();
                             setContextMenu({
                               clip,
-                              position: { x: e.clientX, y: e.clientY },
+                              position: e.detail === 0 && e.type === "click"
+                                ? { x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom }
+                                : { x: e.clientX, y: e.clientY },
                             });
                           }
                         : undefined
@@ -516,12 +422,10 @@ export function StudioVerticalTrackRail({
                   {showSectionSeam ? (
                     <div
                       data-testid={`studio-section-seam-${clip.sectionIndex + 1}`}
-                      className="relative flex items-center justify-center py-0.5 shrink-0"
+                      title={seamSummary}
+                      className="mx-1 py-1 border-t border-dashed border-slate-300 truncate text-[11px] text-slate-500"
                     >
-                      <div className="w-full h-px bg-[rgba(115,118,134,0.45)]" />
-                      <span className="absolute px-1.5 py-0 rounded-full bg-white border border-[rgba(115,118,134,0.35)] text-[#475569] text-[9.5px] shadow-xs whitespace-nowrap">
-                        分节符 第 {clip.sectionIndex + 1} 节 {seamSummary}
-                      </span>
+                      分节符 第 {clip.sectionIndex + 1} 节 {seamSummary}
                     </div>
                   ) : null}
                 </div>
@@ -529,6 +433,57 @@ export function StudioVerticalTrackRail({
             })
           )}
         </div>
+        <div className="mx-3 py-3 border-t border-slate-200 space-y-1" data-testid="studio-rail-hf-section">
+          <div className="flex justify-between px-1.5 text-xs text-slate-500 font-medium">
+            <span>页眉与页脚</span>
+            <span className="text-slate-400">{model.sections.length} 节</span>
+          </div>
+          {model.sections.map((sec) => (
+            <button
+              key={sec.sectionIndex}
+              type="button"
+              data-testid={`studio-rail-hf-sec-${sec.sectionIndex}`}
+              onClick={() => onSelectHeaderSection(sec)}
+              title={sec.statusLabel}
+              className={`block w-full px-2 py-1.5 text-xs rounded-md truncate text-left cursor-pointer ${
+                focusedHeaderSection === sec.sectionIndex
+                  ? "bg-blue-50 text-blue-700"
+                  : "text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              {sec.label} {sec.statusLabel}
+            </button>
+          ))}
+        </div>
+        {zoning ? (
+          <StudioRailZoningToolbar
+            zoning={zoning}
+            selectedClipCount={zoning.selectedClipIds.length}
+            selectedSegmentIds={selectedSegmentIds}
+            onJumpToAnchor={onJumpToAnchor}
+          />
+        ) : null}
+      </div>
+
+      <div className="px-4 py-3 border-t border-slate-200 text-xs text-slate-500 space-y-2.5">
+        {zoning ? (
+          <p data-testid="studio-tree-range-status">
+            {zoning.styleOnly ? "仅使用样式" : zoning.selectedRange ? "已划分正文范围" : "尚未划分正文范围"}
+          </p>
+        ) : null}
+        {model.totalMarkedCount > 0 ? (
+          <p data-testid="studio-rail-progress-badge">已标 {model.totalMarkedCount} 个字段</p>
+        ) : null}
+        {onReset ? (
+          <button
+            type="button"
+            onClick={onReset}
+            data-testid="studio-reset-draft"
+            className="w-full h-9 flex items-center justify-center gap-2 text-[13px] text-slate-700 font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+          >
+            <RotateCcw size={14} /> 从零配置
+          </button>
+        ) : null}
       </div>
 
       {contextMenu && menuClip && zoning ? (
@@ -575,6 +530,7 @@ export function StudioVerticalTrackRail({
     return (
       <>
         <StudioTrackCollapsedBar
+          expandRef={expandRef}
           clips={model.clips}
           selectedClipId={selectedClipId}
           totalPages={model.totalPages}

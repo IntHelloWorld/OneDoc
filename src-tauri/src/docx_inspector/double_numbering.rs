@@ -271,11 +271,16 @@ pub(super) fn detect_double_heading_numbering(
     detect_double_heading_numbering_with_samples(styles, numbering, role_map, None, None)
 }
 
+pub(super) enum HeadingSamples<'a> {
+    ByRole(&'a HashMap<String, Vec<String>>),
+    ByStyle(&'a HashMap<String, Vec<String>>),
+}
+
 pub(super) fn detect_double_heading_numbering_with_samples(
     styles: &ParsedStylesSheet,
     numbering: &ParsedNumberingDef,
     role_map: &DotxRoleMap,
-    heading_samples: Option<&HashMap<String, Vec<String>>>,
+    heading_samples: Option<HeadingSamples<'_>>,
     profile_numbering: Option<&HeadingNumbering>,
 ) -> DoubleNumberingReport {
     let specs = [
@@ -318,6 +323,11 @@ pub(super) fn detect_double_heading_numbering_with_samples(
         let Some(raw) = raw_style else {
             continue;
         };
+        let samples = match &heading_samples {
+            Some(HeadingSamples::ByRole(map)) => map.get(role),
+            Some(HeadingSamples::ByStyle(map)) => map.get(&raw.style_id),
+            None => None,
+        };
         let lookup_node = styles.para_styles.get(&raw.style_id).unwrap_or(&raw);
 
         if let Some((num_id, ilvl, via_based_on)) =
@@ -335,7 +345,7 @@ pub(super) fn detect_double_heading_numbering_with_samples(
                 role,
                 resolved_num.map(|(f, _)| f),
                 resolved_num.map(|(_, t)| t),
-                heading_samples.and_then(|m| m.get(role)),
+                samples,
                 profile_numbering,
             );
             affected_roles.push(DoubleNumberingStyleHit {
@@ -357,7 +367,7 @@ pub(super) fn detect_double_heading_numbering_with_samples(
                 role,
                 Some(link.num_fmt.as_str()),
                 Some(link.lvl_text.as_str()),
-                heading_samples.and_then(|m| m.get(role)),
+                samples,
                 profile_numbering,
             );
             affected_roles.push(DoubleNumberingStyleHit {

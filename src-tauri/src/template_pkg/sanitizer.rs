@@ -128,7 +128,7 @@ fn is_whitelisted_doc_rel_type(rel_type: &str) -> bool {
         || lower.ends_with("/hyperlink")
 }
 
-fn is_dangerous_entry_name(name: &str) -> Option<&'static str> {
+pub(super) fn is_dangerous_entry_name(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
     if lower.contains("vbaproject") || lower.contains("vbadata") {
         Some("VBA 宏工程")

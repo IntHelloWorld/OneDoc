@@ -1,4 +1,5 @@
 use super::doc_parser::parse_document_xml;
+use super::double_numbering::{detect_double_heading_numbering_with_samples, HeadingSamples};
 use super::image_import::{
     classify_image, clean_delta_align, clean_delta_runs, expand_table_row,
     is_unnumbered_heading_title, unsupported_ext_kind, BlockIdAlloc, ImageClassification,
@@ -6,11 +7,13 @@ use super::image_import::{
 };
 use super::numbering_parse::{parse_numbering_xml, split_numbering_prefix, ParsedNumberingDef};
 use super::outline::{ParsedBodyElement, ParsedParagraph};
-use super::role_assign::infer_roles;
+use super::role_assign::{infer_roles, studio_content_roles};
 use super::style_profile::resolve_effective_role_map;
 use super::styles_xml::{parse_styles_xml, ParsedStylesSheet};
 use super::theme::{parse_theme_xml, ThemeInfo};
-use crate::models::{DocBlock, DocDocument, TextRun};
+use crate::models::{
+    DocBlock, DocDocument, DotxRoleMap, DoubleNumberingReport, StyleProfile, TextRun,
+};
 use crate::ooxml::package::{parse_document_rels, DocumentRels, DocxPackage, ImageReadOutcome};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -36,8 +39,7 @@ pub(super) struct ImportedDocxTrace {
     pub elem_to_block_id: HashMap<usize, String>,
     pub image_fallbacks: Vec<ImageFallbackTrace>,
     pub toc_entry_count: usize,
-    pub clusters: Vec<super::InferredRoleCluster>,
-    pub used_direct_heading_inference: bool,
+    pub double_numbering: Option<DoubleNumberingReport>,
     pub elem_text_preview: HashMap<usize, String>,
     pub elem_is_table: HashSet<usize>,
 }
@@ -104,13 +106,22 @@ pub fn import_docx_to_ast_with_mapping(
     style_profile_id: &str,
     role_overrides: Option<&HashMap<String, String>>,
 ) -> Result<DocDocument, String> {
-    import_docx_with_trace(path, style_profile_id, role_overrides).map(|t| t.doc)
+    import_docx_with_trace(path, style_profile_id, ImportRoles::Convert(role_overrides))
+        .map(|t| t.doc)
+}
+
+pub(super) enum ImportRoles<'a> {
+    Convert(Option<&'a HashMap<String, String>>),
+    Studio {
+        profile: &'a StyleProfile,
+        role_map: &'a DotxRoleMap,
+    },
 }
 
 pub(super) fn import_docx_with_trace(
     path: &str,
     style_profile_id: &str,
-    role_overrides: Option<&HashMap<String, String>>,
+    roles: ImportRoles<'_>,
 ) -> Result<ImportedDocxTrace, String> {
     let mut pkg = DocxPackage::open(path)?;
 
@@ -240,7 +251,38 @@ pub(super) fn import_docx_with_trace(
             _ => None,
         })
         .collect();
-    let inference = infer_roles(&paragraphs);
+    let (inference, role_overrides, bindings, double_numbering) = match roles {
+        ImportRoles::Convert(overrides) => {
+            (infer_roles(&paragraphs), overrides, HashMap::new(), None)
+        }
+        ImportRoles::Studio { profile, role_map } => {
+            // Index literal samples by native style only. Diagnostics cannot assign Studio roles.
+            let mut samples: HashMap<String, Vec<String>> = HashMap::new();
+            for p in &paragraphs {
+                if let Some(sid) = &p.p_style_id {
+                    if !p.is_toc_entry && !p.text.trim().is_empty() {
+                        samples
+                            .entry(sid.clone())
+                            .or_default()
+                            .push(p.text.trim().to_owned());
+                    }
+                }
+            }
+            let report = detect_double_heading_numbering_with_samples(
+                &styles,
+                &numbering,
+                role_map,
+                Some(HeadingSamples::ByStyle(&samples)),
+                Some(&profile.numbering),
+            );
+            (
+                Default::default(),
+                None,
+                studio_content_roles(role_map),
+                Some(report),
+            )
+        }
+    };
     let (role_map, _, _) = resolve_effective_role_map(&inference.clusters, role_overrides);
 
     let title_fallback = Path::new(path)
@@ -393,7 +435,12 @@ pub(super) fn import_docx_with_trace(
                 let overridden_role = role_overrides
                     .and_then(|ov| cluster_id.and_then(|cid| ov.get(cid)))
                     .map(|s| s.as_str());
-                let effective_role = overridden_role
+                let explicit_role = p
+                    .p_style_id
+                    .as_deref()
+                    .and_then(|id| bindings.get(id).copied());
+                let effective_role = explicit_role
+                    .or(overridden_role)
                     .or_else(|| {
                         cluster_id
                             .and_then(|cid| inference.cluster_roles.get(cid))
@@ -460,7 +507,9 @@ pub(super) fn import_docx_with_trace(
                 }
 
                 match effective_role {
-                    "title" if !seen_title || overridden_role == Some("title") => {
+                    "title"
+                        if !seen_title || explicit_role.or(overridden_role) == Some("title") =>
+                    {
                         seen_title = true;
                         let bid = id_alloc.next("ttl");
                         elem_to_block_id
@@ -619,8 +668,7 @@ pub(super) fn import_docx_with_trace(
         elem_to_block_id,
         image_fallbacks,
         toc_entry_count,
-        clusters: inference.clusters,
-        used_direct_heading_inference: inference.used_direct_heading_inference,
+        double_numbering,
         elem_text_preview,
         elem_is_table,
     })

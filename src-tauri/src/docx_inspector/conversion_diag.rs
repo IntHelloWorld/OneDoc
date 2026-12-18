@@ -1,6 +1,9 @@
-use super::ast_import::import_docx_with_trace;
+use super::ast_import::{import_docx_with_trace, ImportRoles};
 use crate::common::xml::local_name_bytes;
-use crate::models::{DocDocument, StudioAnchorMapping, StudioConversionDiagnostic};
+use crate::models::{
+    DocDocument, DotxRoleMap, DoubleNumberingReport, StudioAnchorMapping,
+    StudioConversionDiagnostic, StyleProfile,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
@@ -8,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone)]
 pub struct DocxConversionInspection {
     pub doc: DocDocument,
+    pub double_numbering: Option<DoubleNumberingReport>,
     pub diagnostics: Vec<StudioConversionDiagnostic>,
     pub anchor_mappings: Vec<StudioAnchorMapping>,
 }
@@ -230,11 +234,15 @@ fn match_elem_to_top_level(
 /// correspondence hints for a source `.docx` file without mutating the source file.
 pub fn inspect_docx_conversion_losses(
     docx_path: &str,
-    style_profile_id: &str,
-    role_overrides: Option<&HashMap<String, String>>,
+    profile: &StyleProfile,
+    role_map: &DotxRoleMap,
     prefix_end_top_level_idx: Option<usize>,
 ) -> Result<DocxConversionInspection, String> {
-    let trace = import_docx_with_trace(docx_path, style_profile_id, role_overrides)?;
+    let trace = import_docx_with_trace(
+        docx_path,
+        &profile.id,
+        ImportRoles::Studio { profile, role_map },
+    )?;
     let scan_items = scan_top_level_body_children(&trace.doc_xml);
 
     let mut elem_to_odp: HashMap<usize, usize> = HashMap::new();
@@ -301,50 +309,6 @@ pub fn inspect_docx_conversion_losses(
             source_bookmark: elem_to_odp.get(&fb.el_idx).map(|idx| format!("odp{idx}")),
             detail: None,
         });
-    }
-
-    if trace.used_direct_heading_inference {
-        diagnostics.push(StudioConversionDiagnostic {
-            code: "DIRECT_FORMAT_HEADING".to_string(),
-            severity: "info".to_string(),
-            category: "direct_heading".to_string(),
-            message: "部分标题未绑定 Word 内置标题样式，已根据字体、字号与编号形态启发式识别，请在样式映射中复核".to_string(),
-            block_id: None,
-            source_bookmark: None,
-            detail: None,
-        });
-    }
-
-    for cluster in &trace.clusters {
-        if let Some(ov_map) = role_overrides {
-            if ov_map.contains_key(&cluster.cluster_id) {
-                continue;
-            }
-        }
-        if !cluster.suggested_role.is_empty()
-            && cluster.confidence < 0.75
-            && cluster.paragraph_count > 0
-        {
-            let sample = cluster.sample_texts.first().cloned().unwrap_or_default();
-            diagnostics.push(StudioConversionDiagnostic {
-                code: "LOW_CONFIDENCE_ROLE".to_string(),
-                severity: if cluster.suggested_role.starts_with('h') && cluster.confidence < 0.70 {
-                    "warning".to_string()
-                } else {
-                    "info".to_string()
-                },
-                category: "low_confidence_role".to_string(),
-                message: format!(
-                    "段落簇 '{}' -> 角色 `{}` 识别置信度较低 ({:.0}%)，建议手动核对映射",
-                    sample,
-                    cluster.suggested_role,
-                    cluster.confidence * 100.0
-                ),
-                block_id: None,
-                source_bookmark: None,
-                detail: (!sample.is_empty()).then_some(sample),
-            });
-        }
     }
 
     let has_toc = trace.toc_entry_count > 0 || scan_items.iter().any(|i| i.has_toc_field);
@@ -429,6 +393,7 @@ pub fn inspect_docx_conversion_losses(
 
     Ok(DocxConversionInspection {
         doc: trace.doc,
+        double_numbering: trace.double_numbering,
         diagnostics,
         anchor_mappings,
     })
@@ -521,8 +486,13 @@ mod tests {
             &[("word/media/vector.emf", b"emf-bytes")],
         );
         let path = path_buf.to_string_lossy().to_string();
-        let report = inspect_docx_conversion_losses(&path, "default", None, Some(1))
-            .expect("inspect losses succeeds");
+        let report = inspect_docx_conversion_losses(
+            &path,
+            &crate::style_store::presets::preset_modern_report(),
+            &DotxRoleMap::default(),
+            Some(1),
+        )
+        .expect("inspect losses succeeds");
 
         assert!(report
             .diagnostics
@@ -541,7 +511,7 @@ mod tests {
             .iter()
             .any(|m| m.source_anchor_id == "odp0"
                 && m.is_prefix_fixed
-                && m.block_type == "heading"));
+                && m.block_type == "paragraph"));
         assert!(report
             .anchor_mappings
             .iter()

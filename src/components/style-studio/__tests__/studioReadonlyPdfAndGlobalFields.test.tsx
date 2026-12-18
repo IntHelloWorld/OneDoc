@@ -251,7 +251,11 @@ function makeStructureReport(): DocxBodyStructureReport {
     ],
     cutBoundaries: [
       { cutIdx: 0, allowed: true, anchorBlockId: "odp0" },
+      { cutIdx: 1, allowed: true },
+      { cutIdx: 2, allowed: true },
       { cutIdx: 3, allowed: true, anchorBlockId: "odp3" },
+      { cutIdx: 4, allowed: true },
+      { cutIdx: 5, allowed: true },
       { cutIdx: 6, allowed: true },
     ],
     tocNotices: [],
@@ -262,7 +266,6 @@ function makeStructureReport(): DocxBodyStructureReport {
       corePropertyKeys: [],
       fields: [],
     },
-    recommendedRange: { startChildIdx: 3, endChildIdxExclusive: 6 },
     containsToc: false,
     warnings: [],
   };
@@ -414,50 +417,6 @@ function makeE11T04View(): FixedZoneTextView {
         existingTokens: [],
       },
     ],
-    candidates: [
-      {
-        candidateId: "c-prefix-0",
-        part: "prefix",
-        zone: "prefix",
-        paraIndex: 0,
-        charStart: 34,
-        charEnd: 38,
-        occurrenceIndex: 0,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "issuer",
-        defaultSelected: false,
-        canAutoRewrite: true,
-      },
-      {
-        candidateId: "c-tbl-1",
-        part: "prefix",
-        zone: "prefix",
-        paraIndex: 1,
-        charStart: 4,
-        charEnd: 8,
-        occurrenceIndex: 0,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "handler",
-        defaultSelected: false,
-        canAutoRewrite: true,
-      },
-      {
-        candidateId: "c-hdr2-0",
-        part: "word/header2.xml",
-        zone: "header",
-        paraIndex: 0,
-        charStart: 21,
-        charEnd: 25,
-        occurrenceIndex: 0,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "sec_level",
-        defaultSelected: false,
-        canAutoRewrite: true,
-      },
-    ],
     fields: [
       {
         key: "doc_no",
@@ -518,7 +477,7 @@ function makeE11T04View(): FixedZoneTextView {
   };
 }
 
-describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & Global Inventory", () => {
+describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & Global Inventory", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     Object.defineProperty(window, "innerWidth", {
@@ -621,7 +580,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     vi.restoreAllMocks();
   });
 
-  it("handles Pane A click targeting, table_fallback picker, 3 visual layers, H&F lock/scope, and Global Inventory", async () => {
+  it("handles Pane A click targeting, table_fallback picker, manual field highlighting, H&F lock/scope, and Global Inventory", async () => {
     useAppStore.setState({ activeFilePath: null, activeFileKind: undefined });
     useAppStore.getState().openTemplateStudio({
       mode: "create_from_word",
@@ -632,31 +591,30 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     await waitFor(() =>
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1)
     );
-    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
+    expect(tauriMocks.inspectFixedZoneTextView).not.toHaveBeenCalled();
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "6" } });
+    fireEvent.click(screen.getByTestId("studio-tab-fields"));
 
     // 1. Pane A disables text selection & supports targeting
     const paneA = await screen.findByTestId("mock-pdf-studio-src:sess-e11-t04");
     expect(paneA.getAttribute("data-disable-text-selection")).toBe("true");
 
-    // 2. Wait for fixed-zone text view & inspect 3 visual layers
+    // 2. Wait for fixed-zone text view & inspect manual field highlighting
     const para0 = await screen.findByTestId("fz-para-prefix-0");
     const taggedSpans = para0.querySelectorAll('[data-fz-visual-layer="tagged"]');
     expect(taggedSpans.length).toBe(2);
     expect(taggedSpans[0].className).toContain("bg-[#2563EB]");
 
-    const candSpans = para0.querySelectorAll('[data-fz-visual-layer="candidate"]');
-    expect(candSpans.length).toBe(1);
-    expect(candSpans[0].className).toContain("border-dashed");
-    expect(candSpans[0].className).toContain("border-[#D97706]");
+    expect(para0.querySelector('[data-fz-visual-layer="candidate"]')).toBeNull();
 
     const litSpans = para0.querySelectorAll('[data-fz-visual-layer="fixed_literal"]');
     expect(litSpans.length).toBeGreaterThan(0);
     expect(litSpans[0].className).toContain("text-[#0F172A]");
 
-    // 3. Clicking 保留固定 shrinks pending count (待核 3 -> 待核 2)
-    expect(screen.getByTestId("template-studio-inspector").textContent).toContain("已标 2 / 待核 3");
-    fireEvent.click(screen.getByTestId("fz-cand-keep-btn-c-prefix-0"));
-    expect(screen.getByTestId("template-studio-inspector").textContent).toContain("已标 2 / 待核 2");
+    // Untagged blanks are ordinary text and have no review action.
+    expect(screen.getByTestId("template-studio-inspector").textContent).not.toContain("待核");
+    expect(screen.queryByTestId("fz-cand-keep-btn-c-prefix-0")).toBeNull();
 
     // 4. Click Pane A table_fallback highlights whole table & exposes inline cell picker
     fireEvent.click(screen.getByTestId("mock-pane-a-click-table-fallback"));
@@ -727,7 +685,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     expect(container.textContent ?? "").not.toContain("·");
   });
 
-  it("resets transient H&F filter, highlight, confirmations, dismissals, and global inventory across template switch", async () => {
+  it("resets transient H&F filter, highlight, and global inventory across template switch", async () => {
     tauriMocks.inspectFixedZoneTextView.mockImplementation(async (req) => ({
       ...makeE11T04View(),
       targetKind: "library_template",
@@ -750,11 +708,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     const { rerender } = render(<Harness templateId="tpl-a" rev="rev-a1" />);
     await screen.findByTestId("fz-para-prefix-0");
 
-    // Mutate all 5 transient states on tpl-a
-    fireEvent.click(screen.getByTestId("fz-para-keep-btn-prefix-3"));
-    expect(screen.getByTestId("fz-para-confirmed-fixed-prefix-3")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("fz-cand-keep-btn-c-prefix-0"));
-    expect(screen.queryByTestId("fz-cand-keep-btn-c-prefix-0")).toBeNull();
+    // Open the inventory and select a scoped header field on tpl-a
     fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
     await screen.findByTestId("studio-global-fields-inventory");
     fireEvent.click(screen.getByTestId("studio-global-field-jump-party_a-1"));
@@ -773,7 +727,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     expect(screen.getByTestId("fz-para-word/header2.xml-0").getAttribute("data-para-targeted")).toBe("true");
     fireEvent.click(screen.getByTestId("studio-global-fields-btn"));
 
-    // Switching templateId resets global inventory, H&F filter, target highlight, dismissals, and confirmations
+    // Switching templateId resets global inventory, H&F filter, and target highlight
     rerender(<Harness templateId="tpl-b" rev="rev-b1" />);
     await waitFor(() =>
       expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenLastCalledWith(
@@ -783,9 +737,6 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, 3-State Fields, H&F Scopes & 
     expect(screen.queryByTestId("studio-global-fields-inventory")).toBeNull();
     expect(screen.queryByTestId("fz-hf-scope-banner")).toBeNull();
     expect(await screen.findByTestId("fz-para-prefix-0")).toBeTruthy();
-    expect(screen.getByTestId("fz-cand-keep-btn-c-prefix-0")).toBeTruthy();
-    expect(screen.getByTestId("fz-para-keep-btn-prefix-3")).toBeTruthy();
-    expect(screen.queryByTestId("fz-para-confirmed-fixed-prefix-3")).toBeNull();
     expect(screen.getByTestId("fz-para-word/header2.xml-0").getAttribute("data-para-targeted")).toBe("false");
   });
 });

@@ -28,8 +28,10 @@ import {
   type ProfileSelectionOptionsLike,
 } from "./studioDraftDerived";
 import {
+  BUILTIN_EXAMPLE_ROLE_MAP,
   buildDuplicatedDraftProfile,
   buildInitialStudioSnapshot,
+  buildWordDraft,
   buildResetUnnumberedTitles,
   buildToggleLevelParticipate,
   findTemplateEntryInLibrary,
@@ -46,7 +48,14 @@ import {
   type TypographyRole,
 } from "./styleStudioHelpers";
 import { useStyleStudioActions, type ExportOdtplTarget } from "./useStyleStudioActions";
-import { useStudioStyleClaim } from "./useStudioStyleClaim";
+import { useStudioNumberingSafety } from "./useStudioNumberingSafety";
+
+export interface StudioStyleSnapshot {
+  draft: StyleProfile;
+  draftSkeletonBlocks: DocBlock[];
+  draftSnippets: TemplateSnippet[];
+  draftRoleMap?: DotxRoleMap;
+}
 
 export type LeakAuditModalState =
   | { intent: "inspect" }
@@ -66,7 +75,6 @@ export type SelectProfileOptions = ProfileSelectionOptionsLike;
  */
 export function useStyleStudioDraft() {
   const closeTemplateStudio = useAppStore((s) => s.closeTemplateStudio);
-  const setStyleStudioOpen = useAppStore((s) => s.setStyleStudioOpen);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
@@ -76,17 +84,10 @@ export function useStyleStudioDraft() {
   const activeDoc = useAppStore((s) => s.document);
   const docOverrides = useAppStore((s) => s.docOverrides);
   const pendingDoubleNumbering = useAppStore((s) => s.pendingDoubleNumbering);
-  const resolvedDoubleNumberingKeys = useAppStore(
-    (s) => s.resolvedDoubleNumberingKeys
-  );
-  const resolveDoubleNumberingChoice = useAppStore(
-    (s) => s.resolveDoubleNumberingChoice
-  );
   const clearPendingDoubleNumbering = useAppStore(
     (s) => s.clearPendingDoubleNumbering
   );
   const showToast = useAppStore((s) => s.showToast);
-  const pendingStyleAnalysis = useAppStore((s) => s.pendingStyleAnalysis);
   const auditStudioTemplateLeak = useAppStore((s) => s.auditStudioTemplateLeak);
   const startEditDotxInWord = useAppStore((s) => s.startEditDotxInWord);
   const activeEditCopySession = useAppStore((s) => s.activeEditCopySession);
@@ -159,10 +160,10 @@ export function useStyleStudioDraft() {
     initSnap.sourceDocxPath
   );
   const [draftRoleMap, setDraftRoleMap] = useState<DotxRoleMap | undefined>(
-    undefined
+    initSnap.roleMap
   );
   const [openedRoleMap, setOpenedRoleMap] = useState<DotxRoleMap | undefined>(
-    undefined
+    initSnap.roleMap
   );
   const [headerFooterLock, setHeaderFooterLock] = useState<
     TemplateHeaderFooterLockInfo | undefined
@@ -180,9 +181,13 @@ export function useStyleStudioDraft() {
     useState<LeakAuditModalState>(null);
   const [modeBModalOpen, setModeBModalOpen] = useState(false);
   const [unsavedExitOpen, setUnsavedExitOpen] = useState(false);
-  const [attachAlignStatus, setAttachAlignStatus] = useState<
-    "aligned" | "partial" | "divergent" | null
-  >(null);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    action: () => void;
+    copy: "template" | "reference" | "window";
+  } | null>(null);
+  const externalDirtyRef = useRef(false);
+  const draftEpoch = useRef(0);
+  useEffect(() => () => { draftEpoch.current++; }, []);
   const [locatedReloadTarget, setLocatedReloadTarget] =
     useState<FixedZoneReloadFieldItem | null>(null);
 
@@ -207,22 +212,24 @@ export function useStyleStudioDraft() {
     [isNewDraft, dotxTemplates, activeNativeTemplate, draft.id]
   );
 
-  const claim = useStudioStyleClaim({
-    draft,
-    draftRef,
-    setDraft,
-    baseTemplate,
-    draftRoleMap,
-    setDraftRoleMap,
-    initialBase: initSnap.base,
-    initialDraft: initSnap.draft,
-    matchedDraftNativeTemplate,
-    resolvedDoubleNumberingKeys,
-    resolveDoubleNumberingChoice,
-    entryIntent,
-    attachAlignStatus,
-    showToast,
-  });
+  const safety = useStudioNumberingSafety(matchedDraftNativeTemplate, draft.numbering);
+  const styleSnapshot = useMemo<StudioStyleSnapshot>(
+    () => ({ draft, draftSkeletonBlocks, draftSnippets, draftRoleMap }),
+    [draft, draftSkeletonBlocks, draftSnippets, draftRoleMap]
+  );
+
+  const restoreStyleSnapshot = useCallback((snapshot: StudioStyleSnapshot) => {
+    draftEpoch.current++;
+    draftRef.current = snapshot.draft;
+    setDraft(snapshot.draft);
+    setDraftSkeletonBlocks(snapshot.draftSkeletonBlocks);
+    setDraftSnippets(snapshot.draftSnippets);
+    setDraftRoleMap(snapshot.draftRoleMap);
+    setHeadingMigrationChoice(null);
+    lastLevelPatternsRef.current = {};
+    const scheme = resolveNumberingSchemeId(snapshot.draft.numbering);
+    if (scheme !== "none") lastActiveSchemeRef.current = scheme;
+  }, []);
 
   const setDraftFromUser = useCallback(
     (updater: SetStateAction<StyleProfile>) => {
@@ -231,9 +238,8 @@ export function useStyleStudioDraft() {
       if (next === prev) return;
       draftRef.current = next;
       setDraft(next);
-      claim.recordManualDraftDiff(prev, next);
     },
-    [claim.recordManualDraftDiff]
+    []
   );
 
   const syncModalDraftSelection = (
@@ -247,7 +253,7 @@ export function useStyleStudioDraft() {
       roleMap?: DotxRoleMap;
       sourceDocxPath?: string;
       intent?: StudioEntryIntent;
-      preserveClaimSession?: boolean;
+      afterSave?: boolean;
     }
   ) => {
     const sync = resolveSyncDraftSelectionState({
@@ -260,28 +266,28 @@ export function useStyleStudioDraft() {
       activeNativeTemplate,
     });
     setBaseTemplate(sync.clonedBase);
-    draftRef.current = sync.clonedDraft;
-    setDraft(sync.clonedDraft);
+    setOpenedDraftSnapshot(sync.clonedDraft);
     setIsNewDraft(opts.isNew);
     setSwitchedTemplateId(opts.switchedId);
     setSelectedBaseSkeleton(sync.nextSkeleton);
-    setDraftSkeletonBlocks(sync.nextSkeleton);
+    setOpenedSkeleton(sync.nextSkeleton);
     setSelectedBaseSnippets(sync.nextSnippets);
-    setDraftSnippets(sync.nextSnippets);
-    setDraftRoleMap(opts.roleMap ? structuredClone(opts.roleMap) : undefined);
-    if (opts.preserveClaimSession) {
-      claim.rebaseAfterTemplateSave(sync.clonedBase, sync.clonedDraft);
-    } else {
-      claim.resetClaimForSwitch(sync.clonedBase, sync.clonedDraft);
-    }
+    setOpenedSnippets(sync.nextSnippets);
+    const bindings = structuredClone(opts.roleMap);
+    setOpenedRoleMap(bindings);
+    restoreStyleSnapshot({
+      draft: sync.clonedDraft,
+      draftSkeletonBlocks: sync.nextSkeleton,
+      draftSnippets: sync.nextSnippets,
+      draftRoleMap: bindings,
+    });
+    safety.setExemplarSession(null);
+    if (!opts.afterSave) safety.clearNumberingDecision();
     if (opts.sourceDocxPath !== undefined) setSourceDocxPath(opts.sourceDocxPath || undefined);
     if (opts.intent) setEntryIntent(opts.intent);
     setCompareBeforeActive(false);
-    setHeaderFooterLock(undefined);
-    setHeadingMigrationChoice(null);
+    if (opts.isNew || draft.id !== nextDraft.id) setHeaderFooterLock(undefined);
     setDraftResetSeq((n) => n + 1);
-    lastLevelPatternsRef.current = {};
-    if (sync.resolvedScheme !== "none") lastActiveSchemeRef.current = sync.resolvedScheme;
   };
 
   // Populate Header/Footer fixed-zone lock info automatically for Word native templates.
@@ -300,11 +306,12 @@ export function useStyleStudioDraft() {
           setHeaderFooterLock(report.headerFooterLock);
         }
       })
-      .catch(() => {
-        // Non-blocking metadata check; modal inspect surfaces explicit errors.
+      .catch((error) => {
+        if (hfAuditSeqRef.current === seq) showToast("error", String(error));
       });
+    return () => { hfAuditSeqRef.current++; };
   }, [
-    auditStudioTemplateLeak,
+    auditStudioTemplateLeak, showToast,
     matchedDraftNativeTemplate?.id,
     matchedDraftNativeTemplate?.shellHash,
   ]);
@@ -342,6 +349,9 @@ export function useStyleStudioDraft() {
     isDirtyDraft,
     isTuningActiveDocTemplate,
   } = derived;
+  // Import dialogs can remain open while the author edits the current draft.
+  const dirtyRef = useRef(isDirtyDraft);
+  dirtyRef.current = isDirtyDraft;
 
   useEffect(() => {
     setHeadingMigrationChoice(null);
@@ -434,16 +444,15 @@ export function useStyleStudioDraft() {
       );
     setStudioMode(nextMode);
     setEntryIntent(nextIntent);
-    setOpenedDraftSnapshot(cloneStyleProfile(p));
-    setOpenedSkeleton(nextSkeleton);
-    setOpenedSnippets(nextSnippets);
-    setOpenedRoleMap(opts.roleMap ? structuredClone(opts.roleMap) : undefined);
+    const roleMap = opts.isNew ? undefined : opts.roleMap ??
+      findTemplateEntryInLibrary(p.id, dotxTemplates, activeNativeTemplate)?.roleMap;
+    setTab(nextIntent === "from_exemplar" || nextIntent === "attach_exemplar" ? "segment" : "global");
     syncModalDraftSelection(p, p, {
       isNew: Boolean(opts.isNew),
       switchedId: nextIntent === "tune_active_doc" ? null : p.id,
       skeletonBlocks: nextSkeleton,
       snippets: nextSnippets,
-      roleMap: opts.roleMap,
+      roleMap,
       sourceDocxPath: opts.sourceDocxPath ?? "",
       intent: nextIntent,
     });
@@ -456,21 +465,41 @@ export function useStyleStudioDraft() {
     });
     setStudioMode("tune_active_doc");
     setEntryIntent("tune_active_doc");
-    setOpenedDraftSnapshot(cloneStyleProfile(snap.draft));
-    setOpenedSkeleton(snap.skeletonBlocks);
-    setOpenedSnippets(snap.snippets);
-    setOpenedRoleMap(undefined);
+    setTab(snap.initialTab);
     syncModalDraftSelection(snap.base, snap.draft, {
       isNew: snap.isNew,
       switchedId: snap.switchedId,
       skeletonBlocks: snap.skeletonBlocks,
       snippets: snap.snippets,
+      roleMap: snap.roleMap,
       sourceDocxPath: snap.sourceDocxPath ?? "",
       intent: "tune_active_doc",
     });
   };
 
-  const switchToMasterTemplate = () => {
+  const requestSwitch = (action: () => void, copy: "template" | "reference" | "window" = "template") => {
+    if (dirtyRef.current || externalDirtyRef.current) {
+      setPendingSwitch({ action, copy });
+      setUnsavedExitOpen(true);
+    } else {
+      action();
+    }
+  };
+
+  const handleChooseBase = (profile: StyleProfile) => {
+    if (!isNewDraft || entryIntent !== "from_exemplar" || profile.id === baseTemplate.id) return;
+    requestSwitch(() => {
+      syncModalDraftSelection(profile, buildWordDraft(profile, sourceDocxPath), {
+        isNew: true,
+        switchedId: null,
+        skeletonBlocks: [],
+        snippets: [],
+        sourceDocxPath,
+      });
+    });
+  };
+
+  const switchToMasterTemplate = () => requestSwitch(() => {
     const target = resolveMasterTarget({
       templateSnapshot,
       dotxTemplates,
@@ -481,19 +510,9 @@ export function useStyleStudioDraft() {
       skeletonBlocks: target.matchedEntry?.skeleton?.blocks,
       snippets: target.matchedEntry?.snippets,
     });
-  };
+  });
 
-  const attachExemplar = (docxPath: string) => {
-    setSourceDocxPath(docxPath || undefined);
-    if (docxPath) {
-      setEntryIntent((prev) =>
-        prev === "from_exemplar" ? "from_exemplar" : "attach_exemplar"
-      );
-      setCompareBeforeActive(false);
-    }
-  };
-
-  const handleCreateBlankCustom = () => {
+  const handleCreateBlankCustom = () => requestSwitch(() => {
     const next = buildDuplicatedDraftProfile(draft);
     const nextIntent = sourceDocxPath ? "attach_exemplar" : "edit_saved_template";
     setStudioMode("edit_library");
@@ -505,29 +524,21 @@ export function useStyleStudioDraft() {
     setIsNewDraft(true);
     setDraftRoleMap(undefined);
     setOpenedRoleMap(undefined);
-    claim.resetClaimForSwitch(baseTemplate, next);
+    safety.clearNumberingDecision();
+    draftEpoch.current++;
     setHeaderFooterLock(undefined);
     setDraftResetSeq((n) => n + 1);
-  };
+  });
 
   const handleResetToTemplateDefault = () => {
-    const { nextDraft, resolvedScheme } = resolveResetDraftPayload(
-      baseTemplate,
-      isNewDraft,
-      draft
-    );
-    lastLevelPatternsRef.current = {};
-    setHeadingMigrationChoice(null);
-    setDraftRoleMap(undefined);
-    claim.resetClaimToDefault();
-    setDraftResetSeq((n) => n + 1);
-    if (resolvedScheme !== "none") {
-      lastActiveSchemeRef.current = resolvedScheme;
-    }
-    draftRef.current = nextDraft;
-    setDraft(nextDraft);
-    setDraftSkeletonBlocks(selectedBaseSkeleton);
-    setDraftSnippets(selectedBaseSnippets);
+    const { nextDraft } = resolveResetDraftPayload(baseTemplate, isNewDraft, draft);
+    restoreStyleSnapshot({
+      draft: nextDraft,
+      draftSkeletonBlocks: selectedBaseSkeleton,
+      draftSnippets: selectedBaseSnippets,
+      draftRoleMap: openedRoleMap,
+    });
+    safety.clearNumberingDecision();
   };
 
   const handleSavedStudioTemplate = (res: StudioTemplateSaveResult) => {
@@ -538,13 +549,6 @@ export function useStyleStudioDraft() {
       entryIntent,
       sourceDocxPath,
     });
-    const savedRoleMap = claim.exemplarSession
-      ? draftRoleMap ?? res.entry.roleMap
-      : res.entry.roleMap ?? draftRoleMap;
-    setOpenedDraftSnapshot(cloneStyleProfile(sync.savedProfile));
-    setOpenedSkeleton(sync.savedSkeleton);
-    setOpenedSnippets(sync.savedSnippets);
-    setOpenedRoleMap(savedRoleMap ? structuredClone(savedRoleMap) : undefined);
     setModeBModalOpen(false);
     setLeakAuditState(null);
     if (sync.stayInLibraryEdit) setStudioMode("edit_library");
@@ -553,9 +557,9 @@ export function useStyleStudioDraft() {
       switchedId: sync.switchedId,
       skeletonBlocks: sync.savedSkeleton,
       snippets: sync.savedSnippets,
-      roleMap: savedRoleMap,
+      roleMap: res.entry.roleMap,
       intent: sync.nextIntent,
-      preserveClaimSession: true,
+      afterSave: true,
     });
   };
 
@@ -582,16 +586,23 @@ export function useStyleStudioDraft() {
   };
 
   const requestReturnToWorkspace = () => {
-    if (isDirtyDraft) {
+    if (dirtyRef.current || externalDirtyRef.current) {
+      setPendingSwitch(null);
       setUnsavedExitOpen(true);
       return;
     }
     closeTemplateStudio();
   };
 
-  const handleDiscardAndExit = () => {
+  const cancelDiscard = () => {
     setUnsavedExitOpen(false);
-    closeTemplateStudio();
+    setPendingSwitch(null);
+  };
+
+  const handleDiscardAndExit = () => {
+    cancelDiscard();
+    if (pendingSwitch) pendingSwitch.action();
+    else closeTemplateStudio();
   };
 
   const handleEditFixedZonesInWord = () => {
@@ -607,22 +618,30 @@ export function useStyleStudioDraft() {
     headingMigrationChoice, setHeadingMigrationChoice,
     setConfirmModalOpen, pendingSubmitAction, setPendingSubmitAction,
     hasStructuralChanges, matchedDraftNativeTemplate,
-    draftSkeletonBlocks, draftSnippets, draftRoleMap,
-    doubleNumberingState: claim.doubleNumberingState,
-    resolvedDoubleNumberingKeys,
-    onResolveDoubleNumbering: claim.markDoubleNumberingResolved,
-    onOpenBatchClaim: () => claim.setBatchClaimModalOpen(true),
+    draftSkeletonBlocks,
+    doubleNumberingState: safety.doubleNumberingState,
+    resolvedDoubleNumberingKeys: safety.resolvedDoubleNumberingKeys,
+    onResolveDoubleNumbering: safety.markDoubleNumberingResolved,
+    draftEpoch,
     onOpenModeBConfirm: () => setModeBModalOpen(true),
     onOpenExportLeakAudit: (target, initialReport) =>
       setLeakAuditState({ intent: "export", target, initialReport }),
     onSavedStudioTemplate: handleSavedStudioTemplate,
     onRenamedActiveTemplate: handleRenamedActiveTemplate,
-    syncModalDraftSelection, closeStudio: closeTemplateStudio,
+    onImport: (entry) => requestSwitch(() => {
+      handleSelectProfile(entry.profile, {
+        intent: "edit_saved_template", roleMap: entry.roleMap,
+        skeletonBlocks: entry.skeleton?.blocks, snippets: entry.snippets,
+      });
+      setLibraryManagerOpen(false);
+    }),
+    closeStudio: closeTemplateStudio,
   });
 
   const handleReloadLibraryUpgradeDiff = async () => {
+    const epoch = draftEpoch.current;
     const diff = await reloadDotxEditCopySession();
-    if (diff) {
+    if (diff && draftEpoch.current === epoch) {
       setLibraryManagerOpen(false);
     }
   };
@@ -630,8 +649,9 @@ export function useStyleStudioDraft() {
   const handleConfirmStudioReloadDiff = async (
     resolutions: Record<string, "override" | "template">
   ) => {
+    const epoch = draftEpoch.current;
     const updated = await confirmDotxUpgradeDiff(resolutions);
-    if (updated) {
+    if (updated && draftEpoch.current === epoch) {
       setLocatedReloadTarget(null);
       await handleRefreshLibraryEntry();
     }
@@ -648,17 +668,15 @@ export function useStyleStudioDraft() {
   };
 
   const handleRefreshLibraryEntry = async () => {
+    const epoch = draftEpoch.current;
     await actions.refreshDotxLibrary();
+    if (epoch !== draftEpoch.current) return;
     const s = useAppStore.getState();
     const latest = s.dotxTemplates.find((d) => d.id === draft.id);
     if (!latest) return;
     const prof = cloneStyleProfile(latest.profile);
     const skel = latest.skeleton?.blocks ?? [];
     const snip = latest.snippets ?? [];
-    setOpenedDraftSnapshot(cloneStyleProfile(prof));
-    setOpenedSkeleton(skel);
-    setOpenedSnippets(snip);
-    setOpenedRoleMap(latest.roleMap ? structuredClone(latest.roleMap) : undefined);
     syncModalDraftSelection(prof, prof, {
       isNew: false,
       switchedId:
@@ -742,32 +760,34 @@ export function useStyleStudioDraft() {
 
   return {
     ...derived,
-    setOpen: setStyleStudioOpen, studioMode, entryIntent, setEntryIntent,
+    studioMode, entryIntent, setEntryIntent,
     compareBeforeActive, setCompareBeforeActive, libraryManagerOpen, setLibraryManagerOpen,
     initialActiveStyle, activeDoc, activeFileName, activeEditCopySession,
     initialAnchorBlockId, canSelectCurrentDoc: isTuningActiveDocTemplate,
-    handleSelectCurrentDoc, switchToMasterTemplate, attachExemplar, handleReloadLibraryUpgradeDiff,
+    handleSelectCurrentDoc, switchToMasterTemplate, handleChooseBase, handleReloadLibraryUpgradeDiff,
     pendingTemplateReloadDiff, reloadDotxEditCopySession,
     handleConfirmStudioReloadDiff, handleCancelStudioReloadDiff,
     handleCancelEditCopySession, locatedReloadTarget, setLocatedReloadTarget,
-    attachAlignStatus, setAttachAlignStatus,
     templateSnapshot, dotxTemplates, activeFileKind, activeFilePath,
-    pendingDoubleNumbering, resolveDoubleNumberingChoice, clearPendingDoubleNumbering, pendingStyleAnalysis,
+    pendingDoubleNumbering, clearPendingDoubleNumbering,
     baseTemplate, draft, setDraft: setDraftFromUser, isNewDraft, switchedTemplateId, draftResetSeq,
     tab, setTab, role, setRole,
     draftSkeletonBlocks, setDraftSkeletonBlocks, draftSnippets, setDraftSnippets,
-    sourceDocxPath, setSourceDocxPath, draftRoleMap, setDraftRoleMap,
-    ...claim,
+    sourceDocxPath, setSourceDocxPath,
+    draftRoleMap: entryIntent === "browse_builtin" && isBuiltinDraft && !sourceDocxPath
+      ? BUILTIN_EXAMPLE_ROLE_MAP : draftRoleMap,
+    ...safety, externalDirtyRef, styleSnapshot, restoreStyleSnapshot,
     headerFooterLock, setHeaderFooterLock,
     headingMigrationChoice, setHeadingMigrationChoice, confirmModalOpen,
     leakAuditState, leakAuditTargetProps, openLeakAuditInspect, closeLeakAudit,
     modeBModalOpen, setModeBModalOpen,
-    unsavedExitOpen, setUnsavedExitOpen, matchedDraftNativeTemplate,
+    unsavedExitOpen, pendingSwitch, cancelDiscard, matchedDraftNativeTemplate,
     updateSpec, updateNumbering, handleToggleNumberingEnabled, handleSelectNumberingScheme,
     handleToggleLevelParticipate, handleAddUnnumberedTitles, handleRemoveUnnumberedTitle, handleResetUnnumberedTitles,
     handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
-    handleLeakAuditProceed, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
+    handleLeakAuditProceed, requestSwitch, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
     ...actions,
+    refreshLibraryFields: actions.refreshDotxLibrary,
     refreshDotxLibrary: handleRefreshLibraryEntry,
   };
 }

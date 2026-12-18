@@ -103,31 +103,6 @@ pub struct FixedZoneParaItem {
     pub existing_tokens: Vec<FixedZoneExistingToken>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FixedZoneFieldCandidate {
-    pub candidate_id: String,
-    pub part: String,
-    pub zone: String,
-    pub para_index: usize,
-    pub char_start: usize,
-    pub char_end: usize,
-    pub occurrence_index: usize,
-    pub matched_text: String,
-    pub pattern_kind: String,
-    pub suggested_key: String,
-    pub default_selected: bool,
-    pub can_auto_rewrite: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_branch: Option<FixedZoneAltBranch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_pairing_status: Option<FixedZoneAltPairingStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paired_para_index: Option<usize>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FixedZoneTextView {
@@ -144,7 +119,6 @@ pub struct FixedZoneTextView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_only_reason: Option<String>,
     pub paragraphs: Vec<FixedZoneParaItem>,
-    pub candidates: Vec<FixedZoneFieldCandidate>,
     pub fields: Vec<TemplateFieldDef>,
     pub diagnostics: Vec<TemplateFieldDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -198,6 +172,8 @@ pub struct ApplyFixedZoneFieldRewritesRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<String>,
     pub ops: Vec<FixedZoneFieldRewriteOp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<Vec<Vec<FixedZoneFieldRewriteOp>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

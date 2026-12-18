@@ -8,7 +8,6 @@ import {
   Layers,
   Lock,
   RefreshCw,
-  Tag,
   X,
 } from "lucide-react";
 import type { HfSectionScope, TemplateEditCopySessionInfo } from "../../types/style";
@@ -16,7 +15,6 @@ import {
   UI_BTN_GHOST_CLS,
   UI_BTN_PRIMARY_CLS,
   UI_BTN_SECONDARY_CLS,
-  UI_INPUT_CLS,
 } from "../common/FormControls";
 import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import {
@@ -25,7 +23,6 @@ import {
 } from "./FixedZoneTextSelector";
 import { GlobalFieldsInventoryView } from "./GlobalFieldsInventoryView";
 import {
-  validateAsciiFieldKey,
   type useStudioFixedZoneFields,
 } from "./useStudioFixedZoneFields";
 
@@ -68,11 +65,6 @@ export function StudioFixedZoneFieldsPanel({
     errorMsg,
     altUnpairedMsg,
     statusMsg,
-    checkedCandidateIds,
-    candidateKeys,
-    activeCandidates,
-    dismissedCandidateIds,
-    confirmedFixedParaKeys,
     globalFields,
     markedCount,
     activeTargetHighlight,
@@ -82,12 +74,6 @@ export function StudioFixedZoneFieldsPanel({
     showOwnedLibraryHint,
     ownedLibraryTemplateName,
     reloadView,
-    toggleCandidate,
-    setCandidateKey,
-    dismissCandidate,
-    confirmParagraphFixed,
-    applySingleCandidate,
-    applyCheckedCandidates,
     applyManualSelection,
     focusTargetParagraph,
     focusHfScope,
@@ -138,21 +124,6 @@ export function StudioFixedZoneFieldsPanel({
     return view.paragraphs;
   }, [view, activeHfScopeFilter, matchedHfScopes, hfScopes.length]);
 
-  const scopedCandidates = useMemo(() => {
-    if (!activeHfScopeFilter) return activeCandidates;
-    if (matchedHfScopes.length > 0) {
-      const partSet = new Set(matchedHfScopes.map((s) => s.part));
-      return activeCandidates.filter((c) => partSet.has(c.part));
-    }
-    if (hfScopes.length === 0 && activeHfScopeFilter.part && view?.paragraphs.some((p) => p.part === activeHfScopeFilter.part)) {
-      return activeCandidates.filter((c) => c.part === activeHfScopeFilter.part);
-    }
-    if (hfScopes.length === 0 && activeHfScopeFilter.zone && view?.paragraphs.some((p) => p.zone === activeHfScopeFilter.zone)) {
-      return activeCandidates.filter((c) => c.zone === activeHfScopeFilter.zone);
-    }
-    return activeCandidates;
-  }, [activeCandidates, activeHfScopeFilter, matchedHfScopes, hfScopes.length, view]);
-
   const activeScopeLocked = Boolean(
     activeHfScope
       ? activeHfScope.locked
@@ -161,10 +132,6 @@ export function StudioFixedZoneFieldsPanel({
           matchedHfScopes.every((s) => s.locked)
   );
   const effectiveCanEdit = Boolean(view?.canEdit && !activeScopeLocked);
-
-  const autoRewritableCheckedCount = scopedCandidates.filter(
-    (c) => c.canAutoRewrite && checkedCandidateIds.has(c.candidateId)
-  ).length;
 
   return (
     <div
@@ -495,144 +462,15 @@ export function StudioFixedZoneFieldsPanel({
             </div>
           )}
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h4 className="text-xs font-semibold text-[#0F172A]">
-                  候选占位符扫描（默认不勾选）
-                </h4>
-                <p className="text-[11px] text-[#64748B]">
-                  启发式识别下划线空白、括号占位与日期空白；可单行标定或保留固定文字。
-                </p>
-              </div>
-              {scopedCandidates.length > 0 && effectiveCanEdit && (
-                <button
-                  type="button"
-                  data-testid="fz-apply-candidates-btn"
-                  disabled={applying || autoRewritableCheckedCount === 0}
-                  onClick={() => void applyCheckedCandidates()}
-                  className={`${UI_BTN_PRIMARY_CLS} !py-1 !px-2.5 text-[11px] shrink-0`}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  {applying
-                    ? "应用中..."
-                    : `应用已勾选候选 (${autoRewritableCheckedCount})`}
-                </button>
-              )}
-            </div>
-
-            {scopedCandidates.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-[11px] text-[#64748B]">
-                当前范围无待核候选占位符；仍可在下方结构化文本中直接划词将任意文字改为{" "}
-                <code className="font-mono">{"{{key}}"}</code>。
-              </div>
-            ) : (
-              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                {scopedCandidates.map((cand) => {
-                  const checked = checkedCandidateIds.has(cand.candidateId);
-                  const keyVal =
-                    candidateKeys[cand.candidateId] ?? cand.suggestedKey;
-                  const keyErr = validateAsciiFieldKey(keyVal);
-                  const disabled =
-                    !effectiveCanEdit || !cand.canAutoRewrite || applying;
-
-                  return (
-                    <div
-                      key={cand.candidateId}
-                      data-testid={`fz-cand-${cand.part}-${cand.paraIndex}-${cand.charStart}-${cand.occurrenceIndex}`}
-                      className={`rounded-lg border p-2 space-y-1.5 ${
-                        cand.canAutoRewrite && effectiveCanEdit
-                          ? "border-[#E2E8F0] bg-white"
-                          : "border-amber-200 bg-amber-50/50"
-                      }`}
-                    >
-                      <div className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
-                          data-testid={`fz-cand-checkbox-${cand.part}-${cand.paraIndex}-${cand.charStart}-${cand.occurrenceIndex}`}
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={() => toggleCandidate(cand.candidateId)}
-                          className="mt-1 h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#0284C7] focus:ring-[#0284C7]"
-                        />
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <code className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[#0F172A]">
-                                {cand.matchedText}
-                              </code>
-                              <span className="text-[#64748B]">
-                                #{cand.paraIndex + 1} ({cand.part}) 第{" "}
-                                {cand.occurrenceIndex + 1} 处
-                              </span>
-                              {cand.pairedParaIndex !== undefined && (
-                                <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                                  同步 Choice + Fallback
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              data-testid={`fz-cand-dismiss-${cand.part}-${cand.paraIndex}-${cand.charStart}-${cand.occurrenceIndex}`}
-                              disabled={applying}
-                              onClick={() => dismissCandidate(cand.candidateId)}
-                              className="rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[10px] text-[#475569] hover:bg-[#F1F5F9] cursor-pointer shrink-0"
-                            >
-                              保留固定
-                            </button>
-                          </div>
-                          {cand.canAutoRewrite && effectiveCanEdit ? (
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] text-[#64748B] shrink-0">
-                                字段键
-                              </span>
-                              <input
-                                type="text"
-                                value={keyVal}
-                                disabled={!effectiveCanEdit || applying}
-                                onChange={(e) =>
-                                  setCandidateKey(
-                                    cand.candidateId,
-                                    e.target.value
-                                  )
-                                }
-                                className={`${UI_INPUT_CLS} !py-0.5 text-[11px] font-mono`}
-                              />
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-amber-800">
-                              {cand.blockedReason ?? "受保护区间不支持自动改写"}
-                            </div>
-                          )}
-                          {checked && keyErr && (
-                            <div className="text-[10px] text-rose-600">
-                              {keyErr}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           <div className="border-t border-[#E2E8F0] pt-3">
             <FixedZoneTextSelector
               paragraphs={scopedParagraphs}
-              candidates={scopedCandidates}
-              dismissedCandidateIds={dismissedCandidateIds}
-              confirmedFixedParaKeys={confirmedFixedParaKeys}
               globalFields={globalFields}
               activeTargetHighlight={activeTargetHighlight}
               canEdit={effectiveCanEdit}
               applying={applying}
               locatedTarget={locatedTarget}
               onApplySelection={applyManualSelection}
-              onApplyCandidateQuick={applySingleCandidate}
-              onConfirmCandidateFixed={dismissCandidate}
-              onConfirmParagraphFixed={confirmParagraphFixed}
               onSelectFallbackCell={(cell) =>
                 focusTargetParagraph({
                   part: cell.part,

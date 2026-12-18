@@ -3,7 +3,6 @@ import type {
   BodyChildRange,
   DotxRoleMap,
   DoubleNumberingReport,
-  ExemplarStylePool,
   StudioZoneSelection,
   StyleProfile,
   TemplateFieldDef,
@@ -40,8 +39,8 @@ export interface StudioAnchorMapping {
 export interface OpenStudioDraftSessionRequest {
   sourceFilePath: string;
   sessionId?: string;
-  baseProfile?: StyleProfile;
-  roleOverrides?: Record<string, string>;
+  baseProfile: StyleProfile;
+  roleMap?: DotxRoleMap;
   zoneSelection?: StudioZoneSelection;
 }
 
@@ -56,13 +55,12 @@ export interface StudioDraftSessionInfo {
   convertedFromLegacy: boolean;
   profile: StyleProfile;
   roleMap: DotxRoleMap;
-  slotMeta: TemplateSlotMeta;
+  slotMeta?: TemplateSlotMeta;
   importedDoc: DocDocument;
   conversionDiagnostics: StudioConversionDiagnostic[];
   anchorMappings: StudioAnchorMapping[];
   warnings: string[];
   doubleNumbering?: DoubleNumberingReport;
-  exemplarStylePool?: ExemplarStylePool;
 }
 
 export interface RenderStudioDraftPdfRequest {
@@ -160,7 +158,6 @@ export interface DocxBodyStructureReport {
   cutBoundaries: DocxCutBoundary[];
   tocNotices: DocxTocNotice[];
   fieldsSummary: DocxFieldSummary;
-  recommendedRange?: BodyChildRange;
   containsToc?: boolean;
   warnings: string[];
 }
@@ -172,6 +169,7 @@ export interface AttachExemplarAlignRequest {
   templateId?: string;
   expectedShellHash?: string;
   currentDraft?: StyleProfile;
+  zoneSelection?: StudioZoneSelection;
   manualOverridePointers?: string[];
   existingFieldKeys?: string[];
 }
@@ -204,7 +202,6 @@ export interface AttachExemplarAlignmentReport {
   unmatchedFieldKeys?: string[];
   fieldItems?: AttachAlignFieldItem[];
   reviewItems?: AttachAlignReviewItem[];
-  suggestedZoneSelection?: StudioZoneSelection;
   reconciledProfile?: StyleProfile;
   structureReport?: DocxBodyStructureReport;
 }

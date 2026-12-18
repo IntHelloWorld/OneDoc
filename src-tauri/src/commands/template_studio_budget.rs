@@ -70,7 +70,10 @@ pub async fn estimate_studio_net_budget(
     mut request: OdtplNetBudgetRequest,
 ) -> Result<OdtplNetBudgetReport, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
-    if let Some(ref src_path) = request.source_file_path {
+    if let (None, Some(src_path)) = (
+        request.session_id.as_ref(),
+        request.source_file_path.as_ref(),
+    ) {
         if let Some(converted) = resolve_word_source_path_if_legacy(&render_mgr, src_path).await? {
             request.source_file_path = Some(converted.to_string_lossy().to_string());
         }

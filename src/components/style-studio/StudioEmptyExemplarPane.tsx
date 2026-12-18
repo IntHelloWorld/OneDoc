@@ -90,7 +90,7 @@ export function StudioEmptyExemplarPane({
               导入参考 Word 范文 (.docx)
             </h3>
             <p className="text-[12px] text-slate-500 max-w-xs mt-1.5 leading-relaxed">
-              选择一份参考 Word 范文作为对照基准，自动识别标题、正文与版式结构
+              选择一份 Word 范文，手动划分正文范围、标记填写项并设置样式。
             </p>
             {onChangeStyleOnlyOnImport ? (
               <label className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">

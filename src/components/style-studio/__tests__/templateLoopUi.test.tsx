@@ -546,7 +546,6 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
           ],
         },
       ],
-      candidates: [],
       fields: entry.fields ?? [],
       diagnostics: [],
     });

@@ -2,9 +2,54 @@ use super::numbering_parse::NumberingPrefixKind;
 use super::outline::{is_heiti_like, is_kaiti_like, ParsedParagraph};
 use super::role_cluster::{build_raw_clusters, role_sort_order, RawCluster, RoleInferenceOutput};
 use super::InferredRoleCluster;
+use crate::models::DotxRoleMap;
 use crate::ooxml::color::is_chromatic_color;
 use crate::ooxml::spec::round2;
 use std::collections::{HashMap, HashSet};
+
+/// Studio content roles are exact, explicit bindings. Shared IDs have no
+/// implicit owner, including when an alias overlaps a primary style.
+pub(super) fn studio_content_roles(map: &DotxRoleMap) -> HashMap<&str, &'static str> {
+    let mut by_style: HashMap<&str, Vec<&'static str>> = HashMap::new();
+    for (role, primary) in [
+        ("title", &map.title),
+        ("subtitle", &map.subtitle),
+        ("h1", &map.h1),
+        ("h2", &map.h2),
+        ("h3", &map.h3),
+        ("h4", &map.h4),
+        ("body", &map.body),
+        ("quote", &map.quote),
+        ("caption", &map.caption),
+    ] {
+        let aliases = map.role_aliases.as_ref().and_then(|m| m.get(role));
+        for id in primary.iter().chain(aliases.into_iter().flatten()) {
+            if id.trim().is_empty() {
+                continue;
+            }
+            let roles = by_style.entry(id).or_default();
+            if !roles.contains(&role) {
+                roles.push(role);
+            }
+        }
+    }
+    by_style
+        .into_iter()
+        .filter_map(|(id, roles)| {
+            let role = match roles.as_slice() {
+                [only] => *only,
+                _ => {
+                    let owner = map
+                        .primary_content_owners
+                        .as_ref()?
+                        .get(&format!("para:{id}"))?;
+                    roles.into_iter().find(|role| *role == owner)?
+                }
+            };
+            Some((id, role))
+        })
+        .collect()
+}
 
 pub(super) fn infer_roles(paragraphs: &[&ParsedParagraph]) -> RoleInferenceOutput {
     let active_paras: Vec<&ParsedParagraph> = paragraphs

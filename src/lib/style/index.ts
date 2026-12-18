@@ -40,10 +40,3 @@ export {
   specToCss,
   type HeadingDisplayMap,
 } from "./cssMapper";
-export {
-  CANONICAL_CLAIM_ROLES,
-  applyStyleClaim,
-  planStyleClaim,
-  validateStyleClaimSubmission,
-  type CanonicalClaimRole,
-} from "./claimPlan";

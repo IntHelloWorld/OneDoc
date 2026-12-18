@@ -32,6 +32,7 @@ export interface StudioModeBConfirmModalProps {
   initialName: string;
   description: string;
   category: string;
+  baseProfile?: StyleProfile;
   effectiveProfile: StyleProfile;
   roleMap?: DotxRoleMap;
   headingNumberingMode?: "native" | "suppress" | "none";
@@ -74,6 +75,7 @@ function StudioModeBConfirmModalBody({
   initialName,
   description,
   category,
+  baseProfile,
   effectiveProfile,
   roleMap,
   headingNumberingMode,
@@ -148,6 +150,7 @@ function StudioModeBConfirmModalBody({
         ...(description.trim() ? { description: description.trim() } : {}),
         category: saveAsNew ? "custom" : category || "custom",
         effectiveProfile,
+        ...(baseProfile ? { baseProfile } : {}),
         ...(roleMap ? { roleMap } : {}),
         ...(headingNumberingMode ? { headingNumberingMode } : {}),
         ...(headings.length > 0

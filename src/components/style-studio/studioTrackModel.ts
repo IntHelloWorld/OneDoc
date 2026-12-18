@@ -15,7 +15,7 @@ import type {
 } from "../../types/style";
 import type { ZoningSegment } from "./studioZoningModel";
 
-export const RAIL_EXPANDED_MIN_WIDTH = 1680;
+export const RAIL_EXPANDED_MIN_WIDTH = 1420;
 
 export type StudioZoneKind = "fixed" | "body" | "excluded";
 
@@ -37,7 +37,6 @@ export interface StudioTrackClipItem {
   startPage: number;
   endPage: number;
   pageSpan: number;
-  heightPx: number;
   range?: BodyChildRange;
   anchorBlockId?: string;
   containsToc?: boolean;
@@ -52,7 +51,6 @@ export interface StudioTrackClipItem {
   canSplit?: boolean;
   manualSplit?: boolean;
   markedCount: number;
-  pendingCount: number;
   subHeadings: StudioTrackSubHeading[];
   isSyntheticSaved?: boolean;
 }
@@ -68,7 +66,6 @@ export interface StudioHeaderFooterSectionSummary {
   headerFooterChanged?: boolean;
   changeSummary?: string;
   markedCount: number;
-  pendingCount: number;
   locked: boolean;
   anchorBlockId?: string;
   hfScopes?: HfSectionScope[];
@@ -79,8 +76,6 @@ export interface StudioTrackModel {
   sections: StudioHeaderFooterSectionSummary[];
   totalPages: number;
   totalMarkedCount: number;
-  totalPendingCount: number;
-  pageTicks: number[];
 }
 
 export function clipToActiveSegment(
@@ -186,10 +181,6 @@ export function expandSelectedClipSegmentIds(
   return out.length > 0 ? out : [...clipIds];
 }
 
-function clampClipHeight(pageSpan: number): number {
-  return Math.max(54, Math.min(168, 40 + pageSpan * 24));
-}
-
 function parsePartSectionNumber(part: string): number {
   const m = part.match(/(?:header|footer)(\d+)\.xml$/i);
   if (m) {
@@ -213,21 +204,18 @@ function resolveSectionIndicesForPart(
 
 function countFieldViewByZone(
   view: FixedZoneTextView | null | undefined,
-  dismissedCandidateIds?: ReadonlySet<string>
 ) {
   const counts = {
     prefixMarked: 0,
-    prefixPending: 0,
     suffixMarked: 0,
-    suffixPending: 0,
-    headerBySection: new Map<number, { marked: number; pending: number }>(),
+    headerBySection: new Map<number, { marked: number }>(),
   };
   if (!view) return counts;
 
   const ensureSec = (sec: number) => {
     let cur = counts.headerBySection.get(sec);
     if (!cur) {
-      cur = { marked: 0, pending: 0 };
+      cur = { marked: 0 };
       counts.headerBySection.set(sec, cur);
     }
     return cur;
@@ -247,44 +235,7 @@ function countFieldViewByZone(
     }
   }
 
-  for (const cand of view.candidates) {
-    if (dismissedCandidateIds?.has(cand.candidateId)) continue;
-    if (cand.zone === "prefix") {
-      counts.prefixPending += 1;
-    } else if (cand.zone === "suffix") {
-      counts.suffixPending += 1;
-    } else {
-      for (const sec of resolveSectionIndicesForPart(cand.part, view.hfScopes)) {
-        ensureSec(sec).pending += 1;
-      }
-    }
-  }
-
   return counts;
-}
-
-function classifyReportGroupZone(
-  group: DocxBodyGroup,
-  styleOnly: boolean,
-  selectedRange: BodyChildRange | null,
-  isTocIncluded: (r: BodyChildRange) => boolean
-): StudioZoneKind {
-  if (styleOnly) {
-    return "excluded";
-  }
-  if (group.kind === "toc" && !isTocIncluded(group.range)) {
-    return "excluded";
-  }
-  if (!selectedRange) {
-    return "body";
-  }
-  if (
-    group.range.endChildIdxExclusive <= selectedRange.startChildIdx ||
-    group.range.startChildIdx >= selectedRange.endChildIdxExclusive
-  ) {
-    return "fixed";
-  }
-  return "body";
 }
 
 function resolveGroupStartPages(
@@ -365,7 +316,7 @@ function buildSectionSummariesFromReport(
   const result: StudioHeaderFooterSectionSummary[] = [];
 
   for (let sIdx = 1; sIdx <= sectionCount; sIdx++) {
-    const counts = fieldCounts.headerBySection.get(sIdx) ?? { marked: 0, pending: 0 };
+    const counts = fieldCounts.headerBySection.get(sIdx) ?? { marked: 0 };
     const meta = sectionMeta.get(sIdx);
     const secScopes = hfScopes?.filter((s) => s.sectionIndex === sIdx) ?? [];
     const secHeaderScopes = secScopes.filter((s) => s.zone === "header");
@@ -402,7 +353,6 @@ function buildSectionSummariesFromReport(
       headerFooterChanged: meta?.headerFooterChanged,
       changeSummary: meta?.changeSummary,
       markedCount: counts.marked,
-      pendingCount: counts.pending,
       locked,
       anchorBlockId: primaryScope?.anchorBlockId ?? sectionAnchors.get(sIdx),
       hfScopes: secScopes.length > 0 ? secScopes : undefined,
@@ -414,13 +364,10 @@ function buildSectionSummariesFromReport(
 export function buildStudioTrackModel(params: {
   report: DocxBodyStructureReport | null;
   styleOnly: boolean;
-  selectedRange: BodyChildRange | null;
-  isTocIncluded: (range: BodyChildRange) => boolean;
-  segments?: readonly ZoningSegment[];
+  segments: readonly ZoningSegment[];
   leftLayoutMap?: LayoutMap | null;
   leftPages?: number;
   fixedZoneView?: FixedZoneTextView | null;
-  dismissedCandidateIds?: ReadonlySet<string>;
   headerFooter: HeaderFooterConfig;
   headerFooterLock?: TemplateHeaderFooterLockInfo;
   matchedTemplate?: DotxTemplateEntry | null;
@@ -429,86 +376,23 @@ export function buildStudioTrackModel(params: {
   const {
     report,
     styleOnly,
-    selectedRange,
-    isTocIncluded,
     segments,
     leftLayoutMap,
     leftPages = 0,
     fixedZoneView,
-    dismissedCandidateIds,
     headerFooter,
     headerFooterLock,
     matchedTemplate,
     skeletonBlocks = [],
   } = params;
 
-  const fieldCounts = countFieldViewByZone(fixedZoneView, dismissedCandidateIds);
+  const fieldCounts = countFieldViewByZone(fixedZoneView);
 
-  if (report && (report.groups.length > 0 || (segments && segments.length > 0))) {
-    const sourceItems: Array<{
-      id: string;
-      title: string;
-      previewText: string;
-      kind: string;
-      zoneState: StudioZoneKind;
-      range: BodyChildRange;
-      anchorBlockId?: string;
-      headingLevel?: number;
-      containsToc: boolean;
-      hasSectionBreak: boolean;
-      sectionBreakAfter?: boolean;
-      pageNumberFormat?: string;
-      pageNumberRestart?: number;
-      headerFooterChanged?: boolean;
-      sectionChangeSummary?: string;
-      manualSplit?: boolean;
-      sectionIndex: number;
-    }> =
-      segments && segments.length > 0
-        ? segments.map((seg) => ({
-            id: seg.id,
-            title: seg.title,
-            previewText: seg.previewText,
-            kind: seg.kind,
-            zoneState: styleOnly ? "excluded" : seg.zoneState,
-            range: seg.range,
-            anchorBlockId: seg.anchorBlockId,
-            headingLevel: seg.headingLevel,
-            containsToc: seg.containsToc,
-            hasSectionBreak: seg.hasSectionBreak,
-            sectionBreakAfter: seg.sectionBreakAfter,
-            pageNumberFormat: seg.pageNumberFormat,
-            pageNumberRestart: seg.pageNumberRestart,
-            headerFooterChanged: seg.headerFooterChanged,
-            sectionChangeSummary: seg.sectionChangeSummary,
-            manualSplit: seg.manualSplit,
-            sectionIndex: seg.sectionIndex,
-          }))
-        : (() => {
-            let sec = 1;
-            return report.groups.map((group) => {
-              const curSec = group.sectionIndex ?? sec;
-              if (group.hasSectionBreak) sec = curSec + 1;
-              return {
-                id: group.groupId,
-                title: group.title,
-                previewText: group.previewText,
-                kind: group.kind,
-                zoneState: classifyReportGroupZone(group, styleOnly, selectedRange, isTocIncluded),
-                range: group.range,
-                anchorBlockId: group.anchorBlockId,
-                headingLevel: group.headingLevel,
-                containsToc: group.containsToc,
-                hasSectionBreak: group.hasSectionBreak,
-                sectionBreakAfter: group.sectionBreakAfter,
-                pageNumberFormat: group.pageNumberFormat,
-                pageNumberRestart: group.pageNumberRestart,
-                headerFooterChanged: group.headerFooterChanged,
-                sectionChangeSummary: group.sectionChangeSummary,
-                sectionIndex: curSec,
-              };
-            });
-          })();
+  if (report) {
+    const sourceItems = segments.map((segment) => ({
+      ...segment,
+      zoneState: styleOnly ? "excluded" as const : segment.zoneState,
+    }));
 
     const { startPages, totalPages } = resolveGroupStartPages(
       sourceItems,
@@ -535,7 +419,6 @@ export function buildStudioTrackModel(params: {
         startPage,
         endPage,
         pageSpan,
-        heightPx: clampClipHeight(pageSpan),
         range: item.range,
         anchorBlockId: item.anchorBlockId,
         containsToc: item.containsToc,
@@ -550,7 +433,6 @@ export function buildStudioTrackModel(params: {
         canSplit: item.range.endChildIdxExclusive - item.range.startChildIdx > 1,
         manualSplit: item.manualSplit,
         markedCount: 0,
-        pendingCount: 0,
         subHeadings: [],
       };
     });
@@ -588,7 +470,6 @@ export function buildStudioTrackModel(params: {
         };
         prev.endPage = Math.max(prev.endPage, clip.endPage);
         prev.pageSpan = Math.max(1, prev.endPage - prev.startPage + 1);
-        prev.heightPx = clampClipHeight(prev.pageSpan);
         prev.hasSectionBreak = clip.hasSectionBreak;
         prev.sectionBreakAfter = clip.sectionBreakAfter;
         prev.segmentIds = [...(prev.segmentIds ?? [prev.id]), clip.id];
@@ -607,19 +488,12 @@ export function buildStudioTrackModel(params: {
       }
     }
 
-    // Attribute fixed-zone marked/pending field counters
-    const firstFixed = mergedClips.find((c) => c.zoneState === "fixed");
-    const lastFixed = [...mergedClips]
-      .reverse()
-      .find((c) => c.zoneState === "fixed" && c.id !== firstFixed?.id);
-    if (firstFixed) {
-      firstFixed.markedCount =
-        fieldCounts.prefixMarked || report.fieldsSummary.totalCount;
-      firstFixed.pendingCount = fieldCounts.prefixPending;
-    }
-    if (lastFixed) {
-      lastFixed.markedCount = fieldCounts.suffixMarked;
-      lastFixed.pendingCount = fieldCounts.suffixPending;
+    const bodyIdx = mergedClips.findIndex((clip) => clip.zoneState === "body");
+    if (bodyIdx !== -1) {
+      const prefix = mergedClips.slice(0, bodyIdx).find((clip) => clip.zoneState === "fixed");
+      const suffix = mergedClips.slice(bodyIdx + 1).reverse().find((clip) => clip.zoneState === "fixed");
+      if (prefix) prefix.markedCount = fieldCounts.prefixMarked;
+      if (suffix) suffix.markedCount = fieldCounts.suffixMarked;
     }
 
     const sections = buildSectionSummariesFromReport(
@@ -631,27 +505,18 @@ export function buildStudioTrackModel(params: {
     );
     const totalMarkedCount =
       fixedZoneView ? fixedZoneView.fields.length : report.fieldsSummary.totalCount;
-    const totalPendingCount = fixedZoneView
-      ? fixedZoneView.candidates.filter((c) => !dismissedCandidateIds?.has(c.candidateId))
-          .length
-      : 0;
-    const pageTicks = Array.from({ length: totalPages }, (_, idx) => idx + 1);
-
     return {
       clips: mergedClips,
       sections,
       totalPages,
       totalMarkedCount,
-      totalPendingCount,
-      pageTicks,
     };
   }
 
-  // Fallback for edit_saved_template / browse_builtin without exemplar report
-  const hasPrefix = Boolean(
-    matchedTemplate?.slotMeta?.hasPrefix || matchedTemplate?.sourceKind === "external_dotx"
-  );
-  const hasSuffix = Boolean(matchedTemplate?.slotMeta?.hasSuffix);
+  // Only saved templates with explicit shell metadata have a known slot.
+  const slot = matchedTemplate?.slotMeta;
+  const hasPrefix = slot?.hasPrefix;
+  const hasSuffix = slot?.hasSuffix;
   const headingItems: StudioTrackSubHeading[] = skeletonBlocks
     .filter((b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading")
     .map((h) => ({ id: h.id, title: h.text, level: h.level, anchorBlockId: h.id }));
@@ -669,10 +534,7 @@ export function buildStudioTrackModel(params: {
       startPage: pageCursor,
       endPage: pageCursor,
       pageSpan: 1,
-      heightPx: clampClipHeight(1),
-      markedCount:
-        fieldCounts.prefixMarked || (matchedTemplate?.fields?.length ?? 0),
-      pendingCount: fieldCounts.prefixPending,
+      markedCount: fieldCounts.prefixMarked,
       hasSectionBreak: true,
       subHeadings: [],
       isSyntheticSaved: true,
@@ -680,26 +542,26 @@ export function buildStudioTrackModel(params: {
     pageCursor += 1;
   }
 
-  savedClips.push({
-    id: "saved-body-slot",
-    title: "正文插槽",
-    previewText:
-      headingItems.length > 0
-        ? `包含 ${headingItems.length} 个预设标题`
-        : "新建文档的可编辑正文区",
-    kind: "body_slot",
-    zoneState: "body",
-    sectionIndex: hasPrefix ? 2 : 1,
-    startPage: pageCursor,
-    endPage: pageCursor,
-    pageSpan: 1,
-    heightPx: clampClipHeight(2),
-    markedCount: 0,
-    pendingCount: 0,
-    hasSectionBreak: hasSuffix,
-    subHeadings: headingItems,
-    isSyntheticSaved: true,
-  });
+  if (slot) {
+    savedClips.push({
+      id: "saved-body-slot",
+      title: "正文插槽",
+      previewText:
+        headingItems.length > 0
+          ? `包含 ${headingItems.length} 个预设标题`
+          : "新建文档的可编辑正文区",
+      kind: "body_slot",
+      zoneState: "body",
+      sectionIndex: slot.slotSectionIndex,
+      startPage: pageCursor,
+      endPage: pageCursor,
+      pageSpan: 1,
+      markedCount: 0,
+      hasSectionBreak: hasSuffix,
+      subHeadings: headingItems,
+      isSyntheticSaved: true,
+    });
+  }
 
   if (hasSuffix) {
     pageCursor += 1;
@@ -713,9 +575,7 @@ export function buildStudioTrackModel(params: {
       startPage: pageCursor,
       endPage: pageCursor,
       pageSpan: 1,
-      heightPx: clampClipHeight(1),
       markedCount: fieldCounts.suffixMarked,
-      pendingCount: fieldCounts.suffixPending,
       subHeadings: [],
       isSyntheticSaved: true,
     });
@@ -723,7 +583,6 @@ export function buildStudioTrackModel(params: {
 
   const headerSecCounts = fieldCounts.headerBySection.get(1) ?? {
     marked: 0,
-    pending: 0,
   };
   const fallbackScopes = fixedZoneView?.hfScopes;
   const sections: StudioHeaderFooterSectionSummary[] =
@@ -734,7 +593,6 @@ export function buildStudioTrackModel(params: {
             const secScopes = fallbackScopes.filter((s) => s.sectionIndex === secIdx);
             const secCounts = fieldCounts.headerBySection.get(secIdx) ?? {
               marked: 0,
-              pending: 0,
             };
             const locked = secScopes.some((s) => s.locked);
             const primary = secScopes.find((s) => s.zone === "header") ?? secScopes[0];
@@ -751,7 +609,6 @@ export function buildStudioTrackModel(params: {
               hasHeader: secScopes.some((s) => s.zone === "header") || headerFooter.showHeader,
               hasFooter: secScopes.some((s) => s.zone === "footer") || headerFooter.showFooter,
               markedCount: secCounts.marked,
-              pendingCount: secCounts.pending,
               locked,
               anchorBlockId: primary?.anchorBlockId,
               hfScopes: secScopes,
@@ -771,7 +628,6 @@ export function buildStudioTrackModel(params: {
             hasHeader: headerFooter.showHeader,
             hasFooter: headerFooter.showFooter,
             markedCount: headerSecCounts.marked,
-            pendingCount: headerSecCounts.pending,
             locked: Boolean(headerFooterLock?.locked),
           },
         ];
@@ -783,10 +639,5 @@ export function buildStudioTrackModel(params: {
     totalPages,
     totalMarkedCount:
       fixedZoneView?.fields.length ?? matchedTemplate?.fields?.length ?? 0,
-    totalPendingCount: fixedZoneView
-      ? fixedZoneView.candidates.filter((c) => !dismissedCandidateIds?.has(c.candidateId))
-          .length
-      : 0,
-    pageTicks: Array.from({ length: totalPages }, (_, idx) => idx + 1),
   };
 }

@@ -117,7 +117,6 @@ const tauriMocks = vi.hoisted(() => ({
     readOnly: false,
     fields: [],
     paragraphs: [],
-    candidates: [],
     diagnostics: [],
   })),
   estimateStudioNetBudget: vi.fn(async () => ({
@@ -346,7 +345,6 @@ function makeNleReport(): DocxBodyStructureReport {
       corePropertyKeys: [],
       fields: [],
     },
-    recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 5 },
     warnings: [],
   };
 }
@@ -424,7 +422,7 @@ function seedLayoutMap() {
   });
 }
 
-describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
+describe("Manual single-body zoning, sections, TOC and style-only drafts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetModalStackForTests();
@@ -464,11 +462,10 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     });
     const { container } = render(<TemplateStudioOverlay />);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("studio-track-clip-g-cover")).toBeTruthy()
-    );
+    await screen.findByTestId("studio-track-clip-g-cover");
     expect(screen.queryByTestId("studio-cutter-mode-toggle")).toBeNull();
-    expect(container.textContent).not.toContain("·");
+    expect(container.textContent).toContain("尚未划分正文范围");
+    expect(screen.queryByTestId("studio-segment-focus-card")).toBeNull();
 
     const coverClip = screen.getByTestId("studio-track-clip-g-cover");
     const ackClip = screen.getByTestId("studio-track-clip-g-ack");
@@ -484,9 +481,12 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     const segControl = screen.getByTestId("studio-segment-zone-control");
     fireEvent.click(within(segControl).getByRole("button", { name: "剔除" }));
     expect(ackClip.getAttribute("data-zone-state")).toBe("excluded");
-    expect(
-      screen.getByTestId("studio-style-only-toggle").getAttribute("aria-pressed")
-    ).toBe("false");
+    expect(screen.getByTestId("studio-style-only-toggle").getAttribute("aria-pressed")).toBe("false");
+
+    // Author both endpoints explicitly; the prior exclusion survives assignment.
+    fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
+    expect(ackClip.getAttribute("data-zone-state")).toBe("excluded");
 
     // 3. Single continuous body guard blocks making cover=body when toc/ch1 gap sits between, or Ctrl non-adjacent batch
     fireEvent.click(within(coverClip).getByRole("button", { name: /封面页/ }));
@@ -523,6 +523,7 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     fireEvent.keyDown(window, { key: "1" });
     expect(ackClip.getAttribute("data-zone-state")).toBe("fixed");
 
+    fireEvent.click(screen.getByLabelText("搜索文档结构"));
     const searchInput = screen.getByTestId("studio-rail-search-input");
     fireEvent.keyDown(searchInput, { key: "3" });
     expect(ackClip.getAttribute("data-zone-state")).toBe("fixed");
@@ -569,6 +570,15 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     expect(screen.getByTestId("studio-a-sectpr-divider-2").textContent).toContain(
       "第 1 页重编页码"
     );
+
+    expect(screen.queryByTestId("studio-a-drag-handle-start")).toBeNull();
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByTestId("studio-track-clip-g-toc")).getByTitle(/点击定位片段/));
+    fireEvent.change(screen.getByTestId("studio-clip-zone-select-g-toc"), { target: { value: "excluded" } });
+    fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
+    fireEvent.click(screen.getByTestId("studio-refresh-preview"));
+    await screen.findByTestId("mock-pdf-od:nle-draft-1");
 
     // Hover split in Pane A at cut 3 splits g-ch1 into g-ch1 and g-ch1__split_3
     fireEvent.click(screen.getByTestId("studio-a-split-cut-3"));
@@ -618,7 +628,9 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
 
     fireEvent.mouseUp(window);
     expect(screen.queryByTestId("studio-a-drag-preview-line")).toBeNull();
-    // Pane B shows 正在更新 immediately while keeping /tmp/draft-v1.pdf rendered
+    // A drag commits once. Rendering waits for an explicit refresh.
+    expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(renderCountBeforeDrag);
+    fireEvent.click(screen.getByTestId("studio-refresh-preview"));
     expect(screen.getByTestId("studio-b-updating-indicator").textContent).toContain(
       "正在更新"
     );
@@ -656,6 +668,7 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     );
 
     // Exclude TOC again -> click in rail -> Pane B notice bar has 恢复片段 without altering notice text
+    fireEvent.click(within(screen.getByTestId("studio-track-clip-g-toc")).getByTitle(/点击定位片段/));
     fireEvent.change(screen.getByTestId("studio-clip-zone-select-g-toc"), {
       target: { value: "excluded" },
     });
@@ -685,24 +698,17 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     fireEvent.click(importChk);
     fireEvent.click(screen.getByTestId("studio-empty-exemplar-pick-btn"));
 
-    await waitFor(() =>
-      expect(screen.getByTestId("studio-track-clip-g-cover")).toBeTruthy()
-    );
-    expect(
-      screen.getByTestId("studio-topbar-style-only-btn").getAttribute("aria-pressed")
-    ).toBe("true");
+    await screen.findByTestId("studio-track-clip-g-cover");
+    expect((screen.getByTestId("studio-topbar-style-only-btn") as HTMLSelectElement).value).toBe("style");
     expect(screen.queryByTestId("studio-source-zoning-overlay")).toBeNull();
     expect(screen.getByTestId("studio-a-zoning-fallback-hint")).toBeTruthy();
 
     // Toggle StyleOnly OFF via TopBar and back ON via Inspector one-click CTA
-    fireEvent.click(screen.getByTestId("studio-topbar-style-only-btn"));
-    expect(
-      screen.getByTestId("studio-style-only-toggle").getAttribute("aria-pressed")
-    ).toBe("false");
+    fireEvent.change(screen.getByTestId("studio-topbar-style-only-btn"), { target: { value: "full" } });
+    fireEvent.click(within(screen.getByTestId("studio-track-clip-g-cover")).getByTitle(/点击定位片段/));
+    expect(screen.getByTestId("studio-style-only-toggle").getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByTestId("studio-inspector-style-only-btn"));
-    expect(
-      screen.getByTestId("studio-topbar-style-only-btn").getAttribute("aria-pressed")
-    ).toBe("true");
+    expect((screen.getByTestId("studio-topbar-style-only-btn") as HTMLSelectElement).value).toBe("style");
 
     // Closing compare source resets pendingStyleOnlyImport back to unchecked
     fireEvent.click(screen.getByRole("button", { name: "退出参考范文对照" }));
@@ -719,6 +725,10 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     const baseReport = makeNleReport();
     baseReport.cutBoundaries[4] = { cutIdx: 4, allowed: true, anchorBlockId: "odp5" };
     let z = createInitialZoningState(baseReport);
+    expect(deriveZoneSelection(z)).toBeUndefined();
+    z = assignSegmentsZoneState(z, ["g-toc"], "excluded").state;
+    expect(deriveZoneSelection(z)).toBeUndefined();
+    z = assignSegmentsZoneState(z, ["g-ch1"], "body").state;
     z = splitSegmentAtCut(z, 3).state;
     z = splitSegmentAtCut(z, 4).state; // body is now [2,3), [3,4), [4,5)
     const midExclude = assignSegmentsZoneState(z, ["g-ch1__split_3"], "excluded");
@@ -731,9 +741,11 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
       excludedRanges: [{ startChildIdx: 1, endChildIdxExclusive: 2 }],
     });
     // Edge exclusion & restore still work cleanly
-    const edgeExclude = assignSegmentsZoneState(z, ["g-ch1__split_4"], "excluded");
+    const edgeId = z.segments.find((seg) => seg.range.startChildIdx === 4)!.id;
+    const edgeExclude = assignSegmentsZoneState(z, [edgeId], "excluded");
     expect(edgeExclude.ok).toBe(true);
-    expect(restoreExcludedClip(edgeExclude.state, ["g-ch1__split_4"]).ok).toBe(true);
+    expect(deriveZoneSelection(edgeExclude.state)).toMatchObject({ endChildIdxExclusive: 4 });
+    expect(restoreExcludedClip(edgeExclude.state, [edgeId]).ok).toBe(true);
     expect(resolveDragCutPreview(baseReport, 7, 2, { minCut: 0, maxCut: 4 }).effectiveCutIdx).toBe(4);
     expect(resolveDragCutPreview(baseReport, 0, 5, { minCut: 3, maxCut: 7 }).effectiveCutIdx).toBe(3);
 
@@ -757,6 +769,8 @@ describe("E11-T02 Single-Body NLE Zoning, Sections, TOC & StyleOnly", () => {
     await waitFor(() =>
       expect(screen.getByTestId("studio-source-zoning-overlay")).toBeTruthy()
     );
+    fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     expect(screen.getByTestId("studio-a-sectpr-divider-1").textContent).toContain("跨复杂域不可拆");
     expect(screen.getByTestId("studio-a-snap-legal-1")).toBeTruthy();
 

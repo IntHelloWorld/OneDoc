@@ -1,16 +1,17 @@
 use super::doc_parser::parse_document_xml;
 use super::dotx_inspect::build_role_map_from_styles;
-use super::double_numbering::detect_double_heading_numbering_with_samples;
+use super::double_numbering::{detect_double_heading_numbering_with_samples, HeadingSamples};
 use super::header_footer::parse_settings_even_odd;
 use super::image_import::{classify_image, unsupported_ext_kind, ImageClassification};
 use super::numbering_parse::{parse_numbering_xml, ParsedNumberingDef};
 use super::outline::{ParsedBodyElement, ParsedParagraph, ParsedTable};
 use super::role_assign::infer_roles;
-use super::style_pool::assemble_exemplar_style_pool;
 use super::style_profile::{
     apply_section_and_hf_to_profile, finalize_heading_colors_and_primary, summarize_spec,
 };
-use super::style_resolve::{parsed_props_to_spec, resolve_style_by_name_and_id};
+use super::style_resolve::{
+    normalize_style_name, parsed_props_to_spec, resolve_style_by_name_and_id,
+};
 use super::styles_xml::{parse_styles_xml, ParsedStylesSheet};
 use super::table_infer::infer_table_styles;
 use super::theme::{parse_theme_xml, ThemeInfo};
@@ -232,7 +233,7 @@ pub fn analyze_docx_styles(
     );
 
     // 6. Apply primary section page size, margins, and headers/footers
-    let hf_info = apply_section_and_hf_to_profile(
+    apply_section_and_hf_to_profile(
         &mut pkg,
         &rels,
         &styles,
@@ -519,16 +520,8 @@ pub fn analyze_docx_styles(
         }
     }
 
-    let style_pool = assemble_exemplar_style_pool(
-        &styles,
-        &theme,
-        &paragraphs,
-        &inference,
-        inferred_table_info.as_ref(),
-        &hf_info,
-        &base_profile,
-    );
-
+    // Preserve the ordinary conversion diagnostic's dominant heading style per cluster.
+    let mut frequencies = HashMap::new();
     let mut heading_samples: HashMap<String, Vec<String>> = HashMap::new();
     for p in &paragraphs {
         let trimmed = p.text.trim();
@@ -538,6 +531,10 @@ pub fn analyze_docx_styles(
         if let Some(cid) = inference.para_to_cluster.get(&p.para_index) {
             if let Some(role) = inference.cluster_roles.get(cid) {
                 if matches!(role.as_str(), "h1" | "h2" | "h3" | "h4") {
+                    let vote = frequencies
+                        .entry((role, cid, p.p_style_id.as_deref()))
+                        .or_insert((0usize, p.para_index, p.p_style_name.as_deref()));
+                    vote.0 += 1;
                     heading_samples
                         .entry(role.clone())
                         .or_default()
@@ -548,22 +545,19 @@ pub fn analyze_docx_styles(
     }
 
     let mut dn_role_map = build_role_map_from_styles(&styles);
-    for slot in &style_pool.role_slots {
-        if let Some(ref primary_id) = slot.primary_source_style_id {
-            if let Some(card) = style_pool
-                .cards
-                .iter()
-                .find(|c| &c.source_style_id == primary_id)
-            {
-                if let Some(ref wid) = card.word_style_id {
-                    match slot.role.as_str() {
-                        "h1" => dn_role_map.h1 = Some(wid.clone()),
-                        "h2" => dn_role_map.h2 = Some(wid.clone()),
-                        "h3" => dn_role_map.h3 = Some(wid.clone()),
-                        "h4" => dn_role_map.h4 = Some(wid.clone()),
-                        _ => {}
-                    }
-                }
+    for (role, id) in [
+        ("h1", &mut dn_role_map.h1),
+        ("h2", &mut dn_role_map.h2),
+        ("h3", &mut dn_role_map.h3),
+        ("h4", &mut dn_role_map.h4),
+    ] {
+        if let Some(((_, _, Some(sid)), (_, _, name))) = frequencies
+            .iter()
+            .filter(|((candidate, _, _), _)| candidate.as_str() == role)
+            .max_by_key(|(_, (count, first, _))| (*count, std::cmp::Reverse(*first)))
+        {
+            if !is_default_body_style(sid, *name, styles.default_para_style_id.as_deref()) {
+                *id = Some((*sid).to_string());
             }
         }
     }
@@ -571,7 +565,7 @@ pub fn analyze_docx_styles(
         &styles,
         &numbering,
         &dn_role_map,
-        Some(&heading_samples),
+        Some(HeadingSamples::ByRole(&heading_samples)),
         Some(&base_profile.numbering),
     );
 
@@ -580,7 +574,20 @@ pub fn analyze_docx_styles(
         summary,
         clusters: inference.clusters,
         warnings,
-        style_pool: Some(style_pool),
         double_numbering: Some(double_numbering),
     })
+}
+
+fn is_default_body_style(
+    sid: &str,
+    sname: Option<&str>,
+    default_para_style_id: Option<&str>,
+) -> bool {
+    if default_para_style_id == Some(sid) {
+        return true;
+    }
+    let norm_sid = normalize_style_name(sid);
+    let norm_name = sname.map(normalize_style_name).unwrap_or_default();
+    matches!(norm_name.as_str(), "normal" | "正文" | "standard")
+        || matches!(norm_sid.as_str(), "normal" | "正文" | "standard")
 }

@@ -14,7 +14,6 @@ import type {
 import type { TemplateStudioMode } from "../../store/types";
 import {
   buildGlobalFieldsInventory,
-  paraKeyOf,
   resolvePaneATargetAnchor,
 } from "./fixedZoneSelectorModel";
 import type { PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
@@ -62,7 +61,7 @@ export interface UseStudioFixedZoneFieldsParams {
   sourceOdPath?: string | null;
   hasLibraryOwnership: boolean;
   isBuiltin: boolean;
-  onSessionShellRewritten?: () => void;
+  onSessionShellRewritten?: (ops: FixedZoneFieldRewriteOp[]) => void;
   onLibraryEntryUpdated?: () => Promise<void>;
 }
 
@@ -87,18 +86,6 @@ export function useStudioFixedZoneFields({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [altUnpairedMsg, setAltUnpairedMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [checkedCandidateIds, setCheckedCandidateIds] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [candidateKeys, setCandidateKeys] = useState<Record<string, string>>(
-    () => ({})
-  );
-  const [dismissedCandidateIds, setDismissedCandidateIds] = useState<
-    Set<string>
-  >(() => new Set());
-  const [confirmedFixedParaKeys, setConfirmedFixedParaKeys] = useState<
-    Set<string>
-  >(() => new Set());
   const [activeTargetHighlight, setActiveTargetHighlight] =
     useState<TargetHighlightState | null>(null);
   const [activeHfScopeFilter, setActiveHfScopeFilter] =
@@ -114,7 +101,10 @@ export function useStudioFixedZoneFields({
     const trimmedTpl = templateId?.trim() || undefined;
     const trimmedOd = sourceOdPath?.trim() || undefined;
 
-    if (studioMode === "create_from_word" || Boolean(trimmedSession)) {
+    if ((trimmedSource || trimmedSession) && !zoneSelection) {
+      return { mode: "none" as const, hasLibraryNotice: false, inspectReq: null };
+    }
+    if (studioMode === "create_from_word" || trimmedSource || trimmedSession) {
       if (trimmedSession) {
         return {
           mode: "session" as const,
@@ -187,27 +177,6 @@ export function useStudioFixedZoneFields({
     isBuiltin,
   ]);
 
-  const seedFromView = useCallback((nextView: FixedZoneTextView) => {
-    setView(nextView);
-    // Candidates MUST always default unchecked (`defaultSelected: false`).
-    setCheckedCandidateIds(new Set());
-    const nextKeys: Record<string, string> = {};
-    const validCandIds = new Set<string>();
-    for (const cand of nextView.candidates) {
-      nextKeys[cand.candidateId] = cand.suggestedKey;
-      validCandIds.add(cand.candidateId);
-    }
-    setCandidateKeys(nextKeys);
-    setDismissedCandidateIds((prev) => {
-      if (prev.size === 0) return prev;
-      const retained = new Set<string>();
-      for (const id of prev) {
-        if (validCandIds.has(id)) retained.add(id);
-      }
-      return retained;
-    });
-  }, []);
-
   const targetResetKey = useMemo(() => {
     const req: FixedZoneTextViewRequest | null = targetDescriptor.inspectReq;
     if (!req) return targetDescriptor.mode;
@@ -231,10 +200,6 @@ export function useStudioFixedZoneFields({
     setErrorMsg(null);
     setAltUnpairedMsg(null);
     setStatusMsg(null);
-    setCheckedCandidateIds(new Set());
-    setCandidateKeys({});
-    setDismissedCandidateIds(new Set());
-    setConfirmedFixedParaKeys(new Set());
     setActiveTargetHighlight(null);
     setActiveHfScopeFilter(null);
     setGlobalInventoryOpen(false);
@@ -253,7 +218,7 @@ export function useStudioFixedZoneFields({
     try {
       const next = await inspectFixedZoneTextView(targetDescriptor.inspectReq);
       if (seq !== reqSeqRef.current) return;
-      seedFromView(next);
+      setView(next);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -262,7 +227,7 @@ export function useStudioFixedZoneFields({
         setLoading(false);
       }
     }
-  }, [targetDescriptor.inspectReq, seedFromView]);
+  }, [targetDescriptor.inspectReq, setView]);
 
   const inspectKey = useMemo(
     () =>
@@ -276,19 +241,6 @@ export function useStudioFixedZoneFields({
     if (!active) return;
     void reloadView();
   }, [active, inspectKey, reloadView]);
-
-  const toggleCandidate = useCallback((candidateId: string) => {
-    setCheckedCandidateIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(candidateId)) next.delete(candidateId);
-      else next.add(candidateId);
-      return next;
-    });
-  }, []);
-
-  const setCandidateKey = useCallback((candidateId: string, nextKey: string) => {
-    setCandidateKeys((prev) => ({ ...prev, [candidateId]: nextKey }));
-  }, []);
 
   const submitRewriteOps = useCallback(
     async (ops: FixedZoneFieldRewriteOp[]): Promise<boolean> => {
@@ -332,21 +284,24 @@ export function useStudioFixedZoneFields({
         return false;
       }
 
+      const target = prevTargetResetKeyRef.current;
       setApplying(true);
       setErrorMsg(null);
       setAltUnpairedMsg(null);
       setStatusMsg(null);
       try {
         const report = await applyFixedZoneFieldRewrites(req);
-        seedFromView(report.view);
+        if (target !== prevTargetResetKeyRef.current) return false;
+        setView(report.view);
         setStatusMsg(`已将 ${report.rewrittenCount} 处固定区空白改写为字段占位符`);
         if (report.targetKind === "studio_session") {
-          onSessionShellRewritten?.();
+          onSessionShellRewritten?.(ops);
         } else if (report.targetKind === "library_template") {
           await onLibraryEntryUpdated?.();
         }
         return true;
       } catch (err) {
+        if (target !== prevTargetResetKeyRef.current) return false;
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("[ALT_CONTENT_UNPAIRED]")) {
           setAltUnpairedMsg(msg.replace("[ALT_CONTENT_UNPAIRED]", "").trim());
@@ -369,88 +324,16 @@ export function useStudioFixedZoneFields({
       view?.templateRevision,
       view?.readOnlyReason,
       expectedRevision,
-      seedFromView,
+      setView,
       onSessionShellRewritten,
       onLibraryEntryUpdated,
     ]
   );
 
-  const activeCandidates = useMemo(
-    () =>
-      (view?.candidates ?? []).filter(
-        (c) => !dismissedCandidateIds.has(c.candidateId)
-      ),
-    [view, dismissedCandidateIds]
-  );
 
   const globalFields = useMemo(
     () => buildGlobalFieldsInventory(view),
     [view]
-  );
-
-  const dismissCandidate = useCallback((candidateId: string) => {
-    setDismissedCandidateIds((prev) => {
-      const next = new Set(prev);
-      next.add(candidateId);
-      return next;
-    });
-    setCheckedCandidateIds((prev) => {
-      if (!prev.has(candidateId)) return prev;
-      const next = new Set(prev);
-      next.delete(candidateId);
-      return next;
-    });
-  }, []);
-
-  const confirmParagraphFixed = useCallback(
-    (part: string, paraIndex: number) => {
-      const matchingIds = (view?.candidates ?? [])
-        .filter((c) => c.part === part && c.paraIndex === paraIndex)
-        .map((c) => c.candidateId);
-      if (matchingIds.length > 0) {
-        setDismissedCandidateIds((prev) => {
-          const next = new Set(prev);
-          for (const id of matchingIds) next.add(id);
-          return next;
-        });
-        setCheckedCandidateIds((prev) => {
-          const next = new Set(prev);
-          for (const id of matchingIds) next.delete(id);
-          return next;
-        });
-      }
-      setConfirmedFixedParaKeys((prev) => {
-        const next = new Set(prev);
-        next.add(paraKeyOf(part, paraIndex));
-        return next;
-      });
-    },
-    [view]
-  );
-
-  const applySingleCandidate = useCallback(
-    async (candidateId: string, overrideKey?: string) => {
-      if (!view) return false;
-      const cand = view.candidates.find((c) => c.candidateId === candidateId);
-      if (!cand || !cand.canAutoRewrite) return false;
-      const keyToUse = (
-        overrideKey ??
-        candidateKeys[cand.candidateId] ??
-        cand.suggestedKey
-      ).trim();
-      return submitRewriteOps([
-        {
-          part: cand.part,
-          paraIndex: cand.paraIndex,
-          charStart: cand.charStart,
-          charEnd: cand.charEnd,
-          occurrenceIndex: cand.occurrenceIndex,
-          expectedSelectedText: cand.matchedText,
-          fieldKey: keyToUse,
-        },
-      ]);
-    },
-    [view, candidateKeys, submitRewriteOps]
   );
 
   const focusTargetParagraph = useCallback(
@@ -495,7 +378,6 @@ export function useStudioFixedZoneFields({
           hasHeader: res.zone === "header",
           hasFooter: res.zone === "footer",
           markedCount: 0,
-          pendingCount: 0,
           locked: res.scope?.locked ?? false,
           anchorBlockId: res.scope?.anchorBlockId,
           hfScopes: res.scope ? [res.scope] : undefined,
@@ -532,11 +414,9 @@ export function useStudioFixedZoneFields({
             startPage: 1,
             endPage: 1,
             pageSpan: 1,
-            heightPx: 60,
             range: seg.range,
             anchorBlockId: seg.anchorBlockId,
             markedCount: 0,
-            pendingCount: 0,
             subHeadings: [],
           })
         );
@@ -545,30 +425,6 @@ export function useStudioFixedZoneFields({
     [view, focusHfScope, focusTargetParagraph]
   );
 
-  const applyCheckedCandidates = useCallback(async () => {
-    if (!view) return false;
-    const ops: FixedZoneFieldRewriteOp[] = [];
-    for (const cand of activeCandidates) {
-      if (!checkedCandidateIds.has(cand.candidateId)) continue;
-      if (!cand.canAutoRewrite) continue;
-      const chosenKey = (candidateKeys[cand.candidateId] ?? cand.suggestedKey).trim();
-      ops.push({
-        part: cand.part,
-        paraIndex: cand.paraIndex,
-        charStart: cand.charStart,
-        charEnd: cand.charEnd,
-        occurrenceIndex: cand.occurrenceIndex,
-        expectedSelectedText: cand.matchedText,
-        fieldKey: chosenKey,
-      });
-    }
-    if (ops.length === 0) {
-      setErrorMsg("请先勾选至少一条可自动改写的候选空白");
-      return false;
-    }
-    return submitRewriteOps(ops);
-  }, [view, activeCandidates, checkedCandidateIds, candidateKeys, submitRewriteOps]);
-
   return {
     view,
     loading,
@@ -576,14 +432,8 @@ export function useStudioFixedZoneFields({
     errorMsg,
     altUnpairedMsg,
     statusMsg,
-    checkedCandidateIds,
-    candidateKeys,
-    activeCandidates,
-    dismissedCandidateIds,
-    confirmedFixedParaKeys,
     globalFields,
     markedCount: view?.fields.length ?? 0,
-    pendingCount: activeCandidates.length,
     activeTargetHighlight,
     activeHfScopeFilter,
     globalInventoryOpen,
@@ -592,12 +442,6 @@ export function useStudioFixedZoneFields({
     showOwnedLibraryHint: targetDescriptor.hasLibraryNotice,
     ownedLibraryTemplateName: templateName,
     reloadView,
-    toggleCandidate,
-    setCandidateKey,
-    dismissCandidate,
-    confirmParagraphFixed,
-    applySingleCandidate,
-    applyCheckedCandidates,
     applyManualSelection: submitRewriteOps,
     focusTargetParagraph,
     focusHfScope,

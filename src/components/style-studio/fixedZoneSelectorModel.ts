@@ -1,12 +1,11 @@
 import type { PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
 import type {
-  FixedZoneFieldCandidate,
   FixedZoneParaItem,
   FixedZoneTextView,
   HfSectionScope,
 } from "../../types/style";
 
-export type FixedZoneParaSegKind = "locked" | "tagged" | "candidate" | "fixedLiteral";
+export type FixedZoneParaSegKind = "locked" | "tagged" | "fixedLiteral";
 
 export interface FixedZoneParaSeg {
   key: string;
@@ -16,7 +15,6 @@ export interface FixedZoneParaSeg {
   kind: FixedZoneParaSegKind;
   badgeLabel?: string;
   fieldKey?: string;
-  candidate?: FixedZoneFieldCandidate;
 }
 
 export interface FieldOccurrenceLocation {
@@ -78,8 +76,6 @@ export function paraKeyOf(part: string, paraIndex: number): string {
 
 export function buildParaSegments(
   para: FixedZoneParaItem,
-  paraCandidates: readonly FixedZoneFieldCandidate[],
-  dismissedCandidateIds?: ReadonlySet<string>
 ): FixedZoneParaSeg[] {
   const chars = Array.from(para.text);
   const total = chars.length;
@@ -88,10 +84,9 @@ export function buildParaSegments(
     priority: number;
     start: number;
     end: number;
-    kind: "locked" | "tagged" | "candidate";
+    kind: "locked" | "tagged";
     label: string;
     fieldKey?: string;
-    candidate?: FixedZoneFieldCandidate;
   };
   const markers: Marker[] = [];
 
@@ -113,19 +108,6 @@ export function buildParaSegments(
       kind: "tagged",
       label: tok.fieldKey,
       fieldKey: tok.fieldKey,
-    });
-  }
-
-  for (const cand of paraCandidates) {
-    if (dismissedCandidateIds?.has(cand.candidateId)) continue;
-    if (cand.part !== para.part || cand.paraIndex !== para.paraIndex) continue;
-    markers.push({
-      priority: 2,
-      start: cand.charStart,
-      end: cand.charEnd,
-      kind: "candidate",
-      label: cand.suggestedKey,
-      candidate: cand,
     });
   }
 
@@ -162,7 +144,6 @@ export function buildParaSegments(
         kind: m.kind,
         badgeLabel: m.label,
         fieldKey: m.fieldKey,
-        candidate: m.candidate,
       });
       cursor = clampedEnd;
     }

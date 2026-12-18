@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import {
   UI_BTN_DANGER_CLS,
@@ -5,17 +6,35 @@ import {
 } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 
+/** Keep the non-destructive action first for keyboard users, then return to the
+ * invoking control if it is still present after the dialog closes. */
+export function useStudioConfirmationFocus(open: boolean) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = document.activeElement;
+    cancel.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [open]);
+  return cancel;
+}
+
 export interface StudioUnsavedExitDialogProps {
   open: boolean;
+  switching?: "template" | "reference" | "window";
   onContinueEditing: () => void;
   onDiscardAndExit: () => void;
 }
 
 export function StudioUnsavedExitDialog({
   open,
+  switching,
   onContinueEditing,
   onDiscardAndExit,
 }: StudioUnsavedExitDialogProps) {
+  const cancelRef = useStudioConfirmationFocus(open);
   if (!open) return null;
 
   return (
@@ -40,7 +59,12 @@ export function StudioUnsavedExitDialog({
               模板草稿有未保存修改
             </h2>
             <p className="text-xs text-[#475569] mt-1 leading-relaxed">
-              现在返回工作区将丢弃模板工作室中的未提交调整，不会改动工作区现有文档。
+              {switching === "window" ? "关闭 OneDoc 将丢弃本次模板草稿的未保存修改。"
+                : switching === "reference"
+                ? "更改参考范文会清除当前范文的正文范围、排除项和填写项调整。手动设置的样式会保留。"
+                : switching === "template"
+                  ? "切换后将放弃当前草稿的修改。工作区文档会保持原样。"
+                  : "现在返回工作区将丢弃模板工作室中的未提交调整，不会改动工作区现有文档。"}
             </p>
           </div>
         </div>
@@ -57,6 +81,7 @@ export function StudioUnsavedExitDialog({
       <div className="px-5 py-3.5 bg-[#FAFBFC] flex items-center justify-end gap-2">
         <button
           type="button"
+          ref={cancelRef}
           onClick={onContinueEditing}
           className={UI_BTN_SECONDARY_CLS}
         >
@@ -67,7 +92,9 @@ export function StudioUnsavedExitDialog({
           onClick={onDiscardAndExit}
           className={UI_BTN_DANGER_CLS}
         >
-          放弃修改并返回工作区
+          {switching === "window" ? "放弃修改并关闭窗口"
+            : switching === "reference" ? "继续更改参考范文"
+            : switching === "template" ? "放弃修改并切换" : "放弃修改并返回工作区"}
         </button>
       </div>
     </ModalDialog>

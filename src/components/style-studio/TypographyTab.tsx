@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ColorPickerField } from "../common/ColorPickerField";
 import {
@@ -12,8 +11,6 @@ import {
   COMMON_ZH_FONTS,
 } from "../../presets/stylePresets";
 import type {
-  DotxRoleMap,
-  ExemplarStylePool,
   StyleProfile,
   TextStyleSpec,
 } from "../../types/style";
@@ -23,150 +20,16 @@ export interface TypographyTabProps {
   draft: StyleProfile;
   role: TypographyRole;
   templateColors: string[];
-  exemplarStylePool?: ExemplarStylePool;
-  draftRoleMap?: DotxRoleMap;
   onRoleChange: (next: TypographyRole) => void;
   onUpdateSpec: (patch: Partial<TextStyleSpec>) => void;
-  onQuickClaimRoleSource?: (
-    claimRole: string,
-    sourceStyleId: string | null
-  ) => void;
-}
-
-export function toClaimRoleKey(role: TypographyRole): string {
-  return role === "tableCell" ? "tableBody" : role;
-}
-
-export function resolveRoleSourceLabel(
-  claimRole: string,
-  pool?: ExemplarStylePool,
-  draftRoleMap?: DotxRoleMap
-): string {
-  if (pool) {
-    const slot = pool.roleSlots.find((s) => s.role === claimRole);
-    if (slot?.primarySourceStyleId) {
-      const card = pool.cards.find(
-        (c) => c.sourceStyleId === slot.primarySourceStyleId
-      );
-      if (card) {
-        return slot.assignedSourceStyleIds.length > 1
-          ? `${card.displayName} 等${slot.assignedSourceStyleIds.length}项`
-          : card.displayName;
-      }
-    }
-  }
-  const mappedId = draftRoleMap?.[claimRole as keyof DotxRoleMap];
-  if (typeof mappedId === "string" && mappedId.trim()) {
-    const card = pool?.cards.find(
-      (c) => c.wordStyleId === mappedId || c.sourceStyleId === mappedId
-    );
-    return card?.displayName ?? mappedId;
-  }
-  return "模板预设";
-}
-
-interface RoleQuickClaimPopoverProps {
-  claimRole: string;
-  roleTestKey: string;
-  pool?: ExemplarStylePool;
-  draftRoleMap?: DotxRoleMap;
-  onQuickClaim?: (claimRole: string, sourceStyleId: string | null) => void;
-}
-
-export function RoleQuickClaimTrigger({
-  claimRole,
-  roleTestKey,
-  pool,
-  draftRoleMap,
-  onQuickClaim,
-}: RoleQuickClaimPopoverProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const sourceLabel = resolveRoleSourceLabel(claimRole, pool, draftRoleMap);
-  const hasPool = Boolean(pool && pool.cards.length > 0 && onQuickClaim);
-
-  useEffect(() => {
-    if (!menuOpen || typeof document === "undefined") return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current?.contains(e.target as Node)) return;
-      setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [menuOpen]);
-
-  return (
-    <div ref={containerRef} className="relative shrink-0">
-      <button
-        type="button"
-        data-testid={`studio-role-claim-${roleTestKey}`}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={() => setMenuOpen((v) => !v)}
-        className="inline-flex items-center gap-0.5 text-[10.5px] text-[#2563EB] hover:underline cursor-pointer whitespace-nowrap"
-      >
-        <span className="truncate max-w-[104px]">来源：{sourceLabel}</span>
-        <span>▾</span>
-      </button>
-
-      {menuOpen ? (
-        <div
-          role="menu"
-          data-testid={`studio-role-claim-menu-${roleTestKey}`}
-          className="absolute right-0 top-full mt-1 z-30 w-48 max-h-56 overflow-y-auto rounded-lg border border-[rgba(15,23,42,0.12)] bg-white shadow-lg p-1 space-y-0.5 text-left"
-        >
-          {hasPool && pool ? (
-            <>
-              {pool.cards.map((card) => (
-                <button
-                  key={card.sourceStyleId}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onQuickClaim?.(claimRole, card.sourceStyleId);
-                    setMenuOpen(false);
-                  }}
-                  className="w-full px-2 py-1.5 rounded text-[11px] text-[#0F172A] hover:bg-[#EFF6FF] flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span className="truncate">{card.displayName}</span>
-                  <span className="font-mono text-[10px] text-[#64748B] shrink-0">
-                    {card.previewSpec.sizePt}pt
-                  </span>
-                </button>
-              ))}
-              <div className="my-0.5 h-px bg-[rgba(15,23,42,0.08)]" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onQuickClaim?.(claimRole, null);
-                  setMenuOpen(false);
-                }}
-                className="w-full px-2 py-1.5 rounded text-[11px] text-[#475569] hover:bg-[#F1F5F9] text-left cursor-pointer"
-              >
-                沿用模板预设
-              </button>
-            </>
-          ) : (
-            <div className="px-2 py-1.5 text-[10.5px] text-[#64748B]">
-              挂接或导入参考范文后可就地认领范文样式
-            </div>
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 export function TypographyTab({
   draft,
   role,
   templateColors,
-  exemplarStylePool,
-  draftRoleMap,
   onRoleChange,
   onUpdateSpec,
-  onQuickClaimRoleSource,
 }: TypographyTabProps) {
   const activeRoleSpec = draft.typography[role];
   const isPtLineSpacing =
@@ -178,7 +41,6 @@ export function TypographyTab({
       {ROLE_LABELS.map((r) => {
         const spec = draft.typography[r.key];
         const active = role === r.key;
-        const claimRole = toClaimRoleKey(r.key);
 
         if (!active) {
           return (
@@ -207,13 +69,6 @@ export function TypographyTab({
                   {spec.sizePt}pt{spec.bold ? " 加粗" : ""}
                 </span>
               </button>
-              <RoleQuickClaimTrigger
-                claimRole={claimRole}
-                roleTestKey={r.key}
-                pool={exemplarStylePool}
-                draftRoleMap={draftRoleMap}
-                onQuickClaim={onQuickClaimRoleSource}
-              />
             </div>
           );
         }
@@ -239,13 +94,6 @@ export function TypographyTab({
                   {r.short}
                 </span>
               </button>
-              <RoleQuickClaimTrigger
-                claimRole={claimRole}
-                roleTestKey={r.key}
-                pool={exemplarStylePool}
-                draftRoleMap={draftRoleMap}
-                onQuickClaim={onQuickClaimRoleSource}
-              />
             </div>
 
             {/* Fonts + Bold/Italic */}
@@ -255,6 +103,7 @@ export function TypographyTab({
                   中文字体
                 </label>
                 <input
+                  aria-label="中文字体"
                   list="zh-fonts-list"
                   value={activeRoleSpec.fontZh}
                   onChange={(e) => onUpdateSpec({ fontZh: e.target.value })}
@@ -271,6 +120,7 @@ export function TypographyTab({
                   西文 / 数字字体
                 </label>
                 <input
+                  aria-label="西文或数字字体"
                   list="en-fonts-list"
                   value={activeRoleSpec.fontEn}
                   onChange={(e) => onUpdateSpec({ fontEn: e.target.value })}

@@ -2,11 +2,10 @@ import { AlertTriangle } from "lucide-react";
 import type { DotxTemplateEntry } from "../../types/style";
 import {
   UI_BTN_COBALT_CLS,
-  UI_BTN_GHOST_CLS,
   UI_BTN_SECONDARY_CLS,
 } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
-import { buildDoubleNumberingComparisonTokens } from "./studioClaimModel";
+import { buildDoubleNumberingComparisonTokens } from "./useStudioNumberingSafety";
 
 export type DotxDoubleNumberingEntryLike = Pick<
   DotxTemplateEntry,
@@ -18,7 +17,6 @@ export interface DotxDoubleNumberingDialogProps {
   pendingActionLabel?: string;
   onCancel: () => void;
   onChoose: (templateId: string, mode: "native" | "suppress") => void;
-  onInspectBatchClaim?: () => void;
 }
 
 export function DotxDoubleNumberingDialog({
@@ -26,7 +24,6 @@ export function DotxDoubleNumberingDialog({
   pendingActionLabel,
   onCancel,
   onChoose,
-  onInspectBatchClaim,
 }: DotxDoubleNumberingDialogProps) {
   const report = entry?.doubleNumbering;
   if (!entry || !report?.hasNativeHeadingNumbering) return null;
@@ -138,20 +135,7 @@ export function DotxDoubleNumberingDialog({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-          {onInspectBatchClaim ? (
-            <button
-              type="button"
-              data-testid="double-numbering-inspect-claim-btn"
-              onClick={onInspectBatchClaim}
-              className={UI_BTN_GHOST_CLS}
-            >
-              打开批量认领检查
-            </button>
-          ) : (
-            <span />
-          )}
-
+        <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"

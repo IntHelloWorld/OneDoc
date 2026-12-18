@@ -11,7 +11,6 @@ pub mod edit_copy;
 pub mod field_anchors;
 pub mod field_markers;
 pub mod field_rewriter;
-pub mod fixed_zone_candidates;
 pub mod fixed_zone_para;
 pub mod fixed_zone_view;
 pub mod fixed_zone_walk;

@@ -128,22 +128,6 @@ pub(crate) fn split_open_inner_close(raw_el: &str) -> Option<(&str, &str, &str)>
     ))
 }
 
-pub(crate) fn is_synthetic_locked_text(text: &str) -> bool {
-    matches!(
-        text,
-        "[复杂域]"
-            | "[跨段域]"
-            | "[域]"
-            | "[域标记]"
-            | "[超链接]"
-            | "[内容控件]"
-            | "[文本框/图形]"
-            | "[图形]"
-            | "[内嵌对象]"
-            | "[非文本]"
-    )
-}
-
 fn format_field_label(instr: &str) -> String {
     match parse_field_instruction(instr) {
         Some((cmd, Some(arg))) => format!("{cmd}: {arg}"),

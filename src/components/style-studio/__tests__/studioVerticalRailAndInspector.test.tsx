@@ -111,7 +111,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocxBodyStructureReport, StudioDraftSessionInfo } from "../../../types/studioCompare";
-import type { DotxTemplateEntry, ExemplarStylePool, FixedZoneTextView } from "../../../types/style";
+import type { DotxTemplateEntry, FixedZoneTextView } from "../../../types/style";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
@@ -137,12 +137,13 @@ function makeRichReport(): DocxBodyStructureReport {
       { cutIdx: 0, allowed: true, anchorBlockId: "odp1" },
       { cutIdx: 1, allowed: true, anchorBlockId: "odp2" },
       { cutIdx: 2, allowed: true, anchorBlockId: "odp3" },
+      { cutIdx: 3, allowed: true },
+      { cutIdx: 4, allowed: true },
       { cutIdx: 5, allowed: true, anchorBlockId: "odp5" },
       { cutIdx: 6, allowed: true },
     ],
     tocNotices: [{ code: "StaleToc", message: "检测到 Word 原文包含目录域 (TOC)。", range: { startChildIdx: 1, endChildIdxExclusive: 2 }, anchorBlockId: "odp2" }],
     fieldsSummary: { totalCount: 2, placeholderKeys: ["dept"], docpropertyKeys: ["author"], corePropertyKeys: [], fields: [] },
-    recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 6 },
     warnings: [],
   };
 }
@@ -163,62 +164,12 @@ function makeFixedZoneView(): FixedZoneTextView {
         existingTokens: [{ charStart: 5, charEnd: 13, rawToken: "{{dept}}", fieldKey: "dept" }],
       },
     ],
-    candidates: [
-      {
-        candidateId: "cand-author-1",
-        part: "word/header2.xml",
-        zone: "header",
-        paraIndex: 0,
-        charStart: 3,
-        charEnd: 7,
-        occurrenceIndex: 0,
-        matchedText: "张三",
-        patternKind: "name",
-        suggestedKey: "author",
-        defaultSelected: true,
-        canAutoRewrite: true,
-      },
-    ],
     fields: [{ key: "dept", label: "部门", sourceKind: "placeholder", locations: ["prefixBody"], required: false }],
     diagnostics: [],
   };
 }
 
-function makePool(): ExemplarStylePool {
-  const baseH1 = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]).typography.h1;
-  return {
-    cards: [
-      {
-        sourceStyleId: "src-h1-default",
-        displayName: "仿宋三号一级标题",
-        sourceKind: "namedStyle",
-        wordStyleId: "Heading1",
-        previewSpec: { ...baseH1, fontZh: "仿宋", sizePt: 16, bold: true },
-        sampleExcerpt: "第一章 绪论",
-        occurrenceCount: 3,
-        autoAssignedRoles: ["h1"],
-      },
-      {
-        sourceStyleId: "src-h1-alt",
-        displayName: "黑体二号标题",
-        sourceKind: "namedStyle",
-        wordStyleId: "Heading1Alt",
-        previewSpec: { ...baseH1, fontZh: "黑体", sizePt: 22, bold: true, color: "#1D4ED8" },
-        sampleExcerpt: "第二章 方案",
-        occurrenceCount: 2,
-        autoAssignedRoles: [],
-      },
-    ],
-    roleSlots: [
-      { role: "h1", assignedSourceStyleIds: ["src-h1-default"], primarySourceStyleId: "src-h1-default", presetFallback: false, needsConfirmation: false },
-      { role: "h2", assignedSourceStyleIds: [], presetFallback: true, needsConfirmation: true },
-    ],
-    matchedRoleCount: 1,
-    pendingConfirmCount: 1,
-  };
-}
-
-function makeSessionInfo(pool = makePool()): StudioDraftSessionInfo {
+function makeSessionInfo(): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
     sessionId: "studio-sess-e10",
@@ -236,7 +187,6 @@ function makeSessionInfo(pool = makePool()): StudioDraftSessionInfo {
     conversionDiagnostics: [],
     anchorMappings: [],
     warnings: [],
-    exemplarStylePool: pool,
   };
 }
 
@@ -261,14 +211,14 @@ function makeNativeEntry(): DotxTemplateEntry {
   };
 }
 
-describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Specimen", () => {
+describe("Studio document tree, three-tab inspector and contextual specimen", () => {
   beforeEach(() => {
     resetModalStackForTests();
     testState.isTauri = true;
     testState.scrollToBlockCalls = [];
     testState.layoutMapByKey.clear();
     vi.clearAllMocks();
-    setViewportWidth(1440);
+    setViewportWidth(1366);
 
     testState.layoutMapByKey.set("src:e10", {
       engine: "mock",
@@ -301,8 +251,8 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     cleanup();
   });
 
-  it("defaults rail collapsed at 1440px (drawer/pin/collapse), expanded at 1680px & in edit_saved_template, and hidden in tune_active_doc", async () => {
-    setViewportWidth(1440);
+  it("defaults the document tree to collapsed at 1366px (drawer/pin/collapse), expanded at 1600px & in edit_saved_template, and hidden in tune_active_doc", async () => {
+    setViewportWidth(1366);
     await act(async () => {
       useAppStore.getState().openTemplateStudio({
         mode: "create_from_word",
@@ -312,12 +262,17 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     });
     render(<TemplateStudioOverlay />);
     await waitFor(() => expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy());
-    expect(screen.getByTestId("studio-track-collapsed-bar").className).toContain("w-[28px]");
+    expect(screen.getByTestId("studio-track-collapsed-bar").className).toContain("w-10");
     expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
     expect(screen.getByTestId("studio-rail-collapsed-hf-btn")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
     expect(screen.getByTestId("studio-vertical-track-rail").getAttribute("data-rail-mode")).toBe("drawer");
+    expect(document.activeElement).toBe(screen.getByTestId("studio-rail-collapse-btn"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByTestId("studio-rail-expand-btn"));
+    expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
     fireEvent.click(screen.getByTestId("studio-rail-pin-btn"));
     expect(screen.getByTestId("studio-vertical-track-rail").getAttribute("data-rail-mode")).toBe("pinned");
     fireEvent.click(screen.getByTestId("studio-rail-pin-btn"));
@@ -326,11 +281,11 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy();
 
     cleanup();
-    setViewportWidth(1680);
+    setViewportWidth(1600);
     render(<TemplateStudioOverlay />);
     await waitFor(() => expect(screen.getByTestId("studio-vertical-track-rail")).toBeTruthy());
     expect(screen.getByTestId("studio-vertical-track-rail").getAttribute("data-rail-mode")).toBe("inline");
-    expect(screen.getByTestId("studio-vertical-track-rail").className).toContain("w-[236px]");
+    expect(screen.getByTestId("studio-vertical-track-rail").className).toContain("w-[240px]");
 
     cleanup();
     const saved = makeNativeEntry();
@@ -347,6 +302,7 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     expect(screen.getByTestId("studio-rail-hf-section")).toBeTruthy();
     expect(screen.getByTestId("studio-track-clip-saved-prefix")).toBeTruthy();
     expect(screen.getByTestId("studio-track-clip-saved-body-slot")).toBeTruthy();
+    expect(screen.queryByTestId("studio-reset-draft")).toBeNull();
 
     cleanup();
     await act(async () => {
@@ -360,8 +316,8 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     expect(screen.queryByTestId("studio-track-collapsed-bar")).toBeNull();
   });
 
-  it("renders expanded NLE features (search, chapter collapse, HF sections, seams, <od-toc/>, progress, Option 1 B canvas) and enforces Context Guard", async () => {
-    setViewportWidth(1680);
+  it("renders the expanded document tree (search, chapter collapse, HF sections, seams, <od-toc/>, progress, Option 1 B canvas) and enforces Context Guard", async () => {
+    setViewportWidth(1600);
     await act(async () => {
       useAppStore.getState().openTemplateStudio({
         mode: "create_from_word",
@@ -372,34 +328,52 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     const { container } = render(<TemplateStudioOverlay />);
 
     await waitFor(() => expect(screen.getByTestId("studio-track-clip-g-ch1")).toBeTruthy());
-    expect(screen.getByTestId("studio-rail-page-ruler")).toBeTruthy();
-    expect(screen.getByTestId("studio-rail-playhead-marker")).toBeTruthy();
-    expect(screen.getByTestId("studio-rail-playhead-line")).toBeTruthy();
+    expect(screen.getByTestId("studio-document-tree")).toBeTruthy();
+    expect(screen.queryByTestId("studio-rail-page-ruler")).toBeNull();
+    expect(screen.queryByTestId("studio-rail-playhead-marker")).toBeNull();
+    expect(screen.queryByTestId("studio-rail-playhead-line")).toBeNull();
+    expect(screen.getByTestId("studio-reset-draft").textContent).toContain("从零配置");
+    expect(screen.getByTestId("studio-tree-range-status").textContent).toContain("尚未划分");
     expect(screen.getByTestId("studio-section-seam-2")).toBeTruthy();
     expect(screen.getByTestId("studio-rail-hf-sec-1")).toBeTruthy();
     expect(screen.getByTestId("studio-rail-hf-sec-2")).toBeTruthy();
     expect(screen.getByTestId("studio-track-clip-g-cover").getAttribute("data-zone-state")).toBe("fixed");
-    expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("excluded");
-    expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("body");
+    expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("fixed");
+    expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("fixed");
     const rail = screen.getByTestId("studio-vertical-track-rail");
     expect(within(rail).getByTestId("studio-stale-toc-notice")).toBeTruthy();
-    expect(within(screen.getByTestId("studio-track-clip-g-toc")).getByText("纳入动态目录")).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId("studio-rail-progress-badge").textContent).toContain("已标 1 / 待核 1"));
+    expect(within(rail).queryByText(/待核/)).toBeNull();
+    expect(screen.queryByLabelText("正文插槽终点边界")).toBeNull();
+    fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("fixed");
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "6" } });
+    expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("body");
+    await waitFor(() => expect(screen.getByTestId("studio-rail-progress-badge").textContent).toContain("已标 1"));
 
-    // Selected clip shows trim handles & chapter collapse toggles nested subheadings
+    // Explicit body assignment groups chapters. Selection exposes controls.
     const ch1Clip = screen.getByTestId("studio-track-clip-g-ch1");
     fireEvent.click(within(ch1Clip).getByRole("button", { name: /第1章 绪论/ }));
     expect(ch1Clip.getAttribute("data-selected")).toBe("true");
-    expect(within(ch1Clip).getByTestId("studio-clip-trim-top")).toBeTruthy();
-    expect(within(ch1Clip).getByTestId("studio-clip-trim-bottom")).toBeTruthy();
+    expect(within(ch1Clip).getByTestId("studio-clip-zone-select-g-ch1")).toBeTruthy();
+    expect(within(ch1Clip).queryByTestId("studio-clip-trim-bottom")).toBeNull();
+    const trigger = within(ch1Clip).getByRole("button", { name: "片段操作" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(document.activeElement).toBe(screen.getByTestId("studio-menu-split"));
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByTestId("studio-menu-merge-prev"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("studio-clip-context-menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     expect(within(ch1Clip).getByText("1.1 子标题规范")).toBeTruthy();
     fireEvent.click(screen.getByTestId("studio-clip-collapse-g-ch1"));
     expect(within(ch1Clip).queryByText("1.1 子标题规范")).toBeNull();
-    expect(within(ch1Clip).getByText("1 个小节")).toBeTruthy();
+    expect(screen.getByTestId("studio-clip-collapse-g-ch1").getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(screen.getByTestId("studio-clip-collapse-g-ch1"));
     expect(within(ch1Clip).getByText("1.1 子标题规范")).toBeTruthy();
 
     // Search filters clips
+    fireEvent.click(screen.getByLabelText("搜索文档结构"));
     fireEvent.change(screen.getByTestId("studio-rail-search-input"), { target: { value: "第2章" } });
     expect(screen.getByTestId("studio-track-clip-g-ch2")).toBeTruthy();
     expect(screen.queryByTestId("studio-track-clip-g-cover")).toBeNull();
@@ -409,11 +383,12 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     const bContainer = screen.getByTestId("studio-b-pdf-container");
     expect(bContainer.children.length).toBe(1);
 
-    // 2-tab 320px inspector & accordions
+    // Three-tab 320px inspector & accordions
     const inspector = screen.getByTestId("template-studio-inspector");
     expect(inspector.className).toContain("w-[320px]");
     expect(screen.getByTestId("studio-tab-segment").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByTestId("studio-global-pending-badge").textContent).toBe("1");
+    expect(screen.getByTestId("studio-tab-fields")).toBeTruthy();
+    expect(screen.queryByTestId("studio-global-pending-badge")).toBeNull();
 
     // Context Guard: switch to 全局样式, then click fixed/excluded/HF/collapsed clips — NEVER switches back to 当前片段
     fireEvent.click(screen.getByTestId("studio-tab-global"));
@@ -421,13 +396,17 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     expect(screen.getByTestId("studio-accordion-typography-btn").getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("studio-accordion-page-btn").getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByTestId("studio-accordion-numbering-btn").getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByTestId("studio-b-specimen-watermark").textContent).toContain("仅预览，绝不写入");
+    expect(screen.getByTestId("studio-refresh-preview")).toBeTruthy();
+    expect(screen.queryByTestId("studio-b-specimen-watermark")).toBeNull();
 
     fireEvent.click(within(screen.getByTestId("studio-track-clip-g-cover")).getByRole("button", { name: /红头与标题/ }));
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
 
     fireEvent.click(within(screen.getByTestId("studio-track-clip-g-toc")).getByTitle(/点击定位片段/));
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
+    expect(within(screen.getByTestId("studio-track-clip-g-toc")).getByText("纳入动态目录")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("studio-clip-zone-select-g-toc"), { target: { value: "excluded" } });
+    fireEvent.click(within(screen.getByTestId("studio-track-clip-g-toc")).getByTitle(/点击定位片段/));
     expect(screen.getByTestId("studio-b-excluded-segment-notice")).toBeTruthy();
     expect(bContainer.children.length).toBe(1);
 
@@ -443,7 +422,7 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     fireEvent.click(screen.getByTestId("studio-collapsed-seg-g-ch2"));
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
 
-    expect(container.textContent).not.toContain("·");
+    expect(container.textContent).not.toContain("批量匹配");
     expect(container.textContent).not.toContain("正文范围选择器");
     expect(container.textContent).not.toContain("真实模板内容");
     expect(container.textContent).not.toContain("合成样张");
@@ -535,30 +514,35 @@ describe("E10-T02 Dual-State Vertical NLE Rail, 2-Tab Inspector & Contextual Spe
     expect(JSON.stringify(useAppStore.getState().document.blocks)).toBe(beforeBlocksSnapshot);
   });
 
-  it("supports inline per-role 来源 quick-claim dropdown and exposes 批量匹配 / 认领范文样式 entry button", async () => {
+  it("supports keyboard tab navigation and keeps manual role edits separate from the source", async () => {
     setViewportWidth(1680);
-    await act(async () => {
-      useAppStore.getState().openTemplateStudio({
-        mode: "create_from_word",
-        intent: "from_exemplar",
-        sourceDocxPath: "C:\\ws\\source.docx",
-      });
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
     });
+    const original = structuredClone(useAppStore.getState().effectiveStyle);
     render(<TemplateStudioOverlay />);
-    await waitFor(() => expect(screen.getByTestId("studio-vertical-track-rail")).toBeTruthy());
-
-    fireEvent.click(screen.getByTestId("studio-tab-global"));
-    const claimTrigger = screen.getByTestId("studio-role-claim-h1");
-    expect(claimTrigger.textContent).toContain("来源：仿宋三号一级标题");
-
-    fireEvent.click(claimTrigger);
-    const menu = screen.getByTestId("studio-role-claim-menu-h1");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /黑体二号标题/ }));
-    expect(screen.getByTestId("studio-role-claim-h1").textContent).toContain("来源：黑体二号标题");
-    expect(within(screen.getByTestId("studio-role-row-h1")).getByText(/22pt/)).toBeTruthy();
-
-    expect(screen.getByTestId("studio-open-batch-claim-btn").textContent).toContain("批量匹配 / 认领范文样式");
-    fireEvent.click(screen.getByTestId("studio-open-batch-claim-btn"));
-    expect(screen.getByTestId("batch-style-claim-modal")).toBeTruthy();
+    await screen.findByTestId("studio-range-picker");
+    const inspector = screen.getByTestId("template-studio-inspector");
+    const tabs = within(inspector).getAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs[1].getAttribute("aria-label")).toBe("填写项");
+    expect(within(inspector).getByRole("tabpanel").textContent).toContain("先确定正文范围");
+    fireEvent.keyDown(tabs[1], { key: "End" });
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(inspector.textContent).not.toMatch(/认领|批量匹配|试填/);
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    const selectHeading = () => fireEvent.click(within(screen.getByTestId("studio-role-row-h1"))
+      .getByRole("button", { name: /一级标题/ }));
+    selectHeading();
+    fireEvent.change(within(inspector).getByLabelText("中文字体"), { target: { value: "手工选择字体" } });
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    fireEvent.keyDown(tabs[2], { key: "Home" });
+    expect(document.activeElement).toBe(tabs[0]);
+    fireEvent.click(tabs[2]);
+    expect((within(inspector).getByLabelText("中文字体") as HTMLInputElement).value).toBe("手工选择字体");
+    expect(useAppStore.getState().effectiveStyle).toEqual(original);
   });
 });

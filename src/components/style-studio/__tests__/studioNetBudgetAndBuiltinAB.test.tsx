@@ -99,7 +99,6 @@ function makeStructure(): DocxBodyStructureReport {
       corePropertyKeys: [],
       fields: [],
     },
-    recommendedRange: { startChildIdx: 2, endChildIdxExclusive: 4 },
     warnings: [],
   };
 }
@@ -231,12 +230,6 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
         hasSuffix: false,
         slotSectionIndex: 1,
       },
-      exemplarStylePool: {
-        cards: [],
-        roleSlots: [],
-        matchedRoleCount: 0,
-        pendingConfirmCount: 0,
-      },
       importedDoc: {
         id: "draft-1",
         title: "示范",
@@ -352,11 +345,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
     expect(saveSpy.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
         sourceFilePath: exemplarPath,
-        zoneSelection: {
-          mode: "userTopLevelRange",
-          startChildIdx: 2,
-          endChildIdxExclusive: 4,
-        },
+        zoneSelection: { mode: "styleOnly" },
       })
     );
 
@@ -442,12 +431,6 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
           hasSuffix: false,
           slotSectionIndex: 1,
         },
-        exemplarStylePool: {
-          cards: [],
-          roleSlots: [],
-          matchedRoleCount: 0,
-          pendingConfirmCount: 0,
-        },
         importedDoc: {
           id: "draft-a",
           title: "范文A",
@@ -488,6 +471,9 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
     });
     render(<TemplateStudioOverlay />);
 
+    expect(budgetSpy).not.toHaveBeenCalled();
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "4" } });
     await waitFor(() =>
       expect(budgetSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -502,10 +488,18 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
 
     budgetSpy.mockClear();
     fireEvent.click(screen.getByTestId("studio-attach-exemplar-btn"));
+    expect(pickSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "继续更改参考范文" }));
     await waitFor(() => expect(pickSpy).toHaveBeenCalledTimes(1));
 
     await waitFor(() => expect(closeSpy).toHaveBeenCalledWith("sess-a"));
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+    const start = await screen.findByLabelText("正文插槽起点边界");
+    expect((start as HTMLSelectElement).value).toBe("");
+    expect(screen.queryByLabelText("正文插槽终点边界")).toBeNull();
+    expect(budgetSpy).not.toHaveBeenCalled();
+    fireEvent.change(start, { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "4" } });
 
     await waitFor(() =>
       expect(budgetSpy).toHaveBeenCalledWith(

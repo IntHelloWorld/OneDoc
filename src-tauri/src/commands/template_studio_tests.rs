@@ -145,6 +145,7 @@ pub(super) fn default_save_req(
         name: name.to_string(),
         description: None,
         category: "custom".to_string(),
+        base_profile: None,
         effective_profile,
         role_map: None,
         heading_numbering_mode: None,
@@ -169,6 +170,44 @@ pub(super) fn empty_audit_req() -> TemplateLeakAuditRequest {
     TemplateLeakAuditRequest {
         ..Default::default()
     }
+}
+
+#[test]
+fn word_sources_cannot_override_explicit_base_or_bindings_through_embedded_metadata() {
+    let dir = TempTestDir::new("studio_word_reference_metadata");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+    let raw = build_rich_three_section_dotx(false, false, false, false);
+    let library_entry =
+        import_raw_dotx_to_library(&templates_dir, &raw, &preset_gov_gbt9704(), "existing");
+    let bytes = template_pkg::load_dotx_bytes(&templates_dir, &library_entry.id)
+        .unwrap()
+        .unwrap();
+    let path = dir.path().join("reference.dotx");
+    fs::write(&path, &bytes).unwrap();
+    let shell = template_pkg::sanitize_dotx_bytes(&bytes).unwrap();
+    assert!(shell.existing_meta.is_some());
+    assert!(library_entry.role_map.h1.is_some());
+
+    // No manual changes: using the embedded base would patch the section geometry
+    // to the chosen profile, even though the user never edited page setup.
+    let mut chosen = preset_modern_report();
+    chosen.page.margin_top_mm = 40.0;
+    for cached in [None, Some(shell.clone())] {
+        let mut req = default_save_req(None, None, "manual", chosen.clone());
+        req.base_profile = Some(chosen.clone());
+        req.source_file_path = Some(path.to_string_lossy().to_string());
+        req.zone_selection = Some(crate::models::StudioZoneSelection::AutoCompat);
+        let saved = save_studio_template_with_override_inner(&templates_dir, req, cached).unwrap();
+        assert_eq!(saved.entry.role_map, DotxRoleMap::default());
+        assert_eq!(saved.entry.profile.page.margin_top_mm, 40.0);
+        let saved_bytes = template_pkg::load_dotx_bytes(&templates_dir, &saved.entry.id)
+            .unwrap()
+            .unwrap();
+        let saved_shell = template_pkg::sanitize_dotx_bytes(&saved_bytes).unwrap();
+        assert_eq!(saved_shell.slot_sect_pr_xml, shell.slot_sect_pr_xml);
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
 #[test]

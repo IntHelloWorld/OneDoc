@@ -107,6 +107,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
             name: "净修剪母版".to_string(),
             description: None,
             category: "custom".to_string(),
+            base_profile: None,
             effective_profile: profile,
             role_map: None,
             heading_numbering_mode: None,
@@ -206,7 +207,11 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
 
         let report =
             template_pkg::inspect_docx_body_structure_bytes(&bytes1).expect("valid exemplar docx");
-        let rec = report.recommended_range.expect("recommended body range");
+        // The authored fixture has a five-child cover ending with a section break.
+        assert!(serde_json::to_value(&report)
+            .unwrap()
+            .get("recommendedRange")
+            .is_none());
         let save_res = save_studio_template_inner(
             &templates_dir,
             StudioTemplateSaveRequest {
@@ -215,6 +220,7 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
                 name: format!("{preset_id} 自定义"),
                 description: None,
                 category: "custom".to_string(),
+                base_profile: None,
                 effective_profile: builtin_style_profile(preset_id).unwrap(),
                 role_map: None,
                 heading_numbering_mode: None,
@@ -231,8 +237,8 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
                 source_file_path: Some(info1.exemplar_path.clone()),
                 session_id: None,
                 zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
-                    start_child_idx: rec.start_child_idx,
-                    end_child_idx_exclusive: rec.end_child_idx_exclusive,
+                    start_child_idx: 5,
+                    end_child_idx_exclusive: report.total_top_level_children,
                     excluded_ranges: vec![],
                 }),
                 next_doc_overrides: None,

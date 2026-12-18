@@ -1,5 +1,4 @@
-import type { FixedZoneReloadFieldItem, TemplateReloadDiff } from "../../types/style";
-import { BatchStyleClaimModal } from "./BatchStyleClaimModal";
+import type { FixedZoneReloadFieldItem, StudioZoneSelection, TemplateReloadDiff } from "../../types/style";
 import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { FixedZoneReloadDiffModal } from "./FixedZoneReloadDiffModal";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
@@ -8,13 +7,12 @@ import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
 import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
-import type { StudioZoningController } from "./useStudioZoning";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 
 export interface StudioOverlayModalsProps {
   studio: ReturnType<typeof useStyleStudioDraft>;
   dualCompare: ReturnType<typeof useStudioDualCompare>;
-  zoning: StudioZoningController;
+  zoneSelection?: StudioZoneSelection;
   extractionSourcePath: string | null;
   previewOdPath: string | null;
   sourceFileName?: string;
@@ -29,7 +27,7 @@ export interface StudioOverlayModalsProps {
 export function StudioOverlayModals({
   studio,
   dualCompare,
-  zoning,
+  zoneSelection,
   extractionSourcePath,
   previewOdPath,
   sourceFileName,
@@ -40,6 +38,10 @@ export function StudioOverlayModals({
   onConfirmReload,
   onCancelReload,
 }: StudioOverlayModalsProps) {
+  // An unassigned attachment is a reference. Only explicit zoning can replace
+  // an existing shell, including its saved field tokens and locked parts.
+  const sourceFilePath = zoneSelection ? extractionSourcePath ?? undefined : undefined;
+  const studioSessionId = sourceFilePath ? dualCompare.session?.sessionId : undefined;
   return (
     <>
       <TemplateLibraryManagerModal
@@ -48,21 +50,24 @@ export function StudioOverlayModals({
         customTemplates={studio.dotxTemplates}
         activeTemplateId={studio.draft.id}
         entryIntent={studio.entryIntent}
-        isDirtyDraft={studio.isDirtyDraft}
+        isDirtyDraft={studio.isDirtyDraft || studio.externalDirtyRef.current}
         activeEditCopySession={studio.activeEditCopySession}
         busyAction={
           studio.savingTemplate || studio.importingDotx || Boolean(studio.deletingId)
         }
-        onEditCustomTemplate={(entry) =>
+        onEditCustomTemplate={(entry) => {
+          if (entry.id === studio.draft.id && studio.entryIntent !== "tune_active_doc") return;
           studio.handleSelectProfile(entry.profile, {
             intent: "edit_saved_template",
             skeletonBlocks: entry.skeleton?.blocks,
             snippets: entry.snippets,
-          })
-        }
-        onEditBuiltinProfile={(profile) =>
-          studio.handleSelectProfile(profile, { intent: "browse_builtin" })
-        }
+            roleMap: entry.roleMap,
+          });
+        }}
+        onEditBuiltinProfile={(profile) => {
+          if (profile.id === studio.draft.id && studio.entryIntent !== "tune_active_doc") return;
+          studio.handleSelectProfile(profile, { intent: "browse_builtin" });
+        }}
         onDuplicateCustomTemplate={(entry) =>
           studio.handleDuplicateLibraryTemplate(entry).then(() => undefined)
         }
@@ -83,9 +88,9 @@ export function StudioOverlayModals({
       <TemplateLeakAuditModal
         {...studio.leakAuditTargetProps}
         sourceOdPath={previewOdPath ?? undefined}
-        sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
-        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
+        sourceFilePath={sourceFilePath}
+        studioSessionId={studioSessionId}
+        zoneSelection={zoneSelection}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
         onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
         onClose={studio.closeLeakAudit}
@@ -99,6 +104,7 @@ export function StudioOverlayModals({
         initialName={studio.draft.name}
         description={studio.draft.description}
         category={studio.draft.category}
+        baseProfile={sourceFilePath ? studio.baseTemplate : undefined}
         effectiveProfile={studio.draft}
         roleMap={studio.draftRoleMap}
         headingNumberingMode={studio.effectiveHeadingNumberingMode}
@@ -115,9 +121,9 @@ export function StudioOverlayModals({
         }
         sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
         sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
-        sourceFilePath={extractionSourcePath ?? undefined}
-        studioSessionId={extractionSourcePath ? dualCompare.session?.sessionId : undefined}
-        zoneSelection={extractionSourcePath ? zoning.zoneSelection : undefined}
+        sourceFilePath={sourceFilePath}
+        studioSessionId={studioSessionId}
+        zoneSelection={zoneSelection}
         savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}
         defaultApplyToLibrary={true}
@@ -134,7 +140,8 @@ export function StudioOverlayModals({
 
       <StudioUnsavedExitDialog
         open={studio.unsavedExitOpen}
-        onContinueEditing={() => studio.setUnsavedExitOpen(false)}
+        switching={studio.pendingSwitch?.copy}
+        onContinueEditing={studio.cancelDiscard}
         onDiscardAndExit={studio.handleDiscardAndExit}
       />
 
@@ -152,7 +159,7 @@ export function StudioOverlayModals({
               ? studio.pendingDeliveryGate.entry
               : {
                   id: studio.matchedDraftNativeTemplate?.id ?? studio.draft.id,
-                  name: sourceFileName || studio.draft.name,
+                  name: sourceFilePath && sourceFileName ? sourceFileName : studio.draft.name,
                   doubleNumbering: studio.doubleNumberingState.report ?? undefined,
                 }
             : studio.pendingDoubleNumbering
@@ -170,31 +177,6 @@ export function StudioOverlayModals({
             void studio.markDoubleNumberingResolved(mode, id);
           }
         }}
-        onInspectBatchClaim={
-          studio.pendingDeliveryGate
-            ? studio.inspectBatchClaimFromDeliveryGate
-            : studio.effectiveExemplarPool || studio.pendingDoubleNumbering?.doubleNumbering
-              ? () => {
-                  studio.clearPendingDoubleNumbering();
-                  studio.setBatchClaimModalOpen(true);
-                }
-              : undefined
-        }
-      />
-
-      <BatchStyleClaimModal
-        open={studio.batchClaimModalOpen}
-        sourceFileName={sourceFileName}
-        rawPool={studio.rawPool}
-        currentDraft={studio.draft}
-        initialSubmission={studio.appliedSubmission}
-        manualOverridePointers={studio.manualOverridePointers}
-        doubleNumberingState={studio.doubleNumberingState}
-        onApply={studio.applyBatchSubmission}
-        onConfirmDoubleNumberingOnly={(mode) => {
-          void studio.markDoubleNumberingResolved(mode);
-        }}
-        onClose={() => studio.setBatchClaimModalOpen(false)}
       />
 
       <FixedZoneReloadDiffModal

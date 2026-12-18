@@ -47,6 +47,8 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 
 ---
 
+Template Studio keeps the unassigned body, temporary reference and undo history in its editing session. They add no fields to `manifest.json` or ODXML. A saved template or embedded snapshot retains its explicit role mappings and fixed field definitions.
+
 ## 2. All 13 `DocBlock` Variants & ODXML Mapping
 
 `DocBlock` is the sole block-level AST shared across the frontend canvas, ODXML codecs, Agent tools, and Rust compilation/export engines (Rust uses `#[serde(tag = "type", rename_all = "snake_case")]` with `camelCase` and `snake_case` field aliases; TypeScript defines a discriminated union keyed on literal `type`).

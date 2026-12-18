@@ -35,6 +35,15 @@ export async function closeAppWindow(): Promise<void> {
   await win.close();
 }
 
+/** Pause the native close request until the editor has resolved its draft. */
+export async function interceptAppWindowClose(request: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWindow().onCloseRequested(event => {
+    event.preventDefault();
+    request();
+  });
+}
+
 export async function isAppWindowMaximized(): Promise<boolean> {
   const win = getSafeCurrentWindow();
   if (!win) return false;

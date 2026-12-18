@@ -23,13 +23,11 @@ function cleanOpenSessionRequest(
 ): OpenStudioDraftSessionRequest {
   const clean: OpenStudioDraftSessionRequest = {
     sourceFilePath: request.sourceFilePath,
+    baseProfile: request.baseProfile,
   };
   if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
-  if (request.baseProfile !== undefined) {
-    clean.baseProfile = request.baseProfile;
-  }
-  if (request.roleOverrides !== undefined) {
-    clean.roleOverrides = request.roleOverrides;
+  if (request.roleMap !== undefined) {
+    clean.roleMap = request.roleMap;
   }
   if (request.zoneSelection !== undefined) {
     clean.zoneSelection = request.zoneSelection;
@@ -121,6 +119,7 @@ function cleanApplyFixedZoneFieldRewritesRequest(
   const clean: ApplyFixedZoneFieldRewritesRequest = {
     ops: request.ops,
   };
+  if (request.replay !== undefined) clean.replay = request.replay;
   if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
   if (request.sourceFilePath !== undefined) {
     clean.sourceFilePath = request.sourceFilePath;
@@ -196,6 +195,7 @@ function cleanAttachExemplarAlignRequest(
   if (request.expectedShellHash !== undefined) {
     clean.expectedShellHash = request.expectedShellHash;
   }
+  if (request.zoneSelection !== undefined) clean.zoneSelection = request.zoneSelection;
   if (request.currentDraft !== undefined) {
     clean.currentDraft = request.currentDraft;
   }

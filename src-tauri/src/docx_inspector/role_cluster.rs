@@ -59,6 +59,7 @@ pub(super) struct RawCluster {
     pub(super) cluster_id: String,
 }
 
+#[derive(Default)]
 pub(super) struct RoleInferenceOutput {
     pub(super) clusters: Vec<InferredRoleCluster>,
     pub(super) para_to_cluster: HashMap<usize, String>,

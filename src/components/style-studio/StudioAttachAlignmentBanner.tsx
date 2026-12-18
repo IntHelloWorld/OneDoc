@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Layers, Unlink, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Unlink, X } from "lucide-react";
 import type { AttachExemplarAlignmentReport } from "../../types/studioCompare";
 
 export interface StudioAttachAlignmentBannerProps {
@@ -7,8 +7,6 @@ export interface StudioAttachAlignmentBannerProps {
   aligning: boolean;
   error: string | null;
   sourceFilePath?: string | null;
-  hasPool: boolean;
-  onOpenBatchClaim?: () => void;
   onDetachExemplar: () => void;
   onDismiss: () => void;
 }
@@ -25,8 +23,6 @@ export function StudioAttachAlignmentBanner({
   aligning,
   error,
   sourceFilePath,
-  hasPool,
-  onOpenBatchClaim,
   onDetachExemplar,
   onDismiss,
 }: StudioAttachAlignmentBannerProps) {
@@ -65,7 +61,7 @@ export function StudioAttachAlignmentBanner({
     >
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         {aligning ? (
-          <span>{`正在比对参考范文「${fileName || "已选文档"}」的固定区锚点与样式手调…`}</span>
+          <span>{`正在比对参考范文「${fileName || "已选文档"}」的固定内容…`}</span>
         ) : error ? (
           <span>{`参考范文对齐检查失败：${error}`}</span>
         ) : report ? (
@@ -78,31 +74,16 @@ export function StudioAttachAlignmentBanner({
               {report.summary}
             </span>
             <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10.5px] tabular-nums">
-              {`手调保留 ${report.preservedOverrideCount} 项`}
-            </span>
-            <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10.5px] tabular-nums">
               {`字段保留 ${report.preservedFieldKeys?.length ?? 0} / 待核对 ${report.unmatchedFieldKeys?.length ?? 0}`}
             </span>
             <span className="text-[10.5px] opacity-85">
-              仅临时会话挂载，保存仍执行净模板裁剪
+              对齐检查不会修改原文件
             </span>
           </>
         ) : null}
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        {hasPool && onOpenBatchClaim ? (
-          <button
-            type="button"
-            data-testid="studio-attach-open-claim-btn"
-            onClick={onOpenBatchClaim}
-            className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-current/25 bg-white/80 text-[11px] font-medium hover:bg-white cursor-pointer"
-          >
-            <Layers className="w-3 h-3" strokeWidth={1.6} />
-            <span>打开样式认领</span>
-          </button>
-        ) : null}
-
         <button
           type="button"
           data-testid="studio-detach-exemplar-btn"
@@ -110,7 +91,7 @@ export function StudioAttachAlignmentBanner({
           className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-current/25 bg-white/80 text-[11px] font-medium hover:bg-white cursor-pointer"
         >
           <Unlink className="w-3 h-3" strokeWidth={1.6} />
-          <span>恢复单栏净模板</span>
+          <span>移除参考范文</span>
         </button>
 
         {!aligning ? (

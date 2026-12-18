@@ -13,6 +13,29 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+fn select(
+    para: &crate::models::FixedZoneParaItem,
+    text: &str,
+    nth: usize,
+    key: &str,
+) -> FixedZoneFieldRewriteOp {
+    let (byte, _) = para
+        .text
+        .match_indices(text)
+        .nth(nth)
+        .expect("manual selection in test paragraph");
+    let start = para.text[..byte].chars().count();
+    FixedZoneFieldRewriteOp {
+        part: para.part.clone(),
+        para_index: para.para_index,
+        char_start: start,
+        char_end: start + text.chars().count(),
+        occurrence_index: nth,
+        expected_selected_text: text.to_string(),
+        field_key: key.to_string(),
+    }
+}
+
 fn make_shell(
     prefix_body: &str,
     suffix_body: &str,
@@ -88,22 +111,11 @@ fn rewrites_cross_run_blank_preserving_first_rpr_and_bookmarks() {
 
     assert_eq!(view.paragraphs.len(), 1);
     assert_eq!(view.paragraphs[0].text, "甲方：____（签字）");
-    assert_eq!(view.candidates.len(), 1);
-    let cand = &view.candidates[0];
-    assert!(!cand.default_selected, "candidates must default unchecked");
-    assert!(cand.can_auto_rewrite);
-    assert_eq!(cand.matched_text, "____");
-    assert_eq!(cand.suggested_key, "party_a");
-
-    let op = FixedZoneFieldRewriteOp {
-        part: cand.part.clone(),
-        para_index: cand.para_index,
-        char_start: cand.char_start,
-        char_end: cand.char_end,
-        occurrence_index: cand.occurrence_index,
-        expected_selected_text: cand.matched_text.clone(),
-        field_key: "party_a".to_string(),
-    };
+    assert!(serde_json::to_value(&view)
+        .unwrap()
+        .get("candidates")
+        .is_none());
+    let op = select(&view.paragraphs[0], "____", 0, "party_a");
     let out = apply_field_rewrites_to_shell(&shell, &[op]).expect("rewrite succeeds");
 
     assert_ne!(out.shell_hash, old_hash);
@@ -145,25 +157,9 @@ fn disambiguates_duplicate_blanks_by_occurrence_and_rejects_mismatch() {
     )
     .expect("view");
 
-    assert_eq!(view.candidates.len(), 2);
-    assert_eq!(view.candidates[0].occurrence_index, 0);
-    assert_eq!(view.candidates[1].occurrence_index, 1);
-
-    // Target ONLY the second blank.
-    let second = &view.candidates[1];
-    let out = apply_field_rewrites_to_shell(
-        &shell,
-        &[FixedZoneFieldRewriteOp {
-            part: second.part.clone(),
-            para_index: second.para_index,
-            char_start: second.char_start,
-            char_end: second.char_end,
-            occurrence_index: second.occurrence_index,
-            expected_selected_text: "____".to_string(),
-            field_key: "party_b".to_string(),
-        }],
-    )
-    .expect("rewrite second instance only");
+    let second = select(&view.paragraphs[0], "____", 1, "party_b");
+    let out = apply_field_rewrites_to_shell(&shell, std::slice::from_ref(&second))
+        .expect("rewrite second instance only");
 
     let after_view = build_fixed_zone_text_view(
         &out.new_shell,
@@ -219,14 +215,12 @@ fn detects_and_blocks_protected_spans_barriers_and_table_boundaries() {
     assert!(view.paragraphs[1].in_table_cell);
     assert!(view.paragraphs[2].in_table_cell);
 
-    // Candidates inside fldSimple & hyperlink must exist with can_auto_rewrite == false.
-    let blocked: Vec<_> = view
-        .candidates
-        .iter()
-        .filter(|c| !c.can_auto_rewrite)
-        .collect();
-    assert!(blocked.len() >= 2);
-    assert!(blocked.iter().all(|c| c.blocked_reason.is_some()));
+    // Explicit selections inside a simple field or hyperlink must be rejected.
+    for text in ["【作者】", "____"] {
+        let op = select(&view.paragraphs[0], text, 0, "locked");
+        let err = apply_field_rewrites_to_shell(&shell, &[op]).expect_err("locked text");
+        assert!(err.contains("受保护"), "{err}");
+    }
 
     // Attempting to rewrite across the tab barrier (e.g. "前缀\t____") must be rejected cleanly.
     let text0 = &view.paragraphs[0].text;
@@ -293,25 +287,12 @@ fn syncs_paired_alternate_content_choice_and_fallback_transactionally() {
         Some(FixedZoneAltPairingStatus::Paired)
     );
 
-    // Paired Choice+Fallback deduplicates candidate to Choice only.
-    assert_eq!(view.candidates.len(), 1);
-    let cand = &view.candidates[0];
-    assert_eq!(cand.para_index, 1);
-    assert_eq!(cand.paired_para_index, Some(2));
-
-    let out = apply_field_rewrites_to_shell(
-        &shell,
-        &[FixedZoneFieldRewriteOp {
-            part: "word/header1.xml".to_string(),
-            para_index: cand.para_index,
-            char_start: cand.char_start,
-            char_end: cand.char_end,
-            occurrence_index: cand.occurrence_index,
-            expected_selected_text: cand.matched_text.clone(),
-            field_key: "doc_no".to_string(),
-        }],
-    )
-    .expect("paired AlternateContent rewrite succeeds");
+    let choice = &view.paragraphs[1];
+    assert_eq!(choice.para_index, 1);
+    assert_eq!(choice.paired_para_index, Some(2));
+    let op = select(choice, "____", 0, "doc_no");
+    let out = apply_field_rewrites_to_shell(&shell, &[op])
+        .expect("paired AlternateContent rewrite succeeds");
 
     let rewritten_hdr = out
         .new_shell
@@ -345,50 +326,26 @@ fn rolls_back_whole_transaction_on_unpaired_alternate_content() {
         build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
             .expect("view");
 
-    let alt_cand = view
-        .candidates
+    let alt = view
+        .paragraphs
         .iter()
-        .find(|c| c.part == "word/header1.xml")
-        .expect("alt candidate present");
-    assert!(!alt_cand.can_auto_rewrite);
+        .find(|p| p.part == "word/header1.xml")
+        .unwrap();
     assert_eq!(
-        alt_cand.alt_pairing_status,
+        alt.alt_pairing_status,
         Some(FixedZoneAltPairingStatus::Unpaired)
     );
-    assert!(alt_cand
-        .blocked_reason
+    assert!(alt
+        .alt_blocked_reason
         .as_deref()
-        .unwrap_or("")
+        .unwrap()
         .contains("在 Word 中微调固定区"));
-
-    let valid_prefix_cand = view
-        .candidates
-        .iter()
-        .find(|c| c.part == "prefix")
-        .expect("prefix candidate");
-
-    // Batch with 1 valid prefix op + 1 unpaired AlternateContent op must abort cleanly.
+    let prefix = view.paragraphs.iter().find(|p| p.part == "prefix").unwrap();
     let err = apply_field_rewrites_to_shell(
         &shell,
         &[
-            FixedZoneFieldRewriteOp {
-                part: "prefix".to_string(),
-                para_index: valid_prefix_cand.para_index,
-                char_start: valid_prefix_cand.char_start,
-                char_end: valid_prefix_cand.char_end,
-                occurrence_index: valid_prefix_cand.occurrence_index,
-                expected_selected_text: valid_prefix_cand.matched_text.clone(),
-                field_key: "date".to_string(),
-            },
-            FixedZoneFieldRewriteOp {
-                part: "word/header1.xml".to_string(),
-                para_index: alt_cand.para_index,
-                char_start: alt_cand.char_start,
-                char_end: alt_cand.char_end,
-                occurrence_index: alt_cand.occurrence_index,
-                expected_selected_text: alt_cand.matched_text.clone(),
-                field_key: "doc_no".to_string(),
-            },
+            select(prefix, "【日期】", 0, "date"),
+            select(alt, "____", 0, "doc_no"),
         ],
     )
     .expect_err("must abort on unpaired AlternateContent");
@@ -397,30 +354,21 @@ fn rolls_back_whole_transaction_on_unpaired_alternate_content() {
 }
 
 #[test]
-fn scans_all_heuristic_patterns_with_default_unchecked_and_rejects_reserved_keys() {
+fn leaves_unmarked_text_unassigned_and_rejects_reserved_keys() {
     let prefix = r#"<w:p><w:r><w:t>日期：20__年__月__日  编号：[文号]  单位：【单位名称】  备注：（    ）  斜杠：____/__/__</w:t></w:r></w:p>"#;
     let shell = make_shell(prefix, "", vec![]);
     let view =
         build_fixed_zone_text_view(&shell, "studio_session", None, None, None, None, true, None)
             .expect("view");
 
-    assert!(view.candidates.len() >= 5);
-    assert!(view.candidates.iter().all(|c| !c.default_selected));
-
+    assert!(view.fields.is_empty());
+    assert!(serde_json::to_value(&view)
+        .unwrap()
+        .get("candidates")
+        .is_none());
     for bad_key in ["body", "甲方", "1num", ""] {
-        let cand = &view.candidates[0];
-        let res = apply_field_rewrites_to_shell(
-            &shell,
-            &[FixedZoneFieldRewriteOp {
-                part: cand.part.clone(),
-                para_index: cand.para_index,
-                char_start: cand.char_start,
-                char_end: cand.char_end,
-                occurrence_index: cand.occurrence_index,
-                expected_selected_text: cand.matched_text.clone(),
-                field_key: bad_key.to_string(),
-            }],
-        );
+        let op = select(&view.paragraphs[0], "20__年__月__日", 0, bad_key);
+        let res = apply_field_rewrites_to_shell(&shell, &[op]);
         assert!(res.is_err(), "key `{bad_key}` must be rejected");
     }
 }
@@ -588,48 +536,22 @@ fn e11_t04_header_footer_lock_blocks_complex_hf_parts_and_allows_unlocked_parts(
         ]
     );
 
-    let locked_cand = view
-        .candidates
+    let locked = view
+        .paragraphs
         .iter()
-        .find(|c| c.part == "word/header1.xml")
-        .expect("locked hdr cand");
-    assert!(!locked_cand.can_auto_rewrite);
-
-    let unlocked_ftr_cand = view
-        .candidates
+        .find(|p| p.part == "word/header1.xml")
+        .unwrap();
+    let unlocked = view
+        .paragraphs
         .iter()
-        .find(|c| c.part == "word/footer2.xml")
-        .expect("unlocked ftr cand");
-    assert!(unlocked_ftr_cand.can_auto_rewrite);
-
-    let err = apply_field_rewrites_to_shell(
-        &shell,
-        &[FixedZoneFieldRewriteOp {
-            part: "word/header1.xml".to_string(),
-            para_index: locked_cand.para_index,
-            char_start: locked_cand.char_start,
-            char_end: locked_cand.char_end,
-            occurrence_index: locked_cand.occurrence_index,
-            expected_selected_text: locked_cand.matched_text.clone(),
-            field_key: "hdr_field".to_string(),
-        }],
-    )
-    .expect_err("locked header write must fail");
+        .find(|p| p.part == "word/footer2.xml")
+        .unwrap();
+    let err = apply_field_rewrites_to_shell(&shell, &[select(locked, "____", 0, "hdr_field")])
+        .expect_err("locked header write must fail");
     assert!(err.contains("[HEADER_FOOTER_LOCKED]"), "err: {err}");
 
-    let ok = apply_field_rewrites_to_shell(
-        &shell,
-        &[FixedZoneFieldRewriteOp {
-            part: "word/footer2.xml".to_string(),
-            para_index: unlocked_ftr_cand.para_index,
-            char_start: unlocked_ftr_cand.char_start,
-            char_end: unlocked_ftr_cand.char_end,
-            occurrence_index: unlocked_ftr_cand.occurrence_index,
-            expected_selected_text: unlocked_ftr_cand.matched_text.clone(),
-            field_key: "ftr_field".to_string(),
-        }],
-    )
-    .expect("unlocked footer with PAGE field must succeed");
+    let ok = apply_field_rewrites_to_shell(&shell, &[select(unlocked, "____", 0, "ftr_field")])
+        .expect("unlocked footer with PAGE field must succeed");
     assert!(ok.new_shell.footers["word/footer2.xml"].contains("{{ftr_field}}"));
 }
 
@@ -662,26 +584,13 @@ fn e11_t04_real_word_wrapped_alt_content_textbox_stays_unlocked_and_rewrites_bot
     );
     assert!(lock.locked_parts.is_empty());
 
-    let cand = view
-        .candidates
+    let choice = view
+        .paragraphs
         .iter()
-        .find(|c| c.part == "word/header1.xml")
-        .expect("alt textbox candidate present");
-    assert!(cand.can_auto_rewrite, "candidate must be auto-rewritable");
-
-    let out = apply_field_rewrites_to_shell(
-        &shell,
-        &[FixedZoneFieldRewriteOp {
-            part: "word/header1.xml".to_string(),
-            para_index: cand.para_index,
-            char_start: cand.char_start,
-            char_end: cand.char_end,
-            occurrence_index: cand.occurrence_index,
-            expected_selected_text: cand.matched_text.clone(),
-            field_key: "doc_serial".to_string(),
-        }],
-    )
-    .expect("paired wrapped AlternateContent textbox rewrite must succeed");
+        .find(|p| p.alt_branch == Some(FixedZoneAltBranch::Choice))
+        .unwrap();
+    let out = apply_field_rewrites_to_shell(&shell, &[select(choice, "____", 0, "doc_serial")])
+        .expect("paired wrapped AlternateContent textbox rewrite must succeed");
     assert_eq!(
         out.new_shell.headers["word/header1.xml"]
             .matches("{{doc_serial}}")
@@ -731,5 +640,14 @@ fn e11_t04_alt_content_wrapping_non_txbx_drawing_or_pic_still_locks_header() {
             "word/header1.xml".to_string()
         ]
     );
-    assert!(view.candidates.iter().all(|c| !c.can_auto_rewrite));
+    for part in ["word/header1.xml", "word/footer1.xml"] {
+        let para = view
+            .paragraphs
+            .iter()
+            .find(|p| p.part == part && p.text.contains("____"))
+            .unwrap();
+        let err = apply_field_rewrites_to_shell(&shell, &[select(para, "____", 0, "locked")])
+            .unwrap_err();
+        assert!(err.contains("[HEADER_FOOTER_LOCKED]"), "{err}");
+    }
 }

@@ -16,7 +16,6 @@ export interface StudioSegmentFocusCardProps {
   focusedHeaderSection: StudioHeaderFooterSectionSummary | null;
   headerFooter: HeaderFooterConfig;
   markedFieldCount: number;
-  pendingCandidateCount: number;
   onEditHeaderFooter: () => void;
 }
 
@@ -30,7 +29,7 @@ function resolveFocusedSegment(
     const exact = zoning.segments.find((s) => s.id === primaryId);
     if (exact) return exact;
   }
-  return zoning.segments[0] ?? null;
+  return null;
 }
 
 function resolveTargetSegmentIds(
@@ -53,7 +52,6 @@ export function StudioSegmentFocusCard({
   focusedHeaderSection,
   headerFooter,
   markedFieldCount,
-  pendingCandidateCount,
   onEditHeaderFooter,
 }: StudioSegmentFocusCardProps) {
   const focusedSeg = resolveFocusedSegment(zoning, activeSegment);
@@ -117,15 +115,10 @@ export function StudioSegmentFocusCard({
                 : "已选结构片段"}
           </div>
         </div>
-        {(markedFieldCount > 0 || pendingCandidateCount > 0) ? (
-          <div className="flex items-center gap-1 shrink-0 text-[10.5px]">
-            <span className="px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] tabular-nums">
-              已标 {markedFieldCount}
-            </span>
-            <span className="px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] tabular-nums">
-              待核 {pendingCandidateCount}
-            </span>
-          </div>
+        {markedFieldCount > 0 ? (
+          <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[10.5px] text-[#1D4ED8] tabular-nums">
+            已标 {markedFieldCount}
+          </span>
         ) : null}
       </div>
 

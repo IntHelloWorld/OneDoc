@@ -14,11 +14,6 @@ import type {
   DocxStyleAnalysis,
   DotxRoleMap,
   DoubleNumberingReport,
-  ExemplarStylePool,
-  StyleClaimApplyRequest,
-  StyleClaimApplyResult,
-  StyleClaimPlan,
-  StyleClaimPlanRequest,
   StyleProfile,
   StudioTemplateSaveRequest,
   TemplateLeakAuditReport,
@@ -118,7 +113,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 64 == 64)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 62 == 62)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -130,7 +125,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(64);
+    expect(rustCommands).toHaveLength(62);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -542,7 +537,6 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
           },
         ],
       },
-      recommendedRange: { startChildIdx: 1, endChildIdxExclusive: 4 },
       warnings: [],
     };
     const sampleDraftResult: RenderStudioDraftPdfResult = {
@@ -609,94 +603,11 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
     assertNoNullValues(sampleSaveReq, "StudioTemplateSaveRequest");
   });
 
-  it("enforces zero-null wire contract on E10-T03 exemplar style pool, claim plan, and double-numbering DTOs", () => {
+  it("enforces zero-null wire contract on manual Studio role maps and double-numbering DTOs", () => {
     const sampleStyle = readRepoJsonFile<StyleProfile>(
       ...IPC_FIXTURE_PARTS,
       "style_profile.json"
     );
-    const samplePool: ExemplarStylePool = {
-      cards: [
-        {
-          sourceStyleId: "para:Heading1",
-          displayName: "标题 1",
-          sourceKind: "paragraph",
-          previewSpec: sampleStyle.typography.h1,
-          sampleExcerpt: "第一章 项目说明",
-          occurrenceCount: 2,
-          autoAssignedRoles: ["h1"],
-          wordStyleId: "Heading1",
-          detectedNumberingPattern: "第{zh1}章 ",
-        },
-        {
-          sourceStyleId: "tableHeader",
-          displayName: "表格表头",
-          sourceKind: "tableHeader",
-          previewSpec: sampleStyle.typography.tableHeader,
-          sampleExcerpt: "指标 | 数值",
-          occurrenceCount: 1,
-          autoAssignedRoles: ["tableHeader"],
-          headerBg: "#1E3A8A",
-        },
-      ],
-      roleSlots: [
-        {
-          role: "h1",
-          assignedSourceStyleIds: ["para:Heading1"],
-          primarySourceStyleId: "para:Heading1",
-          presetFallback: false,
-          needsConfirmation: false,
-        },
-        {
-          role: "caption",
-          assignedSourceStyleIds: [],
-          presetFallback: true,
-          needsConfirmation: false,
-        },
-      ],
-      matchedRoleCount: 1,
-      pendingConfirmCount: 0,
-    };
-    const samplePlanReq: StyleClaimPlanRequest = {
-      currentDraft: sampleStyle,
-      pool: samplePool,
-      submission: {
-        assignments: [
-          { role: "h1", sourceStyleIds: ["para:Heading1"] },
-          { role: "caption", sourceStyleIds: [] },
-        ],
-        mode: "preserveManual",
-      },
-      manualOverridePointers: ["/typography/h1/sizePt"],
-    };
-    const samplePlan: StyleClaimPlan = {
-      mode: "preserveManual",
-      willUpdateCount: 1,
-      willPreserveManualCount: 1,
-      updatedRoles: ["h1"],
-      preservedManualRoles: ["h1"],
-      roleItems: [
-        {
-          role: "h1",
-          action: "partial_preserve_manual",
-          primarySourceStyleId: "para:Heading1",
-          mergedSourceStyleIds: ["para:Heading1"],
-          isOneToManyDerived: false,
-          presetFallback: false,
-          updatedPointers: ["/typography/h1/color"],
-          preservedManualPointers: ["/typography/h1/sizePt"],
-        },
-        {
-          role: "caption",
-          action: "preset_fallback",
-          mergedSourceStyleIds: [],
-          isOneToManyDerived: false,
-          presetFallback: true,
-          updatedPointers: [],
-          preservedManualPointers: [],
-        },
-      ],
-      primaryContentOwnerBySource: {},
-    };
     const sampleRoleMap: DotxRoleMap = {
       h1: "Heading1",
       tableHeader: "tableHeader",
@@ -704,15 +615,6 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
       headerFooter: "headerFooter:default",
       roleAliases: { h2: ["SubStyleA", "LegacyH2"] },
       primaryContentOwners: { "para:Normal": "body" },
-    };
-    const sampleApplyReq: StyleClaimApplyRequest = {
-      ...samplePlanReq,
-      existingRoleMap: sampleRoleMap,
-    };
-    const sampleApplyRes: StyleClaimApplyResult = {
-      profile: sampleStyle,
-      roleMap: sampleRoleMap,
-      plan: samplePlan,
     };
     const sampleDoubleNumbering: DoubleNumberingReport = {
       hasNativeHeadingNumbering: true,
@@ -734,20 +636,14 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
       sampleExpectedHeading: "第一章 项目说明",
       sampleActualCombinedPreview: "第一章 第一章 项目说明",
     };
-    const sampleSessionInfo: Pick<
-      StudioDraftSessionInfo,
-      "doubleNumbering" | "exemplarStylePool"
-    > = {
+    const sampleSessionInfo: Pick<StudioDraftSessionInfo, "doubleNumbering" | "profile" | "roleMap"> = {
       doubleNumbering: sampleDoubleNumbering,
-      exemplarStylePool: samplePool,
+      profile: sampleStyle,
+      roleMap: sampleRoleMap,
     };
-
-    assertNoNullValues(samplePool, "ExemplarStylePool");
-    assertNoNullValues(samplePlanReq, "StyleClaimPlanRequest");
-    assertNoNullValues(samplePlan, "StyleClaimPlan");
-    assertNoNullValues(sampleApplyReq, "StyleClaimApplyRequest");
-    assertNoNullValues(sampleApplyRes, "StyleClaimApplyResult");
+    expect(sampleSessionInfo).not.toHaveProperty("exemplarStylePool");
+    expect(sampleSessionInfo).not.toHaveProperty("slotMeta");
     assertNoNullValues(sampleDoubleNumbering, "DoubleNumberingReport");
-    assertNoNullValues(sampleSessionInfo, "StudioDraftSessionInfo(E10-T03)");
+    assertNoNullValues(sampleSessionInfo, "StudioDraftSessionInfo");
   });
 });

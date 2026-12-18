@@ -1,3 +1,4 @@
+import { useStudioHistory, useStudioWindowClose } from "./useStudioHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import {
@@ -6,8 +7,7 @@ import {
 } from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
 import type { FixedZoneReloadFieldItem } from "../../types/style";
-import type { StudioZoneSelection } from "../../types/studioCompare";
-import { getModalStackDepth } from "../common/ModalDialog";
+import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { StudioEditCopyBanner } from "./FixedZoneReloadDiffModal";
 import { StudioAttachAlignmentBanner } from "./StudioAttachAlignmentBanner";
 import { StudioBeforeAfterPane } from "./StudioBeforeAfterPane";
@@ -16,7 +16,7 @@ import { StudioEmptyExemplarPane } from "./StudioEmptyExemplarPane";
 import { StudioInspectorPanel } from "./StudioInspectorPanel";
 import { StudioNetBudgetBanner } from "./StudioNetBudgetBanner";
 import { StudioOverlayModals } from "./StudioOverlayModals";
-import { StudioStyleClaimBanner } from "./StudioStyleClaimBanner";
+
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
@@ -55,6 +55,9 @@ function TemplateStudioOverlayBody() {
   const [windowWidth, setWindowWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1440
   );
+  const [resetOpen, setResetOpen] = useState(false);
+  const resetTrigger = useRef<HTMLElement | null>(null);
+  const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [compareSourcePath, setCompareSourcePath] = useState<string | null>(
     () => studio.sourceDocxPath ?? null
@@ -121,28 +124,14 @@ function TemplateStudioOverlayBody() {
   useEffect(() => {
     if (!isNarrowDrawer || !inspectorOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || getModalStackDepth() > 0) return;
+      if (e.defaultPrevented || e.key !== "Escape" || getModalStackDepth() > 0) return;
       e.preventDefault();
       setInspectorOpen(false);
+      inspectorTrigger.current?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isNarrowDrawer, inspectorOpen]);
-
-  useEffect(() => {
-    if (!studio.canUndoBatchClaim) return;
-    const onUndoKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
-      if (getModalStackDepth() > 0) return;
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
-      e.preventDefault();
-      studio.undoBatchClaim();
-    };
-    window.addEventListener("keydown", onUndoKeyDown);
-    return () => window.removeEventListener("keydown", onUndoKeyDown);
-  }, [studio.canUndoBatchClaim, studio.undoBatchClaim]);
 
   const hasNativeFixedZones = Boolean(
     studio.matchedDraftNativeTemplate?.sourceKind === "external_dotx" ||
@@ -252,11 +241,13 @@ function TemplateStudioOverlayBody() {
       ? builtinExemplar.builtinExemplarPath
       : null;
 
-  const zoningBridgeRef = useRef<((z: StudioZoneSelection | null | undefined) => void) | null>(
-    null
-  );
+  const zoning = useStudioZoning(extractionSourcePath, {
+    identity: docIdentityKey,
+    initialStyleOnly: isBuiltinCompare || pendingStyleOnlyImport,
+  });
 
   const attachExemplar = useStudioAttachExemplar({
+    zoneSelection: zoning.zoneSelection,
     draftId: studio.draft.id,
     entryIntent: studio.entryIntent,
     isBuiltinDraft: studio.isBuiltinDraft,
@@ -267,47 +258,47 @@ function TemplateStudioOverlayBody() {
     expectedShellHash: studio.matchedDraftNativeTemplate?.shellHash,
     matchedFields: studio.matchedDraftNativeTemplate?.fields,
     draft: studio.draft,
-    manualOverridePointers: studio.manualOverridePointers,
     extractionSourcePath,
     onSetCompareSourcePath: setCompareSourcePath,
     onSetSourceDocxPath: studio.setSourceDocxPath,
     onSetEntryIntent: studio.setEntryIntent,
     onSetCompareBeforeActive: studio.setCompareBeforeActive,
-    onSetAttachAlignStatus: studio.setAttachAlignStatus,
     onResetPendingStyleOnly: () => setPendingStyleOnlyImport(false),
     onResetBuiltinDismissed: builtinExemplar.resetBuiltinExemplarDismissed,
     onDismissBuiltinExemplar: builtinExemplar.dismissBuiltinExemplar,
-    onApplySuggestedZoneNow: (z) => zoningBridgeRef.current?.(z),
   });
 
-  const zoning = useStudioZoning(extractionSourcePath, {
-    initialStyleOnly: pendingStyleOnlyImport,
-    suggestedZoneSelection: attachExemplar.pendingSuggestedZone,
-  });
-  zoningBridgeRef.current = zoning.applySuggestedZone;
-
+  // Generated examples have no authored fixed content. Their default is a style-only copy.
+  const sourceZone = isBuiltinCompare && !zoning.report
+    ? { mode: "styleOnly" as const }
+    : extractionSourcePath ? zoning.zoneSelection : undefined;
   const dualCompare = useStudioDualCompare({
     sourceFilePath: dualCompareActive ? effectiveComparePath : null,
-    onChangeSourceFilePath: attachExemplar.handleChangeCompareSource,
+    manual: isExemplarMode,
+    baseProfile: studio.baseTemplate,
+    identity: docIdentityKey,
+    onChangeSourceFilePath: path => studio.requestSwitch(() => attachExemplar.handleChangeCompareSource(path), "reference"),
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
     renderEnginePreference: preview.renderEnginePreference,
     windowWidth,
-    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    zoneSelection: sourceZone,
     structureReport: extractionSourcePath ? zoning.report : null,
     fixedZoneRevision,
   });
 
+  const keepSavedShell = !studio.isNewDraft && Boolean(studio.matchedDraftNativeTemplate) && !sourceZone;
+  const shellSource = keepSavedShell ? null : extractionSourcePath;
   const fixedZoneFields = useStudioFixedZoneFields({
     active:
-      (studio.tab === "segment" &&
+      (studio.tab !== "global" &&
         (studio.entryIntent !== "browse_builtin" || isBuiltinCompare)) ||
       Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff),
     studioMode: studio.studioMode,
-    sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
-    sourceFilePath: extractionSourcePath,
-    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    sessionId: shellSource ? dualCompare.session?.sessionId : undefined,
+    sourceFilePath: shellSource,
+    zoneSelection: sourceZone,
     templateId:
       !studio.isNewDraft && !studio.isBuiltinDraft
         ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
@@ -319,9 +310,50 @@ function TemplateStudioOverlayBody() {
     hasLibraryOwnership:
       studio.isInstalledCustomDraft && !studio.hasEmbeddedSnapshotOnly,
     isBuiltin: studio.isBuiltinDraft,
-    onSessionShellRewritten: () => setFixedZoneRevision((n) => n + 1),
-    onLibraryEntryUpdated: studio.refreshDotxLibrary,
+    onSessionShellRewritten: (ops) => {
+      history.append(ops);
+      setFixedZoneRevision((n) => n + 1);
+    },
+    onLibraryEntryUpdated: studio.refreshLibraryFields,
   });
+
+  const history = useStudioHistory(
+    JSON.stringify([docIdentityKey, extractionSourcePath]),
+    studio, zoning, fixedZoneFields, dualCompare.session?.sessionId,
+    () => setFixedZoneRevision((n) => n + 1)
+  );
+  const closeError = useStudioWindowClose(
+    history.dirty, history.busy || fixedZoneFields.applying || studio.savingTemplate, studio.requestSwitch,
+  );
+  const unassigned = Boolean(shellSource) && !sourceZone;
+  const pickSource = () => studio.requestSwitch(() => void attachExemplar.pickAndAttachExemplar(), "reference");
+  useEffect(() => {
+    if (!resetOpen && !history.busy && resetTrigger.current) {
+      resetTrigger.current.focus();
+      resetTrigger.current = null;
+    }
+  }, [resetOpen, history.busy]);
+
+  const confirmReset = () => {
+    if (!history.dirty) return resetManual();
+    resetTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setResetOpen(true);
+  };
+  const resetManual = () => {
+    attachExemplar.cancelPending();
+    setResetOpen(false);
+    history.reset();
+  };
+  const pendingSource = isExemplarMode && shellSource && (
+    dualCompare.openingSession || dualCompare.session?.sourceFilePath !== shellSource
+  );
+  const saveError = emptyExemplarActive ? "请先选择参考范文"
+    : unassigned
+    ? "请先在文档结构中选择正文范围"
+    : pendingSource ? dualCompare.openError ?? "请等待范文解析完成"
+    : history.busy || fixedZoneFields.applying
+      ? "请等待填写项更新完成"
+      : studio.validationError;
 
   useEffect(() => {
     attachExemplar.syncKnownFieldKeys(fixedZoneFields.view?.fields);
@@ -330,7 +362,7 @@ function TemplateStudioOverlayBody() {
   const handleLocateReloadItem = useCallback(
     (item: FixedZoneReloadFieldItem) => {
       setInspectorOpen(true);
-      studio.setTab("segment");
+      studio.setTab("fields");
       studio.setLocatedReloadTarget(item);
       setReloadModalDismissed(true);
     },
@@ -348,20 +380,20 @@ function TemplateStudioOverlayBody() {
 
   const netBudget = useStudioNetBudget({
     active: Boolean(
-      extractionSourcePath?.trim() ||
+      !unassigned && (shellSource?.trim() ||
         (!studio.isNewDraft &&
           !studio.isBuiltinDraft &&
-          studio.matchedDraftNativeTemplate)
+          studio.matchedDraftNativeTemplate))
     ),
-    sessionId: extractionSourcePath ? dualCompare.session?.sessionId : undefined,
-    sourceFilePath: extractionSourcePath,
+    sessionId: shellSource ? dualCompare.session?.sessionId : undefined,
+    sourceFilePath: shellSource,
     templateId:
-      !extractionSourcePath &&
+      !shellSource &&
       !studio.isNewDraft &&
       !studio.isBuiltinDraft
         ? studio.matchedDraftNativeTemplate?.id
         : undefined,
-    zoneSelection: extractionSourcePath ? zoning.zoneSelection : undefined,
+    zoneSelection: sourceZone,
     skeletonBlocks: studio.draftSkeletonBlocks,
     fixedZoneRevision,
   });
@@ -392,8 +424,8 @@ function TemplateStudioOverlayBody() {
   const currentActiveSegment = dualCompareActive ? dualCompare.activeSegment : savedFocusedSegment;
 
   useEffect(() => {
-    studio.setExemplarSession(dualCompare.session);
-  }, [dualCompare.session, studio.setExemplarSession]);
+    studio.setExemplarSession(keepSavedShell ? null : dualCompare.session);
+  }, [keepSavedShell, dualCompare.session, studio.setExemplarSession]);
 
   const sourceFileName = extractionSourcePath
     ? extractionSourcePath.split(/[\\/]/).pop() || extractionSourcePath
@@ -491,6 +523,8 @@ function TemplateStudioOverlayBody() {
     <>
       <div
         data-testid="template-studio-overlay"
+        inert={history.busy || fixedZoneFields.applying}
+        aria-busy={history.busy || fixedZoneFields.applying}
         role="region"
         aria-labelledby="template-studio-title"
         className="fixed inset-0 z-40 bg-[#F2F3F5] text-[#0F172A] flex flex-col overflow-hidden"
@@ -499,7 +533,10 @@ function TemplateStudioOverlayBody() {
           entryIntent={studio.entryIntent}
           draftName={studio.draft.name}
           isNewDraft={studio.isNewDraft}
-          isDirtyDraft={studio.isDirtyDraft}
+          isDirtyDraft={history.dirty}
+          history={history}
+          baseId={studio.baseTemplate.id}
+          onChooseBase={studio.handleChooseBase}
           hasStructuralChanges={studio.hasStructuralChanges}
           isBuiltinDraft={studio.isBuiltinDraft}
           isNativeMaster={Boolean(
@@ -509,11 +546,12 @@ function TemplateStudioOverlayBody() {
           hasFixedZoneLinkage={studio.hasFixedZoneStyleLinkage}
           hasZoningReport={Boolean(extractionSourcePath && zoning.report)}
           styleOnly={zoning.styleOnly}
-          validationError={studio.validationError}
+          validationError={saveError}
           savingTemplate={studio.savingTemplate}
           importingDotx={studio.importingDotx}
           compareBeforeActive={studio.compareBeforeActive}
           inspectorOpen={inspectorOpen}
+          inspectorTrigger={inspectorTrigger}
           sourceDocxPath={effectiveComparePath ?? undefined}
           customTemplates={studio.dotxTemplates}
           activeTemplateId={studio.draft.id}
@@ -529,7 +567,7 @@ function TemplateStudioOverlayBody() {
             studio.setCompareBeforeActive((prev) => !prev)
           }
           onSwitchToMaster={studio.switchToMasterTemplate}
-          onPickExemplar={() => void attachExemplar.pickAndAttachExemplar()}
+          onPickExemplar={pickSource}
           onToggleStyleOnly={() => zoning.toggleStyleOnly()}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
@@ -555,27 +593,15 @@ function TemplateStudioOverlayBody() {
           }
         />
 
-        {studio.validationError ? (
+        {studio.validationError || history.error || closeError ? (
           <div
             role="alert"
             className="px-4 py-1.5 bg-[#FDECEE] border-b border-[#F5C2C8] text-xs text-[#C2253A] flex items-center gap-2 shrink-0"
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-            <span>{studio.validationError}</span>
+            <span>{closeError || history.error || studio.validationError}</span>
           </div>
         ) : null}
-
-        <StudioStyleClaimBanner
-          visible={studio.showClaimBanner}
-          stats={studio.summaryStats}
-          doubleNumberingStatus={studio.doubleNumberingState.status}
-          canUndo={studio.canUndoBatchClaim}
-          onOpenBatchClaim={() => studio.setBatchClaimModalOpen(true)}
-          onUndoBatchClaim={() => {
-            studio.undoBatchClaim();
-          }}
-          onDismiss={studio.dismissClaimBanner}
-        />
 
         <StudioAttachAlignmentBanner
           visible={attachExemplar.showBanner}
@@ -583,9 +609,7 @@ function TemplateStudioOverlayBody() {
           aligning={attachExemplar.aligning}
           error={attachExemplar.alignError}
           sourceFilePath={effectiveComparePath}
-          hasPool={Boolean(studio.rawPool?.cards.length)}
-          onOpenBatchClaim={() => studio.setBatchClaimModalOpen(true)}
-          onDetachExemplar={attachExemplar.detachExemplar}
+          onDetachExemplar={() => studio.requestSwitch(attachExemplar.detachExemplar, "reference")}
           onDismiss={attachExemplar.dismissBanner}
         />
 
@@ -605,6 +629,7 @@ function TemplateStudioOverlayBody() {
 
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
           <StudioVerticalTrackRail
+            onReset={isExemplarMode && studio.isNewDraft ? confirmReset : undefined}
             windowWidth={windowWidth}
             visible={showTrackRail}
             zoning={extractionSourcePath ? zoning : undefined}
@@ -613,7 +638,6 @@ function TemplateStudioOverlayBody() {
             activeSegment={currentActiveSegment}
             focusedHeaderSection={focusedHeaderSection?.sectionIndex ?? null}
             fixedZoneView={fixedZoneFields.view}
-            dismissedCandidateIds={fixedZoneFields.dismissedCandidateIds}
             headerFooter={studio.draft.headerFooter}
             headerFooterLock={studio.headerFooterLock}
             matchedTemplate={studio.matchedDraftNativeTemplate}
@@ -642,21 +666,7 @@ function TemplateStudioOverlayBody() {
               onRoleChange={studio.setRole}
               templateColors={studio.templateColors}
               onUpdateSpec={studio.updateSpec}
-              exemplarStylePool={studio.effectiveExemplarPool}
-              draftRoleMap={studio.draftRoleMap}
-              onQuickClaimRoleSource={(claimRole, sourceId) =>
-                studio.quickClaimRoleSource(
-                  claimRole,
-                  sourceId,
-                  studio.effectiveExemplarPool
-                )
-              }
-              onOpenBatchClaim={
-                studio.effectiveExemplarPool || studio.doubleNumberingState.report
-                  ? () => studio.setBatchClaimModalOpen(true)
-                  : undefined
-              }
-              onPickExemplar={() => void attachExemplar.pickAndAttachExemplar()}
+              onPickExemplar={pickSource}
               headerFooterLock={studio.headerFooterLock}
               matchedNativeTemplate={studio.matchedDraftNativeTemplate}
               onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
@@ -690,16 +700,26 @@ function TemplateStudioOverlayBody() {
               onCancelEditCopy={() => void studio.handleCancelEditCopySession()}
               hasSourceAttached={Boolean(extractionSourcePath)}
               onNumberingExpandedChange={setNumberingGroupExpanded}
-              onJumpToFieldOccurrence={(loc) => { if (dualCompareActive && loc.anchorBlockId) dualCompare.jumpToSourceAnchor(loc.anchorBlockId); }}
+              onJumpToFieldOccurrence={(loc) => { studio.setTab("fields"); if (dualCompareActive && loc.anchorBlockId) dualCompare.jumpToSourceAnchor(loc.anchorBlockId); }}
             />
           ) : null}
         </div>
       </div>
 
+      <ModalDialog open={resetOpen} onClose={() => setResetOpen(false)} layer="confirm" size="md"
+        ariaLabelledBy="studio-reset-title" panelClassName="w-full max-w-md p-6">
+        <h2 id="studio-reset-title" className="font-semibold text-slate-900">从零配置模板？</h2>
+        <p className="mt-3 text-sm text-slate-600">将清除草稿的正文范围、排除项、填写项和样式调整。保留参考范文和基础样式，可撤销本次操作。</p>
+        <div className="mt-6 flex justify-end gap-3 text-sm">
+          <button type="button" autoFocus onClick={() => setResetOpen(false)}>取消</button>
+          <button type="button" className="px-4 py-2 bg-blue-600 text-white rounded-lg"
+            onClick={resetManual}>确认清除</button>
+        </div>
+      </ModalDialog>
       <StudioOverlayModals
         studio={studio}
         dualCompare={dualCompare}
-        zoning={zoning}
+        zoneSelection={sourceZone}
         extractionSourcePath={extractionSourcePath}
         previewOdPath={previewOdPath}
         sourceFileName={sourceFileName}

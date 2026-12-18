@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getModalStackDepth } from "../common/ModalDialog";
 import { inspectDocxBodyStructure, isTauriRuntime } from "../../lib/tauri";
 import type {
   BodyChildRange,
@@ -40,50 +41,10 @@ export interface ZoneChangeResult {
 
 export interface UseStudioZoningOptions {
   initialStyleOnly?: boolean;
-  suggestedZoneSelection?: StudioZoneSelection | null;
+  identity?: string;
 }
 
-function applySuggestedZoneToState(
-  baseState: ZoningState,
-  suggested: StudioZoneSelection | null | undefined
-): ZoningState {
-  if (!suggested || !baseState.report || baseState.report.totalTopLevelChildren <= 0) {
-    return baseState;
-  }
-  if (suggested.mode === "styleOnly") {
-    return {
-      ...baseState,
-      styleOnly: true,
-      boundaryNotice: null,
-      sectionWarning: null,
-    };
-  }
-  if (suggested.mode === "userTopLevelRange") {
-    const applied = applyBodyRangeDirect(baseState, {
-      startChildIdx: suggested.startChildIdx,
-      endChildIdxExclusive: suggested.endChildIdxExclusive,
-    });
-    if (!applied.ok) return baseState;
-    let next = applied.state;
-    if (suggested.excludedRanges && suggested.excludedRanges.length > 0) {
-      const excludedIds = next.segments
-        .filter((seg) =>
-          suggested.excludedRanges!.some(
-            (ex) =>
-              seg.range.startChildIdx < ex.endChildIdxExclusive &&
-              seg.range.endChildIdxExclusive > ex.startChildIdx
-          )
-        )
-        .map((seg) => seg.id);
-      if (excludedIds.length > 0) {
-        const exRes = assignSegmentsZoneState(next, excludedIds, "excluded");
-        if (exRes.ok) next = exRes.state;
-      }
-    }
-    return next;
-  }
-  return baseState;
-}
+export type ZoningSnapshot = Pick<ZoningState, "segments" | "styleOnly">;
 
 function toZoneChangeResult(res: ZoningActionResult): ZoneChangeResult {
   return {
@@ -98,15 +59,17 @@ export function useStudioZoning(
   options?: UseStudioZoningOptions
 ) {
   const initialStyleOnlyRef = useRef(Boolean(options?.initialStyleOnly));
-  initialStyleOnlyRef.current = Boolean(options?.initialStyleOnly);
-  const suggestedZoneRef = useRef<StudioZoneSelection | null | undefined>(
-    options?.suggestedZoneSelection
-  );
-  suggestedZoneRef.current = options?.suggestedZoneSelection;
-
-  const [zoning, setZoning] = useState<ZoningState>(() =>
-    createInitialZoningState(null)
-  );
+  const identity = options?.identity;
+  const [loaded, setLoaded] = useState({ sourceFilePath, identity });
+  const [zoning, setZoning] = useState<ZoningState>(() => createInitialZoningState(null));
+  const [pendingStart, setPendingStart] = useState<number | null>(null);
+  // The previous document's range must never enter a new source request.
+  if (loaded.sourceFilePath !== sourceFilePath || loaded.identity !== identity) {
+    initialStyleOnlyRef.current = Boolean(options?.initialStyleOnly);
+    setLoaded({ sourceFilePath, identity });
+    setZoning(createInitialZoningState(null));
+    setPendingStart(null);
+  }
   const zoningRef = useRef<ZoningState>(zoning);
   zoningRef.current = zoning;
 
@@ -116,6 +79,9 @@ export function useStudioZoning(
 
   const commitResult = useCallback(
     (res: ZoningActionResult): ZoneChangeResult => {
+      if (res.ok && res.state.segments.some((seg) => seg.zoneState === "body")) {
+        setPendingStart(null);
+      }
       zoningRef.current = res.state;
       setZoning(res.state);
       return toZoneChangeResult(res);
@@ -150,10 +116,7 @@ export function useStudioZoning(
     void inspectDocxBodyStructure(trimmed)
       .then((res) => {
         if (cancelled) return;
-        const init = applySuggestedZoneToState(
-          createInitialZoningState(res, initialStyleOnlyRef.current),
-          suggestedZoneRef.current
-        );
+        const init = createInitialZoningState(res, initialStyleOnlyRef.current);
         zoningRef.current = init;
         setZoning(init);
       })
@@ -163,10 +126,6 @@ export function useStudioZoning(
         const empty = createInitialZoningState(null);
         zoningRef.current = empty;
         setZoning(empty);
-        // If Tauri mock runtime in isolated unit tests does not implement invoke, stay transparent.
-        if (msg.includes("Cannot read properties of undefined")) {
-          return;
-        }
         setError(msg);
       })
       .finally(() => {
@@ -176,7 +135,7 @@ export function useStudioZoning(
     return () => {
       cancelled = true;
     };
-  }, [sourceFilePath, reloadNonce]);
+  }, [sourceFilePath, identity, reloadNonce]);
 
   const { bodyRange: selectedRange, excludedRanges } = useMemo(
     () => deriveBodyAndExcludedRanges(zoning.segments),
@@ -185,7 +144,7 @@ export function useStudioZoning(
 
   const zoneSelection: StudioZoneSelection | undefined = useMemo(
     () => deriveZoneSelection(zoning),
-    [zoning]
+    [zoning.report, zoning.styleOnly, zoning.segments]
   );
 
   const hasStaticTocWarning = useMemo(
@@ -208,45 +167,42 @@ export function useStudioZoning(
 
   const setStartCut = useCallback(
     (cutIdx: number): ZoneChangeResult => {
-      const { bodyRange } = deriveBodyAndExcludedRanges(
-        zoningRef.current.segments
-      );
-      const total = zoningRef.current.report?.totalTopLevelChildren;
-      const maxStart =
-        total !== undefined ? Math.max(0, total - 1) : Math.max(0, cutIdx);
-      const clampedStart = Math.max(0, Math.min(maxStart, cutIdx));
-      const rawEnd = bodyRange?.endChildIdxExclusive ?? total ?? clampedStart + 1;
-      const clampedEnd = Math.min(
-        total ?? Math.max(clampedStart + 1, rawEnd),
-        Math.max(clampedStart + 1, rawEnd)
-      );
-      return applyRange({
-        startChildIdx: clampedStart,
-        endChildIdxExclusive: clampedEnd,
-      });
+      const { report, segments } = zoningRef.current;
+      const boundary = report?.cutBoundaries[cutIdx];
+      if (!report || !boundary?.allowed || boundary.cutIdx !== cutIdx || cutIdx >= report.totalTopLevelChildren) {
+        const reason = boundary?.disabledReason ?? "请选择合法的正文起点";
+        updateZoningState((prev) => ({ ...prev, boundaryNotice: reason }));
+        return { ok: false, reason };
+      }
+      const { bodyRange } = deriveBodyAndExcludedRanges(segments);
+      if (!bodyRange) {
+        // A first endpoint is a transient pick, never a range extending to EOF.
+        setPendingStart(cutIdx);
+        updateZoningState((prev) => ({ ...prev, boundaryNotice: null }));
+        return { ok: true };
+      }
+      return applyRange({ ...bodyRange, startChildIdx: cutIdx });
     },
-    [applyRange]
+    [applyRange, updateZoningState]
   );
 
   const setEndCut = useCallback(
     (cutIdx: number): ZoneChangeResult => {
-      const { bodyRange } = deriveBodyAndExcludedRanges(
-        zoningRef.current.segments
-      );
-      const total = zoningRef.current.report?.totalTopLevelChildren;
-      const maxEnd = total !== undefined ? Math.max(1, total) : Math.max(1, cutIdx);
-      const clampedEnd = Math.max(1, Math.min(maxEnd, cutIdx));
-      const start = Math.min(bodyRange?.startChildIdx ?? 0, clampedEnd - 1);
-      return applyRange({
-        startChildIdx: Math.max(0, start),
-        endChildIdxExclusive: clampedEnd,
-      });
+      const { bodyRange } = deriveBodyAndExcludedRanges(zoningRef.current.segments);
+      const start = bodyRange?.startChildIdx ?? pendingStart;
+      if (start === null) {
+        const reason = "请先选择正文起点";
+        updateZoningState((prev) => ({ ...prev, boundaryNotice: reason }));
+        return { ok: false, reason };
+      }
+      return applyRange({ startChildIdx: start, endChildIdxExclusive: cutIdx });
     },
-    [applyRange]
+    [applyRange, pendingStart, updateZoningState]
   );
 
   const toggleStyleOnly = useCallback(
     (next?: boolean) => {
+      setPendingStart(null);
       updateZoningState((prev) => ({
         ...prev,
         styleOnly: next !== undefined ? next : !prev.styleOnly,
@@ -278,7 +234,7 @@ export function useStudioZoning(
     (tocRange: BodyChildRange): boolean =>
       isRangeIncludedInZoning(zoningRef.current, tocRange),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [zoning]
+    [zoning.report, zoning.styleOnly, zoning.segments]
   );
 
   const selectClip = useCallback(
@@ -335,18 +291,30 @@ export function useStudioZoning(
     [setClipZoneState]
   );
 
-  const refreshStructure = useCallback(() => {
-    setReloadNonce((n) => n + 1);
-  }, []);
-
-  const applySuggestedZone = useCallback(
-    (selection: StudioZoneSelection | null | undefined) => {
-      updateZoningState((prev) => applySuggestedZoneToState(prev, selection));
-    },
-    [updateZoningState]
+  const snapshot = useMemo<ZoningSnapshot>(
+    () => ({ segments: zoning.segments, styleOnly: zoning.styleOnly }),
+    [zoning.segments, zoning.styleOnly]
   );
+  const restoreSnapshot = useCallback((saved: ZoningSnapshot) => {
+    setPendingStart(null);
+    updateZoningState((prev) => ({
+      ...createInitialZoningState(prev.report),
+      ...saved,
+    }));
+  }, [updateZoningState]);
+
+  const resetToUnassigned = useCallback(() => {
+    setPendingStart(null);
+    initialStyleOnlyRef.current = false;
+    if (!zoningRef.current.report) setReloadNonce((n) => n + 1);
+    updateZoningState((prev) => createInitialZoningState(prev.report));
+  }, [updateZoningState]);
 
   return {
+    pendingStart,
+    snapshot,
+    restoreSnapshot,
+    resetToUnassigned,
     report: zoning.report,
     loading,
     error,
@@ -378,8 +346,6 @@ export function useStudioZoning(
     mergeWithNeighbor,
     makeBodyFromClip,
     restoreClip,
-    applySuggestedZone,
-    refreshStructure,
   };
 }
 
@@ -387,15 +353,15 @@ export type StudioZoningController = ReturnType<typeof useStudioZoning>;
 
 export function useStudioZoningShortcuts(params: {
   enabled: boolean;
-  zoning: StudioZoningController;
+  zoning?: StudioZoningController;
   resolveSegmentIdsForClip: (clipId: string) => string[];
 }) {
   const { enabled, zoning, resolveSegmentIdsForClip } = params;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !zoning) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || getModalStackDepth() > 0) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&

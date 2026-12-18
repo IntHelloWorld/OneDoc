@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lock, Tag } from "lucide-react";
 import { UI_BTN_PRIMARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import type {
-  FixedZoneFieldCandidate,
   FixedZoneFieldRewriteOp,
   FixedZoneParaItem,
 } from "../../types/style";
@@ -29,21 +28,12 @@ export interface FixedZoneLocateTarget {
 
 export interface FixedZoneTextSelectorProps {
   paragraphs: readonly FixedZoneParaItem[];
-  candidates?: readonly FixedZoneFieldCandidate[];
-  dismissedCandidateIds?: ReadonlySet<string>;
-  confirmedFixedParaKeys?: ReadonlySet<string>;
   globalFields?: readonly GlobalFieldInventoryGroup[];
   activeTargetHighlight?: TargetHighlightState | null;
   canEdit: boolean;
   applying: boolean;
   locatedTarget?: FixedZoneLocateTarget | null;
   onApplySelection: (ops: FixedZoneFieldRewriteOp[]) => Promise<boolean>;
-  onApplyCandidateQuick?: (
-    candidateId: string,
-    overrideKey?: string
-  ) => Promise<boolean>;
-  onConfirmCandidateFixed?: (candidateId: string) => void;
-  onConfirmParagraphFixed?: (part: string, paraIndex: number) => void;
   onSelectFallbackCell?: (para: FixedZoneParaItem) => void;
   onEditInWord?: () => void;
 }
@@ -107,18 +97,12 @@ function resolveCharOffsetFromDomNode(
 
 export function FixedZoneTextSelector({
   paragraphs,
-  candidates = [],
-  dismissedCandidateIds,
-  confirmedFixedParaKeys,
   globalFields = [],
   activeTargetHighlight = null,
   canEdit,
   applying,
   locatedTarget = null,
   onApplySelection,
-  onApplyCandidateQuick,
-  onConfirmCandidateFixed,
-  onConfirmParagraphFixed,
   onSelectFallbackCell,
   onEditInWord,
 }: FixedZoneTextSelectorProps) {
@@ -434,17 +418,7 @@ export function FixedZoneTextSelector({
           const renderedTablePickers = new Set<string>();
           return visibleParas.map((para) => {
             const pKey = paraKeyOf(para.part, para.paraIndex);
-            const paraActiveCands = candidates.filter(
-              (c) =>
-                c.part === para.part &&
-                c.paraIndex === para.paraIndex &&
-                !dismissedCandidateIds?.has(c.candidateId)
-            );
-            const segs = buildParaSegments(
-              para,
-              paraActiveCands,
-              dismissedCandidateIds
-            );
+            const segs = buildParaSegments(para);
             const isLocated = Boolean(
               locatedTarget &&
                 ((para.part === locatedTarget.part &&
@@ -472,7 +446,6 @@ export function FixedZoneTextSelector({
                 ? paragraphs.filter((p) => p.tableId === para.tableId)
                 : [];
             const cellLabel = formatCellCoordLabel(para);
-            const confirmedFixed = confirmedFixedParaKeys?.has(pKey) ?? false;
 
             return (
               <div key={pKey} className="space-y-1.5">
@@ -596,20 +569,6 @@ export function FixedZoneTextSelector({
                           </span>
                         );
                       }
-                      if (seg.kind === "candidate") {
-                        return (
-                          <span
-                            key={seg.key}
-                            data-fz-seg-start={seg.start}
-                            data-fz-seg-end={seg.end}
-                            data-fz-visual-layer="candidate"
-                            data-candidate-id={seg.candidate?.candidateId}
-                            className="border-b-2 border-dashed border-[#D97706] bg-[#FFFBEB]/80 text-[#92400E] px-0.5"
-                          >
-                            {seg.text}
-                          </span>
-                        );
-                      }
                       return (
                         <span
                           key={seg.key}
@@ -623,92 +582,6 @@ export function FixedZoneTextSelector({
                       );
                     })}
                   </div>
-
-                  {paraActiveCands.length > 0 && (
-                    <div className="space-y-1">
-                      {paraActiveCands.map((cand) => (
-                        <div
-                          key={cand.candidateId}
-                          data-testid={`fz-inline-cand-${cand.candidateId}`}
-                          className="flex items-center justify-between gap-2 rounded bg-[#FFFBEB]/70 border border-[#FDE68A] px-2 py-1 text-[11px]"
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <code className="font-mono text-[#92400E] bg-white px-1 rounded border border-[#FDE68A] shrink-0">
-                              {cand.matchedText}
-                            </code>
-                            <span className="text-[#78350F] truncate">
-                              建议字段 {cand.suggestedKey}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {canEdit && (
-                              <button
-                                type="button"
-                                data-testid={`fz-cand-tag-btn-${cand.candidateId}`}
-                                disabled={!cand.canAutoRewrite || applying}
-                                onClick={() => {
-                                  if (onApplyCandidateQuick) {
-                                    void onApplyCandidateQuick(cand.candidateId);
-                                  } else {
-                                    setDraftSel({
-                                      part: cand.part,
-                                      paraIndex: cand.paraIndex,
-                                      charStart: cand.charStart,
-                                      charEnd: cand.charEnd,
-                                      occurrenceIndex: cand.occurrenceIndex,
-                                      selectedText: cand.matchedText,
-                                      altPaired: para.altPairingStatus === "paired",
-                                    });
-                                    setFieldKey(cand.suggestedKey);
-                                  }
-                                }}
-                                className="rounded bg-[#2563EB] px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-45 cursor-pointer"
-                              >
-                                标为字段
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              data-testid={`fz-cand-keep-btn-${cand.candidateId}`}
-                              disabled={applying}
-                              onClick={() => onConfirmCandidateFixed?.(cand.candidateId)}
-                              className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
-                            >
-                              保留固定
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {paraActiveCands.length === 0 &&
-                    para.existingTokens.length === 0 &&
-                    para.text.trim().length > 0 &&
-                    (confirmedFixed ? (
-                      <div
-                        data-testid={`fz-para-confirmed-fixed-${para.part}-${para.paraIndex}`}
-                        className="text-[10.5px] text-[#64748B]"
-                      >
-                        已确认为固定文本
-                      </div>
-                    ) : (
-                      onConfirmParagraphFixed && (
-                        <div className="flex items-center justify-end">
-                          <button
-                            type="button"
-                            data-testid={`fz-para-keep-btn-${para.part}-${para.paraIndex}`}
-                            disabled={applying}
-                            onClick={() =>
-                              onConfirmParagraphFixed(para.part, para.paraIndex)
-                            }
-                            className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10.5px] text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
-                          >
-                            保留固定
-                          </button>
-                        </div>
-                      )
-                    ))}
                 </div>
               </div>
             );

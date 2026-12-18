@@ -2,7 +2,7 @@ use super::bookmark_prune::{
     compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories, BookmarkRefScan,
 };
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
-use crate::models::{BodyChildRange, TemplateSlotKind, TemplateSlotMeta};
+use crate::models::{BodyChildRange, StudioZoneSelection, TemplateSlotKind, TemplateSlotMeta};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashSet;
@@ -22,7 +22,31 @@ pub enum SlotExtractionRequest {
     StyleOnly,
 }
 
+impl From<&StudioZoneSelection> for SlotExtractionRequest {
+    fn from(zone: &StudioZoneSelection) -> Self {
+        match zone {
+            StudioZoneSelection::AutoCompat => Self::AutoCompat,
+            StudioZoneSelection::AutoStrict => Self::AutoStrict,
+            StudioZoneSelection::StyleOnly => Self::StyleOnly,
+            StudioZoneSelection::UserTopLevelRange {
+                start_child_idx,
+                end_child_idx_exclusive,
+                excluded_ranges,
+            } => Self::UserTopLevelRange {
+                start_child_idx: *start_child_idx,
+                end_child_idx_exclusive: *end_child_idx_exclusive,
+                excluded_ranges: excluded_ranges.clone(),
+            },
+        }
+    }
+}
+
 impl SlotExtractionRequest {
+    pub(crate) fn require_zone(zone: Option<&StudioZoneSelection>) -> Result<Self, String> {
+        zone.map(Self::from)
+            .ok_or_else(|| "[STUDIO_ZONE_REQUIRED] 请先手动选择正文范围或仅样式模式".to_string())
+    }
+
     pub fn user_range(start_child_idx: usize, end_child_idx_exclusive: usize) -> Self {
         Self::UserTopLevelRange {
             start_child_idx,

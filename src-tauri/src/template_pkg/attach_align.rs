@@ -1,17 +1,15 @@
 use super::attach_anchors::{
     anchors_match, build_normalized_anchor, canonical_fixed_zones_equal,
     collect_shell_story_anchors, find_source_anchor_id, is_redundant_paired_fallback,
-    read_source_body_child_anchors, suggest_zone_from_anchors, NormalizedAnchor,
+    read_source_body_child_anchors, NormalizedAnchor,
 };
-use super::body_regions::SlotExtractionRequest;
 use super::body_structure::inspect_docx_body_structure_with_odp_bytes;
 use super::fixed_zone_para::InternalParaRecord;
 use super::sanitizer::{sanitize_source_word_bytes_with_mode, SanitizedDotxShell};
 use super::shell_hash::compute_shell_hash;
 use crate::models::{
     AttachAlignFieldItem, AttachAlignReviewItem, AttachExemplarAlignRequest,
-    AttachExemplarAlignmentReport, StudioZoneSelection, StyleProfile, TemplateFieldDef,
-    TemplateSlotKind,
+    AttachExemplarAlignmentReport, StyleProfile, TemplateFieldDef, TemplateSlotKind,
 };
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -22,23 +20,6 @@ struct SavedFieldAnchor {
     label: String,
     part: String,
     anchor: Option<NormalizedAnchor>,
-}
-
-fn zone_to_slot_extraction(zone: Option<&StudioZoneSelection>) -> SlotExtractionRequest {
-    match zone {
-        None | Some(StudioZoneSelection::AutoCompat) => SlotExtractionRequest::AutoCompat,
-        Some(StudioZoneSelection::AutoStrict) => SlotExtractionRequest::AutoStrict,
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx,
-            end_child_idx_exclusive,
-            excluded_ranges,
-        }) => SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: *start_child_idx,
-            end_child_idx_exclusive: *end_child_idx_exclusive,
-            excluded_ranges: excluded_ranges.clone(),
-        },
-        Some(StudioZoneSelection::StyleOnly) => SlotExtractionRequest::StyleOnly,
-    }
 }
 
 fn collect_diff_pointers(prefix: &str, base: &Value, draft: &Value, out: &mut BTreeSet<String>) {
@@ -175,19 +156,22 @@ pub fn align_saved_template_with_source(
         part_records.push((part.as_str(), recs));
     }
 
-    let (suggested_zone_selection, matched_body_anchors) = suggest_zone_from_anchors(
-        saved_shell,
-        &structure_report,
-        &source_children,
-        &saved_prefix_anchors,
-        &saved_suffix_anchors,
-    );
-
-    let aligned_shell = sanitize_source_word_bytes_with_mode(
-        source_bytes,
-        zone_to_slot_extraction(suggested_zone_selection.as_ref()),
-    )?;
-    let aligned_shell_hash = compute_shell_hash(&aligned_shell);
+    // Anchors are evidence for review, never a way to choose or move a boundary.
+    let matched_body_anchors = saved_prefix_anchors
+        .iter()
+        .chain(&saved_suffix_anchors)
+        .filter(|sa| {
+            source_children
+                .iter()
+                .any(|child| child.anchors.iter().any(|ca| anchors_match(sa, ca)))
+        })
+        .count();
+    let aligned_shell = request
+        .zone_selection
+        .as_ref()
+        .map(|zone| sanitize_source_word_bytes_with_mode(source_bytes, zone.into()))
+        .transpose()?;
+    let aligned_shell_hash = aligned_shell.as_ref().map(compute_shell_hash);
     let saved_shell_hash = request
         .expected_shell_hash
         .as_deref()
@@ -203,15 +187,19 @@ pub fn align_saved_template_with_source(
         })
         .unwrap_or_else(|| compute_shell_hash(saved_shell));
 
-    let shell_hash_matched = aligned_shell_hash == saved_shell_hash;
-    let fixed_zones_exact = canonical_fixed_zones_equal(saved_shell, &aligned_shell);
+    let shell_hash_matched = aligned_shell_hash.as_ref() == Some(&saved_shell_hash);
+    let fixed_zones_exact = aligned_shell
+        .as_ref()
+        .is_some_and(|s| canonical_fixed_zones_equal(saved_shell, s));
 
     let mut aligned_hf_anchors = Vec::new();
-    for (part, xml) in &aligned_shell.headers {
-        aligned_hf_anchors.extend(collect_shell_story_anchors(part, "header", xml)?.0);
-    }
-    for (part, xml) in &aligned_shell.footers {
-        aligned_hf_anchors.extend(collect_shell_story_anchors(part, "footer", xml)?.0);
+    if let Some(aligned_shell) = &aligned_shell {
+        for (part, xml) in &aligned_shell.headers {
+            aligned_hf_anchors.extend(collect_shell_story_anchors(part, "header", xml)?.0);
+        }
+        for (part, xml) in &aligned_shell.footers {
+            aligned_hf_anchors.extend(collect_shell_story_anchors(part, "footer", xml)?.0);
+        }
     }
     let matched_hf_anchors = saved_hf_anchors
         .iter()
@@ -225,8 +213,9 @@ pub fn align_saved_template_with_source(
     let saved_field_anchors =
         collect_saved_field_anchors(saved_shell, &part_records, &request.existing_field_keys);
     let aligned_field_keys: HashMap<&str, &TemplateFieldDef> = aligned_shell
-        .fields
-        .iter()
+        .as_ref()
+        .into_iter()
+        .flat_map(|s| &s.fields)
         .map(|f| (f.key.as_str(), f))
         .collect();
     let all_source_field_keys: HashMap<&str, &TemplateFieldDef> = structure_report
@@ -255,8 +244,19 @@ pub fn align_saved_template_with_source(
             });
         } else if all_source_field_keys.contains_key(sf.key.as_str()) {
             unmatched_field_keys.push(sf.key.clone());
-            let detail =
-                "该字段出现在参考范文当前正文范围内；如属封面/落款信息请调回固定区".to_string();
+            let (kind, label, detail) = if aligned_shell.is_none() {
+                (
+                    "zone_boundary_diff",
+                    format!("字段 {{{{{}}}}} 待确认", sf.key),
+                    "参考范文中存在同名字段，请先手动指定正文范围再核对固定区".to_string(),
+                )
+            } else {
+                (
+                    "field_in_body_zone",
+                    format!("字段 {{{{{}}}}} 位于正文区", sf.key),
+                    "该字段出现在参考范文当前正文范围内；如属封面/落款信息请调回固定区".to_string(),
+                )
+            };
             field_items.push(AttachAlignFieldItem {
                 key: sf.key.clone(),
                 label: sf.label,
@@ -266,8 +266,8 @@ pub fn align_saved_template_with_source(
                 detail: detail.clone(),
             });
             review_items.push(AttachAlignReviewItem {
-                kind: "field_in_body_zone".to_string(),
-                label: format!("字段 {{{{{}}}}} 位于正文区", sf.key),
+                kind: kind.to_string(),
+                label,
                 detail,
                 anchor_block_id: source_anchor_id,
             });
@@ -307,12 +307,21 @@ pub fn align_saved_template_with_source(
         (matched_anchors as f64) / (total_anchors as f64)
     };
 
-    if saved_shell.slot_meta.kind == TemplateSlotKind::StyleOnly
+    if aligned_shell.is_none() {
+        review_items.push(AttachAlignReviewItem {
+            kind: "zone_boundary_diff".to_string(),
+            label: "正文范围尚未指定".to_string(),
+            detail: "请手动指定正文范围后再核对固定区".to_string(),
+            anchor_block_id: None,
+        });
+    } else if saved_shell.slot_meta.kind == TemplateSlotKind::StyleOnly
         && total_anchors == 0
-        && (!aligned_shell.prefix_xml.is_empty()
-            || !aligned_shell.suffix_xml.is_empty()
-            || !aligned_shell.headers.is_empty()
-            || !aligned_shell.footers.is_empty())
+        && aligned_shell.as_ref().is_some_and(|aligned_shell| {
+            !aligned_shell.prefix_xml.is_empty()
+                || !aligned_shell.suffix_xml.is_empty()
+                || !aligned_shell.headers.is_empty()
+                || !aligned_shell.footers.is_empty()
+        })
     {
         review_items.push(AttachAlignReviewItem {
             kind: "zone_boundary_diff".to_string(),
@@ -348,7 +357,8 @@ pub fn align_saved_template_with_source(
         && review_items.is_empty()
     {
         "aligned".to_string()
-    } else if (total_anchors > 0 && anchor_ratio >= 0.5)
+    } else if aligned_shell.is_none()
+        || (total_anchors > 0 && anchor_ratio >= 0.5)
         || (!preserved_field_keys.is_empty() && review_items.len() <= 2)
     {
         "partial".to_string()
@@ -357,6 +367,7 @@ pub fn align_saved_template_with_source(
     };
 
     let summary = match status.as_str() {
+        _ if aligned_shell.is_none() => "范文仅供对照，模板的固定区、字段和样式保持不变。手动选择正文范围后可核对差异。".to_string(),
         "aligned" => format!(
             "已将参考范文完全对齐到当前模板（已保留 {} 项手调样式与 {} 个字段），仅在当前会话生效，保存仍执行净模板裁剪。",
             preserved_override_count,
@@ -378,14 +389,13 @@ pub fn align_saved_template_with_source(
         summary,
         shell_hash_matched,
         saved_shell_hash: Some(saved_shell_hash),
-        aligned_shell_hash: Some(aligned_shell_hash),
+        aligned_shell_hash,
         preserved_override_count,
         preserved_override_pointers,
         preserved_field_keys,
         unmatched_field_keys,
         field_items,
         review_items,
-        suggested_zone_selection,
         reconciled_profile,
         structure_report: Some(structure_report),
     })

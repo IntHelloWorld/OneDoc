@@ -135,6 +135,8 @@ pub struct StudioTemplateSaveRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub category: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_profile: Option<StyleProfile>,
     pub effective_profile: StyleProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_map: Option<DotxRoleMap>,
@@ -264,8 +266,6 @@ pub struct DocxBodyStructureReport {
     pub toc_notices: Vec<DocxTocNotice>,
     pub fields_summary: DocxFieldSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recommended_range: Option<BodyChildRange>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contains_toc: Option<bool>,
     pub warnings: Vec<String>,
 }
@@ -326,6 +326,8 @@ pub struct BuiltinExemplarInfo {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachExemplarAlignRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_selection: Option<StudioZoneSelection>,
     pub source_file_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
@@ -383,8 +385,6 @@ pub struct AttachExemplarAlignmentReport {
     pub field_items: Vec<AttachAlignFieldItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub review_items: Vec<AttachAlignReviewItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggested_zone_selection: Option<StudioZoneSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconciled_profile: Option<StyleProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

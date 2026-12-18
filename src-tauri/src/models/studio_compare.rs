@@ -1,10 +1,7 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, ExemplarStylePool,
-    StyleProfile, TemplateSlotMeta,
+    BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateSlotMeta,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,16 +54,15 @@ pub struct StudioAnchorMapping {
     pub is_prefix_fixed: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenStudioDraftSessionRequest {
     pub source_file_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    pub base_profile: StyleProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_profile: Option<StyleProfile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role_overrides: Option<BTreeMap<String, String>>,
+    pub role_map: Option<DotxRoleMap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_selection: Option<StudioZoneSelection>,
 }
@@ -84,15 +80,14 @@ pub struct StudioDraftSessionInfo {
     pub converted_from_legacy: bool,
     pub profile: StyleProfile,
     pub role_map: DotxRoleMap,
-    pub slot_meta: TemplateSlotMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_meta: Option<TemplateSlotMeta>,
     pub imported_doc: DocDocument,
     pub conversion_diagnostics: Vec<StudioConversionDiagnostic>,
     pub anchor_mappings: Vec<StudioAnchorMapping>,
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_numbering: Option<DoubleNumberingReport>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exemplar_style_pool: Option<ExemplarStylePool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,12 +1,11 @@
 use super::field_markers::scan_template_fields;
-use super::fixed_zone_candidates::scan_candidates_in_para;
 use super::fixed_zone_para::{is_meaningful_para, InternalParaRecord};
 use super::fixed_zone_walk::collect_story_para_records;
 use super::hf_sections::{build_shell_source_context, inspect_hf_field_rewrite_lock_detailed};
 use super::sanitizer::SanitizedDotxShell;
 use crate::models::{
-    FixedZoneAnchorConfidence, FixedZoneFieldCandidate, FixedZoneParaItem, FixedZoneTextView,
-    StudioZoneSelection, TemplateFieldDiagnostic,
+    FixedZoneAnchorConfidence, FixedZoneParaItem, FixedZoneTextView, StudioZoneSelection,
+    TemplateFieldDiagnostic,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -105,53 +104,19 @@ pub fn build_fixed_zone_text_view_with_context(
         &shell.footers,
     );
 
-    let mut used_keys: HashSet<String> = fields.iter().map(|f| f.key.clone()).collect();
-    used_keys.insert("body".to_string());
-    let mut key_counter = 0usize;
-
     let meaningful_records: Vec<&InternalParaRecord> = all_records
         .iter()
         .filter(|rec| is_meaningful_para(rec))
         .collect();
 
-    let mut candidates: Vec<FixedZoneFieldCandidate> = Vec::new();
     let mut table_para_counts: HashMap<String, usize> = HashMap::new();
     let mut table_has_nested: HashSet<String> = HashSet::new();
-    let mut table_id_by_loc: HashMap<(String, usize), String> = HashMap::new();
-
     for rec in &meaningful_records {
         if let Some(ref tid) = rec.table_id {
             *table_para_counts.entry(tid.clone()).or_insert(0) += 1;
             if rec.has_nested_tbl {
                 table_has_nested.insert(tid.clone());
             }
-            table_id_by_loc.insert((rec.part.clone(), rec.para_index), tid.clone());
-        }
-        let prev_len = candidates.len();
-        scan_candidates_in_para(rec, &mut used_keys, &mut key_counter, &mut candidates);
-        if let Some(reasons) = lock_inspection.part_reasons.get(&rec.part) {
-            let reason_msg = format!("页眉页脚已锁定：{}", reasons.join("；"));
-            for cand in &mut candidates[prev_len..] {
-                cand.can_auto_rewrite = false;
-                if cand.blocked_reason.is_none() {
-                    cand.blocked_reason = Some(reason_msg.clone());
-                }
-            }
-        }
-    }
-
-    let mut table_placeholder_counts: HashMap<(String, String), usize> = HashMap::new();
-    for cand in &candidates {
-        if let Some(tid) = table_id_by_loc.get(&(cand.part.clone(), cand.para_index)) {
-            *table_placeholder_counts
-                .entry((tid.clone(), cand.matched_text.trim().to_string()))
-                .or_insert(0) += 1;
-        }
-    }
-    let mut table_dup_placeholders: HashSet<String> = HashSet::new();
-    for ((tid, _), count) in table_placeholder_counts {
-        if count > 1 {
-            table_dup_placeholders.insert(tid);
         }
     }
 
@@ -166,10 +131,7 @@ pub fn build_fixed_zone_text_view_with_context(
             });
         let anchor_confidence = if let Some(ref tid) = rec.table_id {
             let count = table_para_counts.get(tid).copied().unwrap_or(0);
-            if count <= 1
-                && !table_has_nested.contains(tid)
-                && !table_dup_placeholders.contains(tid)
-            {
+            if count <= 1 && !table_has_nested.contains(tid) {
                 Some(FixedZoneAnchorConfidence::Cell)
             } else {
                 Some(FixedZoneAnchorConfidence::TableFallback)
@@ -217,7 +179,6 @@ pub fn build_fixed_zone_text_view_with_context(
         can_edit,
         read_only_reason: read_only_reason.map(str::to_string),
         paragraphs,
-        candidates,
         fields,
         diagnostics: merged_diags,
         hf_scopes: source_ctx.hf_scopes,

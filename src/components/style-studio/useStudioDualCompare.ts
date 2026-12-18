@@ -32,13 +32,16 @@ import type {
   StudioPreviewScope,
   StudioZoneSelection,
 } from "../../types/studioCompare";
-import type { PdfJsSurfaceHandle, PdfZoomMode } from "../pdf/PdfJsSurface";
+import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
 
 const DRAFT_EDIT_DEBOUNCE_MS = 800;
 
 export type CompactAbSide = "source" | "draft";
 
 export interface UseStudioDualCompareParams {
+  manual?: boolean;
+  baseProfile?: StyleProfile;
+  identity?: string;
   sourceFilePath: string | null;
   onChangeSourceFilePath?: (path: string | null) => void;
   effectiveDraft: StyleProfile;
@@ -125,6 +128,7 @@ function scrollBothPanesOneShot(
 }
 
 export function useStudioDualCompare({
+  manual = false, identity, baseProfile,
   sourceFilePath,
   onChangeSourceFilePath,
   effectiveDraft,
@@ -170,9 +174,7 @@ export function useStudioDualCompare({
 
   const isCompactViewport = isCompactDualViewport(windowWidth);
   const compactSingleMode = isCompactViewport;
-  const [activeAbSide, setActiveAbSide] = useState<CompactAbSide>("draft");
-  const [scaleMode, setScaleMode] = useState<PdfZoomMode>("page-width");
-  const [fitWidthNonce, setFitWidthNonce] = useState(0);
+  const [activeAbSide, setActiveAbSide] = useState<CompactAbSide>(manual ? "source" : "draft");
 
   const leftSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
   const rightSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
@@ -180,6 +182,11 @@ export function useStudioDualCompare({
   const revisionSeqRef = useRef(0);
   const completedRevisionRef = useRef(0);
   const draftSignatureRef = useRef("");
+  const [lastRefresh, setLastRefresh] = useState("");
+  const signature = buildDraftRenderSignature({ effectiveDraft, roleMap, headingNumberingMode,
+    zoneSelection, fixedZoneRevision, enginePrefStr: toExplicitEngine(renderEnginePreference) });
+  const latestSignature = useRef(signature);
+  latestSignature.current = signature;
   const debounceTimerRef = useRef<number | null>(null);
   const zoneSelectionRef = useRef(zoneSelection);
   zoneSelectionRef.current = zoneSelection;
@@ -219,7 +226,6 @@ export function useStudioDualCompare({
           effectiveProfile: effectiveDraft,
           roleMap,
           headingNumberingMode,
-          ...(zoneSelection ? {} : { doc: targetSession.importedDoc }),
           zoneSelection,
           previewScope: scope ?? undefined,
           engine: enginePrefStr,
@@ -239,6 +245,7 @@ export function useStudioDualCompare({
         setRightResult(res);
 
         if (res.ok && res.pdfPath) {
+          if (manual) setLastRefresh(signature);
           rightPdfPathRef.current = res.pdfPath;
           setRightPdfPath(res.pdfPath);
           setRightRenderNonce((n) => n + 1);
@@ -289,7 +296,7 @@ export function useStudioDualCompare({
       enginePrefStr,
       headingNumberingMode,
       roleMap,
-      zoneSelection,
+      zoneSelection, manual, signature,
     ]
   );
 
@@ -343,7 +350,7 @@ export function useStudioDualCompare({
 
   const dispatchDraftRender = useCallback(
     async (targetSession: StudioDraftSessionInfo) => {
-      const priorityScope = buildViewportPriorityScope(
+      const priorityScope = manual ? null : buildViewportPriorityScope(
         targetSession.importedDoc,
         effectiveAnchorMappingsRef.current ?? targetSession.anchorMappings,
         leftLayoutMapRef.current,
@@ -367,7 +374,7 @@ export function useStudioDualCompare({
         await dispatchSingleDraftRender(targetSession, null, false);
       }
     },
-    [dispatchSingleDraftRender]
+    [dispatchSingleDraftRender, manual]
   );
 
   const dispatchDraftRenderRef = useRef(dispatchDraftRender);
@@ -397,6 +404,8 @@ export function useStudioDualCompare({
 
     let cancelled = false;
     setSession(null);
+    setLastRefresh("");
+    setLeftEngineResult(null);
     setOpeningSession(true);
     setOpenError(null);
     setLeftPdfPath(null);
@@ -417,10 +426,12 @@ export function useStudioDualCompare({
           setEnginesStatus(engStatus);
         }
 
-        const initialZone = zoneSelectionRef.current;
+        if (cancelled) return;
+        const initialZone = manual ? undefined : zoneSelectionRef.current;
         const opened = await openStudioDraftSession({
           sourceFilePath: trimmedPath,
-          baseProfile: effectiveDraft,
+          baseProfile: baseProfile ?? effectiveDraft,
+          roleMap,
           zoneSelection: initialZone,
         });
         if (cancelled) {
@@ -428,13 +439,7 @@ export function useStudioDualCompare({
           return;
         }
         activeSessionIdRef.current = opened.sessionId;
-        draftSignatureRef.current = buildDraftRenderSignature({
-          effectiveDraft,
-          roleMap,
-          headingNumberingMode,
-          enginePrefStr,
-          zoneSelection: initialZone,
-        });
+        draftSignatureRef.current = latestSignature.current;
         setSession(opened);
         setOpeningSession(false);
 
@@ -468,8 +473,8 @@ export function useStudioDualCompare({
             if (!cancelled) setLeftLoading(false);
           });
 
-        const rightPromise = dispatchDraftRenderRef.current(opened);
-        await Promise.all([leftPromise, rightPromise]);
+        if (manual || !zoneSelectionRef.current) await leftPromise;
+        else await Promise.all([leftPromise, dispatchDraftRenderRef.current(opened)]);
       } catch (err) {
         if (!cancelled) {
           setOpeningSession(false);
@@ -492,7 +497,7 @@ export function useStudioDualCompare({
     };
     // Open session only when sourceFilePath changes; style and zone edits coalesce below without flashing left PDF.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceFilePath]);
+  }, [sourceFilePath, identity, manual]);
 
   useEffect(() => {
     const zoneSig = JSON.stringify(zoneSelection ?? null);
@@ -510,21 +515,21 @@ export function useStudioDualCompare({
 
   // Coalesce-Only debounce when draft style/roleMap/numbering/zoneSelection changes (NEVER calls cancelRender).
   useEffect(() => {
-    if (!session) return;
-    const sig = buildDraftRenderSignature({
-      effectiveDraft,
-      roleMap,
-      headingNumberingMode,
-      enginePrefStr,
-      zoneSelection,
-      fixedZoneRevision,
-    });
-    if (!draftSignatureRef.current) {
-      draftSignatureRef.current = sig;
+    if (!session || activeSessionIdRef.current !== session.sessionId) return;
+    if (!zoneSelection) {
+      completedRevisionRef.current = ++revisionSeqRef.current;
+      draftSignatureRef.current = "";
+      setLastRefresh("");
+      setRightPdfPath(null);
+      setRightResult(null);
+      setRightPages(0);
+      setRightRendering(false);
+      setRightUpdating(false);
       return;
     }
-    if (draftSignatureRef.current === sig) return;
-    draftSignatureRef.current = sig;
+    if (manual) return;
+    if (draftSignatureRef.current === signature) return;
+    draftSignatureRef.current = signature;
 
     clearDraftDebounce();
     if (rightPdfPathRef.current) {
@@ -535,16 +540,7 @@ export function useStudioDualCompare({
       void dispatchDraftRenderRef.current(session);
     }, DRAFT_EDIT_DEBOUNCE_MS);
     return () => clearDraftDebounce();
-  }, [
-    session,
-    effectiveDraft,
-    roleMap,
-    headingNumberingMode,
-    enginePrefStr,
-    zoneSelection,
-    fixedZoneRevision,
-    clearDraftDebounce,
-  ]);
+  }, [session, signature, manual, clearDraftDebounce]);
 
   const ole2MissingEngineError = isOle2ConversionError(openError, sourceFilePath)
     ? openError
@@ -722,6 +718,12 @@ export function useStudioDualCompare({
     active: Boolean(sourceFilePath?.trim()),
     sourceFilePath,
     session,
+    manual, unassigned: !zoneSelection,
+    stale: manual && signature !== lastRefresh,
+    refresh: () => {
+      if (!session || !zoneSelection || rightRendering || rightUpdating) return;
+      void dispatchDraftRender(session);
+    },
     openingSession,
     openError,
     engineTierStatus,
@@ -754,10 +756,6 @@ export function useStudioDualCompare({
     compactSingleMode,
     activeAbSide,
     setActiveAbSide,
-    scaleMode,
-    setScaleMode,
-    fitWidthNonce,
-    triggerFitWidth: () => setFitWidthNonce((n) => n + 1),
     leftSurfaceRef,
     rightSurfaceRef,
     jumpToSourceAnchor,

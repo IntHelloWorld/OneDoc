@@ -169,6 +169,7 @@ function DualCompareHarness(props: {
   windowWidth?: number;
   renderPref?: "auto" | "word" | "wps" | "libreOffice";
   zoneSelection?: StudioZoneSelection;
+  unassigned?: boolean;
   structureReport?: DocxBodyStructureReport | null;
 }) {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
@@ -179,7 +180,7 @@ function DualCompareHarness(props: {
     effectiveDraft: profile,
     renderEnginePreference: props.renderPref ?? "auto",
     windowWidth: props.windowWidth ?? 1440,
-    zoneSelection: props.zoneSelection,
+    zoneSelection: props.unassigned ? undefined : props.zoneSelection ?? { mode: "styleOnly" },
     structureReport: props.structureReport,
   });
 
@@ -559,6 +560,33 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-full.pdf")
     );
     expect(screen.queryByTestId("studio-b-updating-indicator")).toBeNull();
+  });
+
+  it("suppresses initial and pending built-in renders while the full template is unassigned", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
+    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
+      ok: true, pdfPath: "left.pdf", cached: true, engine: "word", pages: 4, durationMs: 50,
+    });
+    const renderSpy = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockImplementation(async req => ({
+      ...req, docKey: "draft", ok: true, cached: false, durationMs: 100, scoped: false,
+      pdfPath: "right.pdf", engine: "word", isTruthGrade: true, pages: 4, warnings: [],
+    }));
+    const { rerender } = render(<DualCompareHarness sourcePath="sample.docx" unassigned />);
+    const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    await flush();
+    expect(renderSpy).not.toHaveBeenCalled();
+    rerender(<DualCompareHarness sourcePath="sample.docx" />);
+    await flush();
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    rerender(<DualCompareHarness sourcePath="sample.docx" draftSizePt={15} />);
+    rerender(<DualCompareHarness sourcePath="sample.docx" unassigned />);
+    await flush();
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    rerender(<DualCompareHarness sourcePath="sample.docx" />);
+    await flush();
+    expect(renderSpy).toHaveBeenCalledTimes(2);
+    expect(renderSpy.mock.calls.every(([req]) => req.zoneSelection?.mode === "styleOnly")).toBe(true);
   });
 
   it("degrades cleanly to A/B toggle below 1280px (and side-by-side at >= 1280px) plus OLE2 error state", async () => {

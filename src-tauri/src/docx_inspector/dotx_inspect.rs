@@ -1,6 +1,6 @@
 use super::double_numbering::detect_double_heading_numbering;
 use super::header_footer::{parse_header_footer_xml, parse_settings_even_odd};
-use super::numbering_parse::parse_numbering_xml;
+use super::numbering_parse::{parse_numbering_xml, ParsedNumberingDef};
 use super::style_profile::finalize_heading_colors_and_primary;
 use super::style_resolve::{
     parsed_props_to_spec, resolve_style_by_name_and_id, resolve_table_normal_style,
@@ -253,6 +253,49 @@ fn merge_fonts(shell_fonts: &[String], theme: &ThemeInfo, profile: &StyleProfile
     out
 }
 
+fn parse_shell_styles(
+    shell: &SanitizedDotxShell,
+) -> (ThemeInfo, ParsedStylesSheet, ParsedNumberingDef, bool) {
+    let theme = shell
+        .theme_entries
+        .iter()
+        .find(|(k, _)| k.ends_with(".xml"))
+        .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
+        .map(parse_theme_xml)
+        .unwrap_or_default();
+
+    let mut referenced_theme = false;
+    let styles = match shell.styles_xml.as_deref() {
+        Some(xml) => parse_styles_xml(xml, &theme, &mut referenced_theme),
+        None => ParsedStylesSheet {
+            para_styles: HashMap::new(),
+            default_para_style_id: None,
+            table_styles: HashMap::new(),
+            default_table_style_id: None,
+        },
+    };
+    let missing_theme = referenced_theme && !theme.loaded;
+    let numbering = shell
+        .numbering_xml
+        .as_deref()
+        .map(parse_numbering_xml)
+        .unwrap_or_default();
+    (theme, styles, numbering, missing_theme)
+}
+
+/// Studio saves only need safety diagnostics and fonts. Role ownership stays explicit.
+pub(crate) fn inspect_studio_shell_safety(
+    shell: &SanitizedDotxShell,
+    profile: &StyleProfile,
+    role_map: &DotxRoleMap,
+) -> (DoubleNumberingReport, Vec<String>) {
+    let (theme, styles, numbering, _) = parse_shell_styles(shell);
+    (
+        detect_double_heading_numbering(&styles, &numbering, role_map),
+        merge_fonts(&shell.fonts, &theme, profile),
+    )
+}
+
 pub struct InspectedDotxResult {
     pub profile: StyleProfile,
     pub role_map: DotxRoleMap,
@@ -275,33 +318,10 @@ pub fn inspect_sanitized_dotx_shell(
     profile.numbering.enabled = false;
     let mut warnings = shell.warnings.clone();
 
-    let theme = shell
-        .theme_entries
-        .iter()
-        .find(|(k, _)| k.ends_with(".xml"))
-        .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
-        .map(parse_theme_xml)
-        .unwrap_or_default();
-
-    let mut referenced_theme = false;
-    let styles = match shell.styles_xml.as_deref() {
-        Some(xml) => parse_styles_xml(xml, &theme, &mut referenced_theme),
-        None => ParsedStylesSheet {
-            para_styles: HashMap::new(),
-            default_para_style_id: None,
-            table_styles: HashMap::new(),
-            default_table_style_id: None,
-        },
-    };
-    if referenced_theme && !theme.loaded {
+    let (theme, styles, numbering, missing_theme) = parse_shell_styles(shell);
+    if missing_theme {
         warnings.push("模板引用了主题字体但缺少 theme.xml，已回退默认字体".to_string());
     }
-
-    let numbering = shell
-        .numbering_xml
-        .as_deref()
-        .map(parse_numbering_xml)
-        .unwrap_or_default();
     let even_and_odd = shell
         .settings_xml
         .as_deref()

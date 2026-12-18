@@ -12,9 +12,7 @@ use super::xml_doc_parts::{is_word_footer_part_path, is_word_header_part_path};
 use super::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{read_archive_ordered_entries_safely, SafeZipEntry};
-use crate::models::{
-    BodyChildRange, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary, DocxFieldSummary,
-};
+use crate::models::{BodyChildRange, DocxBodyGroup, DocxBodyStructureReport, DocxFieldSummary};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{BTreeMap, HashSet};
@@ -308,85 +306,6 @@ fn build_groups(
     groups
 }
 
-fn suggest_recommended_range(
-    total: usize,
-    groups: &[DocxBodyGroup],
-    cut_boundaries: &[DocxCutBoundary],
-    existing_slot_child_indices: &[usize],
-) -> Option<BodyChildRange> {
-    if total == 0 {
-        return None;
-    }
-    let is_legal = |start: usize, end: usize| -> bool {
-        start < end
-            && end <= total
-            && cut_boundaries.get(start).is_some_and(|b| b.allowed)
-            && cut_boundaries.get(end).is_some_and(|b| b.allowed)
-    };
-    if let (Some(&lo), Some(&hi)) = (
-        existing_slot_child_indices.first(),
-        existing_slot_child_indices.last(),
-    ) {
-        if is_legal(lo, hi + 1) {
-            return Some(BodyChildRange {
-                start_child_idx: lo,
-                end_child_idx_exclusive: hi + 1,
-            });
-        }
-    }
-
-    let first_heading_idx = groups.iter().position(|g| g.heading_level == Some(1));
-    let start_group_idx = if let Some(h_idx) = first_heading_idx {
-        if h_idx > 0
-            && groups[..h_idx].iter().all(|g| {
-                g.kind == "cover" || g.has_section_break || g.has_page_break || g.kind == "toc"
-            })
-        {
-            // Keep leading cover/TOC outside if user has an explicit front cover before Heading 1.
-            h_idx
-        } else if h_idx > 0 && (groups[0].kind == "cover" || groups[0].has_section_break) {
-            1
-        } else {
-            0
-        }
-    } else if groups.len() > 1
-        && (groups[0].kind == "cover" || groups[0].has_section_break || groups[0].has_page_break)
-    {
-        1
-    } else {
-        0
-    };
-
-    let cand_start = groups[start_group_idx].range.start_child_idx;
-    if is_legal(cand_start, total) {
-        return Some(BodyChildRange {
-            start_child_idx: cand_start,
-            end_child_idx_exclusive: total,
-        });
-    }
-    if is_legal(0, total) {
-        return Some(BodyChildRange {
-            start_child_idx: 0,
-            end_child_idx_exclusive: total,
-        });
-    }
-
-    for i in 0..total {
-        if !cut_boundaries.get(i).is_some_and(|b| b.allowed) {
-            continue;
-        }
-        for j in (i + 1..=total).rev() {
-            if cut_boundaries.get(j).is_some_and(|b| b.allowed) {
-                return Some(BodyChildRange {
-                    start_child_idx: i,
-                    end_child_idx_exclusive: j,
-                });
-            }
-        }
-    }
-    None
-}
-
 pub fn inspect_docx_body_structure_bytes(bytes: &[u8]) -> Result<DocxBodyStructureReport, String> {
     inspect_docx_body_structure_with_odp_bytes(bytes).map(|(report, _)| report)
 }
@@ -407,6 +326,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
     let entries = read_archive_ordered_entries_safely(&mut zip, ".docx", source_docx_zip_limits())?;
 
+    super::xml_meta::scan_custom_xml_strict(&entries)?;
     let mut doc_xml_bytes: Option<Vec<u8>> = None;
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     let mut footers: BTreeMap<String, String> = BTreeMap::new();
@@ -422,7 +342,19 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         if is_dir {
             continue;
         }
-        if name == "word/document.xml" {
+        if let Some(label) = super::sanitizer::is_dangerous_entry_name(&name) {
+            let warning = format!("源文件含有 {label}，生成模板时将剥离");
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+        if name == "[Content_Types].xml" {
+            let types =
+                std::str::from_utf8(&bytes).map_err(|_| "[Content_Types].xml 不是合法 UTF-8")?;
+            if types.contains("macroEnabled") || types.contains("vbaProject") {
+                warnings.push("源文件声明宏内容，生成模板时将剥离".to_string());
+            }
+        } else if name == "word/document.xml" {
             doc_xml_bytes = Some(bytes);
         } else if is_word_header_part_path(&name) {
             if let Ok(xml) = std::str::from_utf8(&bytes) {
@@ -538,13 +470,6 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         fields,
     };
 
-    let recommended_range = suggest_recommended_range(
-        infos.len(),
-        &groups,
-        &cut_boundaries,
-        &existing_slot_child_indices,
-    );
-
     Ok((
         DocxBodyStructureReport {
             total_top_level_children: infos.len(),
@@ -553,7 +478,6 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
             cut_boundaries,
             toc_notices,
             fields_summary,
-            recommended_range,
             contains_toc: Some(contains_toc),
             warnings,
         },

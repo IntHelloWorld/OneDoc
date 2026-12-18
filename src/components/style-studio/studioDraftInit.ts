@@ -35,6 +35,20 @@ import {
 } from "./styleStudioHelpers";
 import type { TemplateStudioContext } from "../../store/types";
 
+// Generated OneDoc examples use these exact, authored style IDs. Never apply
+// these bindings to an arbitrary file merely because it selected a built-in base.
+export const BUILTIN_EXAMPLE_ROLE_MAP: Readonly<DotxRoleMap> = Object.freeze({
+  body: "Normal",
+  h1: "Heading1",
+  h2: "Heading2",
+  h3: "Heading3",
+  h4: "Heading4",
+  title: "OneDocTitle",
+  subtitle: "OneDocSubtitle",
+  quote: "OneDocQuote",
+  caption: "OneDocCaption",
+});
+
 export interface InitialStudioSnapshot {
   studioMode: TemplateStudioMode;
   entryIntent: StudioEntryIntent;
@@ -46,6 +60,7 @@ export interface InitialStudioSnapshot {
   skeletonBlocks: DocBlock[];
   snippets: TemplateSnippet[];
   sourceDocxPath?: string;
+  roleMap?: DotxRoleMap;
 }
 
 export function resolveStudioEntryIntent(
@@ -122,7 +137,7 @@ export function buildDuplicatedDraftProfile(
   return next;
 }
 
-const VALID_STUDIO_TABS = new Set<TemplateStudioTab>(["segment", "global"]);
+const VALID_STUDIO_TABS = new Set<TemplateStudioTab>(["segment", "fields", "global"]);
 
 function normalizeInitialTab(
   requested: TemplateStudioTab | undefined,
@@ -344,6 +359,16 @@ export function resolveMasterTarget(params: {
   };
 }
 
+export function buildWordDraft(base: StyleProfile, sourceDocxPath?: string): StyleProfile {
+  const profile = cloneStyleProfile(base);
+  return {
+    ...profile,
+    id: "custom-" + crypto.randomUUID(),
+    name: sourceDocxPath?.split(/[\\/]/).pop()?.replace(/\.(docx?|dotx)$/i, "") || "新建模板",
+    category: "custom",
+  };
+}
+
 export function buildInitialStudioSnapshot(
   s: Pick<
     AppState,
@@ -358,8 +383,35 @@ export function buildInitialStudioSnapshot(
   const ctx = contextOverride ?? s.templateStudioContext;
   const studioMode: TemplateStudioMode = ctx?.mode ?? "tune_active_doc";
 
+  if (studioMode === "create_from_word") {
+    // An explicit base provides typography only. Never copy its shell, field data,
+    // or role bindings into the new exemplar session.
+    const base = ctx?.templateId
+      ? BUILTIN_STYLE_PRESETS.find((p) => p.id === ctx.templateId) ??
+        findTemplateEntryInLibrary(ctx.templateId, s.dotxTemplates, s.activeNativeTemplate)?.profile
+      : s.templateSnapshot;
+    if (!base) throw new Error("所选基准模板不存在，请重新选择。");
+    const entryIntent = resolveStudioEntryIntent(studioMode, {
+      explicitIntent: ctx?.intent,
+      sourceDocxPath: ctx?.sourceDocxPath,
+      isNewDraft: true,
+    });
+    return {
+      studioMode,
+      entryIntent,
+      initialTab: normalizeInitialTab(ctx?.initialTab, studioMode, entryIntent),
+      base: cloneStyleProfile(base),
+      draft: buildWordDraft(base, ctx?.sourceDocxPath),
+      isNew: true,
+      switchedId: null,
+      skeletonBlocks: [],
+      snippets: [],
+      sourceDocxPath: ctx?.sourceDocxPath,
+    };
+  }
+
   if (ctx?.templateId) {
-    const custom = s.dotxTemplates.find((d) => d.id === ctx.templateId);
+    const custom = findTemplateEntryInLibrary(ctx.templateId, s.dotxTemplates, s.activeNativeTemplate);
     if (custom) {
       const skeletonBlocks = custom.skeleton?.blocks ?? [];
       const snippets = custom.snippets ?? [];
@@ -383,8 +435,9 @@ export function buildInitialStudioSnapshot(
         draft,
         isNew: false,
         switchedId: isActiveDocTemplate ? null : custom.id,
-        skeletonBlocks,
-        snippets,
+        skeletonBlocks: structuredClone(skeletonBlocks),
+        snippets: structuredClone(snippets),
+        roleMap: structuredClone(custom.roleMap),
         sourceDocxPath: ctx.sourceDocxPath,
       };
     }
@@ -418,34 +471,6 @@ export function buildInitialStudioSnapshot(
     }
   }
 
-  if (studioMode === "create_from_word") {
-    const preset = BUILTIN_STYLE_PRESETS[0];
-    const entryIntent = resolveStudioEntryIntent(studioMode, {
-      explicitIntent: ctx?.intent,
-      sourceDocxPath: ctx?.sourceDocxPath,
-      isBuiltinTarget: false,
-      isNewDraft: true,
-    });
-    const initialTab = normalizeInitialTab(ctx?.initialTab, studioMode, entryIntent);
-    return {
-      studioMode,
-      entryIntent,
-      initialTab,
-      base: cloneStyleProfile(preset),
-      draft: {
-        ...cloneStyleProfile(preset),
-        id: `custom-${Date.now().toString(36)}`,
-        name: "新建 Word 提取模板",
-        category: "custom",
-      },
-      isNew: true,
-      switchedId: null,
-      skeletonBlocks: [],
-      snippets: [],
-      sourceDocxPath: ctx?.sourceDocxPath,
-    };
-  }
-
   const matched =
     s.dotxTemplates.find((d) => d.id === s.templateSnapshot.id) ??
     (s.activeNativeTemplate?.id === s.templateSnapshot.id
@@ -477,8 +502,9 @@ export function buildInitialStudioSnapshot(
     ),
     isNew: false,
     switchedId: null,
-    skeletonBlocks,
-    snippets,
+    skeletonBlocks: structuredClone(skeletonBlocks),
+    snippets: structuredClone(snippets),
+    roleMap: structuredClone(matched?.roleMap),
     sourceDocxPath: ctx?.sourceDocxPath,
   };
 }

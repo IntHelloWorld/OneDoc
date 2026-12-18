@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction, type RefObject } from "react";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
   applySolidifiedHeadingNumbers,
@@ -10,20 +10,18 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import type { DocBlock } from "../../types/document";
 import type {
-  DotxRoleMap,
   DotxTemplateEntry,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
   StyleProfile,
   TemplateLeakAuditReport,
   TemplateSkeleton,
-  TemplateSnippet,
 } from "../../types/style";
 import {
   STRUCTURAL_LOCK_TOOLTIP,
   summarizeExportLeakRisks,
 } from "./styleStudioHelpers";
-import type { ResolvedDoubleNumberingState } from "./studioClaimModel";
+import type { ResolvedDoubleNumberingState } from "./useStudioNumberingSafety";
 import { buildDuplicatedDraftProfile } from "./studioDraftInit";
 
 export type PendingDeliveryGateAction =
@@ -79,15 +77,13 @@ export interface UseStyleStudioActionsParams {
   hasStructuralChanges: boolean;
   matchedDraftNativeTemplate: DotxTemplateEntry | null;
   draftSkeletonBlocks: DocBlock[];
-  draftSnippets: TemplateSnippet[];
-  draftRoleMap?: DotxRoleMap;
   doubleNumberingState?: ResolvedDoubleNumberingState;
   resolvedDoubleNumberingKeys?: Record<string, "native" | "suppress">;
-  onResolveDoubleNumbering?: (
+  onResolveDoubleNumbering: (
     mode: "native" | "suppress",
     explicitTemplateId?: string
-  ) => Promise<void>;
-  onOpenBatchClaim?: () => void;
+  ) => Promise<boolean>;
+  draftEpoch: RefObject<number>;
   onOpenModeBConfirm: () => void;
   onOpenExportLeakAudit: (
     target: ExportOdtplTarget,
@@ -95,19 +91,7 @@ export interface UseStyleStudioActionsParams {
   ) => void;
   onSavedStudioTemplate: (result: StudioTemplateSaveResult) => void;
   onRenamedActiveTemplate?: (nextName: string, savedEntry: DotxTemplateEntry) => void;
-  syncModalDraftSelection: (
-    nextBase: StyleProfile,
-    nextDraft: StyleProfile,
-    opts: {
-      isNew: boolean;
-      switchedId: string | null;
-      skeletonBlocks?: DocBlock[];
-      snippets?: TemplateSnippet[];
-      roleMap?: DotxRoleMap;
-      sourceDocxPath?: string;
-      preserveClaimSession?: boolean;
-    }
-  ) => void;
+  onImport: (entry: DotxTemplateEntry) => void;
   closeStudio: () => void;
 }
 
@@ -138,12 +122,12 @@ export function useStyleStudioActions({
   doubleNumberingState,
   resolvedDoubleNumberingKeys,
   onResolveDoubleNumbering,
-  onOpenBatchClaim,
+  draftEpoch,
   onOpenModeBConfirm,
   onOpenExportLeakAudit,
   onSavedStudioTemplate,
   onRenamedActiveTemplate,
-  syncModalDraftSelection,
+  onImport,
   closeStudio,
 }: UseStyleStudioActionsParams) {
   const switchDocumentTemplate = useAppStore((s) => s.switchDocumentTemplate);
@@ -212,24 +196,20 @@ export function useStyleStudioActions({
   const handleImportDotx = async () => {
     setImportingDotx(true);
     try {
+      const epoch = draftEpoch.current;
       const imported = await importDotxTemplateDialog();
-      if (imported) {
-        syncModalDraftSelection(imported.profile, imported.profile, {
-          isNew: false,
-          switchedId: imported.id,
-          skeletonBlocks: imported.skeleton?.blocks ?? [],
-          snippets: imported.snippets ?? [],
-        });
-      }
+      if (epoch === draftEpoch.current && imported) onImport(imported);
     } finally {
       setImportingDotx(false);
     }
   };
 
   const handleDeleteDotxTemplate = async (templateId: string) => {
+    const epoch = draftEpoch.current;
     setDeletingId(templateId);
     try {
       await deleteDotxTemplateItem(templateId);
+      if (draftEpoch.current !== epoch) return;
       const latestSnap = useAppStore.getState().templateSnapshot;
       if (switchedTemplateId === templateId) {
         setSwitchedTemplateId(null);
@@ -402,8 +382,9 @@ export function useStyleStudioActions({
   > => {
     setSavingTemplate(true);
     try {
+      const epoch = draftEpoch.current;
       const outcome = await commitStudioTemplateSave(request);
-      if (outcome.result) {
+      if (outcome.result && draftEpoch.current === epoch) {
         const res = outcome.result;
         const mig = res.upgradedCurrentDocument
           ? applyHeadingAstMigrationIfRequested(headingMigrationChoice ?? "skip")
@@ -460,6 +441,7 @@ export function useStyleStudioActions({
     if (exportingOdtpl) return null;
     setExportingOdtpl(true);
     try {
+      const epoch = draftEpoch.current;
       const report = await auditStudioTemplateLeak({
         templateId: target.templateId,
         ...(target.expectedShellHash
@@ -476,7 +458,7 @@ export function useStyleStudioActions({
           : {}),
         netPackage: true,
       });
-      if (!report) return null;
+      if (!report || draftEpoch.current !== epoch) return null;
       if (summarizeExportLeakRisks(report).totalRisks === 0) {
         return executeExportOdtpl(target, false);
       }
@@ -530,6 +512,7 @@ export function useStyleStudioActions({
     entry: DotxTemplateEntry,
     nextName: string
   ) => {
+    const epoch = draftEpoch.current;
     const trimmed = nextName.trim();
     if (!trimmed) return null;
     setSavingTemplate(true);
@@ -549,7 +532,7 @@ export function useStyleStudioActions({
       });
       if (outcome.result) {
         showToast("success", `已重命名模板为「${trimmed}」`);
-        if (entry.id === draft.id) {
+        if (entry.id === draft.id && draftEpoch.current === epoch) {
           onRenamedActiveTemplate?.(trimmed, outcome.result.entry);
         }
       } else {
@@ -622,8 +605,7 @@ export function useStyleStudioActions({
     const entryConfirmNeeded =
       entry.doubleNumbering?.hasNativeHeadingNumbering &&
       entry.doubleNumbering?.severity === "confirmed" &&
-      !entryResolved &&
-      !(entry.id === draft.id && doubleNumberingState?.status === "resolved");
+      !entryResolved;
     if (!skipDoubleNumberingGate && entryConfirmNeeded) {
       setPendingDeliveryGate({
         kind: "export_library_entry",
@@ -650,7 +632,9 @@ export function useStyleStudioActions({
     if (!pending) return;
     const explicitTplId =
       pending.kind === "export_library_entry" ? pending.entry.id : undefined;
-    await onResolveDoubleNumbering?.(mode, explicitTplId);
+    const epoch = draftEpoch.current;
+    const resolved = await onResolveDoubleNumbering(mode, explicitTplId);
+    if (!resolved || draftEpoch.current !== epoch) return;
 
     if (pending.kind === "apply_doc") {
       requestSubmitAction("apply_doc", "save_only", true);
@@ -667,11 +651,6 @@ export function useStyleStudioActions({
     setPendingDeliveryGate(null);
   };
 
-  const inspectBatchClaimFromDeliveryGate = () => {
-    setPendingDeliveryGate(null);
-    onOpenBatchClaim?.();
-  };
-
   return {
     importingDotx,
     savingTemplate,
@@ -680,7 +659,6 @@ export function useStyleStudioActions({
     pendingDeliveryGate,
     resolvePendingDeliveryGate,
     cancelPendingDeliveryGate,
-    inspectBatchClaimFromDeliveryGate,
     getSanitizedDraft,
     handleImportDotx,
     handleDeleteDotxTemplate,

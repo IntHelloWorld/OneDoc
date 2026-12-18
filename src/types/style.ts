@@ -173,7 +173,6 @@ export interface DocxStyleAnalysis {
   summary: string[];
   clusters: InferredRoleCluster[];
   warnings: string[];
-  stylePool?: ExemplarStylePool;
   doubleNumbering?: DoubleNumberingReport;
 }
 
@@ -492,6 +491,7 @@ export interface SharedStyleSplitInfo {
 }
 
 export interface StudioTemplateSaveRequest {
+  baseProfile?: StyleProfile;
   templateId?: string;
   expectedRevision?: string;
   name: string;
@@ -578,25 +578,6 @@ export interface FixedZoneParaItem {
   existingTokens: FixedZoneExistingToken[];
 }
 
-export interface FixedZoneFieldCandidate {
-  candidateId: string;
-  part: string;
-  zone: "prefix" | "suffix" | "header" | "footer";
-  paraIndex: number;
-  charStart: number;
-  charEnd: number;
-  occurrenceIndex: number;
-  matchedText: string;
-  patternKind: string;
-  suggestedKey: string;
-  defaultSelected: boolean;
-  canAutoRewrite: boolean;
-  blockedReason?: string;
-  altBranch?: FixedZoneAltBranch;
-  altPairingStatus?: FixedZoneAltPairingStatus;
-  pairedParaIndex?: number;
-}
-
 export interface FixedZoneTextView {
   targetKind: string;
   sessionId?: string;
@@ -606,7 +587,6 @@ export interface FixedZoneTextView {
   canEdit: boolean;
   readOnlyReason?: string;
   paragraphs: FixedZoneParaItem[];
-  candidates: FixedZoneFieldCandidate[];
   fields: TemplateFieldDef[];
   diagnostics: TemplateFieldDiagnostic[];
   hfScopes?: HfSectionScope[];
@@ -640,6 +620,7 @@ export interface ApplyFixedZoneFieldRewritesRequest {
   templateId?: string;
   expectedRevision?: string;
   ops: FixedZoneFieldRewriteOp[];
+  replay?: FixedZoneFieldRewriteOp[][];
 }
 
 export interface FixedZoneAppliedRewriteItem {
@@ -663,104 +644,6 @@ export interface FixedZoneFieldRewriteReport {
   diagnostics: TemplateFieldDiagnostic[];
   view: FixedZoneTextView;
   updatedEntry?: DotxTemplateEntry;
-}
-
-export type ExemplarSourceKind =
-  | "paragraph"
-  | "tableHeader"
-  | "tableBody"
-  | "headerFooter"
-  | "directCluster";
-
-export interface ExemplarSourceStyleCard {
-  sourceStyleId: string;
-  displayName: string;
-  sourceKind: ExemplarSourceKind | string;
-  previewSpec: TextStyleSpec;
-  sampleExcerpt: string;
-  occurrenceCount: number;
-  autoAssignedRoles: string[];
-  wordStyleId?: string;
-  detectedNumberingPattern?: string;
-  headerBg?: string;
-}
-
-export interface ExemplarRoleSlotSummary {
-  role: string;
-  assignedSourceStyleIds: string[];
-  primarySourceStyleId?: string;
-  presetFallback: boolean;
-  needsConfirmation: boolean;
-}
-
-export interface ExemplarStylePool {
-  cards: ExemplarSourceStyleCard[];
-  roleSlots: ExemplarRoleSlotSummary[];
-  matchedRoleCount: number;
-  pendingConfirmCount: number;
-}
-
-export type StyleClaimApplyMode = "preserveManual" | "overwriteAll";
-
-export interface RoleStyleClaimAssignment {
-  role: string;
-  sourceStyleIds: string[];
-  primarySourceStyleId?: string;
-}
-
-export interface StyleClaimSubmission {
-  assignments: RoleStyleClaimAssignment[];
-  primaryContentOwnerBySource?: Record<string, string>;
-  mode: StyleClaimApplyMode;
-}
-
-export type StyleClaimRoleAction =
-  | "update"
-  | "partial_preserve_manual"
-  | "preserve_manual_all"
-  | "preset_fallback"
-  | "unchanged";
-
-export interface StyleClaimRolePlanItem {
-  role: string;
-  action: StyleClaimRoleAction | string;
-  primarySourceStyleId?: string;
-  mergedSourceStyleIds: string[];
-  isOneToManyDerived: boolean;
-  presetFallback: boolean;
-  updatedPointers: string[];
-  preservedManualPointers: string[];
-}
-
-export interface StyleClaimPlan {
-  mode: StyleClaimApplyMode;
-  willUpdateCount: number;
-  willPreserveManualCount: number;
-  updatedRoles: string[];
-  preservedManualRoles: string[];
-  roleItems: StyleClaimRolePlanItem[];
-  primaryContentOwnerBySource: Record<string, string>;
-}
-
-export interface StyleClaimPlanRequest {
-  currentDraft: StyleProfile;
-  pool: ExemplarStylePool;
-  submission: StyleClaimSubmission;
-  manualOverridePointers: string[];
-}
-
-export interface StyleClaimApplyRequest {
-  currentDraft: StyleProfile;
-  pool: ExemplarStylePool;
-  submission: StyleClaimSubmission;
-  manualOverridePointers: string[];
-  existingRoleMap?: DotxRoleMap;
-}
-
-export interface StyleClaimApplyResult {
-  profile: StyleProfile;
-  roleMap: DotxRoleMap;
-  plan: StyleClaimPlan;
 }
 
 export type OdtplNetBudgetStatus = "ok" | "warning" | "exceeded";

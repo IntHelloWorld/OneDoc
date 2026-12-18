@@ -4,10 +4,7 @@ use super::fixed_zone_walk::collect_story_para_records;
 use super::sanitizer::{source_docx_zip_limits, SanitizedDotxShell};
 use super::shell_hash::canonicalize_xml_for_shell_hash;
 use crate::common::zip_guard::{read_archive_ordered_entries_safely, SafeZipEntry};
-use crate::models::{
-    DocxBodyStructureReport, FixedZoneAltBranch, FixedZoneAltPairingStatus, StudioZoneSelection,
-    TemplateSlotKind,
-};
+use crate::models::{FixedZoneAltBranch, FixedZoneAltPairingStatus};
 use std::io::Cursor;
 use zip::ZipArchive;
 
@@ -20,7 +17,6 @@ pub(super) struct NormalizedAnchor {
 
 #[derive(Debug, Clone)]
 pub(super) struct SourceChildAnchors {
-    pub(super) child_idx: usize,
     pub(super) anchor_id: Option<String>,
     pub(super) anchors: Vec<NormalizedAnchor>,
 }
@@ -160,192 +156,9 @@ pub(super) fn read_source_body_child_anchors(
             .filter(|rec| is_meaningful_para(rec) && !is_redundant_paired_fallback(rec))
             .filter_map(|rec| build_normalized_anchor(&rec.text))
             .collect();
-        out.push(SourceChildAnchors {
-            child_idx,
-            anchor_id,
-            anchors,
-        });
+        out.push(SourceChildAnchors { anchor_id, anchors });
     }
     Ok(out)
-}
-
-fn is_legal_cut(report: &DocxBodyStructureReport, cut_idx: usize) -> bool {
-    report
-        .cut_boundaries
-        .get(cut_idx)
-        .is_some_and(|b| b.allowed)
-}
-
-fn nearest_legal_cut(
-    report: &DocxBodyStructureReport,
-    target: usize,
-    min_bound: usize,
-    max_bound: usize,
-    prefer_forward: bool,
-) -> Option<usize> {
-    let clamped = target.clamp(min_bound, max_bound);
-    if is_legal_cut(report, clamped) {
-        return Some(clamped);
-    }
-    if let Some(hint) = report
-        .cut_boundaries
-        .get(clamped)
-        .and_then(|b| b.nearest_legal_cut_index)
-        .filter(|&c| c >= min_bound && c <= max_bound && is_legal_cut(report, c))
-    {
-        return Some(hint);
-    }
-    for d in 1..=max_bound.saturating_sub(min_bound) {
-        let forward = clamped.saturating_add(d);
-        let backward = clamped.saturating_sub(d);
-        if prefer_forward {
-            if forward <= max_bound && is_legal_cut(report, forward) {
-                return Some(forward);
-            }
-            if clamped >= min_bound + d && is_legal_cut(report, backward) {
-                return Some(backward);
-            }
-        } else {
-            if clamped >= min_bound + d && is_legal_cut(report, backward) {
-                return Some(backward);
-            }
-            if forward <= max_bound && is_legal_cut(report, forward) {
-                return Some(forward);
-            }
-        }
-    }
-    None
-}
-
-fn match_sequential_prefix(
-    saved_prefix: &[NormalizedAnchor],
-    source_children: &[SourceChildAnchors],
-) -> (usize, Option<usize>) {
-    let mut matched = 0usize;
-    let mut cursor = 0usize;
-    let mut last_child: Option<usize> = None;
-    for anchor in saved_prefix {
-        if let Some(found) = source_children
-            .iter()
-            .skip(cursor)
-            .find(|c| c.anchors.iter().any(|ca| anchors_match(anchor, ca)))
-        {
-            matched += 1;
-            last_child = Some(found.child_idx);
-            cursor = found.child_idx;
-        }
-    }
-    (matched, last_child)
-}
-
-fn match_sequential_suffix(
-    saved_suffix: &[NormalizedAnchor],
-    source_children: &[SourceChildAnchors],
-    min_child_idx: usize,
-) -> (usize, Option<usize>) {
-    let mut matched = 0usize;
-    let mut cursor_rev = source_children.len();
-    let mut first_child: Option<usize> = None;
-    for anchor in saved_suffix.iter().rev() {
-        if let Some(found) = source_children[min_child_idx..cursor_rev]
-            .iter()
-            .rev()
-            .find(|c| c.anchors.iter().any(|ca| anchors_match(anchor, ca)))
-        {
-            matched += 1;
-            first_child = Some(found.child_idx);
-            cursor_rev = found.child_idx + 1;
-        }
-    }
-    (matched, first_child)
-}
-
-pub(super) fn suggest_zone_from_anchors(
-    saved_shell: &SanitizedDotxShell,
-    report: &DocxBodyStructureReport,
-    source_children: &[SourceChildAnchors],
-    saved_prefix: &[NormalizedAnchor],
-    saved_suffix: &[NormalizedAnchor],
-) -> (Option<StudioZoneSelection>, usize) {
-    let total = report.total_top_level_children;
-    if saved_shell.slot_meta.kind == TemplateSlotKind::StyleOnly
-        && !saved_shell.slot_meta.has_prefix
-        && !saved_shell.slot_meta.has_suffix
-    {
-        return (Some(StudioZoneSelection::StyleOnly), 0);
-    }
-    if total == 0 {
-        return (Some(StudioZoneSelection::AutoCompat), 0);
-    }
-
-    if let (Some(&lo), Some(&hi)) = (
-        report.existing_slot_child_indices.first(),
-        report.existing_slot_child_indices.last(),
-    ) {
-        if lo <= hi && is_legal_cut(report, lo) && is_legal_cut(report, hi + 1) {
-            let (p_matched, _) = match_sequential_prefix(saved_prefix, &source_children[..lo]);
-            let (s_matched, _) =
-                match_sequential_suffix(saved_suffix, &source_children[hi + 1..], 0);
-            return (
-                Some(StudioZoneSelection::UserTopLevelRange {
-                    start_child_idx: lo,
-                    end_child_idx_exclusive: hi + 1,
-                    excluded_ranges: Vec::new(),
-                }),
-                p_matched + s_matched,
-            );
-        }
-    }
-
-    let (p_matched, last_prefix_child) = match_sequential_prefix(saved_prefix, source_children);
-    let min_suffix_idx = last_prefix_child.map(|c| c + 1).unwrap_or(0);
-    let (s_matched, first_suffix_child) =
-        match_sequential_suffix(saved_suffix, source_children, min_suffix_idx);
-
-    let fallback_start = report
-        .recommended_range
-        .map(|r| r.start_child_idx)
-        .unwrap_or(0);
-    let fallback_end = report
-        .recommended_range
-        .map(|r| r.end_child_idx_exclusive)
-        .unwrap_or(total);
-
-    let desired_start = match last_prefix_child {
-        Some(lp) => (lp + 1).min(total.saturating_sub(1)),
-        None if !saved_shell.slot_meta.has_prefix => 0,
-        None => fallback_start,
-    };
-    let desired_end = match first_suffix_child {
-        Some(fs) if fs > desired_start => fs,
-        _ if !saved_shell.slot_meta.has_suffix => total,
-        _ => fallback_end.max(desired_start + 1).min(total),
-    };
-
-    let Some(start) = nearest_legal_cut(report, desired_start, 0, total.saturating_sub(1), true)
-        .or_else(|| report.recommended_range.map(|r| r.start_child_idx))
-    else {
-        return (Some(StudioZoneSelection::AutoCompat), p_matched + s_matched);
-    };
-    let Some(end) = nearest_legal_cut(report, desired_end.max(start + 1), start + 1, total, false)
-        .or_else(|| {
-            report
-                .recommended_range
-                .map(|r| r.end_child_idx_exclusive)
-                .filter(|&e| e > start)
-        })
-    else {
-        return (Some(StudioZoneSelection::AutoCompat), p_matched + s_matched);
-    };
-
-    (
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx: start,
-            end_child_idx_exclusive: end,
-            excluded_ranges: Vec::new(),
-        }),
-        p_matched + s_matched,
-    )
 }
 
 pub(super) fn find_source_anchor_id(

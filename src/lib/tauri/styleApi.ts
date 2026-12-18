@@ -6,10 +6,6 @@ import type {
   SaveAsTemplateRequest,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
-  StyleClaimApplyRequest,
-  StyleClaimApplyResult,
-  StyleClaimPlan,
-  StyleClaimPlanRequest,
   StyleProfile,
   TemplateEditCopySessionInfo,
   TemplateLeakAuditReport,
@@ -47,18 +43,6 @@ export async function applyRoleMappingToProfile(
     analysis,
     mapping,
   });
-}
-
-export async function planStyleClaim(
-  request: StyleClaimPlanRequest
-): Promise<StyleClaimPlan> {
-  return invoke<StyleClaimPlan>("plan_style_claim", { request });
-}
-
-export async function applyStyleClaim(
-  request: StyleClaimApplyRequest
-): Promise<StyleClaimApplyResult> {
-  return invoke<StyleClaimApplyResult>("apply_style_claim", { request });
 }
 
 export async function listDotxTemplates(): Promise<DotxTemplateEntry[]> {

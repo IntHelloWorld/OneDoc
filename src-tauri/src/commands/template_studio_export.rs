@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use super::style::app_templates_dir;
@@ -194,7 +193,7 @@ pub(crate) fn audit_dotx_template_leak_inner(
 pub(crate) fn audit_dotx_template_leak_with_override_inner(
     templates_dir: &Path,
     request: TemplateLeakAuditRequest,
-    override_shell: Option<template_pkg::SanitizedDotxShell>,
+    override_shell: Option<(template_pkg::SanitizedDotxShell, Vec<u8>)>,
 ) -> Result<TemplateLeakAuditReport, String> {
     let source_file = request
         .source_file_path
@@ -214,39 +213,15 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
     let net_package = request.net_package.unwrap_or(false);
     let strip_metadata = request.strip_metadata.unwrap_or(false);
 
-    if let Some(shell) = override_shell {
-        if net_package {
-            let raw_bytes = source_file.and_then(|p| fs::read(p).ok());
-            let net_bytes =
-                build_net_odtpl_bytes_from_shell(shell, raw_bytes.as_deref(), &request)?;
-            return template_pkg::scan_odtpl_bytes_leak_audit(
-                &net_bytes,
-                request.draft_skeleton.as_ref(),
-            );
-        }
-        let mut report = super::template_studio_fields::build_session_override_leak_report(
-            &shell,
-            template_id,
-            source_file,
-            request.draft_skeleton.as_ref(),
-        );
-        if let Some(file_str) = source_file {
-            if let Ok(raw_bytes) = fs::read(file_str) {
-                if let Ok(doc_props) = template_pkg::scan_doc_props_from_zip_bytes(
-                    &raw_bytes,
-                    &shell.fields,
-                    Some(&shell.doc_props_custom.foreign_props),
-                ) {
-                    report.doc_props_items = doc_props;
-                }
-            }
-        }
-        return Ok(report);
-    }
-
-    if let Some(file_str) = source_file {
-        let (bytes, shell) =
-            read_source_file_for_audit(Path::new(file_str), request.zone_selection.as_ref())?;
+    let source = match (override_shell, source_file) {
+        (Some((shell, bytes)), _) => Some((bytes, shell)),
+        (None, Some(file)) => Some(read_source_file_for_audit(
+            Path::new(file),
+            request.zone_selection.as_ref(),
+        )?),
+        (None, None) => None,
+    };
+    if let Some((bytes, shell)) = source {
         if net_package {
             let net_bytes = build_net_odtpl_bytes_from_shell(shell, Some(&bytes), &request)?;
             return template_pkg::scan_odtpl_bytes_leak_audit(
@@ -254,7 +229,8 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
                 request.draft_skeleton.as_ref(),
             );
         }
-        let tpl_id = shell.existing_meta.as_ref().map(|m| m.template_id.clone());
+        let tpl_id =
+            template_id.or_else(|| shell.existing_meta.as_ref().map(|m| m.template_id.as_str()));
         let shell_hash = template_pkg::compute_shell_hash(&shell);
         let rev = template_pkg::compute_template_revision(&bytes);
         let doc_props = template_pkg::scan_doc_props_from_zip_bytes(
@@ -264,7 +240,7 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
         )?;
         return Ok(template_pkg::scan_template_leak_audit_with_doc_props(
             &shell,
-            tpl_id.as_deref(),
+            tpl_id,
             Some(&shell_hash),
             Some(&rev),
             request.draft_skeleton.as_ref(),
@@ -387,18 +363,22 @@ pub async fn audit_dotx_template_leak(
     mut request: TemplateLeakAuditRequest,
 ) -> Result<TemplateLeakAuditReport, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
-    if let Some(ref src_path) = request.source_file_path {
+    if let (None, Some(src_path)) = (
+        request.session_id.as_ref(),
+        request.source_file_path.as_ref(),
+    ) {
         if let Some(converted) = resolve_word_source_path_if_legacy(&render_mgr, src_path).await? {
             request.source_file_path = Some(converted.to_string_lossy().to_string());
         }
     }
-    let override_shell = super::template_studio_fields::extract_session_override(
-        &studio_mgr,
-        request.session_id.as_deref(),
-        request.zone_selection.as_ref(),
-    )?;
+    let manager = studio_mgr.inner().clone();
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
+        let override_shell = super::template_studio_fields::extract_session_override(
+            &manager,
+            request.session_id.as_deref(),
+            request.zone_selection.as_ref(),
+        )?;
         audit_dotx_template_leak_with_override_inner(&templates_dir, request, override_shell)
     })
     .await

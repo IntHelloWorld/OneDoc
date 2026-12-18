@@ -100,7 +100,7 @@ import type { PdfJsSurfaceHandle } from "../../pdf/PdfJsSurface";
 import { StudioDualComparePane } from "../StudioDualComparePane";
 import { StudioSourceZoningOverlay } from "../StudioSourceZoningOverlay";
 import type { useStudioDualCompare } from "../useStudioDualCompare";
-import { createInitialZoningState } from "../studioZoningModel";
+import { applyBodyRangeDirect, createInitialZoningState } from "../studioZoningModel";
 import type { StudioZoningController } from "../useStudioZoning";
 
 function rect(top: number, height: number): DOMRect {
@@ -175,12 +175,11 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
     ],
     tocNotices: [],
     fieldsSummary: { totalCount: 0, placeholderKeys: [], docpropertyKeys: [], corePropertyKeys: [], fields: [] },
-    recommendedRange: { startChildIdx: 6, endChildIdxExclusive: 8 },
     containsToc: false,
     warnings: [],
   };
   const selectedRange = { startChildIdx: 6, endChildIdxExclusive: 8 };
-  const segments = createInitialZoningState(report).segments;
+  const segments = applyBodyRangeDirect(createInitialZoningState(report), selectedRange).state.segments;
   const ok = { ok: true };
   const zoning: StudioZoningController = {
     report,
@@ -212,8 +211,10 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
     mergeWithNeighbor: vi.fn(() => ok),
     makeBodyFromClip: vi.fn(() => ok),
     restoreClip: vi.fn(() => ok),
-    applySuggestedZone: vi.fn(() => ok),
-    refreshStructure: vi.fn(),
+    pendingStart: null,
+    snapshot: { segments, styleOnly: false },
+    restoreSnapshot: vi.fn(),
+    resetToUnassigned: vi.fn(),
   };
   return { report, zoning };
 }

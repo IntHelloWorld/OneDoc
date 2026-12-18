@@ -147,25 +147,6 @@ pub(crate) fn normalize_dotx_content_types_in_memory(
     Ok((out_cursor.into_inner(), true))
 }
 
-pub(crate) fn studio_zone_to_slot_request(
-    zone: Option<&StudioZoneSelection>,
-) -> SlotExtractionRequest {
-    match zone {
-        None | Some(StudioZoneSelection::AutoCompat) => SlotExtractionRequest::AutoCompat,
-        Some(StudioZoneSelection::AutoStrict) => SlotExtractionRequest::AutoStrict,
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx,
-            end_child_idx_exclusive,
-            excluded_ranges,
-        }) => SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: *start_child_idx,
-            end_child_idx_exclusive: *end_child_idx_exclusive,
-            excluded_ranges: excluded_ranges.clone(),
-        },
-        Some(StudioZoneSelection::StyleOnly) => SlotExtractionRequest::StyleOnly,
-    }
-}
-
 pub(crate) fn count_top_level_prefix_items(prefix_xml: &str) -> usize {
     if prefix_xml.trim().is_empty() {
         return 0;
@@ -401,7 +382,7 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     preview_scope: Option<&StudioPreviewScope>,
     override_shell: Option<SanitizedDotxShell>,
 ) -> Result<CompiledStudioDraftOutput, String> {
-    let slot_req = studio_zone_to_slot_request(zone_selection);
+    let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
     let mut shell = match override_shell {
         Some(cached) => cached,
         None => sanitize_source_word_bytes_with_mode(source_bytes, slot_req)?,

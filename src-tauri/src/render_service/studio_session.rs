@@ -7,25 +7,19 @@ use uuid::Uuid;
 use super::studio_session_compile::{
     compile_studio_draft_docx_bytes, count_top_level_prefix_items, filter_studio_doc_for_zone,
     normalize_dotx_content_types_in_memory, parse_validated_numbering_mode,
-    studio_zone_to_slot_request,
 };
 use super::transport::RenderSourceInput;
 use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode, RenderServiceManager};
 use crate::common::fs_io::atomic_write;
-use crate::docx_inspector::{
-    analyze_docx_styles, apply_role_mapping_to_profile, inspect_docx_conversion_losses,
-    inspect_sanitized_dotx_shell,
-};
+use crate::docx_inspector::inspect_docx_conversion_losses;
 use crate::models::{
     BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest,
     RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioAnchorMapping,
     StudioDraftSessionInfo, StudioZoneSelection, StyleProfile,
 };
-use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg::{
-    compute_shell_hash, inspect_docx_body_structure_with_odp_bytes,
-    sanitize_source_word_bytes_with_mode, SanitizedDotxShell, SlotExtractionRequest,
-    MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
+    inspect_docx_body_structure_with_odp_bytes, sanitize_source_word_bytes_with_mode,
+    SanitizedDotxShell, SlotExtractionRequest, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
 };
 
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
@@ -266,41 +260,21 @@ impl TemplateStudioSessionManager {
             converted.docx_path.clone()
         };
 
-        let slot_req = studio_zone_to_slot_request(request.zone_selection.as_ref());
-        let shell = sanitize_source_word_bytes_with_mode(&normalized_bytes, slot_req)?;
-        let fallback_profile = request.base_profile.unwrap_or_else(preset_gov_gbt9704);
+        let effective_profile = request.base_profile;
+        crate::style_store::validate_style_profile(&effective_profile)?;
+        let role_map = request.role_map.unwrap_or_default();
         let analysis_path_str = source_render_path.to_string_lossy().to_string();
-        let mut analysis = analyze_docx_styles(&analysis_path_str, fallback_profile)?;
-
-        let role_overrides_hash: Option<HashMap<String, String>> = request
-            .role_overrides
-            .as_ref()
-            .filter(|m| !m.is_empty())
-            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
-        if let Some(ref overrides) = role_overrides_hash {
-            analysis.profile = apply_role_mapping_to_profile(&analysis, overrides);
-        }
-
-        let inspected =
-            inspect_sanitized_dotx_shell(&shell, &analysis.profile, &analysis.profile.name)?;
-        let effective_profile = inspected.profile.clone();
-        let role_map = inspected.role_map.clone();
-        let double_numbering = match analysis.double_numbering.clone() {
-            Some(dn) if dn.has_native_heading_numbering => Some(dn),
-            other => {
-                if inspected.double_numbering.has_native_heading_numbering {
-                    Some(inspected.double_numbering.clone())
-                } else {
-                    other.or_else(|| Some(inspected.double_numbering.clone()))
-                }
+        // An unassigned source has no shell, including no implicit whole-document slot.
+        let (slot_meta, prefix_end, mut warnings) = match request.zone_selection.as_ref() {
+            None => (None, None, Vec::new()),
+            Some(zone) => {
+                let shell = sanitize_source_word_bytes_with_mode(&normalized_bytes, zone.into())?;
+                let prefix_end = shell
+                    .slot_meta
+                    .has_prefix
+                    .then(|| count_top_level_prefix_items(&shell.prefix_xml));
+                (Some(shell.slot_meta), prefix_end, shell.warnings)
             }
-        };
-        let exemplar_style_pool = analysis.style_pool.clone();
-
-        let prefix_end = if shell.slot_meta.has_prefix {
-            Some(count_top_level_prefix_items(&shell.prefix_xml))
-        } else {
-            None
         };
 
         let (body_structure, child_odp_indices) =
@@ -310,14 +284,13 @@ impl TemplateStudioSessionManager {
 
         let loss_report = inspect_docx_conversion_losses(
             &analysis_path_str,
-            &effective_profile.id,
-            role_overrides_hash.as_ref(),
+            &effective_profile,
+            &role_map,
             prefix_end,
         )?;
 
-        let mut warnings = analysis.warnings;
-        warnings.extend(shell.warnings);
-        warnings.extend(inspected.warnings);
+        let double_numbering = loss_report.double_numbering;
+        warnings.extend(body_structure.warnings);
 
         let source_doc_key = studio_source_doc_key(&session_id);
         let draft_doc_key = studio_draft_doc_key(&session_id);
@@ -360,13 +333,12 @@ impl TemplateStudioSessionManager {
             converted_from_legacy: converted.converted_from_legacy,
             profile: effective_profile,
             role_map,
-            slot_meta: shell.slot_meta,
+            slot_meta,
             imported_doc: loss_report.doc,
             conversion_diagnostics: loss_report.diagnostics,
             anchor_mappings: loss_report.anchor_mappings,
             warnings,
             double_numbering,
-            exemplar_style_pool,
         })
     }
 
@@ -374,9 +346,9 @@ impl TemplateStudioSessionManager {
         &self,
         raw_session_id: &str,
         zone_selection: Option<&StudioZoneSelection>,
-    ) -> Result<(SanitizedDotxShell, String), String> {
+    ) -> Result<(SanitizedDotxShell, Vec<u8>), String> {
         let session_id = validate_session_id(raw_session_id)?;
-        let slot_req = studio_zone_to_slot_request(zone_selection);
+        let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
         let (cached_shell, source_bytes) = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = guard
@@ -394,8 +366,7 @@ impl TemplateStudioSessionManager {
             Some(sh) => sh,
             None => sanitize_source_word_bytes_with_mode(&source_bytes, slot_req)?,
         };
-        let hash = compute_shell_hash(&shell);
-        Ok((shell, hash))
+        Ok((shell, source_bytes))
     }
 
     pub(crate) fn get_source_bytes(&self, raw_session_id: &str) -> Result<Vec<u8>, String> {
@@ -408,22 +379,15 @@ impl TemplateStudioSessionManager {
         Ok(entry.source_bytes.clone())
     }
 
-    pub(crate) fn get_rewritten_shell_for_zone(
-        &self,
-        raw_session_id: &str,
-        zone_selection: Option<&StudioZoneSelection>,
-    ) -> Result<Option<SanitizedDotxShell>, String> {
+    pub(crate) fn clear_rewritten_shell(&self, raw_session_id: &str) -> Result<(), String> {
         let session_id = validate_session_id(raw_session_id)?;
-        let slot_req = studio_zone_to_slot_request(zone_selection);
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = guard.sessions.get(&session_id) else {
-            return Ok(None);
-        };
-        Ok(entry
-            .fixed_zone_override
-            .as_ref()
-            .filter(|ov| ov.slot_req == slot_req)
-            .map(|ov| ov.shell.clone()))
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard
+            .sessions
+            .get_mut(&session_id)
+            .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
+        entry.fixed_zone_override = None;
+        Ok(())
     }
 
     pub(crate) fn set_rewritten_shell_for_zone(
@@ -433,7 +397,7 @@ impl TemplateStudioSessionManager {
         new_shell: SanitizedDotxShell,
     ) -> Result<(), String> {
         let session_id = validate_session_id(raw_session_id)?;
-        let slot_req = studio_zone_to_slot_request(zone_selection);
+        let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let entry = guard
             .sessions
@@ -457,7 +421,8 @@ impl TemplateStudioSessionManager {
         let heading_mode =
             parse_validated_numbering_mode(request.heading_numbering_mode.as_deref())?;
 
-        let slot_req_for_override = studio_zone_to_slot_request(request.zone_selection.as_ref());
+        let slot_req_for_override =
+            SlotExtractionRequest::require_zone(request.zone_selection.as_ref())?;
         let (
             source_bytes,
             base_profile,

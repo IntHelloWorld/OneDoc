@@ -401,11 +401,9 @@ export function StudioSourceZoningOverlay({
                       startPage: 1,
                       endPage: 1,
                       pageSpan: 1,
-                      heightPx: 54,
                       range: seg.range,
                       anchorBlockId: seg.anchorBlockId,
                       markedCount: 0,
-                      pendingCount: 0,
                       subHeadings: [],
                     })
                   );

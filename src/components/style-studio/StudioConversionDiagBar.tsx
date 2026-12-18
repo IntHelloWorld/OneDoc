@@ -53,7 +53,7 @@ export function StudioConversionDiagBar({
             data-testid="studio-honest-compare-contract"
             className="text-[11px] font-medium text-[#1E293B]"
           >
-            诚实对比契约：同引擎下固定区（页眉页脚/封皮）追求像素级保真；正文区核对角色映射与实际转换输出
+            对照范文检查封面、页眉页脚与正文排版。
           </span>
           {dotxNormalizedInMemory && (
             <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[10px] font-medium text-[#1D4ED8] whitespace-nowrap">
@@ -82,7 +82,7 @@ export function StudioConversionDiagBar({
             <Info className="w-3 h-3 text-[#2563EB] shrink-0" strokeWidth={1.5} />
           )}
           <span>
-            正文转换损耗诊断：
+            转换检查：
             {diagnostics.length === 0
               ? "未发现转换损耗"
               : `${diagnostics.length} 项（${warningCount} 项注意，${infoCount} 项说明）`}

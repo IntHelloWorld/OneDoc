@@ -193,6 +193,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
         &templates_dir,
         TemplateLeakAuditRequest {
             source_file_path: Some(raw_source_path.to_string_lossy().to_string()),
+            zone_selection: Some(StudioZoneSelection::AutoCompat),
             draft_skeleton: skeleton.clone(),
             ..empty_audit_req()
         },
@@ -494,9 +495,25 @@ fn save_studio_template_with_source_file_and_user_top_level_range_preserves_zone
 
     let mut save_req = default_save_req(None, None, "合同选区模板", preset_gov_gbt9704());
     save_req.source_file_path = Some(src_docx.to_string_lossy().to_string());
+    assert!(save_studio_template_inner(&templates_dir, save_req.clone())
+        .unwrap_err()
+        .contains("STUDIO_ZONE_REQUIRED"));
+    assert_eq!(fs::read_dir(&templates_dir).unwrap().count(), 0);
+    save_req.base_profile = Some(save_req.effective_profile.clone());
+    save_req.effective_profile.page.margin_top_mm = 40.0;
     save_req.zone_selection = Some(zone);
     let saved = save_studio_template_inner(&templates_dir, save_req).unwrap();
     assert!(saved.applied_to_library);
+    assert_eq!(saved.entry.role_map, crate::models::DotxRoleMap::default());
+    let bytes = template_pkg::load_dotx_bytes(&templates_dir, &saved.entry.id)
+        .unwrap()
+        .unwrap();
+    let saved_shell = template_pkg::sanitize_dotx_bytes(&bytes).unwrap();
+    assert!(
+        saved_shell.sect_pr_xml.contains(r#"w:top="2268""#)
+            || saved_shell.slot_sect_pr_xml.contains(r#"w:top="2268""#),
+        "page edits should persist in shell"
+    );
     let slot_meta = saved.entry.slot_meta.as_ref().unwrap();
     assert_eq!(slot_meta.kind, TemplateSlotKind::UserSelectedRange);
     assert!(slot_meta.has_prefix);

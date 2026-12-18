@@ -81,6 +81,8 @@ export function validateZoneRangeAgainstReport(
   range: BodyChildRange
 ): { ok: boolean; reason?: string } {
   if (
+    !Number.isSafeInteger(range.startChildIdx) ||
+    !Number.isSafeInteger(range.endChildIdxExclusive) ||
     range.startChildIdx < 0 ||
     range.startChildIdx >= range.endChildIdxExclusive ||
     range.endChildIdxExclusive > report.totalTopLevelChildren
@@ -91,11 +93,13 @@ export function validateZoneRangeAgainstReport(
     };
   }
   const startBoundary = report.cutBoundaries[range.startChildIdx];
-  if (startBoundary && !startBoundary.allowed) {
+  if (startBoundary?.cutIdx !== range.startChildIdx) return { ok: false, reason: "缺少起点边界信息" };
+  if (!startBoundary.allowed) {
     return { ok: false, reason: formatDisabledBoundaryReason(startBoundary) };
   }
   const endBoundary = report.cutBoundaries[range.endChildIdxExclusive];
-  if (endBoundary && !endBoundary.allowed) {
+  if (endBoundary?.cutIdx !== range.endChildIdxExclusive) return { ok: false, reason: "缺少终点边界信息" };
+  if (!endBoundary.allowed) {
     return { ok: false, reason: formatDisabledBoundaryReason(endBoundary) };
   }
   const excludedSlot = report.existingSlotChildIndices.find(
@@ -126,27 +130,19 @@ export function createInitialZoningState(
       sectionWarning: null,
     };
   }
-  const bodyRange: BodyChildRange | null =
-    report.recommendedRange ??
-    (report.totalTopLevelChildren > 0
-      ? { startChildIdx: 0, endChildIdxExclusive: report.totalTopLevelChildren }
-      : null);
   let sectionCursor = 1;
   const segments: ZoningSegment[] =
     report.groups.length > 0
       ? report.groups.map((g) => {
           const secIdx = g.sectionIndex ?? sectionCursor;
           if (g.hasSectionBreak) sectionCursor = secIdx + 1;
-          const inBody = Boolean(bodyRange && rangesOverlap(g.range, bodyRange));
-          const isTocOutsideBody = (g.containsToc || g.kind === "toc") && !inBody;
-          const zoneState: StudioZoneKind = inBody ? "body" : isTocOutsideBody ? "excluded" : "fixed";
           return {
             id: g.groupId,
             kind: g.kind,
             title: g.title,
             previewText: g.previewText,
             range: { ...g.range },
-            zoneState,
+            zoneState: "fixed",
             anchorBlockId: g.anchorBlockId,
             headingLevel: g.headingLevel,
             containsToc: g.containsToc,
@@ -164,24 +160,23 @@ export function createInitialZoningState(
         ? [{
             id: "g0",
             kind: "content",
-            title: "文档正文",
+            title: "文档内容",
             previewText: "",
             range: { startChildIdx: 0, endChildIdxExclusive: report.totalTopLevelChildren },
-            zoneState: "body",
+            zoneState: "fixed",
             containsToc: false,
             hasSectionBreak: false,
             hasPageBreak: false,
             sectionIndex: 1,
           }]
         : [];
-  const primary = segments.find((s) => s.zoneState === "body")?.id ?? segments[0]?.id ?? null;
   return {
     report,
     styleOnly: initialStyleOnly,
     segments,
-    selectedClipIds: primary ? [primary] : [],
-    primarySelectedClipId: primary,
-    lastClickedClipId: primary,
+    selectedClipIds: [],
+    primarySelectedClipId: null,
+    lastClickedClipId: null,
     boundaryNotice: null,
     sectionWarning: null,
   };
@@ -218,13 +213,11 @@ export function deriveZoneSelection(
   state: ZoningState
 ): StudioZoneSelection | undefined {
   if (!state.report) return undefined;
-  if (state.styleOnly || state.report.totalTopLevelChildren === 0) {
+  if (state.styleOnly) {
     return { mode: "styleOnly" };
   }
   const { bodyRange, excludedRanges } = deriveBodyAndExcludedRanges(state.segments);
-  if (!bodyRange) {
-    return { mode: "styleOnly" };
-  }
+  if (!bodyRange) return undefined;
   return {
     mode: "userTopLevelRange",
     startChildIdx: bodyRange.startChildIdx,
@@ -248,13 +241,26 @@ export function isRangeIncludedInZoning(
 
 function validatePartition(
   report: DocxBodyStructureReport | null,
-  segments: readonly ZoningSegment[]
+  segments: readonly ZoningSegment[],
+  allowUnassigned = false
 ): { ok: boolean; reason?: string } {
   const bodyIndices: number[] = [];
   for (let i = 0; i < segments.length; i++) {
     if (segments[i].zoneState === "body") bodyIndices.push(i);
   }
-  if (bodyIndices.length === 0) return { ok: false, reason: REQUIRE_ONE_BODY_MSG };
+  if (report) {
+    for (const seg of segments) {
+      if (seg.zoneState !== "excluded") continue;
+      const start = report.cutBoundaries[seg.range.startChildIdx];
+      const end = report.cutBoundaries[seg.range.endChildIdxExclusive];
+      if (!start || !end) return { ok: false, reason: "缺少排除边界信息" };
+      if (!start.allowed) return { ok: false, reason: formatDisabledBoundaryReason(start) };
+      if (!end.allowed) return { ok: false, reason: formatDisabledBoundaryReason(end) };
+    }
+  }
+  if (!bodyIndices.length) {
+    return allowUnassigned ? { ok: true } : { ok: false, reason: REQUIRE_ONE_BODY_MSG };
+  }
   const firstBodyIdx = bodyIndices[0];
   const lastBodyIdx = bodyIndices[bodyIndices.length - 1];
   for (let i = firstBodyIdx + 1; i < lastBodyIdx; i++) {
@@ -267,16 +273,7 @@ function validatePartition(
     endChildIdxExclusive: segments[lastBodyIdx].range.endChildIdxExclusive,
   };
   if (!report) return { ok: true };
-  const rangeCheck = validateZoneRangeAgainstReport(report, bodyRange);
-  if (!rangeCheck.ok) return rangeCheck;
-  for (const seg of segments) {
-    if (seg.zoneState !== "excluded") continue;
-    const bStart = report.cutBoundaries[seg.range.startChildIdx];
-    if (bStart && !bStart.allowed) return { ok: false, reason: formatDisabledBoundaryReason(bStart) };
-    const bEnd = report.cutBoundaries[seg.range.endChildIdxExclusive];
-    if (bEnd && !bEnd.allowed) return { ok: false, reason: formatDisabledBoundaryReason(bEnd) };
-  }
-  return { ok: true };
+  return validateZoneRangeAgainstReport(report, bodyRange);
 }
 
 export function selectZoningClip(
@@ -342,7 +339,7 @@ function buildSectionCrossingWarning(
   prevBody: BodyChildRange | null,
   nextBody: BodyChildRange | null
 ): string | null {
-  if (!report || !prevBody || !nextBody) return null;
+  if (!report || !nextBody) return null;
   const crossed: DocxCutBoundary[] = [];
   const checkSpan = (a: number, b: number) => {
     const lo = Math.min(a, b);
@@ -356,8 +353,12 @@ function buildSectionCrossingWarning(
       crossed.push(landing);
     }
   };
-  checkSpan(prevBody.startChildIdx, nextBody.startChildIdx);
-  checkSpan(prevBody.endChildIdxExclusive, nextBody.endChildIdxExclusive);
+  if (prevBody) {
+    checkSpan(prevBody.startChildIdx, nextBody.startChildIdx);
+    checkSpan(prevBody.endChildIdxExclusive, nextBody.endChildIdxExclusive);
+  } else {
+    checkSpan(nextBody.startChildIdx, nextBody.endChildIdxExclusive);
+  }
   if (crossed.length === 0) return null;
   const sample = crossed[0];
   const summary =
@@ -375,6 +376,10 @@ export function assignSegmentsZoneState(
     return { state, ok: false, reason: "请先选择至少一个结构片段" };
   }
   const targetSet = new Set(targetSegmentIds);
+  const knownIds = new Set(state.segments.map((segment) => segment.id));
+  if (targetSegmentIds.some((id) => !knownIds.has(id))) {
+    return { state, ok: false, reason: "未找到目标片段" };
+  }
   const { bodyRange: prevBody } = deriveBodyAndExcludedRanges(state.segments);
 
   let nextSegments: ZoningSegment[];
@@ -388,7 +393,6 @@ export function assignSegmentsZoneState(
         zoneState: targetSet.has(seg.id) ? "body" : "fixed",
       }));
     } else {
-      // Exit StyleOnly while setting selected segments to fixed: ensure remaining recommended range can hold body.
       nextSegments = state.segments.map((seg) =>
         targetSet.has(seg.id) ? { ...seg, zoneState: "fixed" } : seg
       );
@@ -399,7 +403,7 @@ export function assignSegmentsZoneState(
     );
   }
 
-  const check = validatePartition(state.report, nextSegments);
+  const check = validatePartition(state.report, nextSegments, !prevBody);
   if (!check.ok) {
     return {
       state: { ...state, boundaryNotice: check.reason ?? "选区状态变更无效" },
@@ -519,12 +523,14 @@ export function splitSegmentAtCut(
   opts?: { snapToNearestLegal?: boolean }
 ): ZoningActionResult {
   const boundary = state.report?.cutBoundaries[cutIdx];
+  if (!boundary || boundary.cutIdx !== cutIdx) return { state, ok: false, reason: "缺少切分边界信息" };
   let effectiveCut = cutIdx;
   let snappedNotice: string | null = null;
   let snappedTo: number | undefined;
 
-  if (boundary && !boundary.allowed) {
-    if (opts?.snapToNearestLegal && boundary.nearestLegalCutIndex !== undefined) {
+  if (!boundary.allowed) {
+    if (opts?.snapToNearestLegal && boundary.nearestLegalCutIndex !== undefined &&
+        state.report?.cutBoundaries[boundary.nearestLegalCutIndex]?.allowed) {
       effectiveCut = boundary.nearestLegalCutIndex;
       snappedTo = effectiveCut;
       snappedNotice = `${boundary.disabledReason ?? "受保护边界"}，已吸附到最近合法切点 (#${effectiveCut})`;
@@ -620,7 +626,8 @@ export function mergeSegmentWithNeighbor(
       merged,
       ...state.segments.slice(secondIdx + 1),
     ];
-    if (state.styleOnly || validatePartition(state.report, nextSegments).ok) {
+    const unassigned = !state.segments.some(s => s.zoneState === "body");
+    if (state.styleOnly || validatePartition(state.report, nextSegments, unassigned).ok) {
       return {
         state: {
           ...state,
@@ -646,21 +653,22 @@ export function applyBodyRangeDirect(
   state: ZoningState,
   nextRange: BodyChildRange
 ): ZoningActionResult {
-  if (state.report) {
-    const check = validateZoneRangeAgainstReport(state.report, nextRange);
-    if (!check.ok) {
-      return {
-        state: { ...state, boundaryNotice: check.reason ?? "选区边界无效" },
-        ok: false,
-        reason: check.reason,
-      };
-    }
+  if (!state.report) return { state, ok: false, reason: "请先载入范文结构" };
+  const check = validateZoneRangeAgainstReport(state.report, nextRange);
+  if (!check.ok) {
+    return {
+      state: { ...state, boundaryNotice: check.reason ?? "选区边界无效" },
+      ok: false,
+      reason: check.reason,
+    };
   }
   const { bodyRange: prevBody } = deriveBodyAndExcludedRanges(state.segments);
   let working = [...state.segments];
-  const splitStart = splitSegmentsListAtCut(state.report, working, nextRange.startChildIdx);
+  const splitStart = working.some(s => s.range.startChildIdx === nextRange.startChildIdx)
+    ? null : splitSegmentsListAtCut(state.report, working, nextRange.startChildIdx);
   if (splitStart) working = splitStart.segments;
-  const splitEnd = splitSegmentsListAtCut(state.report, working, nextRange.endChildIdxExclusive);
+  const splitEnd = working.some(s => s.range.endChildIdxExclusive === nextRange.endChildIdxExclusive)
+    ? null : splitSegmentsListAtCut(state.report, working, nextRange.endChildIdxExclusive);
   if (splitEnd) working = splitEnd.segments;
   const nextSegments: ZoningSegment[] = working.map((seg) =>
     rangesOverlap(seg.range, nextRange)

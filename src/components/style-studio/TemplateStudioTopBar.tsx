@@ -1,3 +1,5 @@
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import type { useStudioHistory } from "./useStudioHistory";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -14,7 +16,8 @@ import {
   PanelRight,
   Save,
   ShieldCheck,
-  SlidersHorizontal,
+  Undo2,
+  Redo2,
   Upload,
 } from "lucide-react";
 import type { StudioEntryIntent } from "../../store/types";
@@ -30,6 +33,9 @@ import {
 export { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
 
 export interface TemplateStudioTopBarProps {
+  history?: Pick<ReturnType<typeof useStudioHistory>, "undo" | "redo" | "canUndo" | "canRedo">;
+  baseId?: string;
+  onChooseBase?: (profile: StyleProfile) => void;
   entryIntent: StudioEntryIntent;
   draftName: string;
   isNewDraft: boolean;
@@ -45,6 +51,7 @@ export interface TemplateStudioTopBarProps {
   importingDotx: boolean;
   compareBeforeActive: boolean;
   inspectorOpen: boolean;
+  inspectorTrigger?: React.Ref<HTMLButtonElement>;
   sourceDocxPath?: string;
   customTemplates: readonly DotxTemplateEntry[];
   activeTemplateId: string;
@@ -72,6 +79,7 @@ export interface TemplateStudioTopBarProps {
 }
 
 export function TemplateStudioTopBar({
+  history, baseId, onChooseBase,
   entryIntent,
   draftName,
   isNewDraft,
@@ -87,6 +95,7 @@ export function TemplateStudioTopBar({
   importingDotx,
   compareBeforeActive,
   inspectorOpen,
+  inspectorTrigger,
   sourceDocxPath,
   customTemplates,
   activeTemplateId,
@@ -125,7 +134,7 @@ export function TemplateStudioTopBar({
     entryIntent === "tune_active_doc"
       ? "当前文档"
       : isNewDraft
-        ? draftName.trim() || "新建模板"
+        ? "新建草稿"
         : draftName.trim() || "未命名模板";
 
   const applyDisabled =
@@ -181,8 +190,8 @@ export function TemplateStudioTopBar({
         : "保存模板";
 
   return (
-    <header className="relative z-20 h-12 shrink-0 bg-white border-b border-[rgba(15,23,42,0.08)] px-3 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2 min-w-0">
+    <header className="relative z-20 h-14 shrink-0 bg-white border-b border-[rgba(15,23,42,0.08)] px-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
         <button
           type="button"
           onClick={onReturnToWorkspace}
@@ -191,11 +200,19 @@ export function TemplateStudioTopBar({
           className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>返回</span>
+          <span className="font-semibold text-[15px] text-slate-900">OneDoc</span>
         </button>
 
         <div className="h-4 w-px bg-[rgba(15,23,42,0.08)] shrink-0" />
 
+        {hasZoningReport && onToggleStyleOnly && (
+          <select aria-label="制作目标" data-testid="studio-topbar-style-only-btn"
+            value={styleOnly ? "style" : "full"} onChange={onToggleStyleOnly}
+            className="text-[13px] text-slate-800 font-medium shrink-0 bg-transparent cursor-pointer">
+            <option value="full">制作完整模板</option>
+            <option value="style">仅提取样式</option>
+          </select>
+        )}
         <TemplateSwitcherPopover
           currentLabel={switcherCurrentLabel}
           customTemplates={customTemplates}
@@ -222,7 +239,8 @@ export function TemplateStudioTopBar({
               aria-label="Word 原生母版壳体"
             />
           ) : null}
-          <span className="truncate">{objectIdentityLabel}</span>
+          <span className="truncate" title={objectIdentityLabel}>{isNewDraft && sourceDocxPath
+            ? sourceDocxPath.split(/[\\/]/).pop()?.replace(/\.(docx?|dotx?)$/i, "") : objectIdentityLabel}</span>
         </span>
 
         {isDirtyDraft ? (
@@ -234,6 +252,18 @@ export function TemplateStudioTopBar({
           </span>
         ) : null}
 
+        {history && (
+          <div className="flex gap-1 items-center shrink-0 border-l pl-2 border-slate-200">
+            <button type="button" aria-label="撤销" title="撤销 (Ctrl+Z)" disabled={!history.canUndo}
+              className="p-2 hover:bg-slate-100 text-slate-600 rounded-lg disabled:text-slate-300" onClick={history.undo}>
+              <Undo2 size={17} />
+            </button>
+            <button type="button" aria-label="重做" title="重做 (Ctrl+Y)" disabled={!history.canRedo}
+              className="p-2 hover:bg-slate-100 text-slate-600 rounded-lg disabled:text-slate-300" onClick={history.redo}>
+              <Redo2 size={17} />
+            </button>
+          </div>
+        )}
         {hasFixedZoneLinkage ? (
           <span
             data-testid="style-studio-fixed-zone-linkage-notice"
@@ -274,23 +304,6 @@ export function TemplateStudioTopBar({
           </>
         ) : (
           <>
-            {hasZoningReport && onToggleStyleOnly ? (
-              <button
-                type="button"
-                aria-pressed={styleOnly}
-                data-testid="studio-topbar-style-only-btn"
-                onClick={onToggleStyleOnly}
-                title="一键清空模板固定内容并保留空白正文槽，仅提取样式规则"
-                className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  styleOnly
-                    ? "bg-blue-50 border-blue-200 text-blue-700"
-                    : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>{styleOnly ? "已仅提取样式" : "仅提取样式"}</span>
-              </button>
-            ) : null}
             <button
               type="button"
               onClick={onPickExemplar}
@@ -298,7 +311,7 @@ export function TemplateStudioTopBar({
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
             >
               <FileUp className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
-              <span>{exemplarBtnLabel}</span>
+              <span className="max-[1260px]:sr-only">{exemplarBtnLabel}</span>
             </button>
           </>
         )}
@@ -314,7 +327,7 @@ export function TemplateStudioTopBar({
             data-testid="studio-more-actions-btn"
             className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <span>更多</span>
+            <span className="max-[1260px]:sr-only">更多</span>
             <MoreHorizontal className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} />
           </button>
 
@@ -325,6 +338,19 @@ export function TemplateStudioTopBar({
               data-testid="studio-more-actions-menu"
               className="absolute right-0 top-full mt-1.5 z-[70] w-[210px] rounded-xl border border-slate-200/90 bg-white shadow-[0_18px_40px_-10px_rgba(15,23,42,0.22)] py-1.5 flex flex-col"
             >
+              {entryIntent === "from_exemplar" && onChooseBase && (
+                <label className="flex flex-col px-3 py-2 gap-1 text-xs text-slate-600">
+                  基础样式
+                  <select value={baseId} aria-label="基础样式" className="border border-slate-200 rounded-md p-2"
+                    onChange={e => {
+                      const profile = BUILTIN_STYLE_PRESETS.find(p => p.id === e.target.value);
+                      if (profile) runMoreAction(() => onChooseBase(profile));
+                    }}>
+                    {!BUILTIN_STYLE_PRESETS.some(p => p.id === baseId) && <option value={baseId}>当前模板</option>}
+                    {BUILTIN_STYLE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
+              )}
               {entryIntent === "tune_active_doc" ? (
                 <>
                   <button
@@ -351,6 +377,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={Boolean(validationError)}
+                    title={validationError ?? undefined}
                     onClick={() => runMoreAction(onOpenLeakAuditInspect)}
                     data-testid="studio-more-leak-audit"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
@@ -405,6 +433,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={Boolean(validationError)}
+                    title={validationError ?? undefined}
                     onClick={() => runMoreAction(onOpenLeakAuditInspect)}
                     data-testid="studio-more-leak-audit"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
@@ -497,6 +527,7 @@ export function TemplateStudioTopBar({
 
         <button
           type="button"
+          ref={inspectorTrigger}
           onClick={onToggleInspector}
           aria-pressed={inspectorOpen}
           aria-label={inspectorOpen ? "收起样式检视器" : "展开样式检视器"}

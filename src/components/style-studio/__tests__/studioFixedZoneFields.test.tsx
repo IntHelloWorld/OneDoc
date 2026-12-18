@@ -4,7 +4,6 @@ import path from "node:path";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -216,51 +215,6 @@ function makeSessionView(override?: Partial<FixedZoneTextView>): FixedZoneTextVi
         existingTokens: [],
       },
     ],
-    candidates: [
-      {
-        candidateId: "prefix:0:3:7:0",
-        part: "prefix",
-        zone: "prefix",
-        paraIndex: 0,
-        charStart: 3,
-        charEnd: 7,
-        occurrenceIndex: 0,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "party_a",
-        defaultSelected: false,
-        canAutoRewrite: true,
-      },
-      {
-        candidateId: "prefix:0:11:15:1",
-        part: "prefix",
-        zone: "prefix",
-        paraIndex: 0,
-        charStart: 11,
-        charEnd: 15,
-        occurrenceIndex: 1,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "party_b",
-        defaultSelected: false,
-        canAutoRewrite: true,
-      },
-      {
-        candidateId: "prefix:0:20:24:2",
-        part: "prefix",
-        zone: "prefix",
-        paraIndex: 0,
-        charStart: 20,
-        charEnd: 24,
-        occurrenceIndex: 2,
-        matchedText: "____",
-        patternKind: "underline_blank",
-        suggestedKey: "locked_link",
-        defaultSelected: false,
-        canAutoRewrite: false,
-        blockedReason: "位于受保护的超链接区间内，不支持自动改写",
-      },
-    ],
     fields: [],
     diagnostics: [],
     ...override,
@@ -315,7 +269,7 @@ function makeFakeStructure(): DocxBodyStructureReport {
     totalTopLevelChildren: 3,
     existingSlotChildIndices: [1],
     groups: [],
-    cutBoundaries: [],
+    cutBoundaries: [0, 1, 2, 3].map(cutIdx => ({ cutIdx, allowed: true })),
     tocNotices: [],
     fieldsSummary: {
       totalCount: 0,
@@ -345,9 +299,22 @@ afterEach(() => {
   resetModalStackForTests();
 });
 
+async function selectSecondBlank() {
+  const para = await screen.findByTestId("fz-para-prefix-0");
+  const span = para.querySelector('[data-fz-seg-start="0"]')!;
+  const range = document.createRange();
+  range.setStart(span.firstChild!, 11);
+  range.setEnd(span.firstChild!, 15);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(span);
+  fireEvent.change(await screen.findByTestId("fz-manual-key-input"), { target: { value: "party_b" } });
+  fireEvent.click(screen.getByTestId("fz-manual-apply-btn"));
+}
+
 describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
-  it("keeps heuristic candidates default-unchecked, tags single blank via sessionId without mutating library, triggers draft refresh & leak audit", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("marks only the selected occurrence in a manual session, refreshes explicitly and audits that session", async () => {
     const prof = makeDraftProfile("draft-from-word", "范文提取模板");
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeFakeStructure());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeFakeSessionInfo(prof));
@@ -387,7 +354,6 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
           ],
         },
       ],
-      candidates: [initialView.candidates[0], initialView.candidates[2]],
       fields: [
         {
           key: "party_b",
@@ -437,37 +403,20 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     await waitFor(() =>
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1)
     );
-    await waitFor(() =>
-      expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1)
-    );
-
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
+    expect(tauriMocks.inspectFixedZoneTextView).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
-
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("tab", { name: "填写项" }));
     await waitFor(() =>
       expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: "sess-fields-ui" })
       )
     );
 
-    const cb0 = screen.getByTestId(
-      "fz-cand-checkbox-prefix-0-3-0"
-    ) as HTMLInputElement;
-    const cb1 = screen.getByTestId(
-      "fz-cand-checkbox-prefix-0-11-1"
-    ) as HTMLInputElement;
-    const cbLocked = screen.getByTestId(
-      "fz-cand-checkbox-prefix-0-20-2"
-    ) as HTMLInputElement;
-
-    expect(cb0.checked).toBe(false);
-    expect(cb1.checked).toBe(false);
-    expect(cbLocked.checked).toBe(false);
-    expect(cbLocked.disabled).toBe(true);
-    expect(screen.getByText(/位于受保护的超链接区间内/)).toBeTruthy();
-
-    // Select only the 2nd blank (occurrenceIndex = 1)
-    fireEvent.click(cb1);
-    fireEvent.click(screen.getByTestId("fz-apply-candidates-btn"));
+    expect(screen.queryByTestId("fz-apply-candidates-btn")).toBeNull();
+    await selectSecondBlank();
 
     await waitFor(() =>
       expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledWith(
@@ -487,13 +436,9 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     );
     expect(tauriMocks.listDotxTemplates).not.toHaveBeenCalled();
 
-    // Bump fixedZoneRevision triggers Coalesce-Only draft PDF re-render after debounce
-    await act(async () => {
-      vi.advanceTimersByTime(900);
-    });
-    await waitFor(() =>
-      expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(2)
-    );
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("studio-refresh-preview"));
+    await waitFor(() => expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1));
 
     // Open Leak Audit modal via More menu -> must forward sessionId to inspect rewritten shell
     fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
@@ -507,7 +452,6 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     assertNoBannedUiTokens(
       screen.getByTestId("studio-fixed-zone-fields-panel").innerHTML
     );
-    vi.useRealTimers();
   });
 
   it("supports structured text drag selection disambiguation and rejects cross-locked / cross-para selections", async () => {
@@ -656,7 +600,6 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
           targetKind: "library_template",
           templateId: "tpl-lib-owned",
           templateRevision: "rev-lib-2",
-          candidates: [],
         }),
       });
 
@@ -669,16 +612,14 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     });
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
+    fireEvent.click(screen.getByRole("tab", { name: "填写项" }));
 
-    const cb0 = await screen.findByTestId("fz-cand-checkbox-prefix-0-3-0");
-    fireEvent.click(cb0);
-    fireEvent.click(screen.getByTestId("fz-apply-candidates-btn"));
+    await selectSecondBlank();
 
     const banner = await screen.findByTestId("fz-alt-unpaired-banner");
     expect(banner.textContent).toContain("在 Word 中微调固定区");
 
-    fireEvent.click(screen.getByTestId("fz-apply-candidates-btn"));
+    fireEvent.click(screen.getByTestId("fz-manual-apply-btn"));
     await waitFor(() =>
       expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledTimes(2)
     );
@@ -706,7 +647,6 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
           existingTokens: [],
         },
       ],
-      candidates: [],
       fields: [],
       diagnostics: [],
     });
@@ -745,7 +685,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
 
     render(<TemplateStudioOverlay />);
-    fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
+    fireEvent.click(screen.getByRole("tab", { name: "填写项" }));
 
     const roCard = await screen.findByTestId("fz-readonly-guidance");
     expect(roCard.textContent).toContain("不生成无主分叉副本");
