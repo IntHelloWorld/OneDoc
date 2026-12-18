@@ -36,16 +36,17 @@ Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Trace the entry path recorded in T02 through the Studio session and draft initializer against the design 08 layout.
-- **Decisions** — Keep source layout facts available while suppressing automatic authoring decisions at their producers.
+- **Claimant / Session** — `Codex / E13 manual workbench`
+- **Claimed At** — `2026-12-18T12:36:58.097Z`
+- **Branch / Base SHA / Worktree** — `main` / `33294b0` / main checkout
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on the task branch and main. Independent review and Tier 1 passed.
+- **Blocker** — None.
+- **Next First Action** — Start T04 with child excerpts and exact reference anchors for the letter.
+- **Decisions** — Keep a manual full draft unassigned until the author selects a range. Preserve explicit saved mappings and literal fields. Use the chosen base for native save deltas.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T03 from design 08 and the manual authoring brief.
 - `2026-12-18` — Combined manual intake and workbench history here. Tree selection moves to T04.
+- `2026-12-18` — `33294b0 [feat] start manual template drafts with isolated history and reference previews`. Manual intake removes suggested ranges, role claims and blank proposals at their producers. Both IPC registries contain 62 commands. Full verification passed with 444 frontend, 33 Sidecar, 53 integration and 281 Rust tests. Tier 1 exercised the letter, native close, cancellation, switching, independent zoom, field replay, saved library reopen and active document isolation at three widths. The isolated run captured 53 PNGs and 117 transition frames without runtime or page errors after rebuilding the Sidecar. The stored template and embedded copy each contain one authored field. All original and disposable reference hashes matched. A 75-page reference refreshed to 72 draft pages, so export fidelity remains unproven. See `.agent-acceptance/2026-12-18-E13-T03/report.md`.
