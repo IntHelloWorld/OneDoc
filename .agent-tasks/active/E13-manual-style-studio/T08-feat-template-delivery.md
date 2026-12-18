@@ -18,6 +18,8 @@ Review `useStyleStudioActions`, `useStudioAttachExemplar`, `SaveAsTemplateModal`
 
 ## Acceptance
 
+Carry the planned range through a clean save and a separate export audit. Independently verify that TOC links, pictures and merged cells survive where intended. A conversion warning alone is insufficient to assign an export defect.
+
 Exercise field creation, re-zoning, undo, explicit preview refresh, save and deletion after reopen. Verify the inventory, B, saved template and actual exported field occurrences agree across these transitions.
 
 Save while preview is stale, reopen with no original present, create a real `.od`, enter actual fields, write and export to Word. Reattach a divergent source and cancel. Verify rollback, revision conflicts, clean library and archive contents, valid headers, no sample strings, and the original source hash. Exercise export audit separately from local save. Inspect the clean template before filling. Check the filled document separately so intentionally re-entered text is not mistaken for a leak. Verify a second document can change its fields and paginate independently.

@@ -24,6 +24,8 @@ Review `TypographyTab`, `PageAndHeaderTab`, `NumberingAndTableTab`, `useStyleStu
 
 ## Acceptance
 
+Preserve the double-numbering decision seen at save. Wait for a completed render on both sides when testing a long input. An engine badge alone is insufficient evidence.
+
 Verify a body-only edit, undo, reset, shared roles, locked headers, numbering cancel/confirm and both legacy save targets. Check no fixed typography change. Count requests across multiple edits, tab switches, manual refresh, refresh while editing, error/retry and source switch. Test no engine, alternate engine labeling, a late cached result, changed page counts and source text unique to the old body. Check both B variants against actual Word output, including the empty body's signature position. Keep final exported-file acceptance separate from these previews.
 
 Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. Capture the changed WebView2 interaction, PNGs and transition frames with zero unexpected console or IPC errors under `.agent-acceptance/<YYYY-MM-DD>-E13-T06/`.

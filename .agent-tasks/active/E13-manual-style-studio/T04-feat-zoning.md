@@ -26,6 +26,8 @@ Review `StudioSourceZoningOverlay`, `StudioDualComparePane`, `useStudioDualCompa
 
 ## Acceptance
 
+Cover retained TOC bookmarks that point into the selected headings. Identify a broken target before authoring proceeds. Retain legal end choices across a section break and verify linked stories independently of the warning.
+
 Cover first/last block, single block, whole document, multi-page range, out-of-order picks, nested table, TOC, section break, no legal body, duplicate excerpts, exclusion recovery and undo/redo. Verify that selection does not modify the source and actual save boundaries match the tree.
 
 Use real multipage Word PDF output. Test drag in both directions, click through an overlay, zoom one side only, cross a page break, cancel, hide/show, and select with the keyboard. Include an ambiguous cell and a missing layout map. Verify the exact tree range and confirm no change to the source hash or B content while dragging. Check the letter's fixed front and trailing material, then reproduce a cut that crosses a bookmark in a complex document. Offer valid alternatives without silently widening the range.

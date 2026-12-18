@@ -24,6 +24,8 @@ Review `StudioFixedZoneFieldsPanel`, `FixedZoneTextSelector`, `fixedZoneSelector
 
 ## Acceptance
 
+Exercise three distinct targets from the baseline. Allow an underlined all-space span without trimming it away, a truly empty merged cell through an explicit cell insertion point, and just one of two identical values in different rows. Confirm removal and undo restore the exact original formatting. Verify completion after delayed marking.
+
 Mark only the year in a date with multiple identical runs, preserving month, day, punctuation and formatting. Verify explicit key reuse across two locations, cancel, rename, unlink one, remove and undo. Exercise a shared header, locked footer, ambiguous table and excluded range. Verify that the inventory and draft payload agree without modifying A.
 
 Use targeted Rust and frontend tests for mark → rezone → undo → prepare preview and save requests, deletion of a stored field, repeated literals, paired markup, stale shell or revision, simultaneous session targets and failed batches. Inspect the library before and after discard and prove that it remains byte-identical. T08 owns the integrated preview, save and reopen checks.

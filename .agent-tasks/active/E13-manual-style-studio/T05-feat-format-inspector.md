@@ -16,6 +16,8 @@ Review `docx_inspector` style resolution, paragraph parsing and theme support, t
 
 ## Acceptance
 
+Begin with a directly formatted title and body. Selecting the body card on the baseline exposed zone controls without effective source properties. Verify the actual inherited and direct values side by side.
+
 Inspect the letter's directly formatted title and body without a named paragraph style. Compare selected values with Word's formatting controls and the underlying OOXML. Cover a based-on chain, conflicting direct properties, mixed scripts and font runs, exact versus minimum line spacing, a shared header and missing data. Verify zero changes to history, template bytes and B revision while inspecting.
 
 Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. Capture the changed WebView2 interaction, PNGs and transition frames with zero unexpected console or IPC errors under `.agent-acceptance/<YYYY-MM-DD>-E13-T05/`.

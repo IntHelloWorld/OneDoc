@@ -6,7 +6,7 @@
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
 | `E13` | **`当前主线 · 高保真样式工作室`** · `从 DOCX 手动制模，脱离原件复用，七份同内容导出在 Word 中逐页一致` | Epic | `TODO` | `E11` | - | [EPIC.md](./active/E13-manual-style-studio/EPIC.md) |
 | `E13-T01` | `建立 Word 逐页对比工具，校验本机样本` | `[test]` | `DONE` | `E11` | `64e43db [test] compare full Word renders against verified local DOCX inputs` | [T01](./active/E13-manual-style-studio/T01-test-word-comparison.md) |
-| `E13-T02` | `实测现有制模流程，记录七份文档的差异和阻塞点` | `[spike]` | `TODO` | `E13-T01` | - | [T02](./active/E13-manual-style-studio/T02-spike-baseline.md) |
+| `E13-T02` | `实测现有制模流程，记录七份文档的差异和阻塞点` | `[spike]` | `DONE` | `E13-T01` | `Spike / Go for T03, No-Go for fidelity` | [T02](./active/E13-manual-style-studio/T02-spike-baseline.md) |
 | `E13-T03` | `手动起稿、四区工作台与草稿撤销` | `[feat]` | `TODO` | `E13-T02` | - | [T03](./active/E13-manual-style-studio/T03-feat-workbench.md) |
 | `E13-T04` | `范文定位、手动划区与固定版面保留` | `[feat]` | `TODO` | `E13-T03` | - | [T04](./active/E13-manual-style-studio/T04-feat-zoning.md) |
 | `E13-T05` | `查看原文的实际排版属性，对照模板设置` | `[feat]` | `TODO` | `E13-T04` | - | [T05](./active/E13-manual-style-studio/T05-feat-format-inspector.md) |

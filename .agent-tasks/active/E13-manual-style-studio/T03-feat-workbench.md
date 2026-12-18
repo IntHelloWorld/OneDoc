@@ -26,6 +26,8 @@ Review `DocxPreviewPane`, `studioDraftInit`, `useStudioStyleClaim`, `render_serv
 
 ## Acceptance
 
+Reproduce the baseline by opening a fresh Word source. Assert an untouched base, empty range, no automatic changes to undo and no proposed fields before the first deliberate action. Exercise normal window close after discarding a draft and after a long render. Record any WebView2 shutdown error separately.
+
 Open a file with misleading Word styles, a plausible body and repeated date blanks. Assert zero inferred draft edits, claims, candidates and source writes. Switch to a saved template with previously configured mappings, reopen, then switch back. Check that a late open cannot repopulate the wrong draft. Keep existing numbering safety and import coverage.
 
 Exercise create, library and active-document entry, collapse/restore, keyboard-only operation, cancellation and switching with a dirty draft. Compare 1600×940, 1366×768 and a narrow desktop window to 08. Confirm no trial button, inaccessible controls, stacked sidebars or extra claim dialog. Exercise the letter as a fresh template and reopen an existing template without resetting its bindings.
