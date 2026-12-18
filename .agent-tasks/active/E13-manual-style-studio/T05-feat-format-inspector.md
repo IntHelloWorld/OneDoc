@@ -24,16 +24,17 @@ Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Compare the letter's title and body in Word with the current parser output. List unresolved values and their origins.
-- **Decisions** — Inspection exposes layout facts. Applying edits remains a separate user action in T06.
+- **Claimant / Session** — `Codex / E13 source formatting`
+- **Claimed At** — `2026-12-18T13:46:26.344Z`
+- **Branch / Base SHA / Worktree** — `main` / `4d2537e` / main checkout
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on the task branch and main. Independent review and Tier 1 passed.
+- **Blocker** — None.
+- **Next First Action** — Proceed to T06 with explicit initial and specimen content in B. T07 can also start.
+- **Decisions** — Read the original session, keep comparison roles local and preserve source units, origins and unsupported values.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T05 from design 08 and the manual authoring brief.
 - `2026-12-18` — Prioritized inspection of actual source values. Preview rendering moves to T06.
+- `2026-12-18` — `4d2537e [feat] inspect original Word formatting beside a chosen template role`. Both full gates passed with 477 frontend, 33 Sidecar, 53 integration and 307 Rust tests. The new session inspector brings the IPC registry to 63 commands. Tier 1 matched 32 grouped Word and OOXML checks over five direct-format paragraphs, located both cells of the issuing table, and resolved regular and even shared headers with mixed runs. Navigation left the template clean and kept B unchanged. Captured 26 stills and 69 final frames with no unexpected runtime errors. See `.agent-acceptance/2026-12-18-E13-T05/report.md`.

@@ -9,7 +9,7 @@
 | `E13-T02` | `实测现有制模流程，记录七份文档的差异和阻塞点` | `[spike]` | `DONE` | `E13-T01` | `Spike / Go for T03, No-Go for fidelity` | [T02](./active/E13-manual-style-studio/T02-spike-baseline.md) |
 | `E13-T03` | `手动起稿、四区工作台与草稿撤销` | `[feat]` | `DONE` | `E13-T02` | `33294b0 [feat] start manual template drafts with isolated history and reference previews` | [T03](./active/E13-manual-style-studio/T03-feat-workbench.md) |
 | `E13-T04` | `范文定位、手动划区与固定版面保留` | `[feat]` | `DONE` | `E13-T03` | `e5ee9be [feat] select and adjust manual Word regions from source blocks and PDF anchors` | [T04](./active/E13-manual-style-studio/T04-feat-zoning.md) |
-| `E13-T05` | `查看原文的实际排版属性，对照模板设置` | `[feat]` | `TODO` | `E13-T04` | - | [T05](./active/E13-manual-style-studio/T05-feat-format-inspector.md) |
+| `E13-T05` | `查看原文的实际排版属性，对照模板设置` | `[feat]` | `DONE` | `E13-T04` | `4d2537e [feat] inspect original Word formatting beside a chosen template role` | [T05](./active/E13-manual-style-studio/T05-feat-format-inspector.md) |
 | `E13-T06` | `手动配置排版并刷新 Word 对照预览` | `[feat]` | `TODO` | `E13-T05` | - | [T06](./active/E13-manual-style-studio/T06-feat-style-preview.md) |
 | `E13-T07` | `配置段落、表格与页眉页脚填写项，支持重划和撤销` | `[feat]` | `TODO` | `E13-T04` | - | [T07](./active/E13-manual-style-studio/T07-feat-field-editor.md) |
 | `E13-T08` | `保存净版模板，脱离原件新建文档并导出` | `[feat]` | `TODO` | `E13-T06`, `E13-T07` | - | [T08](./active/E13-manual-style-studio/T08-feat-template-delivery.md) |
