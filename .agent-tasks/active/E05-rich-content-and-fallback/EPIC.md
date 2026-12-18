@@ -1,5 +1,7 @@
 # E05：高阶文档表达力与近似兜底收敛（M3 Content Depth & Fallback Track）
 
+For E13, expand only a capability tied to a reproducible authoring or Word export gap. Distinguish native fixed content that needs preservation from structures an author must edit. Keep P6 focused on approximate preview quality. E13 owns exact Word comparisons of final DOCX files.
+
 - **主任务 ID**：`E05`
 - **所属里程碑**：M3
 - **前置依赖**：`E02-T01`（表格合并单元格等纯 AST/编译能力可提前独立启动）、`E02-T06`、`E03`、`E04`、`E08`（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）

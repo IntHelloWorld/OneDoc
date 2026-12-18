@@ -1,54 +1,54 @@
-# E13 · Manual Style Studio from design 08
+# E13 · Make reusable templates that reproduce Word layout
 
-Build a reusable template by hand from a real Word document. The author chooses the writing range, what stays fixed, which text becomes a field and how new content is styled. They can check the actual output, save, reopen and use the template without any inferred configuration.
+An author can start with an ordinary DOCX, build a template in Style Studio, put away the original and use the template to create an editable document. With the same content, the exported DOCX must render identically in Microsoft Word on every page of all seven required cases. With different content, the same template must reflow correctly.
 
-**Baseline.** [E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md) supplies the single-slot shell, pruning, targeting, field operations and reload safeguards. E12 owns multi-body work independently. Use [BOARD.md](../../BOARD.md) for claims and dependencies.
+[E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md) provides manual ranges, a clean single-slot shell, PDF targeting, fixed fields and reload safeguards. Use [BOARD.md](../../BOARD.md) for all claims. Keep this work in one Epic.
 
-## Product contract
+## Delivery order
 
-Use `.stitch/designs/08-studio-direct-zoning.html` and the adjacent PNG in the main checkout. Consult `manual.png`, `selection.png`, `clean.png`, `styles.png` and `pending.png` in its sibling directory. These are ignored local references. Share relevant views with workers when briefing them. The written contract below also works in a checkout without the artwork.
-
-- Start from a read-only Word exemplar. The complete-template workspace has a top bar for intent, target, draft history and save. Below it, place the document tree, A reference PDF, B result PDF and right inspector in that order. Use the existing light OneDoc desktop design, compact controls, visible focus, independent scroll and zoom. The inspector exposes `当前片段`, `填写项` and `全局样式`.
-- Open a new full template at `从零配置`. No committed range, exclusions or invented fields. Preserve explicitly stored template data on reopen. Never preselect a recommended range, assume the whole document is the writing area or silently switch to style-only. Show how to pick the first and last block. Only one continuous body is writable. Content outside it stays fixed unless the author excludes it.
-- Selection, positioning, range changes and field creation are separate actions. A is immutable. Place disposable controls over A, never in the PDF. The tree is a complete keyboard path. Choose exact characters in the inspector using source text. A table is indivisible for zoning, but a field may be inside a cell.
-- B shows `新建效果` with actual empty-body flow, or `排版样张` with disposable standard content. Neither mode includes test data entry. `更新预览` explicitly renders the latest draft. The stored draft and the last rendered revision are separate. Compare both sides under the same Word engine and fonts. Other renderers must identify themselves. A missing Word renderer cannot pass Word acceptance.
-- Support `制作完整模板`, `配置排版样式` and `微调当前文档`. Keep the existing library, attachment and document-only boundaries. Saving means writing the actual template or explicitly applying to the current document. Downloading HTML, baked page images, mock text, the example institution and its preset selections are prototype artifacts.
-
-### Design review checkpoints
-
-| Review point | Demonstration | Failure to catch |
+| Task | Depends on | Deliverable |
 | --- | --- | --- |
-| After T03 | Start from zero, select an inclusive range across pages using only the tree, exclude an instruction, reset and undo. | A guessed initial range or a whole table split by a cut. |
-| After T04–T08 | Repeat on A, select only the year of a date on the right, change the heading font, compare both refreshed B views. | Misplaced overlays, lost fields, a stale PDF marked current or a signature held down by artificial whitespace. |
-| After T09–T10 | Save, close, reopen without the exemplar, write a real document and check it in Word. | A sample becoming real content, a field bound to the wrong source, or a master template overwritten by local changes. |
+| [E13-T01](./T01-test-word-comparison.md) | `E11` | `[test]` Compare Word renders and validate local inputs |
+| [E13-T02](./T02-spike-baseline.md) | `E13-T01` | `[spike]` Measure the current Studio workflow on all seven DOCX inputs |
+| [E13-T03](./T03-feat-workbench.md) | `E13-T02` | `[feat]` Open a manual draft in the four-pane workspace |
+| [E13-T04](./T04-feat-zoning.md) | `E13-T03` | `[feat]` Select a continuous writing range from the tree or reference PDF |
+| [E13-T05](./T05-feat-format-inspector.md) | `E13-T04` | `[feat]` Inspect effective source formatting beside template settings |
+| [E13-T06](./T06-feat-style-preview.md) | `E13-T05` | `[feat]` Edit template styles and refresh the Word comparison |
+| [E13-T07](./T07-feat-field-editor.md) | `E13-T04` | `[feat]` Mark and revise fields without changing the source |
+| [E13-T08](./T08-feat-template-delivery.md) | `E13-T06`, `E13-T07` | `[feat]` Reopen a clean template and export a real document without the exemplar |
+| [E13-T09](./T09-spike-redhead.md) | `E13-T08` | `[spike]` Validate the government letter through Studio |
+| [E13-T10](./T10-spike-academic.md) | `E13-T09` | `[spike]` Validate three academic layouts through Studio |
+| [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
+| [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
+| [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all seven Word comparisons |
 
-### Explicit exclusions
+1. Establish the comparison method and measure today's user journey before changing the product. An inability to complete a user action is a baseline result.
+2. Build the full-template workflow around the government letter. Check each interaction with real documents as it lands. Field editing can proceed alongside format inspection and preview after zoning. Serialize shared session, assembly, IPC, package and SSOT edits.
+3. Prove one author can produce the letter end to end, then the three academic cases, the technical report and finally the tender and proposal. Each case must pass independently. Record issues against the earliest failing step.
+4. Repeat the entire set against the same final revision. Protect the workflow with portable regression tests and complete desktop acceptance.
 
-- No `试填` action, inputs, example values, trial route, trial persistence or trial acceptance step. Disregard `trial.png` and `#trial`. Normal field entry when creating or editing a **real** document stays available.
-- No automatic style extraction or application, batch or quick claim, sampling, semantic guesses, suggested zones, candidate field scanning, auto-binding, heading extraction, or background draft refresh in this workflow. Structural parsing, reading existing keys, explicit settings, validation, accessibility and integrity checks remain necessary.
-- No second body, new ODXML semantics, Agent tool changes, change to Redline ordering, preset redesign, new authoring engine or editing directly on a PDF. No unrelated removal of existing import/conversion paths.
+## What the author controls
 
-## Delivery graph
+Follow design 08 in `.stitch/designs/08-studio-direct-zoning.html`, its PNG and the adjacent manual, selection, clean, styles and pending views when available. The written contract also works without that local artwork.
 
-| Task | Dependency | Deliverable |
-| --- | --- | --- |
-| [E13-T01](./T01-feat-manual-intake.md) | `E11` | `[feat]` Start a manual draft without inferred styles or ranges |
-| [E13-T02](./T02-feat-workbench.md) | `E13-T01` | `[feat]` Rebuild the four-pane workspace and isolate draft history |
-| [E13-T03](./T03-feat-structure.md) | `E13-T02` | `[feat]` Select a single body range in the document tree |
-| [E13-T04](./T04-feat-pdf-selection.md) | `E13-T03` | `[feat]` Link read-only PDF overlays to exact source blocks |
-| [E13-T05](./T05-feat-pdf-preview.md) | `E13-T03` | `[feat]` Render new-document and sample PDFs on explicit refresh |
-| [E13-T06](./T06-feat-field-draft.md) | `E13-T03` | `[feat]` Keep field edits reversible across range changes |
-| [E13-T07](./T07-feat-field-editor.md) | `E13-T04`, `E13-T06` | `[feat]` Select source text and manage field occurrences |
-| [E13-T08](./T08-feat-style-editor.md) | `E13-T05` | `[feat]` Edit layout and type by hand across existing modes |
-| [E13-T09](./T09-feat-template-delivery.md) | `E13-T07`, `E13-T08` | `[feat]` Save a clean template and create a real document |
-| [E13-T10](./T10-test-workflow-regression.md) | `E13-T09` | `[test]` Prove the manual workflow across session and export boundaries |
+- Use a top bar for target, history and save. Place the document tree, read-only Word reference A, current output B and right inspector in that order. Provide `当前片段`, `填写项` and `全局样式`. Keep keyboard access, independent views and a narrow-window A/B switch.
+- A fresh full template starts unassigned. The user chooses a continuous writing region, fixed material, exclusions, field occurrences and style roles. Preserve explicit definitions when reopening. No guessed range, automatic role assignment, candidate fields, batch claims, automatic style changes or silent switch to style-only.
+- Read the actual source formatting, including inheritance and direct overrides. A selection reveals facts. Changes require deliberate author action. Preserve untouched native layout, numbering, table geometry and section-specific stories within the existing security rules.
+- Refresh B explicitly. The empty new document and the disposable style sample answer different questions from the same-content export check. Show the selected engine and whether B is stale. Preserve intended fixed content and field bindings. Remove the exemplar body, excluded content, replaced field literals, overlays and preview samples from the saved template.
+- Focus on `制作完整模板`. Preserve existing style-only and document-only entry and save boundaries. Defer broader three-mode redesign and `试填`. Normal editing and field entry in a real document remain necessary.
 
-Land the manual entry and shell first. Establish the tree operation before exposing drag handles. With that contract stable, PDF interaction, preview and field transactions can proceed independently. Serialize changes in shared studio assembly, session types, IPC registration and documentation. Integrate the inspector and style editor before final save and reuse checks. Implement each row as a single-type change with its own tests. Use the [task workflow](../../README.md) when claiming work.
+## Word acceptance contract
 
-## Invariants and exit criteria
+Use the private corpus at `.agent-test-resources/word-templates/` on the acceptance machine. Its `cases/manifest.json` identifies seven required DOCX files and two optional compatibility inputs. All source files, hashes, selection recipes, content values, reference renders and authored templates stay local. Only generic tools, portable tests and non-sensitive verdicts belong in Git. No product dependency on this directory. Use disposable copies under `.agent-acceptance/<YYYY-MM-DD>-<ID>/` and leave the originals unchanged.
 
-1. Use the existing clean-template path. No original package backup, discarded content or sample text in the saved library, `.od` or exported `.odtpl`. Keep revision checks, package budgets, header/footer locks, field and numbering integrity, metadata controls and export audit. Do not relax prior contract tests to make the redesign pass.
-2. Follow [AGENTS.md](../../../AGENTS.md), [extension checks](../../../docs/guides/EXTENDING_ONEDOC.md) and [desktop acceptance](../../../docs/guides/DEVELOPMENT_AND_TESTING.md). Keep Rust and TypeScript contracts symmetric and zero-null. Reuse existing operations where possible. Synchronize all affected SSOTs in the owning change. No product dependency on `.stitch/` or acceptance data.
-3. Each behavior change needs targeted tests and Tier 1 in the running WebView2 app. Every task needs `npm run verify`. Land with independent review and record evidence per the board rules. Keep generated artifacts in the ignored acceptance workspace.
-4. Before archival, complete Tier 2 with the 12 desktop journeys, recording and PNGs. Use a multi-page Word document with a cover table, repeated values, instructions to exclude, two sample headings, a section transition, a shared header and a signature. Confirm no initial guesses, select the range once in the tree and once on A, mark only the year of a date, adjust heading and paragraph formats, refresh both B modes, save, close and reopen, create a real `.od`, write enough text to paginate and inspect exported Word output. Compare the same input, font set and engine in Word. Verify the source hash, surviving fixed content, field positions, section/page layout and absence of private sample strings in saved packages.
-5. Repeat with a previously saved template with no source attached, a locked header, an ambiguous table, a failed render and a stale save. Verify the old template remains usable. Archive only after all rows are landed and the Tier 2 verdict and highlights have been presented.
+1. **Define the work before measuring.** Confirm the case's intended writing region, editable fields, fixed material, layout roles and visible features in Studio. Local hints are provisional. A token edit in an otherwise frozen document cannot qualify. Use the entire unmodified visible source for the equality run. Exercise intentional exclusions separately.
+2. **Author through the UI.** Start from the read-only DOCX with no inserted markers. Save a clean, audited `.odtpl`, close the session, detach the source and reopen the template in a fresh context. Create, save and reopen a new `.od`. Re-enter equivalent content, fields and required content assets through supported editing paths. The template must provide the layout. No source XML injection, whole-page images, hidden original package, test-only formatting overrides or hand edits to the exported file.
+3. **Compare the actual deliverable.** Render the original twice and the final exported DOCX independently in Microsoft Word using the same build, fonts, printer, page settings, field/markup policy and rasterizer settings. Require a stable reference, equal page count and page boxes, and zero differing pixels on every full page. No masks or tolerance. Missing inputs, environmental drift, unstable dynamic fields, repair prompts, alternate engines, cached previews and cropped comparisons cannot pass. Report the first difference, page and affected region locally.
+4. **Demonstrate reuse.** Create another document, change fields and vary body length enough to repaginate. Check inherited styles, numbering, headers, footers, fixed material and flowing signatures. Verify the changed values, absence of removed text and independence of the master. A blank template or a changed document is never compared pixel-for-pixel with the filled source.
+
+## Dependencies and exit criteria
+
+- The baseline and case investigations are time-boxed, non-PR spikes. Record sanitized findings, Go/No-Go and downstream decisions in each task. T02 may conclude with measured product gaps. For T09–T12, a failed or unmeasured case keeps its acceptance task blocked. Split verified defects into focused, independently landable `[fix]` or `[feat]` tasks with targeted tests, then repeat the affected journey. Depend on the last satisfied prerequisite for fixes and update the blocked task's dependencies without introducing cycles.
+- Draw individual capabilities from [E05](../E05-rich-content-and-fallback/EPIC.md) only for observed gaps. Keep approximate-view metrics separate. Escalate a proven need for independent editable regions separated by fixed content to [E12](../E12-multi-body-regions-fullstack/EPIC.md) and its ADR. Multiple sections alone do not require multiple bodies. Never relax package limits, asset policy, redline order or cross-language contracts to pass a sample.
+- Follow [AGENTS.md](../../../AGENTS.md), [task protocol](../../README.md), [extension checks](../../../docs/guides/EXTENDING_ONEDOC.md) and [desktop acceptance](../../../docs/guides/DEVELOPMENT_AND_TESTING.md). Every implementation needs its own targeted tests, SSOT review, independent review and `npm run verify`. Require Tier 1 WebView2 evidence for UI, preview or IPC changes.
+- Archive only after every required task is complete, all seven cases pass both checks on the final revision, and Tier 2 passes with the 12 desktop journeys, full walkthrough recording, lossless PNGs, no unexpected console/IPC errors and highlights shown to the user. Keep run evidence local and record text verdicts only.

@@ -1,6 +1,6 @@
-# E13-T07 · [feat] Select source text and manage field occurrences
+# E13-T07 · [feat] Mark and revise fields without changing the source
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T04`, `E13-T06` · `task/E13-T07-field-editor`
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T04` · `task/E13-T07-field-editor`
 
 ## Outcome and scope
 
@@ -10,15 +10,25 @@ Keep user-facing labels separate from validated field keys. Preserve existing ke
 
 Offer a cell picker when a click identifies only the table. Show section, first/even/shared scope and lock information before header/footer changes. Prevent marking excluded or writable body text as fixed. Show affected or unresolved positions after re-zoning or external-copy reload. Do not expose trial input, demo values or test-document controls.
 
+### Reversible field transactions
+
+Stage explicit creates, key or label changes, removals and their inverses in the draft. A library edit must not write through to a stored template during selection, preview or cancel. Use the source snapshot, revision, actual text, occurrence and part to validate changes. Keep the same authoritative edits for inspection, rendering and saving. No speculative candidate writes.
+
+Preserve unaffected fields when ranges, exclusions or attached sources change. Report affected locations before confirmation. Keep recoverable edits in the session when their blocks leave the fixed area, exclude them from output, and restore only on verified source identity. Require explicit remapping on ambiguity. Reject stale operations, paired branch inconsistencies and revision conflicts instead of guessing or partially applying them.
+
+Undoing a new field restores the exact selected literal and formatting. Removing a previously saved key with no recoverable literal requires an explicit replacement decision. Never reconstruct discarded private text or store the original Word package to support undo. Keep transaction boundaries consistent for shared keys, linked headers, reset, cancellation and history replay.
+
 ## Integration points
 
-Review `StudioFixedZoneFieldsPanel`, `FixedZoneTextSelector`, `fixedZoneSelectorModel`, `GlobalFieldsInventoryView`, `StudioInspectorPanel`, `FixedZoneReloadDiffModal` and T06's field operations. Reuse the existing locked-scope checks and modal focus behavior. Update frontend and any affected style specs.
+Review `StudioFixedZoneFieldsPanel`, `FixedZoneTextSelector`, `fixedZoneSelectorModel`, `GlobalFieldsInventoryView`, `StudioInspectorPanel`, `FixedZoneReloadDiffModal` and the session field operations. Reuse the existing locked-scope checks and modal focus behavior. Update frontend and any affected style specs. Review `useStudioFixedZoneFields`, `commands/template_studio_fields.rs`, `render_service/studio_session.rs`, `template_pkg/field_rewriter.rs`, field anchors, Rust/TS DTOs and typed wrappers. Check the existing rewrite operation's capabilities before extending it. Synchronize IPC, frontend and OOXML specs including parity checks for any changed contracts.
 
 ## Acceptance
 
-Mark only the year in a date with multiple identical runs, preserving month, day, punctuation and formatting. Verify explicit key reuse across two locations, cancel, rename, unlink one, remove and undo. Exercise a shared header, locked footer, ambiguous table and excluded range. Verify that the inventory and B refresh agree without modifying A.
+Mark only the year in a date with multiple identical runs, preserving month, day, punctuation and formatting. Verify explicit key reuse across two locations, cancel, rename, unlink one, remove and undo. Exercise a shared header, locked footer, ambiguous table and excluded range. Verify that the inventory and draft payload agree without modifying A.
 
-Add targeted automated tests in this change. Pass `npm run verify` and Tier 1 with `npm run tauri dev` in WebView2. Capture the changed path, check console and IPC errors, and keep PNGs and transition frames under `.agent-acceptance/<YYYY-MM-DD>-E13-T07/`. Follow [the task workflow](../../README.md) for review, landing and evidence.
+Use targeted Rust and frontend tests for mark → rezone → undo → prepare preview and save requests, deletion of a stored field, repeated literals, paired markup, stale shell or revision, simultaneous session targets and failed batches. Inspect the library before and after discard and prove that it remains byte-identical. T08 owns the integrated preview, save and reopen checks.
+
+Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. Capture the changed WebView2 interaction, PNGs and transition frames with zero unexpected console or IPC errors under `.agent-acceptance/<YYYY-MM-DD>-E13-T07/`.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
@@ -28,9 +38,10 @@ Add targeted automated tests in this change. Pass `npm run verify` and Tier 1 wi
 - **Modified / Uncommitted** — `-`
 - **Last Green Command** — `-`
 - **Blocker** — `-`
-- **Next First Action** — Start from the date cell in 08. Verify that selecting the four year digits targets the expected original-text range in the right inspector.
-- **Decisions** — Follow the manual-only [E13 contract](./EPIC.md). No trial workflow.
+- **Next First Action** — Use one date span in a fixed paragraph or table to trace the selected source offsets through draft rewrite, re-zoning and undo.
+- **Decisions** — Bind only explicit, verified source occurrences. Keep field edits reversible and scoped to the draft.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T07 from design 08 and the manual authoring brief.
+- `2026-12-18` — Joined field editing and field transactions under a single reversible user operation.

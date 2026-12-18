@@ -1,5 +1,7 @@
 # E12：样式工作室重构 Phase 3 — 多正文区全栈升级（架构 ADR、ODXML、13 工具、Rust 编译/Redline 与主编辑器多区体验）
 
+Before expanding E12, document a real authoring case that requires independent writable regions separated by fixed material. A section break, a new page or a different header alone does not establish this need. Preserve the ADR prerequisite below and keep E13 independent unless a verified case requires this capability.
+
 - **主任务 ID**：`E12`
 - **所属里程碑**：M4（Style Studio Refactor Phase 3）
 - **前置依赖**：[E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md)（动态状态与认领以 [BOARD.md](../../BOARD.md) 为唯一 SSOT）
