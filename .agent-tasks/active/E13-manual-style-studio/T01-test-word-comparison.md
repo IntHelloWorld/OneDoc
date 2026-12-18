@@ -20,16 +20,17 @@ Prove identical pixels with different PDF metadata pass. A single changed pixel,
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Check the local manifest, identify the Word PDF export path and pin one repeatable environment for a positive and a negative control.
-- **Decisions** — Compare rendered pages from final files. Keep the entire sample collection local.
+- **Claimant / Session** — `Codex / E13 Word comparison`
+- **Claimed At** — `2026-12-18T12:12:31.660Z`
+- **Branch / Base SHA / Worktree** — `main` / `64e43db` / main checkout
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on the task branch and main. All nine inventory checks passed. All seven reference pairs were stable.
+- **Blocker** — None.
+- **Next First Action** — Use the reference protocol for the T02 Studio baseline.
+- **Decisions** — Use fresh Word instances, full MediaBox RGB8 at 144 DPI and exact geometry. Keep case recipes and evidence local.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T01 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved manual intake to T03 and put the Word comparison method first.
+- `2026-12-18` — `64e43db [test] compare full Word renders against verified local DOCX inputs`. Independent review and Tier 0 passed. Word rendered all seven sources twice with zero pixel differences across 156 pages. The shifted disposable control yielded 276,667 changed pixels starting on page 1 and exit code 1. Source hashes remained intact and the original Office process was preserved.
