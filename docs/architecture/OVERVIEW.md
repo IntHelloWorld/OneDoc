@@ -146,6 +146,8 @@ flowchart LR
 
 ### 4.1 Disk Persistence Paths
 
+The [local Word comparison command](../guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons) runs outside the application and uses only disposable files under `.agent-acceptance/`. It opens original and exported DOCX copies in separate Microsoft Word processes and compares complete PDF pages. It shares neither render workers nor cached previews with the application. The private input inventory and optional comparison tools are independent of desktop installation and normal verification.
+
 | Location / Pattern | Owner Module | Format & Write Semantics | Purpose |
 | :--- | :--- | :--- | :--- |
 | `<workspace>/**/*.od` | `od_format` / `commands/od` | Bounded ZIP (`manifest.json` + `doc.xml` + `style.json` + `overrides.json` + `assets/*` + optional `template.dotx`), atomic replacement | Primary semantic document package and optional self-contained native `.dotx` shell (see [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md)) |
