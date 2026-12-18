@@ -330,13 +330,11 @@ pub fn inspect_sanitized_dotx_shell(
 
     let mut role_map = build_role_map_from_styles(&styles);
     if let Some(existing_rm) = shell.existing_meta.as_ref().map(|m| &m.role_map) {
+        // A split preserves the original style for fixed stories. Prefer the
+        // authored binding when it still resolves, even if Normal exists.
         let preserve_para = |cur: &mut Option<String>, prev: Option<&String>| {
-            if cur.is_none() {
-                if let Some(sid) = prev {
-                    if styles.para_styles.contains_key(sid.as_str()) {
-                        *cur = Some(sid.clone());
-                    }
-                }
+            if let Some(sid) = prev.filter(|sid| styles.para_styles.contains_key(sid.as_str())) {
+                *cur = Some(sid.clone());
             }
         };
         preserve_para(&mut role_map.title, existing_rm.title.as_ref());

@@ -130,6 +130,7 @@ const tauriMocks = vi.hoisted(() => ({
   compileOdPreviewBase64: vi.fn(async () => ({ pdfBase64: "", warnings: [] })),
   renderDocxPdf: vi.fn(async () => ({
     ok: true,
+    engine: "word",
     pdfPath: "/tmp/truth.pdf",
     cached: true,
     durationMs: 5,
@@ -510,7 +511,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
       durationMs: 8,
       pages: 2,
       isTruthGrade: true,
-      scoped: false,
+      engine: "word",
       warnings: [],
     }));
     tauriMocks.inspectFixedZoneTextView.mockResolvedValue(makeE11T04View());

@@ -1,3 +1,4 @@
+import { StudioPreviewControls, type StudioPreviewChoice } from "./StudioPreviewControls";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -8,7 +9,6 @@ import {
   Columns2,
   Eye,
   Loader2,
-  RefreshCw,
 } from "lucide-react";
 import { computeHeadingNumbers } from "../../lib/numbering";
 import {
@@ -39,7 +39,7 @@ export interface TemplateStudioPreviewPaneProps {
   docIdentityKey: string;
   preview: ReturnType<typeof useStudioTruthPreview>;
   dualCompare?: ReturnType<typeof useStudioDualCompare>;
-  specimenWatermark?: string | null;
+  choice?: StudioPreviewChoice;
   highlightedBlockId?: string | null;
   microSampleBlockIds?: readonly string[];
   hideDualCompareButton?: boolean;
@@ -50,12 +50,13 @@ export interface TemplateStudioPreviewPaneProps {
  * per E10-T01 zero-middle-dot Studio copy contract.
  */
 export function formatStudioEngineBadge(params: {
-  engineTier: "word_truth" | "libreoffice_approx" | "html_approx";
+  engineTier: "word_truth" | "libreoffice_approx" | "html_approx" | "unavailable";
   engine?: RenderEngineKind;
   engineVersion?: string;
   cached?: boolean;
   durationMs?: number;
 }): string {
+  if (params.engineTier === "unavailable") return "暂无 PDF";
   if (params.engineTier === "html_approx") {
     return "HTML 近似预览";
   }
@@ -76,7 +77,7 @@ export function TemplateStudioPreviewPane({
   docIdentityKey,
   preview,
   dualCompare,
-  specimenWatermark = null,
+  choice,
   highlightedBlockId = null,
   microSampleBlockIds = [],
   hideDualCompareButton = false,
@@ -95,6 +96,7 @@ export function TemplateStudioPreviewPane({
       ],
     });
 
+  const { sampleBadge } = preview;
   const isTruth = preview.effectiveMode === "truth";
   const microSampleSet = useMemo(
     () => new Set(microSampleBlockIds),
@@ -163,7 +165,7 @@ export function TemplateStudioPreviewPane({
     return (
       <StudioDualComparePane
         compare={dualCompare}
-        specimenWatermark={specimenWatermark}
+        choice={choice}
       />
     );
   }
@@ -180,13 +182,13 @@ export function TemplateStudioPreviewPane({
       {/* Top Preview Bar */}
       <div className="h-11 shrink-0 bg-[#FAFBFC] border-b border-[rgba(15,23,42,0.06)] px-3 flex items-center justify-between gap-2 overflow-hidden">
         <div className="flex items-center gap-2 min-w-0 overflow-hidden">
-          {specimenWatermark ? (
+          {sampleBadge ? (
             <span
               data-testid="studio-preview-specimen-badge"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] whitespace-nowrap shrink-0"
             >
               <Eye className="w-3 h-3 shrink-0" strokeWidth={1.5} />
-              <span>{specimenWatermark}</span>
+              <span>{sampleBadge}</span>
             </span>
           ) : null}
 
@@ -245,19 +247,6 @@ export function TemplateStudioPreviewPane({
               <span>1:1 原稿对比</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={preview.reload}
-            disabled={preview.loading}
-            title="刷新预览"
-            aria-label="刷新预览"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] disabled:opacity-35 transition-colors cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${preview.loading ? "animate-spin" : ""}`}
-              strokeWidth={1.5}
-            />
-          </button>
           <PreviewZoomControl
             zoom={preview.zoom}
             minZoom={preview.minZoom}
@@ -271,6 +260,8 @@ export function TemplateStudioPreviewPane({
           />
         </div>
       </div>
+
+      <StudioPreviewControls choice={choice} result={preview} />
 
       {/* Explicit Degradation Banners */}
       {preview.degradationMessage && (
@@ -329,16 +320,7 @@ export function TemplateStudioPreviewPane({
                 ref={preview.approxHostRef}
                 className="max-w-[680px] mx-auto bg-white rounded-sm p-10 border border-[rgba(15,23,42,0.06)] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.10)] space-y-3 relative"
               >
-                {specimenWatermark ? (
-                  <div
-                    data-testid="studio-preview-specimen-watermark"
-                    className="absolute top-3 right-4 text-[10.5px] font-medium text-[#64748B] select-none pointer-events-none"
-                  >
-                    {specimenWatermark}
-                  </div>
-                ) : null}
-
-                <div className="text-[11px] font-mono text-[#64748B] flex items-center justify-between border-b border-[rgba(15,23,42,0.06)] pb-2 pr-24">
+                <div className="text-[11px] font-mono text-[#64748B] flex items-center justify-between border-b border-[rgba(15,23,42,0.06)] pb-2">
                   <span>
                     {draft.name} ({draft.page.size} {draft.page.widthMm}×{draft.page.heightMm} mm)
                   </span>

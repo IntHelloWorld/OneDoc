@@ -550,7 +550,6 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
       ok: true,
       cached: false,
       durationMs: 12,
-      scoped: false,
       pdfPath: "/tmp/draft.pdf",
       warnings: [],
       slotMeta: {

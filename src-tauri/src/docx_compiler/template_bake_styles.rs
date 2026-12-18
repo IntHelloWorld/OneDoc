@@ -1,20 +1,24 @@
-use super::ooxml_patch::{float_diff, split_direct_children, upsert_child_slot};
-use super::styles_patch::{ct_ppr_order, patch_single_style_xml, style_role_diffs_present};
+use super::ooxml_patch::float_diff;
+use super::styles_patch::{
+    append_styles_xml_entries, patch_single_style_xml, style_role_diffs_present,
+};
 use super::template_bake::{
     get_role_style_id, get_typography_spec, get_typography_spec_mut, set_role_style_id,
-    SharedStyleConflictStrategy, ROLE_DEFS,
+    SharedStyleConflictStrategy, TemplateBakeRequest, ROLE_DEFS,
 };
 use crate::common::xml::{attr_val, escape_xml_attr, local_name_str};
 use crate::models::{DotxRoleMap, SharedStyleSplitInfo, StyleProfile, TextStyleSpec};
-use crate::ooxml::color::has_visible_color;
+use crate::template_pkg::SanitizedDotxShell;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Default)]
 struct RawStyleMeta {
+    is_default: bool,
     based_on: Option<String>,
-    has_rfonts: bool,
+    has_font_zh: bool,
+    has_font_en: bool,
     has_sz: bool,
     has_b: bool,
     has_i: bool,
@@ -53,7 +57,13 @@ fn parse_styles_meta(styles_xml: &str) -> (HashSet<String>, HashMap<String, RawS
                         let stype = attr_val(e, "w:type").unwrap_or_default();
                         if is_start && (stype == "paragraph" || stype.is_empty()) {
                             cur_id = Some(sid);
-                            cur_meta = RawStyleMeta::default();
+                            cur_meta = RawStyleMeta {
+                                is_default: matches!(
+                                    attr_val(e, "w:default").as_deref(),
+                                    Some("1" | "true" | "on")
+                                ),
+                                ..Default::default()
+                            };
                             in_ppr = false;
                             in_rpr = false;
                             in_pbdr = false;
@@ -68,16 +78,27 @@ fn parse_styles_meta(styles_xml: &str) -> (HashSet<String>, HashMap<String, RawS
                         "bottom" if in_pbdr => cur_meta.has_pbdr_bottom = true,
                         "shd" if in_ppr && !in_rpr => cur_meta.has_shd = true,
                         "jc" if in_ppr => cur_meta.has_jc = true,
-                        "ind" if in_ppr => cur_meta.has_ind = true,
+                        "ind" if in_ppr => {
+                            cur_meta.has_ind = [
+                                "w:firstLine",
+                                "w:firstLineChars",
+                                "w:hanging",
+                                "w:hangingChars",
+                            ]
+                            .iter()
+                            .any(|a| attr_val(e, a).is_some())
+                        }
                         "keepNext" if in_ppr => cur_meta.has_keep_next = true,
                         "spacing" if in_ppr => {
                             if attr_val(e, "w:before").is_some()
                                 || attr_val(e, "w:beforeLines").is_some()
+                                || attr_val(e, "w:beforeAutospacing").is_some()
                             {
                                 cur_meta.has_spacing_before = true;
                             }
                             if attr_val(e, "w:after").is_some()
                                 || attr_val(e, "w:afterLines").is_some()
+                                || attr_val(e, "w:afterAutospacing").is_some()
                             {
                                 cur_meta.has_spacing_after = true;
                             }
@@ -85,7 +106,14 @@ fn parse_styles_meta(styles_xml: &str) -> (HashSet<String>, HashMap<String, RawS
                                 cur_meta.has_spacing_line = true;
                             }
                         }
-                        "rFonts" if in_rpr => cur_meta.has_rfonts = true,
+                        "rFonts" if in_rpr => {
+                            cur_meta.has_font_zh = attr_val(e, "w:eastAsia").is_some()
+                                || attr_val(e, "w:eastAsiaTheme").is_some();
+                            cur_meta.has_font_en =
+                                ["w:ascii", "w:asciiTheme", "w:hAnsi", "w:hAnsiTheme"]
+                                    .iter()
+                                    .any(|a| attr_val(e, a).is_some());
+                        }
                         "sz" if in_rpr => cur_meta.has_sz = true,
                         "b" if in_rpr => cur_meta.has_b = true,
                         "i" if in_rpr => cur_meta.has_i = true,
@@ -145,119 +173,78 @@ fn build_derived_style_xml(
     derived_id: &str,
     orig_sid: &str,
     outline_lvl: Option<u8>,
-    primary_eff: &TextStyleSpec,
-    sec_eff: &TextStyleSpec,
+    inherited: &TextStyleSpec,
+    edited: &TextStyleSpec,
 ) -> Result<String, String> {
+    // Keep native inheritance for properties this edit does not own. Level 9
+    // prevents a derived body role inheriting a shared heading's outline level.
     let stub = format!(
-        "<w:style w:type=\"paragraph\" w:styleId=\"{}\"><w:name w:val=\"{}\"/><w:basedOn w:val=\"{}\"/><w:qFormat/></w:style>",
-        escape_xml_attr(derived_id),
-        escape_xml_attr(derived_id),
-        escape_xml_attr(orig_sid),
+        r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/><w:basedOn w:val="{base}"/><w:qFormat/><w:pPr><w:outlineLvl w:val="{level}"/></w:pPr></w:style>"#,
+        id = escape_xml_attr(derived_id),
+        base = escape_xml_attr(orig_sid),
+        level = outline_lvl.unwrap_or(9),
     );
-    let sec_bg_visible = sec_eff
-        .background_color
-        .as_deref()
-        .is_some_and(has_visible_color);
-    let prim_bg_visible = primary_eff
-        .background_color
-        .as_deref()
-        .is_some_and(has_visible_color);
-    let anti_snap = TextStyleSpec {
-        font_zh: String::new(),
-        font_en: String::new(),
-        size_pt: -1.0,
-        bold: !sec_eff.bold,
-        italic: !sec_eff.italic,
-        color: String::new(),
-        align: String::new(),
-        line_spacing_rule: String::new(),
-        line_spacing_value: -1.0,
-        space_before_pt: -1.0,
-        space_after_pt: -1.0,
-        first_line_indent_chars: if sec_eff.first_line_indent_chars > 0.0 {
-            0.0
-        } else {
-            1.0
-        },
-        keep_with_next: if sec_eff.keep_with_next.unwrap_or(false) {
-            None
-        } else if primary_eff.keep_with_next.unwrap_or(false)
-            || sec_eff.keep_with_next == Some(false)
-        {
-            Some(true)
-        } else {
-            None
-        },
-        border_bottom: if sec_eff.border_bottom.unwrap_or(false) {
-            None
-        } else if primary_eff.border_bottom.unwrap_or(false) || sec_eff.border_bottom == Some(false)
-        {
-            Some(true)
-        } else {
-            None
-        },
-        background_color: if sec_bg_visible {
-            None
-        } else if prim_bg_visible {
-            Some("#010203".to_string())
-        } else {
-            None
-        },
-    };
-    let mut patched = patch_single_style_xml(&stub, &anti_snap, sec_eff, false)?;
-    if outline_lvl.is_some() || (prim_bg_visible && !sec_bg_visible) {
-        let mut style_split = split_direct_children(&patched)?;
-        if let Some((_, ppr_xml)) = style_split.children.iter_mut().find(|(n, _)| n == "pPr") {
-            let mut ppr_split = split_direct_children(ppr_xml)?;
-            if let Some(lvl) = outline_lvl {
-                upsert_child_slot(
-                    &mut ppr_split.children,
-                    "outlineLvl",
-                    Some(format!("<w:outlineLvl w:val=\"{lvl}\"/>")),
-                );
-            }
-            if prim_bg_visible && !sec_bg_visible {
-                upsert_child_slot(
-                    &mut ppr_split.children,
-                    "shd",
-                    Some("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/>".to_string()),
-                );
-            }
-            ppr_split
-                .children
-                .sort_by_key(|(name, _)| ct_ppr_order(name));
-            let inner: String = ppr_split.children.into_iter().map(|(_, s)| s).collect();
-            *ppr_xml = format!("{}{inner}{}", ppr_split.open_tag, ppr_split.close_tag);
-        }
-        let s_body: String = style_split.children.into_iter().map(|(_, s)| s).collect();
-        patched = format!("{}{s_body}{}", style_split.open_tag, style_split.close_tag);
-    }
-    Ok(patched)
+    patch_single_style_xml(&stub, inherited, edited, false)
 }
 
-fn insert_styles_into_xml(styles_xml: &str, additions: &[String]) -> Result<String, String> {
-    if additions.is_empty() {
-        return Ok(styles_xml.to_string());
+/// If every editable owner changes, the original can still be needed by a
+/// cover, signature, header or footer, including through a basedOn chain.
+fn fixed_paragraph_styles(
+    shell: &SanitizedDotxShell,
+    meta: &HashMap<String, RawStyleMeta>,
+) -> Result<HashSet<String>, String> {
+    let mut ids = HashSet::new();
+    let mut has_paragraphs = false;
+    for xml in [&shell.prefix_xml, &shell.suffix_xml]
+        .into_iter()
+        .chain(shell.headers.values())
+        .chain(shell.footers.values())
+    {
+        let mut reader = Reader::from_str(xml);
+        loop {
+            match reader
+                .read_event()
+                .map_err(|e| format!("读取固定区样式失败: {e}"))?
+            {
+                Event::Eof => break,
+                Event::Start(e) | Event::Empty(e) => {
+                    match local_name_str(e.name().as_ref()).as_str() {
+                        "p" => has_paragraphs = true,
+                        "pStyle" => {
+                            if let Some(id) = attr_val(&e, "w:val") {
+                                ids.insert(id);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    let idx = styles_xml
-        .rfind("</w:styles>")
-        .ok_or_else(|| "word/styles.xml 缺少 </w:styles> 结束标签".to_string())?;
-    let mut out =
-        String::with_capacity(styles_xml.len() + additions.iter().map(String::len).sum::<usize>());
-    out.push_str(&styles_xml[..idx]);
-    for item in additions {
-        out.push_str(item);
+    if has_paragraphs {
+        ids.extend(
+            meta.iter()
+                .filter(|(_, m)| m.is_default)
+                .map(|(id, _)| id.clone()),
+        );
     }
-    out.push_str(&styles_xml[idx..]);
-    Ok(out)
+    let mut pending: Vec<_> = ids.iter().cloned().collect();
+    while let Some(id) = pending.pop() {
+        if let Some(parent) = meta.get(&id).and_then(|m| m.based_on.as_ref()) {
+            if ids.insert(parent.clone()) {
+                pending.push(parent.clone());
+            }
+        }
+    }
+    Ok(ids)
 }
 
 pub(super) fn resolve_shared_style_conflicts(
     styles_xml: &str,
-    base_profile: &StyleProfile,
-    effective_profile: &StyleProfile,
-    role_map: &DotxRoleMap,
-    strategy: SharedStyleConflictStrategy,
+    shell: &SanitizedDotxShell,
+    req: &TemplateBakeRequest<'_>,
+    suppress_headings: bool,
 ) -> Result<
     (
         String,
@@ -267,6 +254,9 @@ pub(super) fn resolve_shared_style_conflicts(
     ),
     String,
 > {
+    let role_map = req.role_map;
+    let base_profile = req.base_profile;
+    let effective_profile = req.effective_profile;
     let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, def) in ROLE_DEFS.iter().enumerate() {
         if let Some(sid) = get_role_style_id(role_map, def.key) {
@@ -278,33 +268,63 @@ pub(super) fn resolve_shared_style_conflicts(
     let mut splits = Vec::new();
     let mut new_style_xmls = Vec::new();
     let mut newly_created_sids = HashSet::new();
-    let (mut used_ids_lower, _) = parse_styles_meta(styles_xml);
+    if groups.is_empty() {
+        return Ok((
+            styles_xml.to_string(),
+            updated_rm,
+            splits,
+            newly_created_sids,
+        ));
+    }
+    let (mut used_ids_lower, para_meta) = parse_styles_meta(styles_xml);
+    let fixed = fixed_paragraph_styles(shell, &para_meta)?;
 
     for (orig_sid, indices) in groups {
-        if indices.len() < 2 {
+        if indices.len() < 2 && !fixed.contains(&orig_sid) {
             continue;
         }
-        let primary_idx = indices[0];
+        let suppressed = |idx: usize| suppress_headings && ROLE_DEFS[idx].outline_lvl.is_some();
+        let edited = |idx: usize| {
+            let key = ROLE_DEFS[idx].key;
+            style_role_diffs_present(
+                get_typography_spec(&base_profile.typography, key),
+                get_typography_spec(&effective_profile.typography, key),
+                suppressed(idx),
+            ) != (false, false)
+        };
+        // Keep an untouched owner on the original ID. This also protects fixed
+        // stories referencing it when only the higher-priority role was edited.
+        let primary_idx = indices
+            .iter()
+            .copied()
+            .find(|&idx| !edited(idx))
+            .unwrap_or(indices[0]);
         let primary_eff =
             get_typography_spec(&effective_profile.typography, ROLE_DEFS[primary_idx].key);
         let mut conflicting_indices = Vec::new();
-        for &sec_idx in &indices[1..] {
+        for &sec_idx in &indices {
+            if sec_idx == primary_idx {
+                continue;
+            }
             let sec_eff =
                 get_typography_spec(&effective_profile.typography, ROLE_DEFS[sec_idx].key);
-            let (p_diff, r_diff) = style_role_diffs_present(primary_eff, sec_eff, false);
-            if p_diff || r_diff {
+            let divergent = style_role_diffs_present(primary_eff, sec_eff, false) != (false, false);
+            if divergent || suppressed(primary_idx) != suppressed(sec_idx) {
                 conflicting_indices.push(sec_idx);
             }
         }
-        if conflicting_indices.is_empty() {
-            continue;
-        }
-        if strategy == SharedStyleConflictStrategy::Reject {
+        if !conflicting_indices.is_empty()
+            && req.conflict_strategy == SharedStyleConflictStrategy::Reject
+        {
             let names: Vec<&str> = indices.iter().map(|&i| ROLE_DEFS[i].key).collect();
             return Err(format!(
                 "[SHARED_STYLE_CONFLICT] 原生样式 \"{orig_sid}\" 被多个语义角色共享（{}）且排版参数存在冲突，请拆分为独立派生样式后再保存",
                 names.join("、")
             ));
+        }
+        let keep_original = fixed.contains(&orig_sid);
+        if keep_original {
+            conflicting_indices = indices.iter().copied().filter(|&idx| edited(idx)).collect();
         }
         for sec_idx in conflicting_indices {
             let def = &ROLE_DEFS[sec_idx];
@@ -314,7 +334,11 @@ pub(super) fn resolve_shared_style_conflicts(
                 &derived_id,
                 &orig_sid,
                 def.outline_lvl,
-                primary_eff,
+                if !keep_original && edited(primary_idx) {
+                    primary_eff
+                } else {
+                    get_typography_spec(&base_profile.typography, def.key)
+                },
                 sec_eff,
             )?;
             new_style_xmls.push(xml);
@@ -328,8 +352,7 @@ pub(super) fn resolve_shared_style_conflicts(
         }
     }
 
-    let _ = base_profile;
-    let next_xml = insert_styles_into_xml(styles_xml, &new_style_xmls)?;
+    let next_xml = append_styles_xml_entries(styles_xml, &new_style_xmls)?;
     Ok((next_xml, updated_rm, splits, newly_created_sids))
 }
 
@@ -349,11 +372,6 @@ pub(super) fn build_cascade_aware_snapshot(
             sid_to_roles.entry(sid).or_default().push(def.key);
         }
     }
-
-    let heading_or_body_color_changed = ["body", "h1", "h2", "h3", "h4"].iter().any(|k| {
-        get_typography_spec(&base_profile.typography, k).color
-            != get_typography_spec(&effective_profile.typography, k).color
-    });
 
     let mut cascade_snap = base_profile.clone();
 
@@ -393,10 +411,10 @@ pub(super) fn build_cascade_aware_snapshot(
         for anc_key in ancestors {
             let anc_base = get_typography_spec(&base_profile.typography, anc_key);
             let anc_eff = get_typography_spec(&effective_profile.typography, anc_key);
-            if !meta.has_rfonts && anc_base.font_zh != anc_eff.font_zh {
+            if !meta.has_font_zh && anc_base.font_zh != anc_eff.font_zh {
                 target_snap.font_zh = anc_eff.font_zh.clone();
             }
-            if !meta.has_rfonts && anc_base.font_en != anc_eff.font_en {
+            if !meta.has_font_en && anc_base.font_en != anc_eff.font_en {
                 target_snap.font_en = anc_eff.font_en.clone();
             }
             if !meta.has_sz && float_diff(anc_base.size_pt, anc_eff.size_pt) {
@@ -414,26 +432,24 @@ pub(super) fn build_cascade_aware_snapshot(
             if !meta.has_jc && anc_base.align != anc_eff.align {
                 target_snap.align = anc_eff.align.clone();
             }
-            if (!meta.has_spacing_line
+            if !meta.has_spacing_line
                 && (!anc_base
                     .line_spacing_rule
                     .eq_ignore_ascii_case(&anc_eff.line_spacing_rule)
-                    || float_diff(anc_base.line_spacing_value, anc_eff.line_spacing_value)))
-                || (!meta.has_spacing_before
-                    && float_diff(anc_base.space_before_pt, anc_eff.space_before_pt))
-                || (!meta.has_spacing_after
-                    && float_diff(anc_base.space_after_pt, anc_eff.space_after_pt))
+                    || float_diff(anc_base.line_spacing_value, anc_eff.line_spacing_value))
             {
-                if !meta.has_spacing_line {
-                    target_snap.line_spacing_rule = anc_eff.line_spacing_rule.clone();
-                    target_snap.line_spacing_value = anc_eff.line_spacing_value;
-                }
-                if !meta.has_spacing_before {
-                    target_snap.space_before_pt = anc_eff.space_before_pt;
-                }
-                if !meta.has_spacing_after {
-                    target_snap.space_after_pt = anc_eff.space_after_pt;
-                }
+                target_snap.line_spacing_rule = anc_eff.line_spacing_rule.clone();
+                target_snap.line_spacing_value = anc_eff.line_spacing_value;
+            }
+            if !meta.has_spacing_before
+                && float_diff(anc_base.space_before_pt, anc_eff.space_before_pt)
+            {
+                target_snap.space_before_pt = anc_eff.space_before_pt;
+            }
+            if !meta.has_spacing_after
+                && float_diff(anc_base.space_after_pt, anc_eff.space_after_pt)
+            {
+                target_snap.space_after_pt = anc_eff.space_after_pt;
             }
             if !meta.has_ind
                 && float_diff(
@@ -457,13 +473,6 @@ pub(super) fn build_cascade_aware_snapshot(
             if !meta.has_shd && anc_base.background_color != anc_eff.background_color {
                 target_snap.background_color = anc_eff.background_color.clone();
             }
-        }
-
-        if matches!(def.key, "h1" | "h2" | "h3" | "h4")
-            && !meta.has_color
-            && heading_or_body_color_changed
-        {
-            target_snap.color.clear();
         }
     }
 

@@ -163,10 +163,9 @@ async fn test_external_docx_stays_untouched_while_tmp_staged_and_cleaned() {
     assert!(staged_xml.contains("w:name=\"odp0\""));
 }
 
-#[tokio::test]
-async fn test_od_render_injects_preview_bookmarks_into_worker_input() {
-    let tmp = TempTestDir::new("onedoc_rs_od_bm");
-    let cache_dir = tmp.path().join("cache");
+pub(super) fn inspecting_renderer(
+    cache_dir: PathBuf,
+) -> (RenderServiceManager, impl Fn() -> Vec<String>) {
     let runs = Arc::new(Mutex::new(Vec::new()));
     let spawner = Arc::new(InspectingSpawner {
         cache_dir: cache_dir.clone(),
@@ -179,6 +178,21 @@ async fn test_od_render_injects_preview_bookmarks_into_worker_input() {
         None,
         RenderServiceConfig::default(),
     );
+
+    (mgr, move || {
+        runs.lock()
+            .unwrap()
+            .iter()
+            .map(|r| read_doc_xml(&r.input_bytes))
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn test_od_render_injects_preview_bookmarks_into_worker_input() {
+    let tmp = TempTestDir::new("onedoc_rs_od_bm");
+    let cache_dir = tmp.path().join("cache");
+    let (mgr, worker_inputs) = inspecting_renderer(cache_dir);
 
     let doc = sample_doc("doc-od-bm", "Preview bookmark test");
     let style = preset_modern_report();
@@ -203,9 +217,9 @@ async fn test_od_render_injects_preview_bookmarks_into_worker_input() {
         .unwrap();
     assert!(res.ok);
 
-    let recorded = runs.lock().unwrap();
+    let recorded = worker_inputs();
     assert_eq!(recorded.len(), 1);
-    let staged_xml = read_doc_xml(&recorded[0].input_bytes);
+    let staged_xml = &recorded[0];
     let expected_bm = block_bookmark_name("p1");
     assert!(is_onedoc_block_bookmark_name(&expected_bm));
     assert!(staged_xml.contains(&format!("w:name=\"{expected_bm}\"")));

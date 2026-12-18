@@ -12,7 +12,7 @@ import {
 import { getBaseName, getParentDir, joinFsPath, pathsEqual } from "../../lib/pathUtils";
 import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
-  cloneBlocksWithFreshIds,
+  buildTemplateInitialBlocks,
   validateBlocksForTemplatePayload,
 } from "../../lib/templatePayload";
 import {
@@ -131,39 +131,26 @@ export function createFileCreationActions(
     const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
-    const skeletonBlocks = matchedNativeDotx?.skeleton?.blocks;
-    let initialBlocks = null;
-    if (kind === "od" && skeletonBlocks && skeletonBlocks.length > 0) {
-      const err = validateBlocksForTemplatePayload(skeletonBlocks, "新建时的初始内容");
-      if (!err) {
-        initialBlocks = cloneBlocksWithFreshIds(skeletonBlocks, "skel");
-      }
+    const skeletonBlocks = kind === "od" ? matchedNativeDotx?.skeleton?.blocks ?? [] : [];
+    const invalidSkeleton = validateBlocksForTemplatePayload(skeletonBlocks, "新建时的初始内容");
+    if (invalidSkeleton) {
+      get().showToast("error", invalidSkeleton);
+      return false;
     }
-
-    const rawNewDoc: DocDocument = {
+    const slot = matchedNativeDotx?.slotMeta;
+    const newDoc: DocDocument = {
       id: createUniqueDocId("doc"),
       title: docTitle,
       styleProfileId: templateSnap.id,
       updatedAt: new Date().toISOString(),
-      blocks: initialBlocks ?? [
-        {
-          type: "title",
-          id: "ttl1",
-          text: docTitle,
-        },
-        {
-          type: "paragraph",
-          id: "p1",
-          runs: [{ text: "" }],
-        },
-      ],
+      blocks: buildTemplateInitialBlocks({
+        title: docTitle,
+        profile: templateSnap,
+        fullTemplate: kind === "od" && slot !== undefined && slot.kind !== "styleOnly",
+        skeletonBlocks,
+        purpose: "create",
+      }),
     };
-    const normNew = normalizeBlocksAgainstProfile(
-      rawNewDoc.blocks,
-      templateSnap,
-      { migrateLegacyNum: true }
-    );
-    const newDoc: DocDocument = { ...rawNewDoc, blocks: normNew.blocks };
     const newDocFields = normalizeDocumentFields(newDoc.fields);
     const canonicalNewXml = serializeBlocksWithLineMap(newDoc.blocks, {
       profile: templateSnap,

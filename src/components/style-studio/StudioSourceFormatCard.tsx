@@ -11,7 +11,10 @@ import type { StyleProfile } from "../../types/style";
 import { ROLE_LABELS, type TypographyRole } from "./styleStudioHelpers";
 import { sourceFormatRows } from "./studioFormatComparison";
 
+export type EditComparedRole = (role: TypographyRole, report: SourceFormatReport) => void;
+
 interface Props {
+  onEditRole?: EditComparedRole;
   sessionId: string;
   target: SourceFormatTarget;
   draft: StyleProfile;
@@ -64,8 +67,8 @@ function Location({ report, paragraphIndex, locked }: {
 }
 
 function Comparison({
-  draft, report, role, onRoleChange, showRaw, setShowRaw,
-}: DisplaySettings & { draft: StyleProfile; report: SourceFormatReport }) {
+  draft, report, role, onRoleChange, showRaw, setShowRaw, onEditRole,
+}: DisplaySettings & Pick<Props, "onEditRole" | "draft"> & { report: SourceFormatReport }) {
   const rows = sourceFormatRows(report.properties, draft, role);
   if (!rows.length) return <p role="status">这段原文没有可读取的格式属性。</p>;
 
@@ -84,6 +87,16 @@ function Comparison({
             {ROLE_LABELS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
+        {role && onEditRole && (
+          <button
+            type="button"
+            data-testid="studio-edit-comparison-role"
+            onClick={() => onEditRole(role, report)}
+            className="mt-2 w-full h-8 rounded-lg bg-blue-50 text-blue-700 font-medium hover:bg-blue-100 cursor-pointer"
+          >
+            在全局样式中编辑「{ROLE_LABELS.find(item => item.key === role)?.label}」
+          </button>
+        )}
         <div className="mt-2 flex flex-wrap gap-x-2 items-center justify-between">
           <span>{role ? "蓝色标出不同的设置" : "仅供对照，不修改模板"}</span>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -254,7 +267,7 @@ function SelectedSource({
   );
 }
 
-export function StudioSourceFormatCard({ sessionId, target, draft, contextLabel }: Props) {
+export function StudioSourceFormatCard({ sessionId, target, draft, contextLabel, onEditRole }: Props) {
   // The comparison role is independent of the specimen and the authored draft.
   const [role, setRole] = useState<ComparisonRole>("");
   const [showRaw, setShowRaw] = useState(false);
@@ -277,6 +290,7 @@ export function StudioSourceFormatCard({ sessionId, target, draft, contextLabel 
         target={target}
         draft={draft}
         role={role}
+        onEditRole={onEditRole}
         onRoleChange={setRole}
         showRaw={showRaw}
         setShowRaw={setShowRaw}

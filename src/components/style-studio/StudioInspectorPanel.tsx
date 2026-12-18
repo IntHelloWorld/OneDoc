@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,6 +12,7 @@ import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { StudioEntryIntent } from "../../store/types";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type {
+  DotxRoleMap,
   DotxTemplateEntry,
   HeadingNumbering,
   HeadingNumberingSchemeId,
@@ -36,6 +37,8 @@ import {
   type StudioTab,
   type TypographyRole,
 } from "./styleStudioHelpers";
+import type { SourceFormatReport } from "../../types/sourceFormat";
+import { StudioQuickStyles } from "./StudioQuickStyles";
 import { TypographyTab } from "./TypographyTab";
 import { StudioRangePicker } from "./StudioRailZoningToolbar";
 import { ModalDialog } from "../common/ModalDialog";
@@ -55,6 +58,9 @@ export interface StudioInspectorPanelProps {
   entryIntent: StudioEntryIntent;
   draft: StyleProfile;
   baseTemplate: StyleProfile;
+  draftRoleMap?: DotxRoleMap;
+  onRefreshPreview?: () => void;
+  previewBlocked: boolean;
   onChangeDraft: (next: StyleProfile) => void;
   overrideCount: number;
   overrideTooltip: string;
@@ -111,6 +117,9 @@ export function StudioInspectorPanel({
   entryIntent,
   draft,
   baseTemplate,
+  draftRoleMap,
+  onRefreshPreview,
+  previewBlocked,
   onChangeDraft,
   overrideCount,
   overrideTooltip,
@@ -156,14 +165,36 @@ export function StudioInspectorPanel({
 }: StudioInspectorPanelProps) {
   const formatRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const showSourceFormat = () => {
-    const card = formatRef.current;
+  const typographyRef = useRef<HTMLElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
+  const destination = useRef<"editor" | "page" | "source" | null>(null);
+  const focusCard = (card: HTMLElement | null) => {
     const panel = panelRef.current;
     if (!card || !panel) return;
     // Never scroll the adjacent reference, preview or shared workspace.
     panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top;
     card.focus({ preventScroll: true });
   };
+  const sourceIdentity = JSON.stringify([sourceSessionId, focusedHeaderSection
+    ? [focusedHeaderSection.sectionIndex, focusedHeaderSection.sourceZoneHint]
+    : zoning?.selectedChildIdx]);
+  const [comparison, setComparison] = useState<{ sourceIdentity: string; report: SourceFormatReport }>();
+  const currentReport = comparison?.sourceIdentity === sourceIdentity ? comparison.report : undefined;
+  useLayoutEffect(() => {
+    if (comparison && (!currentReport || tab !== "global")) setComparison(undefined);
+  }, [comparison, currentReport, tab]);
+  useLayoutEffect(() => {
+    if (destination.current === "source") focusCard(formatRef.current);
+    else if (destination.current === "editor") focusCard(typographyRef.current);
+    else if (destination.current === "page") focusCard(pageRef.current);
+    else if (panelRef.current) panelRef.current.scrollTop = 0;
+    destination.current = null;
+  }, [tab]);
+  const replaceRole = (key: TypographyRole, spec: TextStyleSpec) => {
+    onChangeDraft({ ...draft, typography: { ...draft.typography, [key]: spec } });
+  };
+  // Replacing the complete role drops optional overrides absent from the base.
+  const resetRole = (key: TypographyRole) => replaceRole(key, { ...baseTemplate.typography[key] });
   const [typographyOpen, setTypographyOpen] = useState(true);
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
@@ -236,14 +267,13 @@ export function StudioInspectorPanel({
       </div>
 
       <div
-        key={tab}
         role="tabpanel"
         ref={panelRef}
         id="studio-inspector-content"
         aria-labelledby={`studio-tab-${tab}`}
         className={tab === "segment"
           ? "flex-1 overflow-y-auto divide-y divide-slate-200 text-[12px] text-slate-600 leading-5"
-          : "flex-1 overflow-y-auto p-3 space-y-3"}
+          : "flex-1 overflow-y-auto px-3 pb-3 space-y-3"}
       >
         {tab === "segment" ? (
           <>
@@ -258,26 +288,39 @@ export function StudioInspectorPanel({
               markedFieldCount={markedFieldCount}
               onInspectSource={sourceSessionId && zoning?.report &&
                 (focusedHeaderSection || zoning.selectedChildIdx !== null)
-                ? showSourceFormat
+                ? () => focusCard(formatRef.current)
                 : undefined}
               onEditHeaderFooter={() => {
+                destination.current = "page";
                 onChangeTab("global");
                 setPageOpen(true);
               }}
             />
-
-            {sourceSessionId && zoning?.report && (focusedHeaderSection || zoning.selectedChildIdx !== null) && (
-              <div ref={formatRef} tabIndex={-1} className="outline-none">
-                <StudioSourceSelection
-                  key={sourceSessionId}
-                  sessionId={sourceSessionId}
-                  draft={draft}
-                  zoning={zoning}
-                  section={focusedHeaderSection}
-                />
-              </div>
-            )}
-
+          </>
+        ) : null}
+        {/* Preserve the exact paragraph, run and story only during a round trip
+            from the comparison to the role editor. No second source request. */}
+        {(tab === "segment" || currentReport) && sourceSessionId && zoning?.report &&
+          (focusedHeaderSection || zoning.selectedChildIdx !== null) && (
+          <div ref={formatRef} tabIndex={-1} hidden={tab !== "segment"} className="outline-none">
+            <StudioSourceSelection
+              key={sourceSessionId}
+              sessionId={sourceSessionId}
+              draft={draft}
+              zoning={zoning}
+              section={focusedHeaderSection}
+              onEditRole={(next, report) => {
+                destination.current = "editor";
+                setComparison({ sourceIdentity, report });
+                onRoleChange(next);
+                setTypographyOpen(true);
+                onChangeTab("global");
+              }}
+            />
+          </div>
+        )}
+        {tab === "segment" ? (
+          <>
             {entryIntent === "tune_active_doc" ? (
               <div
                 data-testid="studio-active-doc-context-card"
@@ -355,66 +398,23 @@ export function StudioInspectorPanel({
           )
         ) : (
           <>
-            {/* Template Name / Description / Reset Card */}
-            <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 space-y-2">
-              <div>
-                <label className="block text-[10.5px] font-medium text-[#475569] mb-1">
-                  模板名称
-                </label>
-                <input
-                  type="text"
-                  aria-label="模板名称"
-                  value={draft.name}
-                  onChange={(e) =>
-                    onChangeDraft({ ...draft, name: e.target.value })
-                  }
-                  className={`${UI_INPUT_CLS} py-1 text-[12px]`}
-                />
-              </div>
-              <div>
-                <label className="block text-[10.5px] font-medium text-[#475569] mb-1">
-                  模板用途说明
-                </label>
-                <input
-                  type="text"
-                  aria-label="模板用途说明"
-                  value={draft.description}
-                  onChange={(e) =>
-                    onChangeDraft({ ...draft, description: e.target.value })
-                  }
-                  className={`${UI_INPUT_CLS} py-1 text-[11.5px] text-[#475569]`}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <div className="min-w-0">
-                  {overrideCount > 0 ? (
-                    <span
-                      title={overrideTooltip}
-                      className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] tabular-nums"
-                    >
-                      +{overrideCount} 项微调
-                    </span>
-                  ) : (
-                    <span className="text-[10.5px] text-[#64748B] truncate block">
-                      基准：{baseTemplate.name}
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  disabled={!canResetToBase}
-                  onClick={() => setConfirmReset(true)}
-                  title="将当前草稿重置回基准模板的默认参数"
-                  className={`${UI_BTN_GHOST_CLS} px-2 py-1 text-[11px] shrink-0`}
-                >
-                  <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
-                  <span>恢复模板默认</span>
-                </button>
-              </div>
-            </div>
+            <StudioQuickStyles
+              draft={draft}
+              draftRoleMap={draftRoleMap}
+              onReplaceRole={replaceRole}
+              onResetRole={resetRole}
+              onRefreshPreview={onRefreshPreview}
+              previewBlocked={previewBlocked}
+              styleOnly={Boolean(zoning?.styleOnly)}
+              unassigned={Boolean(unassigned)}
+              currentDocument={entryIntent === "tune_active_doc"}
+            />
 
             {/* Accordion Group 1: Typography & Paragraphs (Expanded by default) */}
             <section
+              ref={typographyRef}
+              tabIndex={-1}
+              aria-label="字体与段落"
               data-testid="studio-global-group-typography"
               className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] overflow-visible"
             >
@@ -441,6 +441,13 @@ export function StudioInspectorPanel({
                   <TypographyTab
                     draft={draft}
                     role={role}
+                    comparison={currentReport}
+                    onReturnToSource={() => {
+                      destination.current = "source";
+                      onChangeTab("segment");
+                    }}
+                    onResetRole={resetRole}
+                    draftRoleMap={draftRoleMap}
                     templateColors={templateColors}
                     onRoleChange={onRoleChange}
                     onUpdateSpec={onUpdateSpec}
@@ -451,6 +458,9 @@ export function StudioInspectorPanel({
 
             {/* Accordion Group 2: Page & Header/Footer (Collapsed by default) */}
             <section
+              ref={pageRef}
+              tabIndex={-1}
+              aria-label="页面与页眉页脚"
               data-testid="studio-global-group-page"
               className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-[#FAFBFC] overflow-visible"
             >
@@ -556,6 +566,64 @@ export function StudioInspectorPanel({
                 </div>
               ) : null}
             </section>
+
+            {/* Template Name / Description / Reset Card */}
+            <div className="rounded-xl border border-[rgba(15,23,42,0.08)] bg-white p-3 space-y-2">
+              <div>
+                <label className="block text-[10.5px] font-medium text-[#475569] mb-1">
+                  模板名称
+                </label>
+                <input
+                  type="text"
+                  aria-label="模板名称"
+                  value={draft.name}
+                  onChange={(e) =>
+                    onChangeDraft({ ...draft, name: e.target.value })
+                  }
+                  className={`${UI_INPUT_CLS} py-1 text-[12px]`}
+                />
+              </div>
+              <div>
+                <label className="block text-[10.5px] font-medium text-[#475569] mb-1">
+                  模板用途说明
+                </label>
+                <input
+                  type="text"
+                  aria-label="模板用途说明"
+                  value={draft.description}
+                  onChange={(e) =>
+                    onChangeDraft({ ...draft, description: e.target.value })
+                  }
+                  className={`${UI_INPUT_CLS} py-1 text-[11.5px] text-[#475569]`}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="min-w-0">
+                  {overrideCount > 0 ? (
+                    <span
+                      title={overrideTooltip}
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] tabular-nums"
+                    >
+                      +{overrideCount} 项微调
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] text-[#64748B] truncate block">
+                      基准：{baseTemplate.name}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={!canResetToBase}
+                  onClick={() => setConfirmReset(true)}
+                  title="将当前草稿重置回基准模板的默认参数"
+                  className={`${UI_BTN_GHOST_CLS} px-2 py-1 text-[11px] shrink-0`}
+                >
+                  <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                  <span>恢复模板默认</span>
+                </button>
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -565,7 +633,9 @@ export function StudioInspectorPanel({
         {tab === "segment" && zoning && !zoning.styleOnly
           ? "选择起点后再指定终点，表格始终按整表划区。"
           : tab === "fields" ? "填写项只替换标记位置的文字。"
-            : entryIntent === "tune_active_doc" ? "调整仅应用到当前文档。" : "保存前的调整只保留在草稿中。"}
+            : entryIntent === "tune_active_doc" ? "调整仅应用到当前文档。"
+              : tab === "global" ? "修改后请手动更新预览。样张只用于查看排版，不会写入模板。"
+                : "保存前的调整只保留在草稿中。"}
       </div>
       {confirmReset && (
         <ModalDialog

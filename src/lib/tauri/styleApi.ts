@@ -190,6 +190,7 @@ export async function exportOdtplTemplate(params: {
   outputPath: string;
   expectedRevision?: string;
   profileOverride?: StyleProfile;
+  headingNumberingMode?: "native" | "suppress";
   stripMetadata?: boolean;
 }): Promise<string> {
   return invoke<string>("export_odtpl_template", {
@@ -200,6 +201,9 @@ export async function exportOdtplTemplate(params: {
       : {}),
     ...(params.profileOverride !== undefined
       ? { profileOverride: params.profileOverride }
+      : {}),
+    ...(params.headingNumberingMode !== undefined
+      ? { headingNumberingMode: params.headingNumberingMode }
       : {}),
     ...(params.stripMetadata !== undefined
       ? { stripMetadata: params.stripMetadata }

@@ -437,6 +437,7 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         Some(&entry_v1.id),
         Some(&entry_v1.shell_hash),
         None,
+        None,
         Some(&od_path),
         None,
         false,
@@ -450,6 +451,7 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         Some(&entry_v1.id),
         Some(&entry_v2.shell_hash),
         None,
+        None,
         Some(&od_path),
         None,
         false,
@@ -461,6 +463,7 @@ fn test_list_dotx_is_read_only_and_write_mode_respects_pinning() {
         Some(&templates_dir),
         "classic",
         Some(""),
+        None,
         None,
         None,
         Some(&od_path),
@@ -539,6 +542,7 @@ fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
         Some(&entry_v1.id),
         Some(&entry_v1.shell_hash),
         Some(&rev_v1),
+        None,
         Some(&od_path),
         None,
         false,
@@ -553,6 +557,7 @@ fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
         Some(&entry_v1.id),
         Some(&entry_v2.shell_hash),
         Some(&rev_v2),
+        None,
         Some(&od_path),
         None,
         false,
@@ -575,6 +580,7 @@ fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
         Some(&entry_v1.id),
         Some(&entry_v2.shell_hash),
         Some(&rev_v2),
+        None,
         Some(&od_path),
         None,
         false,
@@ -613,4 +619,105 @@ fn test_pure_role_map_upgrade_embeds_and_numbering_mode_enforces_cas() {
             .unwrap(),
         disk_after_mode
     );
+}
+
+#[test]
+fn document_numbering_changes_only_the_embedded_snapshot_and_preserves_matching_bytes() {
+    let tmp = TempTestDir::new("od_local_heading_numbering");
+    let templates_dir = tmp.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+    let mut profile = preset_gov_gbt9704();
+    profile.id = "tpl-document-mode".to_string();
+    let seed = docx_compiler::build_builtin_shell_seed(&profile).unwrap();
+    let bytes = template_pkg::build_builtin_dotx_from_parts(
+        seed,
+        "external_dotx",
+        Some(crate::models::DoubleNumberingReport {
+            has_native_heading_numbering: true,
+            recommended_choice: "native".to_string(),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let entry = template_pkg::read_dotx_entry_from_bytes(&bytes).unwrap();
+    let revision = entry.template_revision.as_deref();
+    template_pkg::save_dotx_template(&templates_dir, &entry.id, &bytes).unwrap();
+    let path = tmp.path().join("current.od");
+    let doc = crate::models::DocDocument {
+        id: "local-numbering".into(),
+        title: "Local".into(),
+        style_profile_id: entry.id.clone(),
+        blocks: vec![],
+        fields: None,
+        updated_at: "2026-12-18T00:00:00Z".into(),
+    };
+    let resolve = |create: bool, rev: Option<&str>, mode: &str| {
+        resolve_od_dotx_write_mode(
+            Some(&templates_dir),
+            &entry.id,
+            Some(&entry.id),
+            Some(&entry.shell_hash),
+            rev,
+            Some(mode),
+            Some(&path),
+            None,
+            create,
+        )
+    };
+    let write = |create, resolved: OwnedOdDotxWrite| {
+        od_format::write_od_file_with_template(
+            &path,
+            &doc,
+            &profile,
+            &Default::default(),
+            &od_format::OdWriteOptions {
+                existing_or_workspace_root: None,
+                source_od_path: None,
+                fallback_assets: None,
+                create_new: create,
+            },
+            resolved.as_borrow(),
+        )
+        .unwrap();
+        od_format::load_od_template_dotx(&path).unwrap().unwrap()
+    };
+
+    // The initial write resolves the library snapshot by exact revision.
+    let created = write(true, resolve(true, revision, "native").unwrap());
+    assert_eq!(created, bytes);
+    assert!(resolve(false, Some(&"f".repeat(64)), "suppress").is_err());
+    for invalid in ["", "none", "other", " native "] {
+        assert!(resolve(false, revision, invalid).is_err());
+    }
+
+    // A later library edit with the same shell hash must not replace the
+    // document's role map while its local numbering choice is applied.
+    let shell = template_pkg::sanitize_dotx_bytes(&bytes).unwrap();
+    let mut changed = shell.existing_meta.clone().unwrap();
+    changed.role_map.quote = Some("DifferentRole".into());
+    let library = template_pkg::write_sanitized_dotx_bytes(&shell, &changed).unwrap();
+    template_pkg::save_dotx_template(&templates_dir, &entry.id, &library).unwrap();
+    let updated = write(false, resolve(false, revision, "suppress").unwrap());
+    assert_ne!(updated, bytes);
+    let embedded = template_pkg::read_dotx_entry_from_bytes(&updated).unwrap();
+    assert_eq!(embedded.shell_hash, entry.shell_hash);
+    assert_eq!(embedded.role_map.quote, entry.role_map.quote);
+    assert_eq!(
+        embedded
+            .double_numbering
+            .as_ref()
+            .unwrap()
+            .recommended_choice,
+        "suppress"
+    );
+    let keep = resolve(false, None, "suppress").unwrap();
+    assert!(matches!(keep, OwnedOdDotxWrite::InheritExisting));
+    assert_eq!(write(false, keep), updated);
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&templates_dir, &entry.id)
+            .unwrap()
+            .unwrap(),
+        library
+    );
+    assert!(!templates_dir.join(template_pkg::PINNED_DIR_NAME).exists());
 }

@@ -38,7 +38,10 @@ export type PendingDeliveryGateAction =
       label: string;
     };
 
+type NumberingMode = "native" | "suppress";
+
 export interface ExportOdtplTarget {
+  headingNumberingMode?: NumberingMode;
   templateId: string;
   defaultName: string;
   expectedRevision?: string;
@@ -79,10 +82,8 @@ export interface UseStyleStudioActionsParams {
   draftSkeletonBlocks: DocBlock[];
   doubleNumberingState?: ResolvedDoubleNumberingState;
   resolvedDoubleNumberingKeys?: Record<string, "native" | "suppress">;
-  onResolveDoubleNumbering: (
-    mode: "native" | "suppress",
-    explicitTemplateId?: string
-  ) => Promise<boolean>;
+  onStageNumberingChoice: (mode: NumberingMode) => void;
+  headingNumberingMode?: NumberingMode;
   draftEpoch: RefObject<number>;
   onOpenModeBConfirm: () => void;
   onOpenExportLeakAudit: (
@@ -121,7 +122,8 @@ export function useStyleStudioActions({
   draftSkeletonBlocks,
   doubleNumberingState,
   resolvedDoubleNumberingKeys,
-  onResolveDoubleNumbering,
+  onStageNumberingChoice,
+  headingNumberingMode,
   draftEpoch,
   onOpenModeBConfirm,
   onOpenExportLeakAudit,
@@ -271,7 +273,7 @@ export function useStyleStudioActions({
     return { migratedCount: 0, blockedByCorruptXml: false, actionLabel: "" };
   };
 
-  const executeApplyToCurrentDoc = (migrationMode: "apply" | "skip") => {
+  const executeApplyToCurrentDoc = (migrationMode: "apply" | "skip", mode = headingNumberingMode) => {
     if (validationError) {
       showToast("error", `文档样式校验失败：${validationError}`);
       return;
@@ -287,7 +289,7 @@ export function useStyleStudioActions({
       switchDocumentTemplate(switchedTemplateId, { keepOverrides: false });
     }
 
-    const ok = applyStyleToCurrentDoc(effectiveDraft);
+    const ok = applyStyleToCurrentDoc(effectiveDraft, mode);
     if (ok) {
       const mig = applyHeadingAstMigrationIfRequested(migrationMode);
       const baseMsg =
@@ -309,7 +311,7 @@ export function useStyleStudioActions({
   const requestSubmitAction = (
     action: "apply_doc" | "save_template",
     postSaveAction: "save_only" | "save_and_create_od" = "save_only",
-    skipDoubleNumberingGate = false
+    confirmedMode?: NumberingMode
   ) => {
     if (validationError) {
       showToast(
@@ -325,7 +327,7 @@ export function useStyleStudioActions({
       return;
     }
     if (
-      !skipDoubleNumberingGate &&
+      !confirmedMode &&
       doubleNumberingState?.status === "confirm_needed"
     ) {
       setPendingDeliveryGate(
@@ -345,7 +347,7 @@ export function useStyleStudioActions({
         setConfirmModalOpen(true);
         return;
       }
-      executeApplyToCurrentDoc(headingMigrationChoice ?? "skip");
+      executeApplyToCurrentDoc(headingMigrationChoice ?? "skip", confirmedMode);
       return;
     }
 
@@ -414,7 +416,8 @@ export function useStyleStudioActions({
     target?: ExportOdtplTarget,
     stripMetadata = false
   ) => {
-    const resolved = target ?? {
+    const resolved: ExportOdtplTarget = target ?? {
+      headingNumberingMode,
       templateId: draft.id,
       defaultName: draft.name,
       ...(matchedDraftNativeTemplate?.templateRevision
@@ -424,6 +427,7 @@ export function useStyleStudioActions({
     };
     return exportStudioOdtplTemplate({
       templateId: resolved.templateId,
+      headingNumberingMode: resolved.headingNumberingMode,
       defaultName: resolved.defaultName,
       ...(resolved.expectedRevision
         ? { expectedRevision: resolved.expectedRevision }
@@ -457,6 +461,7 @@ export function useStyleStudioActions({
           ? { profileOverride: target.profileOverride }
           : {}),
         netPackage: true,
+        headingNumberingMode: target.headingNumberingMode,
       });
       if (!report || draftEpoch.current !== epoch) return null;
       if (summarizeExportLeakRisks(report).totalRisks === 0) {
@@ -469,7 +474,7 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestExportOdtpl = async (skipDoubleNumberingGate = false) => {
+  const requestExportOdtpl = async (confirmedMode?: NumberingMode) => {
     if (isNewDraft || isBuiltinDraft || !draft.id) {
       showToast("info", "请先将模板保存至本机模板库后再导出 .odtpl 文件");
       return null;
@@ -479,7 +484,7 @@ export function useStyleStudioActions({
       return null;
     }
     if (
-      !skipDoubleNumberingGate &&
+      !confirmedMode &&
       doubleNumberingState?.status === "confirm_needed"
     ) {
       setPendingDeliveryGate({
@@ -494,6 +499,7 @@ export function useStyleStudioActions({
     );
     return auditAndExportOdtplTarget({
       templateId: effectiveDraft.id,
+      headingNumberingMode: confirmedMode ?? headingNumberingMode,
       defaultName: effectiveDraft.name,
       ...(matchedDraftNativeTemplate?.templateRevision
         ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
@@ -597,16 +603,15 @@ export function useStyleStudioActions({
 
   const handleExportLibraryEntryOdtpl = async (
     entry: DotxTemplateEntry,
-    skipDoubleNumberingGate = false
+    confirmedMode?: NumberingMode
   ) => {
-    const entryResolved = Boolean(
-      resolvedDoubleNumberingKeys?.[`${entry.id}:${entry.shellHash}`]
-    );
+    const remembered = resolvedDoubleNumberingKeys?.[`${entry.id}:${entry.shellHash}`];
+    const entryResolved = remembered && remembered === entry.doubleNumbering?.recommendedChoice;
     const entryConfirmNeeded =
       entry.doubleNumbering?.hasNativeHeadingNumbering &&
       entry.doubleNumbering?.severity === "confirmed" &&
       !entryResolved;
-    if (!skipDoubleNumberingGate && entryConfirmNeeded) {
+    if (!confirmedMode && entryConfirmNeeded) {
       setPendingDeliveryGate({
         kind: "export_library_entry",
         entry,
@@ -616,6 +621,7 @@ export function useStyleStudioActions({
     }
     return auditAndExportOdtplTarget({
       templateId: entry.id,
+      headingNumberingMode: confirmedMode,
       defaultName: entry.name || entry.profile.name,
       ...(entry.templateRevision
         ? { expectedRevision: entry.templateRevision }
@@ -630,20 +636,19 @@ export function useStyleStudioActions({
     const pending = pendingDeliveryGate;
     setPendingDeliveryGate(null);
     if (!pending) return;
-    const explicitTplId =
-      pending.kind === "export_library_entry" ? pending.entry.id : undefined;
-    const epoch = draftEpoch.current;
-    const resolved = await onResolveDoubleNumbering(mode, explicitTplId);
-    if (!resolved || draftEpoch.current !== epoch) return;
-
+    if (pending.kind === "export_library_entry") {
+      await handleExportLibraryEntryOdtpl(pending.entry, mode);
+      return;
+    }
+    // Choosing the numbering strategy only stages it for this draft. A later
+    // save confirmation, document migration or file picker can still cancel.
+    onStageNumberingChoice(mode);
     if (pending.kind === "apply_doc") {
-      requestSubmitAction("apply_doc", "save_only", true);
+      requestSubmitAction("apply_doc", "save_only", mode);
     } else if (pending.kind === "save_template") {
-      requestSubmitAction("save_template", pending.postSaveAction, true);
-    } else if (pending.kind === "export_odtpl") {
-      await requestExportOdtpl(true);
-    } else if (pending.kind === "export_library_entry") {
-      await handleExportLibraryEntryOdtpl(pending.entry, true);
+      requestSubmitAction("save_template", pending.postSaveAction, mode);
+    } else {
+      await requestExportOdtpl(mode);
     }
   };
 

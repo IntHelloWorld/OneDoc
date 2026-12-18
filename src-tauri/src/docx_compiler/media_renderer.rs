@@ -3,6 +3,7 @@ use super::body_emitter::{
 };
 use super::style_builder::{
     write_ppr_from_spec, write_rpr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
+    RoleFormatting,
 };
 use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
@@ -250,30 +251,9 @@ pub(super) fn emit_image_block(
         if !cap.trim().is_empty() {
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
-                if let Some(ctx) = style_ref {
-                    write_styleref_ppr(
-                        w,
-                        Some(ctx.role_style_id("caption", "OneDocCaption")),
-                        false,
-                        None,
-                        None,
-                        style.typography.body.size_pt,
-                    )?;
-                    write_styleref_run(
-                        w,
-                        &TextRun::plain(cap),
-                        (style.typography.caption.size_pt - 1.0).max(8.5),
-                    )?;
-                } else {
-                    write_ppr_from_spec(
-                        w,
-                        &style.typography.caption,
-                        Some("OneDocCaption"),
-                        Some(false),
-                        None,
-                    )?;
-                    write_run(w, &style.typography.caption, &TextRun::plain(cap))?;
-                }
+                let role = RoleFormatting::new(mode, style, "caption", "OneDocCaption");
+                role.paragraph(w, None, None)?;
+                role.run(w, &TextRun::plain(cap))?;
                 end_el(w, "w:p")
             })?;
         }

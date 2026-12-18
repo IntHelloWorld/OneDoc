@@ -32,7 +32,7 @@ export function useStudioNumberingSafety(
   numbering: HeadingNumbering
 ) {
   const resolvedDoubleNumberingKeys = useAppStore((s) => s.resolvedDoubleNumberingKeys);
-  const resolveChoice = useAppStore((s) => s.resolveDoubleNumberingChoice);
+  const resolveImportedNumbering = useAppStore((s) => s.resolveDoubleNumberingChoice);
   const [session, setExemplarSession] = useState<StudioDraftSessionInfo | null>(null);
   const [resolution, setResolution] = useState<Resolution | null>(null);
   const source = session?.doubleNumbering?.hasNativeHeadingNumbering ? session : null;
@@ -52,7 +52,8 @@ export function useStudioNumberingSafety(
     (!numbered || hasActiveNumbering(report, template.profile.numbering));
   const choice = previous
     ? previous.numbered || !numbered ? previous.mode : undefined
-    : savedApplies ? resolvedDoubleNumberingKeys[templateKey] : undefined;
+    : savedApplies && resolvedDoubleNumberingKeys[templateKey] === template.doubleNumbering?.recommendedChoice
+      ? resolvedDoubleNumberingKeys[templateKey] : undefined;
   const doubleNumberingState: ResolvedDoubleNumberingState = {
     report: report ?? null,
     status: !report ? "none" : choice ? "resolved"
@@ -63,21 +64,9 @@ export function useStudioNumberingSafety(
     ? choice ?? (report.recommendedChoice === "suppress" ? "suppress" : "native")
     : savedChoice === "suppress" || savedChoice === "native" ? savedChoice : undefined;
 
-  async function markDoubleNumberingResolved(mode: NumberingChoice, explicitTemplateId?: string) {
-    const targetId = explicitTemplateId ?? (source ? undefined : template?.id);
-    if (targetId) {
-      await resolveChoice(targetId, mode);
-      const state = useAppStore.getState();
-      const entry = state.dotxTemplates.find((t) => t.id === targetId) ??
-        (state.activeNativeTemplate?.id === targetId ? state.activeNativeTemplate : null);
-      if (!entry || state.resolvedDoubleNumberingKeys[`${entry.id}:${entry.shellHash}`] !== mode) {
-        return false;
-      }
-    }
-    if (key && (!explicitTemplateId || (!source && explicitTemplateId === template?.id))) {
-      setResolution({ key, mode, numbered });
-    }
-    return true;
+  function stageNumberingChoice(mode: NumberingChoice) {
+    if (!key) throw new Error("Missing numbering decision target");
+    setResolution({ key, mode, numbered });
   }
 
   return {
@@ -85,7 +74,8 @@ export function useStudioNumberingSafety(
     doubleNumberingState,
     effectiveHeadingNumberingMode,
     resolvedDoubleNumberingKeys,
-    markDoubleNumberingResolved,
+    stageNumberingChoice,
+    resolveImportedNumbering,
     clearNumberingDecision: () => setResolution(null),
   };
 }

@@ -516,7 +516,40 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     expect(commitMock.mock.calls[0]?.[0]?.snippets?.[0]?.id).toBe("snip-keep");
   });
 
-  it("re-renders StudioBeforeAfterPane column B truth PDF on style edits in Tauri truth mode", async () => {
+  it("pins tuning previews and story locks to the open document when an installed template has drifted", async () => {
+    const installed = makeCustomEntry("same-id", "Installed", { native: true });
+    const embedded = { ...installed, shellHash: "embedded", templateRevision: "revision-a" };
+    const path = "C:\\ws\\embedded.od";
+    const engine = { kind: "word" as const, displayName: "Word", isTruthGrade: true, isDefaultDocxHost: true };
+    vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValue(true);
+    vi.spyOn(tauriApi, "subscribeRenderProgress").mockResolvedValue(() => {});
+    vi.spyOn(tauriApi, "getRenderEngines").mockResolvedValue({
+      available: true, engines: [engine], activeEngine: engine, truthPreviewSupported: true, circuitBroken: false,
+    });
+    const audit = vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue({
+      fixedZoneTexts: [], embeddedImages: [], outlineHeadings: [], customProperties: [], sanitizationNotices: [],
+      headerFooterLock: { locked: true, lockedParts: ["header1.xml"], reasons: ["drawing"] },
+    });
+    const renderPdf = vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
+      ok: true, pdfPath: "a.pdf", cached: true, engine: "word", pages: 1, durationMs: 1,
+    });
+    useAppStore.setState({
+      activeFileKind: "od", activeFileName: "embedded.od", activeFilePath: path, activeStyleId: embedded.id,
+      dotxTemplates: [installed], activeNativeTemplate: embedded, document: makeActiveOdDoc("Local"),
+      templateSnapshot: embedded.profile, effectiveStyle: embedded.profile,
+    });
+    useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc" });
+    render(<TemplateStudioOverlay />);
+    await waitFor(() => expect(renderPdf).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("studio-compare-before-btn"));
+    await waitFor(() => expect(renderPdf).toHaveBeenCalledTimes(3));
+    for (const [request] of renderPdf.mock.calls) {
+      expect(request).toMatchObject({ odPath: path, nativeTemplateId: embedded.id, nativeShellHash: "embedded" });
+    }
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ sourceOdPath: path, expectedShellHash: "embedded" }));
+  });
+
+  it("keeps both native before/after results until explicit refresh and updates just the edited column", async () => {
     vi.useFakeTimers();
     vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValue(true);
     vi.spyOn(tauriApi, "subscribeRenderProgress").mockResolvedValue(
@@ -582,10 +615,7 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     expect(initialBeforeCalls).toBe(1);
     expect(initialAfterCalls).toBe(1);
 
-    // Edit draft body font sizePt -> column B ("studio-preview") MUST re-render truth PDF after debounce
-    const fontSizeInput = screen.getByDisplayValue(
-      String(BUILTIN_STYLE_PRESETS[0].typography.body.sizePt)
-    );
+    const fontSizeInput = screen.getByTestId("studio-quick-body-size");
     fireEvent.change(fontSizeInput, { target: { value: "15" } });
 
     await act(async () => {
@@ -594,13 +624,20 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       await Promise.resolve();
     });
 
+    expect(renderDocxSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("待更新")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("studio-refresh-preview"));
+      await Promise.resolve();
+    });
     const afterEdits = renderDocxSpy.mock.calls.filter(
       (c) => c[0]?.docKey === "studio-preview"
     );
     const beforeEdits = renderDocxSpy.mock.calls.filter(
       (c) => c[0]?.docKey === "studio-preview-before"
     );
-    expect(afterEdits.length).toBeGreaterThanOrEqual(2);
+    expect(afterEdits).toHaveLength(2);
+    expect(beforeEdits).toHaveLength(1);
     expect(afterEdits.at(-1)?.[0]?.style?.typography.body.sizePt).toBe(15);
     expect(beforeEdits.at(-1)?.[0]?.style?.typography.body.sizePt).toBe(
       BUILTIN_STYLE_PRESETS[0].typography.body.sizePt

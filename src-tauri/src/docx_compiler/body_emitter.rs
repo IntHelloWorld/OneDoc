@@ -3,7 +3,9 @@ use super::media_renderer::{scan_document_outline, HeadingPreview};
 use super::sections::{
     compute_section_geometry, split_into_sections, SectionConfig, SectionGeometry,
 };
-use crate::models::{DocBlock, DocDocument, DotxRoleMap, FieldCacheHints, StyleProfile};
+use crate::models::{
+    DocBlock, DocDocument, DotxRoleMap, DoubleNumberingReport, FieldCacheHints, StyleProfile,
+};
 use crate::numbering::compute_heading_display;
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use quick_xml::Writer;
@@ -16,7 +18,7 @@ use std::path::Path;
 #[derive(Debug, Clone)]
 pub(super) struct StyleRefContext {
     pub(super) role_map: DotxRoleMap,
-    pub(super) heading_numbering_mode: String,
+    pub(super) native_heading_styles: HashMap<String, String>,
     pub(super) suppress_heading_roles: bool,
     pub(super) base_doc_pr_id: usize,
     pub(super) list_bullet_num_id: String,
@@ -24,24 +26,21 @@ pub(super) struct StyleRefContext {
     pub(super) toc_style_ids: [String; 4],
 }
 
-impl StyleRefContext {
-    pub(super) fn role_style_id<'a>(&'a self, role: &str, fallback: &'a str) -> &'a str {
-        let mapped = match role {
-            "title" => self.role_map.title.as_deref(),
-            "subtitle" => self.role_map.subtitle.as_deref(),
-            "h1" => self.role_map.h1.as_deref(),
-            "h2" => self.role_map.h2.as_deref(),
-            "h3" => self.role_map.h3.as_deref(),
-            "h4" => self.role_map.h4.as_deref(),
-            "body" => self.role_map.body.as_deref(),
-            "quote" => self.role_map.quote.as_deref(),
-            "caption" => self.role_map.caption.as_deref(),
-            "table" => self.role_map.table.as_deref(),
-            _ => None,
-        };
-        mapped.filter(|s| !s.trim().is_empty()).unwrap_or(fallback)
-    }
+/// Word can identify a numbered heading by its localized name even when
+/// its style ID is numeric. These IDs are emission hints, never role bindings.
+pub(super) fn native_heading_styles(
+    mode: &str,
+    report: Option<&DoubleNumberingReport>,
+) -> HashMap<String, String> {
+    report
+        .filter(|r| mode == "native" && r.has_native_heading_numbering)
+        .into_iter()
+        .flat_map(|r| &r.affected_roles)
+        .map(|hit| (hit.role.clone(), hit.style_id.clone()))
+        .collect()
+}
 
+impl StyleRefContext {
     pub(super) fn toc_style_id(&self, level: u8) -> &str {
         let idx = usize::from(level.clamp(1, 4) - 1);
         &self.toc_style_ids[idx]
@@ -65,7 +64,7 @@ impl EmissionMode {
 
     pub(super) fn body_style_id(&self) -> &str {
         self.style_ref_ctx()
-            .map(|c| c.role_style_id("body", "Normal"))
+            .and_then(|c| super::template_bake::get_role_style_id(&c.role_map, "body"))
             .unwrap_or("Normal")
     }
 }

@@ -467,6 +467,7 @@ export interface TemplateLeakAuditRequest {
   draftSkeleton?: TemplateSkeleton;
   zoneSelection?: StudioZoneSelection;
   profileOverride?: StyleProfile;
+  headingNumberingMode?: "native" | "suppress";
   stripMetadata?: boolean;
   netPackage?: boolean;
 }

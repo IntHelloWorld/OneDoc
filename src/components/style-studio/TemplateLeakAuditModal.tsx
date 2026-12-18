@@ -41,6 +41,7 @@ export interface TemplateLeakAuditModalProps {
   expectedShellHash?: string;
   expectedRevision?: string;
   profileOverride?: StyleProfile;
+  headingNumberingMode?: "native" | "suppress";
   draftSkeletonBlocks: readonly DocBlock[];
   hasNativeTemplate: boolean;
   onUpdateSkeletonBlocks: (next: DocBlock[]) => void;
@@ -84,6 +85,7 @@ function TemplateLeakAuditModalBody({
   expectedShellHash,
   expectedRevision,
   profileOverride,
+  headingNumberingMode,
   draftSkeletonBlocks,
   hasNativeTemplate,
   onUpdateSkeletonBlocks,
@@ -130,6 +132,7 @@ function TemplateLeakAuditModalBody({
           ...(intent === "export"
             ? {
                 netPackage: true,
+                headingNumberingMode,
                 stripMetadata: nextStrip ?? stripMetadata,
               }
             : {}),
@@ -155,6 +158,7 @@ function TemplateLeakAuditModalBody({
       expectedShellHash,
       expectedRevision,
       profileOverride,
+      headingNumberingMode,
       intent,
       stripMetadata,
       draftSkeletonBlocks,

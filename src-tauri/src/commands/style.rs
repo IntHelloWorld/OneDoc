@@ -52,6 +52,34 @@ pub(crate) fn resolve_native_shell_for_export(
     )
 }
 
+fn validate_document_numbering(mode: &str) -> Result<(), String> {
+    match mode {
+        "native" | "suppress" => Ok(()),
+        _ => Err("非法文档标题编号模式，仅支持 native / suppress".to_string()),
+    }
+}
+
+/// Update only the in-memory copy selected by the caller's snapshot checks.
+/// Equal choices must retain the original package and its byte revision.
+pub(crate) fn with_document_numbering(bytes: Vec<u8>, mode: &str) -> Result<Vec<u8>, String> {
+    validate_document_numbering(mode)?;
+    let shell = template_pkg::sanitize_dotx_bytes(&bytes)?;
+    let mut meta = shell
+        .existing_meta
+        .clone()
+        .ok_or_else(|| "母版缺少内部元数据，无法保存文档标题编号策略".to_string())?;
+    let report = meta
+        .double_numbering
+        .as_mut()
+        .ok_or_else(|| "母版缺少标题编号信息，无法保存文档标题编号策略".to_string())?;
+    if report.recommended_choice == mode {
+        return Ok(bytes);
+    }
+    report.recommended_choice = mode.to_string();
+    let revised = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
+    template_pkg::preserve_doc_props_into_odtpl(&revised, &bytes)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_od_dotx_write_mode(
     templates_dir: Option<&Path>,
@@ -59,10 +87,17 @@ pub(crate) fn resolve_od_dotx_write_mode(
     native_template_id: Option<&str>,
     native_shell_hash: Option<&str>,
     native_template_revision: Option<&str>,
+    native_heading_numbering_mode: Option<&str>,
     target_od_path: Option<&Path>,
     source_od_path: Option<&Path>,
     create_new: bool,
 ) -> Result<OwnedOdDotxWrite, String> {
+    if let Some(mode) = native_heading_numbering_mode {
+        validate_document_numbering(mode)?;
+        if native_template_id.unwrap_or(snapshot_id).trim().is_empty() {
+            return Err("文档标题编号策略需要指定母版".to_string());
+        }
+    }
     if let Some(raw) = native_template_id {
         if raw.trim().is_empty() {
             return Ok(OwnedOdDotxWrite::Clear);
@@ -93,49 +128,26 @@ pub(crate) fn resolve_od_dotx_write_mode(
                 if let Ok(embedded_entry) =
                     template_pkg::read_dotx_entry_from_bytes(&embedded_bytes)
                 {
-                    if embedded_entry.id == target_id {
-                        if let Some(target_rev) = desired_rev.as_deref() {
-                            let rev_matches =
-                                template_pkg::compute_template_revision(&embedded_bytes)
-                                    .eq_ignore_ascii_case(target_rev);
-                            let hash_matches = desired_hash.as_deref().is_none_or(|exp| {
-                                embedded_entry.shell_hash.eq_ignore_ascii_case(exp)
-                            });
-                            if rev_matches && hash_matches {
-                                return Ok(OwnedOdDotxWrite::InheritExisting);
-                            }
-                            let exact_bytes = template_pkg::resolve_native_shell_bytes_by_revision(
-                                templates_dir,
-                                snapshot_id,
-                                native_template_id,
-                                desired_hash.as_deref(),
-                                Some(target_rev),
-                                || Ok(None),
-                            )?
-                            .ok_or_else(|| {
-                                "未找到已确认升级的母版快照，无法更新文档内嵌模板".to_string()
-                            })?;
-                            return Ok(OwnedOdDotxWrite::Embed(exact_bytes));
-                        }
-                        match desired_hash.as_deref() {
-                            None => return Ok(OwnedOdDotxWrite::InheritExisting),
-                            Some(exp) if embedded_entry.shell_hash.eq_ignore_ascii_case(exp) => {
-                                return Ok(OwnedOdDotxWrite::InheritExisting);
-                            }
-                            Some(upgraded_hash) => {
-                                let exact_bytes = template_pkg::resolve_native_shell_bytes_pinned(
-                                    templates_dir,
-                                    snapshot_id,
-                                    native_template_id,
-                                    Some(upgraded_hash),
-                                    || Ok(None),
-                                )?
-                                .ok_or_else(|| {
-                                    "未找到已确认升级的母版快照，无法更新文档内嵌模板".to_string()
-                                })?;
-                                return Ok(OwnedOdDotxWrite::Embed(exact_bytes));
+                    let matches_pin = embedded_entry.id == target_id
+                        && desired_hash.as_deref().is_none_or(|hash| {
+                            embedded_entry.shell_hash.eq_ignore_ascii_case(hash)
+                        })
+                        && desired_rev.as_deref().is_none_or(|rev| {
+                            template_pkg::compute_template_revision(&embedded_bytes)
+                                .eq_ignore_ascii_case(rev)
+                        });
+                    if matches_pin {
+                        if let Some(mode) = native_heading_numbering_mode {
+                            if embedded_entry
+                                .double_numbering
+                                .as_ref()
+                                .is_none_or(|report| report.recommended_choice != mode)
+                            {
+                                return with_document_numbering(embedded_bytes, mode)
+                                    .map(OwnedOdDotxWrite::Embed);
                             }
                         }
+                        return Ok(OwnedOdDotxWrite::InheritExisting);
                     }
                 }
             }
@@ -150,9 +162,13 @@ pub(crate) fn resolve_od_dotx_write_mode(
         desired_rev.as_deref(),
         || Ok(None),
     )?;
-    match resolved {
-        Some(bytes) => Ok(OwnedOdDotxWrite::Embed(bytes)),
-        None => Ok(OwnedOdDotxWrite::InheritExisting),
+    match (resolved, native_heading_numbering_mode) {
+        (Some(bytes), Some(mode)) => {
+            with_document_numbering(bytes, mode).map(OwnedOdDotxWrite::Embed)
+        }
+        (Some(bytes), None) => Ok(OwnedOdDotxWrite::Embed(bytes)),
+        (None, Some(_)) => Err("找不到用于保存文档标题编号策略的母版".to_string()),
+        (None, None) => Ok(OwnedOdDotxWrite::InheritExisting),
     }
 }
 

@@ -260,13 +260,34 @@ fn save_studio_bake_roundtrips_and_preserves_cover_suffix_and_numbering() {
 
     assert!(saved.applied_to_library);
     assert!(!saved.header_footer_locked);
-    assert!(saved.split_roles.is_empty());
+    // The unstyled cover and signature still inherit Normal. Keep Normal
+    // intact and bind only generated body text to the edited derivative.
+    assert_eq!(saved.split_roles.len(), 1);
+    let split = &saved.split_roles[0];
+    assert_eq!(split.role, "body");
+    assert_eq!(split.original_style_id, "Normal");
+    assert_eq!(split.derived_style_id, "OneDocBody");
+    assert_eq!(saved.entry.role_map.body.as_deref(), Some("OneDocBody"));
 
     let after_bytes = template_pkg::load_dotx_bytes(&templates_dir, &base_entry.id)
         .unwrap()
         .unwrap();
     let after_shell = template_pkg::sanitize_dotx_bytes(&after_bytes).unwrap();
 
+    let normal_style = |shell: &crate::template_pkg::SanitizedDotxShell| {
+        shell
+            .styles_xml
+            .as_ref()
+            .unwrap()
+            .split_once(r#"w:styleId="Normal""#)
+            .unwrap()
+            .1
+            .split_once("</w:style>")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    assert_eq!(normal_style(&after_shell), normal_style(&before_shell));
     // Cover prefix_xml, trailing suffix 3rd-section sect_pr_xml, and numbering.xml stay byte-identical
     assert_eq!(after_shell.prefix_xml, before_shell.prefix_xml);
     assert_eq!(after_shell.sect_pr_xml, before_shell.sect_pr_xml);
@@ -284,6 +305,7 @@ fn save_studio_bake_roundtrips_and_preserves_cover_suffix_and_numbering() {
         "ignore",
     )
     .unwrap();
+    assert_eq!(reinspected.role_map.body, saved.entry.role_map.body);
     assert_eq!(reinspected.profile.typography.body.font_zh, "宋体");
     assert_eq!(reinspected.profile.typography.body.font_en, "Calibri");
     assert!((reinspected.profile.typography.body.size_pt - 11.5).abs() < 0.2);
@@ -435,6 +457,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         None,
         None,
         None,
+        None,
     )
     .unwrap();
     let exported_bytes = fs::read(&out_builtin).unwrap();
@@ -449,6 +472,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         None,
         Some(&wrong_profile),
         None,
+        None,
     )
     .is_err());
 
@@ -458,6 +482,7 @@ fn shared_style_guard_hf_lock_cas_and_builtin_export_work() {
         &split_res.entry.id,
         &out_custom.to_string_lossy(),
         split_res.entry.template_revision.as_deref(),
+        None,
         None,
         None,
     )

@@ -1,3 +1,5 @@
+import { StudioPreviewControls, type StudioPreviewChoice } from "./StudioPreviewControls";
+import { formatEngineDisplayName } from "../../lib/renderDisplay";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
@@ -10,6 +12,8 @@ import { STUDIO_MICRO_SAMPLE_BADGE } from "./studioPreviewDoc";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 
 export interface StudioBeforeAfterPaneProps {
+  choice?: StudioPreviewChoice;
+  sampleBadge?: string | null;
   leftLabel: string;
   rightLabel: string;
   previewDoc: DocDocument;
@@ -22,7 +26,6 @@ export interface StudioBeforeAfterPaneProps {
   headingNumberingMode?: string;
   docIdentityKey: string;
   initialAnchorBlockId?: string | null;
-  specimenWatermark?: string | null;
   highlightedBlockId?: string | null;
   microSampleBlockIds?: readonly string[];
 }
@@ -230,7 +233,6 @@ interface CompareColumnProps {
   previewDoc: DocDocument;
   style: StyleProfile;
   preview: ReturnType<typeof useStudioTruthPreview>;
-  specimenWatermark?: string | null;
   highlightedBlockId?: string | null;
   microSampleBlockIds?: readonly string[];
 }
@@ -242,10 +244,10 @@ function CompareColumn({
   previewDoc,
   style,
   preview,
-  specimenWatermark = null,
   highlightedBlockId = null,
   microSampleBlockIds = [],
 }: CompareColumnProps) {
+  const { sampleBadge } = preview;
   const showPdf = isTauriRuntime() && preview.effectiveMode === "truth" && Boolean(preview.pdfPath);
   const microSet = useMemo(() => new Set(microSampleBlockIds), [microSampleBlockIds]);
   const numMap = useMemo(
@@ -281,12 +283,16 @@ function CompareColumn({
       <div className="h-9 px-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2 shrink-0">
         <span className="text-[12px] font-medium text-slate-800 truncate">{label}</span>
         <div className="flex items-center gap-2 shrink-0">
-          {specimenWatermark ? (
+          <span className="text-[11px] text-slate-500">
+            {showPdf && preview.renderer ? formatEngineDisplayName(preview.renderer)
+              : preview.effectiveMode === "approx" ? "HTML 近似预览" : "暂无 PDF"}
+          </span>
+          {sampleBadge ? (
             <span
-              data-testid="studio-preview-specimen-watermark"
+              data-testid="studio-preview-specimen-badge"
               className="text-[10.5px] text-slate-500 whitespace-nowrap"
             >
-              {specimenWatermark}
+              {sampleBadge}
             </span>
           ) : null}
           <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
@@ -318,6 +324,13 @@ function CompareColumn({
             onCurrentPageChange={preview.setCurrentPage}
             onLoadStateChange={preview.handlePdfLoadStateChange}
           />
+        ) : isTauriRuntime() ? (
+          <div ref={preview.approxScrollRef} className="relative h-full overflow-auto">
+            {preview.loading && <span role="status" className="text-xs text-slate-500">正在生成预览</span>}
+            {preview.approxError && <span role="alert">{preview.approxError}</span>}
+            <div ref={preview.approxHostRef} className="onedoc-docx-host select-text" />
+            <div ref={preview.approxStagingRef} aria-hidden="true" className="onedoc-docx-host invisible absolute inset-0 pointer-events-none" />
+          </div>
         ) : (
           <div
             ref={preview.approxHostRef}
@@ -339,6 +352,7 @@ function CompareColumn({
 }
 
 export function StudioBeforeAfterPane({
+  choice,
   leftLabel,
   rightLabel,
   previewDoc,
@@ -351,7 +365,7 @@ export function StudioBeforeAfterPane({
   headingNumberingMode,
   docIdentityKey,
   initialAnchorBlockId,
-  specimenWatermark = null,
+  sampleBadge = null,
   highlightedBlockId = null,
   microSampleBlockIds = [],
 }: StudioBeforeAfterPaneProps) {
@@ -406,10 +420,12 @@ export function StudioBeforeAfterPane({
     odPath,
     workspacePath,
     headingNumberingMode,
+    sampleBadge,
+    variant: choice?.variant,
     targetCacheKey: beforeTargetCacheKey,
     docIdentityKey,
     docKey: "studio-preview-before",
-    suspended: compactSingleMode && activeSide !== "a",
+    refreshSequence: choice?.refreshSequence,
   });
 
   const afterPreview = useStudioTruthPreview({
@@ -420,11 +436,13 @@ export function StudioBeforeAfterPane({
     odPath,
     workspacePath,
     headingNumberingMode,
+    sampleBadge,
+    variant: choice?.variant,
+    refreshSequence: choice?.refreshSequence,
     targetCacheKey: afterTargetCacheKey,
     docIdentityKey,
     docKey: "studio-preview",
     initialAnchorBlockId,
-    suspended: compactSingleMode && activeSide !== "b",
   });
 
   return (
@@ -432,6 +450,16 @@ export function StudioBeforeAfterPane({
       data-testid="studio-before-after-pane"
       className="flex-1 min-h-0 flex flex-col gap-2.5 p-3 bg-[#F4F6F9]"
     >
+      <StudioPreviewControls choice={choice} result={{
+        ...afterPreview,
+        error: beforePreview.error ?? afterPreview.error,
+        refreshing: beforePreview.refreshing || afterPreview.refreshing,
+        stale: beforePreview.stale || afterPreview.stale,
+        refresh: () => {
+          if (beforePreview.stale || beforePreview.error) beforePreview.refresh();
+          afterPreview.refresh();
+        },
+      }} />
       {compactSingleMode ? (
         <div
           data-testid="studio-before-after-toggle-bar"
@@ -493,7 +521,6 @@ export function StudioBeforeAfterPane({
             previewDoc={previewDoc}
             style={afterStyle}
             preview={afterPreview}
-            specimenWatermark={specimenWatermark}
             highlightedBlockId={highlightedBlockId}
             microSampleBlockIds={microSampleBlockIds}
           />

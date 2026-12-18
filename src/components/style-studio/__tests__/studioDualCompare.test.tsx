@@ -163,6 +163,13 @@ function makeMockSession(
   };
 }
 
+const previewDoc = {
+  id: "doc-preview", title: "样张", styleProfileId: "test", updatedAt: "",
+  blocks: ["s1", "p1", "cover"].map(id => ({
+    id, type: "paragraph" as const, runs: [{ text: "仅样张内容" }],
+  })),
+};
+
 function DualCompareHarness(props: {
   sourcePath: string | null;
   draftSizePt?: number;
@@ -180,6 +187,7 @@ function DualCompareHarness(props: {
 
   const compare = useStudioDualCompare({
     sourceFilePath: props.sourcePath,
+    previewDoc, variant: "compact", renderBlocked: false,
     manual: props.manual,
     identity: props.identity,
     onSourceSnapshot: props.onSourceSnapshot,
@@ -222,6 +230,7 @@ function DualCompareHarness(props: {
       >
         select excluded
       </button>
+      <button type="button" data-testid="test-refresh" onClick={compare.refresh}>Refresh</button>
       <StudioDualComparePane compare={compare} />
     </div>
   );
@@ -265,7 +274,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders clean zero-switch A|B, loss diagnostics, Coalesce-Only 800ms edits without cancelRender, and zero middle-dots", async () => {
+  it("renders clean zero-switch A|B, loss diagnostics, explicit refresh after edits, and zero middle-dots", async () => {
     vi.useFakeTimers();
     const cancelSpy = vi.spyOn(tauriApi, "cancelRender");
     const openSpy = vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
@@ -284,7 +293,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true,
       cached: false,
       durationMs: 420,
-      scoped: false,
       pdfPath: "C:\\cache\\right-1.pdf",
       engine: "word",
       isTruthGrade: true,
@@ -331,7 +339,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true,
       cached: false,
       durationMs: 380,
-      scoped: false,
       pdfPath: "C:\\cache\\right-2.pdf",
       engine: "word",
       isTruthGrade: true,
@@ -350,7 +357,10 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       await Promise.resolve();
     });
     expect(cancelSpy).not.toHaveBeenCalled();
+    expect(renderDraftSpy).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByTestId("test-refresh")); });
     expect(renderDraftSpy).toHaveBeenCalledTimes(2);
+    expect(renderDraftSpy.mock.calls[1][0].effectiveProfile.typography.body.sizePt).toBe(14);
     expect(renderDraftSpy.mock.calls[1][0].revision).toBe(2);
 
     unmount();
@@ -374,7 +384,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true,
       cached: false,
       durationMs: 120,
-      scoped: false,
       pdfPath: "C:\\cache\\right.pdf",
       engine: "word",
       isTruthGrade: true,
@@ -429,7 +438,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     const open = vi.spyOn(tauriApi, "openStudioDraftSession")
       .mockReturnValueOnce(oldOpen).mockResolvedValueOnce(latest);
     const pdf = vi.spyOn(tauriApi, "renderDocxPdf")
-      .mockResolvedValue({ ok: true, cached: false, durationMs: 20, pdfPath: "C:/cache/current.pdf" });
+      .mockResolvedValue({ ok: true, cached: false, durationMs: 20, pdfPath: "C:/cache/current.pdf", engine: "word" });
     const publish = vi.fn();
     const props = { sourcePath: original.sourceFilePath, manual: true, unassigned: true, onSourceSnapshot: publish };
     const { rerender } = render(<DualCompareHarness {...props} identity="old" />);
@@ -447,7 +456,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     expect(publish).toHaveBeenLastCalledWith(null);
   });
 
-  it("rejects cross-session stale responses and avoids spurious 800ms render after reopen", async () => {
+  it("rejects cross-session stale responses and avoids duplicate renders after reopen", async () => {
     vi.useFakeTimers();
     const sessA = makeMockSession({ sessionId: "ss-a", sourceDocKey: "studio-src:ss-a", draftDocKey: "studio-draft:ss-a" });
     const sessB = makeMockSession({ sessionId: "ss-b", sourceDocKey: "studio-src:ss-b", draftDocKey: "studio-draft:ss-b" });
@@ -472,7 +481,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
         ok: true,
         cached: false,
         durationMs: 220,
-        scoped: false,
         pdfPath: "C:\\cache\\right-b.pdf",
         engine: "word",
         isTruthGrade: true,
@@ -504,7 +512,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
         ok: true,
         cached: false,
         durationMs: 6000,
-        scoped: false,
         pdfPath: "C:\\cache\\stale-a.pdf",
         engine: "libreoffice",
         isTruthGrade: false,
@@ -522,79 +529,31 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     expect(renderDraftSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("schedules viewport-priority previewScope first for >32 blocks then backfills full document while preserving frame and showing updating indicator", async () => {
-    const largeDocBlocks = Array.from({ length: 48 }, (_, i) => ({
-      type: "paragraph" as const,
-      id: `blk-${i}`,
-      runs: [{ text: `段落 ${i}` }],
+  it("sends the whole selected result once with A’s actual engine even when auto probed Word", async () => {
+    const largeSession = makeMockSession();
+    largeSession.importedDoc.blocks = Array.from({ length: 120 }, (_, i) => ({
+      id: "exemplar-" + i, type: "paragraph", runs: [{ text: "EXEMPLAR ONLY" }],
     }));
-    const largeSession = makeMockSession({
-      importedDoc: { id: "doc-large", title: "长文档", styleProfileId: "gov-gbt9704", updatedAt: "", blocks: largeDocBlocks },
-    });
-
-    let resolveBackfill!: (val: RenderStudioDraftPdfResult) => void;
-    const backfillPromise = new Promise<RenderStudioDraftPdfResult>((resolve) => {
-      resolveBackfill = resolve;
-    });
-
     vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(largeSession);
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
-      ok: true,
-      pdfPath: "C:\\cache\\left-large.pdf",
-      cached: true,
-      engine: "libreOffice",
-      pages: 20,
-      durationMs: 200,
+      ok: true, pdfPath: "left-large.pdf", cached: true, engine: "libreOffice", pages: 20, durationMs: 200,
     });
-    const draftSpy = vi
-      .spyOn(tauriApi, "renderStudioDraftPdf")
-      .mockResolvedValueOnce({
-        sessionId: "ss-test-1",
-        revision: 1,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 180,
-        scoped: true,
-        pdfPath: "C:\\cache\\right-priority.pdf",
-        engine: "libreoffice",
-        isTruthGrade: false,
-        pages: 4,
-        warnings: [],
-      })
-      .mockImplementationOnce(() => backfillPromise);
-
-    render(<DualCompareHarness sourcePath="C:\\docs\\long.docx" windowWidth={1440} />);
-
-    await waitFor(() => expect(draftSpy).toHaveBeenCalledTimes(2));
-    expect(draftSpy.mock.calls[0]?.[0]?.previewScope).not.toBeUndefined();
-    expect(draftSpy.mock.calls[1]?.[0]?.previewScope).toBeUndefined();
-    expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-priority.pdf");
-    expect(screen.getByTestId("studio-b-updating-indicator")).toBeTruthy();
-    expect(screen.getByTestId("studio-dual-tier-banner-libreoffice_approx")).toBeTruthy();
-
-    await act(async () => {
-      resolveBackfill({
-        sessionId: "ss-test-1",
-        revision: 2,
-        docKey: "studio-draft:ss-test-1",
-        ok: true,
-        cached: false,
-        durationMs: 900,
-        scoped: false,
-        pdfPath: "C:\\cache\\right-full.pdf",
-        engine: "libreoffice",
-        isTruthGrade: false,
-        pages: 22,
-        warnings: [],
-      });
-      await Promise.resolve();
+    const draft = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
+      sessionId: largeSession.sessionId, revision: 1, docKey: largeSession.draftDocKey,
+      ok: true, cached: false, durationMs: 180, pdfPath: "right-full.pdf",
+      engine: "libreoffice", isTruthGrade: false, pages: 6, warnings: [],
     });
-
+    render(<DualCompareHarness sourcePath="large.docx" />);
     await waitFor(() =>
-      expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1").getAttribute("data-pdf-path")).toBe("C:\\cache\\right-full.pdf")
+      expect(screen.getByTestId("mock-dual-pdf-studio-draft:ss-test-1")
+        .getAttribute("data-pdf-path")).toBe("right-full.pdf")
     );
-    expect(screen.queryByTestId("studio-b-updating-indicator")).toBeNull();
+    expect(screen.getByTestId("studio-dual-engine-libreoffice_approx")).toBeTruthy();
+    expect(draft).toHaveBeenCalledTimes(1);
+    const [req] = draft.mock.calls[0];
+    expect(req).toMatchObject({ engine: "libreOffice", doc: previewDoc });
+    expect(req).not.toHaveProperty("previewScope");
+    expect(JSON.stringify(req)).not.toContain("EXEMPLAR ONLY");
   });
 
   it("suppresses initial and pending built-in renders while the full template is unassigned", async () => {
@@ -604,21 +563,29 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true, pdfPath: "left.pdf", cached: true, engine: "word", pages: 4, durationMs: 50,
     });
     const renderSpy = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockImplementation(async req => ({
-      ...req, docKey: "draft", ok: true, cached: false, durationMs: 100, scoped: false,
+      ...req, docKey: "draft", ok: true, cached: false, durationMs: 100,
       pdfPath: "right.pdf", engine: "word", isTruthGrade: true, pages: 4, warnings: [],
     }));
     const { rerender } = render(<DualCompareHarness sourcePath="sample.docx" unassigned />);
     const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(900); });
     await flush();
     expect(renderSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("studio-dual-compare-pane").textContent).toContain("尚未划分正文范围");
     rerender(<DualCompareHarness sourcePath="sample.docx" />);
+    await flush();
+    expect(renderSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("test-refresh"));
     await flush();
     expect(renderSpy).toHaveBeenCalledTimes(1);
     rerender(<DualCompareHarness sourcePath="sample.docx" draftSizePt={15} />);
     rerender(<DualCompareHarness sourcePath="sample.docx" unassigned />);
+    fireEvent.click(screen.getByTestId("test-refresh"));
     await flush();
     expect(renderSpy).toHaveBeenCalledTimes(1);
     rerender(<DualCompareHarness sourcePath="sample.docx" />);
+    await flush();
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("test-refresh"));
     await flush();
     expect(renderSpy).toHaveBeenCalledTimes(2);
     expect(renderSpy.mock.calls.every(([req]) => req.zoneSelection?.mode === "styleOnly")).toBe(true);
@@ -634,7 +601,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true,
       cached: false,
       durationMs: 100,
-      scoped: false,
       pdfPath: "C:\\cache\\right.pdf",
       engine: "word",
       isTruthGrade: true,
@@ -705,7 +671,6 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true,
       cached: false,
       durationMs: 20,
-      scoped: false,
       pdfPath: "C:\\cache\\right-mid.pdf",
       engine: "word",
       isTruthGrade: true,

@@ -68,7 +68,6 @@ import { TemplateLeakAuditModal } from "../TemplateLeakAuditModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 import { TemplateStudioPreviewPane } from "../TemplateStudioPreviewPane";
 import {
-  STUDIO_PREVIEW_SPECIMEN_WATERMARK,
   buildStudioPreviewDocument,
 } from "../studioPreviewDoc";
 import {
@@ -166,12 +165,12 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
 
-  it("renders contextual specimen watermark without manual content-mode tabs and renders explicit 3-tier degradation banners", () => {
+  it("keeps specimen labels out of the document and renders explicit 3-tier degradation banners", () => {
     const compactDoc = buildStudioPreviewDocument({
       variant: "compact",
       profile: BUILTIN_STYLE_PRESETS[0],
       skeletonBlocks: [],
-      hasFixedZones: true,
+      fullTemplate: true,
     });
     expect(compactDoc.blocks[0]?.id).toBe("studio-compact-body-slot");
 
@@ -179,7 +178,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       variant: "specimen",
       profile: BUILTIN_STYLE_PRESETS[0],
       skeletonBlocks: [],
-      hasFixedZones: true,
+      fullTemplate: true,
     });
     expect(specimenDoc.blocks.filter((b) => b.type === "heading").length).toBeGreaterThanOrEqual(2);
 
@@ -191,7 +190,12 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
       enginesStatus: null,
       renderEnginePreference: "auto",
       selectRenderEngine: vi.fn(),
-      reload: vi.fn(),
+      refresh: vi.fn(),
+      stale: false,
+      refreshing: false,
+      displayedVariant: "specimen",
+      sampleBadge: null,
+      renderer: "libreOffice",
       pdfPath: null,
       truthPdf: null,
       pdfVisualNonce: 0,
@@ -231,12 +235,12 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
         draft={BUILTIN_STYLE_PRESETS[0]}
         docIdentityKey="k1"
         preview={basePreview}
-        specimenWatermark={STUDIO_PREVIEW_SPECIMEN_WATERMARK}
+        choice={{ variant: "specimen", refreshSequence: 1, blocked: false, choose: vi.fn() }}
       />
     );
-    expect(screen.queryByRole("tab", { name: "真实模板内容" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "合成样张" })).toBeNull();
-    expect(screen.getAllByText("仅预览，绝不写入").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "排版样张" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "新建效果" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("studio-preview-specimen-watermark")).toBeNull();
     expect(screen.getByText(LIBREOFFICE_APPROX_BANNER)).toBeTruthy();
 
     rerender(
@@ -250,7 +254,6 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
           degradationMessage: HTML_APPROX_BANNER,
           degradedReason: HTML_APPROX_BANNER,
         }}
-        specimenWatermark={null}
       />
     );
     expect(screen.queryByText("仅预览，绝不写入")).toBeNull();
@@ -318,7 +321,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     expect(screen.getByTestId("studio-preview-banner-html_approx")).toBeTruthy();
 
     const callsBeforeReload = getEnginesSpy.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "刷新预览" }));
+    fireEvent.click(screen.getByRole("button", { name: "更新预览" }));
     await waitFor(() => {
       expect(getEnginesSpy.mock.calls.length).toBeGreaterThan(callsBeforeReload);
     });

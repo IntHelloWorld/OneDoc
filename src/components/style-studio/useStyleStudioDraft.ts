@@ -212,7 +212,11 @@ export function useStyleStudioDraft() {
     [isNewDraft, dotxTemplates, activeNativeTemplate, draft.id]
   );
 
-  const safety = useStudioNumberingSafety(matchedDraftNativeTemplate, draft.numbering);
+  const tuning = entryIntent === "tune_active_doc" && switchedTemplateId === null && !isNewDraft;
+  const previewOdPath = tuning && activeFileKind === "od" ? activeFilePath : null;
+  const previewTemplate = tuning && activeNativeTemplate?.id === draft.id
+    ? activeNativeTemplate : matchedDraftNativeTemplate;
+  const safety = useStudioNumberingSafety(previewTemplate, draft.numbering);
   const styleSnapshot = useMemo<StudioStyleSnapshot>(
     () => ({ draft, draftSkeletonBlocks, draftSnippets, draftRoleMap }),
     [draft, draftSkeletonBlocks, draftSnippets, draftRoleMap]
@@ -293,13 +297,14 @@ export function useStyleStudioDraft() {
   // Populate Header/Footer fixed-zone lock info automatically for Word native templates.
   useEffect(() => {
     const seq = ++hfAuditSeqRef.current;
-    if (!matchedDraftNativeTemplate || !isTauriRuntime()) {
+    if (!previewTemplate || !isTauriRuntime()) {
       setHeaderFooterLock(undefined);
       return;
     }
     void auditStudioTemplateLeak({
-      templateId: matchedDraftNativeTemplate.id,
-      expectedShellHash: matchedDraftNativeTemplate.shellHash,
+      templateId: previewTemplate.id,
+      sourceOdPath: previewOdPath ?? undefined,
+      expectedShellHash: previewTemplate.shellHash,
     })
       .then((report) => {
         if (hfAuditSeqRef.current === seq && report) {
@@ -311,9 +316,9 @@ export function useStyleStudioDraft() {
       });
     return () => { hfAuditSeqRef.current++; };
   }, [
-    auditStudioTemplateLeak, showToast,
-    matchedDraftNativeTemplate?.id,
-    matchedDraftNativeTemplate?.shellHash,
+    auditStudioTemplateLeak, showToast, previewOdPath,
+    previewTemplate?.id,
+    previewTemplate?.shellHash,
   ]);
 
   const derived = useMemo(
@@ -621,7 +626,8 @@ export function useStyleStudioDraft() {
     draftSkeletonBlocks,
     doubleNumberingState: safety.doubleNumberingState,
     resolvedDoubleNumberingKeys: safety.resolvedDoubleNumberingKeys,
-    onResolveDoubleNumbering: safety.markDoubleNumberingResolved,
+    onStageNumberingChoice: safety.stageNumberingChoice,
+    headingNumberingMode: safety.effectiveHeadingNumberingMode,
     draftEpoch,
     onOpenModeBConfirm: () => setModeBModalOpen(true),
     onOpenExportLeakAudit: (target, initialReport) =>
@@ -714,7 +720,7 @@ export function useStyleStudioDraft() {
   const leakAuditShouldSyncLock =
     leakAuditState?.intent === "inspect" ||
     (leakAuditState?.intent === "export" &&
-      leakAuditState.target.templateId === draft.id);
+      leakAuditState.target.templateId === draft.id && !tuning);
   const leakAuditNativeTemplate =
     leakAuditState?.intent === "export"
       ? exportTargetNativeEntry
@@ -730,6 +736,7 @@ export function useStyleStudioDraft() {
           expectedShellHash: leakAuditState.target.expectedShellHash,
           expectedRevision: leakAuditState.target.expectedRevision,
           profileOverride: leakAuditState.target.profileOverride,
+          headingNumberingMode: leakAuditState.target.headingNumberingMode,
           hasNativeTemplate: Boolean(leakAuditNativeTemplate),
           onEditFixedZonesInWord: leakAuditNativeTemplate
             ? () => void startEditDotxInWord(leakAuditNativeTemplate.id)
@@ -743,9 +750,9 @@ export function useStyleStudioDraft() {
           open: leakAuditState?.intent === "inspect",
           intent: "inspect" as const,
           templateId: !isNewDraft ? draft.id : undefined,
-          expectedShellHash: matchedDraftNativeTemplate?.shellHash,
-          expectedRevision: matchedDraftNativeTemplate?.templateRevision,
-          hasNativeTemplate: Boolean(matchedDraftNativeTemplate),
+          expectedShellHash: previewTemplate?.shellHash,
+          expectedRevision: previewOdPath ? undefined : previewTemplate?.templateRevision,
+          hasNativeTemplate: Boolean(previewTemplate),
           onEditFixedZonesInWord: matchedDraftNativeTemplate
             ? () => void startEditDotxInWord(matchedDraftNativeTemplate.id)
             : undefined,
@@ -777,7 +784,7 @@ export function useStyleStudioDraft() {
     draftRoleMap: entryIntent === "browse_builtin" && isBuiltinDraft && !sourceDocxPath
       ? BUILTIN_EXAMPLE_ROLE_MAP : draftRoleMap,
     ...safety, externalDirtyRef, styleSnapshot, restoreStyleSnapshot,
-    headerFooterLock, setHeaderFooterLock,
+    headerFooterLock, setHeaderFooterLock, previewTemplate, previewOdPath,
     headingMigrationChoice, setHeadingMigrationChoice, confirmModalOpen,
     leakAuditState, leakAuditTargetProps, openLeakAuditInspect, closeLeakAudit,
     modeBModalOpen, setModeBModalOpen,

@@ -110,6 +110,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
   };
 });
 
+import { inspectStudioSourceFormat } from "../../../lib/tauri";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocxBodyStructureReport, StudioDraftSessionInfo } from "../../../types/studioCompare";
@@ -230,7 +231,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeRichReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId, revision: req.revision, docKey: "od:e10", ok: true, cached: false, durationMs: 8, scoped: false,
+      sessionId: req.sessionId, revision: req.revision, docKey: "od:e10", ok: true, cached: false, durationMs: 8,
       pdfPath: `C:\\ws\\draft-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
     }));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue({
@@ -470,7 +471,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     expect(container.textContent).not.toContain("合成样张");
   });
 
-  it("switches contextual specimen watermark, role highlights, >=2 numbering headings, and restores compact slot on 当前片段", async () => {
+  it("keeps the selected result independent of inspector navigation and never overlays a watermark", async () => {
     testState.isTauri = false;
     setViewportWidth(1680);
     const saved = makeNativeEntry();
@@ -484,27 +485,142 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     });
     const { container } = render(<TemplateStudioOverlay />);
 
-    // edit_saved_template opens on 全局样式 (specimen expanded with watermark & active role highlight)
+    const currentView = () => screen.getByTestId("studio-preview-specimen").getAttribute("aria-pressed");
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByTestId("studio-preview-specimen-badge").textContent).toContain("仅预览，绝不写入");
-    expect(screen.getByTestId("studio-preview-specimen-watermark").textContent).toContain("仅预览，绝不写入");
-    expect(container.querySelector("[data-block-id='studio-spec-p1']")?.getAttribute("data-studio-role-highlighted")).toBe("true");
-
-    // Select H1 -> highlights H1 in specimen; expand 多级编号与表格 -> >= 2 consecutive headings
-    fireEvent.click(within(screen.getByTestId("studio-role-row-h1")).getByRole("button", { name: /一级标题/ }));
-    expect(container.querySelector("[data-block-id='studio-spec-h1-1']")?.getAttribute("data-studio-role-highlighted")).toBe("true");
-    fireEvent.click(screen.getByTestId("studio-accordion-numbering-btn"));
-    expect(container.querySelectorAll("[data-block-id^='studio-spec-h']").length).toBeGreaterThanOrEqual(2);
-
-    // Switch to 当前片段 -> restores compact body slot and clears specimen watermark
-    fireEvent.click(screen.getByTestId("studio-tab-segment"));
-    expect(container.querySelector("[data-block-id='studio-compact-body-slot']")).not.toBeNull();
+    expect(currentView()).toBe("false");
+    expect(screen.getByTestId("studio-preview-compact").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByTestId("studio-preview-specimen-watermark")).toBeNull();
-    expect(container.textContent).not.toContain("初始内容与常用内容");
+    expect(container.querySelector("[data-block-id='studio-spec-p1']")).toBeNull();
 
-    // Switch back to 全局样式 -> automatically expands specimen watermark again
+    fireEvent.click(within(screen.getByTestId("studio-role-row-h1")).getByRole("button", { name: /一级标题/ }));
+    fireEvent.click(screen.getByTestId("studio-accordion-numbering-btn"));
+    expect(currentView()).toBe("false");
+    fireEvent.click(screen.getByTestId("studio-refresh-specimen"));
+    expect(currentView()).toBe("true");
+    expect(screen.queryByTestId("studio-preview-specimen-watermark")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("studio-tab-segment"));
+    expect(currentView()).toBe("true");
+    expect(container.textContent).not.toContain("初始内容与常用内容");
     fireEvent.click(screen.getByTestId("studio-tab-global"));
-    expect(screen.getByTestId("studio-preview-specimen-watermark").textContent).toContain("仅预览，绝不写入");
+    expect(currentView()).toBe("true");
+    fireEvent.click(screen.getByTestId("studio-preview-compact"));
+    expect(currentView()).toBe("false");
+    expect(screen.queryByTestId("studio-preview-specimen-watermark")).toBeNull();
+  });
+
+  it("protects complex stories on a fresh manual source before an installed-template audit exists", async () => {
+    setViewportWidth(1680);
+    tauriMocks.inspectDocxBodyStructure.mockResolvedValue({
+      ...makeRichReport(),
+      headerFooterScopes: [{
+        sectionIndex: 0, part: "word/header1.xml", zone: "header", headerFooterKind: "default",
+        scopeLabel: "首页", linkToPrevious: false, syncSectionIndices: [0],
+        locked: true, lockReasons: ["内含图形"],
+      }],
+    });
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
+    fireEvent.click(screen.getByTestId("studio-tab-global"));
+    fireEvent.click(screen.getByLabelText("切换页面与页眉页脚面板"));
+    const banner = await screen.findByTestId("studio-hf-lock-banner");
+    expect(banner.textContent).toContain("word/header1.xml");
+    expect(banner.textContent).toContain("内含图形");
+    expect((screen.getByLabelText("显示页眉") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByText("在 Word 中编辑")).toBeNull();
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
+  });
+
+  it("compares an exact run while editing and returns to it without assigning a style or re-reading the source", async () => {
+    setViewportWidth(1680);
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(await screen.findByTestId("studio-tree-child-2"));
+    const run = await screen.findByTestId("studio-source-format-run") as HTMLSelectElement;
+    fireEvent.change(run, { target: { value: "0" } });
+    const role = await screen.findByTestId("studio-source-format-role");
+    expect(screen.queryByTestId("studio-edit-comparison-role")).toBeNull();
+    fireEvent.change(role, { target: { value: "h2" } });
+    const reads = vi.mocked(inspectStudioSourceFormat).mock.calls.length;
+    fireEvent.click(screen.getByTestId("studio-edit-comparison-role"));
+    expect(document.activeElement).toBe(screen.getByTestId("studio-global-group-typography"));
+    expect(screen.getByTestId("studio-global-comparison").textContent).toContain("第 1 个片段");
+    expect(screen.getByTestId("studio-global-comparison").textContent).toContain("二级标题");
+    expect(screen.getByTestId("studio-compare-sizePt").textContent).toContain("22.5 磅");
+    expect(screen.getByTestId("studio-compare-sizePt").dataset.different).toBe("true");
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    expect((screen.getByTestId("studio-refresh-specimen") as HTMLButtonElement).disabled).toBe(true);
+
+    const size = screen.getByLabelText("字号") as HTMLInputElement;
+    const initial = size.value;
+    expect(initial).not.toBe("22.5");
+    fireEvent.change(size, { target: { value: "22.5" } });
+    expect(screen.getByTestId("studio-compare-sizePt").dataset.different).toBe("false");
+    fireEvent.click(screen.getByTestId("studio-reset-current-role"));
+    expect(size.value).toBe(initial);
+    await act(async () => { fireEvent.click(screen.getByLabelText("撤销")); });
+    expect(size.value).toBe("22.5");
+    fireEvent.click(screen.getByTestId("studio-return-to-source"));
+    expect(document.activeElement).toBe(screen.getByTestId("studio-source-format").parentElement);
+    expect((screen.getByTestId("studio-source-format-run") as HTMLSelectElement).value).toBe("0");
+    expect((screen.getByTestId("studio-source-format-role") as HTMLSelectElement).value).toBe("h2");
+    expect(screen.getByTestId("studio-source-format-sizePt").dataset.different).toBe("false");
+    expect(inspectStudioSourceFormat).toHaveBeenCalledTimes(reads);
+    fireEvent.click(screen.getByTestId("studio-edit-comparison-role"));
+    fireEvent.click(screen.getByTestId("studio-tree-child-3"));
+    expect(screen.queryByTestId("studio-global-comparison")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-tree-child-2"));
+    expect(screen.queryByTestId("studio-global-comparison")).toBeNull();
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
+  });
+
+  it("edits and resets only the targeted role, retains spacing units, and keeps shared native peers unchanged", async () => {
+    testState.isTauri = false;
+    const saved = makeNativeEntry();
+    saved.roleMap.h1 = saved.roleMap.body;
+    saved.profile.typography.body.lineSpacingRule = "atLeast";
+    saved.profile.typography.body.lineSpacingValue = 19.25;
+    saved.profile.typography.body.sizePt = 14.5;
+    const initial = structuredClone(saved);
+    useAppStore.setState({ dotxTemplates: [saved] });
+    useAppStore.getState().openTemplateStudio({
+      mode: "edit_library", intent: "edit_saved_template", templateId: saved.id,
+    });
+    render(<TemplateStudioOverlay />);
+    const quick = (name: string) => screen.getByTestId("studio-quick-" + name) as HTMLInputElement;
+    expect(screen.getByTestId("template-studio-inspector").textContent).toContain("共用 Word 样式「Normal」");
+    expect(quick("body-size").value).toBe("14.5");
+    expect(quick("body-spacing").value).toBe("19.25");
+    expect(quick("body-spacing").getAttribute("aria-label")).toBe("正文最小行距");
+    const headingBefore = quick("h1-font").value;
+    fireEvent.change(quick("body-font"), { target: { value: "手动指定的正文" } });
+    fireEvent.change(quick("body-size"), { target: { value: "15" } });
+    fireEvent.change(quick("body-spacing"), { target: { value: "20.75" } });
+    expect(quick("h1-font").value).toBe(headingBefore);
+    expect((screen.getByLabelText("行距模式") as HTMLSelectElement).value).toBe("atLeast");
+    expect((screen.getByLabelText("行距值") as HTMLInputElement).value).toBe("20.75");
+    fireEvent.change(quick("h1-font"), { target: { value: "手动指定的一级标题" } });
+    fireEvent.click(quick("h1-bold"));
+    expect(quick("h1-bold").checked).toBe(!initial.profile.typography.h1.bold);
+    expect((screen.getByLabelText("中文字体") as HTMLInputElement).value).toBe("手动指定的正文");
+    fireEvent.click(screen.getByTestId("studio-role-reset-body"));
+    expect(quick("body-font").value).toBe(initial.profile.typography.body.fontZh);
+    expect(quick("body-spacing").value).toBe("19.25");
+    expect(quick("body-size").value).toBe("14.5");
+    expect(quick("h1-font").value).toBe("手动指定的一级标题");
+    expect(quick("h1-bold").checked).toBe(!initial.profile.typography.h1.bold);
+    await act(async () => { fireEvent.click(screen.getByLabelText("撤销")); });
+    expect(quick("body-size").value).toBe("15");
+    expect(quick("body-spacing").value).toBe("20.75");
+    expect(quick("body-font").value).toBe("手动指定的正文");
+    expect(saved).toEqual(initial);
+    expect(tauriMocks.saveStudioTemplate).not.toHaveBeenCalled();
   });
 
   it("prioritizes real .od instances in tune_active_doc and appends 仅预览，不写入 micro-samples in-memory only when missing", async () => {

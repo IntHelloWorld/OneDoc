@@ -90,6 +90,7 @@ const tauriMocks = vi.hoisted(() => ({
   compileOdPreviewBase64: vi.fn(async () => ({ pdfBase64: "", warnings: [] })),
   renderDocxPdf: vi.fn(async () => ({
     ok: true,
+    engine: "word",
     pdfPath: "/tmp/source.pdf",
     cached: true,
     durationMs: 5,
@@ -450,7 +451,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       cached: false,
       durationMs: 12,
       pages: 2,
-      scoped: false,
+      engine: "word",
       isTruthGrade: true,
       degradedToApprox: false,
       warnings: [],
@@ -544,20 +545,20 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
   it("supports tree split, right-click merge, drag preview, manual recompile, and lossless restore across rail/Pane A/Pane B", async () => {
     let resolveDelayedRender!: (v: unknown) => void;
     tauriMocks.renderStudioDraftPdf
-      .mockResolvedValueOnce({
-        sessionId: "nle-sess-1",
-        revision: 1,
+      .mockImplementationOnce(async req => ({
+        sessionId: req.sessionId,
+        revision: req.revision,
         docKey: "od:nle-draft-1",
         ok: true,
         pdfPath: "/tmp/draft-v1.pdf",
         cached: false,
         durationMs: 10,
         pages: 2,
-        scoped: false,
+        engine: "word",
         isTruthGrade: true,
         degradedToApprox: false,
         warnings: [],
-      })
+      }))
       .mockImplementation(
         () =>
           new Promise((resolve) => {
@@ -634,20 +635,21 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       await new Promise((r) => setTimeout(r, 260));
       resolveDelayedRender?.({
         sessionId: "nle-sess-1",
-        revision: 2,
+        revision: tauriMocks.renderStudioDraftPdf.mock.calls.at(-1)?.[0].revision,
         docKey: "od:nle-draft-1",
         ok: true,
         pdfPath: "/tmp/draft-v2.pdf",
         cached: false,
         durationMs: 12,
         pages: 2,
-        scoped: false,
+        engine: "word",
         isTruthGrade: true,
         degradedToApprox: false,
         warnings: [],
       });
     });
 
+    expect(screen.getByTestId("mock-pdf-od:nle-draft-1").getAttribute("data-pdf-path")).toBe("/tmp/draft-v2.pdf");
     // Lossless restore from Pane A hatched excluded TOC and Pane B notice bar
     const paneARestore = screen.getByTestId("studio-a-restore-g-toc");
     fireEvent.click(paneARestore);

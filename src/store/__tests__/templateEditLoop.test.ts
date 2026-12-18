@@ -273,6 +273,37 @@ describe("E04-T05 template edit-copy diff transaction, new-from-template, snippe
     });
   });
 
+  it.each(["userSelectedRange", "bodyTag", "bodyPlaceholder", "styleOnly"] as const)(
+    "writes the intended initial body when a %s template has no skeleton",
+    async kind => {
+      const { useAppStore } = await import("../useAppStore");
+      const entry = mockBridge.dotxEntryV1!;
+      delete entry.skeleton;
+      entry.slotMeta = {
+        kind,
+        hasPrefix: false,
+        hasSuffix: false,
+        slotSectionIndex: 0,
+      };
+      useAppStore.setState({ workspacePath: "C:\\ws", dotxTemplates: [entry] });
+
+      await useAppStore.getState().createNewDocumentFile("工作方案.od", "od", {
+        templateId: entry.id,
+      });
+
+      const blank = { type: "paragraph", id: "p1", runs: [{ text: "" }] };
+      const expected = kind === "styleOnly"
+        ? [{ type: "title", id: "ttl1", text: "工作方案" }, blank]
+        : [blank];
+      expect(mockBridge.writeOdCalls).toHaveLength(1);
+      expect(mockBridge.writeOdCalls[0][1]).toMatchObject({
+        title: "工作方案",
+        blocks: expected,
+      });
+      expect(useAppStore.getState().document.blocks).toEqual(expected);
+    }
+  );
+
   it("executes export -> reload -> confirm upgrade transaction while preserving 100% of body blocks & filled fields", async () => {
     const { useAppStore } = await import("../useAppStore");
     const entryV1 = mockBridge.dotxEntryV1!;

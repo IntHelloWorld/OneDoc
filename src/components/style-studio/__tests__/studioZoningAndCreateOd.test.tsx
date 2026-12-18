@@ -78,7 +78,7 @@ const tauriMocks = vi.hoisted(() => ({
   listRecoveryDrafts: vi.fn(async () => []),
   checkInstalledFonts: vi.fn(async () => []),
   compileOdPreviewBase64: vi.fn(async () => ({ pdfBase64: "", warnings: [] })),
-  renderDocxPdf: vi.fn(async () => ({ ok: true, pdfPath: "/tmp/truth.pdf", cached: true, durationMs: 5, pages: 1, isTruthGrade: true, warnings: [] })),
+  renderDocxPdf: vi.fn(async () => ({ ok: true, pdfPath: "/tmp/truth.pdf", engine: "word", cached: true, durationMs: 5, pages: 1, isTruthGrade: true, warnings: [] })),
   subscribeRenderProgress: vi.fn(async () => () => {}),
   getRenderEngines: vi.fn(async () => ({
     available: true,
@@ -251,8 +251,8 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     tauriMocks.openStudioDraftSession.mockImplementation(async ({ sourceFilePath }) => ({ ...makeSessionInfo(), sourceFilePath }));
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
       sessionId: req.sessionId, revision: req.revision, docKey: "od:studio-draft-1",
-      ok: true, cached: false, durationMs: 9, scoped: false,
-      pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`, engine: "libreOffice", isTruthGrade: true, pages: 2, warnings: [],
+      ok: true, cached: false, durationMs: 9,
+      pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
       slotMeta: req.zoneSelection?.mode === "styleOnly"
         ? { kind: "styleOnly", hasPrefix: false, hasSuffix: false, slotSectionIndex: 0 }
         : { kind: "userSelectedRange", hasPrefix: true, hasSuffix: false, slotSectionIndex: 0 },
@@ -318,11 +318,18 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(tauriMocks.openStudioDraftSession.mock.calls[0][0].zoneSelection).toBeUndefined();
     expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
     expect((screen.getByTestId("studio-refresh-preview") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("studio-preview-specimen") as HTMLButtonElement).disabled).toBe(true);
     await assignBody();
     expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("studio-refresh-preview"));
     await screen.findByTestId("mock-pdf-src:studio-1");
     await screen.findByTestId("mock-pdf-od:studio-draft-1");
+
+    const request = tauriMocks.renderStudioDraftPdf.mock.calls[0][0];
+    expect(request.doc.blocks).toEqual([{ type: "paragraph", id: "studio-compact-body-slot", runs: [{ text: "" }] }]);
+    expect(request.engine).toBe("word");
+    expect(request).not.toHaveProperty("previewScope");
+    expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1);
 
     // Fields summary + disabled boundaries notice
     expect(
@@ -524,9 +531,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     const secondWriteArgs = tauriMocks.writeOdFile.mock.calls[1];
     expect(secondWriteArgs[0]).toMatch(/\(2\)\.od$/);
     const createdDoc = secondWriteArgs[1];
-    expect(createdDoc.blocks).toHaveLength(2);
-    expect(createdDoc.blocks[0].type).toBe("title");
-    expect(createdDoc.blocks[1].type).toBe("paragraph");
+    expect(createdDoc.blocks).toEqual([{ type: "paragraph", id: "p1", runs: [{ text: "" }] }]);
     expect(JSON.stringify(createdDoc.blocks)).not.toContain("引言");
     expect(secondWriteArgs[7]).toEqual(
       expect.objectContaining({

@@ -256,7 +256,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       revision: 1,
       docKey: "studio-b",
       ok: true,
-      scoped: false,
+
       pdfPath: "C:\\tmp\\b.pdf",
       cached: false,
       engine: "word",
@@ -401,7 +401,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       revision: 1,
       docKey: "studio-b",
       ok: true,
-      scoped: false,
+
       pdfPath: "C:\\tmp\\b.pdf",
       cached: false,
       engine: "word",

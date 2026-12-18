@@ -1,11 +1,10 @@
-import { cloneBlocksWithFreshIds } from "../../lib/templatePayload";
+import { buildTemplateInitialBlocks } from "../../lib/templatePayload";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { TypographyRole } from "./styleStudioHelpers";
 
 export type StudioPreviewVariant = "compact" | "specimen";
 
-export const STUDIO_PREVIEW_SPECIMEN_WATERMARK = "仅预览，绝不写入";
 export const STUDIO_MICRO_SAMPLE_BADGE = "仅预览，不写入";
 
 const SPECIMEN_HEADING_IDS_BY_LEVEL: Record<1 | 2 | 3 | 4, string> = {
@@ -15,17 +14,17 @@ const SPECIMEN_HEADING_IDS_BY_LEVEL: Record<1 | 2 | 3 | 4, string> = {
   4: "studio-spec-h4-1",
 };
 
-function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
+function buildSpecimenBlocks(): DocBlock[] {
   return [
     {
       type: "title",
       id: "studio-spec-title",
-      text: `${profile.name || "模板"} 版式样板`,
+      text: "公共图书馆服务提升方案",
     },
     {
       type: "subtitle",
       id: "studio-spec-subtitle",
-      text: "用于实时校对标题层级、正文段落、表格与页眉页脚样式",
+      text: "社区分馆试点工作报告",
     },
     {
       type: "heading",
@@ -38,7 +37,7 @@ function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
       id: "studio-spec-p1",
       runs: [
         {
-          text: `本段为正文排版示例（${profile.typography.body.fontZh} / ${profile.typography.body.fontEn}，${profile.typography.body.sizePt}pt），用于呈现行距、首行缩进与版心页边距效果。`,
+          text: "过去一年，社区分馆的周末到馆人数增长了 18%。为方便读者借阅，我们计划延长周末开放时间，在交通便利的社区试点自助借还服务，并通过 OPAC 提供馆藏查询。",
         },
       ],
     },
@@ -58,50 +57,41 @@ function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
       type: "heading",
       id: "studio-spec-h4-1",
       level: 4,
-      text: "版式还原率基线要求",
+      text: "开放时间与服务范围",
     },
     {
       type: "quote",
       id: "studio-spec-quote",
-      title: "引用与提示框示例",
-      text: "此处展示引用与提示区块的边框、底纹与缩进样式；该内容仅用于实时预览。",
+      title: "读者意见",
+      text: "周末闭馆时间如果能延后一个小时，家长就可以带孩子来参加晚间阅读活动。",
       variant: "note",
     },
     {
       type: "heading",
       id: "studio-spec-h3-2",
       level: 3,
-      text: "多级编号联动示例",
+      text: "试点分馆选择",
     },
     {
       type: "heading",
       id: "studio-spec-h4-2",
       level: 4,
-      text: "跨节样式继承细则",
+      text: "场地与人员安排",
     },
     {
       type: "heading",
       id: "studio-spec-h2-2",
       level: 2,
-      text: "实施路径与表格规范",
-    },
-    {
-      type: "paragraph",
-      id: "studio-spec-caption",
-      runs: [{ text: "表 1 模板参数与排版指标对照" }],
+      text: "实施步骤",
     },
     {
       type: "table",
       id: "studio-spec-table",
-      caption: "表 1 模板参数与排版指标对照",
-      headers: ["指标类别", "当前基线", "目标要求"],
+      caption: "表 1 分馆服务试点计划",
+      headers: ["服务项目", "试点范围", "实施时间"],
       rows: [
-        [
-          "纸张与页边距",
-          `${profile.page.size} 上${profile.page.marginTopMm}mm`,
-          `${profile.typography.body.fontZh} ${profile.typography.body.sizePt}pt`,
-        ],
-        ["样式匹配状态", "已对齐", "自动校验通过"],
+        ["延长开放时间", "城区分馆", "4 月至 6 月"],
+        ["自助借还", "社区服务点", "7 月至 9 月"],
       ],
       colWidths: [1, 1, 1],
       colAligns: ["left", "left", "left"],
@@ -115,48 +105,22 @@ function buildSpecimenBlocks(profile: StyleProfile): DocBlock[] {
   ];
 }
 
-function buildCompactPlaceholderBlocks(
-  skeletonBlocks: readonly DocBlock[],
-  hasFixedZones: boolean
-): DocBlock[] {
-  const clonedSkeleton =
-    skeletonBlocks.length > 0
-      ? cloneBlocksWithFreshIds(skeletonBlocks, "studiocompact")
-      : [];
-  const placeholder: DocBlock = {
-    type: "paragraph",
-    id: "studio-compact-body-slot",
-    runs: [
-      {
-        text: hasFixedZones
-          ? "正文区：当前模板包含原生固定区，新建文档时将在固定区之间按本规范写入正文。"
-          : "正文区：划定固定区与正文插槽后，切换至「全局样式」可展开实时排版样板。",
-      },
-    ],
-  };
-  return [...clonedSkeleton, placeholder];
-}
-
-/**
- * Builds an ephemeral in-memory `DocDocument` for template-mode Studio preview.
- * In `compact` mode (zoning / current segment), keeps the body slot compact;
- * in `specimen` mode (global styles), expands representative formatting examples.
- */
+/** Only the specimen substitutes examples for the new document's editable body. */
 export function buildStudioPreviewDocument(opts: {
   variant: StudioPreviewVariant;
   profile: StyleProfile;
   skeletonBlocks: readonly DocBlock[];
-  hasFixedZones: boolean;
+  fullTemplate: boolean;
 }): DocDocument {
-  const { variant, profile, skeletonBlocks, hasFixedZones } = opts;
-  const blocks: DocBlock[] =
-    variant === "specimen"
-      ? buildSpecimenBlocks(profile)
-      : buildCompactPlaceholderBlocks(skeletonBlocks, hasFixedZones);
+  const { variant, profile, skeletonBlocks, fullTemplate } = opts;
+  const title = profile.name.trim() || "新建文档";
+  const blocks = variant === "specimen"
+    ? buildSpecimenBlocks()
+    : buildTemplateInitialBlocks({ title, profile, fullTemplate, skeletonBlocks, purpose: "preview" });
 
   return {
     id: "studio-preview-doc",
-    title: profile.name || "模板预览",
+    title,
     styleProfileId: profile.id,
     blocks,
     updatedAt: "2026-12-07T00:00:00.000Z",
@@ -179,8 +143,7 @@ function findMatchingBlockId(
     if (
       role === "caption" &&
       ((block.type === "image" && Boolean(block.caption)) ||
-        (block.type === "table" && Boolean(block.caption)) ||
-        block.id === "studio-spec-caption")
+        (block.type === "table" && Boolean(block.caption)))
     ) {
       return block.id;
     }

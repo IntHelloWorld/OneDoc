@@ -321,12 +321,14 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
 
     let full_req_json = serde_json::to_string(&TemplateLeakAuditRequest {
         profile_override: Some(preset_gov_gbt9704()),
+        heading_numbering_mode: Some("native".into()),
         strip_metadata: Some(true),
         net_package: Some(true),
         ..empty_audit_req()
     })
     .unwrap();
     assert!(!full_req_json.contains(":null"));
+    assert!(full_req_json.contains(r#""headingNumberingMode":"native""#));
 
     let none_vals: Vec<String> = vec![
         serde_json::to_string(&empty_audit_req()).unwrap(),
@@ -659,6 +661,7 @@ fn net_odtpl_audit_excludes_body_false_positives_and_strips_metadata_on_export()
         Some(&rev_with_meta),
         Some(&saved.entry.profile),
         Some(true),
+        None,
     )
     .unwrap();
     let exported_bytes = fs::read(&out_stripped).unwrap();
@@ -666,4 +669,91 @@ fn net_odtpl_audit_excludes_body_false_positives_and_strips_metadata_on_export()
     let exported_audit = template_pkg::scan_odtpl_bytes_leak_audit(&exported_bytes, None).unwrap();
     assert!(exported_audit.doc_props_items.is_empty());
     assert!(exported_audit.custom_properties.is_empty());
+}
+
+#[test]
+fn odtpl_numbering_is_local_to_the_audited_export_even_with_profile_changes() {
+    let dir = TempTestDir::new("studio_export_numbering");
+    let library = dir.path().join("templates");
+    fs::create_dir_all(&library).unwrap();
+    let raw = build_rich_three_section_dotx(false, false, false, true);
+    let entry = import_raw_dotx_to_library(&library, &raw, &preset_gov_gbt9704(), "Numbering");
+    let load = || {
+        template_pkg::load_dotx_bytes(&library, &entry.id)
+            .unwrap()
+            .unwrap()
+    };
+    let original = load();
+    let revision = template_pkg::compute_template_revision(&original);
+    let choice = match entry
+        .double_numbering
+        .as_ref()
+        .unwrap()
+        .recommended_choice
+        .as_str()
+    {
+        "native" => "suppress",
+        _ => "native",
+    };
+    let mut adjusted = entry.profile.clone();
+    adjusted.typography.body.size_pt += 2.0;
+    for (profile, strip) in [
+        (None, false),
+        (Some(&entry.profile), false),
+        (Some(&adjusted), true),
+    ] {
+        let audit = audit_dotx_template_leak_inner(
+            &library,
+            TemplateLeakAuditRequest {
+                template_id: Some(entry.id.clone()),
+                expected_revision: Some(revision.clone()),
+                expected_shell_hash: Some(entry.shell_hash.clone()),
+                profile_override: profile.cloned(),
+                heading_numbering_mode: Some(choice.into()),
+                strip_metadata: Some(strip),
+                net_package: Some(true),
+                ..empty_audit_req()
+            },
+        )
+        .unwrap();
+        // Cancelling at this point must leave the initial revision usable.
+        assert_eq!(load(), original);
+        let out = dir.path().join("copy.odtpl");
+        export_odtpl_template_inner(
+            &library,
+            &entry.id,
+            out.to_str().unwrap(),
+            Some(&revision),
+            profile,
+            Some(strip),
+            Some(choice),
+        )
+        .unwrap();
+        let exported = fs::read(out).unwrap();
+        let (_, copy) = template_pkg::validate_managed_odtpl_bytes(&exported).unwrap();
+        assert_eq!(copy.double_numbering.unwrap().recommended_choice, choice);
+        assert_eq!(
+            copy.profile.typography.body.size_pt,
+            profile.unwrap_or(&entry.profile).typography.body.size_pt
+        );
+        assert_eq!(audit.template_revision, copy.template_revision);
+        assert_ne!(copy.template_revision.as_deref(), Some(revision.as_str()));
+        assert_eq!(load(), original);
+    }
+
+    let bad = dir.path().join("rejected.odtpl");
+    for (rev, mode) in [("stale", choice), (revision.as_str(), "none")] {
+        assert!(export_odtpl_template_inner(
+            &library,
+            &entry.id,
+            bad.to_str().unwrap(),
+            Some(rev),
+            None,
+            None,
+            Some(mode),
+        )
+        .is_err());
+        assert!(!bad.exists());
+        assert_eq!(load(), original);
+    }
 }

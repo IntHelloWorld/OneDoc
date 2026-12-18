@@ -11,11 +11,12 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::super::doc_convert::NO_CONVERSION_ENGINE_MESSAGE;
 use super::super::state::RenderServiceConfig;
 use super::super::*;
+use super::bookmarks_staging_tests::inspecting_renderer;
 use super::helpers::*;
 use crate::common::crypto::sha256_hex;
 use crate::models::{
-    OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest, StudioAnchorMapping,
-    StudioConversionDiagnostic, StudioPreviewScope, StudioZoneSelection,
+    DocBlock, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest, StudioAnchorMapping,
+    StudioConversionDiagnostic, StudioZoneSelection,
 };
 use crate::style_store::presets::preset_modern_report;
 use crate::test_support::TempTestDir;
@@ -169,9 +170,8 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
                 effective_profile: session.profile.clone(),
                 role_map: None,
                 heading_numbering_mode: None,
-                doc: None,
+                doc: sample_doc("preview", ""),
                 zone_selection: None,
-                preview_scope: None,
                 engine: None,
                 timeout_ms: Some(3_000),
             },
@@ -219,9 +219,8 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
                         ..Default::default()
                     }),
                     heading_numbering_mode: None,
-                    doc: None,
+                    doc: sample_doc("preview", ""),
                     zone_selection: Some(StudioZoneSelection::AutoCompat),
-                    preview_scope: None,
                     engine: None,
                     timeout_ms: Some(3_000),
                 },
@@ -279,9 +278,8 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
                 effective_profile: base_style,
                 role_map: None,
                 heading_numbering_mode: None,
-                doc: None,
+                doc: sample_doc("preview", ""),
                 zone_selection: Some(StudioZoneSelection::AutoCompat),
-                preview_scope: None,
                 engine: None,
                 timeout_ms: Some(3_000),
             },
@@ -452,13 +450,7 @@ async fn test_studio_dotx_content_types_normalized_without_mutating_source_and_s
     assert!(ct_s.contains("wordprocessingml.document.main+xml"));
     assert!(!ct_s.contains("wordprocessingml.template.main+xml"));
 
-    // Scoped preview compiles & returns scoped=true with scope_label.
-    let scope = StudioPreviewScope {
-        start_block_index: 0,
-        end_block_index_exclusive: 1,
-        label: "第 1 块局部预览".to_string(),
-    };
-    let scoped_res = studio_mgr
+    let preview = studio_mgr
         .render_draft_pdf(
             &render_mgr,
             RenderStudioDraftPdfRequest {
@@ -467,21 +459,18 @@ async fn test_studio_dotx_content_types_normalized_without_mutating_source_and_s
                 effective_profile: preset_modern_report(),
                 role_map: None,
                 heading_numbering_mode: None,
-                doc: None,
+                doc: sample_doc("preview", ""),
                 zone_selection: Some(StudioZoneSelection::StyleOnly),
-                preview_scope: Some(scope),
                 engine: None,
                 timeout_ms: Some(3_000),
             },
         )
         .await
         .unwrap();
-    assert!(scoped_res.ok);
-    assert!(scoped_res.scoped);
-    assert_eq!(scoped_res.scope_label.as_deref(), Some("第 1 块局部预览"));
+    assert!(preview.ok);
     assert_json_zero_nulls(
-        &serde_json::to_value(&scoped_res).unwrap(),
-        "RenderStudioDraftPdfResult(scoped)",
+        &serde_json::to_value(&preview).unwrap(),
+        "RenderStudioDraftPdfResult(whole)",
     );
 
     let sdir = studio_mgr.session_dir_of("sess-dotx").unwrap();
@@ -566,8 +555,33 @@ fn test_studio_compare_dto_zero_null_serialization() {
     assert_json_zero_nulls(&serde_json::to_value(&zone).unwrap(), "zone");
 }
 
+#[test]
+fn studio_session_rejects_missing_body_and_partial_render_requests() {
+    let mut request = serde_json::json!({
+        "sessionId": "preview",
+        "revision": 1,
+        "effectiveProfile": preset_modern_report(),
+        "zoneSelection": {"mode": "styleOnly"}
+    });
+    let parse = |raw: &Value| serde_json::from_value::<RenderStudioDraftPdfRequest>(raw.clone());
+    assert!(parse(&request).unwrap_err().to_string().contains("doc"));
+    request["doc"] = Value::Null;
+    assert!(parse(&request).is_err());
+    request["doc"] = serde_json::to_value(sample_doc("preview", "")).unwrap();
+    assert!(parse(&request).is_ok());
+    request["previewScope"] = serde_json::json!({
+        "startBlockIndex": 0,
+        "endBlockIndexExclusive": 1,
+        "label": "crop"
+    });
+    assert!(parse(&request)
+        .unwrap_err()
+        .to_string()
+        .contains("previewScope"));
+}
+
 #[tokio::test]
-async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
+async fn test_studio_dynamic_zone_selection_keeps_fixed_zones_and_discards_exemplar_toc() {
     let tmp = TempTestDir::new("onedoc_studio_dynamic_zoning");
     let app_data_dir = tmp.path().join("app-data");
     fs::create_dir_all(&app_data_dir).unwrap();
@@ -609,18 +623,12 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
     };
     fs::write(&src_docx, &docx_bytes).unwrap();
 
-    let (spawner, _stats) = ScriptedSpawner::new(vec![Behavior::Success {
-        delay_ms: 5,
-        pages: 2,
-        office_pids: vec![92_002],
-    }]);
-    let render_mgr = RenderServiceManager::with_deps(
-        Some((app_data_dir.join("render-cache"), 4 * 1024 * 1024, 32)),
-        Arc::new(SharedScriptedSpawner(spawner)),
-        word_prober(),
-        None,
-        RenderServiceConfig::default(),
-    );
+    let (render_mgr, worker_inputs) = inspecting_renderer(app_data_dir.join("render-cache"));
+    let zone = StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 2,
+        end_child_idx_exclusive: 4,
+        excluded_ranges: vec![],
+    };
     let studio_mgr = TemplateStudioSessionManager::default();
     let session = studio_mgr
         .open_session(
@@ -629,11 +637,7 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
             OpenStudioDraftSessionRequest {
                 source_file_path: src_docx.to_string_lossy().to_string(),
                 session_id: Some("sess-zoning".to_string()),
-                zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
-                    start_child_idx: 2,
-                    end_child_idx_exclusive: 4,
-                    excluded_ranges: vec![],
-                }),
+                zone_selection: Some(zone.clone()),
                 base_profile: preset_modern_report(),
                 role_map: Some(crate::models::DotxRoleMap {
                     body: Some("ManualBody".into()),
@@ -654,33 +658,99 @@ async fn test_studio_dynamic_zone_selection_filters_blocks_and_rebuilds_toc() {
         .unwrap();
     assert!(!ch1.is_prefix_fixed);
 
-    let res = studio_mgr
-        .render_draft_pdf(
-            &render_mgr,
-            RenderStudioDraftPdfRequest {
-                session_id: session.session_id.clone(),
-                revision: 1,
-                effective_profile: preset_modern_report(),
-                role_map: None,
-                heading_numbering_mode: None,
-                doc: None,
-                zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
-                    start_child_idx: 2,
-                    end_child_idx_exclusive: 4,
-                    excluded_ranges: vec![],
-                }),
-                preview_scope: None,
-                engine: None,
-                timeout_ms: Some(3_000),
-            },
-        )
-        .await
+    let (mut shell, _) = studio_mgr
+        .get_shell_for_zone(&session.session_id, Some(&zone))
         .unwrap();
-    assert!(res.ok);
-    let meta = res.slot_meta.as_ref().unwrap();
-    assert!(meta.has_prefix);
-    assert!(meta.has_suffix);
-    assert_json_zero_nulls(&serde_json::to_value(&res).unwrap(), "RenderResult(zoned)");
+    shell.prefix_xml = shell
+        .prefix_xml
+        .replace("Cover Text", "Cover Text {{client}}");
+    studio_mgr
+        .set_rewritten_shell_for_zone(&session.session_id, Some(&zone), shell)
+        .unwrap();
+
+    let mut specimen = sample_doc("specimen", "ROLE_BODY");
+    specimen.blocks.insert(
+        0,
+        DocBlock::Heading {
+            id: "h1".into(),
+            level: 1,
+            text: "ROLE_HEADING".into(),
+            num_prefix: None,
+            numbered: None,
+        },
+    );
+    for (i, mut doc) in [sample_doc("preview", ""), specimen]
+        .into_iter()
+        .enumerate()
+    {
+        doc.fields = Some([("client".into(), "Filed Client".into())].into());
+        let mut effective_profile = preset_modern_report();
+        effective_profile.typography.body.size_pt = 19.5;
+        let res = studio_mgr
+            .render_draft_pdf(
+                &render_mgr,
+                RenderStudioDraftPdfRequest {
+                    session_id: session.session_id.clone(),
+                    revision: i as u64 + 1,
+                    effective_profile,
+                    role_map: Some(crate::models::DotxRoleMap::default()),
+                    heading_numbering_mode: None,
+                    doc,
+                    zone_selection: Some(zone.clone()),
+                    engine: Some("word".into()),
+                    timeout_ms: Some(3_000),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(res.ok);
+        let meta = res.slot_meta.as_ref().unwrap();
+        assert!(meta.has_prefix);
+        assert!(meta.has_suffix);
+        assert_json_zero_nulls(&serde_json::to_value(&res).unwrap(), "RenderResult(zoned)");
+    }
+
+    let rendered = worker_inputs();
+    assert_eq!(rendered.len(), 2);
+    for xml in &rendered {
+        assert!(xml.contains("SDT Header"));
+        assert!(xml.contains("DOCPROPERTY client"), "{xml}");
+        assert!(xml.contains("Filed Client"));
+        assert!(!xml.contains("Chapter One"));
+        assert!(!xml.contains(" TOC "));
+        assert!(xml.contains(r#"<w:pgSz w:w="11906" w:h="16838"/>"#));
+    }
+    let compact = &rendered[0];
+    let slot = &compact[compact.find("Cover Text").unwrap()..compact.find("Suffix Note").unwrap()];
+    assert_eq!(slot.matches("</w:p>").count(), 2, "{slot}");
+    let blank = slot.split("</w:p>").nth(1).unwrap();
+    assert!(
+        blank
+            .split("</w:pPr>")
+            .next()
+            .unwrap()
+            .contains(r#"<w:sz w:val="39"/>"#),
+        "the empty paragraph mark uses the edited body size"
+    );
+    assert!(!slot.contains("ROLE_"));
+    assert!(!slot.contains("w:br"));
+    let specimen = &rendered[1];
+    let body = specimen
+        .split("</w:p>")
+        .find(|p| p.contains("ROLE_BODY"))
+        .unwrap();
+    assert!(body
+        .split("</w:pPr>")
+        .nth(1)
+        .unwrap()
+        .contains(r#"<w:sz w:val="39"/>"#));
+    let mut offset = 0;
+    for marker in ["Cover Text", "ROLE_HEADING", "ROLE_BODY", "Suffix Note"] {
+        offset += specimen[offset..]
+            .find(marker)
+            .expect("ordered whole-document content")
+            + marker.len();
+    }
 
     studio_mgr.stop_sync();
     render_mgr.stop_sync();

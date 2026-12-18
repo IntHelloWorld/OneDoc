@@ -249,7 +249,10 @@ export interface AppState {
     styleId: string,
     opts?: { keepOverrides?: boolean; autoRenumber?: boolean }
   ) => void;
-  applyStyleToCurrentDoc: (editedProfile: StyleProfile) => boolean;
+  applyStyleToCurrentDoc: (
+    editedProfile: StyleProfile,
+    headingNumberingMode?: "native" | "suppress"
+  ) => boolean;
   resetStyleOverride: (pointer?: string) => void;
   syncUpgradedTemplate: (
     resolutions?: Record<string, "override" | "template">
@@ -298,6 +301,7 @@ export interface AppState {
     defaultName: string;
     expectedRevision?: string;
     profileOverride?: StyleProfile;
+    headingNumberingMode?: "native" | "suppress";
     stripMetadata?: boolean;
     explicitOutputPath?: string;
   }) => Promise<string | null>;

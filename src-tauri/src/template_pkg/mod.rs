@@ -31,10 +31,7 @@ pub mod xml_meta;
 pub mod xml_sanitize;
 
 pub use body_regions::SlotExtractionRequest;
-pub use body_structure::{
-    inspect_docx_body_structure_bytes, inspect_docx_body_structure_file,
-    inspect_docx_body_structure_with_odp_bytes,
-};
+pub use body_structure::{inspect_docx_body_structure_bytes, inspect_docx_body_structure_file};
 pub use cas_lock::{
     compute_template_revision, verify_disk_template_cas, with_template_write_lock,
     TEMPLATE_CAS_CONFLICT_CODE, TEMPLATE_CAS_CONFLICT_MSG,

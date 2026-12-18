@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  buildViewportPriorityScope,
   formatExcludedSegmentNotice,
   isCompactDualViewport,
   resolveDualEngineTierStatus,
@@ -21,7 +20,7 @@ import {
 import type {
   RenderEngineKind,
   RenderEnginePreference,
-  RenderEnginesStatus,
+  DocDocument,
 } from "../../types/document";
 import type { DotxRoleMap, StyleProfile } from "../../types/style";
 import type {
@@ -29,12 +28,17 @@ import type {
   RenderStudioDraftPdfResult,
   StudioConversionDiagnostic,
   StudioDraftSessionInfo,
-  StudioPreviewScope,
   StudioZoneSelection,
 } from "../../types/studioCompare";
-import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
+import type { PdfJsSurfaceHandle, PdfSurfaceLoadState } from "../pdf/PdfJsSurface";
 
-const DRAFT_EDIT_DEBOUNCE_MS = 800;
+import { useStudioPdfFrame } from "./useStudioPdfFrame";
+import type { StudioPreviewVariant } from "./studioPreviewDoc";
+import {
+  previewError,
+  requirePreviewEngine,
+  requirePreviewPdf,
+} from "./studioPreviewRender";
 
 export type CompactAbSide = "source" | "draft";
 
@@ -59,6 +63,10 @@ export interface UseStudioDualCompareParams {
   zoneSelection?: StudioZoneSelection;
   structureReport?: DocxBodyStructureReport | null;
   fixedZoneRevision?: number;
+  previewDoc: DocDocument;
+  variant: StudioPreviewVariant;
+  renderBlocked: boolean;
+  refreshSequence?: number;
 }
 
 function toExplicitEngine(
@@ -84,22 +92,17 @@ function isOle2ConversionError(
   );
 }
 
-function buildDraftRenderSignature(params: {
-  effectiveDraft: StyleProfile;
-  roleMap?: DotxRoleMap;
-  headingNumberingMode?: string;
-  enginePrefStr?: RenderEngineKind;
-  zoneSelection?: StudioZoneSelection;
-  fixedZoneRevision?: number;
-}): string {
-  return JSON.stringify({
-    effectiveDraft: params.effectiveDraft,
-    roleMap: params.roleMap,
-    headingNumberingMode: params.headingNumberingMode,
-    enginePrefStr: params.enginePrefStr,
-    zoneSelection: params.zoneSelection,
-    fixedZoneRevision: params.fixedZoneRevision,
-  });
+interface DisplayedDraft {
+  result: RenderStudioDraftPdfResult;
+  doc: DocDocument;
+  variant: StudioPreviewVariant;
+  signature: string;
+  engine: RenderEngineKind;
+}
+
+interface SourceRender {
+  preference: RenderEnginePreference;
+  ready: Promise<RenderEngineKind | null>;
 }
 
 function scrollBothPanesOneShot(
@@ -146,30 +149,32 @@ export function useStudioDualCompare({
   zoneSelection,
   structureReport,
   fixedZoneRevision = 0,
+  previewDoc,
+  variant,
+  renderBlocked,
+  refreshSequence = 0,
 }: UseStudioDualCompareParams) {
   const [session, setSession] = useState<StudioDraftSessionInfo | null>(null);
   const [openingSession, setOpeningSession] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [enginesStatus, setEnginesStatus] =
-    useState<RenderEnginesStatus | null>(null);
-
-  const [leftPdfPath, setLeftPdfPath] = useState<string | null>(null);
-  const [leftPages, setLeftPages] = useState(0);
-  const [leftCurrentPage, setLeftCurrentPage] = useState(1);
-  const [leftLoading, setLeftLoading] = useState(false);
+  const [openNonce, setOpenNonce] = useState(0);
+  const [sourceRenderError, setSourceError] = useState<string | null>(null);
+  const left = useStudioPdfFrame<{ pdfPath: string; engine: RenderEngineKind }>();
+  const sourceError = sourceRenderError ?? left.error;
+  const sourceRenderer = left.visible?.engine ?? null;
+  const leftCurrentPage = left.currentPage;
+  const [renderingSource, setLeftLoading] = useState(false);
   const [leftLayoutMap, setLeftLayoutMap] = useState<LayoutMap | null>(null);
-  const [leftEngineResult, setLeftEngineResult] = useState<{
-    engine?: string;
-    degradedToApprox?: boolean;
-  } | null>(null);
 
-  const [rightPdfPath, setRightPdfPath] = useState<string | null>(null);
-  const [rightResult, setRightResult] =
-    useState<RenderStudioDraftPdfResult | null>(null);
-  const [rightPages, setRightPages] = useState(0);
-  const [rightCurrentPage, setRightCurrentPage] = useState(1);
-  const [rightRendering, setRightRendering] = useState(false);
-  const [rightUpdating, setRightUpdating] = useState(false);
+  const right = useStudioPdfFrame<DisplayedDraft>();
+  const displayed = right.visible;
+  const [renderingDraft, setRefreshing] = useState(false);
+  const [draftRenderError, setError] = useState<string | null>(null);
+  const error = draftRenderError ?? right.error;
+  const refreshing = renderingDraft || right.loading || right.updating;
+  const rightResult = displayed?.result ?? null;
+  const renderer = displayed?.engine ?? null;
+  const rightPdfPath = right.candidate?.result.pdfPath ?? null;
   const [rightLayoutMap, setRightLayoutMap] = useState<LayoutMap | null>(null);
   const [rightRenderNonce, setRightRenderNonce] = useState(0);
 
@@ -186,130 +191,200 @@ export function useStudioDualCompare({
   const leftSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
   const rightSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
   const pendingSourceJump = useRef<string | null>(null);
-  const activeSessionIdRef = useRef<string | null>(null);
-  const revisionSeqRef = useRef(0);
-  const completedRevisionRef = useRef(0);
-  const draftSignatureRef = useRef("");
-  const [lastRefresh, setLastRefresh] = useState("");
-  const signature = buildDraftRenderSignature({ effectiveDraft, roleMap, headingNumberingMode,
-    zoneSelection, fixedZoneRevision, enginePrefStr: toExplicitEngine(renderEnginePreference) });
-  const latestSignature = useRef(signature);
-  latestSignature.current = signature;
-  const debounceTimerRef = useRef<number | null>(null);
-  const zoneSelectionRef = useRef(zoneSelection);
-  zoneSelectionRef.current = zoneSelection;
-  const rightPdfPathRef = useRef<string | null>(null);
-  rightPdfPathRef.current = rightPdfPath;
-  const leftLayoutMapRef = useRef<LayoutMap | null>(null);
-  leftLayoutMapRef.current = leftLayoutMap;
-  const leftCurrentPageRef = useRef(leftCurrentPage);
-  leftCurrentPageRef.current = leftCurrentPage;
-  const prevZoneSigRef = useRef<string | null>(null);
+  const activeSession = useRef<StudioDraftSessionInfo | null>(null);
+  const sourceRender = useRef<SourceRender | null>(null);
+  const revisionSeq = useRef(0);
+  const openingRefresh = useRef<((opened: StudioDraftSessionInfo) => void) | null>(null);
+  const unassigned = !zoneSelection;
+  const signature = useMemo(() => JSON.stringify({
+    effectiveDraft,
+    previewDoc,
+    roleMap,
+    headingNumberingMode,
+    renderEnginePreference,
+    zoneSelection,
+    fixedZoneRevision,
+    variant,
+  }), [
+    effectiveDraft, previewDoc, roleMap, headingNumberingMode, renderEnginePreference,
+    zoneSelection, fixedZoneRevision, variant,
+  ]);
 
-  const enginePrefStr = toExplicitEngine(renderEnginePreference);
+  // A can be shared by multiple explicit B requests. Always wait for its
+  // actual renderer, including when discovery or the preference says auto.
+  function ensureSource(opened: StudioDraftSessionInfo): Promise<RenderEngineKind | null> {
+    const existing = sourceRender.current;
+    if (existing?.preference === renderEnginePreference) return existing.ready;
 
-  const clearDraftDebounce = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-  }, []);
-
-  const dispatchSingleDraftRender = useCallback(
-    async (
-      targetSession: StudioDraftSessionInfo,
-      scope: StudioPreviewScope | null,
-      keepUpdatingForBackfill = false
-    ): Promise<{ status: "rendered" | "superseded" | "error"; rev: number }> => {
-      const nextRev = ++revisionSeqRef.current;
-      const hasExistingPdf = Boolean(rightPdfPathRef.current);
-      setRightRendering(!hasExistingPdf);
-      setRightUpdating(hasExistingPdf);
-
-      let willBackfill = false;
-      try {
-        const res = await renderStudioDraftPdf({
-          sessionId: targetSession.sessionId,
-          revision: nextRev,
-          effectiveProfile: effectiveDraft,
-          roleMap,
-          headingNumberingMode,
-          zoneSelection,
-          previewScope: scope ?? undefined,
-          engine: enginePrefStr,
-        });
-
-        if (activeSessionIdRef.current !== targetSession.sessionId) {
-          return { status: "superseded", rev: nextRev };
-        }
-        if (
-          res.cancelled ||
-          res.superseded ||
-          res.revision < completedRevisionRef.current
-        ) {
-          return { status: "superseded", rev: nextRev };
-        }
-        completedRevisionRef.current = res.revision;
-        setRightResult(res);
-
-        if (res.ok && res.pdfPath) {
-          if (manual) setLastRefresh(signature);
-          rightPdfPathRef.current = res.pdfPath;
-          setRightPdfPath(res.pdfPath);
-          setRightRenderNonce((n) => n + 1);
-          if (typeof res.pages === "number" && res.pages > 0) {
-            setRightPages(res.pages);
-          }
-          if (
-            keepUpdatingForBackfill &&
-            revisionSeqRef.current === nextRev
-          ) {
-            willBackfill = true;
-          }
-          return { status: "rendered", rev: nextRev };
-        }
-        return { status: "error", rev: nextRev };
-      } catch (err) {
-        if (activeSessionIdRef.current !== targetSession.sessionId) {
-          return { status: "superseded", rev: nextRev };
-        }
-        if (nextRev >= completedRevisionRef.current) {
-          setRightResult({
-            sessionId: targetSession.sessionId,
-            revision: nextRev,
-            docKey: targetSession.draftDocKey,
-            ok: false,
-            cached: false,
-            durationMs: 0,
-            scoped: Boolean(scope),
-            degradedToApprox: true,
-            warnings: [],
-            error: String(err),
-          });
-        }
-        return { status: "error", rev: nextRev };
-      } finally {
-        if (
-          activeSessionIdRef.current === targetSession.sessionId &&
-          nextRev >= revisionSeqRef.current &&
-          !willBackfill
-        ) {
-          setRightRendering(false);
-          setRightUpdating(false);
-        }
+    const current = () => sourceRender.current?.ready === ready && activeSession.current === opened;
+    setLeftLoading(true);
+    setSourceError(null);
+    const ready: Promise<RenderEngineKind | null> = (async () => {
+      const status = await getRenderEngines();
+      if (!current()) return null;
+      requirePreviewEngine(status, renderEnginePreference);
+      const res = await renderDocxPdf({
+        docKey: opened.sourceDocKey,
+        docxPath: opened.sourceRenderPath,
+        fields: "none",
+        markup: "final",
+        engine: toExplicitEngine(renderEnginePreference),
+      });
+      if (!current()) return null;
+      const { engine, pdfPath, pages } = requirePreviewPdf(res, renderEnginePreference);
+      left.stage({ pdfPath, engine }, pages);
+      setLeftLayoutMap(null);
+      setLeftLoading(false);
+      return engine;
+    })().catch((err: unknown) => {
+      if (current()) {
+        sourceRender.current = null;
+        setSourceError(previewError(err));
+        setLeftLoading(false);
       }
-    },
-    [
-      effectiveDraft,
-      enginePrefStr,
-      headingNumberingMode,
+      return null;
+    });
+    sourceRender.current = { preference: renderEnginePreference, ready };
+    return ready;
+  }
+
+  // Capture the inputs from the action's render. Edits while waiting must
+  // neither change this request nor mark its eventual result up to date.
+  async function dispatch(opened: StudioDraftSessionInfo, requestDraft: boolean) {
+    if (activeSession.current !== opened) return;
+    const ready = ensureSource(opened);
+    if (!requestDraft || !zoneSelection || renderBlocked) return;
+    const revision = ++revisionSeq.current;
+    const current = () => activeSession.current === opened && revision === revisionSeq.current;
+    setRefreshing(true);
+    setError(null);
+    try {
+      const engine = await ready;
+      if (!engine || !current()) return;
+      const result = await renderStudioDraftPdf({
+        sessionId: opened.sessionId,
+        revision,
+        doc: previewDoc,
+        effectiveProfile: effectiveDraft,
+        roleMap,
+        headingNumberingMode,
+        zoneSelection,
+        engine,
+      });
+      if (!current()) return;
+      if (result.sessionId !== opened.sessionId || result.revision !== revision) {
+        throw new Error("预览会话或版本已失效，请重新更新预览");
+      }
+      const { pages } = requirePreviewPdf(result, engine);
+      right.stage({ result, signature, variant, doc: previewDoc, engine }, pages);
+      setRightLayoutMap(null);
+      setRightRenderNonce((n) => n + 1);
+    } catch (err) {
+      if (current()) setError(previewError(err));
+    } finally {
+      if (current()) setRefreshing(false);
+    }
+  }
+
+  function refresh() {
+    if (session) {
+      void dispatch(session, true);
+    } else if (openingSession) {
+      openingRefresh.current = (opened) => void dispatch(opened, true);
+    } else if (sourceFilePath?.trim()) {
+      setOpenNonce((n) => n + 1);
+    }
+  }
+
+  useLayoutEffect(() => {
+    let cancelled = false;
+    revisionSeq.current = 0;
+    pendingSourceJump.current = null;
+    openingRefresh.current = null;
+    onSourceSnapshot?.(null);
+    setSession(null);
+    setActiveSegment(null);
+    setExcludedSegmentNotice(null);
+    right.stage(null);
+    left.stage(null);
+    setLeftLoading(false);
+    setRefreshing(false);
+    setLeftLayoutMap(null);
+    setRightLayoutMap(null);
+    setError(null);
+    setSourceError(null);
+    setOpenError(null);
+
+    const trimmedPath = sourceFilePath?.trim();
+    if (!trimmedPath || !isTauriRuntime()) {
+      setOpeningSession(false);
+      return;
+    }
+    setOpeningSession(true);
+    void openStudioDraftSession({
+      sourceFilePath: trimmedPath,
+      baseProfile: baseProfile ?? effectiveDraft,
       roleMap,
-      zoneSelection, manual, signature,
-    ]
-  );
+      zoneSelection: manual ? undefined : zoneSelection,
+    }).then((opened) => {
+      if (cancelled) {
+        void closeStudioDraftSession(opened.sessionId).catch(console.error);
+        return;
+      }
+      activeSession.current = opened;
+      setSession(opened);
+      // Structure inspection and the A render must read the very same bytes.
+      onSourceSnapshot?.({
+        identity,
+        sourceFilePath: opened.sourceFilePath,
+        sourceRenderPath: opened.sourceRenderPath,
+      });
+      setOpeningSession(false);
+      if (openingRefresh.current) openingRefresh.current(opened);
+      else void dispatch(opened, !manual);
+      openingRefresh.current = null;
+    }).catch((err: unknown) => {
+      if (cancelled) return;
+      setOpeningSession(false);
+      setOpenError(previewError(err));
+    });
+
+    return () => {
+      cancelled = true;
+      const opened = activeSession.current;
+      activeSession.current = null;
+      sourceRender.current = null;
+      if (opened) void closeStudioDraftSession(opened.sessionId).catch(console.error);
+    };
+    // A new source owns a new session. Draft edits only change the signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceFilePath, identity, manual, onSourceSnapshot, openNonce]);
+
+  useLayoutEffect(() => {
+    if (!unassigned && !renderBlocked) return;
+    openingRefresh.current = (opened) => void dispatch(opened, false);
+    ++revisionSeq.current;
+    setRefreshing(false);
+    setError(null);
+    if (unassigned) {
+      right.stage(null);
+      setRightLayoutMap(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unassigned, renderBlocked]);
+
+  const previousRefresh = useRef(refreshSequence);
+  useEffect(() => {
+    if (previousRefresh.current === refreshSequence) return;
+    previousRefresh.current = refreshSequence;
+    refresh();
+    // View selection requests one render with the newly committed props.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSequence]);
 
   const effectiveAnchorMappings = useMemo(() => {
-    const mappings = session?.anchorMappings;
+    const ids = new Set(displayed?.doc.blocks.map((block) => block.id));
+    const mappings = session?.anchorMappings.filter((mapping) => ids.has(mapping.draftBlockId));
     if (!mappings) return undefined;
     if (!zoneSelection) return mappings;
     if (zoneSelection.mode === "styleOnly") {
@@ -327,242 +402,17 @@ export function useStudioDualCompare({
       }));
     }
     return mappings;
-  }, [session?.anchorMappings, structureReport, zoneSelection]);
-
-  const effectiveAnchorMappingsRef = useRef(effectiveAnchorMappings);
-  effectiveAnchorMappingsRef.current = effectiveAnchorMappings;
-
-  const dispatchDraftRender = useCallback(
-    async (targetSession: StudioDraftSessionInfo) => {
-      const priorityScope = manual ? null : buildViewportPriorityScope(
-        targetSession.importedDoc,
-        effectiveAnchorMappingsRef.current ?? targetSession.anchorMappings,
-        leftLayoutMapRef.current,
-        leftCurrentPageRef.current,
-        16
-      );
-      if (!priorityScope) {
-        await dispatchSingleDraftRender(targetSession, null, false);
-        return;
-      }
-      const first = await dispatchSingleDraftRender(
-        targetSession,
-        priorityScope,
-        true
-      );
-      if (
-        first.status === "rendered" &&
-        activeSessionIdRef.current === targetSession.sessionId &&
-        revisionSeqRef.current === first.rev
-      ) {
-        await dispatchSingleDraftRender(targetSession, null, false);
-      }
-    },
-    [dispatchSingleDraftRender, manual]
-  );
-
-  const dispatchDraftRenderRef = useRef(dispatchDraftRender);
-  dispatchDraftRenderRef.current = dispatchDraftRender;
-
-  useEffect(() => {
-    clearDraftDebounce();
-    activeSessionIdRef.current = null;
-    draftSignatureRef.current = "";
-    revisionSeqRef.current = 0;
-    completedRevisionRef.current = 0;
-    pendingSourceJump.current = null;
-    onSourceSnapshot?.(null);
-    setActiveSegment(null);
-    setExcludedSegmentNotice(null);
-
-    const trimmedPath = sourceFilePath?.trim() ?? "";
-    if (!trimmedPath || !isTauriRuntime()) {
-      setSession(null);
-      setLeftPdfPath(null);
-      rightPdfPathRef.current = null;
-      setRightPdfPath(null);
-      setRightResult(null);
-      setOpenError(null);
-      setRightRendering(false);
-      setRightUpdating(false);
-      return;
-    }
-
-    let cancelled = false;
-    setSession(null);
-    setLastRefresh("");
-    setLeftEngineResult(null);
-    setOpeningSession(true);
-    setOpenError(null);
-    setLeftPdfPath(null);
-    rightPdfPathRef.current = null;
-    setRightPdfPath(null);
-    setRightResult(null);
-    setLeftPages(0);
-    setRightPages(0);
-    setLeftLayoutMap(null);
-    setRightLayoutMap(null);
-    setRightRendering(false);
-    setRightUpdating(false);
-
-    const run = async () => {
-      try {
-        const engStatus = await getRenderEngines().catch(() => null);
-        if (!cancelled && engStatus) {
-          setEnginesStatus(engStatus);
-        }
-
-        if (cancelled) return;
-        const initialZone = manual ? undefined : zoneSelectionRef.current;
-        const opened = await openStudioDraftSession({
-          sourceFilePath: trimmedPath,
-          baseProfile: baseProfile ?? effectiveDraft,
-          roleMap,
-          zoneSelection: initialZone,
-        });
-        if (cancelled) {
-          void closeStudioDraftSession(opened.sessionId).catch(() => {});
-          return;
-        }
-        activeSessionIdRef.current = opened.sessionId;
-        draftSignatureRef.current = latestSignature.current;
-        setSession(opened);
-        // Structure inspection and the A render must read the very same bytes.
-        onSourceSnapshot?.({
-          identity,
-          sourceFilePath: opened.sourceFilePath,
-          sourceRenderPath: opened.sourceRenderPath,
-        });
-        setOpeningSession(false);
-
-        setLeftLoading(true);
-        const leftPromise = renderDocxPdf({
-          docKey: opened.sourceDocKey,
-          docxPath: opened.sourceRenderPath,
-          fields: "none",
-          markup: "final",
-          engine: enginePrefStr,
-        })
-          .then((leftRes) => {
-            if (cancelled) return;
-            setLeftEngineResult({
-              engine: leftRes.engine,
-              degradedToApprox: leftRes.degradedToApprox,
-            });
-            if (leftRes.ok && leftRes.pdfPath) {
-              setLeftPdfPath(leftRes.pdfPath);
-              if (typeof leftRes.pages === "number" && leftRes.pages > 0) {
-                setLeftPages(leftRes.pages);
-              }
-            }
-          })
-          .catch(() => {
-            if (!cancelled) {
-              setLeftEngineResult({ degradedToApprox: true });
-            }
-          })
-          .finally(() => {
-            if (!cancelled) setLeftLoading(false);
-          });
-
-        if (manual || !zoneSelectionRef.current) await leftPromise;
-        else await Promise.all([leftPromise, dispatchDraftRenderRef.current(opened)]);
-      } catch (err) {
-        if (!cancelled) {
-          setOpeningSession(false);
-          setOpenError(String(err));
-        }
-      }
-    };
-
-    void run();
-
-    return () => {
-      cancelled = true;
-      clearDraftDebounce();
-      draftSignatureRef.current = "";
-      const sid = activeSessionIdRef.current;
-      activeSessionIdRef.current = null;
-      if (sid) {
-        void closeStudioDraftSession(sid).catch(() => {});
-      }
-    };
-    // Open session only when sourceFilePath changes; style and zone edits coalesce below without flashing left PDF.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceFilePath, identity, manual, onSourceSnapshot]);
-
-  useEffect(() => {
-    const zoneSig = JSON.stringify(zoneSelection ?? null);
-    if (prevZoneSigRef.current === null) {
-      prevZoneSigRef.current = zoneSig;
-      return;
-    }
-    if (prevZoneSigRef.current !== zoneSig) {
-      prevZoneSigRef.current = zoneSig;
-      if (zoneSelection?.mode !== "styleOnly") {
-        setExcludedSegmentNotice(null);
-      }
-    }
-  }, [zoneSelection]);
-
-  // Coalesce-Only debounce when draft style/roleMap/numbering/zoneSelection changes (NEVER calls cancelRender).
-  useEffect(() => {
-    if (!session || activeSessionIdRef.current !== session.sessionId) return;
-    if (!zoneSelection) {
-      completedRevisionRef.current = ++revisionSeqRef.current;
-      draftSignatureRef.current = "";
-      setLastRefresh("");
-      setRightPdfPath(null);
-      setRightResult(null);
-      setRightPages(0);
-      setRightRendering(false);
-      setRightUpdating(false);
-      return;
-    }
-    if (manual) return;
-    if (draftSignatureRef.current === signature) return;
-    draftSignatureRef.current = signature;
-
-    clearDraftDebounce();
-    if (rightPdfPathRef.current) {
-      setRightUpdating(true);
-    }
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      void dispatchDraftRenderRef.current(session);
-    }, DRAFT_EDIT_DEBOUNCE_MS);
-    return () => clearDraftDebounce();
-  }, [session, signature, manual, clearDraftDebounce]);
+  }, [session?.anchorMappings, displayed?.doc, structureReport, zoneSelection]);
 
   const ole2MissingEngineError = isOle2ConversionError(openError, sourceFilePath)
     ? openError
     : null;
 
-  const engineTierStatus = useMemo(
-    () =>
-      resolveDualEngineTierStatus({
-        enginesStatus,
-        activeEngineId: rightResult?.engine ?? leftEngineResult?.engine,
-        isTruthGrade: rightResult?.isTruthGrade,
-        degradedToApprox:
-          rightResult?.degradedToApprox || leftEngineResult?.degradedToApprox,
-        ole2MissingEngineError,
-      }),
-    [
-      enginesStatus,
-      rightResult,
-      leftEngineResult,
-      ole2MissingEngineError,
-    ]
+  const engineTierStatus = resolveDualEngineTierStatus(
+    unassigned ? sourceRenderer : renderer,
+    ole2MissingEngineError
   );
-
-  // A's targeting authority must never come from a successful render of B.
-  const sourceTierStatus = useMemo(() => resolveDualEngineTierStatus({
-    enginesStatus,
-    activeEngineId: leftEngineResult?.engine,
-    degradedToApprox: leftEngineResult?.degradedToApprox,
-    ole2MissingEngineError,
-  }), [enginesStatus, leftEngineResult, ole2MissingEngineError]);
+  const sourceTierStatus = resolveDualEngineTierStatus(sourceRenderer, ole2MissingEngineError);
 
   const scrollSource = useCallback((id: string) => {
     leftSurfaceRef.current?.scrollToBlock(id, { behavior: "smooth", align: "center" });
@@ -619,7 +469,7 @@ export function useStudioDualCompare({
         anchorMappings: effectiveAnchorMappings,
         leftLayoutMap,
         rightLayoutMap,
-        importedDoc: session?.importedDoc,
+        importedDoc: displayed?.doc,
         fallbackLeftPage: leftCurrentPage,
       });
 
@@ -647,7 +497,7 @@ export function useStudioDualCompare({
       leftCurrentPage,
       leftLayoutMap,
       rightLayoutMap,
-      session?.importedDoc,
+      displayed?.doc,
     ]
   );
 
@@ -657,7 +507,7 @@ export function useStudioDualCompare({
       anchorMappings: effectiveAnchorMappings,
       leftLayoutMap,
       rightLayoutMap,
-      importedDoc: session?.importedDoc,
+      importedDoc: displayed?.doc,
       fallbackLeftPage: leftCurrentPage,
     });
 
@@ -683,7 +533,7 @@ export function useStudioDualCompare({
     leftCurrentPage,
     leftLayoutMap,
     rightLayoutMap,
-    session?.importedDoc,
+    displayed?.doc,
   ]);
 
   const handleJumpToDiagnosticAnchor = useCallback(
@@ -723,41 +573,54 @@ export function useStudioDualCompare({
     return ids.size > 0 ? Array.from(ids) : undefined;
   }, [session?.anchorMappings, structureReport?.children]);
   const rightBookmarkIds = useMemo(
-    () => session?.importedDoc.blocks.map((b) => b.id),
-    [session?.importedDoc.blocks]
+    () => right.candidate?.doc.blocks.map((b) => b.id),
+    [right.candidate?.doc.blocks]
   );
+
+  const handleLeftLoadStateChange = (state: PdfSurfaceLoadState) => {
+    if (left.onLoad(state)) sourceRender.current = null;
+  };
 
   return {
     active: Boolean(sourceFilePath?.trim()),
     sourceFilePath,
     session,
-    manual, unassigned: !zoneSelection,
-    stale: manual && signature !== lastRefresh,
-    refresh: () => {
-      if (!session || !zoneSelection || rightRendering || rightUpdating) return;
-      void dispatchDraftRender(session);
-    },
+    manual,
+    unassigned,
+    unassignedNotice: unassigned ? "尚未划分正文范围" : null,
+    stale: !unassigned && Boolean(
+      error || sourceError || renderBlocked || signature !== displayed?.signature
+    ),
+    refresh,
+    refreshing,
+    error,
+    sourceError,
+    sourceRenderer,
+    renderer,
+    displayedVariant: displayed?.variant ?? null,
     openingSession,
     openError,
     engineTierStatus,
     sourceTierStatus,
-    leftPdfPath,
-    leftPages,
-    setLeftPages,
+    leftPdfPath: left.candidate?.pdfPath ?? null,
+    leftPages: left.pages,
+    setLeftPages: left.onPages,
     leftCurrentPage,
-    setLeftCurrentPage,
-    leftLoading,
+    setLeftCurrentPage: left.setCurrentPage,
+    leftLoading: renderingSource || left.loading || left.updating,
+    handleLeftLoadStateChange,
     leftLayoutMap,
     setLeftLayoutMap,
     leftBookmarkIds,
     rightPdfPath,
     rightResult,
-    rightPages,
-    setRightPages,
-    rightCurrentPage,
-    setRightCurrentPage,
-    rightRendering,
-    rightUpdating,
+    rightPages: right.pages,
+    setRightPages: right.onPages,
+    rightCurrentPage: right.currentPage,
+    setRightCurrentPage: right.setCurrentPage,
+    handleRightLoadStateChange: right.onLoad,
+    rightRendering: refreshing && !rightPdfPath,
+    rightUpdating: refreshing && Boolean(rightPdfPath),
     rightLayoutMap,
     setRightLayoutMap,
     rightBookmarkIds,

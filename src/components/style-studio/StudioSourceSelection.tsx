@@ -4,10 +4,11 @@ import type { HfSectionScope, StyleProfile } from "../../types/style";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import type { StudioZoningController } from "./useStudioZoning";
 import { containsChild } from "./studioRangeRules";
-import { StudioSourceFormatCard } from "./StudioSourceFormatCard";
+import { StudioSourceFormatCard, type EditComparedRole } from "./StudioSourceFormatCard";
 
 interface Props {
   sessionId: string;
+  onEditRole?: EditComparedRole;
   zoning: StudioZoningController;
   section: StudioHeaderFooterSectionSummary | null;
   draft: StyleProfile;
@@ -37,8 +38,8 @@ function storyLabel(scope: HfSectionScope) {
 }
 
 function SourceStorySelection({
-  scopes, sessionId, draft,
-}: Pick<Props, "sessionId" | "draft"> & { scopes: HfSectionScope[] }) {
+  scopes, sessionId, draft, onEditRole,
+}: Pick<Props, "sessionId" | "draft" | "onEditRole"> & { scopes: HfSectionScope[] }) {
   const [choice, setChoice] = useState("");
   if (!scopes.length) {
     return (
@@ -71,6 +72,7 @@ function SourceStorySelection({
           sessionId={sessionId}
           target={storyTarget(selected)}
           draft={draft}
+          onEditRole={onEditRole}
           contextLabel={storyLabel(selected)}
         />
       )}
@@ -79,7 +81,7 @@ function SourceStorySelection({
 }
 
 /** The authored shell can prune or renumber sections. Always use the source scopes here. */
-export function StudioSourceSelection({ sessionId, zoning, section, draft }: Props) {
+export function StudioSourceSelection({ sessionId, zoning, section, draft, onEditRole }: Props) {
   const { report, selectedChildIdx } = zoning;
   if (!report) return null;
   if (section) {
@@ -92,6 +94,7 @@ export function StudioSourceSelection({ sessionId, zoning, section, draft }: Pro
         scopes={scopes}
         sessionId={sessionId}
         draft={draft}
+        onEditRole={onEditRole}
       />
     );
   }
@@ -101,6 +104,7 @@ export function StudioSourceSelection({ sessionId, zoning, section, draft }: Pro
       sessionId={sessionId}
       target={{ kind: "body", childIdx: selectedChildIdx }}
       draft={draft}
+      onEditRole={onEditRole}
       contextLabel={sourceZoneLabel(zoning, selectedChildIdx)}
     />
   );

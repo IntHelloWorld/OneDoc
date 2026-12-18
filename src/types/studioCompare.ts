@@ -12,12 +12,6 @@ import type {
 
 export type { BodyChildRange, StudioZoneSelection } from "./style";
 
-export interface StudioPreviewScope {
-  startBlockIndex: number;
-  endBlockIndexExclusive: number;
-  label: string;
-}
-
 export interface StudioConversionDiagnostic {
   code: string;
   severity: string;
@@ -70,9 +64,8 @@ export interface RenderStudioDraftPdfRequest {
   effectiveProfile: StyleProfile;
   roleMap?: DotxRoleMap;
   headingNumberingMode?: string;
-  doc?: DocDocument;
+  doc: DocDocument;
   zoneSelection?: StudioZoneSelection;
-  previewScope?: StudioPreviewScope;
   engine?: string;
   timeoutMs?: number;
 }
@@ -84,7 +77,6 @@ export interface RenderStudioDraftPdfResult {
   ok: boolean;
   cached: boolean;
   durationMs: number;
-  scoped: boolean;
   pdfPath?: string;
   engine?: string;
   engineVersion?: string;
@@ -94,7 +86,6 @@ export interface RenderStudioDraftPdfResult {
   superseded?: boolean;
   degradedToApprox?: boolean;
   needsUserOpenInWord?: boolean;
-  scopeLabel?: string;
   warnings: string[];
   slotMeta?: TemplateSlotMeta;
   error?: string;

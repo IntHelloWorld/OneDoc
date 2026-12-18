@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Write};
 
 use quick_xml::events::Event;
@@ -14,9 +13,8 @@ use crate::docx_compiler::{
     FieldOutputMode, NativeShellCompileOptions, SharedStyleConflictStrategy, TemplateBakeRequest,
 };
 use crate::models::{
-    BodyChildRange, DocBlock, DocDocument, DotxMetadata, DotxRoleMap, DoubleNumberingReport,
-    StudioAnchorMapping, StudioPreviewScope, StudioZoneSelection, StyleProfile, TemplateSlotMeta,
-    TextRun,
+    DocDocument, DotxMetadata, DotxRoleMap, DoubleNumberingReport, StudioZoneSelection,
+    StyleProfile, TemplateSlotMeta,
 };
 use crate::template_pkg::{
     sanitize_source_word_bytes_with_mode, SanitizedDotxShell, SlotExtractionRequest,
@@ -188,28 +186,6 @@ pub(crate) fn count_top_level_prefix_items(prefix_xml: &str) -> usize {
     count
 }
 
-pub(crate) fn build_scoped_preview_doc(
-    doc: &DocDocument,
-    scope: Option<&StudioPreviewScope>,
-) -> Result<(DocDocument, bool, Option<String>), String> {
-    let Some(s) = scope else {
-        return Ok((doc.clone(), false, None));
-    };
-    if s.start_block_index >= s.end_block_index_exclusive {
-        return Err("局部快速预览块范围无效：起始索引必须小于结束索引".to_string());
-    }
-    if doc.blocks.is_empty() {
-        return Ok((doc.clone(), true, Some(s.label.clone())));
-    }
-    let start = s.start_block_index.min(doc.blocks.len().saturating_sub(1));
-    let end = s
-        .end_block_index_exclusive
-        .clamp(start.saturating_add(1), doc.blocks.len());
-    let mut out = doc.clone();
-    out.blocks = doc.blocks[start..end].to_vec();
-    Ok((out, true, Some(s.label.clone())))
-}
-
 pub(crate) fn parse_validated_numbering_mode(raw: Option<&str>) -> Result<Option<String>, String> {
     let Some(mode) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -221,149 +197,9 @@ pub(crate) fn parse_validated_numbering_mode(raw: Option<&str>) -> Result<Option
     }
 }
 
-pub(crate) fn block_id_of(block: &DocBlock) -> &str {
-    match block {
-        DocBlock::Title { id, .. }
-        | DocBlock::Subtitle { id, .. }
-        | DocBlock::Heading { id, .. }
-        | DocBlock::Paragraph { id, .. }
-        | DocBlock::Quote { id, .. }
-        | DocBlock::CodeBlock { id, .. }
-        | DocBlock::List { id, .. }
-        | DocBlock::Table { id, .. }
-        | DocBlock::Divider { id, .. }
-        | DocBlock::PageBreak { id }
-        | DocBlock::Image { id, .. }
-        | DocBlock::Toc { id, .. }
-        | DocBlock::SectionBreak { id, .. } => id,
-    }
-}
-
-pub(crate) fn filter_studio_doc_for_zone(
-    fallback_doc: &DocDocument,
-    anchor_mappings: &[StudioAnchorMapping],
-    child_odp_indices: &[Option<usize>],
-    toc_ranges: &[BodyChildRange],
-    zone_selection: Option<&StudioZoneSelection>,
-) -> DocDocument {
-    let Some(StudioZoneSelection::UserTopLevelRange {
-        start_child_idx,
-        end_child_idx_exclusive,
-        excluded_ranges,
-    }) = zone_selection
-    else {
-        return fallback_doc.clone();
-    };
-    if child_odp_indices.is_empty() {
-        return fallback_doc.clone();
-    }
-    let start = (*start_child_idx).min(child_odp_indices.len());
-    let end = (*end_child_idx_exclusive).min(child_odp_indices.len());
-    if start >= end {
-        return fallback_doc.clone();
-    }
-
-    let is_excluded_child = |idx: usize| -> bool {
-        excluded_ranges
-            .iter()
-            .any(|r| idx >= r.start_child_idx && idx < r.end_child_idx_exclusive)
-    };
-    let selected_odps: HashSet<usize> = (start..end)
-        .filter(|&idx| !is_excluded_child(idx))
-        .filter_map(|idx| child_odp_indices[idx])
-        .collect();
-
-    let mut block_to_odps: HashMap<&str, Vec<usize>> = HashMap::new();
-    for m in anchor_mappings {
-        block_to_odps
-            .entry(m.draft_block_id.as_str())
-            .or_default()
-            .push(m.source_top_level_index);
-    }
-
-    let mut filtered_blocks: Vec<DocBlock> = fallback_doc
-        .blocks
-        .iter()
-        .filter(|b| {
-            let bid = block_id_of(b);
-            block_to_odps
-                .get(bid)
-                .is_some_and(|odps| odps.iter().any(|o| selected_odps.contains(o)))
-        })
-        .cloned()
-        .collect();
-
-    let included_toc_odp = toc_ranges
-        .iter()
-        .filter(|r| {
-            r.start_child_idx >= start
-                && r.end_child_idx_exclusive <= end
-                && !excluded_ranges.iter().any(|ex| {
-                    ex.start_child_idx < r.end_child_idx_exclusive
-                        && r.start_child_idx < ex.end_child_idx_exclusive
-                })
-        })
-        .map(|r| {
-            child_odp_indices[r.start_child_idx..r.end_child_idx_exclusive]
-                .iter()
-                .flatten()
-                .copied()
-                .min()
-                .or_else(|| {
-                    child_odp_indices[r.end_child_idx_exclusive..end]
-                        .iter()
-                        .flatten()
-                        .copied()
-                        .min()
-                })
-                .unwrap_or(usize::MAX)
-        })
-        .min();
-
-    if let Some(toc_min_odp) = included_toc_odp {
-        if !filtered_blocks
-            .iter()
-            .any(|b| matches!(b, DocBlock::Toc { .. }))
-        {
-            let insert_pos = filtered_blocks
-                .iter()
-                .position(|b| {
-                    block_to_odps
-                        .get(block_id_of(b))
-                        .and_then(|v| v.iter().copied().min())
-                        .is_some_and(|min_o| min_o >= toc_min_odp)
-                })
-                .unwrap_or(filtered_blocks.len());
-            filtered_blocks.insert(
-                insert_pos,
-                DocBlock::Toc {
-                    id: "toc-slot".to_string(),
-                    title: Some("目录".to_string()),
-                    max_level: Some(3),
-                },
-            );
-        }
-    }
-
-    if filtered_blocks.is_empty() {
-        filtered_blocks.push(DocBlock::Paragraph {
-            id: "slot-empty".to_string(),
-            runs: vec![TextRun::plain("")],
-            indent: None,
-            align: None,
-        });
-    }
-
-    let mut out = fallback_doc.clone();
-    out.blocks = filtered_blocks;
-    out
-}
-
 pub(crate) struct CompiledStudioDraftOutput {
     pub(crate) bytes: Vec<u8>,
     pub(crate) warnings: Vec<String>,
-    pub(crate) scoped: bool,
-    pub(crate) scope_label: Option<String>,
     pub(crate) slot_meta: TemplateSlotMeta,
 }
 
@@ -379,7 +215,6 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     heading_numbering_mode: Option<&str>,
     doc: &DocDocument,
     zone_selection: Option<&StudioZoneSelection>,
-    preview_scope: Option<&StudioPreviewScope>,
     override_shell: Option<SanitizedDotxShell>,
 ) -> Result<CompiledStudioDraftOutput, String> {
     let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
@@ -421,8 +256,7 @@ pub(crate) fn compile_studio_draft_docx_bytes(
         snippets: None,
     });
 
-    let (scoped_doc, scoped, scope_label) = build_scoped_preview_doc(doc, preview_scope)?;
-    let doc_fields = scoped_doc.fields.as_ref().filter(|m| !m.is_empty());
+    let doc_fields = doc.fields.as_ref().filter(|m| !m.is_empty());
     let compile_opts = NativeShellCompileOptions {
         heading_numbering_override: heading_numbering_mode,
         field_values: doc_fields,
@@ -432,7 +266,7 @@ pub(crate) fn compile_studio_draft_docx_bytes(
         field_cache_hints: None,
     };
     let compiled = compile_docx_with_sanitized_shell_and_options(
-        &scoped_doc,
+        doc,
         effective_profile,
         &shell,
         None,
@@ -443,8 +277,6 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     Ok(CompiledStudioDraftOutput {
         bytes: compiled,
         warnings: outcome.warnings,
-        scoped,
-        scope_label,
         slot_meta: shell.slot_meta,
     })
 }

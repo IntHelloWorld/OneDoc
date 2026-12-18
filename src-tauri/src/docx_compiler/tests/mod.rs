@@ -5,4 +5,5 @@ mod helpers;
 mod native_shell_tests;
 mod ooxml_core_tests;
 mod slot_assembly_tests;
+mod styles_patch_tests;
 mod toc_hints_tests;

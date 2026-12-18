@@ -92,6 +92,8 @@ pub struct TemplateLeakAuditRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_override: Option<StyleProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_numbering_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_metadata: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net_package: Option<bool>,

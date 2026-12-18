@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   COMPACT_SINGLE_PANE_WIDTH_PX,
-  buildViewportPriorityScope,
   formatExcludedSegmentNotice,
   isCompactDualViewport,
   resolveDualEngineTierStatus,
   resolveSegmentAlignmentTarget,
 } from "../dualCompareSync";
-import type { DocDocument } from "../../../types/document";
 import type { LayoutMap } from "../layoutMap";
 
 function makeLayoutMap(
@@ -115,102 +113,14 @@ describe("dualCompareSync", () => {
     });
   });
 
-  it("builds viewport-priority scope only for large documents (> 32 blocks)", () => {
-    const smallDoc: DocDocument = {
-      id: "doc-small",
-      title: "Small",
-      styleProfileId: "gov-gbt9704",
-      updatedAt: "",
-      blocks: Array.from({ length: 32 }, (_, i) => ({
-        id: `b-${i}`,
-        type: "paragraph" as const,
-        runs: [{ text: `P ${i}` }],
-      })),
-    };
-    expect(buildViewportPriorityScope(smallDoc, [], null, 1, 16)).toBeNull();
-
-    const largeDoc: DocDocument = {
-      ...smallDoc,
-      id: "doc-large",
-      blocks: Array.from({ length: 60 }, (_, i) => ({
-        id: `b-${i}`,
-        type: "paragraph" as const,
-        runs: [{ text: `P ${i}` }],
-      })),
-    };
-    const leftMap = makeLayoutMap(
-      [
-        { blockId: "src_p1", page: 1 },
-        { blockId: "src_p4", page: 4 },
-      ],
-      6
-    );
-    const anchors = [
-      {
-        sourceAnchorId: "src_p1",
-        draftBlockId: "b-2",
-        blockType: "paragraph",
-        sourceTopLevelIndex: 1,
-        isPrefixFixed: false,
-      },
-      {
-        sourceAnchorId: "src_p4",
-        draftBlockId: "b-36",
-        blockType: "paragraph",
-        sourceTopLevelIndex: 4,
-        isPrefixFixed: false,
-      },
-    ];
-    const scope = buildViewportPriorityScope(largeDoc, anchors, leftMap, 4, 16);
-    expect(scope).not.toBeNull();
-    expect(scope?.startBlockIndex).toBe(28);
-    expect(scope?.endBlockIndexExclusive).toBe(44);
-  });
-
-  it("classifies 3-tier rendering engines plus OLE2 missing-engine prompt", () => {
-    expect(
-      resolveDualEngineTierStatus({
-        enginesStatus: {
-          available: true,
-          engines: [],
-          truthPreviewSupported: true,
-          circuitBroken: false,
-        },
-        activeEngineId: "word",
-        isTruthGrade: true,
-      }).tier
-    ).toBe("word_truth");
-
-    expect(
-      resolveDualEngineTierStatus({
-        enginesStatus: {
-          available: true,
-          engines: [],
-          truthPreviewSupported: false,
-          circuitBroken: false,
-        },
-        activeEngineId: "libreoffice",
-        isTruthGrade: false,
-      }).tier
-    ).toBe("libreoffice_approx");
-
-    expect(
-      resolveDualEngineTierStatus({
-        enginesStatus: {
-          available: false,
-          engines: [],
-          truthPreviewSupported: false,
-          circuitBroken: false,
-          fallbackHint: "无可用引擎",
-        },
-      }).tier
-    ).toBe("html_approx");
-
-    expect(
-      resolveDualEngineTierStatus({
-        enginesStatus: null,
-        ole2MissingEngineError: "请另存为 .docx",
-      }).tier
-    ).toBe("ole2_needs_docx");
+  it("only identifies verified renderers and marks missing PDFs unavailable", () => {
+    expect(resolveDualEngineTierStatus("word").tier).toBe("word_truth");
+    expect(resolveDualEngineTierStatus("wps").badgeLabel).toContain("WPS");
+    expect(resolveDualEngineTierStatus("libreOffice").tier).toBe("libreoffice_approx");
+    expect(resolveDualEngineTierStatus(null)).toMatchObject({
+      tier: "unavailable",
+      isTruthGrade: false,
+    });
+    expect(resolveDualEngineTierStatus(null, "请另存为 .docx").tier).toBe("ole2_needs_docx");
   });
 });

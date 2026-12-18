@@ -10,6 +10,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const testState = vi.hoisted(() => ({
@@ -74,6 +75,7 @@ const tauriMocks = vi.hoisted(() => ({
   compileOdPreviewBase64: vi.fn(async () => ({ pdfBase64: "", warnings: [] })),
   renderDocxPdf: vi.fn(async () => ({
     ok: true,
+    engine: "word",
     pdfPath: "/tmp/truth.pdf",
     cached: true,
     durationMs: 5,
@@ -339,7 +341,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       durationMs: 12,
       pages: 1,
       isTruthGrade: true,
-      scoped: false,
+      engine: "word",
       warnings: [],
     }));
 
@@ -458,6 +460,42 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     fireEvent.click(screen.getByTestId("studio-refresh-preview"));
     await waitFor(() => expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1));
 
+    const first = tauriMocks.renderStudioDraftPdf.mock.calls[0][0];
+    expect(first.doc.blocks.map((b: { type: string }) => b.type)).toEqual(["paragraph"]);
+    expect(first.doc.blocks[0].runs).toEqual([{ text: "" }]);
+    const pane = screen.getByTestId("studio-compare-right-draft");
+    const pdf = await within(pane).findByTestId("mock-pdf-studio-draft:sess-fields-ui");
+    fireEvent.click(screen.getByTestId("studio-tab-global"));
+    fireEvent.change(screen.getByTestId("studio-quick-body-size"), { target: { value: "15" } });
+    fireEvent.click(screen.getByTestId("studio-quick-body-bold"));
+    fireEvent.click(screen.getByTestId("studio-tab-segment"));
+    fireEvent.click(screen.getByTestId("studio-tab-global"));
+    expect(within(pane).getByText("待更新")).toBeTruthy();
+    expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1);
+    tauriMocks.renderStudioDraftPdf.mockRejectedValueOnce(new Error("Word 临时不可用"));
+    fireEvent.click(screen.getByTestId("studio-refresh-specimen"));
+    expect(await within(pane).findByText(/Word 临时不可用/)).toBeTruthy();
+    expect(within(pane).getByText("仍显示上次的新建效果")).toBeTruthy();
+    expect(pdf.getAttribute("data-pdf-path")).toBe("C:/tmp/draft-v1.pdf");
+    expect(pdf.isConnected).toBe(true);
+    fireEvent.click(within(pane).getByRole("button", { name: "重试预览" }));
+    await waitFor(() => expect(within(pane).queryByText("待更新")).toBeNull());
+    expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(3);
+    const sample = tauriMocks.renderStudioDraftPdf.mock.calls[1][0];
+    const retry = tauriMocks.renderStudioDraftPdf.mock.calls[2][0];
+    expect(retry.revision).toBeGreaterThan(sample.revision);
+    expect(retry.doc).toEqual(sample.doc);
+    expect(retry.zoneSelection).toEqual(first.zoneSelection);
+    expect(retry.sessionId).toBe(first.sessionId);
+    expect(retry.effectiveProfile.typography.body.sizePt).toBe(15);
+    expect(retry.doc.blocks).toContainEqual(expect.objectContaining({ type: "heading" }));
+    expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.renderDocxPdf).toHaveBeenCalledTimes(1);
+    expect(within(pane).queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("studio-preview-specimen").getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("studio-tab-fields"));
+    await screen.findByTestId("studio-fixed-zone-fields-panel");
     // Open Leak Audit modal via More menu -> must forward sessionId to inspect rewritten shell
     fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
     fireEvent.click(screen.getByTestId("studio-more-leak-audit"));

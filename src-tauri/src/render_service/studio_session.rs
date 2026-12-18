@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 use super::studio_session_compile::{
-    compile_studio_draft_docx_bytes, count_top_level_prefix_items, filter_studio_doc_for_zone,
+    compile_studio_draft_docx_bytes, count_top_level_prefix_items,
     normalize_dotx_content_types_in_memory, parse_validated_numbering_mode,
 };
 use super::transport::RenderSourceInput;
@@ -13,13 +13,12 @@ use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode, RenderServiceM
 use crate::common::fs_io::atomic_write;
 use crate::docx_inspector::inspect_docx_conversion_losses;
 use crate::models::{
-    BodyChildRange, DocDocument, DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest,
-    RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, StudioAnchorMapping,
-    StudioDraftSessionInfo, StudioZoneSelection, StyleProfile,
+    DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
+    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StudioZoneSelection, StyleProfile,
 };
 use crate::template_pkg::{
-    inspect_docx_body_structure_with_odp_bytes, sanitize_source_word_bytes_with_mode,
-    SanitizedDotxShell, SlotExtractionRequest, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
+    inspect_docx_body_structure_bytes, sanitize_source_word_bytes_with_mode, SanitizedDotxShell,
+    SlotExtractionRequest, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
 };
 
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
@@ -37,10 +36,6 @@ struct StudioSessionEntry {
     base_profile: StyleProfile,
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
-    default_doc: DocDocument,
-    anchor_mappings: Vec<StudioAnchorMapping>,
-    child_odp_indices: Vec<Option<usize>>,
-    toc_ranges: Vec<BodyChildRange>,
     fixed_zone_override: Option<SessionFixedZoneOverride>,
     highest_revision: u64,
     completed_revision: u64,
@@ -124,8 +119,6 @@ fn stale_revision_result(
     session_id: &str,
     revision: u64,
     doc_key: String,
-    scoped: bool,
-    scope_label: Option<String>,
 ) -> RenderStudioDraftPdfResult {
     RenderStudioDraftPdfResult {
         session_id: session_id.to_string(),
@@ -134,7 +127,6 @@ fn stale_revision_result(
         ok: false,
         cached: false,
         duration_ms: 0,
-        scoped,
         pdf_path: None,
         engine: None,
         engine_version: None,
@@ -144,7 +136,6 @@ fn stale_revision_result(
         superseded: Some(true),
         degraded_to_approx: None,
         needs_user_open_in_word: None,
-        scope_label,
         warnings: Vec::new(),
         slot_meta: None,
         error: Some("草稿预览请求已被更新的修订覆盖 (stale revision)".to_string()),
@@ -264,10 +255,7 @@ impl TemplateStudioSessionManager {
             }
         };
 
-        let (body_structure, child_odp_indices) =
-            inspect_docx_body_structure_with_odp_bytes(&normalized_bytes)?;
-        let toc_ranges: Vec<BodyChildRange> =
-            body_structure.toc_notices.iter().map(|n| n.range).collect();
+        let body_structure = inspect_docx_body_structure_bytes(&normalized_bytes)?;
 
         // The user's path may be replaced at any time. Conversion diagnostics,
         // structure inspection and PDF A must all read the bytes retained for B
@@ -324,10 +312,6 @@ impl TemplateStudioSessionManager {
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
-                    default_doc: loss_report.doc.clone(),
-                    anchor_mappings: loss_report.anchor_mappings.clone(),
-                    child_odp_indices,
-                    toc_ranges,
                     fixed_zone_override: None,
                     highest_revision: 0,
                     completed_revision: 0,
@@ -442,10 +426,6 @@ impl TemplateStudioSessionManager {
             base_profile,
             base_role_map,
             double_numbering,
-            fallback_doc,
-            anchor_mappings,
-            child_odp_indices,
-            toc_ranges,
             override_shell,
             should_cancel_engine_switch,
         ) = {
@@ -456,13 +436,10 @@ impl TemplateStudioSessionManager {
                 .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
 
             if request.revision <= entry.highest_revision {
-                let scope_label = request.preview_scope.as_ref().map(|s| s.label.clone());
                 return Ok(stale_revision_result(
                     &session_id,
                     request.revision,
                     draft_doc_key,
-                    request.preview_scope.is_some(),
-                    scope_label,
                 ));
             }
             let prev_revision = entry.highest_revision;
@@ -480,10 +457,6 @@ impl TemplateStudioSessionManager {
                 entry.base_profile.clone(),
                 entry.base_role_map.clone(),
                 entry.double_numbering.clone(),
-                entry.default_doc.clone(),
-                entry.anchor_mappings.clone(),
-                entry.child_odp_indices.clone(),
-                entry.toc_ranges.clone(),
                 matched_override,
                 engine_switched,
             )
@@ -495,22 +468,11 @@ impl TemplateStudioSessionManager {
             render_mgr.cancel_render(&draft_doc_key, None);
         }
 
-        let target_doc = match request.doc {
-            Some(explicit) => explicit,
-            None => filter_studio_doc_for_zone(
-                &fallback_doc,
-                &anchor_mappings,
-                &child_odp_indices,
-                &toc_ranges,
-                request.zone_selection.as_ref(),
-            ),
-        };
         let compiled_out = {
             let sid = session_id.clone();
             let eff_profile = request.effective_profile.clone();
             let role_ov = request.role_map.clone();
             let zone = request.zone_selection.clone();
-            let scope = request.preview_scope.clone();
             tokio::task::spawn_blocking(move || {
                 compile_studio_draft_docx_bytes(
                     &source_bytes,
@@ -521,9 +483,8 @@ impl TemplateStudioSessionManager {
                     &eff_profile,
                     role_ov.as_ref(),
                     heading_mode.as_deref(),
-                    &target_doc,
+                    &request.doc,
                     zone.as_ref(),
-                    scope.as_ref(),
                     override_shell,
                 )
             })
@@ -532,8 +493,6 @@ impl TemplateStudioSessionManager {
         };
         let compiled_bytes = compiled_out.bytes;
         let compile_warnings = compiled_out.warnings;
-        let scoped = compiled_out.scoped;
-        let scope_label = compiled_out.scope_label;
         let slot_meta = compiled_out.slot_meta;
 
         let stale_before_enqueue = {
@@ -548,8 +507,6 @@ impl TemplateStudioSessionManager {
                 &session_id,
                 request.revision,
                 draft_doc_key,
-                scoped,
-                scope_label,
             ));
         }
 
@@ -592,8 +549,6 @@ impl TemplateStudioSessionManager {
                 &session_id,
                 request.revision,
                 draft_doc_key,
-                scoped,
-                scope_label,
             ));
         }
 
@@ -604,7 +559,6 @@ impl TemplateStudioSessionManager {
             ok: raw_res.ok,
             cached: raw_res.cached,
             duration_ms: raw_res.duration_ms,
-            scoped,
             pdf_path: raw_res.pdf_path,
             engine: raw_res.engine.map(|e| e.id_str().to_string()),
             engine_version: raw_res.engine_version,
@@ -614,7 +568,6 @@ impl TemplateStudioSessionManager {
             superseded: raw_res.superseded,
             degraded_to_approx: raw_res.degraded_to_approx,
             needs_user_open_in_word: raw_res.needs_user_open_in_word,
-            scope_label,
             warnings: compile_warnings,
             slot_meta: Some(slot_meta),
             error: raw_res.error,

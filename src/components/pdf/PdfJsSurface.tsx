@@ -399,7 +399,8 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
           let extractedOpts = initialOpts;
           let resolvedLayout = await initialLayoutPromise;
           if (cancelled || loadGenRef.current !== gen) {
-            clearSlotDocument(targetSlot);
+            // A newer load may have reused this slot while we awaited layout.
+            if (targetSlot.pdfDocument === pdfDoc) clearSlotDocument(targetSlot);
             return;
           }
 
@@ -417,7 +418,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
               buildLayoutExtractOpts(nextOpts.blockIds, nextOpts.external)
             ).catch(() => null);
             if (cancelled || loadGenRef.current !== gen) {
-              clearSlotDocument(targetSlot);
+              if (targetSlot.pdfDocument === pdfDoc) clearSlotDocument(targetSlot);
               return;
             }
             extractedOpts = nextOpts;
@@ -463,10 +464,12 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
           callbacksRef.current.onFirstVisualReady?.();
 
           if (useStandby && prevSlot && prevSlot !== targetSlot) {
+            const previousDoc = prevSlot.pdfDocument;
             requestAnimationFrame(() => {
               if (
                 loadGenRef.current === gen &&
-                activeSlotRef.current !== prevActiveIdx
+                activeSlotRef.current !== prevActiveIdx &&
+                prevSlot.pdfDocument === previousDoc
               ) {
                 clearSlotDocument(prevSlot);
               }

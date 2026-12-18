@@ -43,17 +43,14 @@ function cleanRenderStudioDraftRequest(
     sessionId: request.sessionId,
     revision: request.revision,
     effectiveProfile: request.effectiveProfile,
+    doc: request.doc,
   };
   if (request.roleMap !== undefined) clean.roleMap = request.roleMap;
   if (request.headingNumberingMode !== undefined) {
     clean.headingNumberingMode = request.headingNumberingMode;
   }
-  if (request.doc !== undefined) clean.doc = request.doc;
   if (request.zoneSelection !== undefined) {
     clean.zoneSelection = request.zoneSelection;
-  }
-  if (request.previewScope !== undefined) {
-    clean.previewScope = request.previewScope;
   }
   if (request.engine !== undefined) clean.engine = request.engine;
   if (request.timeoutMs !== undefined) clean.timeoutMs = request.timeoutMs;

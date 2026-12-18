@@ -31,6 +31,7 @@ pub async fn write_od_file(
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
     native_template_revision: Option<String>,
+    native_heading_numbering_mode: Option<String>,
 ) -> Result<OdSaveResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
@@ -56,6 +57,7 @@ pub async fn write_od_file(
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
             native_template_revision.as_deref(),
+            native_heading_numbering_mode.as_deref(),
             Some(target_path),
             src_od.as_deref(),
             false,
@@ -85,6 +87,7 @@ pub async fn create_od_file(
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
     native_template_revision: Option<String>,
+    native_heading_numbering_mode: Option<String>,
 ) -> Result<OdSaveResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
@@ -106,6 +109,7 @@ pub async fn create_od_file(
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
             native_template_revision.as_deref(),
+            native_heading_numbering_mode.as_deref(),
             Some(target_path),
             None,
             true,

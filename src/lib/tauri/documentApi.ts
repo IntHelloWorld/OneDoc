@@ -25,6 +25,7 @@ export async function writeOdFile(
     nativeTemplateId?: string;
     nativeShellHash?: string;
     nativeTemplateRevision?: string;
+    nativeHeadingNumberingMode?: "native" | "suppress";
   }
 ): Promise<OdSaveResult> {
   const nativeExtra = {
@@ -36,6 +37,9 @@ export async function writeOdFile(
       : {}),
     ...(opts?.nativeTemplateRevision !== undefined
       ? { nativeTemplateRevision: opts.nativeTemplateRevision }
+      : {}),
+    ...(opts?.nativeHeadingNumberingMode !== undefined
+      ? { nativeHeadingNumberingMode: opts.nativeHeadingNumberingMode }
       : {}),
   };
   if (opts?.createNew) {

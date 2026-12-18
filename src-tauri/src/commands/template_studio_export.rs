@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::style::app_templates_dir;
+use super::style::{app_templates_dir, with_document_numbering};
 use super::template_studio::helpers::{
     bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, empty_builtin_audit_report,
     read_source_file_for_audit, resolve_od_lookup_id,
@@ -36,16 +36,24 @@ fn resolve_builtin_profile(
         .ok_or_else(|| "导出该内置预置模板需提供完整 StyleProfile 参数".to_string())
 }
 
+fn with_export_numbering(bytes: Vec<u8>, mode: Option<&str>) -> Result<Vec<u8>, String> {
+    match mode {
+        Some(choice) => with_document_numbering(bytes, choice),
+        None => Ok(bytes),
+    }
+}
+
 pub(crate) fn build_net_odtpl_bytes_for_export(
     templates_dir: &Path,
     template_id: &str,
     expected_revision: Option<&str>,
     profile_override: Option<&StyleProfile>,
     strip_metadata: bool,
+    heading_numbering_mode: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let valid_id = template_pkg::validate_template_id(template_id.trim())?;
 
-    let mut bytes = if style_store::is_builtin_style_id(valid_id) {
+    let bytes = if style_store::is_builtin_style_id(valid_id) {
         let profile = resolve_builtin_profile(valid_id, profile_override)?;
         let seed = docx_compiler::build_builtin_shell_seed(&profile)?;
         template_pkg::build_builtin_dotx_from_parts(seed, "builtin_preset", None)?
@@ -87,6 +95,9 @@ pub(crate) fn build_net_odtpl_bytes_for_export(
         }
     };
 
+    // Audit and export operate on the same in-memory copy. Keep the library
+    // revision intact even when the profile itself needs no new bake.
+    let mut bytes = with_export_numbering(bytes, heading_numbering_mode)?;
     if strip_metadata {
         bytes = template_pkg::strip_odtpl_doc_props_metadata(&bytes)?;
     }
@@ -123,7 +134,7 @@ fn build_net_odtpl_bytes_from_shell(
         None => fallback_profile.clone(),
     };
 
-    let (mut net_bytes, _, _) = bake_sanitized_shell_to_dotx(
+    let (net_bytes, _, _) = bake_sanitized_shell_to_dotx(
         shell,
         &target_id,
         &profile,
@@ -139,6 +150,8 @@ fn build_net_odtpl_bytes_from_shell(
         SharedStyleConflictStrategy::SplitDerived,
     )?;
 
+    let mut net_bytes =
+        with_export_numbering(net_bytes, request.heading_numbering_mode.as_deref())?;
     let strip_metadata = request.strip_metadata.unwrap_or(false);
     if strip_metadata {
         net_bytes = template_pkg::strip_odtpl_doc_props_metadata(&net_bytes)?;
@@ -211,6 +224,10 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let net_package = request.net_package.unwrap_or(false);
+    let heading_numbering_mode = request.heading_numbering_mode.as_deref();
+    if heading_numbering_mode.is_some() && !net_package {
+        return Err("仅在审查导出的 .odtpl 文件时可指定标题编号模式".into());
+    }
     let strip_metadata = request.strip_metadata.unwrap_or(false);
 
     let source = match (override_shell, source_file) {
@@ -261,6 +278,7 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
                 request.expected_revision.as_deref(),
                 request.profile_override.as_ref(),
                 strip_metadata,
+                heading_numbering_mode,
             )?;
             return template_pkg::scan_odtpl_bytes_leak_audit(
                 &net_bytes,
@@ -308,6 +326,7 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
     )?;
 
     if let Some(bytes) = resolved_bytes {
+        let bytes = with_export_numbering(bytes, heading_numbering_mode)?;
         return audit_dotx_bytes_with_doc_props(
             &bytes,
             lookup_id,
@@ -325,6 +344,7 @@ pub(crate) fn audit_dotx_template_leak_with_override_inner(
                     request.expected_revision.as_deref(),
                     request.profile_override.as_ref(),
                     strip_metadata,
+                    heading_numbering_mode,
                 )?;
                 return template_pkg::scan_odtpl_bytes_leak_audit(
                     &net_bytes,
@@ -392,6 +412,7 @@ pub(crate) fn export_odtpl_template_inner(
     expected_revision: Option<&str>,
     profile_override: Option<&StyleProfile>,
     strip_metadata: Option<bool>,
+    heading_numbering_mode: Option<&str>,
 ) -> Result<String, String> {
     let trimmed_out = output_path.trim();
     if trimmed_out.is_empty() {
@@ -403,6 +424,7 @@ pub(crate) fn export_odtpl_template_inner(
         expected_revision,
         profile_override,
         strip_metadata.unwrap_or(false),
+        heading_numbering_mode,
     )?;
     atomic_write(Path::new(trimmed_out), &bytes)?;
     Ok(trimmed_out.to_string())
@@ -416,6 +438,7 @@ pub async fn export_odtpl_template(
     expected_revision: Option<String>,
     profile_override: Option<StyleProfile>,
     strip_metadata: Option<bool>,
+    heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
@@ -426,6 +449,7 @@ pub async fn export_odtpl_template(
             expected_revision.as_deref(),
             profile_override.as_ref(),
             strip_metadata,
+            heading_numbering_mode.as_deref(),
         )
     })
     .await

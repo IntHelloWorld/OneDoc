@@ -22,6 +22,7 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 ### 1.2 Container Metadata & IPC Payloads
 
 - **`OdManifest` (`manifest.json`):** `format` (`"onedoc-document"`), `schemaVersion` (`1`), `docId`, `title`, `templateId`, `templateName`, `templateHash` (64 lowercase hex chars from `compute_style_hash`), and `updatedAt` (ISO-8601 UTC).
+- **Document-specific heading numbering.** After resolving and verifying the pinned native template, `write_od_file` and `create_od_file` can apply `nativeHeadingNumberingMode` (`native` or `suppress`) to the embedded `template.dotx` metadata. An unchanged choice preserves the resolved bytes. Reading the document restores its own numbering preference independently of the installed library. This uses the existing template metadata format.
 - **`OdPackagePayload` (returned by `read_od_file`):** `path`, `manifest`, `document`, `docXml`, `templateSnapshot`, `docOverrides`, `assets` (`Record<string, dataUri>`), optional `nativeTemplate?: DotxTemplateEntry` (parsed metadata when `template.dotx` is embedded; raw `.dotx` bytes stay on disk), `warnings`, and `error?`. If `doc.xml` has syntax errors, `read_od_file` MUST preserve the file and return `document.blocks = []`, `error = Some(err)`, and the raw `docXml` so the frontend can switch to XML source mode for recovery.
 - **`OdSaveResult` (returned by `write_od_file` / `create_od_file`):** `path`, `manifest`, `docXml`, `document`, `assets`, `assetsWritten`, `assetsRemoved`, and `warnings`.
 

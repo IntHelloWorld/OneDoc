@@ -42,6 +42,24 @@ import { storeEvents } from "./storeEvents";
 
 export type FileSaveActions = Pick<AppState, "saveActiveFile">;
 
+function nativeSaveOptions(
+  state: AppState,
+  templateId: string
+): Parameters<typeof writeOdFile>[7] {
+  const active = state.activeNativeTemplate;
+  if (active?.id !== templateId) {
+    return state.pendingClearDotxOnSave ? { nativeTemplateId: "" } : undefined;
+  }
+  const choice = active.doubleNumbering?.recommendedChoice;
+  return {
+    nativeTemplateId: active.id,
+    nativeShellHash: active.shellHash,
+    ...(choice === "native" || choice === "suppress"
+      ? { nativeHeadingNumberingMode: choice }
+      : {}),
+  };
+}
+
 export function createFileSaveActions(
   set: StoreSet,
   get: StoreGet,
@@ -151,16 +169,7 @@ export function createFileSaveActions(
             const writeAssets = canUpgrade ? beforeWrite.odAssets : initialAssets;
 
             try {
-              const activeNative = beforeWrite.activeNativeTemplate;
-              const writeOpts =
-                activeNative && activeNative.id === writeTemplate.id
-                  ? {
-                      nativeTemplateId: activeNative.id,
-                      nativeShellHash: activeNative.shellHash,
-                    }
-                  : beforeWrite.pendingClearDotxOnSave
-                  ? { nativeTemplateId: "" }
-                  : undefined;
+              const writeOpts = nativeSaveOptions(canUpgrade ? beforeWrite : afterPick, writeTemplate.id);
               const saved = await writeOdFile(
                 savePath,
                 writeDoc,
@@ -378,16 +387,7 @@ export function createFileSaveActions(
             initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
 
           try {
-            const activeNative = beforeWrite.activeNativeTemplate;
-            const writeOpts =
-              activeNative && activeNative.id === writeTemplate.id
-                ? {
-                    nativeTemplateId: activeNative.id,
-                    nativeShellHash: activeNative.shellHash,
-                  }
-                : beforeWrite.pendingClearDotxOnSave
-                ? { nativeTemplateId: "" }
-                : undefined;
+            const writeOpts = nativeSaveOptions(canUpgrade ? beforeWrite : stateAtStart, writeTemplate.id);
             const saved = await writeOdFile(
               targetPath,
               writeDoc,

@@ -414,7 +414,8 @@ describe("Wave 5B RTL component verification (preview/ & style-studio/)", () => 
     fireEvent.change(select, { target: { value: "atLeast" } });
 
     expect(select.value).toBe("atLeast");
-    expect(screen.getByDisplayValue("20")).toBeTruthy();
+    expect((screen.getByLabelText("行距值") as HTMLInputElement).value).toBe("20");
+    expect((screen.getByTestId("studio-quick-body-spacing") as HTMLInputElement).value).toBe("20");
 
     fireEvent.click(screen.getByRole("button", { name: "仅应用到本文档" }));
     expect(useAppStore.getState().effectiveStyle.typography.body.lineSpacingRule).toBe(

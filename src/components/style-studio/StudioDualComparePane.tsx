@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
-  RefreshCw,
   Crosshair,
   Loader2,
   RotateCcw,
@@ -12,18 +11,15 @@ import { PdfJsSurface, type PdfZoomMode, type PdfTargetAnchorMeta } from "../pdf
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
 import { buildSourceTargets, resolveSourceHit } from "./studioSourceGeometry";
 import { StudioSourceZoningOverlay } from "./StudioSourceZoningOverlay";
-import { resolveSpecimenTargetBlockId } from "./studioPreviewDoc";
-import type { TypographyRole } from "./styleStudioHelpers";
+import { StudioPreviewControls, type StudioPreviewChoice } from "./StudioPreviewControls";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { StudioZoningController } from "./useStudioZoning";
 
 export interface StudioDualComparePaneProps {
   compare: ReturnType<typeof useStudioDualCompare>;
   zoning?: StudioZoningController;
-  specimenWatermark?: string | null;
-  activeRole?: TypographyRole;
-  numberingFocused?: boolean;
-  isGlobalTab?: boolean;
+  choice?: StudioPreviewChoice;
+  highlightedBlockId?: string | null;
   onSelectTargetAnchor?: (anchorId: string, meta: PdfTargetAnchorMeta) => void;
 }
 
@@ -43,7 +39,7 @@ function ViewerFooter({ side, compare, zoom, setZoom }: {
   const source = side === "A";
   const pages = source ? compare.leftPages : compare.unassigned || compare.rightPdfPath ? compare.rightPages : 0;
   const page = source ? compare.leftCurrentPage : compare.rightCurrentPage;
-  const engine = source ? compare.sourceTierStatus : compare.engineTierStatus;
+  const engine = source || compare.unassigned ? compare.sourceTierStatus : compare.engineTierStatus;
   return (
     <footer className="flex h-10 shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 text-[11px] text-slate-600">
       <span data-testid={source ? "studio-a-page-counter" : "studio-b-page-counter"} className="whitespace-nowrap tabular-nums">
@@ -75,10 +71,8 @@ function ViewerFooter({ side, compare, zoom, setZoom }: {
 export function StudioDualComparePane({
   compare,
   zoning,
-  specimenWatermark = null,
-  activeRole = "body",
-  numberingFocused = false,
-  isGlobalTab = false,
+  choice,
+  highlightedBlockId,
   onSelectTargetAnchor,
 }: StudioDualComparePaneProps) {
   const { session, engineTierStatus } = compare;
@@ -140,26 +134,12 @@ export function StudioDualComparePane({
   };
 
   useEffect(() => {
-    if (compare.manual || !isGlobalTab || !session?.importedDoc.blocks.length) return;
-    const targetId = resolveSpecimenTargetBlockId(
-      session.importedDoc.blocks,
-      activeRole,
-      numberingFocused
-    );
-    if (targetId) {
-      compare.rightSurfaceRef.current?.scrollToBlock(targetId, {
-        behavior: "smooth",
-        align: "center",
+    if (compare.displayedVariant === "specimen" && highlightedBlockId && !compare.stale) {
+      compare.rightSurfaceRef.current?.scrollToBlock(highlightedBlockId, {
+        behavior: "smooth", align: "center",
       });
     }
-  }, [
-    isGlobalTab,
-    compare.manual,
-    activeRole,
-    numberingFocused,
-    session?.importedDoc.blocks,
-    compare.rightSurfaceRef,
-  ]);
+  }, [compare.displayedVariant, compare.stale, compare.rightSurfaceRef, highlightedBlockId]);
 
   const [leftZoom, setLeftZoom] = useState<PdfZoomMode>("page-width");
   const [rightZoom, setRightZoom] = useState<PdfZoomMode>("page-width");
@@ -226,6 +206,7 @@ export function StudioDualComparePane({
         >
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
           <span>{compare.openError}</span>
+          <button type="button" onClick={compare.refresh} className="shrink-0 underline">重试打开</button>
         </div>
       )}
 
@@ -254,6 +235,14 @@ export function StudioDualComparePane({
           convertedFromLegacy={session.convertedFromLegacy}
           onJumpToAnchor={compare.handleJumpToDiagnosticAnchor}
         />
+      )}
+
+      {compare.sourceError && (
+        <div role="alert" className="flex items-center gap-2 bg-red-50 px-3 py-1.5 text-xs text-red-700">
+          <span className="max-h-20 overflow-auto break-words">参考范文预览失败，{compare.sourceError}</span>
+          <button type="button" disabled={compare.leftLoading} onClick={compare.refresh}
+            className="shrink-0 underline">重试参考范文</button>
+        </div>
       )}
 
       {/* Independent Free-Scrolling Side-by-Side or Compact A/B Viewports */}
@@ -328,6 +317,7 @@ export function StudioDualComparePane({
                   layoutMapBlockIds={compare.leftBookmarkIds}
                   onActiveScrollContainerChange={setContainer}
                   onSelectTargetAnchor={zoning || onSelectTargetAnchor ? handleSourceClick : undefined}
+                  onLoadStateChange={compare.handleLeftLoadStateChange}
                   onLayoutMapChange={compare.setLeftLayoutMap}
                   onPagesCountChange={compare.setLeftPages}
                   onCurrentPageChange={compare.setLeftCurrentPage}
@@ -338,7 +328,7 @@ export function StudioDualComparePane({
                     ? "范文无法在此环境转换为 PDF，请参考上方提示"
                     : compare.leftLoading
                       ? "正在生成参考范文 PDF..."
-                      : "未生成范文 PDF，当前环境使用近似文本预览"}
+                      : "未生成参考范文 PDF"}
                 </div>
               )}
               {showZones && showLeftPane && targets && canRenderSourceZoningOverlay && zoning ? (
@@ -359,48 +349,15 @@ export function StudioDualComparePane({
             style={showRightPane ? undefined : { display: "none" }}
             className="flex-1 min-w-0 min-h-0 flex flex-col bg-white overflow-hidden"
           >
-            {/* Pane B Header */}
-            <div className="px-4 h-12 border-b border-slate-200 bg-white flex items-center justify-between gap-2 text-[13px] shrink-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-4 h-4 rounded bg-[#2563EB] text-white font-mono text-[10.5px] font-semibold flex items-center justify-center shrink-0">
-                  B
-                </span>
-                <span className="font-semibold text-[#0F172A] truncate">
-                  模板预览
-                </span>
-                {compare.rightUpdating && (
-                  <span
-                    data-testid="studio-b-updating-indicator"
-                    className="inline-flex items-center gap-1 text-[10.5px] text-[#2563EB] shrink-0"
-                  >
-                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />
-                    <span>正在更新</span>
-                  </span>
-                )}
-              </div>
-              {compare.manual || context ? (
-                <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span role="status" className="truncate text-slate-500">
-                    {context ? "范文对照，请先选择正文" : compare.stale ? "待更新" : ""}
-                  </span>
-                  <button type="button" data-testid="studio-refresh-preview"
-                    disabled={context || !session || compare.rightRendering || compare.rightUpdating}
-                    onClick={compare.refresh}
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-blue-700 hover:bg-blue-50 disabled:text-slate-400">
-                    <RefreshCw className="h-3.5 w-3.5" />更新预览
-                  </button>
-                </div>
-              ) : specimenWatermark ? (
-                <span
-                  data-testid="studio-b-specimen-watermark"
-                  className="text-[10.5px] text-[#64748B] shrink-0 whitespace-nowrap"
-                >
-                  {specimenWatermark}
-                </span>
-              ) : null}
-            </div>
+            <StudioPreviewControls choice={choice} side="B" result={compare}
+              notice={compare.unassignedNotice} disabled={context || !session} />
 
-            {/* Option 1: Static On-Demand Excluded Segment Notice OUTSIDE & ABOVE PDF container */}
+            {!context && compare.rightResult?.warnings.length ? (
+              <details className="max-h-28 shrink-0 overflow-auto border-b border-amber-100 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                <summary className="cursor-pointer">排版提示（{compare.rightResult.warnings.length}）</summary>
+                {compare.rightResult.warnings.map((warning, i) => <p key={i} className="break-words">{warning}</p>)}
+              </details>
+            ) : null}
             {compare.excludedSegmentNotice && (!zoning || activeExcluded) && (
               <div className="px-3 py-1 bg-[#F8FAFC] border-b border-[rgba(15,23,42,0.08)] flex items-center justify-between gap-2 shrink-0">
                 <div
@@ -439,17 +396,16 @@ export function StudioDualComparePane({
                   scaleMode={rightZoom}
                   externalLayoutMap={false}
                   layoutMapBlockIds={context ? undefined : compare.rightBookmarkIds}
+                  onLoadStateChange={context ? undefined : compare.handleRightLoadStateChange}
                   onLayoutMapChange={compare.setRightLayoutMap}
                   onPagesCountChange={compare.setRightPages}
                   onCurrentPageChange={compare.setRightCurrentPage}
                 />
               ) : (
                 <div className="h-full flex items-center justify-center text-xs text-[#64748B] px-4 text-center">
-                  {compare.rightResult?.error
-                    ? `模板预览已降级：${compare.rightResult.error}`
-                    : compare.rightRendering
+                  {compare.rightRendering
                       ? "正在编译模板排版..."
-                      : context ? "等待参考范文" : compare.manual ? "点击「更新预览」查看模板效果" : "暂无模板预览 PDF"}
+                      : context ? "等待参考范文" : compare.error ? "暂无模板预览 PDF" : "点击「更新预览」查看模板效果"}
                 </div>
               )}
             </div>

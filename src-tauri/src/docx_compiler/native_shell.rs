@@ -14,9 +14,9 @@ use super::ooxml_patch::{
 };
 use super::sections::{SectionConfig, SectionHeaderFooterRefs};
 use super::slot_plan::build_slot_assembly_plan;
-use super::style_builder::build_styles_xml;
-use super::styles_patch::{
-    append_styles_xml_entries, default_toc_style_ids, patch_styles_xml_diff, plan_native_toc_styles,
+use super::styles_patch::{append_styles_xml_entries, plan_native_toc_styles};
+use super::template_bake::{
+    prepare_native_styles, SharedStyleConflictStrategy, TemplateBakeRequest,
 };
 use crate::common::crypto::sha256_hex;
 use crate::common::xml::escape_xml_attr;
@@ -361,6 +361,19 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         .to_string();
     let suppress_heading_roles = has_native_dn && heading_numbering_mode == "suppress";
 
+    // A saved shell can have conflicting role overrides without a Studio save.
+    // Resolve them for this output alone, leaving the library and its map intact.
+    let (working_styles, role_map, _) = prepare_native_styles(
+        shell,
+        &TemplateBakeRequest {
+            base_profile: snapshot,
+            effective_profile: effective_style,
+            role_map: &role_map,
+            conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
+        },
+        suppress_heading_roles,
+    )?;
+
     let mut xml_blobs: Vec<&str> = vec![
         &transformed.prefix_xml,
         &transformed.suffix_xml,
@@ -387,29 +400,23 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     )?;
 
     let has_toc_block = doc.blocks.iter().any(|b| matches!(b, DocBlock::Toc { .. }));
-    let toc_plan = if let Some(ref raw_styles) = shell.styles_xml {
-        Some(plan_native_toc_styles(
-            raw_styles,
-            role_map.body.as_deref(),
-            &effective_style.typography.body,
-            has_toc_block,
-        )?)
-    } else {
-        None
-    };
-    let toc_style_ids = toc_plan
-        .as_ref()
-        .map(|p| p.style_ids.clone())
-        .unwrap_or_else(default_toc_style_ids);
-
+    let toc_plan = plan_native_toc_styles(
+        &working_styles,
+        role_map.body.as_deref(),
+        &effective_style.typography.body,
+        has_toc_block,
+    )?;
     let ctx = StyleRefContext {
-        role_map: role_map.clone(),
-        heading_numbering_mode,
+        role_map,
+        native_heading_styles: super::body_emitter::native_heading_styles(
+            &heading_numbering_mode,
+            meta_opt.and_then(|m| m.double_numbering.as_ref()),
+        ),
         suppress_heading_roles,
         base_doc_pr_id: id_scan.safe_next_object_id(),
         list_bullet_num_id: merged_num.bullet_num_id,
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
-        toc_style_ids,
+        toc_style_ids: toc_plan.style_ids,
     };
 
     let (body, mut ledger) = emit_body_fragment_with_mode(
@@ -438,27 +445,10 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());
 
-    // Styles XML (diff-patched only for modified mapped roles; injects missing TOC1..TOC4 only when has_toc)
-    let styles_bytes = if let Some(ref raw_styles) = shell.styles_xml {
-        let patched = patch_styles_xml_diff(
-            raw_styles,
-            &role_map,
-            snapshot,
-            effective_style,
-            suppress_heading_roles,
-        )?;
-        let with_toc = if body.has_toc {
-            if let Some(ref plan) = toc_plan {
-                append_styles_xml_entries(&patched, &plan.missing_styles_xml)?
-            } else {
-                patched
-            }
-        } else {
-            patched
-        };
-        with_toc.into_bytes()
+    let styles_bytes = if body.has_toc {
+        append_styles_xml_entries(&working_styles, &toc_plan.missing_styles_xml)?.into_bytes()
     } else {
-        build_styles_xml(effective_style)?
+        working_styles.into_bytes()
     };
     entries.insert("word/styles.xml".to_string(), (styles_bytes, compression));
     overrides.insert("/word/styles.xml".to_string(), CT_STYLES.to_string());

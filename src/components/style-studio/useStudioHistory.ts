@@ -150,7 +150,12 @@ export function useStudioHistory(
     }
     if (target) {
       studio.restoreStyleSnapshot(target.style);
-      zoning.restoreSnapshot(target.zoning);
+      // Selection is local to the inspector. Style-only undo must not clear
+      // its exact source run. Restored snapshots reuse immutable segment arrays.
+      if (target.zoning.segments !== current.zoning.segments ||
+          target.zoning.styleOnly !== current.zoning.styleOnly) {
+        zoning.restoreSnapshot(target.zoning);
+      }
       setTimeline({
         ...timeline,
         present: target,

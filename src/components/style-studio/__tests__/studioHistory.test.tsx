@@ -37,6 +37,7 @@ function useExample({ identity, loaded }: { identity: string; loaded: boolean })
   const source = createInitialZoningState(loaded ? report : null);
   const state = { ...source, ...authored };
   const outer = useRef(false);
+  const zoneRestores = useRef(0);
   const history = useStudioHistory(identity, {
     styleSnapshot: style,
     isDirtyDraft: style !== base,
@@ -48,11 +49,14 @@ function useExample({ identity, loaded }: { identity: string; loaded: boolean })
     report: source.report,
     zoneSelection: deriveZoneSelection(state),
     snapshot: { segments: state.segments, styleOnly: state.styleOnly },
-    restoreSnapshot: setAuthored,
+    restoreSnapshot: snapshot => {
+      zoneRestores.current++;
+      setAuthored(snapshot);
+    },
     resetToUnassigned: () => setAuthored(undefined),
   }, { applying: false, reloadView: async () => {} }, identity, () => {});
   return {
-    ...history, style, setStyle, zone: deriveZoneSelection(state), segments: state.segments,
+    ...history, style, setStyle, zoneRestores, zone: deriveZoneSelection(state), segments: state.segments,
     select: (startChildIdx: number) => {
       const next = applyBodyRangeDirect(source, { startChildIdx, endChildIdxExclusive: 4 });
       if (!next.ok) throw Error("Invalid fixture range");
@@ -82,6 +86,23 @@ describe("Studio draft history", () => {
     fireEvent.keyDown(window, { ctrlKey: true, key: "y" });
     expect(result.current.style).toBe(adjusted);
     expect(result.current.canRedo).toBe(false);
+    expect(replay).not.toHaveBeenCalled();
+  });
+
+  it("preserves the selected source through style undo and redo, including after restoring a range", () => {
+    const { result } = renderHook(useExample, { initialProps });
+    act(() => result.current.select(1));
+    act(() => result.current.setStyle(adjusted));
+    act(() => result.current.select(2));
+    act(() => result.current.undo());
+    expect(result.current.zoneRestores.current).toBe(1);
+    act(() => result.current.undo());
+    expect(result.current.style).toBe(base);
+    act(() => result.current.redo());
+    expect(result.current.style).toBe(adjusted);
+    expect(result.current.zoneRestores.current).toBe(1);
+    act(() => result.current.redo());
+    expect(result.current.zoneRestores.current).toBe(2);
     expect(replay).not.toHaveBeenCalled();
   });
 

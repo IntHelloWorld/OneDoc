@@ -174,7 +174,7 @@ export function StudioOverlayModals({
           if (studio.pendingDeliveryGate) {
             void studio.resolvePendingDeliveryGate(mode);
           } else {
-            void studio.markDoubleNumberingResolved(mode, id);
+            void studio.resolveImportedNumbering(id, mode);
           }
         }}
       />

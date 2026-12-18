@@ -1,5 +1,6 @@
 import type { DocBlock } from "../types/document";
 import type {
+  StyleProfile,
   TemplateFieldDef,
   TemplateFieldModification,
   TemplateFieldSchemaDiff,
@@ -7,6 +8,7 @@ import type {
   TemplateSnippet,
 } from "../types/style";
 import { assertNever } from "./assertNever";
+import { normalizeBlocksAgainstProfile } from "./odxml/normalizer";
 
 export const SUPPORTED_SKELETON_VERSION = 1;
 export const MAX_TEMPLATE_SNIPPETS = 64;
@@ -167,6 +169,35 @@ export function cloneBlocksWithFreshIds(
   seedPrefix = "tplblk"
 ): DocBlock[] {
   return blocks.map((b) => cloneBlockWithId(b, nextFreshBlockId(seedPrefix)));
+}
+
+/** The editable body is shared by Studio and new documents. The native shell owns fixed content. */
+export function buildTemplateInitialBlocks(opts: {
+  title: string;
+  profile: StyleProfile;
+  fullTemplate: boolean;
+  skeletonBlocks: readonly DocBlock[];
+  purpose: "create" | "preview";
+}): DocBlock[] {
+  const preview = opts.purpose === "preview";
+  const blocks: DocBlock[] = [];
+  if (opts.skeletonBlocks.length > 0) {
+    // A preview must keep its identity across re-renders. Each saved document gets fresh IDs.
+    opts.skeletonBlocks.forEach((block, index) => {
+      const id = preview ? `studio-skeleton-${index}` : nextFreshBlockId("skel");
+      blocks.push(cloneBlockWithId(block, id));
+    });
+  } else {
+    if (!opts.fullTemplate) {
+      blocks.push({ type: "title", id: "ttl1", text: opts.title });
+    }
+    blocks.push({
+      type: "paragraph",
+      id: preview ? "studio-compact-body-slot" : "p1",
+      runs: [{ text: "" }],
+    });
+  }
+  return normalizeBlocksAgainstProfile(blocks, opts.profile, { migrateLegacyNum: true }).blocks;
 }
 
 /**

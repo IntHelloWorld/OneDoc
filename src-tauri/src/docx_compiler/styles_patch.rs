@@ -1,10 +1,12 @@
+mod attributes;
+
 use super::ooxml_patch::{float_diff, split_direct_children, upsert_child_slot, ContainerSplit};
-use super::style_builder::{build_toc_style_xml_string, write_rpr_from_spec};
-use crate::common::xml::{attr_val, escape_xml_attr, local_name_str};
+use super::style_builder::build_toc_style_xml_string;
+use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
+use crate::common::xml::{attr_val, local_name_str};
 use crate::models::{DotxRoleMap, StyleProfile, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
-use crate::ooxml::spec::{map_align, pt_to_half_pt, pt_to_twips};
-use crate::ooxml::xml_writer::{finish_writer, new_writer};
+use crate::ooxml::spec::{map_align, pt_to_half_pt};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
@@ -94,21 +96,6 @@ pub(super) fn ct_rpr_order(local: &str) -> usize {
         "oMath" => 39,
         "rPrChange" => 40,
         _ => 100,
-    }
-}
-
-fn build_spacing_fragment(spec: &TextStyleSpec) -> String {
-    let before = pt_to_twips(spec.space_before_pt);
-    let after = pt_to_twips(spec.space_after_pt);
-    if spec.line_spacing_rule.eq_ignore_ascii_case("exact") {
-        let line = pt_to_twips(spec.line_spacing_value);
-        format!("<w:spacing w:before=\"{before}\" w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"exact\"/>")
-    } else if spec.line_spacing_rule.eq_ignore_ascii_case("atLeast") {
-        let line = pt_to_twips(spec.line_spacing_value);
-        format!("<w:spacing w:before=\"{before}\" w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"atLeast\"/>")
-    } else {
-        let line = ((spec.line_spacing_value * 240.0).round() as i64).max(240);
-        format!("<w:spacing w:before=\"{before}\" w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"auto\"/>")
     }
 }
 
@@ -205,18 +192,12 @@ pub(super) fn patch_ppr_element(
                 "keepNext",
                 Some("<w:keepNext/>".to_string()),
             );
-            upsert_child_slot(
-                &mut split.children,
-                "keepLines",
-                Some("<w:keepLines/>".to_string()),
-            );
         } else {
             upsert_child_slot(
                 &mut split.children,
                 "keepNext",
                 Some("<w:keepNext w:val=\"0\"/>".to_string()),
             );
-            upsert_child_slot(&mut split.children, "keepLines", None);
         }
     }
     if opt_bool_diff(snap.border_bottom, eff.border_bottom) {
@@ -240,29 +221,7 @@ pub(super) fn patch_ppr_element(
             });
         upsert_child_slot(&mut split.children, "shd", rep);
     }
-    if !snap
-        .line_spacing_rule
-        .eq_ignore_ascii_case(&eff.line_spacing_rule)
-        || float_diff(snap.line_spacing_value, eff.line_spacing_value)
-        || float_diff(snap.space_before_pt, eff.space_before_pt)
-        || float_diff(snap.space_after_pt, eff.space_after_pt)
-    {
-        upsert_child_slot(
-            &mut split.children,
-            "spacing",
-            Some(build_spacing_fragment(eff)),
-        );
-    }
-    if float_diff(snap.first_line_indent_chars, eff.first_line_indent_chars) {
-        let rep = if eff.first_line_indent_chars > 0.0 {
-            let chars_v = (eff.first_line_indent_chars * 100.0).round() as i64;
-            let twips_v = pt_to_twips(eff.first_line_indent_chars * eff.size_pt);
-            format!("<w:ind w:firstLineChars=\"{chars_v}\" w:firstLine=\"{twips_v}\"/>")
-        } else {
-            "<w:ind w:firstLineChars=\"0\" w:firstLine=\"0\"/>".to_string()
-        };
-        upsert_child_slot(&mut split.children, "ind", Some(rep));
-    }
+    attributes::patch_spacing_and_indent(&mut split, snap, eff)?;
     if snap.align != eff.align {
         let jc = map_align(&eff.align);
         upsert_child_slot(
@@ -284,54 +243,13 @@ pub(super) fn patch_rpr_element(
 ) -> Result<String, String> {
     let mut split = match rpr_raw {
         Some(raw) => split_direct_children(raw)?,
-        None => {
-            let mut w = new_writer();
-            let override_bold = if snap.bold != eff.bold && !eff.bold {
-                Some(false)
-            } else {
-                None
-            };
-            write_rpr_from_spec(&mut w, eff, override_bold, None, None, None, false)?;
-            let raw_rpr = String::from_utf8(finish_writer(w)?).map_err(|e| e.to_string())?;
-            let need_neg_bold = snap.bold != eff.bold && !eff.bold;
-            let need_neg_italic = snap.italic != eff.italic && !eff.italic;
-            if !need_neg_bold && !need_neg_italic {
-                return Ok(raw_rpr);
-            }
-            let mut s = split_direct_children(&raw_rpr)?;
-            if need_neg_bold {
-                upsert_child_slot(&mut s.children, "b", Some("<w:b w:val=\"0\"/>".to_string()));
-                upsert_child_slot(
-                    &mut s.children,
-                    "bCs",
-                    Some("<w:bCs w:val=\"0\"/>".to_string()),
-                );
-            }
-            if need_neg_italic {
-                upsert_child_slot(&mut s.children, "i", Some("<w:i w:val=\"0\"/>".to_string()));
-                upsert_child_slot(
-                    &mut s.children,
-                    "iCs",
-                    Some("<w:iCs w:val=\"0\"/>".to_string()),
-                );
-            }
-            s.children.sort_by_key(|(name, _)| ct_rpr_order(name));
-            let body: String = s.children.into_iter().map(|(_, xml)| xml).collect();
-            return Ok(format!("{}{body}{}", s.open_tag, s.close_tag));
-        }
+        None => ContainerSplit {
+            open_tag: "<w:rPr>".to_string(),
+            children: Vec::new(),
+            close_tag: "</w:rPr>".to_string(),
+        },
     };
-
-    if snap.font_zh != eff.font_zh || snap.font_en != eff.font_en {
-        let fe = escape_xml_attr(&eff.font_en);
-        let fz = escape_xml_attr(&eff.font_zh);
-        upsert_child_slot(
-            &mut split.children,
-            "rFonts",
-            Some(format!(
-                "<w:rFonts w:ascii=\"{fe}\" w:hAnsi=\"{fe}\" w:eastAsia=\"{fz}\" w:cs=\"{fe}\"/>"
-            )),
-        );
-    }
+    attributes::patch_fonts(&mut split, snap, eff)?;
     if snap.bold != eff.bold {
         if eff.bold {
             upsert_child_slot(&mut split.children, "b", Some("<w:b/>".to_string()));
@@ -466,74 +384,29 @@ pub(super) fn patch_styles_xml_diff(
     suppress_heading_numbering: bool,
 ) -> Result<String, String> {
     let mut role_targets: HashMap<&str, (&TextStyleSpec, &TextStyleSpec, bool)> = HashMap::new();
-    let candidates: [(Option<&str>, &TextStyleSpec, &TextStyleSpec, bool); 9] = [
-        (
-            role_map.title.as_deref(),
-            &snapshot.typography.title,
-            &effective.typography.title,
-            false,
-        ),
-        (
-            role_map.subtitle.as_deref(),
-            &snapshot.typography.subtitle,
-            &effective.typography.subtitle,
-            false,
-        ),
-        (
-            role_map.h1.as_deref(),
-            &snapshot.typography.h1,
-            &effective.typography.h1,
-            suppress_heading_numbering,
-        ),
-        (
-            role_map.h2.as_deref(),
-            &snapshot.typography.h2,
-            &effective.typography.h2,
-            suppress_heading_numbering,
-        ),
-        (
-            role_map.h3.as_deref(),
-            &snapshot.typography.h3,
-            &effective.typography.h3,
-            suppress_heading_numbering,
-        ),
-        (
-            role_map.h4.as_deref(),
-            &snapshot.typography.h4,
-            &effective.typography.h4,
-            suppress_heading_numbering,
-        ),
-        (
-            role_map.body.as_deref(),
-            &snapshot.typography.body,
-            &effective.typography.body,
-            false,
-        ),
-        (
-            role_map.quote.as_deref(),
-            &snapshot.typography.quote,
-            &effective.typography.quote,
-            false,
-        ),
-        (
-            role_map.caption.as_deref(),
-            &snapshot.typography.caption,
-            &effective.typography.caption,
-            false,
-        ),
-    ];
-
-    let mut any_work = false;
-    for (sid_opt, snap, eff, sup) in candidates {
-        if let Some(sid) = sid_opt.filter(|s| !s.trim().is_empty()) {
-            let (p_diff, r_diff) = style_role_diffs_present(snap, eff, sup);
-            if p_diff || r_diff {
-                any_work = true;
+    for def in &ROLE_DEFS {
+        let Some(sid) = get_role_style_id(role_map, def.key) else {
+            continue;
+        };
+        let snap = get_typography_spec(&snapshot.typography, def.key);
+        let eff = get_typography_spec(&effective.typography, def.key);
+        let suppress = suppress_heading_numbering && def.outline_lvl.is_some();
+        if style_role_diffs_present(snap, eff, suppress) == (false, false) {
+            continue;
+        }
+        if let Some((_, previous, previous_suppressed)) = role_targets.get(sid) {
+            if *previous_suppressed != suppress
+                || style_role_diffs_present(previous, eff, false) != (false, false)
+            {
+                return Err(format!(
+                    "[SHARED_STYLE_CONFLICT] 原生样式 {sid} 仍有冲突的排版设置"
+                ));
             }
-            role_targets.insert(sid, (snap, eff, sup));
+        } else {
+            role_targets.insert(sid, (snap, eff, suppress));
         }
     }
-    if !any_work {
+    if role_targets.is_empty() {
         return Ok(styles_xml.to_string());
     }
 

@@ -1,9 +1,4 @@
 import { FileUp } from "lucide-react";
-import type { DocDocument } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
-import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
-import type { useStudioTruthPreview } from "./useStudioTruthPreview";
-
 export interface StudioEmptyExemplarPaneProps {
   compactViewport: boolean;
   emptyExemplarSide: "a" | "b";
@@ -11,13 +6,6 @@ export interface StudioEmptyExemplarPaneProps {
   onPickCompareSource: () => void;
   styleOnlyOnImport?: boolean;
   onChangeStyleOnlyOnImport?: (next: boolean) => void;
-  previewDoc: DocDocument;
-  draft: StyleProfile;
-  docIdentityKey: string;
-  preview: ReturnType<typeof useStudioTruthPreview>;
-  specimenWatermark: string | null;
-  highlightedBlockId: string | null;
-  microSampleBlockIds: string[];
 }
 
 export function StudioEmptyExemplarPane({
@@ -27,13 +15,6 @@ export function StudioEmptyExemplarPane({
   onPickCompareSource,
   styleOnlyOnImport = false,
   onChangeStyleOnlyOnImport,
-  previewDoc,
-  draft,
-  docIdentityKey,
-  preview,
-  specimenWatermark,
-  highlightedBlockId,
-  microSampleBlockIds,
 }: StudioEmptyExemplarPaneProps) {
   return (
     <div
@@ -118,16 +99,9 @@ export function StudioEmptyExemplarPane({
 
         {!compactViewport || emptyExemplarSide === "b" ? (
           <div className="flex-1 min-w-0 flex flex-col rounded-xl border border-slate-200/90 overflow-hidden bg-white">
-            <TemplateStudioPreviewPane
-              previewDoc={previewDoc}
-              draft={draft}
-              docIdentityKey={docIdentityKey}
-              preview={preview}
-              specimenWatermark={specimenWatermark}
-              highlightedBlockId={highlightedBlockId}
-              microSampleBlockIds={microSampleBlockIds}
-              hideDualCompareButton={true}
-            />
+            <div className="m-auto px-5 text-center text-sm text-slate-500">
+              选择参考范文并划分正文范围后，即可预览模板。
+            </div>
           </div>
         ) : null}
       </div>

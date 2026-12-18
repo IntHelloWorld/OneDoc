@@ -180,7 +180,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId, revision: req.revision, docKey: "od:manual-1", ok: true, cached: false, durationMs: 6, scoped: false,
+      sessionId: req.sessionId, revision: req.revision, docKey: "od:manual-1", ok: true, cached: false, durationMs: 6,
       pdfPath: `C:\\ws\\draft-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
     }));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue({
@@ -191,7 +191,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
     tauriMocks.pickSaveOdtplPath.mockResolvedValue("C:\\export\\out.odtpl");
     tauriMocks.exportOdtplTemplate.mockResolvedValue("C:\\export\\out.odtpl");
     tauriMocks.saveStudioTemplate.mockImplementation(async (req) => ({
-      entry: { ...makeSavedDotxEntry("tpl-saved-dn", makeConfirmedDn()), name: req.name, profile: { ...req.effectiveProfile, id: "tpl-saved-dn" }, roleMap: req.roleMap },
+      entry: { ...makeSavedDotxEntry("tpl-saved-dn", { ...makeConfirmedDn(), recommendedChoice: req.headingNumberingMode }), name: req.name, profile: { ...req.effectiveProfile, id: "tpl-saved-dn" }, roleMap: req.roleMap },
       appliedToLibrary: req.applyToLibrary, upgradedCurrentDocument: Boolean(req.upgradeCurrentDocument),
       headerFooterLocked: false, splitRoles: [], warnings: [],
     }));
@@ -468,7 +468,9 @@ describe("Manual Studio entry and double-numbering safety", () => {
       fireEvent.click(within(exportGate).getByTestId("double-numbering-choose-suppress-btn"));
     });
     await waitFor(() => {
-      expect(tauriMocks.updateDotxHeadingNumberingMode).toHaveBeenCalledWith("tpl-confirmed", "suppress");
+      expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
+      expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(expect.objectContaining({ headingNumberingMode: "suppress" }));
+      expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledWith(expect.objectContaining({ headingNumberingMode: "suppress" }));
       expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledTimes(1);
     });
 
@@ -498,7 +500,8 @@ describe("Manual Studio entry and double-numbering safety", () => {
       fireEvent.click(within(applyGate).getByTestId("double-numbering-choose-native-btn"));
     });
     await waitFor(() => {
-      expect(tauriMocks.updateDotxHeadingNumberingMode).toHaveBeenCalledWith("tpl-apply-dn", "native");
+      expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
+      expect(applyDocSpy).toHaveBeenCalledWith(expect.any(Object), "native");
       expect(applyDocSpy).toHaveBeenCalledTimes(1);
     });
   });
@@ -577,6 +580,14 @@ describe("Manual Studio entry and double-numbering safety", () => {
     }
   });
 
+  it("applies numbering only to the document even if its initial native reference is shared with the library", () => {
+    const entry = makeSavedDotxEntry("tpl-isolation", makeConfirmedDn());
+    useAppStore.setState({ activeFileKind: "od", templateSnapshot: entry.profile, activeNativeTemplate: entry, dotxTemplates: [entry] });
+    expect(useAppStore.getState().applyStyleToCurrentDoc(entry.profile, "suppress")).toBe(true);
+    expect(useAppStore.getState().activeNativeTemplate?.doubleNumbering?.recommendedChoice).toBe("suppress");
+    expect(useAppStore.getState().dotxTemplates[0].doubleNumbering?.recommendedChoice).toBe("native");
+  });
+
   it("rechecks native numbering when a formerly disabled level becomes active in the draft", async () => {
     const saved = makeSavedDotxEntry("tpl-native", makeSuspectedDn());
     useAppStore.setState({
@@ -599,23 +610,22 @@ describe("Manual Studio entry and double-numbering safety", () => {
     expect(result.current.modeBModalOpen).toBe(true);
   });
 
-  it("keeps the gate closed on a failed numbering choice and retries with an explicit choice", async () => {
+  it("stages a saved-template decision until commit and leaves the library unchanged on cancel", async () => {
     const saved = makeSavedDotxEntry("tpl-dn-failure", makeConfirmedDn());
     useAppStore.setState({ dotxTemplates: [saved], resolvedDoubleNumberingKeys: {} });
     useAppStore.getState().openTemplateStudio({
       mode: "edit_library", intent: "edit_saved_template", templateId: saved.id,
     });
     const { result } = renderHook(() => useStyleStudioDraft());
-    tauriMocks.updateDotxHeadingNumberingMode.mockRejectedValueOnce(new Error("write failed"));
     act(() => result.current.requestSubmitAction("save_template"));
     await act(async () => result.current.resolvePendingDeliveryGate("suppress"));
-    expect(result.current.modeBModalOpen).toBe(false);
-    expect(result.current.doubleNumberingState.status).toBe("confirm_needed");
-    act(() => result.current.requestSubmitAction("save_template"));
-    await act(async () => result.current.resolvePendingDeliveryGate("native"));
-    expect(result.current.doubleNumberingState.status).toBe("resolved");
-    expect(result.current.effectiveHeadingNumberingMode).toBe("native");
     expect(result.current.modeBModalOpen).toBe(true);
+    act(() => result.current.setModeBModalOpen(false));
+    expect(result.current.effectiveHeadingNumberingMode).toBe("suppress");
+    expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
+    expect(tauriMocks.saveStudioTemplate).not.toHaveBeenCalled();
+    expect(useAppStore.getState().dotxTemplates[0].doubleNumbering?.recommendedChoice).toBe("native");
+    expect(useAppStore.getState().resolvedDoubleNumberingKeys).toEqual({});
   });
 
   it("gates an explicit range save and remembers that choice for exporting the saved shell", async () => {
@@ -667,7 +677,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
     useAppStore.setState({
       dotxTemplates: [activeConfirmed, otherConfirmed],
       activeNativeTemplate: activeConfirmed,
-      resolvedDoubleNumberingKeys: {},
+      resolvedDoubleNumberingKeys: { [otherConfirmed.id + ":" + otherConfirmed.shellHash]: "suppress" },
     });
     await act(async () => {
       useAppStore.getState().openTemplateStudio({
@@ -685,7 +695,8 @@ describe("Manual Studio entry and double-numbering safety", () => {
       fireEvent.click(within(otherGate).getByTestId("double-numbering-choose-native-btn"));
     });
     await waitFor(() => {
-      expect(tauriMocks.updateDotxHeadingNumberingMode).toHaveBeenCalledWith("tpl-other-dn", "native");
+      expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
+      expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledWith(expect.objectContaining({ templateId: "tpl-other-dn", headingNumberingMode: "native" }));
       expect(tauriMocks.exportOdtplTemplate).toHaveBeenCalledTimes(1);
     });
     fireEvent.click(within(libModal).getByRole("button", { name: "关闭模板库管理" }));

@@ -307,7 +307,7 @@ export function createStyleSlice(
     get().switchDocumentTemplate(styleId);
   },
 
-  applyStyleToCurrentDoc: (editedProfile) => {
+  applyStyleToCurrentDoc: (editedProfile, headingNumberingMode) => {
     const snap = get().templateSnapshot;
     const rawOverrides = diffStyleToOverrides(snap, editedProfile);
     const nextOverrides = filterDocumentOverrides(rawOverrides);
@@ -341,7 +341,16 @@ export function createStyleSlice(
           overrideRawText: blocksChanged ? undefined : state.rawText,
         });
 
+    const native = state.activeNativeTemplate;
+    const numbering = native?.doubleNumbering;
+    const applyNumbering = headingNumberingMode && numbering && native.id === snap.id;
     set({
+      ...(applyNumbering ? {
+        activeNativeTemplate: {
+          ...native,
+          doubleNumbering: { ...numbering, recommendedChoice: headingNumberingMode },
+        },
+      } : {}),
       docOverrides: nextOverrides,
       effectiveStyle:
         Object.keys(nextOverrides).length === 0 ? snap : applied.effective,

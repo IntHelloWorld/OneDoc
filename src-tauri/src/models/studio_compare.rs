@@ -21,14 +21,6 @@ pub enum StudioZoneSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StudioPreviewScope {
-    pub start_block_index: usize,
-    pub end_block_index_exclusive: usize,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StudioConversionDiagnostic {
     pub code: String,
     pub severity: String,
@@ -91,7 +83,7 @@ pub struct StudioDraftSessionInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderStudioDraftPdfRequest {
     pub session_id: String,
     pub revision: u64,
@@ -100,12 +92,9 @@ pub struct RenderStudioDraftPdfRequest {
     pub role_map: Option<DotxRoleMap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading_numbering_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub doc: Option<DocDocument>,
+    pub doc: DocDocument,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_selection: Option<StudioZoneSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_scope: Option<StudioPreviewScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,7 +110,6 @@ pub struct RenderStudioDraftPdfResult {
     pub ok: bool,
     pub cached: bool,
     pub duration_ms: u64,
-    pub scoped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,8 +128,6 @@ pub struct RenderStudioDraftPdfResult {
     pub degraded_to_approx: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_user_open_in_word: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_label: Option<String>,
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_meta: Option<TemplateSlotMeta>,

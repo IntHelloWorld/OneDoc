@@ -37,7 +37,7 @@ pub(super) struct RoleDef {
     pub outline_lvl: Option<u8>,
 }
 
-/// Ordered strictly by conflict-retention priority:
+/// Tie-break priority when more than one role can retain an existing style:
 /// `body > h1 > h2 > h3 > h4 > title > subtitle > quote > caption`.
 pub(super) const ROLE_DEFS: [RoleDef; 9] = [
     RoleDef {
@@ -152,26 +152,20 @@ pub(super) fn get_typography_spec_mut<'a>(
     }
 }
 
-/// Surgically bakes `effective_profile` into `shell.styles_xml`, `shell.slot_sect_pr_xml`
-/// (and `shell.sect_pr_xml` only when the body slot owns the trailing section), and simple
-/// headers/footers while strictly preserving cover `prefix_xml` and `word/numbering.xml`.
-pub fn bake_style_into_shell(
-    shell: &mut SanitizedDotxShell,
+/// Apply the same native role and cascade rules when baking a template and when
+/// compiling document-local edits directly from a saved template.
+pub(super) fn prepare_native_styles(
+    shell: &SanitizedDotxShell,
     req: &TemplateBakeRequest<'_>,
-) -> Result<TemplateBakeOutcome, String> {
+    suppress_heading_roles: bool,
+) -> Result<(String, DotxRoleMap, Vec<SharedStyleSplitInfo>), String> {
     let base_styles_xml = match shell.styles_xml.as_deref() {
         Some(raw) if !raw.trim().is_empty() => raw.to_string(),
         _ => String::from_utf8(build_styles_xml(req.base_profile)?).map_err(|e| e.to_string())?,
     };
 
     let (mut working_styles, updated_role_map, split_roles, newly_created_sids) =
-        resolve_shared_style_conflicts(
-            &base_styles_xml,
-            req.base_profile,
-            req.effective_profile,
-            req.role_map,
-            req.conflict_strategy,
-        )?;
+        resolve_shared_style_conflicts(&base_styles_xml, shell, req, suppress_heading_roles)?;
 
     let cascade_snap = build_cascade_aware_snapshot(
         &working_styles,
@@ -186,7 +180,7 @@ pub fn bake_style_into_shell(
         &updated_role_map,
         &cascade_snap,
         req.effective_profile,
-        false,
+        suppress_heading_roles,
     )?;
 
     if let Some(ref tbl_sid) = updated_role_map.table {
@@ -197,6 +191,17 @@ pub fn bake_style_into_shell(
             req.effective_profile,
         )?;
     }
+    Ok((working_styles, updated_role_map, split_roles))
+}
+
+/// Surgically bakes `effective_profile` into `shell.styles_xml`, `shell.slot_sect_pr_xml`
+/// (and `shell.sect_pr_xml` only when the body slot owns the trailing section), and simple
+/// headers/footers while strictly preserving cover `prefix_xml` and `word/numbering.xml`.
+pub fn bake_style_into_shell(
+    shell: &mut SanitizedDotxShell,
+    req: &TemplateBakeRequest<'_>,
+) -> Result<TemplateBakeOutcome, String> {
+    let (working_styles, updated_role_map, split_roles) = prepare_native_styles(shell, req, false)?;
     shell.styles_xml = Some(working_styles);
 
     let hf_lock = inspect_header_footer_lock(shell);

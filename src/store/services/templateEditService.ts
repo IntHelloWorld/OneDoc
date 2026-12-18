@@ -509,8 +509,8 @@ export function createTemplateEditActions(
         : latest.dotxTemplates;
 
       const resolvedPatch =
-        request.headingNumberingMode === "native" ||
-        request.headingNumberingMode === "suppress"
+        res.appliedToLibrary && (request.headingNumberingMode === "native" ||
+          request.headingNumberingMode === "suppress")
           ? {
               resolvedDoubleNumberingKeys: {
                 ...latest.resolvedDoubleNumberingKeys,
@@ -629,6 +629,9 @@ export function createTemplateEditActions(
             : {}),
           ...(params.profileOverride !== undefined
             ? { profileOverride: params.profileOverride }
+            : {}),
+          ...(params.headingNumberingMode !== undefined
+            ? { headingNumberingMode: params.headingNumberingMode }
             : {}),
           ...(params.stripMetadata !== undefined
             ? { stripMetadata: params.stripMetadata }

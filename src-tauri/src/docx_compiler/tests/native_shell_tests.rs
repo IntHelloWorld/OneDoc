@@ -8,6 +8,86 @@ use std::io::Cursor;
 use zip::ZipArchive;
 
 #[test]
+fn unmapped_profile_is_local_to_the_generated_body_and_preserves_fixed_native_styles() {
+    use super::slot_assembly_tests::{
+        make_doc, minimal_styles_xml, para_block, read_docx_part, wrap_document_xml,
+    };
+    use crate::template_pkg::{sanitize_source_word_bytes_with_mode, SlotExtractionRequest};
+
+    let source = wrap_document_xml(concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>Cover</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>",
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Signature</w:t></w:r></w:p>"#,
+        "<w:sectPr/>"
+    ));
+    let raw = write_test_dotx(&[
+        ("word/document.xml", source.as_bytes()),
+        ("word/styles.xml", minimal_styles_xml()),
+    ]);
+    let shell =
+        sanitize_source_word_bytes_with_mode(&raw, SlotExtractionRequest::AutoStrict).unwrap();
+    assert!(shell.existing_meta.is_none());
+    let mut style = sample_gbt9704_style();
+    style.typography.body.size_pt = 19.5;
+    style.typography.body.font_zh = "ManualBody".to_string();
+    style.typography.body.space_after_pt = 8.5;
+    style.typography.body.italic = false;
+    style.typography.h1.font_zh = "ManualHeading".to_string();
+    style.typography.table_header.font_zh = "ManualHeader".to_string();
+    style.typography.table_cell.font_zh = "ManualCell".to_string();
+    style.typography.caption.font_zh = "ManualCaption".to_string();
+    let doc = make_doc(
+        &style,
+        vec![
+            DocBlock::Heading {
+                id: "h".into(),
+                level: 1,
+                text: "Heading".into(),
+                num_prefix: None,
+                numbered: None,
+            },
+            para_block("b", "Generated body"),
+            DocBlock::Table {
+                id: "t".into(),
+                caption: Some("Table caption".into()),
+                headers: vec!["Column".into()],
+                rows: vec![vec!["Value".into()]],
+                header_runs: None,
+                row_runs: None,
+                col_widths: None,
+                col_aligns: None,
+            },
+        ],
+    );
+    let out = compile_docx_with_sanitized_shell_and_options(
+        &doc,
+        &style,
+        &shell,
+        None,
+        None,
+        &NativeShellCompileOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_docx_part(&out, "word/styles.xml"),
+        shell.styles_xml.as_deref().unwrap()
+    );
+    let xml = read_docx_part(&out, "word/document.xml");
+    assert!(xml.contains(&shell.prefix_xml));
+    assert!(xml.contains(&shell.suffix_xml));
+    let paragraph = |text: &str| xml.split("</w:p>").find(|p| p.contains(text)).unwrap();
+    let body = paragraph("Generated body");
+    assert!(body.contains(r#"w:eastAsia="ManualBody""#));
+    assert!(body.contains(r#"<w:sz w:val="39"/>"#));
+    assert!(body.contains(r#"w:after="170""#));
+    assert!(body.contains(r#"<w:i w:val="0"/>"#));
+    assert!(paragraph("ManualHeading").contains(r#"<w:outlineLvl w:val="0"/>"#));
+    assert!(paragraph("Column").contains(r#"w:eastAsia="ManualHeader""#));
+    assert!(paragraph("Value").contains(r#"w:eastAsia="ManualCell""#));
+    assert!(paragraph("Table caption").contains(r#"w:eastAsia="ManualCaption""#));
+}
+
+#[test]
 fn test_e02_t06_native_shell_logo_header_docpr_offset_and_part_collision_guard() {
     let png_1x1 = STANDARD.decode(TINY_PNG_B64).unwrap();
     let header_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -384,6 +464,106 @@ fn test_e02_t06_native_shell_heading_numbering_native_vs_suppress_and_builtin_do
     assert_eq!(parsed_builtin.source_kind, "builtin_generated");
     assert!(!parsed_builtin.shell_hash.is_empty());
     assert_eq!(parsed_builtin.id, "gov-gbt9704");
+}
+
+#[test]
+fn native_numbering_uses_the_detected_numeric_style_only_for_the_affected_manual_level() {
+    use super::slot_assembly_tests::{make_doc, read_docx_part, wrap_document_xml};
+    use crate::models::{DotxMetadata, DotxRoleMap};
+    use crate::template_pkg::{sanitize_source_word_bytes_with_mode, SlotExtractionRequest};
+
+    let source = wrap_document_xml(concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="1"/></w:pPr><w:r><w:t>Fixed</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p><w:sectPr/>"
+    ));
+    let styles =
+        br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/>
+        <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr>
+        <w:rPr><w:rFonts w:eastAsia="SourceFont"/></w:rPr>
+      </w:style>
+    </w:styles>"#;
+    let numbering = br#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:abstractNum w:abstractNumId="5"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="5"><w:abstractNumId w:val="5"/></w:num>
+    </w:numbering>"#;
+    let raw = write_test_dotx(&[
+        ("word/document.xml", source.as_bytes()),
+        ("word/styles.xml", styles),
+        ("word/numbering.xml", numbering),
+    ]);
+    let mut shell =
+        sanitize_source_word_bytes_with_mode(&raw, SlotExtractionRequest::AutoStrict).unwrap();
+    let mut style = sample_gbt9704_style();
+    style.numbering.enabled = true;
+    style.numbering.h1_pattern = "{zh1}、".into();
+    style.numbering.h2_pattern = "（{zh2}）".into();
+    style.numbering.suffix = Some("none".into());
+    style.typography.h1.font_zh = "ManualFont".into();
+    let role_map = DotxRoleMap::default();
+    let (report, fonts) =
+        crate::docx_inspector::inspect_studio_shell_safety(&shell, &style, &role_map);
+    assert_eq!(report.affected_roles.len(), 1);
+    assert_eq!(report.affected_roles[0].style_id, "1");
+    shell.existing_meta = Some(DotxMetadata {
+        template_id: style.id.clone(),
+        shell_hash: "test".into(),
+        meta_version: 2,
+        source_kind: "user-dotx".into(),
+        profile: style.clone(),
+        role_map,
+        fonts,
+        double_numbering: Some(report),
+        slot_meta: None,
+        fields: None,
+        diagnostics: None,
+        custom_xml_item_id: None,
+        skeleton: None,
+        snippets: None,
+    });
+    let heading = |level, text: &str| DocBlock::Heading {
+        id: format!("h{level}"),
+        level,
+        text: text.into(),
+        num_prefix: None,
+        numbered: Some(true),
+    };
+    let doc = make_doc(&style, vec![heading(1, "Chapter"), heading(2, "Section")]);
+    for choice in ["native", "suppress"] {
+        let out = compile_docx_with_sanitized_shell_and_options(
+            &doc,
+            &style,
+            &shell,
+            None,
+            None,
+            &NativeShellCompileOptions {
+                heading_numbering_override: Some(choice),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let xml = read_docx_part(&out, "word/document.xml");
+        let chapter = xml.split("</w:p>").find(|p| p.contains("Chapter")).unwrap();
+        assert!(chapter.contains(r#"w:eastAsia="ManualFont""#));
+        assert!(xml.contains("（一）Section"));
+        assert!(xml.contains(&shell.prefix_xml));
+        assert_eq!(
+            read_docx_part(&out, "word/styles.xml"),
+            shell.styles_xml.as_deref().unwrap()
+        );
+        if choice == "native" {
+            assert!(chapter.contains(r#"<w:pStyle w:val="1"/>"#));
+            assert!(chapter.contains(">Chapter</w:t>"));
+            assert!(!chapter.contains(r#"<w:numId w:val="0"/>"#));
+        } else {
+            assert!(chapter.contains("一、Chapter"));
+            assert!(chapter.contains(r#"<w:numId w:val="0"/>"#));
+        }
+    }
+    assert_eq!(
+        shell.existing_meta.as_ref().unwrap().role_map,
+        DotxRoleMap::default()
+    );
 }
 
 #[test]

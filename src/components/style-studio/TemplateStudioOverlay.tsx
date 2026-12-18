@@ -23,7 +23,7 @@ import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
 import {
   STUDIO_MICRO_SAMPLE_BADGE,
-  STUDIO_PREVIEW_SPECIMEN_WATERMARK,
+  type StudioPreviewVariant,
   buildStudioPreviewDocument,
   buildTuneActiveDocPreview,
   resolveSpecimenTargetBlockId,
@@ -134,15 +134,62 @@ function TemplateStudioOverlayBody() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isNarrowDrawer, inspectorOpen]);
 
-  const hasNativeFixedZones = Boolean(
-    studio.matchedDraftNativeTemplate?.sourceKind === "external_dotx" ||
-      studio.matchedDraftNativeTemplate?.slotMeta?.hasPrefix ||
-      studio.matchedDraftNativeTemplate?.slotMeta?.hasSuffix
-  );
+  const docIdentityKey = `${studio.draft.id}:${studio.entryIntent}:${studio.draftResetSeq}`;
+  const isExemplarMode =
+    studio.entryIntent === "from_exemplar" ||
+    studio.entryIntent === "attach_exemplar";
+  const isBuiltinCompare =
+    studio.entryIntent === "browse_builtin" &&
+    Boolean(builtinExemplar.builtinExemplarPath?.trim());
+  const effectiveComparePath = isExemplarMode
+    ? compareSourcePath?.trim() || null
+    : isBuiltinCompare
+      ? builtinExemplar.builtinExemplarPath
+      : null;
+  const dualCompareActive = Boolean(effectiveComparePath);
+  const emptyExemplarActive =
+    studio.entryIntent === "from_exemplar" && !compareSourcePath?.trim();
+  const beforeAfterTuneActive =
+    studio.entryIntent === "tune_active_doc" && studio.compareBeforeActive;
+  const beforeAfterBuiltinActive =
+    studio.entryIntent === "browse_builtin" && !dualCompareActive;
+  const beforeAfterActive = beforeAfterTuneActive || beforeAfterBuiltinActive;
 
+  const extractionSourcePath = studio.sourceDocxPath?.trim()
+    ? studio.sourceDocxPath.trim()
+    : isBuiltinCompare
+      ? builtinExemplar.builtinExemplarPath
+      : null;
+
+  const [rangeBusy, setRangeBusy] = useState(false);
+  const identity = JSON.stringify([docIdentityKey, extractionSourcePath]);
+  const [snapshot, setSnapshot] = useState<StudioSourceSnapshot | null>(null);
+  const inspectionPath = snapshot && snapshot.identity === docIdentityKey &&
+    snapshot.sourceFilePath === extractionSourcePath ? snapshot.sourceRenderPath : null;
+  const zoning = useStudioZoning(inspectionPath, {
+    beforeChange: change => !history.busy && !fixedZoneFields.applying && !studio.savingTemplate &&
+      guard.beforeChange(change),
+    identity: docIdentityKey,
+    initialStyleOnly: isBuiltinCompare || pendingStyleOnlyImport,
+  });
+
+  // Generated examples have no authored fixed content. Their default is a style-only copy.
+  const sourceZone = isBuiltinCompare && !zoning.report
+    ? { mode: "styleOnly" as const }
+    : extractionSourcePath ? zoning.zoneSelection : undefined;
+  const storedSlot = studio.matchedDraftNativeTemplate?.slotMeta;
+  const fullTemplate = sourceZone ? sourceZone.mode !== "styleOnly"
+    : Boolean(storedSlot && storedSlot.kind !== "styleOnly");
+  const renderBlocked = rangeBusy || studio.savingTemplate || studio.importingDotx;
+  const [view, setView] = useState<{
+    identity: string;
+    variant: StudioPreviewVariant;
+    sequence: number;
+  }>({ identity, variant: "compact", sequence: 0 });
+  const previewVariant = view.identity === identity ? view.variant : "compact";
+  const refreshSequence = view.sequence;
   const useRealActiveDocument = studio.entryIntent === "tune_active_doc" && studio.activeFileKind === "od";
   const isGlobalTab = studio.tab === "global";
-  const previewVariant = isGlobalTab ? "specimen" : "compact";
 
   const tunePreview = useMemo(
     () =>
@@ -164,18 +211,11 @@ function TemplateStudioOverlayBody() {
       variant: previewVariant,
       profile: studio.draft,
       skeletonBlocks: studio.draftSkeletonBlocks,
-      hasFixedZones: hasNativeFixedZones,
+      fullTemplate,
     });
-  }, [tunePreview, studio.entryIntent, studio.activeDoc, previewVariant, studio.draft, studio.draftSkeletonBlocks, hasNativeFixedZones]);
+  }, [tunePreview, studio.entryIntent, studio.activeDoc, previewVariant, studio.draft, studio.draftSkeletonBlocks, fullTemplate]);
 
-  const specimenWatermark = useMemo(() => {
-    if (!isGlobalTab) return null;
-    if (studio.entryIntent === "tune_active_doc") {
-      return tunePreview?.hasMicroSample ? STUDIO_MICRO_SAMPLE_BADGE : null;
-    }
-    return STUDIO_PREVIEW_SPECIMEN_WATERMARK;
-  }, [isGlobalTab, studio.entryIntent, tunePreview?.hasMicroSample]);
-
+  const sampleBadge = tunePreview?.hasMicroSample ? STUDIO_MICRO_SAMPLE_BADGE : null;
   const highlightedBlockId = useMemo(() => {
     if (!isGlobalTab) return null;
     if (tunePreview) return tunePreview.targetBlockId;
@@ -183,46 +223,18 @@ function TemplateStudioOverlayBody() {
   }, [isGlobalTab, tunePreview, previewDoc.blocks, studio.role, numberingGroupExpanded]);
 
   const microSampleBlockIds = tunePreview?.microSampleBlockIds ?? [];
-  const previewOdPath =
-    studio.activeFileKind === "od" &&
-    studio.entryIntent === "tune_active_doc" &&
-    studio.switchedTemplateId === null &&
-    !studio.isNewDraft
-      ? studio.activeFilePath
-      : null;
-
-  const docIdentityKey = `${studio.draft.id}:${studio.entryIntent}:${studio.draftResetSeq}`;
+  const { previewOdPath, previewTemplate } = studio;
   const targetCacheKey = useMemo(
     () =>
-      `${docIdentityKey}:${previewVariant}:${studio.matchedDraftNativeTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(previewDoc.blocks)}`,
-    [docIdentityKey, previewVariant, studio.matchedDraftNativeTemplate?.shellHash, previewOdPath, studio.draft, previewDoc.blocks]
+      `${docIdentityKey}:${previewVariant}:${previewTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(previewDoc.blocks)}`,
+    [docIdentityKey, previewVariant, previewTemplate?.shellHash, previewOdPath, studio.draft, previewDoc.blocks]
   );
 
-  const isExemplarMode =
-    studio.entryIntent === "from_exemplar" ||
-    studio.entryIntent === "attach_exemplar";
-  const isBuiltinCompare =
-    studio.entryIntent === "browse_builtin" &&
-    Boolean(builtinExemplar.builtinExemplarPath?.trim());
-  const effectiveComparePath = isExemplarMode
-    ? compareSourcePath?.trim() || null
-    : isBuiltinCompare
-      ? builtinExemplar.builtinExemplarPath
-      : null;
-  const dualCompareActive = Boolean(effectiveComparePath);
-  const emptyExemplarActive =
-    studio.entryIntent === "from_exemplar" && !compareSourcePath?.trim();
-  const beforeAfterTuneActive =
-    studio.entryIntent === "tune_active_doc" && studio.compareBeforeActive;
-  const beforeAfterBuiltinActive =
-    studio.entryIntent === "browse_builtin" && !dualCompareActive;
-  const beforeAfterActive = beforeAfterTuneActive || beforeAfterBuiltinActive;
-
   const preview = useStudioTruthPreview({
-    previewDoc,
+    previewDoc, sampleBadge,
     effectiveDraft: studio.draft,
-    nativeTemplateId: studio.matchedDraftNativeTemplate?.id,
-    nativeShellHash: studio.matchedDraftNativeTemplate?.shellHash,
+    nativeTemplateId: previewTemplate?.id,
+    nativeShellHash: previewTemplate?.shellHash,
     odPath: previewOdPath,
     workspacePath,
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
@@ -233,25 +245,8 @@ function TemplateStudioOverlayBody() {
       studio.entryIntent === "tune_active_doc"
         ? studio.initialAnchorBlockId
         : null,
-    suspended: dualCompareActive || beforeAfterActive,
-  });
-
-  const extractionSourcePath = studio.sourceDocxPath?.trim()
-    ? studio.sourceDocxPath.trim()
-    : isBuiltinCompare
-      ? builtinExemplar.builtinExemplarPath
-      : null;
-
-  const [rangeBusy, setRangeBusy] = useState(false);
-  const identity = JSON.stringify([docIdentityKey, extractionSourcePath]);
-  const [snapshot, setSnapshot] = useState<StudioSourceSnapshot | null>(null);
-  const inspectionPath = snapshot && snapshot.identity === docIdentityKey &&
-    snapshot.sourceFilePath === extractionSourcePath ? snapshot.sourceRenderPath : null;
-  const zoning = useStudioZoning(inspectionPath, {
-    beforeChange: change => !history.busy && !fixedZoneFields.applying && !studio.savingTemplate &&
-      guard.beforeChange(change),
-    identity: docIdentityKey,
-    initialStyleOnly: isBuiltinCompare || pendingStyleOnlyImport,
+    variant: previewVariant, refreshSequence, renderBlocked,
+    suspended: dualCompareActive || beforeAfterActive || emptyExemplarActive,
   });
 
   const attachExemplar = useStudioAttachExemplar({
@@ -276,12 +271,9 @@ function TemplateStudioOverlayBody() {
     onDismissBuiltinExemplar: builtinExemplar.dismissBuiltinExemplar,
   });
 
-  // Generated examples have no authored fixed content. Their default is a style-only copy.
-  const sourceZone = isBuiltinCompare && !zoning.report
-    ? { mode: "styleOnly" as const }
-    : extractionSourcePath ? zoning.zoneSelection : undefined;
   const dualCompare = useStudioDualCompare({
     sourceFilePath: dualCompareActive ? effectiveComparePath : null,
+    previewDoc, variant: previewVariant, refreshSequence, renderBlocked,
     onSourceSnapshot: setSnapshot,
     manual: isExemplarMode,
     baseProfile: studio.baseTemplate,
@@ -299,6 +291,17 @@ function TemplateStudioOverlayBody() {
 
   const keepSavedShell = !studio.isNewDraft && Boolean(studio.matchedDraftNativeTemplate) && !sourceZone;
   const shellSource = keepSavedShell ? null : extractionSourcePath;
+  const headerFooterLock = useMemo(() => {
+    if (!shellSource) return studio.headerFooterLock;
+    if (sourceZone?.mode === "styleOnly") return undefined;
+    const locked = zoning.report?.headerFooterScopes?.filter(scope => scope.locked);
+    if (!locked?.length) return undefined;
+    return {
+      locked: true,
+      lockedParts: Array.from(new Set(locked.map(scope => scope.part))),
+      reasons: Array.from(new Set(locked.flatMap(scope => scope.lockReasons ?? []))),
+    };
+  }, [shellSource, sourceZone?.mode, zoning.report, studio.headerFooterLock]);
   const fixedZoneFields = useStudioFixedZoneFields({
     active:
       (studio.tab !== "global" &&
@@ -340,6 +343,15 @@ function TemplateStudioOverlayBody() {
     history.dirty, history.busy || fixedZoneFields.applying || studio.savingTemplate, studio.requestSwitch,
   );
   const unassigned = Boolean(shellSource) && !sourceZone;
+  const previewBlocked = renderBlocked || history.busy || fixedZoneFields.applying ||
+    emptyExemplarActive || (dualCompareActive && (!dualCompare.session || unassigned));
+  const choose = (variant: StudioPreviewVariant) => {
+    if (previewBlocked) return;
+    setView(prev => ({ identity, variant, sequence: prev.sequence + 1 }));
+    if (dualCompare.compactSingleMode) dualCompare.setActiveAbSide("draft");
+  };
+  const choice = studio.entryIntent === "tune_active_doc" ? undefined
+    : { variant: previewVariant, refreshSequence, blocked: previewBlocked, choose };
   const pickSource = () => studio.requestSwitch(() => void attachExemplar.pickAndAttachExemplar(), "reference");
   useEffect(() => {
     if (!resetOpen && !history.busy && resetTrigger.current) {
@@ -451,10 +463,8 @@ function TemplateStudioOverlayBody() {
         <StudioDualComparePane
           compare={dualCompare}
           zoning={extractionSourcePath ? zoning : undefined}
-          specimenWatermark={specimenWatermark}
-          activeRole={studio.role}
-          numberingFocused={numberingGroupExpanded}
-          isGlobalTab={isGlobalTab}
+          choice={choice}
+          highlightedBlockId={highlightedBlockId}
           onSelectTargetAnchor={(anchorId, meta) => fixedZoneFields.handlePaneATargetClick(
             anchorId, meta, zoning.report?.children ?? [], setFocusedHeaderSection,
             zoning.report?.headerFooterScopes,
@@ -472,13 +482,6 @@ function TemplateStudioOverlayBody() {
           onPickCompareSource={() => void attachExemplar.pickAndAttachExemplar()}
           styleOnlyOnImport={pendingStyleOnlyImport}
           onChangeStyleOnlyOnImport={setPendingStyleOnlyImport}
-          previewDoc={previewDoc}
-          draft={studio.draft}
-          docIdentityKey={docIdentityKey}
-          preview={preview}
-          specimenWatermark={specimenWatermark}
-          highlightedBlockId={highlightedBlockId}
-          microSampleBlockIds={microSampleBlockIds}
         />
       );
     }
@@ -493,12 +496,13 @@ function TemplateStudioOverlayBody() {
           afterStyle={studio.draft}
           odPath={previewOdPath}
           workspacePath={workspacePath}
-          nativeTemplateId={studio.matchedDraftNativeTemplate?.id}
-          nativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
+          nativeTemplateId={previewTemplate?.id}
+          nativeShellHash={previewTemplate?.shellHash}
           headingNumberingMode={studio.effectiveHeadingNumberingMode}
           docIdentityKey={docIdentityKey}
           initialAnchorBlockId={studio.initialAnchorBlockId}
-          specimenWatermark={specimenWatermark}
+          choice={choice}
+          sampleBadge={sampleBadge}
           highlightedBlockId={highlightedBlockId}
           microSampleBlockIds={microSampleBlockIds}
         />
@@ -515,7 +519,8 @@ function TemplateStudioOverlayBody() {
           afterStyle={studio.draft}
           workspacePath={workspacePath}
           docIdentityKey={docIdentityKey}
-          specimenWatermark={specimenWatermark}
+          choice={choice}
+          sampleBadge={sampleBadge}
           highlightedBlockId={highlightedBlockId}
           microSampleBlockIds={microSampleBlockIds}
         />
@@ -528,7 +533,7 @@ function TemplateStudioOverlayBody() {
         draft={studio.draft}
         docIdentityKey={docIdentityKey}
         preview={preview}
-        specimenWatermark={specimenWatermark}
+        choice={choice}
         highlightedBlockId={highlightedBlockId}
         microSampleBlockIds={microSampleBlockIds}
         hideDualCompareButton={true}
@@ -656,7 +661,7 @@ function TemplateStudioOverlayBody() {
             focusedHeaderSection={focusedHeaderSection?.sectionIndex ?? null}
             fixedZoneView={fixedZoneFields.view}
             headerFooter={studio.draft.headerFooter}
-            headerFooterLock={studio.headerFooterLock}
+            headerFooterLock={headerFooterLock}
             matchedTemplate={studio.matchedDraftNativeTemplate}
             skeletonBlocks={studio.draftSkeletonBlocks}
             onSelectSegment={handleSelectRailSegment}
@@ -668,6 +673,9 @@ function TemplateStudioOverlayBody() {
 
           {inspectorOpen ? (
             <StudioInspectorPanel
+              onRefreshPreview={choice ? () => choose("specimen") : undefined}
+              previewBlocked={previewBlocked}
+              draftRoleMap={useRealActiveDocument ? previewTemplate?.roleMap : studio.draftRoleMap}
               sourceSessionId={inspectionPath ? dualCompare.session?.sessionId : undefined}
               isNarrowDrawer={isNarrowDrawer}
               tab={studio.tab}
@@ -685,7 +693,7 @@ function TemplateStudioOverlayBody() {
               templateColors={studio.templateColors}
               onUpdateSpec={studio.updateSpec}
               onPickExemplar={pickSource}
-              headerFooterLock={studio.headerFooterLock}
+              headerFooterLock={headerFooterLock}
               matchedNativeTemplate={studio.matchedDraftNativeTemplate}
               onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
               draftSkeletonBlocks={studio.draftSkeletonBlocks}

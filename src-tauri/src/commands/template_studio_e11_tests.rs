@@ -140,6 +140,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
         save_res.entry.template_revision.as_deref(),
         None,
         Some(true),
+        None,
     )
     .unwrap();
     let exported_bytes = fs::read(&exported_path).unwrap();
