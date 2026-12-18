@@ -40,6 +40,26 @@ npm run tauri dev
 | `ONEDOC_PI_SIDECAR_PATH` | Overrides the `agent-sidecar/dist/server.js` entrypoint lookup path |
 | `PI_CODING_AGENT_DIR` | Overrides the directory containing shared `auth.json` credentials (defaults to `~/.pi/agent`, `%USERPROFILE%\.pi\agent` on Windows) |
 
+### 1.4 Google Stitch MCP for UI design (optional)
+
+Contributors can use Google Stitch in Codex to inspect OneDoc designs and explore UI changes. The desktop app, Pi Agent Sidecar, builds and tests run independently of Stitch.
+
+**Check an existing connection.** Run `codex mcp get stitch` to check that the server is enabled and points to `https://stitch.googleapis.com/mcp`. In a new Codex session, ask Stitch to call `list_projects` with `pageSize` set to `1`. A successful response, even an empty list, confirms authenticated access without changing any projects.
+
+**Local Gemini setup.** The configured Windows workstation uses Codex's [`http_headers_helper`](https://developers.openai.com/codex/mcp/) to run `~/.codex/stitch-headers.cjs` with Node.js. The helper reads the Stitch `X-Goog-Api-Key` header from `~/.gemini/config/mcp_config.json` at connection time. Both files live outside the repository. Running the helper directly prints the secret.
+
+**Set up a new workstation.** Create a key in [Stitch](https://stitch.withgoogle.com/) under **Settings → API Keys**. Make `STITCH_API_KEY` available to the process that launches Codex. Add the following [Stitch MCP configuration](https://github.com/google-labs-code/stitch-skills#prerequisites) to `~/.codex/config.toml` if the `stitch` entry is absent, then restart Codex and run the read-only check above. Keep the key out of Git.
+
+```toml
+[mcp_servers.stitch]
+url = "https://stitch.googleapis.com/mcp"
+env_http_headers = { "X-Goog-Api-Key" = "STITCH_API_KEY" }
+startup_timeout_sec = 30
+tool_timeout_sec = 300
+```
+
+**Use local references.** The gitignored `.stitch/` directory can contain the OneDoc Porcelain Azure design system (`DESIGN.md`), project and screen metadata (`metadata.json`), and HTML/PNG mockups under `designs/`. For the manual Style Studio, start with `.stitch/designs/08-studio-direct-zoning.html` and its companion PNG. If the exports are absent, follow the written task requirements. Use the running desktop app for the visual acceptance checks in section 4.
+
 ---
 
 ## 2. Authoritative Local Verification Gates
