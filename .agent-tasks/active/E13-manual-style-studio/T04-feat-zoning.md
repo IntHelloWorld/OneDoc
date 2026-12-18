@@ -36,16 +36,17 @@ Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Check the intended letter range against top-level indices, then compare tree and PDF choices at the same boundaries.
-- **Decisions** — Only legal source cuts are authoritative. Multiple sections can exist in a single writing workflow.
+- **Claimant / Session** — `Codex / E13 manual zoning`
+- **Claimed At** — `2026-12-18T13:14:19.384Z`
+- **Branch / Base SHA / Worktree** — `main` / `e5ee9be` / main checkout
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on the task branch and main. Independent review and Tier 1 passed.
+- **Blocker** — None.
+- **Next First Action** — Start T05 from the letter's direct title and body settings. T07 can also start.
+- **Decisions** — Keep one continuous body. Use normalized session bytes for A, inspection and save. Rebase fields by original source coordinates and confirm losses.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T04 from design 08 and the manual authoring brief.
 - `2026-12-18` — Combined tree zoning and read-only PDF targeting, preserving keyboard access.
+- `2026-12-18` — `e5ee9be [feat] select and adjust manual Word regions from source blocks and PDF anchors`. Both full gates passed with 471 frontend, 33 Sidecar, 53 integration and 286 Rust tests. Tier 1 covered both drag directions, cancellation, keyboard release, cross-page changes, independent zoom, explicit cells, field rebasing and removal with undo/redo, and exclusion restore. Saved letter shells contained nine prefix and eight suffix blocks around one slot. A retained TOC link blocked removal of its target until the author deliberately included the TOC. Replacing a disposable source with a five-page document left the three-page active session and saved boundaries intact. Captured 63 stills and 251 frames. See `.agent-acceptance/2026-12-18-E13-T04/report.md`. T05, T07 and later delivery gates remain open.
