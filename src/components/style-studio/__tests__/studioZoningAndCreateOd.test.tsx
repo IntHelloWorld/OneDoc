@@ -95,6 +95,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
     ...actual,
     isTauriRuntime: () => testState.isTauri,
     inspectDocxBodyStructure: tauriMocks.inspectDocxBodyStructure,
+    inspectStudioSourceFormat: vi.fn((await import("./helpers/studioChildren")).inspectSourceFixture),
     alignAttachedExemplar: tauriMocks.alignAttachedExemplar,
     openStudioDraftSession: tauriMocks.openStudioDraftSession,
     renderStudioDraftPdf: tauriMocks.renderStudioDraftPdf,

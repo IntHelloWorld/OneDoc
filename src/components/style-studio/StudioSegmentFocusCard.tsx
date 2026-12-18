@@ -17,6 +17,7 @@ export interface StudioSegmentFocusCardProps {
   focusedHeaderSection: StudioHeaderFooterSectionSummary | null;
   headerFooter: HeaderFooterConfig;
   markedFieldCount: number;
+  onInspectSource?: () => void;
   onEditHeaderFooter: () => void;
 }
 
@@ -55,6 +56,7 @@ export function StudioSegmentFocusCard({
   focusedHeaderSection,
   headerFooter,
   markedFieldCount,
+  onInspectSource,
   onEditHeaderFooter,
 }: StudioSegmentFocusCardProps) {
   const focusedSeg = focusedHeaderSection ? null : resolveFocusedSegment(zoning, activeSegment);
@@ -126,6 +128,12 @@ export function StudioSegmentFocusCard({
                 : "已选结构片段"}
           </div>
         </div>
+        {onInspectSource && (
+          <button type="button" data-testid="studio-show-source-format" onClick={onInspectSource}
+            className="shrink-0 cursor-pointer text-xs font-medium text-blue-700 hover:underline">
+            查看原文格式
+          </button>
+        )}
         {markedFieldCount > 0 ? (
           <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[10.5px] text-[#1D4ED8] tabular-nums">
             已标 {markedFieldCount}

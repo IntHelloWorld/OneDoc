@@ -24,6 +24,8 @@ pub mod sanitizer;
 mod sect_pr_preserve;
 pub mod shell_hash;
 pub mod snapshot_pin;
+mod source_document;
+mod source_location;
 pub mod xml_doc_parts;
 pub mod xml_meta;
 pub mod xml_sanitize;
@@ -70,6 +72,7 @@ pub use snapshot_pin::{
     resolve_native_shell_bytes_by_revision, resolve_native_shell_bytes_pinned,
     MAX_PINNED_SNAPSHOTS, PINNED_DIR_NAME, PINNED_HASH_MISMATCH_ERR, PINNED_REV_DIR_NAME,
 };
+pub use source_location::{inspect_source_location, SourceFormatContext};
 pub use xml_doc_parts::{is_word_footer_part_path, is_word_header_part_path, is_word_hf_part_path};
 pub use xml_meta::{
     derive_custom_xml_item_id, read_doc_props_custom, scan_custom_xml_for_onedoc,

@@ -31,20 +31,20 @@ pub(super) struct ThemeInfo {
     pub(super) loaded: bool,
     pub(super) major_latin: Option<String>,
     pub(super) major_ea: Option<String>,
-    pub(super) major_hans: Option<String>,
+    pub(super) major_script: Option<String>,
     pub(super) minor_latin: Option<String>,
     pub(super) minor_ea: Option<String>,
-    pub(super) minor_hans: Option<String>,
+    pub(super) minor_script: Option<String>,
     pub(super) colors: HashMap<String, String>,
 }
 
 impl ThemeInfo {
     pub(super) fn major_zh(&self) -> Option<&str> {
-        self.major_hans.as_deref().or(self.major_ea.as_deref())
+        self.major_script.as_deref().or(self.major_ea.as_deref())
     }
 
     pub(super) fn minor_zh(&self) -> Option<&str> {
-        self.minor_hans.as_deref().or(self.minor_ea.as_deref())
+        self.minor_script.as_deref().or(self.minor_ea.as_deref())
     }
 
     pub(super) fn major_en(&self) -> Option<&str> {
@@ -111,6 +111,10 @@ impl ThemeInfo {
 }
 
 pub(super) fn parse_theme_xml(xml: &str) -> ThemeInfo {
+    parse_theme_for_script(xml, Some("Hans"))
+}
+
+pub(super) fn parse_theme_for_script(xml: &str, east_asian_script: Option<&str>) -> ThemeInfo {
     let mut info = ThemeInfo {
         loaded: true,
         ..Default::default()
@@ -151,14 +155,14 @@ pub(super) fn parse_theme_xml(xml: &str) -> ThemeInfo {
                     }
                     "font" if in_major || in_minor => {
                         let script = attr_val(e, "script").unwrap_or_default();
-                        if script.eq_ignore_ascii_case("Hans") {
+                        if east_asian_script.is_some_and(|s| script.eq_ignore_ascii_case(s)) {
                             if let Some(tf) =
                                 attr_val(e, "typeface").filter(|s| !s.trim().is_empty())
                             {
                                 if in_major {
-                                    info.major_hans = Some(tf);
+                                    info.major_script = Some(tf);
                                 } else if in_minor {
-                                    info.minor_hans = Some(tf);
+                                    info.minor_script = Some(tf);
                                 }
                             }
                         }

@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (150L) & commands/* (8 Domain Modules)"]
+    R_L4["lib.rs (151L) & commands/* (8 Domain Modules)"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (150 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (151 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
@@ -89,7 +89,7 @@ flowchart TD
 | **L2** | `od_format` | [od_format/mod.rs](../../src-tauri/src/od_format/mod.rs) | `.od` ZIP packaging and unpacking (`container`), embedded image ingestion and GC (`assets`), authoritative ODXML writing (`xml_writer`), and lenient parsing (`xml_parser*`); **zero dependency on `docx_compiler`** |
 | **L1** | `ooxml` | [ooxml/mod.rs](../../src-tauri/src/ooxml/mod.rs) | Shared OOXML primitives: unit conversion constants (`spec`), HSL/hex color utilities (`color`), XML writer helpers (`xml_writer`), and guarded ZIP archive helpers (`package`) |
 | **L1** | `style_store` | [style_store/mod.rs](../../src-tauri/src/style_store/mod.rs) | ID & geometry validation (`validation`), canonical SHA-256 fingerprint, RFC 6901 overrides (`overrides`), and built-in presets (`presets`); **zero `tauri` dependency** |
-| **L1** | `template_pkg` | [template_pkg/mod.rs](../../src-tauri/src/template_pkg/mod.rs) | Unified `.odtpl`/`.dotx` whitelist archive sanitizer (`sanitize_source_word_bytes` `<= 32 MiB`/`512` entries raw intake -> `<= 8 MiB`/`64` deliverable `.dotx`, `xml_sanitize` / `xml_doc_parts`, macro/OLE/external-link/field blocking), dual-channel metadata (`customXml` strict single-item scan + `docProps/custom.xml`), pure text/table payload limits (`payload_limits`), source-order body inspection and bookmark validation, pinned snapshot cache (`snapshot_pin`), editable `.docx` export & lock guard (`edit_copy`), canonical `shellHash`, and atomic `templates/*.dotx` I/O + validation (`validate_managed_odtpl_bytes`, `validate_template_dotx_bytes`); **zero `tauri` dependency** |
+| **L1** | `template_pkg` | [template_pkg/mod.rs](../../src-tauri/src/template_pkg/mod.rs) | Unified `.odtpl`/`.dotx` whitelist archive sanitizer (`sanitize_source_word_bytes` `<= 32 MiB`/`512` entries raw intake -> `<= 8 MiB`/`64` deliverable `.dotx`, `xml_sanitize` / `xml_doc_parts`, macro/OLE/external-link/field blocking), dual-channel metadata (`customXml` strict single-item scan + `docProps/custom.xml`), pure text/table payload limits (`payload_limits`), source-order body inspection, original paragraph and run addressing, bookmark validation, pinned snapshot cache (`snapshot_pin`), editable `.docx` export & lock guard (`edit_copy`), canonical `shellHash`, and atomic `templates/*.dotx` I/O + validation (`validate_managed_odtpl_bytes`, `validate_template_dotx_bytes`); **zero `tauri` dependency** |
 | **L1** | `numbering` | [numbering/mod.rs](../../src-tauri/src/numbering/mod.rs) | Isomorphic multi-level heading numbering engine (`numerals`, `parser`, `pattern_matcher`, `plan`, `unnumbered`) and cross-reference scanner (`cross_ref*`), aligned with TS via 5 shared fixtures |
 | **L1** | `recovery` | [recovery.rs](../../src-tauri/src/recovery.rs) | Native crash-recovery draft persistence (`<app_data_dir>/recovery/`) using SHA-256 derived filenames, cross-platform path normalization, and atomic replacement |
 | **L1** | `font_checker` | [font_checker.rs](../../src-tauri/src/font_checker.rs) | Pure-Rust `fontdb` OpenType family scanning (including localized `zh-CN` `name` tables), CJK/English alias equivalence matching, and 3-state (`exact` / `alias` / `missing`) reporting |

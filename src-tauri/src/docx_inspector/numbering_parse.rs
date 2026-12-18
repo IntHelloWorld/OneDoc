@@ -7,10 +7,24 @@ use std::collections::HashMap;
 pub(super) struct ParsedNumberingDef {
     abstract_levels: HashMap<(String, u8), (String, String)>,
     num_to_abstract: HashMap<String, String>,
-    style_to_abstract: HashMap<String, (String, u8)>,
+    style_to_abstract: HashMap<String, Vec<(String, u8)>>,
 }
 
 impl ParsedNumberingDef {
+    pub(super) fn abstract_id(&self, num_id: &str) -> Option<&str> {
+        self.num_to_abstract.get(num_id).map(String::as_str)
+    }
+
+    pub(super) fn style_level(&self, num_id: &str, style_id: &str) -> Option<u8> {
+        let abstract_id = self.abstract_id(num_id)?;
+        self.style_to_abstract
+            .get(style_id)?
+            .iter()
+            .rev()
+            .find(|(id, _)| id == abstract_id)
+            .map(|(_, level)| *level)
+    }
+
     pub(super) fn resolve(&self, num_id: &str, ilvl: u8) -> Option<(&str, &str)> {
         let abs = self.num_to_abstract.get(num_id)?;
         let (fmt, text) = self.abstract_levels.get(&(abs.clone(), ilvl))?;
@@ -21,7 +35,8 @@ impl ParsedNumberingDef {
         &self,
         style_id: &str,
     ) -> Option<(Option<String>, u8, String, String)> {
-        let (abs, ilvl) = self.style_to_abstract.get(style_id)?;
+        // The importer historically uses the last definition for an unscoped lookup.
+        let (abs, ilvl) = self.style_to_abstract.get(style_id)?.last()?;
         let num_id = self
             .num_to_abstract
             .iter()
@@ -91,7 +106,10 @@ pub(super) fn parse_numbering_xml(xml: &str) -> ParsedNumberingDef {
                             let fmt = cur_fmt.take().unwrap_or_default();
                             let txt = cur_lvl_text.take().unwrap_or_default();
                             if let Some(ps) = cur_pstyle.take() {
-                                def.style_to_abstract.insert(ps, (abs.clone(), ilvl));
+                                def.style_to_abstract
+                                    .entry(ps)
+                                    .or_default()
+                                    .push((abs.clone(), ilvl));
                             }
                             def.abstract_levels.insert((abs.clone(), ilvl), (fmt, txt));
                         }

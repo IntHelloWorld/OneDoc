@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -27,6 +27,7 @@ import { PageAndHeaderTab } from "./PageAndHeaderTab";
 import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
 import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
+import { StudioSourceSelection } from "./StudioSourceSelection";
 import { StudioSegmentFocusCard } from "./StudioSegmentFocusCard";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import {
@@ -88,6 +89,7 @@ export interface StudioInspectorPanelProps {
   onAddUnnumberedTitles: (rawText: string) => void;
   onRemoveUnnumberedTitle: (idx: number) => void;
   onResetUnnumberedTitles: () => void;
+  sourceSessionId?: string;
   zoning?: ReturnType<typeof useStudioZoning>;
   activeSegment: StudioActiveSegment | null;
   focusedHeaderSection: StudioHeaderFooterSectionSummary | null;
@@ -138,6 +140,7 @@ export function StudioInspectorPanel({
   onAddUnnumberedTitles,
   onRemoveUnnumberedTitle,
   onResetUnnumberedTitles,
+  sourceSessionId,
   zoning,
   activeSegment,
   focusedHeaderSection,
@@ -151,6 +154,16 @@ export function StudioInspectorPanel({
   onNumberingExpandedChange,
   onJumpToFieldOccurrence,
 }: StudioInspectorPanelProps) {
+  const formatRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const showSourceFormat = () => {
+    const card = formatRef.current;
+    const panel = panelRef.current;
+    if (!card || !panel) return;
+    // Never scroll the adjacent reference, preview or shared workspace.
+    panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    card.focus({ preventScroll: true });
+  };
   const [typographyOpen, setTypographyOpen] = useState(true);
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
@@ -225,6 +238,7 @@ export function StudioInspectorPanel({
       <div
         key={tab}
         role="tabpanel"
+        ref={panelRef}
         id="studio-inspector-content"
         aria-labelledby={`studio-tab-${tab}`}
         className={tab === "segment"
@@ -242,11 +256,27 @@ export function StudioInspectorPanel({
               focusedHeaderSection={focusedHeaderSection}
               headerFooter={draft.headerFooter}
               markedFieldCount={markedFieldCount}
+              onInspectSource={sourceSessionId && zoning?.report &&
+                (focusedHeaderSection || zoning.selectedChildIdx !== null)
+                ? showSourceFormat
+                : undefined}
               onEditHeaderFooter={() => {
                 onChangeTab("global");
                 setPageOpen(true);
               }}
             />
+
+            {sourceSessionId && zoning?.report && (focusedHeaderSection || zoning.selectedChildIdx !== null) && (
+              <div ref={formatRef} tabIndex={-1} className="outline-none">
+                <StudioSourceSelection
+                  key={sourceSessionId}
+                  sessionId={sourceSessionId}
+                  draft={draft}
+                  zoning={zoning}
+                  section={focusedHeaderSection}
+                />
+              </div>
+            )}
 
             {entryIntent === "tune_active_doc" ? (
               <div

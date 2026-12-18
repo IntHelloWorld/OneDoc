@@ -190,6 +190,7 @@ pub(super) fn scan_complex_fields_and_tocs(infos: &[BodyChildInfo]) -> ComplexFi
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct SectionSemanticInfo {
+    pub(super) section_xml: Option<String>,
     pub(super) section_index: usize,
     pub(super) page_number_format: Option<String>,
     pub(super) page_number_restart: Option<u32>,
@@ -260,9 +261,10 @@ pub(super) fn compute_section_semantics(
             }
         }
     }
-    if infos
-        .last()
-        .is_none_or(|c| c.ends_with_inline_sect_pr.is_none())
+    if trailing_sect_pr.is_some()
+        || infos
+            .last()
+            .is_none_or(|c| c.ends_with_inline_sect_pr.is_none())
     {
         section_sect_xmls.push(trailing_sect_pr);
     }
@@ -319,6 +321,7 @@ pub(super) fn compute_section_semantics(
             false,
         );
         sections.push(SectionSemanticInfo {
+            section_xml: section_sect_xmls[idx].map(str::to_owned),
             section_index: sec_index,
             page_number_format: meta.page_number_format.clone(),
             page_number_restart: meta.page_number_restart,

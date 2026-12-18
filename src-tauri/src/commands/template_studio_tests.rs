@@ -12,6 +12,8 @@ use zip::{CompressionMethod, ZipWriter};
 
 #[path = "template_studio_audit_tests.rs"]
 mod audit_tests;
+#[path = "template_studio_format_tests.rs"]
+mod format_tests;
 
 const MINIMAL_2X2_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

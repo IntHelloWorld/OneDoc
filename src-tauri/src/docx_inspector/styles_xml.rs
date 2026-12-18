@@ -130,6 +130,15 @@ fn apply_rpr_element(
     }
 }
 
+pub(super) fn style_identity(e: &BytesStart<'_>) -> (String, String, bool) {
+    let stype = attr_val(e, "w:type").unwrap_or_default();
+    let sid = attr_val(e, "w:styleId").unwrap_or_default();
+    let is_def = attr_val(e, "w:default")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    (stype, sid, is_def)
+}
+
 pub(super) fn parse_styles_xml(
     xml: &str,
     theme: &ThemeInfo,
@@ -171,11 +180,7 @@ pub(super) fn parse_styles_xml(
                 match local.as_str() {
                     "docDefaults" if is_start => in_doc_defaults = true,
                     "style" if is_start => {
-                        let stype = attr_val(e, "w:type").unwrap_or_default();
-                        let sid = attr_val(e, "w:styleId").unwrap_or_default();
-                        let is_def = attr_val(e, "w:default")
-                            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                            .unwrap_or(false);
+                        let (stype, sid, is_def) = style_identity(e);
                         cur_tbl_cond_type = None;
                         if stype == "paragraph" || stype.is_empty() {
                             if is_def && !sid.is_empty() {

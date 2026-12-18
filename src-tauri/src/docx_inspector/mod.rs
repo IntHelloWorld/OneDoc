@@ -13,6 +13,7 @@ mod numbering_parse;
 mod outline;
 mod role_assign;
 mod role_cluster;
+mod source_format;
 mod style_analysis;
 mod style_profile;
 mod style_resolve;
@@ -51,6 +52,7 @@ pub use dotx_diff::{compute_field_schema_diff, compute_template_reload_diff};
 pub use dotx_inspect::inspect_sanitized_dotx_shell;
 pub(crate) use dotx_inspect::inspect_studio_shell_safety;
 pub use dotx_recover::import_or_refresh_dotx_package;
+pub use source_format::resolve_source_format;
 pub use style_analysis::analyze_docx_styles;
 pub use style_profile::{apply_role_mapping_to_profile, extract_docx_style_profile};
 

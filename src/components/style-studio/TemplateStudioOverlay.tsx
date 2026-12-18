@@ -457,6 +457,7 @@ function TemplateStudioOverlayBody() {
           isGlobalTab={isGlobalTab}
           onSelectTargetAnchor={(anchorId, meta) => fixedZoneFields.handlePaneATargetClick(
             anchorId, meta, zoning.report?.children ?? [], setFocusedHeaderSection,
+            zoning.report?.headerFooterScopes,
           )}
         />
       );
@@ -643,7 +644,7 @@ function TemplateStudioOverlayBody() {
 
         <StudioNetBudgetBanner report={netBudget.report} />
 
-        <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        <div className="flex-1 min-h-0 flex relative overflow-clip">
           <StudioVerticalTrackRail
             onReset={isExemplarMode && studio.isNewDraft ? confirmReset : undefined}
             windowWidth={windowWidth}
@@ -667,6 +668,7 @@ function TemplateStudioOverlayBody() {
 
           {inspectorOpen ? (
             <StudioInspectorPanel
+              sourceSessionId={inspectionPath ? dualCompare.session?.sessionId : undefined}
               isNarrowDrawer={isNarrowDrawer}
               tab={studio.tab}
               onChangeTab={studio.setTab}

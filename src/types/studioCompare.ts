@@ -3,6 +3,7 @@ import type {
   BodyChildRange,
   DotxRoleMap,
   DoubleNumberingReport,
+  HfSectionScope,
   StudioZoneSelection,
   StyleProfile,
   TemplateFieldDef,
@@ -182,6 +183,7 @@ export interface DocxBodyStructureReport {
   children: DocxBodyChild[];
   bookmarkLinks?: DocxBookmarkLink[];
   headerFooterParts?: DocxHeaderFooterPart[];
+  headerFooterScopes?: HfSectionScope[];
   existingSlotChildIndices: number[];
   groups: DocxBodyGroup[];
   cutBoundaries: DocxCutBoundary[];

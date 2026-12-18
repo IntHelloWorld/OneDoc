@@ -514,6 +514,7 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
             part: "word/header1.xml".to_string(),
             field_keys: vec![],
         }],
+        header_footer_scopes: vec![],
         existing_slot_child_indices: vec![],
         groups: vec![DocxBodyGroup {
             group_id: "g0".to_string(),
@@ -583,6 +584,7 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
     };
     let report_val = serde_json::to_value(&report_e11).unwrap();
     assert_value_no_nulls(&report_val, "DocxBodyStructureReport(E11-T02)");
+    assert!(report_val.get("headerFooterScopes").is_none());
     assert_eq!(report_val["children"][0]["kind"], "paragraph");
     assert!(report_val["children"][2].get("anchorBlockId").is_none());
     assert!(report_val["children"][2].get("fieldKeys").is_none());

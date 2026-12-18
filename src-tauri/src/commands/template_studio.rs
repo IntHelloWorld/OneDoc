@@ -13,8 +13,8 @@ use self::helpers::{
 use super::style::app_templates_dir;
 use crate::models::{
     DocxBodyStructureReport, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
-    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StudioTemplateSaveRequest,
-    StudioTemplateSaveResult,
+    RenderStudioDraftPdfResult, SourceFormatReport, SourceFormatRequest, StudioDraftSessionInfo,
+    StudioTemplateSaveRequest, StudioTemplateSaveResult,
 };
 use crate::od_format;
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
@@ -538,6 +538,43 @@ pub async fn open_studio_draft_session(
     studio_mgr
         .open_session(&app_data_dir, &render_mgr, request)
         .await
+}
+
+fn source_format_from_bytes(
+    bytes: &[u8],
+    request: &SourceFormatRequest,
+) -> Result<SourceFormatReport, String> {
+    let mut location = template_pkg::inspect_source_location(bytes, request)?;
+    if !location.report.paragraphs.is_empty() {
+        crate::docx_inspector::resolve_source_format(
+            bytes,
+            &location.paragraph_xml,
+            &location.run_xml,
+            location.section_xml.as_deref(),
+            location.table_style.as_deref(),
+            &mut location.report,
+        )?;
+    }
+    Ok(location.report)
+}
+
+fn source_format_in_session(
+    manager: &TemplateStudioSessionManager,
+    request: &SourceFormatRequest,
+) -> Result<SourceFormatReport, String> {
+    let bytes = manager.get_source_bytes(&request.session_id)?;
+    source_format_from_bytes(&bytes, request)
+}
+
+#[tauri::command]
+pub async fn inspect_studio_source_format(
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: SourceFormatRequest,
+) -> Result<SourceFormatReport, String> {
+    let manager = studio_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || source_format_in_session(&manager, &request))
+        .await
+        .map_err(|e| format!("读取原文排版失败: {e}"))?
 }
 
 #[tauri::command]

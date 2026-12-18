@@ -214,7 +214,7 @@ fn record_open_hf_element(st: &mut LockScanState, e: &BytesStart<'_>, is_start: 
     }
 }
 
-fn inspect_hf_part_lock_reasons(part_xml: &str) -> Vec<String> {
+pub(super) fn inspect_hf_part_lock_reasons(part_xml: &str) -> Vec<String> {
     let mut st = LockScanState::default();
     let mut reader = Reader::from_str(part_xml);
     let mut buf = Vec::new();

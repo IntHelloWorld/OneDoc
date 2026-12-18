@@ -3,6 +3,7 @@ import { forwardRef, useImperativeHandle, useRef, type ForwardedRef } from "reac
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 
+import { inspectStudioSourceFormat } from "../../../lib/tauri";
 import * as runtime from "../../../lib/tauri/runtime";
 
 const testState = vi.hoisted(() => ({ isTauri: true }));
@@ -66,6 +67,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
     ...actual,
     isTauriRuntime: () => testState.isTauri,
     inspectDocxBodyStructure: tauriMocks.inspectDocxBodyStructure,
+    inspectStudioSourceFormat: vi.fn((await import("./helpers/studioChildren")).inspectSourceFixture),
     openStudioDraftSession: tauriMocks.openStudioDraftSession,
     renderStudioDraftPdf: tauriMocks.renderStudioDraftPdf,
     closeStudioDraftSession: tauriMocks.closeStudioDraftSession,
@@ -499,6 +501,48 @@ describe("Manual Studio entry and double-numbering safety", () => {
       expect(tauriMocks.updateDotxHeadingNumberingMode).toHaveBeenCalledWith("tpl-apply-dn", "native");
       expect(applyDocSpy).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("compares a paragraph, run and shared story without touching the draft or B", async () => {
+    const report = makeReport();
+    report.headerFooterScopes = (["header", "footer"] as const).map(zone => ({
+      sectionIndex: 1, zone, part: "word/" + zone + "1.xml", headerFooterKind: "default",
+      scopeLabel: "第 1 节 常规页", linkToPrevious: false, syncSectionIndices: [1, 2], locked: true,
+    }));
+    tauriMocks.inspectDocxBodyStructure.mockResolvedValue(report);
+    setViewportWidth(1600);
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: makeSessionInfo().sourceFilePath,
+    });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(await screen.findByTestId("studio-tree-child-0"));
+    fireEvent.click(await screen.findByTestId("studio-show-source-format"));
+    expect(document.activeElement?.contains(screen.getByTestId("studio-source-format"))).toBe(true);
+    const selector = await screen.findByTestId("studio-source-format-role");
+    fireEvent.change(selector, { target: { value: "title" } });
+    await screen.findByTestId("studio-source-format-sizePt");
+    fireEvent.change(screen.getByTestId("studio-source-format-run"), { target: { value: "0" } });
+    await waitFor(() => expect(inspectStudioSourceFormat).toHaveBeenCalledWith(expect.objectContaining({
+      paragraphIndex: 0, runIndex: 0,
+    })));
+    expect(inspectStudioSourceFormat).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: "sess-manual-1", target: { kind: "body", childIdx: 0 },
+    }));
+    fireEvent.click(screen.getByTestId("studio-tree-child-1"));
+    await waitFor(() => expect(inspectStudioSourceFormat).toHaveBeenLastCalledWith(expect.objectContaining({
+      target: { kind: "body", childIdx: 1 },
+    })));
+    fireEvent.click(screen.getByTestId("studio-rail-hf-sec-1"));
+    const stories = await screen.findByTestId("studio-source-story");
+    expect(stories.querySelectorAll("option").length).toBe(3);
+    fireEvent.change(stories, { target: { value: "footer/default" } });
+    await waitFor(() => expect(inspectStudioSourceFormat).toHaveBeenLastCalledWith(expect.objectContaining({
+      target: { kind: "headerFooter", sectionIndex: 1, zone: "footer", variant: "default" },
+    })));
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    expect((screen.getByLabelText("撤销") as HTMLButtonElement).disabled).toBe(true);
+    expect(tauriMocks.saveStudioTemplate).not.toHaveBeenCalled();
+    expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
   });
 
   it("keeps a saved shell and its mappings when an unassigned reference is attached", async () => {

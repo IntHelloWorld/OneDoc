@@ -9,6 +9,7 @@ pub(super) struct SectPrMeta {
     pub(super) page_number_format: Option<String>,
     pub(super) page_number_restart: Option<u32>,
     pub(super) hf_refs: BTreeMap<(bool, String), String>,
+    pub(super) ambiguous_refs: HashSet<(bool, String)>,
     pub(super) has_title_pg: bool,
 }
 
@@ -190,7 +191,9 @@ pub(super) fn parse_sect_pr_meta(sect_pr_xml: &str) -> SectPrMeta {
         match local.as_str() {
             "headerReference" | "footerReference" => {
                 if let Some((key, rid)) = parse_hf_ref_entry(child_xml) {
-                    meta.hf_refs.insert(key, rid);
+                    if meta.hf_refs.insert(key.clone(), rid).is_some() {
+                        meta.ambiguous_refs.insert(key);
+                    }
                 }
             }
             "type" => {
@@ -206,7 +209,10 @@ pub(super) fn parse_sect_pr_meta(sect_pr_xml: &str) -> SectPrMeta {
             "titlePg" => {
                 let (val, _, _) = parse_single_tag_attrs(child_xml);
                 let enabled = match val {
-                    Some(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false"),
+                    Some(v) => !matches!(
+                        v.trim().to_ascii_lowercase().as_str(),
+                        "0" | "false" | "off"
+                    ),
                     None => true,
                 };
                 if enabled {

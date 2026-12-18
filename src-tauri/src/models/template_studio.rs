@@ -306,6 +306,8 @@ pub struct DocxBodyStructureReport {
     pub bookmark_links: Vec<DocxBookmarkLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub header_footer_parts: Vec<DocxHeaderFooterPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_footer_scopes: Vec<super::HfSectionScope>,
     pub existing_slot_child_indices: Vec<usize>,
     pub groups: Vec<DocxBodyGroup>,
     pub cut_boundaries: Vec<DocxCutBoundary>,

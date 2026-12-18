@@ -57,6 +57,7 @@ export interface StudioTrackClipItem {
 }
 
 export interface StudioHeaderFooterSectionSummary {
+  sourceZoneHint?: "header" | "footer";
   sectionIndex: number;
   label: string;
   statusLabel: string;
@@ -465,7 +466,7 @@ export function buildStudioTrackModel(params: {
       headerFooter,
       headerFooterLock,
       fieldCounts,
-      fixedZoneView?.hfScopes
+      report.headerFooterScopes ?? fixedZoneView?.hfScopes
     );
     const totalMarkedCount =
       fixedZoneView ? fixedZoneView.fields.length : report.fieldsSummary.totalCount;

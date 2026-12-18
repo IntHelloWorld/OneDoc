@@ -1,33 +1,22 @@
-use super::body_regions::{
-    inspect_raw_body_child, parse_raw_body_children, BodyChildInfo, FldMarker,
-};
+use super::body_regions::{BodyChildInfo, FldMarker};
 use super::body_structure_diag::{
-    build_cut_boundaries, build_toc_notices, compute_section_semantics,
-    enrich_groups_with_sections, scan_complex_fields_and_tocs,
+    build_cut_boundaries, build_toc_notices, enrich_groups_with_sections,
+    scan_complex_fields_and_tocs,
 };
 use super::bookmark_prune::{compute_prunable_bookmark_ids_from_pairs, scan_source_bookmarks};
 use super::field_markers::scan_source_fields;
-use super::sanitizer::source_docx_zip_limits;
-use super::xml_doc_parts::{
-    collect_hf_rel_targets, is_word_footer_part_path, is_word_header_part_path,
-};
+use super::source_document::{read_source_document, SourceDocument};
 use super::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES;
 use crate::common::xml::{attr_val, local_name_bytes};
-use crate::common::zip_guard::{read_archive_ordered_entries_safely, SafeZipEntry};
 use crate::models::{
     BodyChildRange, DocxBodyChild, DocxBodyChildKind, DocxBodyGroup, DocxBodyStructureReport,
     DocxFieldSummary,
 };
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::Path;
-use zip::ZipArchive;
-
-const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
-
 #[derive(Debug, Clone)]
 pub(super) struct SourcePosition {
     pub child_idx: usize,
@@ -368,83 +357,21 @@ pub fn inspect_docx_body_structure_bytes(bytes: &[u8]) -> Result<DocxBodyStructu
 pub fn inspect_docx_body_structure_with_odp_bytes(
     bytes: &[u8],
 ) -> Result<(DocxBodyStructureReport, Vec<Option<usize>>), String> {
-    if bytes.starts_with(&OLE2_MAGIC) {
-        return Err(
-            "[ENCRYPTED_DOCX] 检测到受密码保护或旧版 OLE2 文档，无法读取正文结构，请先解除密码保护"
-                .to_string(),
-        );
-    }
-    if (bytes.len() as u64) > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
-        return Err("安全拦截：源 Word 文档体积超过 32 MiB 上限".to_string());
-    }
-    let mut zip = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
-    let entries = read_archive_ordered_entries_safely(&mut zip, ".docx", source_docx_zip_limits())?;
-
-    super::xml_meta::scan_custom_xml_strict(&entries)?;
-    let (header_targets, footer_targets) = match entries
-        .iter()
-        .find(|entry| entry.name == "word/_rels/document.xml.rels" && !entry.is_dir)
-    {
-        Some(rels) => collect_hf_rel_targets(
-            std::str::from_utf8(&rels.bytes)
-                .map_err(|_| "word/_rels/document.xml.rels 不是合法 UTF-8")?,
-        ),
-        None => (HashSet::new(), HashSet::new()),
-    };
-    let mut doc_xml_bytes: Option<Vec<u8>> = None;
-    let mut headers: BTreeMap<String, String> = BTreeMap::new();
-    let mut footers: BTreeMap<String, String> = BTreeMap::new();
-    let mut warnings = Vec::new();
-
-    for SafeZipEntry {
-        name,
-        is_dir,
-        bytes,
+    let SourceDocument {
+        infos,
+        headers,
+        footers,
+        positions,
+        sec_plan,
+        header_footer_scopes,
+        mut warnings,
         ..
-    } in entries
-    {
-        if is_dir {
-            continue;
-        }
-        if let Some(label) = super::sanitizer::is_dangerous_entry_name(&name) {
-            let warning = format!("源文件含有 {label}，生成模板时将剥离");
-            if !warnings.contains(&warning) {
-                warnings.push(warning);
-            }
-            continue;
-        }
-        if name == "[Content_Types].xml" {
-            let types =
-                std::str::from_utf8(&bytes).map_err(|_| "[Content_Types].xml 不是合法 UTF-8")?;
-            if types.contains("macroEnabled") || types.contains("vbaProject") {
-                warnings.push("源文件声明宏内容，生成模板时将剥离".to_string());
-            }
-        } else if name == "word/document.xml" {
-            doc_xml_bytes = Some(bytes);
-        } else if is_word_header_part_path(&name) || header_targets.contains(&name) {
-            let xml = String::from_utf8(bytes).map_err(|_| format!("{name} 不是合法 UTF-8"))?;
-            headers.insert(name, xml);
-        } else if is_word_footer_part_path(&name) || footer_targets.contains(&name) {
-            let xml = String::from_utf8(bytes).map_err(|_| format!("{name} 不是合法 UTF-8"))?;
-            footers.insert(name, xml);
-        }
-    }
-
-    let raw_doc = doc_xml_bytes.ok_or_else(|| "无效模板：缺少 word/document.xml".to_string())?;
-    let doc_xml = std::str::from_utf8(&raw_doc)
-        .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
-
-    let (_, _, raw_children, trailing_sect_pr) = parse_raw_body_children(doc_xml)?;
-    let infos = raw_children
-        .into_iter()
-        .map(|(local, raw_xml)| inspect_raw_body_child(&local, raw_xml))
-        .collect::<Result<Vec<_>, _>>()?;
+    } = read_source_document(bytes)?;
     let mut metas = Vec::with_capacity(infos.len());
     let mut existing_slot_child_indices = Vec::new();
     let mut child_odp_indices = Vec::with_capacity(infos.len());
 
-    for (info, position) in infos.iter().zip(source_positions(&infos)) {
+    for (info, position) in infos.iter().zip(positions) {
         if let Some(ref err) = info.nested_slot_error {
             warnings.push(err.clone());
         }
@@ -476,7 +403,6 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         &scan,
     );
 
-    let sec_plan = compute_section_semantics(&infos, trailing_sect_pr.as_deref());
     let anchor_for_child: Vec<Option<String>> =
         metas.iter().map(|m| m.anchor_block_id.clone()).collect();
     let cut_boundaries = build_cut_boundaries(
@@ -553,6 +479,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
             children,
             bookmark_links,
             header_footer_parts: source_fields.header_footer_parts,
+            header_footer_scopes,
             existing_slot_child_indices,
             groups,
             cut_boundaries,

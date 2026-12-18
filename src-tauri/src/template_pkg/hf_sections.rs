@@ -1,5 +1,6 @@
 use super::body_regions::{inspect_raw_body_child, parse_raw_body_children, SlotExtractionRequest};
 use super::body_structure::{source_positions, SourcePosition};
+use super::body_structure_diag::SectionSemanticsPlan;
 use super::fixed_zone_walk::is_fixed_root;
 use super::sect_pr_preserve::parse_sect_pr_meta;
 use super::{sanitizer::source_docx_zip_limits, SanitizedDotxShell, SanitizedRel};
@@ -74,7 +75,7 @@ fn read_zip_text_entry_optional(
     Ok(Some(text))
 }
 
-fn parse_doc_rels_xml(rels_xml: &str) -> Vec<SanitizedRel> {
+pub(super) fn parse_doc_rels_xml(rels_xml: &str) -> Vec<SanitizedRel> {
     let mut rels = Vec::new();
     let mut reader = Reader::from_str(rels_xml);
     let mut buf = Vec::new();
@@ -86,7 +87,9 @@ fn parse_doc_rels_xml(rels_xml: &str) -> Vec<SanitizedRel> {
                     let id = attr_val(e, "Id").unwrap_or_default();
                     let rel_type = attr_val(e, "Type").unwrap_or_default();
                     let target = attr_val(e, "Target").unwrap_or_default();
-                    if !id.is_empty() && !target.is_empty() {
+                    let external = attr_val(e, "TargetMode")
+                        .is_some_and(|m| m.eq_ignore_ascii_case("external"));
+                    if !id.is_empty() && !target.is_empty() && !external {
                         rels.push(SanitizedRel {
                             id,
                             rel_type,
@@ -439,17 +442,78 @@ fn resolve_source_sections(
     })
 }
 
+struct StoryParts<'a> {
+    headers: &'a BTreeMap<String, String>,
+    footers: &'a BTreeMap<String, String>,
+    // The field editor also lists unassigned parts. Source inspection must
+    // expose only stories selected by the section and document settings.
+    source_warnings: Option<&'a mut Vec<String>>,
+}
+
+pub(super) fn source_hf_scopes(
+    headers: &BTreeMap<String, String>,
+    footers: &BTreeMap<String, String>,
+    rels: &[SanitizedRel],
+    settings: Option<&str>,
+    plan: &SectionSemanticsPlan,
+    positions: &[SourcePosition],
+    warnings: &mut Vec<String>,
+) -> Result<Vec<HfSectionScope>, String> {
+    let mut ids = BTreeSet::new();
+    for rel in rels {
+        if !ids.insert(&rel.id) {
+            return Err(format!(
+                "正文关系标识重复，无法确定页眉页脚部件 ({})",
+                rel.id
+            ));
+        }
+    }
+    let mut sections = plan
+        .sections
+        .iter()
+        .map(|section| RawSectionDef {
+            sect_pr_xml: section.section_xml.clone().unwrap_or_default(),
+            first_odp: None,
+        })
+        .collect::<Vec<_>>();
+    for (position, &section_index) in positions.iter().zip(&plan.child_section_index) {
+        let anchor = &mut sections[section_index - 1].first_odp;
+        if anchor.is_none() {
+            anchor.clone_from(&position.anchor_block_id);
+        }
+    }
+    let mut lock_info = HfLockInspection::default();
+    for (path, xml) in headers.iter().chain(footers) {
+        let reasons = hf_lock::inspect_hf_part_lock_reasons(xml);
+        if !reasons.is_empty() {
+            lock_info.part_reasons.insert(path.clone(), reasons);
+        }
+    }
+    Ok(build_hf_scopes(
+        StoryParts {
+            headers,
+            footers,
+            source_warnings: Some(warnings),
+        },
+        &sections,
+        rels,
+        parse_even_and_odd_headers(settings),
+        &lock_info,
+    ))
+}
+
 fn build_hf_scopes(
-    shell: &SanitizedDotxShell,
+    mut parts: StoryParts<'_>,
     sections: &[RawSectionDef],
     rels: &[SanitizedRel],
     even_odd_setting: bool,
     lock_info: &HfLockInspection,
 ) -> Vec<HfSectionScope> {
-    let mut rel_map: HashMap<&str, String> = HashMap::new();
+    let source = parts.source_warnings.is_some();
+    let mut rel_map = HashMap::new();
     for rel in rels {
         if let Some(resolved) = resolve_ooxml_target("word", &rel.target) {
-            rel_map.insert(rel.id.as_str(), resolved);
+            rel_map.insert(rel.id.as_str(), (resolved, rel.rel_type.rsplit('/').next()));
         }
     }
 
@@ -458,10 +522,11 @@ fn build_hf_scopes(
         .map(|sec| parse_sect_pr_meta(&sec.sect_pr_xml))
         .collect();
     let even_odd_active = even_odd_setting
-        || metas.iter().any(|m| {
-            m.hf_refs.contains_key(&(true, "even".to_string()))
-                || m.hf_refs.contains_key(&(false, "even".to_string()))
-        });
+        || !source
+            && metas.iter().any(|m| {
+                m.hf_refs.contains_key(&(true, "even".to_string()))
+                    || m.hf_refs.contains_key(&(false, "even".to_string()))
+            });
 
     #[derive(Clone)]
     struct PendingScope {
@@ -481,26 +546,44 @@ fn build_hf_scopes(
         let section_index = idx + 1;
         let meta = &metas[idx];
         for (zone, is_hdr, store) in [
-            ("header", true, &shell.headers),
-            ("footer", false, &shell.footers),
+            ("header", true, parts.headers),
+            ("footer", false, parts.footers),
         ] {
             let kinds = [
                 (HfKind::Default, "default", true),
                 (
                     HfKind::First,
                     "first",
-                    meta.has_title_pg || meta.hf_refs.contains_key(&(is_hdr, "first".to_string())),
+                    meta.has_title_pg
+                        || (!source && meta.hf_refs.contains_key(&(is_hdr, "first".to_string()))),
                 ),
                 (HfKind::Even, "even", even_odd_active),
             ];
             for (kind, kind_str, active_for_section) in kinds {
                 let key = HfSlotKey { zone, kind };
-                let explicit_part = meta
-                    .hf_refs
-                    .get(&(is_hdr, kind_str.to_string()))
+                let slot = (is_hdr, kind_str.to_string());
+                let rid = meta.hf_refs.get(&slot);
+                let explicit_part = rid
                     .and_then(|rid| rel_map.get(rid.as_str()))
+                    .filter(|(_, ty)| {
+                        !source || (*ty == Some(zone) && !meta.ambiguous_refs.contains(&slot))
+                    })
+                    .map(|(path, _)| path)
                     .filter(|p| store.contains_key(*p))
                     .cloned();
+                if rid.is_some() && explicit_part.is_none() {
+                    if let Some(warnings) = &mut parts.source_warnings {
+                        // An explicit but unresolved reference terminates the
+                        // preceding link. Never attribute this story to it.
+                        active_prev.remove(&key);
+                        let label = if is_hdr { "页眉" } else { "页脚" };
+                        warnings.push(format!(
+                            "第 {section_index} 节{}的{label}关系缺失或不明确",
+                            hf_kind_label(kind)
+                        ));
+                        continue;
+                    }
+                }
 
                 let (resolved_part, link_to_previous) = if let Some(part) = explicit_part {
                     active_prev.insert(key, part.clone());
@@ -529,9 +612,9 @@ fn build_hf_scopes(
     }
 
     let fallback_anchor = sections.first().and_then(|sec| sec.first_odp.clone());
-    for (zone, store) in [("header", &shell.headers), ("footer", &shell.footers)] {
+    for (zone, store) in [("header", parts.headers), ("footer", parts.footers)] {
         for part in store.keys() {
-            if !covered_parts.contains(part) {
+            if !source && !covered_parts.contains(part) {
                 pending.push(PendingScope {
                     section_index: 1,
                     part: part.clone(),
@@ -609,7 +692,11 @@ pub(super) fn build_shell_source_context(
     };
     let rels = scan.rels.as_deref().unwrap_or(&shell.doc_rels);
     let hf_scopes = build_hf_scopes(
-        shell,
+        StoryParts {
+            headers: &shell.headers,
+            footers: &shell.footers,
+            source_warnings: None,
+        },
         &scan.sections,
         rels,
         scan.even_odd || shell_even_odd,

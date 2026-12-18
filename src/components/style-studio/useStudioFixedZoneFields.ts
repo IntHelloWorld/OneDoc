@@ -11,6 +11,7 @@ import type {
   FixedZoneTextView,
   FixedZoneTextViewRequest,
   HfKind,
+  HfSectionScope,
 } from "../../types/style";
 import type { TemplateStudioMode } from "../../store/types";
 import {
@@ -355,9 +356,31 @@ export function useStudioFixedZoneFields({
       meta: PdfTargetAnchorMeta,
       children: readonly DocxBodyChild[],
       onFocusHeaderSection: (sec: StudioHeaderFooterSectionSummary | null) => void,
+      sourceScopes?: HfSectionScope[],
     ) => {
       const res = resolvePaneATargetAnchor(anchorId, meta, view, children);
       setStatusMsg(null);
+      if (meta.zoneHint && sourceScopes) {
+        // Source numbering can differ from the sanitized fixed-zone view.
+        const anchors = children.filter(child => child.anchorBlockId === (meta.nearestBlockId ?? anchorId));
+        if (anchors.length === 1) {
+          const sectionIndex = anchors[0].sectionIndex;
+          const scopes = sourceScopes.filter(s => s.sectionIndex === sectionIndex && s.zone === meta.zoneHint);
+          const single = scopes.length === 1 ? scopes[0] : undefined;
+          const part = single && view?.hfScopes?.find(s => s.part === single.part &&
+            s.headerFooterKind === single.headerFooterKind && s.zone === single.zone);
+          focusHfScope(part ? {
+            sectionIndex: part.sectionIndex, part: part.part, zone: meta.zoneHint, kind: part.headerFooterKind,
+          } : null);
+          onFocusHeaderSection({
+            sectionIndex, label: "第 " + sectionIndex + " 节", sourceZoneHint: meta.zoneHint,
+            statusLabel: single?.scopeLabel ?? (scopes.length ? "选择原文类型" : "无可用原文"),
+            hasHeader: meta.zoneHint === "header", hasFooter: meta.zoneHint === "footer",
+            markedCount: 0, locked: scopes.some(scope => scope.locked), hfScopes: scopes,
+          });
+          return;
+        }
+      }
       if (res.kind === "choose_scope") {
         focusHfScope(null);
         onFocusHeaderSection(null);
