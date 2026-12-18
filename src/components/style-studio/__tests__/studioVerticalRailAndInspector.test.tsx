@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren, studioLayout } from "./helpers/studioChildren";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -125,6 +126,7 @@ function setViewportWidth(width: number) {
 function makeRichReport(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 6,
+    children: studioChildren(["红头与标题", "目录", "第1章 绪论", "第1章 绪论", "子章节细节", "第2章 技术方案"], { 0: { hasSectionBreak: true }, 1: { containsToc: true }, 3: { anchorBlockId: undefined }, 4: { anchorBlockId: "odp4" }, 5: { anchorBlockId: "odp5" } }),
     existingSlotChildIndices: [],
     groups: [
       { groupId: "g-cover", kind: "cover", title: "红头与标题", previewText: "专项工作通知", range: { startChildIdx: 0, endChildIdxExclusive: 1 }, childCount: 1, anchorBlockId: "odp1", containsToc: false, hasSectionBreak: true, hasPageBreak: false },
@@ -174,7 +176,7 @@ function makeSessionInfo(): StudioDraftSessionInfo {
   return {
     sessionId: "studio-sess-e10",
     sourceFilePath: "C:\\ws\\source.docx",
-    sourceRenderPath: "C:\\ws\\source.pdf",
+    sourceRenderPath: "C:\\sessions\\studio-1\\normalized-source.docx",
     sourceDocKey: "src:e10",
     draftDocKey: "od:e10",
     sourceKind: "docx",
@@ -220,13 +222,10 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     vi.clearAllMocks();
     setViewportWidth(1366);
 
-    testState.layoutMapByKey.set("src:e10", {
-      engine: "mock",
-      pageCount: 3,
-      anchors: [{ blockId: "odp1", page: 1, yRatio: 0.1 }, { blockId: "odp2", page: 2, yRatio: 0.1 }, { blockId: "odp3", page: 2, yRatio: 0.45 }, { blockId: "odp5", page: 3, yRatio: 0.3 }],
-    });
-    testState.layoutMapByKey.set("od:e10", { engine: "mock", pageCount: 2, anchors: [{ blockId: "h1", page: 1, yRatio: 0.2 }] });
-
+    testState.layoutMapByKey.set("src:e10", studioLayout([
+      ["odp1", 1, 0.1], ["odp2", 2, 0.1], ["odp3", 2, 0.45], ["odp5", 3, 0.3],
+    ]));
+    testState.layoutMapByKey.set("od:e10", studioLayout([["h1", 1, 0.2]]));
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeRichReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
@@ -316,6 +315,43 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     expect(screen.queryByTestId("studio-track-collapsed-bar")).toBeNull();
   });
 
+  it("targets duplicate excerpts by child index and never borrows an adjacent PDF anchor", async () => {
+    setViewportWidth(1600);
+    useAppStore.getState().openTemplateStudio({
+      mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
+    });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(await screen.findByTestId("studio-tree-child-2"));
+    expect(testState.scrollToBlockCalls.at(-1)).toEqual({ resetKey: "src:e10", blockId: "odp3" });
+    testState.scrollToBlockCalls.length = 0;
+    fireEvent.click(screen.getByTestId("studio-tree-child-3"));
+    expect(testState.scrollToBlockCalls).toEqual([]);
+    expect(screen.getByTestId("studio-focused-child").textContent).toContain("没有独立的 PDF 定位点");
+    expect(screen.getByTestId("studio-tree-range-status").textContent).toContain("尚未划分");
+    const overlay = screen.getByTestId("template-studio-overlay");
+    overlay.setAttribute("inert", "");
+    fireEvent.keyDown(window, { key: "3" });
+    overlay.removeAttribute("inert");
+    overlay.setAttribute("aria-busy", "true");
+    fireEvent.keyDown(window, { key: "2" });
+    overlay.setAttribute("aria-busy", "false");
+    expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("fixed");
+    expect(screen.queryByTestId("studio-track-clip-g-ch1__split_3")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-child-end"));
+    fireEvent.click(screen.getByTestId("studio-child-start"));
+    const start = screen.getByLabelText("正文插槽起点边界") as HTMLSelectElement;
+    const end = screen.getByLabelText("正文插槽终点边界") as HTMLSelectElement;
+    expect(start.value).toBe("3");
+    expect(end.value).toBe("4");
+    expect(start.selectedOptions[0].textContent).toContain("第 4 块");
+    expect(end.selectedOptions[0].textContent).toContain("第 4 块");
+    fireEvent.click(screen.getByTestId("studio-rail-collapse-btn"));
+    expect(screen.getByTestId("studio-collapsed-seg-g-ch1__split_3").title).toBe("第1章 绪论");
+    fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
+    fireEvent.click(screen.getByTestId("studio-clear-range"));
+    expect(screen.getByTestId("studio-tree-range-status").textContent).toContain("尚未划分");
+  });
+
   it("renders the expanded document tree (search, chapter collapse, HF sections, seams, <od-toc/>, progress, Option 1 B canvas) and enforces Context Guard", async () => {
     setViewportWidth(1600);
     await act(async () => {
@@ -343,7 +379,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     const rail = screen.getByTestId("studio-vertical-track-rail");
     expect(within(rail).getByTestId("studio-stale-toc-notice")).toBeTruthy();
     expect(within(rail).queryByText(/待核/)).toBeNull();
-    expect(screen.queryByLabelText("正文插槽终点边界")).toBeNull();
+    expect((screen.getByLabelText("正文插槽终点边界") as HTMLSelectElement).value).toBe("");
     fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
     expect(screen.getByTestId("studio-track-clip-g-ch1").getAttribute("data-zone-state")).toBe("fixed");
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "6" } });
@@ -352,7 +388,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
 
     // Explicit body assignment groups chapters. Selection exposes controls.
     const ch1Clip = screen.getByTestId("studio-track-clip-g-ch1");
-    fireEvent.click(within(ch1Clip).getByRole("button", { name: /第1章 绪论/ }));
+    fireEvent.click(within(ch1Clip).getByTitle(/点击定位片段/));
     expect(ch1Clip.getAttribute("data-selected")).toBe("true");
     expect(within(ch1Clip).getByTestId("studio-clip-zone-select-g-ch1")).toBeTruthy();
     expect(within(ch1Clip).queryByTestId("studio-clip-trim-bottom")).toBeNull();
@@ -411,11 +447,16 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     expect(bContainer.children.length).toBe(1);
 
     fireEvent.click(screen.getByTestId("studio-include-toc-btn"));
+    expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("excluded");
+    fireEvent.click(screen.getByTestId("studio-clip-restore-g-toc"));
+    fireEvent.click(screen.getByTestId("studio-include-toc-btn"));
     expect(within(screen.getByTestId("studio-track-clip-g-toc")).getByText(/<od-toc\/>/)).toBeTruthy();
     expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("body");
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
 
     fireEvent.click(screen.getByTestId("studio-rail-hf-sec-1"));
+    fireEvent.keyDown(window, { key: "3" });
+    expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("body");
     expect(screen.getByTestId("studio-tab-global").getAttribute("aria-selected")).toBe("true");
 
     fireEvent.click(screen.getByTestId("studio-rail-collapse-btn"));

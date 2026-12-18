@@ -1,3 +1,4 @@
+import type { DocxBodyChild } from "../../types/studioCompare";
 import type { PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
 import type {
   FixedZoneParaItem,
@@ -39,11 +40,12 @@ export interface GlobalFieldInventoryGroup {
 }
 
 export type PaneATargetResolution =
+  | { kind: "choose_scope" }
   | {
       kind: "hf";
       zone: "header" | "footer";
       sectionIndex: number;
-      scope: HfSectionScope | null;
+      scope: HfSectionScope;
     }
   | {
       kind: "table_fallback";
@@ -257,54 +259,26 @@ export function formatSameNameSyncNotice(
   return `出现在 ${hit.occurrenceCount} 处：${previewLocs}${suffix}（同名同步）`;
 }
 
-function parseOdpNumericIndex(blockId: string | undefined): number | null {
-  if (!blockId) return null;
-  const match = blockId.match(/^odp(\d+)$/i);
-  if (!match) return null;
-  const parsed = Number.parseInt(match[1], 10);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 export function resolvePaneATargetAnchor(
   anchorId: string,
   meta: PdfTargetAnchorMeta,
-  view: FixedZoneTextView | null | undefined
+  view: FixedZoneTextView | null | undefined,
+  children: readonly DocxBodyChild[],
 ): PaneATargetResolution {
   if (meta.zoneHint === "header" || meta.zoneHint === "footer") {
     const scopes = (view?.hfScopes ?? []).filter((s) => s.zone === meta.zoneHint);
-    const refOdp = parseOdpNumericIndex(meta.nearestBlockId || anchorId);
-    let sectionIndex = 1;
-    if (refOdp !== null && scopes.length > 0) {
-      let bestSec = 1;
-      let bestAnchor = -1;
-      for (const s of scopes) {
-        const sNum = parseOdpNumericIndex(s.anchorBlockId);
-        if (sNum !== null && sNum <= refOdp && sNum >= bestAnchor) {
-          bestAnchor = sNum;
-          bestSec = s.sectionIndex;
-        }
-      }
-      sectionIndex = bestSec;
-    } else if (scopes.length > 0) {
-      sectionIndex = scopes[0].sectionIndex;
-    }
-
-    const secScopes = scopes.filter((s) => s.sectionIndex === sectionIndex);
-    const desiredKind =
-      meta.page === 1 ? "first" : meta.page % 2 === 0 ? "even" : "default";
-    const chosen =
-      secScopes.find((s) => s.headerFooterKind === desiredKind) ??
-      secScopes.find((s) => s.headerFooterKind === "default") ??
-      secScopes[0] ??
-      scopes[0] ??
-      null;
-
-    return {
-      kind: "hf",
-      zone: meta.zoneHint,
-      sectionIndex: chosen?.sectionIndex ?? sectionIndex,
-      scope: chosen,
-    };
+    const exact = scopes.filter(scope => scope.anchorBlockId === anchorId);
+    const nearest = meta.nearestBlockId ?? anchorId;
+    const anchored = children.filter(child => child.anchorBlockId === nearest);
+    // Page parity does not identify a story. Section numbering can restart,
+    // and a title-page header may first appear far from PDF page one.
+    const inSection = anchored.length === 1
+      ? scopes.filter(scope => scope.sectionIndex === anchored[0].sectionIndex)
+      : [];
+    const matching = exact.length ? exact : inSection;
+    if (matching.length !== 1) return { kind: "choose_scope" };
+    const scope = matching[0];
+    return { kind: "hf", zone: meta.zoneHint, sectionIndex: scope.sectionIndex, scope };
   }
 
   const matchedParas = (view?.paragraphs ?? []).filter(
@@ -324,9 +298,10 @@ export function resolvePaneATargetAnchor(
         tableId: tableFallbackPara.tableId,
         zone: tableFallbackPara.zone,
         part: tableFallbackPara.part,
-        cellParas: cellParas.length > 0 ? cellParas : matchedParas,
+        cellParas,
       };
     }
+    if (matchedParas.length !== 1) return { kind: "segment", anchorId };
     return {
       kind: "paragraph",
       anchorId,

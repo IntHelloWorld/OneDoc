@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren, studioLayout } from "./helpers/studioChildren";
 import fs from "node:fs";
 import path from "node:path";
 import { forwardRef, useImperativeHandle, useRef } from "react";
@@ -53,6 +54,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
         pdfPath: string | null;
         resetKey?: string;
         disableTextSelection?: boolean;
+        onLayoutMapChange?: (m: unknown) => void;
         onSelectTargetAnchor?: (
           anchorId: string,
           meta: {
@@ -76,6 +78,10 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
       const containerRef = useRef<HTMLDivElement | null>(null);
       React.useEffect(() => {
         props.onActiveScrollContainerChange?.(containerRef.current);
+        props.onLayoutMapChange?.(studioLayout([
+          ["odp0", 1, 0.2], ["odp1", 1, 0.4], ["odp2", 1, 0.6], ["odp3", 1, 0.8],
+          ["odp4", 2, 0.22], ["odp5", 2, 0.6],
+        ]));
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
       useImperativeHandle(ref, () => ({
@@ -220,6 +226,7 @@ function makeDraftProfile(id = "tpl-e11-t04", name = "双向映射模板"): Styl
 function makeStructureReport(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 6,
+    children: studioChildren(["签发单位", "表格", "日期", "正文主体", "正文内容", "尾页"], { 1: { kind: "table" } }).map(child => ({ ...child, anchorBlockId: `odp${child.childIdx}`, sectionIndex: child.childIdx < 3 ? 1 : 2 })),
     existingSlotChildIndices: [],
     groups: [
       {

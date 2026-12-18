@@ -69,7 +69,6 @@ export interface PdfJsSurfaceHandle {
   ) => boolean;
   getViewportPagePosition: () => PdfViewportPagePosition | null;
   measureAnchors: () => PdfSurfaceAnchorMeasurement;
-  selectTargetAtClientPoint?: (clientX: number, clientY: number) => void;
 }
 
 export interface ViewerSlot {
@@ -490,30 +489,6 @@ export function getSlotViewportPagePosition(
     Math.min(1, (anchorY - chosenBox.top) / chosenBox.height)
   );
   return { page: chosenPage, yRatio };
-}
-
-export function findPageElementAtClientY(
-  viewerEl: HTMLElement,
-  clientY: number
-): HTMLElement | null {
-  const pages = viewerEl.querySelectorAll<HTMLElement>(".page[data-page-number]");
-  if (pages.length === 0) return null;
-  let nearest: HTMLElement | null = null;
-  let bestDist = Infinity;
-  for (let i = 0; i < pages.length; i += 1) {
-    const pageEl = pages[i];
-    const rect = pageEl.getBoundingClientRect();
-    if (rect.height <= 0) continue;
-    if (clientY >= rect.top && clientY <= rect.bottom) {
-      return pageEl;
-    }
-    const dist = clientY < rect.top ? rect.top - clientY : clientY - rect.bottom;
-    if (dist < bestDist) {
-      bestDist = dist;
-      nearest = pageEl;
-    }
-  }
-  return nearest ?? pages[0];
 }
 
 export function resolveClickBlockInSlot(

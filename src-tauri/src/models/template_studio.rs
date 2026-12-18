@@ -256,10 +256,56 @@ pub struct DocxFieldSummary {
     pub fields: Vec<TemplateFieldDef>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DocxBodyChildKind {
+    Paragraph,
+    Table,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxBodyChild {
+    pub child_idx: usize,
+    pub kind: DocxBodyChildKind,
+    pub preview_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_block_id: Option<String>,
+    pub section_index: usize,
+    pub contains_toc: bool,
+    pub has_section_break: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxBookmarkLink {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_child_idx: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_part: Option<String>,
+    pub target_child_idx: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxHeaderFooterPart {
+    pub part: String,
+    pub field_keys: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxBodyStructureReport {
     pub total_top_level_children: usize,
+    pub children: Vec<DocxBodyChild>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmark_links: Vec<DocxBookmarkLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_footer_parts: Vec<DocxHeaderFooterPart>,
     pub existing_slot_child_indices: Vec<usize>,
     pub groups: Vec<DocxBodyGroup>,
     pub cut_boundaries: Vec<DocxCutBoundary>,

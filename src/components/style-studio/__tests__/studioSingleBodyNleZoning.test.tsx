@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren, mountStudioPages } from "./helpers/studioChildren";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -45,6 +46,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [props.pdfPath, resetKey]);
       React.useEffect(() => {
+        if (containerRef.current) mountStudioPages(containerRef.current);
         props.onActiveScrollContainerChange?.(containerRef.current);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
@@ -61,7 +63,10 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
           ref={containerRef}
           data-testid={`mock-pdf-${resetKey}`}
           data-pdf-path={props.pdfPath ?? ""}
-        />
+        >
+          <div className="page" data-page-number="1" />
+          <div className="page" data-page-number="2" />
+        </div>
       );
     }),
   };
@@ -227,6 +232,7 @@ function makeSavedEntry(): DotxTemplateEntry {
 function makeNleReport(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 7,
+    children: studioChildren(["封面页", "目录", "第一章 总则", "表格", "附注", "编制单位", "日期"], { 0: { hasSectionBreak: true }, 1: { containsToc: true, hasSectionBreak: true }, 3: { kind: "table" } }).map(c => ({ ...c, sectionIndex: Math.min(3, c.childIdx + 1) })),
     existingSlotChildIndices: [],
     containsToc: true,
     groups: [
@@ -499,7 +505,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     // 4. Shift contiguous multi-select selects intermediate clips; Ctrl non-adjacent batch 正文 across excluded g-toc -> blocked
     fireEvent.click(within(coverClip).getByRole("button", { name: /封面页/ }));
     const ch1Clip = screen.getByTestId("studio-track-clip-g-ch1");
-    fireEvent.click(within(ch1Clip).getByRole("button", { name: /第一章 总则/ }), {
+    fireEvent.click(within(ch1Clip).getByTitle(/点击定位片段/), {
       shiftKey: true,
     });
     expect(screen.getByTestId("studio-multi-select-bar").textContent).toContain(
@@ -507,7 +513,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     );
 
     fireEvent.click(within(coverClip).getByRole("button", { name: /封面页/ }));
-    fireEvent.click(within(ch1Clip).getByRole("button", { name: /第一章 总则/ }), {
+    fireEvent.click(within(ch1Clip).getByTitle(/点击定位片段/), {
       ctrlKey: true,
     });
     expect(screen.getByTestId("studio-multi-select-bar").textContent).toContain(
@@ -534,7 +540,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     expect(ackClip.getAttribute("data-zone-state")).toBe("excluded");
   });
 
-  it("supports hover split, right-click context menu actions, drag preview + snap + async recompile, and lossless restore across rail/Pane A/Pane B", async () => {
+  it("supports tree split, right-click merge, drag preview, manual recompile, and lossless restore across rail/Pane A/Pane B", async () => {
     let resolveDelayedRender!: (v: unknown) => void;
     tauriMocks.renderStudioDraftPdf
       .mockResolvedValueOnce({
@@ -580,8 +586,8 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     fireEvent.click(screen.getByTestId("studio-refresh-preview"));
     await screen.findByTestId("mock-pdf-od:nle-draft-1");
 
-    // Hover split in Pane A at cut 3 splits g-ch1 into g-ch1 and g-ch1__split_3
-    fireEvent.click(screen.getByTestId("studio-a-split-cut-3"));
+    fireEvent.contextMenu(screen.getByTestId("studio-track-clip-g-ch1"));
+    fireEvent.click(screen.getByTestId("studio-menu-split"));
     await waitFor(() =>
       expect(screen.getByTestId("studio-track-clip-g-ch1__split_3")).toBeTruthy()
     );
@@ -595,38 +601,22 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       expect(screen.queryByTestId("studio-track-clip-g-ch1__split_3")).toBeNull()
     );
 
-    // Drag start handle shows lightweight local preview line ONLY; mouseup commits & triggers "正在更新" keeping previous PDF frame
-    const overlay = screen.getByTestId("studio-source-zoning-overlay");
-    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue({
-      top: 0,
-      bottom: 400,
-      height: 400,
-      left: 0,
-      right: 300,
-      width: 300,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-
     const renderCountBeforeDrag = tauriMocks.renderStudioDraftPdf.mock.calls.length;
     const startHandle = screen.getByTestId("studio-a-drag-handle-start");
-    fireEvent.mouseDown(startHandle, { clientY: 90 });
-    // Drag across <w:sectPr> boundary cutIdx=1 (12.5% -> 50px) then onto illegal table cutIdx=4 (39% -> 156px)
-    fireEvent.mouseMove(window, { clientY: 50 });
-    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain(
-      "跨分节符边界"
-    );
-    fireEvent.mouseMove(window, { clientY: 156 });
+    const ptr = { pointerId: 1, clientX: 40, button: 0 };
+    fireEvent.pointerDown(startHandle, { ...ptr, clientY: 90 });
+    fireEvent.pointerMove(startHandle, { ...ptr, clientY: 50 });
+    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("剔除");
+    fireEvent.pointerMove(startHandle, { ...ptr, clientY: 156 });
     expect(screen.getByTestId("studio-a-drag-preview-line")).toBeTruthy();
-    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain(
-      "表格需整体保留"
-    );
-    expect(tauriMocks.renderStudioDraftPdf.mock.calls.length).toBe(
-      renderCountBeforeDrag
-    );
-
-    fireEvent.mouseUp(window);
+    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("表格需整体保留");
+    expect(tauriMocks.renderStudioDraftPdf.mock.calls.length).toBe(renderCountBeforeDrag);
+    fireEvent.pointerUp(startHandle, { ...ptr, clientY: 156 });
+    expect(startHandle.getAttribute("aria-valuenow")).toBe("2");
+    fireEvent.pointerDown(startHandle, { ...ptr, clientY: 90 });
+    fireEvent.pointerMove(startHandle, { ...ptr, clientY: 130 });
+    fireEvent.pointerUp(startHandle, { ...ptr, clientY: 130 });
+    expect(startHandle.getAttribute("aria-valuenow")).toBe("3");
     expect(screen.queryByTestId("studio-a-drag-preview-line")).toBeNull();
     // A drag commits once. Rendering waits for an explicit refresh.
     expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(renderCountBeforeDrag);
@@ -720,7 +710,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     ).toBe(false);
   });
 
-  it("blocks interior body exclusion in sync with Rust, clamps drag bounds, and shows lock/snap on protected section breaks", async () => {
+  it("blocks interior body exclusion in sync with Rust, clamps drag bounds, and rejects a protected section break without snapping", async () => {
     // 1. Pure model: interior body segment exclusion MUST reject cleanly without corrupting excludedRanges
     const baseReport = makeNleReport();
     baseReport.cutBoundaries[4] = { cutIdx: 4, allowed: true, anchorBlockId: "odp5" };
@@ -772,26 +762,19 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     fireEvent.change(screen.getByLabelText("正文插槽起点边界"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     expect(screen.getByTestId("studio-a-sectpr-divider-1").textContent).toContain("跨复杂域不可拆");
-    expect(screen.getByTestId("studio-a-snap-legal-1")).toBeTruthy();
-
-    const overlay = screen.getByTestId("studio-source-zoning-overlay");
-    vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue({
-      top: 0, bottom: 400, height: 400, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}),
-    });
-    // Drag start handle all the way past end (clientY=400 -> cut 7) => clamped to <=4; #4 is inside table -> snaps to #3!
-    fireEvent.mouseDown(screen.getByTestId("studio-a-drag-handle-start"), { clientY: 90 });
-    fireEvent.mouseMove(window, { clientY: 400 });
+    expect(screen.queryByTestId("studio-a-snap-legal-1")).toBeNull();
+    const start = screen.getByTestId("studio-a-drag-handle-start");
+    const end = screen.getByTestId("studio-a-drag-handle-end");
+    const ptr = { pointerId: 3, clientX: 40, button: 0 };
+    fireEvent.pointerDown(start, { ...ptr, clientY: 90 });
+    fireEvent.pointerMove(start, { ...ptr, clientY: 50 });
+    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("跨复杂域不可拆");
+    fireEvent.pointerUp(start, { ...ptr, clientY: 50 });
+    expect(start.getAttribute("aria-valuenow")).toBe("2");
+    fireEvent.pointerDown(end, { ...ptr, clientY: 230 });
+    fireEvent.pointerMove(end, { ...ptr, clientY: 156 });
     expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("表格需整体保留");
-    fireEvent.mouseUp(window);
-    expect(screen.queryByTestId("studio-boundary-notice")).toBeNull();
-    expect(screen.getByTestId("studio-a-drag-handle-start").getAttribute("aria-valuenow")).toBe("3");
-
-    // Drag end handle all the way to top (clientY=0 -> clamped to start+1=4; since #4 is inside table, snaps to nearest legal #5 in [4,7])
-    fireEvent.mouseDown(screen.getByTestId("studio-a-drag-handle-end"), { clientY: 200 });
-    fireEvent.mouseMove(window, { clientY: 0 });
-    expect(screen.getByTestId("studio-a-drag-preview-tooltip").textContent).toContain("表格需整体保留");
-    fireEvent.mouseUp(window);
-    expect(screen.queryByTestId("studio-boundary-notice")).toBeNull();
-    expect(screen.getByTestId("studio-a-drag-handle-end").getAttribute("aria-valuenow")).toBe("5");
+    fireEvent.pointerUp(end, { ...ptr, clientY: 156 });
+    expect(end.getAttribute("aria-valuenow")).toBe("5");
   });
 });

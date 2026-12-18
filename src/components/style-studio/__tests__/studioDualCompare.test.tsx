@@ -90,7 +90,7 @@ import type {
   StudioDraftSessionInfo,
 } from "../../../types/studioCompare";
 import { StudioDualComparePane } from "../StudioDualComparePane";
-import { useStudioDualCompare } from "../useStudioDualCompare";
+import { useStudioDualCompare, type StudioSourceSnapshot } from "../useStudioDualCompare";
 
 function makeMockSession(
   overrides: Partial<StudioDraftSessionInfo> = {}
@@ -170,6 +170,9 @@ function DualCompareHarness(props: {
   renderPref?: "auto" | "word" | "wps" | "libreOffice";
   zoneSelection?: StudioZoneSelection;
   unassigned?: boolean;
+  manual?: boolean;
+  identity?: string;
+  onSourceSnapshot?: (snapshot: StudioSourceSnapshot | null) => void;
   structureReport?: DocxBodyStructureReport | null;
 }) {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
@@ -177,6 +180,9 @@ function DualCompareHarness(props: {
 
   const compare = useStudioDualCompare({
     sourceFilePath: props.sourcePath,
+    manual: props.manual,
+    identity: props.identity,
+    onSourceSnapshot: props.onSourceSnapshot,
     effectiveDraft: profile,
     renderEnginePreference: props.renderPref ?? "auto",
     windowWidth: props.windowWidth ?? 1440,
@@ -412,6 +418,35 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     ]);
   });
 
+  it("publishes only the current private source for inspection and A after a same-path reopen", async () => {
+    const original = makeMockSession();
+    const latest = makeMockSession({
+      sessionId: "ss-next",
+      sourceRenderPath: "C:/tmp/studio-sessions/ss-next/normalized-source.docx",
+    });
+    let resolveOld!: (snapshot: StudioDraftSessionInfo) => void;
+    const oldOpen = new Promise<StudioDraftSessionInfo>(resolve => { resolveOld = resolve; });
+    const open = vi.spyOn(tauriApi, "openStudioDraftSession")
+      .mockReturnValueOnce(oldOpen).mockResolvedValueOnce(latest);
+    const pdf = vi.spyOn(tauriApi, "renderDocxPdf")
+      .mockResolvedValue({ ok: true, cached: false, durationMs: 20, pdfPath: "C:/cache/current.pdf" });
+    const publish = vi.fn();
+    const props = { sourcePath: original.sourceFilePath, manual: true, unassigned: true, onSourceSnapshot: publish };
+    const { rerender } = render(<DualCompareHarness {...props} identity="old" />);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    rerender(<DualCompareHarness {...props} identity="current" />);
+    await waitFor(() => expect(pdf).toHaveBeenCalledTimes(1));
+    await act(async () => resolveOld(original));
+    expect(tauriApi.closeStudioDraftSession).toHaveBeenCalledWith(original.sessionId);
+    expect(publish.mock.calls.filter(([value]) => value)).toEqual([[{
+      identity: "current", sourceFilePath: original.sourceFilePath, sourceRenderPath: latest.sourceRenderPath,
+    }]]);
+    expect(pdf).toHaveBeenCalledWith(expect.objectContaining({ docxPath: latest.sourceRenderPath }));
+    expect(pdf).toHaveBeenCalledTimes(1);
+    rerender(<DualCompareHarness {...props} sourcePath={null} />);
+    expect(publish).toHaveBeenLastCalledWith(null);
+  });
+
   it("rejects cross-session stale responses and avoids spurious 800ms render after reopen", async () => {
     vi.useFakeTimers();
     const sessA = makeMockSession({ sessionId: "ss-a", sourceDocKey: "studio-src:ss-a", draftDocKey: "studio-draft:ss-a" });
@@ -627,7 +662,33 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     );
   });
 
-  it("mid-group cut boundary anchorBlockId updates effectiveAnchorMappings for one-shot segment alignment", async () => {
+  it("manual tree navigation scrolls only A and leaves uncertain destinations to the tree", async () => {
+    vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
+    vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
+      ok: true, pdfPath: "C:/cache/left.pdf", cached: true, engine: "word", pages: 4, durationMs: 2,
+    });
+    const draft = vi.spyOn(tauriApi, "renderStudioDraftPdf");
+    const anchors = [
+      { blockId: "odp0", page: 1, yRatio: 0.2, interpolated: true },
+      { blockId: "odp1", page: 3, yRatio: 0.4, interpolated: false },
+    ];
+    pdfSurfaceMocks.layoutMapByKey.set("studio-src:ss-test-1", {
+      mode: "external", totalPages: 4, anchors, byBlockId: new Map(anchors.map(a => [a.blockId, a])),
+    });
+    render(<DualCompareHarness sourcePath="C:/docs/manual.docx" manual unassigned windowWidth={1100} />);
+    await waitFor(() => expect(screen.getAllByTestId("mock-dual-pdf-studio-src:ss-test-1")).toHaveLength(2));
+    fireEvent.click(screen.getByTestId("studio-ab-side-toggle-btn"));
+    expect(screen.getByTestId("studio-compare-left-source").style.display).toBe("none");
+    fireEvent.click(screen.getByTestId("test-select-included-segment"));
+    await waitFor(() => expect(pdfSurfaceMocks.scrollToBlockCalls).toHaveLength(1));
+    expect(screen.getByTestId("studio-compare-left-source").style.display).toBe("");
+    fireEvent.click(screen.getByTestId("test-select-excluded-segment"));
+    expect(pdfSurfaceMocks.scrollToBlockCalls).toEqual([{ resetKey: "studio-src:ss-test-1", blockId: "odp1" }]);
+    expect(pdfSurfaceMocks.scrollToPageCalls).toEqual([]);
+    expect(draft).not.toHaveBeenCalled();
+  });
+
+  it("uses exact child bookmarks for mid-group one-shot segment alignment", async () => {
     const midSession = makeMockSession({
       anchorMappings: [
         { sourceAnchorId: "odp0", draftBlockId: "cover", blockType: "title", sourceTopLevelIndex: 0, isPrefixFixed: true },
@@ -676,6 +737,10 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
 
     const report: DocxBodyStructureReport = {
       totalTopLevelChildren: 3,
+      children: [0, 1, 2].map((childIdx) => ({
+        childIdx, kind: "paragraph", previewText: "Body", anchorBlockId: `odp${childIdx}`,
+        sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+      })),
       existingSlotChildIndices: [],
       groups: [
         {

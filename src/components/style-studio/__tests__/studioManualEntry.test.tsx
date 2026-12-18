@@ -130,7 +130,11 @@ function makeSuspectedDn(): DoubleNumberingReport {
 
 function makeReport(): DocxBodyStructureReport {
   return {
-    totalTopLevelChildren: 2, existingSlotChildIndices: [],
+    totalTopLevelChildren: 2,
+    children: Array.from({ length: 2 }, (_, childIdx) => ({
+      childIdx, kind: "paragraph" as const, previewText: "Text " + childIdx,
+      anchorBlockId: "odp" + childIdx, sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+    })), existingSlotChildIndices: [],
     groups: [{ groupId: "g-1", kind: "heading_section", title: "第一章 项目立项背景", previewText: "背景说明", range: { startChildIdx: 0, endChildIdxExclusive: 2 }, childCount: 2, anchorBlockId: "odp1", headingLevel: 1, containsToc: false, hasSectionBreak: false, hasPageBreak: false }],
     cutBoundaries: [{ cutIdx: 0, allowed: true, anchorBlockId: "odp1" }, { cutIdx: 1, allowed: true }, { cutIdx: 2, allowed: true }],
     tocNotices: [], fieldsSummary: { totalCount: 0, placeholderKeys: [], docpropertyKeys: [], corePropertyKeys: [], fields: [] },
@@ -141,7 +145,7 @@ function makeReport(): DocxBodyStructureReport {
 function makeSessionInfo(overrides: Partial<StudioDraftSessionInfo> = {}): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "sess-manual-1", sourceFilePath: "C:\\ws\\2025年度项目立项申报书.docx", sourceRenderPath: "C:\\ws\\src.pdf",
+    sessionId: "sess-manual-1", sourceFilePath: "C:\\ws\\2025年度项目立项申报书.docx", sourceRenderPath: "C:\\session\\source.docx",
     sourceDocKey: "src:manual-1", draftDocKey: "od:manual-1", sourceKind: "docx", dotxNormalizedInMemory: false, convertedFromLegacy: false,
     profile, roleMap: { body: "Normal", h1: "Heading1" },
     importedDoc: { id: "imp-doc-1", title: "立项申报书", styleProfileId: profile.id, blocks: [{ type: "heading", id: "h1", level: 1, text: "项目立项背景" }, { type: "paragraph", id: "p1", runs: [{ text: "正文示例" }] }], updatedAt: "2026-01-01T00:00:00Z" },

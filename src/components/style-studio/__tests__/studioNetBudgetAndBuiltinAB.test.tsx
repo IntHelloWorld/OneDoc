@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren } from "./helpers/studioChildren";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -59,6 +60,7 @@ const INITIAL_STORE_STATE = useAppStore.getState();
 function makeStructure(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 4,
+    children: studioChildren(["示例封面", "标题", "示例正文", "正文段落"]),
     existingSlotChildIndices: [],
     groups: [
       {
@@ -370,7 +372,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
     expect(screen.getByTestId("studio-before-after-pane")).toBeTruthy();
   });
 
-  it("clears stale closed sessionId before switching sourceFilePath during pending async session open", async () => {
+  it("clears stale session state and blocks zoning on a pending or failed source replacement", async () => {
     window.innerWidth = 1440;
     const preset = BUILTIN_STYLE_PRESETS[0];
     const docA = "C:\\docs\\exemplar-a.docx";
@@ -383,7 +385,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       truthPreviewSupported: true,
       circuitBroken: false,
     });
-    vi.spyOn(tauriApi, "inspectDocxBodyStructure").mockResolvedValue(
+    const inspect = vi.spyOn(tauriApi, "inspectDocxBodyStructure").mockResolvedValue(
       makeStructure()
     );
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({
@@ -417,7 +419,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       .mockResolvedValueOnce({
         sessionId: "sess-a",
         sourceFilePath: docA,
-        sourceRenderPath: docA,
+        sourceRenderPath: "C:\\sessions\\sess-a\\normalized-source.docx",
         sourceDocKey: "studio-a",
         draftDocKey: "studio-b",
         sourceKind: "docx",
@@ -494,29 +496,16 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
 
     await waitFor(() => expect(closeSpy).toHaveBeenCalledWith("sess-a"));
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
-    const start = await screen.findByLabelText("正文插槽起点边界");
-    expect((start as HTMLSelectElement).value).toBe("");
+    expect(openSpy.mock.calls[1][0].sourceFilePath).toBe(docB);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith("C:\\sessions\\sess-a\\normalized-source.docx");
+    expect(screen.queryByLabelText("正文插槽起点边界")).toBeNull();
     expect(screen.queryByLabelText("正文插槽终点边界")).toBeNull();
     expect(budgetSpy).not.toHaveBeenCalled();
-    fireEvent.change(start, { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "4" } });
-
-    await waitFor(() =>
-      expect(budgetSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sourceFilePath: docB,
-        })
-      )
-    );
-    for (const call of budgetSpy.mock.calls) {
-      expect(call[0].sessionId).toBeUndefined();
-    }
 
     rejectSecondOpen(new Error("open-b failed"));
-    await waitFor(() =>
-      expect(
-        budgetSpy.mock.calls.every((call) => call[0].sessionId === undefined)
-      ).toBe(true)
-    );
+    expect((await screen.findByTestId("studio-dual-open-error-banner")).textContent).toContain("open-b failed");
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("正文插槽起点边界")).toBeNull();
+    expect(budgetSpy).not.toHaveBeenCalled();
   });
 });

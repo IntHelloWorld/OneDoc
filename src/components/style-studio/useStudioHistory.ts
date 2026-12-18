@@ -3,6 +3,7 @@ import { applyFixedZoneFieldRewrites } from "../../lib/tauri";
 import { closeAppWindow, interceptAppWindowClose } from "../../lib/tauri/runtime";
 import type { FixedZoneFieldRewriteOp, StudioZoneSelection } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
+import type { SessionMarks } from "./studioRangeFields";
 import type { useStudioZoning } from "./useStudioZoning";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import type { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
@@ -13,12 +14,11 @@ type Studio = Pick<ReturnType<typeof useStyleStudioDraft>,
 type Zoning = Pick<ReturnType<typeof useStudioZoning>,
   "snapshot" | "zoneSelection" | "report" | "resetToUnassigned" | "restoreSnapshot">;
 type Fields = Pick<ReturnType<typeof useStudioFixedZoneFields>, "applying" | "reloadView">;
-type Marks = FixedZoneFieldRewriteOp[][];
 type Snapshot = {
   style: Studio["styleSnapshot"];
   zoning: Zoning["snapshot"];
   zone?: StudioZoneSelection;
-  marks?: { zone: StudioZoneSelection; batches: Marks };
+  marks?: SessionMarks;
 };
 type Timeline = {
   identity: string;
@@ -42,6 +42,7 @@ export function useStudioHistory(
   fields: Fields,
   sessionId: string | undefined,
   onReplay: () => void,
+  rangeBusy = false,
 ) {
   const [fieldEdits, setFieldEdits] = useState<Snapshot["marks"]>();
   const [busy, setBusy] = useState(false);
@@ -112,7 +113,7 @@ export function useStudioHistory(
   const externallyDirty = zoneDirty || marks !== undefined;
   studio.externalDirtyRef.current = externallyDirty;
   const dirty = studio.isDirtyDraft || externallyDirty;
-  const blocked = busy || fields.applying || studio.savingTemplate || identity !== timeline.identity;
+  const blocked = busy || rangeBusy || fields.applying || studio.savingTemplate || identity !== timeline.identity;
 
   // Restore the session shell before exposing the corresponding authored state.
   // Failed backend validation leaves both stacks in place so the operation can be retried.
@@ -186,7 +187,11 @@ export function useStudioHistory(
   });
 
   return {
-    append, busy, dirty, error, canUndo, canRedo,
+    append, busy: busy || rangeBusy, dirty, error, canUndo, canRedo, marks,
+    onRebased: (value: SessionMarks | undefined) => {
+      setFieldEdits(value);
+      onReplay();
+    },
     undo: () => void restore("undo"),
     redo: () => void restore("redo"),
     reset: () => void restore("reset"),

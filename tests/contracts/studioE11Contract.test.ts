@@ -118,6 +118,11 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
     };
     const report: DocxBodyStructureReport = {
       totalTopLevelChildren: 4,
+      bookmarkLinks: [{ sourceChildIdx: 0, targetChildIdx: 3, name: "_Toc007" }],
+      children: Array.from({ length: 4 }, (_, childIdx) => ({
+        childIdx, kind: "paragraph" as const, previewText: "Text " + childIdx,
+        anchorBlockId: "odp" + childIdx, sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+      })),
       existingSlotChildIndices: [],
       groups: [
         {
@@ -286,6 +291,7 @@ describe("E11 studio IPC DTO contracts (zero-null & excludedRanges parity)", () 
           paraIndex: 0,
           text: "编号：____",
           inTableCell: false,
+          sourceChildIdx: 0,
           anchorBlockId: "odp0",
           anchorConfidence: "paragraph",
           lockedSpans: [],

@@ -9,11 +9,12 @@ use ipc_builders::{
 };
 use onedoc_lib::models::{
     AttachAlignFieldItem, AttachAlignReviewItem, AttachExemplarAlignmentReport, BodyChildRange,
-    DocBlock, DocxBodyGroup, DocxBodyStructureReport, DocxCutBoundary, DocxFieldSummary,
-    DocxTocNotice, DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit,
-    ExtractedStyleResult, FieldCacheHints, FileTreeNode, FixedZoneReloadFieldDiffReport,
-    FixedZoneReloadFieldItem, OdSaveResult, OpenStudioDraftSessionRequest, StudioZoneSelection,
-    StyleProfile, WorkspaceFileContent,
+    DocBlock, DocxBodyChild, DocxBodyChildKind, DocxBodyGroup, DocxBodyStructureReport,
+    DocxBookmarkLink, DocxCutBoundary, DocxFieldSummary, DocxHeaderFooterPart, DocxTocNotice,
+    DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit, ExtractedStyleResult,
+    FieldCacheHints, FileTreeNode, FixedZoneReloadFieldDiffReport, FixedZoneReloadFieldItem,
+    OdSaveResult, OpenStudioDraftSessionRequest, StudioZoneSelection, StyleProfile,
+    WorkspaceFileContent,
 };
 use onedoc_lib::pi_sidecar::PiSidecarExitEvent;
 use onedoc_lib::recovery::RecoveryDraft;
@@ -489,6 +490,30 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
     // E11-T02 DocxBodyStructureReport & StudioZoneSelection zero-null roundtrip
     let report_e11 = DocxBodyStructureReport {
         total_top_level_children: 3,
+        children: ["封面", "目录", "正文"]
+            .into_iter()
+            .enumerate()
+            .map(|(child_idx, title)| DocxBodyChild {
+                child_idx,
+                kind: DocxBodyChildKind::Paragraph,
+                preview_text: title.into(),
+                anchor_block_id: (child_idx != 2).then(|| format!("odp{child_idx}")),
+                section_index: 1,
+                contains_toc: child_idx == 1,
+                has_section_break: false,
+                field_keys: vec![],
+            })
+            .collect(),
+        bookmark_links: vec![DocxBookmarkLink {
+            name: "_Toc1".to_string(),
+            source_child_idx: None,
+            source_part: Some("word/header1.xml".to_string()),
+            target_child_idx: 2,
+        }],
+        header_footer_parts: vec![DocxHeaderFooterPart {
+            part: "word/header1.xml".to_string(),
+            field_keys: vec![],
+        }],
         existing_slot_child_indices: vec![],
         groups: vec![DocxBodyGroup {
             group_id: "g0".to_string(),
@@ -558,6 +583,21 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
     };
     let report_val = serde_json::to_value(&report_e11).unwrap();
     assert_value_no_nulls(&report_val, "DocxBodyStructureReport(E11-T02)");
+    assert_eq!(report_val["children"][0]["kind"], "paragraph");
+    assert!(report_val["children"][2].get("anchorBlockId").is_none());
+    assert!(report_val["children"][2].get("fieldKeys").is_none());
+    assert!(report_val["bookmarkLinks"][0]
+        .get("sourceChildIdx")
+        .is_none());
+    assert_eq!(report_val["bookmarkLinks"][0]["targetChildIdx"], 2);
+    assert_eq!(
+        report_val["bookmarkLinks"][0]["sourcePart"],
+        "word/header1.xml"
+    );
+    assert_eq!(
+        report_val["headerFooterParts"][0]["fieldKeys"],
+        serde_json::json!([])
+    );
     assert!(report_val["cutBoundaries"][0]
         .get("nearestLegalCutIndex")
         .is_none());

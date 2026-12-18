@@ -3,8 +3,7 @@ use super::fixed_zone_para::{
     is_meaningful_para, split_open_inner_close, InternalParaRecord,
 };
 use crate::common::xml::{
-    advance_to_matching_end, local_name_bytes, local_name_str, parse_seq_container_with,
-    XmlRunSeqItem,
+    advance_to_matching_end, local_name_str, parse_seq_container_with, XmlRunSeqItem,
 };
 use crate::models::{FixedZoneAltBranch, FixedZoneAltPairingStatus};
 use quick_xml::events::Event;
@@ -130,6 +129,10 @@ where
 type ParaCallback<'a> =
     &'a mut dyn FnMut(&WalkCtx, usize, Vec<XmlRunSeqItem>) -> Result<String, String>;
 
+pub(super) fn is_fixed_root(local: &str) -> bool {
+    matches!(local, "p" | "tbl" | "sdt" | "AlternateContent")
+}
+
 fn walk_or_rewrite_fragment_dyn(
     xml: &str,
     ctx: &mut WalkCtx,
@@ -141,6 +144,7 @@ fn walk_or_rewrite_fragment_dyn(
     let mut out = String::with_capacity(xml.len() + 64);
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
+    let mut wrapper_depth = 0usize;
 
     loop {
         buf.clear();
@@ -154,14 +158,14 @@ fn walk_or_rewrite_fragment_dyn(
             Event::Eof => break,
             Event::Start(ref e) => {
                 let local = local_name_str(e.name().as_ref());
+                let prev_top = ctx.active_top_level_idx;
+                if ctx.frag_depth == 0 && wrapper_depth == 0 && is_fixed_root(&local) {
+                    ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
+                }
                 match local.as_str() {
                     "p" => {
                         let end = advance_to_matching_end(&mut reader, &mut buf)?;
                         let raw_p = &xml[pos_before..end];
-                        let prev_top = ctx.active_top_level_idx;
-                        if ctx.frag_depth == 0 {
-                            ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
-                        }
                         let para_idx = ctx.alloc_para_idx();
                         ctx.register_para_in_scopes(para_idx);
                         if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_p) {
@@ -177,15 +181,10 @@ fn walk_or_rewrite_fragment_dyn(
                         } else {
                             out.push_str(raw_p);
                         }
-                        ctx.active_top_level_idx = prev_top;
                     }
                     "tbl" => {
                         let end = advance_to_matching_end(&mut reader, &mut buf)?;
                         let raw_tbl = &xml[pos_before..end];
-                        let prev_top = ctx.active_top_level_idx;
-                        if ctx.frag_depth == 0 {
-                            ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
-                        }
                         let is_nested = !ctx.table_stack.is_empty();
                         if is_nested {
                             for parent in &ctx.table_stack {
@@ -214,7 +213,6 @@ fn walk_or_rewrite_fragment_dyn(
                         } else {
                             out.push_str(raw_tbl);
                         }
-                        ctx.active_top_level_idx = prev_top;
                     }
                     "tr" => {
                         let end = advance_to_matching_end(&mut reader, &mut buf)?;
@@ -296,24 +294,29 @@ fn walk_or_rewrite_fragment_dyn(
                             out.push_str(raw_alt);
                         }
                     }
-                    _ => out.push_str(&xml[pos_before..pos_after]),
+                    _ => {
+                        wrapper_depth += 1;
+                        out.push_str(&xml[pos_before..pos_after]);
+                    }
                 }
+                ctx.active_top_level_idx = prev_top;
             }
             Event::Empty(ref e) => {
-                let qn = e.name();
-                let local = local_name_bytes(qn.as_ref());
-                if local == b"p" {
-                    let prev_top = ctx.active_top_level_idx;
-                    if ctx.frag_depth == 0 {
-                        ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
-                    }
+                let local = local_name_str(e.name().as_ref());
+                let prev_top = ctx.active_top_level_idx;
+                if ctx.frag_depth == 0 && wrapper_depth == 0 && is_fixed_root(&local) {
+                    ctx.active_top_level_idx = Some(ctx.alloc_top_level_idx());
+                }
+                if local == "p" {
                     let para_idx = ctx.alloc_para_idx();
                     ctx.register_para_in_scopes(para_idx);
                     let _ = on_para(ctx, para_idx, Vec::new())?;
-                    ctx.active_top_level_idx = prev_top;
-                } else if local == b"tbl" && ctx.frag_depth == 0 {
-                    let _ = ctx.alloc_top_level_idx();
                 }
+                ctx.active_top_level_idx = prev_top;
+                out.push_str(&xml[pos_before..pos_after]);
+            }
+            Event::End(_) => {
+                wrapper_depth -= 1;
                 out.push_str(&xml[pos_before..pos_after]);
             }
             _ => out.push_str(&xml[pos_before..pos_after]),
@@ -543,6 +546,15 @@ pub(crate) fn collect_story_para_records(
     zone: &str,
     xml: &str,
 ) -> Result<Vec<InternalParaRecord>, String> {
+    collect_sourced_para_records(part, zone, xml, None)
+}
+
+pub(super) fn collect_sourced_para_records(
+    part: &str,
+    zone: &str,
+    xml: &str,
+    expected_roots: Option<usize>,
+) -> Result<Vec<InternalParaRecord>, String> {
     let mut ctx = WalkCtx::new(part, zone);
     let mut captured: Vec<InternalParaRecord> = Vec::new();
     let _ = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items| {
@@ -564,7 +576,13 @@ pub(crate) fn collect_story_para_records(
         captured.push(rec);
         Ok(String::new())
     })?;
+    // Sanitizing a removed or unwrapped root can shift every subsequent
+    // position. Never rebase a field by guessing which duplicate text survived.
+    let aligned = expected_roots.is_some_and(|n| n == ctx.next_top_level_idx);
     for rec in &mut captured {
+        if !aligned {
+            rec.top_level_item_idx = None;
+        }
         if let Some(ref tid) = rec.table_id {
             if ctx.nested_table_ids.contains(tid) {
                 rec.has_nested_tbl = true;

@@ -13,7 +13,11 @@ const { replay } = vi.hoisted(() => ({ replay: vi.fn() }));
 vi.mock("../../../lib/tauri", () => ({ applyFixedZoneFieldRewrites: replay }));
 
 const report: DocxBodyStructureReport = {
-  totalTopLevelChildren: 4, groups: [], existingSlotChildIndices: [],
+  totalTopLevelChildren: 4,
+  children: Array.from({ length: 4 }, (_, childIdx) => ({
+    childIdx, kind: "paragraph" as const, previewText: "Text " + childIdx,
+    anchorBlockId: "odp" + childIdx, sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+  })), groups: [], existingSlotChildIndices: [],
   cutBoundaries: [0, 1, 2, 3, 4].map(cutIdx => ({ cutIdx, allowed: true })),
   tocNotices: [], warnings: [],
   fieldsSummary: { totalCount: 0, placeholderKeys: [], docpropertyKeys: [], corePropertyKeys: [], fields: [] },

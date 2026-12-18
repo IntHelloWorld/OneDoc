@@ -4,6 +4,7 @@ import path from "node:path";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -267,8 +268,16 @@ function makeFakeSessionInfo(profile: StyleProfile): StudioDraftSessionInfo {
 function makeFakeStructure(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 3,
+    children: Array.from({ length: 3 }, (_, childIdx) => ({
+      childIdx, kind: "paragraph" as const, previewText: "Text " + childIdx,
+      anchorBlockId: "odp" + childIdx, sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+    })),
     existingSlotChildIndices: [1],
-    groups: [],
+    groups: [{
+      groupId: "g1", kind: "section", title: "Example", previewText: "Text 0",
+      range: { startChildIdx: 0, endChildIdxExclusive: 3 }, childCount: 3,
+      sectionIndex: 1, hasSectionBreak: false, containsToc: false, hasPageBreak: false,
+    }],
     cutBoundaries: [0, 1, 2, 3].map(cutIdx => ({ cutIdx, allowed: true })),
     tocNotices: [],
     fieldsSummary: {
@@ -365,7 +374,9 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       ],
     });
     tauriMocks.inspectFixedZoneTextView.mockResolvedValue(initialView);
-    tauriMocks.applyFixedZoneFieldRewrites.mockResolvedValue({
+    let finishRewrite!: () => void;
+    const waiting = new Promise<void>(resolve => { finishRewrite = resolve; });
+    tauriMocks.applyFixedZoneFieldRewrites.mockImplementationOnce(() => waiting.then(() => ({
       targetKind: "studio_session",
       sessionId: "sess-fields-ui",
       rewrittenCount: 1,
@@ -382,7 +393,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       fields: rewrittenView.fields,
       diagnostics: [],
       view: rewrittenView,
-    });
+    })));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue({
       fixedZoneTexts: [
         { part: "prefix", zone: "prefix", text: "甲方：____ 乙方：{{party_b}}" },
@@ -408,6 +419,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "当前片段" }));
     fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "2" } });
+    fireEvent.click(await screen.findByTestId("studio-tree-child-0"));
     fireEvent.click(screen.getByRole("tab", { name: "填写项" }));
     await waitFor(() =>
       expect(tauriMocks.inspectFixedZoneTextView).toHaveBeenCalledWith(
@@ -417,6 +429,11 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
 
     expect(screen.queryByTestId("fz-apply-candidates-btn")).toBeNull();
     await selectSecondBlank();
+    expect(screen.getByTestId("template-studio-overlay").getAttribute("aria-busy")).toBe("true");
+    expect(fireEvent.keyDown(window, { key: "3" })).toBe(true);
+    await act(async () => finishRewrite());
+    expect(await screen.findByTestId("fz-field-pill-party_b")).toBeTruthy();
+    expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledTimes(1);
 
     await waitFor(() =>
       expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledWith(

@@ -135,6 +135,8 @@ export function StudioVerticalTrackRail({
     ]
   );
 
+  const treeRef = useRef<HTMLDivElement>(null);
+  const focusedChild = focusedHeaderSection === null ? zoning?.selectedChildIdx : null;
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredClips = useMemo(() => {
     if (!normalizedQuery) return model.clips;
@@ -142,14 +144,32 @@ export function StudioVerticalTrackRail({
       (clip) =>
         clip.title.toLowerCase().includes(normalizedQuery) ||
         clip.previewText.toLowerCase().includes(normalizedQuery) ||
+        clip.children?.some(c => c.previewText.toLowerCase().includes(normalizedQuery)) ||
         clip.subHeadings.some((s) =>
           s.title.toLowerCase().includes(normalizedQuery)
         )
     );
   }, [model.clips, normalizedQuery]);
 
-  const selectedClipId =
-    zoning?.primarySelectedClipId ?? activeSegment?.id ?? null;
+  const selectedClipId = focusedHeaderSection !== null ? null : focusedChild != null
+    ? model.clips.find(clip => clip.range && clip.range.startChildIdx <= focusedChild &&
+        focusedChild < clip.range.endChildIdxExclusive)?.id ?? null
+    : zoning?.primarySelectedClipId ?? activeSegment?.id ?? null;
+
+  useEffect(() => {
+    if (focusedChild == null || !selectedClipId) return;
+    setCollapsedChapterIds(prev => {
+      if (!prev.has(selectedClipId)) return prev;
+      const next = new Set(prev);
+      next.delete(selectedClipId);
+      return next;
+    });
+    const frame = requestAnimationFrame(() => {
+      treeRef.current?.querySelector<HTMLElement>(`[data-child-idx="${focusedChild}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusedChild, selectedClipId, drawerOpen, wideCollapsed]);
   const multiSelectedSet = useMemo(() => new Set(zoning?.selectedClipIds), [zoning?.selectedClipIds]);
   const selectedSegmentIds = useMemo(() => {
     const ids: string[] = [];
@@ -162,8 +182,9 @@ export function StudioVerticalTrackRail({
   }, [model.clips, multiSelectedSet]);
 
   useStudioZoningShortcuts({
-    enabled: Boolean(visible && zoning?.report && !zoning.styleOnly && !contextMenu),
+    enabled: Boolean(visible && zoning?.report && !zoning.styleOnly && !contextMenu && focusedHeaderSection === null),
     zoning,
+    isBlocked: () => Boolean((treeRef.current ?? expandRef.current)?.closest('[inert], [aria-busy="true"]')),
     resolveSegmentIdsForClip: (clipId) =>
       model.clips.find((c) => c.id === clipId)?.segmentIds ?? [clipId],
   });
@@ -326,7 +347,7 @@ export function StudioVerticalTrackRail({
       ) : null}
 
       <div className="flex-1 min-h-0 overflow-y-auto pb-3">
-        <div className="px-2.5 pb-3" data-testid="studio-document-tree">
+        <div ref={treeRef} className="px-2.5 pb-3" data-testid="studio-document-tree">
           {filteredClips.length === 0 ? (
             <div className="py-8 px-2 text-center text-[11px] text-[#64748B]">
               {normalizedQuery ? "未匹配到相关片段" : "暂无文档结构"}
@@ -334,7 +355,7 @@ export function StudioVerticalTrackRail({
           ) : (
             filteredClips.map((clip, idx) => {
               const isSelected = clip.id === selectedClipId;
-              const isMulti = multiSelectedSet.has(clip.id);
+              const isMulti = focusedChild == null && focusedHeaderSection === null && multiSelectedSet.has(clip.id);
               const segIds = clip.segmentIds ?? [clip.id];
               const showSectionSeam =
                 (clip.sectionBreakAfter || clip.hasSectionBreak) &&
@@ -342,9 +363,11 @@ export function StudioVerticalTrackRail({
               const nextClip = filteredClips[idx + 1];
               const seamSummary = nextClip?.sectionChangeSummary ?? clip.sectionChangeSummary;
               const groupStart = filteredClips[idx - 1]?.zoneState !== clip.zoneState;
-              let groupSize = 1;
+              let groupSize = 0;
               if (groupStart) {
-                while (filteredClips[idx + groupSize]?.zoneState === clip.zoneState) groupSize++;
+                for (let i = idx; filteredClips[i]?.zoneState === clip.zoneState; i++) {
+                  groupSize += filteredClips[i].children?.length ?? 1;
+                }
               }
               return (
                 <div key={clip.id}>
@@ -363,6 +386,21 @@ export function StudioVerticalTrackRail({
                   <StudioTrackClipCard
                     clip={clip}
                     selected={isSelected}
+                    selectedChildIdx={focusedChild}
+                    onSelectChild={zoning ? (child) => {
+                      const owner = zoning.segments.find(seg =>
+                        seg.range.startChildIdx <= child.childIdx && child.childIdx < seg.range.endChildIdxExclusive
+                      );
+                      if (!owner) return;
+                      zoning.selectChild(child.childIdx);
+                      onSelectSegment({
+                        id: owner.id,
+                        label: child.previewText || `第 ${child.childIdx + 1} 块`,
+                        sourceAnchorId: child.anchorBlockId,
+                        excluded: clip.zoneState === "excluded",
+                      });
+                    } : undefined}
+                    onSetChildZone={zoning?.setChildZoneState}
                     multiSelected={isMulti}
                     chapterCollapsed={collapsedChapterIds.has(clip.id)}
                     styleOnly={zoning?.styleOnly ?? false}
@@ -394,7 +432,7 @@ export function StudioVerticalTrackRail({
                     onSplitAtCut={
                       zoning
                         ? (cutIdx) =>
-                            zoning.splitAtCut(cutIdx, { snapToNearestLegal: true })
+                            zoning.splitAtCut(cutIdx)
                         : undefined
                     }
                     onRestoreClip={
@@ -468,7 +506,9 @@ export function StudioVerticalTrackRail({
       <div className="px-4 py-3 border-t border-slate-200 text-xs text-slate-500 space-y-2.5">
         {zoning ? (
           <p data-testid="studio-tree-range-status">
-            {zoning.styleOnly ? "仅使用样式" : zoning.selectedRange ? "已划分正文范围" : "尚未划分正文范围"}
+            {zoning.styleOnly ? "仅使用样式" : zoning.selectedRange
+              ? `正文 ${zoning.selectedRange.endChildIdxExclusive - zoning.selectedRange.startChildIdx} 块`
+              : "尚未划分正文范围"}
           </p>
         ) : null}
         {model.totalMarkedCount > 0 ? (
@@ -496,13 +536,13 @@ export function StudioVerticalTrackRail({
           }
           splitCutIdx={
             menuSplitBound && !menuSplitBound.allowed
-              ? menuSplitBound.nearestLegalCutIndex ?? null
+              ? null
               : menuSplitCut
           }
           splitDisabledReason={menuSplitBound?.disabledReason}
           onClose={() => setContextMenu(null)}
           onSplitAtCut={(cutIdx) =>
-            zoning.splitAtCut(cutIdx, { snapToNearestLegal: true })
+            zoning.splitAtCut(cutIdx)
           }
           onMergeWithNeighbor={(dir) => {
             const targetId =

@@ -98,6 +98,7 @@ import type { LayoutMap } from "../../../lib/pdf/layoutMap";
 import type { DocxBodyStructureReport } from "../../../types/studioCompare";
 import type { PdfJsSurfaceHandle } from "../../pdf/PdfJsSurface";
 import { StudioDualComparePane } from "../StudioDualComparePane";
+import { buildSourceTargets, resolveSourceHit } from "../studioSourceGeometry";
 import { StudioSourceZoningOverlay } from "../StudioSourceZoningOverlay";
 import type { useStudioDualCompare } from "../useStudioDualCompare";
 import { applyBodyRangeDirect, createInitialZoningState } from "../studioZoningModel";
@@ -133,6 +134,12 @@ function makeLayoutMap(
 function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZoningController } {
   const report: DocxBodyStructureReport = {
     totalTopLevelChildren: 8,
+    children: Array.from({ length: 8 }, (_, childIdx) => ({
+      childIdx, kind: childIdx === 7 ? "table" : "paragraph", previewText: "重复内容____",
+      ...(childIdx === 4 ? {} : { anchorBlockId: `odp${childIdx > 4 ? childIdx - 1 : childIdx}` }),
+      sectionIndex: childIdx < 5 ? 1 : 2, containsToc: false, hasSectionBreak: childIdx === 4,
+      ...(childIdx === 1 ? { fieldKeys: ["name"] } : {}),
+    })),
     existingSlotChildIndices: [],
     groups: [
       {
@@ -155,7 +162,7 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
         previewText: "论文题目论文题目",
         range: { startChildIdx: 6, endChildIdxExclusive: 8 },
         childCount: 2,
-        anchorBlockId: "odp6",
+        anchorBlockId: "odp5",
         containsToc: false,
         hasSectionBreak: false,
         hasPageBreak: false,
@@ -165,10 +172,10 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
     cutBoundaries: [
       { cutIdx: 0, allowed: true, anchorBlockId: "odp0" },
       { cutIdx: 1, allowed: true, anchorBlockId: "odp1" },
-      { cutIdx: 2, allowed: false, disabledReason: "表格需整体保留", nearestLegalCutIndex: 3 },
+      { cutIdx: 2, allowed: false, disabledReason: "表格需整体保留", nearestLegalCutIndex: 1 },
       { cutIdx: 3, allowed: false, sectionBreakAtBoundary: true, sectionIndexAfter: 2, sectionChangeSummary: "下一页" },
       { cutIdx: 4, allowed: true },
-      { cutIdx: 5, allowed: true },
+      { cutIdx: 5, allowed: true, sectionBreakAtBoundary: true, sectionIndexAfter: 2 },
       { cutIdx: 6, allowed: true, anchorBlockId: "odp5" },
       { cutIdx: 7, allowed: true, anchorBlockId: "odp6" },
       { cutIdx: 8, allowed: true },
@@ -212,6 +219,13 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
     makeBodyFromClip: vi.fn(() => ok),
     restoreClip: vi.fn(() => ok),
     pendingStart: null,
+    pendingEnd: null,
+    selectedChildIdx: null,
+    selectChild: vi.fn(),
+    setStartChild: vi.fn(() => ok),
+    setEndChild: vi.fn(() => ok),
+    setChildZoneState: vi.fn(() => ok),
+    clearRange: vi.fn(() => ok),
     snapshot: { segments, styleOnly: false },
     restoreSnapshot: vi.fn(),
     resetToUnassigned: vi.fn(),
@@ -219,7 +233,44 @@ function makeZoningFixture(): { report: DocxBodyStructureReport; zoning: StudioZ
   return { report, zoning };
 }
 
-describe("StudioSourceZoningOverlay & Pane A Pass-Through Targeting", () => {
+function mountOverlay() {
+  const { zoning, report } = makeZoningFixture();
+  const map = makeLayoutMap([
+    { blockId: "odp0", page: 1, yRatio: 0.1 },
+    { blockId: "odp1", page: 1, yRatio: 0.25 },
+    { blockId: "odp2", page: 1, yRatio: 0.42 },
+    { blockId: "odp3", page: 1, yRatio: 0.62 },
+    { blockId: "odp4", page: 1, yRatio: 0.86 },
+    { blockId: "odp5", page: 2, yRatio: 0.3 },
+    { blockId: "odp6", page: 2, yRatio: 0.6 },
+  ]);
+  const scroller = document.createElement("div");
+  scroller.getBoundingClientRect = () => rect(100, 860);
+  const mountPage = (page: number, top: number, height: number) => {
+    const el = document.createElement("div");
+    el.className = "page";
+    el.dataset.pageNumber = String(page);
+    el.getBoundingClientRect = () => rect(top, height);
+    scroller.appendChild(el);
+    return el;
+  };
+  mountPage(1, 102, 400);
+  const second = mountPage(2, 520, 400);
+  const targets = buildSourceTargets(report, map);
+  const getScrollContainer = () => scroller;
+  const view = render(<StudioSourceZoningOverlay zoning={zoning} targets={targets} getScrollContainer={getScrollContainer} />);
+  const redraw = () => view.rerender(
+    <StudioSourceZoningOverlay zoning={zoning} targets={buildSourceTargets(report, map)} getScrollContainer={getScrollContainer} />
+  );
+  return { scroller, second, mountPage, map, zoning, redraw };
+}
+
+const pointer = (clientY: number) => ({ button: 0, pointerId: 1, clientY, clientX: 60 });
+const start = () => screen.getByTestId("studio-a-drag-handle-start");
+const end = () => screen.getByTestId("studio-a-drag-handle-end");
+const tooltip = () => screen.getByTestId("studio-a-drag-preview-tooltip");
+
+describe("StudioSourceZoningOverlay & Pane A targeting", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     pdfHarness.pageRects.clear();
@@ -230,137 +281,148 @@ describe("StudioSourceZoningOverlay & Pane A Pass-Through Targeting", () => {
     vi.restoreAllMocks();
   });
 
-  it("passes non-button clicks on cut strips, protected cuts, and sectPr dividers through while preserving button controls", () => {
-    const { zoning } = makeZoningFixture();
-    const layoutMap = makeLayoutMap([
+  it("rejects duplicate identities and same-position rows even when excerpts and group bookmarks match", () => {
+    const { report } = makeZoningFixture();
+    const map = makeLayoutMap([
       { blockId: "odp0", page: 1, yRatio: 0.1 },
-      { blockId: "odp1", page: 1, yRatio: 0.25 },
-      { blockId: "odp5", page: 2, yRatio: 0.05 },
-      { blockId: "odp6", page: 2, yRatio: 0.2 },
+      { blockId: "odp1", page: 1, yRatio: 0.2 },
+      { blockId: "odp2", page: 1, yRatio: 0.2 },
+      { blockId: "odp5", page: 2, yRatio: 0.3 },
+      { blockId: "odp6", page: 2, yRatio: 0.6 },
     ]);
-    const onPassThroughClick = vi.fn();
+    report.children[4].anchorBlockId = "odp0";
+    const targets = buildSourceTargets(report, map);
+    expect(Array.from(targets.cuts.keys())).toEqual([6, 7, 8]);
+    expect(resolveSourceHit(targets, "odp0", 1, 0.12)).toBeUndefined();
+    expect(resolveSourceHit(targets, "odp1", 1, 0.22)).toBeUndefined();
+    expect(resolveSourceHit(targets, "odp5", 1, 0.31)).toBeUndefined();
+    expect(resolveSourceHit(targets, "odp5", 2, 0.29)).toBeUndefined();
+    expect(resolveSourceHit(targets, "odp5", 2, 0.32)).toBe(report.children[6]);
+  });
 
-    render(
-      <div className="relative h-[600px]">
-        <StudioSourceZoningOverlay
-          zoning={zoning}
-          leftLayoutMap={layoutMap}
-          getScrollContainer={() => null}
-          onSelectSegment={vi.fn()}
-          onPassThroughClick={onPassThroughClick}
-        />
-      </div>
-    );
+  it("keeps tint, hatching, field markers and protected cuts transparent to clicks", () => {
+    const { zoning, redraw } = mountOverlay();
+    zoning.segments[0].zoneState = "excluded";
+    zoning.selectedChildIdx = 7;
+    redraw();
+    const layer = screen.getByTestId("studio-source-zoning-overlay");
+    expect(layer.classList.contains("pointer-events-none")).toBe(true);
+    expect(layer.querySelector(".pointer-events-auto:not(button)")).toBeNull();
+    expect(screen.getByTestId("studio-a-protected-cut-2").textContent).toContain("表格需整体保留");
+    expect(screen.getByTestId("studio-a-sectpr-divider-5").textContent).toContain("分节符");
+    expect(screen.getByTestId("studio-a-fields-1").textContent).toContain("name");
+    expect(screen.getByTestId("studio-a-focus-7")).toBeTruthy();
+    expect(layer.querySelector('[style*="repeating-linear-gradient"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "设为起点" }));
+    expect(zoning.setStartChild).toHaveBeenCalledWith(7);
+    fireEvent.click(screen.getByRole("button", { name: "设为终点" }));
+    expect(zoning.setEndChild).toHaveBeenCalledWith(7);
+    fireEvent.click(screen.getByTestId(`studio-a-restore-${zoning.segments[0].id}`));
+    expect(zoning.restoreClip).toHaveBeenCalledWith([zoning.segments[0].id]);
+  });
 
-    const cutStrip1 = screen.getByTestId("studio-a-cut-strip-1");
-    expect(cutStrip1.className).toContain("h-2.5");
-    expect(cutStrip1.className).toContain("cursor-pointer");
-    expect(cutStrip1.className).not.toContain("h-4");
+  it("follows scroll, independent page zoom and virtual remount without guessing missing coordinates", async () => {
+    const { scroller, second, mountPage, map, redraw } = mountOverlay();
+    const body = () => screen.getByTestId("studio-a-body-page-2");
+    expect(body().style.top).toBe("540px");
+    second.getBoundingClientRect = () => rect(260, 700);
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(body().style.top).toBe("370px"));
+    second.remove();
+    await waitFor(() => expect(screen.queryByTestId("studio-a-body-page-2")).toBeNull());
+    mountPage(2, 180, 600);
+    await waitFor(() => expect(body().style.top).toBe("260px"));
+    map.anchors[5].interpolated = true;
+    redraw();
+    expect(screen.queryByTestId("studio-a-drag-handle-start")).toBeNull();
+    map.anchors[5].interpolated = false;
+    map.anchors[5].yRatio = 0.6;
+    redraw();
+    expect(screen.queryByTestId("studio-a-drag-handle-start")).toBeNull();
+    expect(screen.queryByTestId("studio-a-drag-handle-end")).toBeNull();
+  });
 
-    fireEvent.click(cutStrip1, { clientX: 120, clientY: 160 });
-    expect(onPassThroughClick).toHaveBeenCalledWith(120, 160);
-    onPassThroughClick.mockClear();
-    fireEvent.click(cutStrip1.firstElementChild!, { clientX: 124, clientY: 162 });
-    expect(onPassThroughClick).toHaveBeenCalledWith(124, 162);
-    expect(zoning.splitAtCut).not.toHaveBeenCalled();
+  it("captures a pointer and previews a cross-page range, committing only once on release", () => {
+    const { zoning } = mountOverlay();
+    const target = start();
+    target.setPointerCapture = vi.fn();
+    target.hasPointerCapture = () => true;
+    target.releasePointerCapture = vi.fn();
+    fireEvent.pointerDown(target, pointer(640));
+    expect(target.setPointerCapture).toHaveBeenCalledWith(1);
+    fireEvent.pointerMove(target, pointer(446));
+    expect(tooltip().textContent).toContain("正文第 6–8 块");
+    expect(tooltip().textContent).toContain("跨分节符");
+    expect(screen.getByTestId("studio-a-body-page-1").style.height).toBe("56px");
     expect(zoning.setStartCut).not.toHaveBeenCalled();
+    fireEvent.pointerUp(target, pointer(446));
+    fireEvent.pointerUp(target, pointer(446));
+    expect(target.releasePointerCapture).toHaveBeenCalledWith(1);
+    expect(zoning.setStartCut).toHaveBeenCalledTimes(1);
+    expect(zoning.setStartCut).toHaveBeenCalledWith(5);
+    fireEvent.pointerDown(end(), pointer(920));
+    fireEvent.pointerMove(end(), pointer(760));
+    expect(tooltip().textContent).toContain("正文第 7–7 块");
+    fireEvent.pointerUp(end(), pointer(760));
+    expect(zoning.setEndCut).toHaveBeenCalledWith(7);
+  });
 
-    onPassThroughClick.mockClear();
-    fireEvent.click(screen.getByTestId("studio-a-split-cut-1"), { clientX: 120, clientY: 160 });
-    expect(zoning.splitAtCut).toHaveBeenCalledWith(1);
-    expect(onPassThroughClick).not.toHaveBeenCalled();
+  it("never commits a protected cut, an empty page gap, a cancellation or a lost pointer", () => {
+    const { zoning } = mountOverlay();
+    fireEvent.pointerDown(start(), pointer(640));
+    fireEvent.pointerMove(start(), pointer(270));
+    expect(tooltip().textContent).toContain("表格需整体保留");
+    fireEvent.pointerUp(start(), pointer(270));
+    fireEvent.pointerDown(start(), pointer(640));
+    fireEvent.pointerMove(start(), pointer(510));
+    expect(tooltip().textContent).toContain("文档结构");
+    fireEvent.pointerUp(start(), pointer(510));
+    for (const cancel of [
+      () => fireEvent.keyDown(start(), { key: "Escape" }),
+      () => fireEvent.pointerCancel(start(), pointer(446)),
+      () => fireEvent.lostPointerCapture(start(), pointer(446)),
+    ]) {
+      fireEvent.pointerDown(start(), pointer(640));
+      fireEvent.pointerMove(start(), pointer(446));
+      cancel();
+      expect(screen.queryByTestId("studio-a-drag-preview-tooltip")).toBeNull();
+      fireEvent.pointerUp(start(), pointer(446));
+    }
+    expect(zoning.setStartCut).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByTestId("studio-a-start-cut-1"), { clientX: 150, clientY: 160 });
+  it("does not redirect a drop on an interpolated line to a nearby valid bookmark", () => {
+    const { zoning, map, redraw } = mountOverlay();
+    const estimate = { blockId: "odp999", page: 1, yRatio: 0.84, interpolated: true };
+    map.anchors.push(estimate);
+    map.byBlockId = new Map(map.anchors.map(anchor => [anchor.blockId, anchor]));
+    redraw();
+    fireEvent.pointerDown(start(), pointer(640));
+    fireEvent.pointerMove(start(), pointer(438));
+    expect(tooltip().textContent).toContain("文档结构");
+    fireEvent.pointerUp(start(), pointer(438));
+    expect(zoning.setStartCut).not.toHaveBeenCalled();
+  });
+
+  it("supports keyboard preview, escape and release without committing on auto-repeat", () => {
+    const { zoning } = mountOverlay();
+    fireEvent.keyDown(start(), { key: "ArrowUp" });
+    expect(tooltip().textContent).toContain("起点 第 6 块");
+    fireEvent.keyDown(start(), { key: "Escape" });
+    fireEvent.keyUp(start(), { key: "ArrowUp" });
+    fireEvent.keyDown(start(), { key: "ArrowUp" });
+    fireEvent.keyDown(start(), { key: "ArrowUp", repeat: true });
+    expect(tooltip().textContent).toContain("起点 第 2 块");
+    expect(zoning.setStartCut).not.toHaveBeenCalled();
+    fireEvent.keyUp(start(), { key: "ArrowUp" });
+    expect(zoning.setStartCut).toHaveBeenCalledTimes(1);
     expect(zoning.setStartCut).toHaveBeenCalledWith(1);
-    expect(onPassThroughClick).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId("studio-a-protected-cut-2"), { clientX: 110, clientY: 220 });
-    expect(onPassThroughClick).toHaveBeenCalledWith(110, 220);
-
-    onPassThroughClick.mockClear();
-    fireEvent.click(screen.getByTestId("studio-a-snap-legal-2"), { clientX: 280, clientY: 220 });
-    expect(zoning.splitAtCut).toHaveBeenCalledWith(2, { snapToNearestLegal: true });
-    expect(onPassThroughClick).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId("studio-a-sectpr-divider-3"), { clientX: 140, clientY: 260 });
-    expect(onPassThroughClick).toHaveBeenCalledWith(140, 260);
+    fireEvent.keyDown(start(), { key: "ArrowDown" });
+    fireEvent.keyUp(start(), { key: "ArrowDown" });
+    expect(zoning.setStartCut).toHaveBeenLastCalledWith(7);
   });
 
-  it("aligns cutPositions to mounted multi-page .page DOM bounding rects rather than padded scrollHeight ratios", () => {
-    const { zoning } = makeZoningFixture();
-    const layoutMap = makeLayoutMap(
-      [
-        { blockId: "odp0", page: 1, yRatio: 0.1 },
-        { blockId: "odp1", page: 1, yRatio: 0.35 },
-        { blockId: "odp6", page: 2, yRatio: 0.1 },
-      ],
-      2
-    );
-
-    const sc = document.createElement("div");
-    Object.defineProperty(sc, "clientHeight", { value: 800, configurable: true });
-    Object.defineProperty(sc, "scrollHeight", { value: 2600, configurable: true });
-    Object.defineProperty(sc, "scrollTop", { value: 900, configurable: true });
-    sc.getBoundingClientRect = () => rect(100, 800);
-
-    // Page 1 starts at docY=28 (top padding), height=1000; 22px gap; Page 2 starts at docY=1050, height=1200
-    const page1 = document.createElement("div");
-    page1.className = "page";
-    page1.setAttribute("data-page-number", "1");
-    page1.getBoundingClientRect = () => rect(100 + 28 - 900, 1000);
-
-    const page2 = document.createElement("div");
-    page2.className = "page";
-    page2.setAttribute("data-page-number", "2");
-    page2.getBoundingClientRect = () => rect(100 + 1050 - 900, 1200);
-
-    sc.appendChild(page1);
-    sc.appendChild(page2);
-
-    const { rerender } = render(
-      <StudioSourceZoningOverlay
-        zoning={zoning}
-        leftLayoutMap={layoutMap}
-        getScrollContainer={() => sc}
-        onSelectSegment={vi.fn()}
-      />
-    );
-
-    // odp6 on page 2 at yRatio=0.1 -> docY = 1050 + 0.1 * 1200 = 1170 -> viewportTopPct = ((1170 - 900) / 800) * 100 = 33.75%
-    const strip7Top = Number.parseFloat(
-      screen.getByTestId("studio-a-cut-strip-7").style.top
-    );
-    expect(strip7Top).toBeCloseTo(33.75, 4);
-
-    // Interpolated cuts 4..6 and handle boundaries stay strictly monotonic across page gap
-    const bandBotTop = Number.parseFloat(
-      screen.getByTestId("studio-a-cut-strip-6").style.top
-    );
-    expect(bandBotTop).toBeLessThanOrEqual(strip7Top);
-
-    // Without mounted DOM pages or viewport metrics, falls back cleanly to ratio * 100
-    const fallbackLayout = makeLayoutMap(
-      [
-        { blockId: "odp0", page: 1, yRatio: 0.1 },
-        { blockId: "odp1", page: 1, yRatio: 0.35 },
-        { blockId: "odp6", page: 2, yRatio: 0.1 },
-      ],
-      2
-    );
-    rerender(
-      <StudioSourceZoningOverlay
-        zoning={zoning}
-        leftLayoutMap={fallbackLayout}
-        getScrollContainer={() => null}
-        onSelectSegment={vi.fn()}
-      />
-    );
-    expect(
-      Number.parseFloat(screen.getByTestId("studio-a-cut-strip-7").style.top)
-    ).toBeCloseTo(55, 4);
-  });
-
-  it("wires StudioDualComparePane pass-through to real PdfJsSurface.selectTargetAtClientPoint", async () => {
+  it("routes clicks through the real surface to the exact table, keeps B stable and toggles marks without reloading", async () => {
     const { zoning } = makeZoningFixture();
     const layoutMap = makeLayoutMap([
       { blockId: "odp0", page: 1, yRatio: 0.1 },
@@ -399,11 +461,12 @@ describe("StudioSourceZoningOverlay & Pane A Pass-Through Targeting", () => {
         anchorMappings: [],
         warnings: [],
       },
+      manual: true,
       openingSession: false,
       openError: null,
       sourceFilePath: "C:/tmp/thesis.docx",
       leftPdfPath: "C:/tmp/src.pdf",
-      rightPdfPath: null,
+      rightPdfPath: "C:/tmp/draft.pdf",
       leftLoading: false,
       rightUpdating: false,
       leftPages: 2,
@@ -431,10 +494,11 @@ describe("StudioSourceZoningOverlay & Pane A Pass-Through Targeting", () => {
       jumpToSourceAnchor: vi.fn(),
       handleJumpToDiagnosticAnchor: vi.fn(),
       handleCloseCompare: vi.fn(),
+      sourceTierStatus: { tier: "word_truth", isTruthGrade: true, badgeLabel: "Word 真渲染" },
       engineTierStatus: { tier: "word_truth" as const, isTruthGrade: true, badgeLabel: "Word 真渲染" },
     } as unknown as ReturnType<typeof useStudioDualCompare>;
 
-    render(
+    const view = render(
       <div className="h-[960px] flex flex-col">
         <StudioDualComparePane
           compare={compare}
@@ -444,22 +508,55 @@ describe("StudioSourceZoningOverlay & Pane A Pass-Through Targeting", () => {
       </div>
     );
 
-    await waitFor(() =>
-      expect(typeof leftSurfaceRef.current?.selectTargetAtClientPoint).toBe("function")
+    await waitFor(() => expect(leftSurfaceRef.current?.getScrollContainer()?.querySelectorAll(".page")).toHaveLength(2));
+    const scroller = leftSurfaceRef.current!.getScrollContainer()!;
+    scroller.getBoundingClientRect = () => rect(90, 860);
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByTestId("studio-a-body-page-2")).toBeTruthy());
+    const page = scroller.querySelectorAll(".page")[1];
+    const draft = rightSurfaceRef.current!.getScrollContainer()!.querySelector(".page");
+    fireEvent.pointerDown(start(), pointer(554));
+    fireEvent.pointerMove(start(), pointer(240));
+    expect(tooltip().textContent).toContain("正文第 2–8 块");
+    expect(zoning.setStartCut).not.toHaveBeenCalled();
+    expect(compare.selectSegment).not.toHaveBeenCalled();
+    expect(rightSurfaceRef.current!.getScrollContainer()!.querySelector(".page")).toBe(draft);
+    fireEvent.pointerCancel(start(), pointer(240));
+    expect(zoning.setStartCut).not.toHaveBeenCalled();
+    fireEvent.click(page, { clientX: 180, clientY: 702 });
+    expect(zoning.selectChild).toHaveBeenCalledWith(7);
+    expect(compare.selectSegment).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceAnchorId: "odp6", id: zoning.segments[1].id }), { scroll: false }
     );
-    await waitFor(() =>
-      expect(screen.getByTestId("studio-a-cut-strip-1")).toBeTruthy()
+    expect(onSelectTargetAnchor).toHaveBeenCalledWith("odp6", expect.objectContaining({ page: 2 }));
+    const toggle = screen.getByRole("checkbox", { name: "区域标记" });
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("studio-source-zoning-overlay")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("studio-source-zoning-overlay")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("参考范文缩放"), { target: { value: "1.5" } });
+    expect((screen.getByLabelText("模板预览缩放") as HTMLSelectElement).value).toBe("page-width");
+    expect(leftSurfaceRef.current!.getScrollContainer()!.querySelectorAll(".page")[1]).toBe(page);
+    expect(rightSurfaceRef.current!.getScrollContainer()!.querySelector(".page")).toBe(draft);
+    const first = leftSurfaceRef.current!.getScrollContainer()!.querySelector(".page")!;
+    fireEvent.click(first, { clientX: 180, clientY: 384 });
+    expect(screen.getByTestId("studio-a-zoning-fallback-hint").textContent).toContain("文档结构");
+    expect(zoning.selectChild).toHaveBeenCalledTimes(1);
+    expect(onSelectTargetAnchor).toHaveBeenCalledTimes(1);
+    expect(zoning.applyRange).not.toHaveBeenCalled();
+    view.rerender(
+      <div className="h-[960px] flex flex-col">
+        <StudioDualComparePane
+          compare={{ ...compare, leftLayoutMap: null }}
+          zoning={zoning}
+          onSelectTargetAnchor={onSelectTargetAnchor}
+        />
+      </div>
     );
-
-    // Click non-button area of cut strip while clientY falls inside Page 2 at yRatio=0.45 -> resolves odp6
-    fireEvent.click(screen.getByTestId("studio-a-cut-strip-1"), {
-      clientX: 180,
-      clientY: 702,
-    });
-
-    expect(onSelectTargetAnchor).toHaveBeenCalledWith(
-      "odp6",
-      expect.objectContaining({ page: 2 })
-    );
+    expect(screen.queryByTestId("studio-source-zoning-overlay")).toBeNull();
+    expect(screen.getByTestId("studio-a-zoning-fallback-hint").textContent).toContain("文档结构");
+    fireEvent.click(page, { clientX: 180, clientY: 702 });
+    expect(zoning.selectChild).toHaveBeenCalledTimes(1);
+    expect(onSelectTargetAnchor).toHaveBeenCalledTimes(1);
   });
 });

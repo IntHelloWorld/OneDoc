@@ -1,9 +1,12 @@
+use super::bookmark_prune::attr_local_val;
 use crate::common::crypto::sha256_hex;
-use crate::common::xml::{attr_val, local_name_str};
-use crate::models::{TemplateFieldDef, TemplateFieldDiagnostic, TemplateFieldLocation};
+use crate::common::xml::local_name_str;
+use crate::models::{
+    DocxHeaderFooterPart, TemplateFieldDef, TemplateFieldDiagnostic, TemplateFieldLocation,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanStoryKind {
@@ -48,12 +51,19 @@ struct FieldAccum {
 #[derive(Default)]
 struct ScanRegistry {
     order: Vec<String>,
+    region_keys: Option<BTreeSet<String>>,
     fields: HashMap<String, FieldAccum>,
     diagnostics: Vec<TemplateFieldDiagnostic>,
     diag_seen: HashSet<(String, String, Option<String>)>,
 }
 
 impl ScanRegistry {
+    fn capture_keys(&mut self, scan: impl FnOnce(&mut Self)) -> Vec<String> {
+        self.region_keys = Some(BTreeSet::new());
+        scan(self);
+        self.region_keys.take().unwrap().into_iter().collect()
+    }
+
     fn push_diag(
         &mut self,
         code: &str,
@@ -82,6 +92,9 @@ impl ScanRegistry {
         required: bool,
         location: TemplateFieldLocation,
     ) -> String {
+        if let Some(keys) = &mut self.region_keys {
+            keys.insert(key.clone());
+        }
         let entry = self.fields.entry(key.clone()).or_insert_with(|| {
             self.order.push(key.clone());
             FieldAccum {
@@ -195,6 +208,16 @@ use field_tokens::{
 };
 
 fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut ScanRegistry) {
+    scan_fragment(xml, part_name, story, reg, &mut Vec::new());
+}
+
+fn scan_fragment(
+    xml: &str,
+    part_name: &str,
+    story: ScanStoryKind,
+    reg: &mut ScanRegistry,
+    fld_frames: &mut Vec<FieldScannerFrame>,
+) {
     if xml.is_empty() {
         return;
     }
@@ -205,7 +228,6 @@ fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut Sc
     let mut txbx_depth = 0usize;
     let mut pict_depth = 0usize;
     let mut fld_simple_depth = 0usize;
-    let mut fld_frames: Vec<FieldScannerFrame> = Vec::new();
     let mut alt_stack: Vec<AltScope> = Vec::new();
     let mut branch_stack: Vec<AltBranch> = Vec::new();
     let mut in_t = false;
@@ -330,7 +352,7 @@ fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut Sc
                             reg,
                         );
                         fld_simple_depth += 1;
-                        if let Some(instr) = attr_val(e, "w:instr") {
+                        if let Some(instr) = attr_local_val(e, b"instr") {
                             let loc = current_location(
                                 story,
                                 tc_depth,
@@ -369,7 +391,7 @@ fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut Sc
                             e,
                             part_name,
                             loc,
-                            &mut fld_frames,
+                            fld_frames,
                             &mut alt_stack,
                             &branch_stack,
                             reg,
@@ -402,7 +424,7 @@ fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut Sc
                             &branch_stack,
                             reg,
                         );
-                        if let Some(instr) = attr_val(e, "w:instr") {
+                        if let Some(instr) = attr_local_val(e, b"instr") {
                             let loc = current_location(
                                 story,
                                 tc_depth,
@@ -441,7 +463,7 @@ fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut Sc
                             e,
                             part_name,
                             loc,
-                            &mut fld_frames,
+                            fld_frames,
                             &mut alt_stack,
                             &branch_stack,
                             reg,
@@ -582,14 +604,72 @@ pub fn scan_template_fields(
     headers: &BTreeMap<String, String>,
     footers: &BTreeMap<String, String>,
 ) -> (Vec<TemplateFieldDef>, Vec<TemplateFieldDiagnostic>) {
+    let scan = scan_fixed_fields(prefix_xml, suffix_xml, headers, footers);
+    (scan.fields, scan.diagnostics)
+}
+
+pub(super) fn scan_fixed_fields(
+    prefix_xml: &str,
+    suffix_xml: &str,
+    headers: &BTreeMap<String, String>,
+    footers: &BTreeMap<String, String>,
+) -> ScannedFields {
     let mut reg = ScanRegistry::default();
     scan_story_xml(prefix_xml, "prefix", ScanStoryKind::Prefix, &mut reg);
     scan_story_xml(suffix_xml, "suffix", ScanStoryKind::Suffix, &mut reg);
-    for (path, xml) in headers {
-        scan_story_xml(xml, path, ScanStoryKind::Header, &mut reg);
+    finish_with_headers_and_footers(reg, Vec::new(), headers, footers)
+}
+
+pub(super) struct ScannedFields {
+    pub child_keys: Vec<Vec<String>>,
+    pub header_footer_parts: Vec<DocxHeaderFooterPart>,
+    pub fields: Vec<TemplateFieldDef>,
+    pub diagnostics: Vec<TemplateFieldDiagnostic>,
+}
+
+pub(super) fn scan_source_fields<'a>(
+    children: impl Iterator<Item = &'a str>,
+    headers: &BTreeMap<String, String>,
+    footers: &BTreeMap<String, String>,
+) -> ScannedFields {
+    let mut reg = ScanRegistry::default();
+    // Field instructions and cached results may span several direct body children.
+    let mut frames = Vec::new();
+    let mut child_keys = Vec::new();
+    for xml in children {
+        child_keys.push(reg.capture_keys(|reg| {
+            scan_fragment(xml, "prefix", ScanStoryKind::Prefix, reg, &mut frames);
+        }));
     }
-    for (path, xml) in footers {
-        scan_story_xml(xml, path, ScanStoryKind::Footer, &mut reg);
+    finish_with_headers_and_footers(reg, child_keys, headers, footers)
+}
+
+fn finish_with_headers_and_footers(
+    mut reg: ScanRegistry,
+    child_keys: Vec<Vec<String>>,
+    headers: &BTreeMap<String, String>,
+    footers: &BTreeMap<String, String>,
+) -> ScannedFields {
+    // Keep even empty parts. A reference can survive after its cached text
+    // or a dangling hyperlink has been removed by the sanitizer.
+    let mut header_footer_parts = Vec::with_capacity(headers.len() + footers.len());
+    for (parts, story) in [
+        (headers, ScanStoryKind::Header),
+        (footers, ScanStoryKind::Footer),
+    ] {
+        for (path, xml) in parts {
+            let field_keys = reg.capture_keys(|reg| scan_story_xml(xml, path, story, reg));
+            header_footer_parts.push(DocxHeaderFooterPart {
+                part: path.clone(),
+                field_keys,
+            });
+        }
     }
-    reg.finalize()
+    let (fields, diagnostics) = reg.finalize();
+    ScannedFields {
+        child_keys,
+        header_footer_parts,
+        fields,
+        diagnostics,
+    }
 }

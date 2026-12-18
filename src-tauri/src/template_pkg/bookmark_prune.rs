@@ -1,4 +1,6 @@
+use super::body_regions::BodyChildInfo;
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
+use crate::models::DocxBookmarkLink;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
@@ -205,10 +207,12 @@ fn handle_bookmark_ref_element(
             }
         }
         "fldSimple" => {
-            let instr = attr_val(e, "w:instr")
-                .or_else(|| attr_local_val(e, b"instr"))
-                .unwrap_or_default();
-            inspect_field_instruction_into_scan(&instr, scan);
+            // The quoted bookmark argument may be XML-escaped in an attribute.
+            if let Some(instr) = attr_local_val(e, b"instr") {
+                inspect_field_instruction_into_scan(&instr, scan);
+            } else {
+                scan.has_uncertain_fields = true;
+            }
         }
         "fldChar" => {
             let ftype = attr_val(e, "w:fldCharType")
@@ -253,12 +257,21 @@ fn handle_bookmark_ref_element(
 }
 
 pub fn scan_bookmark_refs_in_xml(xml: &str, scan: &mut BookmarkRefScan) {
+    let mut stack = Vec::new();
+    scan_bookmark_fragment(xml, scan, &mut stack);
+    finish_bookmark_story(scan, &mut stack);
+}
+
+fn scan_bookmark_fragment(
+    xml: &str,
+    scan: &mut BookmarkRefScan,
+    fld_stack: &mut Vec<ComplexFieldFrame>,
+) {
     if xml.trim().is_empty() {
         return;
     }
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
-    let mut fld_stack: Vec<ComplexFieldFrame> = Vec::new();
     let mut in_instr_text = false;
 
     loop {
@@ -266,12 +279,12 @@ pub fn scan_bookmark_refs_in_xml(xml: &str, scan: &mut BookmarkRefScan) {
             Ok(Event::Eof) => break,
             Ok(Event::Start(ref e)) => {
                 let local = local_name_str(e.name().as_ref());
-                handle_bookmark_ref_element(&local, e, scan, &mut fld_stack, &mut in_instr_text);
+                handle_bookmark_ref_element(&local, e, scan, fld_stack, &mut in_instr_text);
             }
             Ok(Event::Empty(ref e)) => {
                 let local = local_name_str(e.name().as_ref());
                 let mut dummy_instr = false;
-                handle_bookmark_ref_element(&local, e, scan, &mut fld_stack, &mut dummy_instr);
+                handle_bookmark_ref_element(&local, e, scan, fld_stack, &mut dummy_instr);
             }
             Ok(Event::End(ref e)) => {
                 if local_name_bytes(e.name().as_ref()) == b"instrText" {
@@ -304,7 +317,9 @@ pub fn scan_bookmark_refs_in_xml(xml: &str, scan: &mut BookmarkRefScan) {
         }
         buf.clear();
     }
+}
 
+fn finish_bookmark_story(scan: &mut BookmarkRefScan, fld_stack: &mut Vec<ComplexFieldFrame>) {
     if !fld_stack.is_empty() {
         scan.has_uncertain_fields = true;
         while let Some(frame) = fld_stack.pop() {
@@ -322,6 +337,69 @@ where
         scan_bookmark_refs_in_xml(story_xml, &mut scan);
     }
     scan
+}
+
+pub(super) fn scan_source_bookmarks<'a>(
+    infos: &[BodyChildInfo],
+    other_stories: impl Iterator<Item = (&'a String, &'a String)>,
+) -> (BookmarkRefScan, Vec<DocxBookmarkLink>) {
+    let mut targets = HashMap::new();
+    for (idx, info) in infos.iter().enumerate() {
+        for (_, name) in &info.bookmark_starts {
+            // Word resolves repeated bookmark names to the first definition.
+            targets
+                .entry(name.trim().to_ascii_lowercase())
+                .or_insert((idx, name));
+        }
+    }
+    let mut links = Vec::new();
+    let mut all = BookmarkRefScan::default();
+    let mut merge = |source_child_idx, source_part: Option<&str>, refs: BookmarkRefScan| {
+        for key in &refs.referenced_names_lower {
+            if let Some(&(target_child_idx, name)) = targets.get(key) {
+                links.push(DocxBookmarkLink {
+                    name: name.clone(),
+                    source_child_idx,
+                    source_part: source_part.map(str::to_string),
+                    target_child_idx,
+                });
+            }
+        }
+        all.has_uncertain_fields |= refs.has_uncertain_fields;
+        all.referenced_names_lower
+            .extend(refs.referenced_names_lower);
+    };
+    for (path, xml) in other_stories {
+        let mut refs = BookmarkRefScan::default();
+        scan_bookmark_refs_in_xml(xml, &mut refs);
+        merge(None, Some(path), refs);
+    }
+    // Read the body as one story. A complex reference is complete at its end
+    // marker and no legal cut can separate it from its instruction.
+    let mut stack = Vec::new();
+    for (idx, info) in infos.iter().enumerate() {
+        let mut refs = BookmarkRefScan::default();
+        scan_bookmark_fragment(&info.raw_xml, &mut refs, &mut stack);
+        if idx + 1 == infos.len() {
+            finish_bookmark_story(&mut refs, &mut stack);
+        }
+        merge(Some(idx), None, refs);
+    }
+    links.sort_unstable_by(|a, b| {
+        (
+            a.source_child_idx,
+            &a.source_part,
+            a.target_child_idx,
+            &a.name,
+        )
+            .cmp(&(
+                b.source_child_idx,
+                &b.source_part,
+                b.target_child_idx,
+                &b.name,
+            ))
+    });
+    (all, links)
 }
 
 pub fn compute_prunable_bookmark_ids_from_pairs<'a, IStarts, IEnds>(

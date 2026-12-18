@@ -1,3 +1,4 @@
+import { StudioRangeConfirmation, useStudioRangeGuard } from "./StudioRangeConfirmation";
 import { useStudioHistory, useStudioWindowClose } from "./useStudioHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
@@ -31,7 +32,7 @@ import { TemplateStudioPreviewPane } from "./TemplateStudioPreviewPane";
 import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { useBuiltinExemplarCompare } from "./useBuiltinExemplarCompare";
 import { useStudioAttachExemplar } from "./useStudioAttachExemplar";
-import { useStudioDualCompare } from "./useStudioDualCompare";
+import { useStudioDualCompare, type StudioSourceSnapshot } from "./useStudioDualCompare";
 import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import { useStudioNetBudget } from "./useStudioNetBudget";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
@@ -241,7 +242,14 @@ function TemplateStudioOverlayBody() {
       ? builtinExemplar.builtinExemplarPath
       : null;
 
-  const zoning = useStudioZoning(extractionSourcePath, {
+  const [rangeBusy, setRangeBusy] = useState(false);
+  const identity = JSON.stringify([docIdentityKey, extractionSourcePath]);
+  const [snapshot, setSnapshot] = useState<StudioSourceSnapshot | null>(null);
+  const inspectionPath = snapshot && snapshot.identity === docIdentityKey &&
+    snapshot.sourceFilePath === extractionSourcePath ? snapshot.sourceRenderPath : null;
+  const zoning = useStudioZoning(inspectionPath, {
+    beforeChange: change => !history.busy && !fixedZoneFields.applying && !studio.savingTemplate &&
+      guard.beforeChange(change),
     identity: docIdentityKey,
     initialStyleOnly: isBuiltinCompare || pendingStyleOnlyImport,
   });
@@ -258,7 +266,7 @@ function TemplateStudioOverlayBody() {
     expectedShellHash: studio.matchedDraftNativeTemplate?.shellHash,
     matchedFields: studio.matchedDraftNativeTemplate?.fields,
     draft: studio.draft,
-    extractionSourcePath,
+    extractionSourcePath: zoning.zoneSelection?.mode === "userTopLevelRange" ? inspectionPath : extractionSourcePath,
     onSetCompareSourcePath: setCompareSourcePath,
     onSetSourceDocxPath: studio.setSourceDocxPath,
     onSetEntryIntent: studio.setEntryIntent,
@@ -274,6 +282,7 @@ function TemplateStudioOverlayBody() {
     : extractionSourcePath ? zoning.zoneSelection : undefined;
   const dualCompare = useStudioDualCompare({
     sourceFilePath: dualCompareActive ? effectiveComparePath : null,
+    onSourceSnapshot: setSnapshot,
     manual: isExemplarMode,
     baseProfile: studio.baseTemplate,
     identity: docIdentityKey,
@@ -318,10 +327,15 @@ function TemplateStudioOverlayBody() {
   });
 
   const history = useStudioHistory(
-    JSON.stringify([docIdentityKey, extractionSourcePath]),
-    studio, zoning, fixedZoneFields, dualCompare.session?.sessionId,
-    () => setFixedZoneRevision((n) => n + 1)
+    identity, studio, zoning, fixedZoneFields, dualCompare.session?.sessionId,
+    () => setFixedZoneRevision((n) => n + 1), rangeBusy,
   );
+  const guard = useStudioRangeGuard({
+    identity, sessionId: dualCompare.session?.sessionId,
+    report: zoning.report,
+    savedFields: studio.matchedDraftNativeTemplate?.fields,
+    marks: history.marks, onRebased: history.onRebased, setBusy: setRangeBusy,
+  });
   const closeError = useStudioWindowClose(
     history.dirty, history.busy || fixedZoneFields.applying || studio.savingTemplate, studio.requestSwitch,
   );
@@ -441,7 +455,9 @@ function TemplateStudioOverlayBody() {
           activeRole={studio.role}
           numberingFocused={numberingGroupExpanded}
           isGlobalTab={isGlobalTab}
-          onSelectTargetAnchor={(anchorId, meta) => fixedZoneFields.handlePaneATargetClick(anchorId, meta, { segments: zoning.segments, selectSegment: dualCompare.selectSegment, onFocusHeaderSection: setFocusedHeaderSection })}
+          onSelectTargetAnchor={(anchorId, meta) => fixedZoneFields.handlePaneATargetClick(
+            anchorId, meta, zoning.report?.children ?? [], setFocusedHeaderSection,
+          )}
         />
       );
     }
@@ -593,13 +609,13 @@ function TemplateStudioOverlayBody() {
           }
         />
 
-        {studio.validationError || history.error || closeError ? (
+        {studio.validationError || history.error || closeError || guard.error ? (
           <div
             role="alert"
             className="px-4 py-1.5 bg-[#FDECEE] border-b border-[#F5C2C8] text-xs text-[#C2253A] flex items-center gap-2 shrink-0"
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-            <span>{closeError || history.error || studio.validationError}</span>
+            <span>{guard.error || closeError || history.error || studio.validationError}</span>
           </div>
         ) : null}
 
@@ -706,6 +722,7 @@ function TemplateStudioOverlayBody() {
         </div>
       </div>
 
+      <StudioRangeConfirmation guard={guard} />
       <ModalDialog open={resetOpen} onClose={() => setResetOpen(false)} layer="confirm" size="md"
         ariaLabelledBy="studio-reset-title" panelClassName="w-full max-w-md p-6">
         <h2 id="studio-reset-title" className="font-semibold text-slate-900">从零配置模板？</h2>

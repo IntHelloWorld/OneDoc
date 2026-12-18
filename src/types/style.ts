@@ -559,6 +559,7 @@ export interface FixedZoneExistingToken {
 }
 
 export interface FixedZoneParaItem {
+  sourceChildIdx?: number;
   part: string;
   zone: "prefix" | "suffix" | "header" | "footer";
   paraIndex: number;
@@ -590,6 +591,7 @@ export interface FixedZoneTextView {
   fields: TemplateFieldDef[];
   diagnostics: TemplateFieldDiagnostic[];
   hfScopes?: HfSectionScope[];
+  headerFooterParts?: { part: string; fieldKeys: string[] }[];
   headerFooterLock?: TemplateHeaderFooterLockInfo;
 }
 

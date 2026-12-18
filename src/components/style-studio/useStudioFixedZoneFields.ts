@@ -1,3 +1,4 @@
+import type { DocxBodyChild } from "../../types/studioCompare";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyFixedZoneFieldRewrites,
@@ -18,9 +19,6 @@ import {
 } from "./fixedZoneSelectorModel";
 import type { PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
-import { clipToActiveSegment } from "./studioTrackModel";
-import type { ZoningSegment } from "./studioZoningModel";
-import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 
 export interface TargetHighlightState {
   part?: string;
@@ -355,43 +353,45 @@ export function useStudioFixedZoneFields({
     (
       anchorId: string,
       meta: PdfTargetAnchorMeta,
-      ctx: {
-        segments: readonly ZoningSegment[];
-        selectSegment: (seg: StudioActiveSegment) => void;
-        onFocusHeaderSection: (sec: StudioHeaderFooterSectionSummary | null) => void;
-      }
+      children: readonly DocxBodyChild[],
+      onFocusHeaderSection: (sec: StudioHeaderFooterSectionSummary | null) => void,
     ) => {
-      const res = resolvePaneATargetAnchor(anchorId, meta, view);
+      const res = resolvePaneATargetAnchor(anchorId, meta, view, children);
+      setStatusMsg(null);
+      if (res.kind === "choose_scope") {
+        focusHfScope(null);
+        onFocusHeaderSection(null);
+        setStatusMsg("请在文档结构中选择对应节，再确认首页、奇偶页或常规页的页眉页脚。");
+        return;
+      }
       if (res.kind === "hf") {
         focusHfScope({
           sectionIndex: res.sectionIndex,
-          part: res.scope?.part,
+          part: res.scope.part,
           zone: res.zone,
-          kind: res.scope?.headerFooterKind,
+          kind: res.scope.headerFooterKind,
         });
-        ctx.onFocusHeaderSection({
+        onFocusHeaderSection({
           sectionIndex: res.sectionIndex,
           label: `第 ${res.sectionIndex} 节`,
-          statusLabel:
-            res.scope?.scopeLabel ??
-            `第 ${res.sectionIndex} 节 ${res.zone === "footer" ? "页脚" : "页眉"}`,
+          statusLabel: res.scope.scopeLabel,
           hasHeader: res.zone === "header",
           hasFooter: res.zone === "footer",
           markedCount: 0,
-          locked: res.scope?.locked ?? false,
-          anchorBlockId: res.scope?.anchorBlockId,
-          hfScopes: res.scope ? [res.scope] : undefined,
+          locked: res.scope.locked,
+          anchorBlockId: res.scope.anchorBlockId,
+          hfScopes: [res.scope],
         });
         return;
       }
       if (res.kind === "table_fallback") {
-        ctx.onFocusHeaderSection(null);
+        onFocusHeaderSection(null);
         focusHfScope(null);
         focusTargetParagraph({ part: res.part, tableId: res.tableId });
         return;
       }
       if (res.kind === "paragraph") {
-        ctx.onFocusHeaderSection(null);
+        onFocusHeaderSection(null);
         focusHfScope(null);
         focusTargetParagraph({
           part: res.para.part,
@@ -399,28 +399,9 @@ export function useStudioFixedZoneFields({
         });
         return;
       }
-      const seg = ctx.segments.find((s) => s.anchorBlockId === res.anchorId);
-      if (seg) {
-        ctx.onFocusHeaderSection(null);
-        focusHfScope(null);
-        ctx.selectSegment(
-          clipToActiveSegment({
-            id: seg.id,
-            title: seg.title,
-            previewText: seg.previewText,
-            kind: seg.kind,
-            zoneState: seg.zoneState,
-            sectionIndex: seg.sectionIndex,
-            startPage: 1,
-            endPage: 1,
-            pageSpan: 1,
-            range: seg.range,
-            anchorBlockId: seg.anchorBlockId,
-            markedCount: 0,
-            subHeadings: [],
-          })
-        );
-      }
+      // The viewer already focused the exact tree child. Do not navigate B.
+      onFocusHeaderSection(null);
+      focusHfScope(null);
     },
     [view, focusHfScope, focusTargetParagraph]
   );

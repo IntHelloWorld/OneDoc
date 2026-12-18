@@ -16,7 +16,6 @@ import {
   clearSlotDocument,
   createViewerSlot,
   destroyPdfDocument,
-  findPageElementAtClientY,
   getSlotViewportPagePosition,
   measureSlotAnchors,
   observeSurfaceContainerResize,
@@ -223,25 +222,6 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             slotsRef.current[activeSlotRef.current],
             layoutMapRef.current
           ),
-        selectTargetAtClientPoint: (_clientX, clientY) => {
-          const slot = slotsRef.current[activeSlotRef.current];
-          if (!slot) return;
-          const hasConsumer = Boolean(
-            callbacksRef.current.onPdfBlockClick ||
-              callbacksRef.current.onSelectTargetAnchor
-          );
-          if (!hasConsumer) return;
-          const pageEl = findPageElementAtClientY(slot.viewerEl, clientY);
-          if (!pageEl) return;
-          const hit = resolveClickBlockInSlot(
-            slot,
-            layoutMapRef.current,
-            pageEl,
-            clientY,
-            { ignoreSelection: disableTextSelectionRef.current }
-          );
-          dispatchHitTarget(hit);
-        },
       }),
       []
     );

@@ -10,7 +10,7 @@ import {
   Scissors,
   Table2,
 } from "lucide-react";
-import type { BodyChildRange } from "../../types/studioCompare";
+import type { BodyChildRange, DocxBodyChild } from "../../types/studioCompare";
 import type { StudioTrackClipItem } from "./studioTrackModel";
 import type { StudioZoneKind } from "./studioZoningModel";
 
@@ -22,6 +22,9 @@ export interface StudioTrackClipCardProps {
   styleOnly: boolean;
   onToggleChapterCollapse: () => void;
   onSelect: (e: MouseEvent) => void;
+  selectedChildIdx?: number | null;
+  onSelectChild?: (child: DocxBodyChild) => void;
+  onSetChildZone?: (childIdx: number, zone: StudioZoneKind) => void;
   onChangeZoneState?: (zone: StudioZoneKind) => void;
   onSplitAtCut?: (cutIdx: number) => void;
   onRestoreClip?: () => void;
@@ -40,6 +43,9 @@ export function StudioTrackClipCard({
   styleOnly,
   onToggleChapterCollapse,
   onSelect,
+  onSelectChild,
+  selectedChildIdx,
+  onSetChildZone,
   onChangeZoneState,
   onSplitAtCut,
   onRestoreClip,
@@ -49,9 +55,13 @@ export function StudioTrackClipCard({
   onApplyGroupRange,
   onIncludeToc,
 }: StudioTrackClipCardProps) {
+  const children = clip.children;
+  const single = children?.length === 1 ? children[0] : undefined;
+  const childSelected = selectedChildIdx != null && children?.some(c => c.childIdx === selectedChildIdx);
   const highlighted = selected || multiSelected;
+  const renderNested = Boolean(children && children.length > 1);
   const editable = !styleOnly && !clip.isSyntheticSaved;
-  const Icon = clip.containsToc ? ListTree : clip.kind === "table" ? Table2 : Pilcrow;
+  const Icon = clip.containsToc ? ListTree : (single?.kind ?? clip.kind) === "table" ? Table2 : Pilcrow;
   const { range } = clip;
   const actionClass = "shrink-0 rounded text-slate-500 hover:bg-slate-200 p-1 cursor-pointer";
   return (
@@ -64,7 +74,7 @@ export function StudioTrackClipCard({
       className={`rounded-lg ${highlighted ? "bg-blue-50 text-blue-800" : "text-slate-800"}`}
     >
       <div className="group flex items-center min-w-0 gap-1 px-1 rounded-lg hover:bg-slate-200/50">
-        {clip.subHeadings.length > 0 ? (
+        {clip.subHeadings.length > 0 || renderNested ? (
           <button
             type="button"
             className={actionClass}
@@ -78,15 +88,26 @@ export function StudioTrackClipCard({
         ) : null}
         <button
           type="button"
-          onClick={onSelect}
-          aria-pressed={highlighted}
-          title={`点击定位片段（支持 Shift/Ctrl 多选） · ${clip.title} · 第 ${clip.startPage} 页`}
+          data-testid={single ? `studio-tree-child-${single.childIdx}` : undefined}
+          data-child-idx={single?.childIdx}
+          aria-current={single && childSelected ? "true" : undefined}
+          onClick={(e) => {
+            if (single && onSelectChild && !e.shiftKey && !e.ctrlKey && !e.metaKey) onSelectChild(single);
+            else onSelect(e);
+          }}
+          aria-pressed={Boolean(highlighted || (single && childSelected))}
+          title={`点击定位片段（支持 Shift/Ctrl 多选） ${single?.previewText || clip.title}`}
           className="flex items-center gap-2 min-w-0 flex-1 py-2.5 pl-1.5 text-[13px] text-left cursor-pointer"
         >
           <Icon size={14} strokeWidth={1.6} className="shrink-0 text-slate-400" />
           <span className={clip.zoneState === "excluded" ? "truncate text-slate-500 line-through" : "truncate"}>
-            {clip.title}
+            {single?.previewText || clip.title}
           </span>
+          {single && (
+            <span aria-hidden="true" className="ml-auto text-[10px] tabular-nums text-slate-500">
+              {single.childIdx + 1}
+            </span>
+          )}
         </button>
         {clip.markedCount > 0 ? (
           <span className="text-[11px] text-slate-500">已标 {clip.markedCount}</span>
@@ -104,7 +125,7 @@ export function StudioTrackClipCard({
         ) : null}
       </div>
 
-      {editable && selected && onChangeZoneState ? (
+      {editable && selected && (!childSelected || single) && onChangeZoneState ? (
         <div className="px-2 pb-2 space-y-2 text-[11px]">
           <div className="flex items-center gap-1">
             <select
@@ -151,6 +172,45 @@ export function StudioTrackClipCard({
         </div>
       ) : null}
       {clip.tocIncluded ? <div className="px-3 pb-1 text-xs text-blue-700">动态目录 &lt;od-toc/&gt;</div> : null}
+      {!chapterCollapsed && renderNested && children?.map((child) => {
+        const idx = child.childIdx;
+        const current = idx === selectedChildIdx;
+        const ChildIcon = child.kind === "table" ? Table2 : child.containsToc ? ListTree : Pilcrow;
+        const label = child.previewText || (child.kind === "table" ? "空白表格" : "（无文字）");
+        return (
+          <div key={idx} className={current ? "rounded-lg bg-blue-100 text-blue-800" : ""}>
+            <button
+              type="button"
+              data-testid={`studio-tree-child-${idx}`}
+              data-child-idx={idx}
+              aria-current={current ? "true" : undefined}
+              aria-label={`第 ${idx + 1} 块 ${child.kind === "table" ? "表格" : "段落"} ${label}`}
+              title={label}
+              onClick={() => onSelectChild?.(child)}
+              className="w-full flex gap-2 items-center rounded-lg hover:bg-blue-100/60 pl-5 pr-2 py-2 text-left text-[12px] cursor-pointer"
+            >
+              <ChildIcon size={13} strokeWidth={1.6} className="shrink-0 text-slate-400" />
+              <span className={clip.zoneState === "excluded" ? "truncate line-through text-slate-500" : "truncate"}>
+                {label}
+              </span>
+              <span className="ml-auto text-[10px] text-slate-500 tabular-nums">{idx + 1}</span>
+            </button>
+            {editable && current ? (
+              <div className="grid grid-cols-3 text-[11px] gap-1 text-blue-700 px-1 pb-2">
+                {clip.zoneState !== "excluded" && (
+                  <>
+                    <button type="button" onClick={() => onSetStartCut?.(idx)}>设为起点</button>
+                    <button type="button" onClick={() => onSetEndCut?.(idx + 1)}>设为终点</button>
+                  </>
+                )}
+                <button type="button" onClick={() => onSetChildZone?.(idx, clip.zoneState === "fixed" ? "excluded" : "fixed")}>
+                  {clip.zoneState === "fixed" ? "剔除" : clip.zoneState === "excluded" ? "恢复" : "固定"}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
       {!chapterCollapsed && clip.subHeadings.map((sub) => {
         const subRange = sub.range;
         return (

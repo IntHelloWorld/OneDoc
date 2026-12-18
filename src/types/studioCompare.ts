@@ -151,8 +151,37 @@ export interface DocxFieldSummary {
   fields: TemplateFieldDef[];
 }
 
+export interface DocxBodyChild {
+  /** Zero-based position among the direct body children, excluding final sectPr. */
+  childIdx: number;
+  kind: "paragraph" | "table" | "other";
+  previewText: string;
+  anchorBlockId?: string;
+  sectionIndex: number;
+  containsToc: boolean;
+  hasSectionBreak: boolean;
+  fieldKeys?: string[];
+}
+
+export interface DocxBookmarkLink {
+  name: string;
+  /** Omitted for a reference in a header or footer. */
+  sourceChildIdx?: number;
+  /** ZIP part path for references originating in a header or footer. */
+  sourcePart?: string;
+  targetChildIdx: number;
+}
+
+export interface DocxHeaderFooterPart {
+  part: string;
+  fieldKeys: string[];
+}
+
 export interface DocxBodyStructureReport {
   totalTopLevelChildren: number;
+  children: DocxBodyChild[];
+  bookmarkLinks?: DocxBookmarkLink[];
+  headerFooterParts?: DocxHeaderFooterPart[];
   existingSlotChildIndices: number[];
   groups: DocxBodyGroup[];
   cutBoundaries: DocxCutBoundary[];

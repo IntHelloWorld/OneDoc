@@ -248,22 +248,9 @@ impl TemplateStudioSessionManager {
         let (normalized_bytes, dotx_normalized_in_memory) =
             normalize_dotx_content_types_in_memory(&raw_ooxml_bytes)?;
 
-        let session_dir = Self::sessions_root(app_data_dir).join(&session_id);
-        fs::create_dir_all(&session_dir)
-            .map_err(|e| format!("无法创建 Studio 临时会话目录: {e}"))?;
-
-        let source_render_path = if dotx_normalized_in_memory {
-            let norm_path = session_dir.join("normalized-source.docx");
-            atomic_write(&norm_path, &normalized_bytes)?;
-            norm_path
-        } else {
-            converted.docx_path.clone()
-        };
-
         let effective_profile = request.base_profile;
         crate::style_store::validate_style_profile(&effective_profile)?;
         let role_map = request.role_map.unwrap_or_default();
-        let analysis_path_str = source_render_path.to_string_lossy().to_string();
         // An unassigned source has no shell, including no implicit whole-document slot.
         let (slot_meta, prefix_end, mut warnings) = match request.zone_selection.as_ref() {
             None => (None, None, Vec::new()),
@@ -282,25 +269,57 @@ impl TemplateStudioSessionManager {
         let toc_ranges: Vec<BodyChildRange> =
             body_structure.toc_notices.iter().map(|n| n.range).collect();
 
-        let loss_report = inspect_docx_conversion_losses(
-            &analysis_path_str,
-            &effective_profile,
-            &role_map,
-            prefix_end,
-        )?;
+        // The user's path may be replaced at any time. Conversion diagnostics,
+        // structure inspection and PDF A must all read the bytes retained for B
+        // and extraction, even for ordinary DOCX files with no normalization.
+        let root = Self::sessions_root(app_data_dir);
+        let session_dir = root.join(&session_id);
+        fs::create_dir_all(&root).map_err(|e| format!("无法创建 Studio 会话根目录: {e}"))?;
+        fs::create_dir(&session_dir)
+            .map_err(|e| format!("无法独占创建 Studio 会话目录 {session_id}: {e}"))?;
+        let source_render_path = session_dir.join("normalized-source.docx");
+        let analysis_path_str = source_render_path.to_string_lossy().to_string();
+        let mut loss_report = atomic_write(&source_render_path, &normalized_bytes)
+            .and_then(|()| {
+                inspect_docx_conversion_losses(
+                    &analysis_path_str,
+                    &effective_profile,
+                    &role_map,
+                    prefix_end,
+                )
+            })
+            .inspect_err(|_| {
+                // Only remove the copy and directory created by this open.
+                let _ = fs::remove_file(&source_render_path);
+                let _ = fs::remove_dir(&session_dir);
+            })?;
 
+        // The importer uses its input file stem when the document has no title.
+        // Keep the user's source name out of the private path and in the UI.
+        if !loss_report
+            .doc
+            .blocks
+            .iter()
+            .any(|block| matches!(block, crate::models::DocBlock::Title { .. }))
+        {
+            loss_report.doc.title = source_path
+                .file_stem()
+                .expect("a validated Word path has an extension and a file stem")
+                .to_string_lossy()
+                .into_owned();
+        }
         let double_numbering = loss_report.double_numbering;
         warnings.extend(body_structure.warnings);
 
         let source_doc_key = studio_source_doc_key(&session_id);
         let draft_doc_key = studio_draft_doc_key(&session_id);
 
-        let replaced_entry = {
+        {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             guard.sessions.insert(
                 session_id.clone(),
                 StudioSessionEntry {
-                    session_dir: session_dir.clone(),
+                    session_dir,
                     source_bytes: normalized_bytes,
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
@@ -314,12 +333,7 @@ impl TemplateStudioSessionManager {
                     completed_revision: 0,
                     last_engine: None,
                 },
-            )
-        };
-        if let Some(old) = replaced_entry {
-            if old.session_dir != session_dir {
-                let _ = fs::remove_dir_all(old.session_dir);
-            }
+            );
         }
 
         Ok(StudioDraftSessionInfo {

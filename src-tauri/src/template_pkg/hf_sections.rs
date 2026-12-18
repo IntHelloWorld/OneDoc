@@ -1,4 +1,6 @@
 use super::body_regions::{inspect_raw_body_child, parse_raw_body_children, SlotExtractionRequest};
+use super::body_structure::{source_positions, SourcePosition};
+use super::fixed_zone_walk::is_fixed_root;
 use super::sect_pr_preserve::parse_sect_pr_meta;
 use super::{sanitizer::source_docx_zip_limits, SanitizedDotxShell, SanitizedRel};
 use crate::common::xml::{attr_val, local_name_bytes};
@@ -19,10 +21,10 @@ pub use hf_lock::inspect_hf_field_rewrite_lock;
 pub(crate) use hf_lock::{inspect_hf_field_rewrite_lock_detailed, HfLockInspection};
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ShellSourceContext {
+pub(super) struct ShellSourceContext {
     pub(crate) hf_scopes: Vec<HfSectionScope>,
-    pub(crate) prefix_top_odps: Vec<Option<String>>,
-    pub(crate) suffix_top_odps: Vec<Option<String>>,
+    pub(super) prefix_positions: Vec<Option<SourcePosition>>,
+    pub(super) suffix_positions: Vec<Option<SourcePosition>>,
 }
 
 #[derive(Debug, Clone)]
@@ -206,23 +208,6 @@ fn format_hf_scope_label(
     }
 }
 
-fn build_slot_request(zone_selection: Option<&StudioZoneSelection>) -> SlotExtractionRequest {
-    match zone_selection {
-        None | Some(StudioZoneSelection::AutoCompat) => SlotExtractionRequest::AutoCompat,
-        Some(StudioZoneSelection::AutoStrict) => SlotExtractionRequest::AutoStrict,
-        Some(StudioZoneSelection::UserTopLevelRange {
-            start_child_idx,
-            end_child_idx_exclusive,
-            excluded_ranges,
-        }) => SlotExtractionRequest::UserTopLevelRange {
-            start_child_idx: *start_child_idx,
-            end_child_idx_exclusive: *end_child_idx_exclusive,
-            excluded_ranges: excluded_ranges.clone(),
-        },
-        Some(StudioZoneSelection::StyleOnly) => SlotExtractionRequest::StyleOnly,
-    }
-}
-
 fn collect_inline_sect_prs_from_fragment(fragment_xml: &str) -> Vec<String> {
     let mut wrapped = String::with_capacity(fragment_xml.len() + 32);
     wrapped.push_str("<w:document><w:body>");
@@ -283,12 +268,13 @@ fn collect_shell_sections_fallback(shell: &SanitizedDotxShell) -> Vec<RawSection
 
 struct SourceSectionScan {
     sections: Vec<RawSectionDef>,
-    prefix_top_odps: Vec<Option<String>>,
-    suffix_top_odps: Vec<Option<String>>,
+    prefix_positions: Vec<Option<SourcePosition>>,
+    suffix_positions: Vec<Option<SourcePosition>>,
     even_odd: bool,
+    rels: Option<Vec<SanitizedRel>>,
 }
 
-fn resolve_sections_and_top_odps_from_source(
+fn resolve_source_sections(
     source_bytes: &[u8],
     zone_selection: Option<&StudioZoneSelection>,
 ) -> Result<SourceSectionScan, String> {
@@ -304,26 +290,25 @@ fn resolve_sections_and_top_odps_from_source(
         read_zip_text_entry_optional(&mut archive, "word/settings.xml", limits.max_entry_bytes)?;
     let even_odd = parse_even_and_odd_headers(settings_xml.as_deref());
 
-    let (_, _, raw_children, trailing_opt) = parse_raw_body_children(&doc_xml)?;
-    let mut infos = Vec::with_capacity(raw_children.len());
-    let mut child_odps: Vec<Option<String>> = Vec::with_capacity(raw_children.len());
-    let mut top_level_p_tbl_idx = 0usize;
+    let rels = read_zip_text_entry_optional(
+        &mut archive,
+        "word/_rels/document.xml.rels",
+        limits.max_entry_bytes,
+    )?
+    .map(|xml| parse_doc_rels_xml(&xml));
 
-    for (local, raw) in raw_children {
-        if local == "p" || local == "tbl" {
-            child_odps.push(Some(format!("odp{top_level_p_tbl_idx}")));
-            top_level_p_tbl_idx += 1;
-        } else {
-            child_odps.push(None);
-        }
-        infos.push(inspect_raw_body_child(&local, raw)?);
-    }
+    let (_, _, raw_children, trailing_opt) = parse_raw_body_children(&doc_xml)?;
+    let infos = raw_children
+        .into_iter()
+        .map(|(local, raw)| inspect_raw_body_child(&local, raw))
+        .collect::<Result<Vec<_>, _>>()?;
+    let positions = source_positions(&infos);
 
     let mut sections: Vec<RawSectionDef> = Vec::new();
     let mut current_first_odp: Option<String> = None;
     for (idx, info) in infos.iter().enumerate() {
         if current_first_odp.is_none() {
-            current_first_odp = child_odps[idx].clone();
+            current_first_odp = positions[idx].anchor_block_id.clone();
         }
         if !info.inline_sect_prs.is_empty() {
             for (sect_pos, sect_xml) in info.inline_sect_prs.iter().enumerate() {
@@ -353,7 +338,9 @@ fn resolve_sections_and_top_odps_from_source(
         });
     }
 
-    let slot_mode = build_slot_request(zone_selection);
+    let slot_mode = zone_selection
+        .map(SlotExtractionRequest::from)
+        .unwrap_or(SlotExtractionRequest::AutoCompat);
     let slot_hits: Vec<usize> = infos
         .iter()
         .enumerate()
@@ -369,9 +356,10 @@ fn resolve_sections_and_top_odps_from_source(
         SlotExtractionRequest::StyleOnly => {
             return Ok(SourceSectionScan {
                 sections,
-                prefix_top_odps: Vec::new(),
-                suffix_top_odps: Vec::new(),
+                prefix_positions: Vec::new(),
+                suffix_positions: Vec::new(),
                 even_odd,
+                rels,
             });
         }
         SlotExtractionRequest::UserTopLevelRange {
@@ -380,20 +368,16 @@ fn resolve_sections_and_top_odps_from_source(
             excluded_ranges,
         } => {
             if start_child_idx >= end_child_idx_exclusive || end_child_idx_exclusive > infos.len() {
-                return Ok(SourceSectionScan {
-                    sections,
-                    prefix_top_odps: Vec::new(),
-                    suffix_top_odps: Vec::new(),
-                    even_odd,
-                });
+                return Err("正文选区超出源文档范围".to_string());
             }
             let mut excluded = vec![false; infos.len()];
             for r in excluded_ranges {
-                if r.end_child_idx_exclusive <= infos.len() {
-                    for flag in &mut excluded[r.start_child_idx..r.end_child_idx_exclusive] {
-                        *flag = true;
-                    }
+                if r.start_child_idx >= r.end_child_idx_exclusive
+                    || r.end_child_idx_exclusive > infos.len()
+                {
+                    return Err("排除选区超出源文档范围".to_string());
                 }
+                excluded[r.start_child_idx..r.end_child_idx_exclusive].fill(true);
             }
             (start_child_idx, end_child_idx_exclusive, excluded)
         }
@@ -403,30 +387,31 @@ fn resolve_sections_and_top_odps_from_source(
             } else {
                 return Ok(SourceSectionScan {
                     sections,
-                    prefix_top_odps: Vec::new(),
-                    suffix_top_odps: Vec::new(),
+                    prefix_positions: Vec::new(),
+                    suffix_positions: Vec::new(),
                     even_odd,
+                    rels,
                 });
             }
         }
     };
 
-    let mut prefix_top_odps = Vec::new();
+    let mut prefix_positions = Vec::new();
     let mut kept_has_unclosed = false;
     for idx in 0..slot_start {
         let info = &infos[idx];
         if !is_excluded[idx] {
-            if info.local_root == "p" || info.local_root == "tbl" {
-                prefix_top_odps.push(child_odps[idx].clone());
+            if is_fixed_root(&info.local_root) {
+                prefix_positions.push(Some(positions[idx].clone()));
             }
             kept_has_unclosed = info.ends_with_inline_sect_pr.is_none();
         } else if !info.inline_sect_prs.is_empty() && kept_has_unclosed {
-            prefix_top_odps.push(None);
+            prefix_positions.push(None);
             kept_has_unclosed = false;
         }
     }
 
-    let mut suffix_top_odps = Vec::new();
+    let mut suffix_positions = Vec::new();
     if let Some(last_kept) = (slot_end..infos.len()).rev().find(|&idx| !is_excluded[idx]) {
         let slot_ends_with_inline_sect_pr = infos[slot_start..slot_end]
             .last()
@@ -434,12 +419,12 @@ fn resolve_sections_and_top_odps_from_source(
         let mut s_unclosed = !slot_ends_with_inline_sect_pr;
         for (idx, info) in infos.iter().enumerate().skip(slot_end) {
             if !is_excluded[idx] {
-                if info.local_root == "p" || info.local_root == "tbl" {
-                    suffix_top_odps.push(child_odps[idx].clone());
+                if is_fixed_root(&info.local_root) {
+                    suffix_positions.push(Some(positions[idx].clone()));
                 }
                 s_unclosed = info.ends_with_inline_sect_pr.is_none();
             } else if !info.inline_sect_prs.is_empty() && idx < last_kept && s_unclosed {
-                suffix_top_odps.push(None);
+                suffix_positions.push(None);
                 s_unclosed = false;
             }
         }
@@ -447,31 +432,11 @@ fn resolve_sections_and_top_odps_from_source(
 
     Ok(SourceSectionScan {
         sections,
-        prefix_top_odps,
-        suffix_top_odps,
+        prefix_positions,
+        suffix_positions,
         even_odd,
+        rels,
     })
-}
-
-fn read_source_doc_rels_and_settings(source_bytes: &[u8]) -> (Option<Vec<SanitizedRel>>, bool) {
-    let limits = source_docx_zip_limits();
-    let Ok(mut archive) = ZipArchive::new(Cursor::new(source_bytes)) else {
-        return (None, false);
-    };
-    let rels = read_zip_text_entry_optional(
-        &mut archive,
-        "word/_rels/document.xml.rels",
-        limits.max_entry_bytes,
-    )
-    .ok()
-    .flatten()
-    .map(|xml| parse_doc_rels_xml(&xml));
-    let even_odd =
-        read_zip_text_entry_optional(&mut archive, "word/settings.xml", limits.max_entry_bytes)
-            .ok()
-            .flatten()
-            .is_some_and(|xml| parse_even_and_odd_headers(Some(&xml)));
-    (rels, even_odd)
 }
 
 fn build_hf_scopes(
@@ -625,34 +590,34 @@ fn build_hf_scopes(
         .collect()
 }
 
-pub(crate) fn build_shell_source_context(
+pub(super) fn build_shell_source_context(
     shell: &SanitizedDotxShell,
     source_bytes: Option<&[u8]>,
     zone_selection: Option<&StudioZoneSelection>,
     lock_info: &HfLockInspection,
-) -> ShellSourceContext {
-    if let Some(bytes) = source_bytes {
-        if let Ok(scan) = resolve_sections_and_top_odps_from_source(bytes, zone_selection) {
-            let (source_rels_opt, rels_even_odd) = read_source_doc_rels_and_settings(bytes);
-            let even_odd = scan.even_odd
-                || rels_even_odd
-                || parse_even_and_odd_headers(shell.settings_xml.as_deref());
-            let rels = source_rels_opt.unwrap_or_else(|| shell.doc_rels.clone());
-            let hf_scopes = build_hf_scopes(shell, &scan.sections, &rels, even_odd, lock_info);
-            return ShellSourceContext {
-                hf_scopes,
-                prefix_top_odps: scan.prefix_top_odps,
-                suffix_top_odps: scan.suffix_top_odps,
-            };
-        }
-    }
-
-    let sections = collect_shell_sections_fallback(shell);
-    let even_odd = parse_even_and_odd_headers(shell.settings_xml.as_deref());
-    let hf_scopes = build_hf_scopes(shell, &sections, &shell.doc_rels, even_odd, lock_info);
-    ShellSourceContext {
+) -> Result<ShellSourceContext, String> {
+    let shell_even_odd = parse_even_and_odd_headers(shell.settings_xml.as_deref());
+    let scan = match source_bytes {
+        Some(bytes) => resolve_source_sections(bytes, zone_selection)?,
+        None => SourceSectionScan {
+            sections: collect_shell_sections_fallback(shell),
+            prefix_positions: Vec::new(),
+            suffix_positions: Vec::new(),
+            even_odd: false,
+            rels: None,
+        },
+    };
+    let rels = scan.rels.as_deref().unwrap_or(&shell.doc_rels);
+    let hf_scopes = build_hf_scopes(
+        shell,
+        &scan.sections,
+        rels,
+        scan.even_odd || shell_even_odd,
+        lock_info,
+    );
+    Ok(ShellSourceContext {
         hf_scopes,
-        prefix_top_odps: Vec::new(),
-        suffix_top_odps: Vec::new(),
-    }
+        prefix_positions: scan.prefix_positions,
+        suffix_positions: scan.suffix_positions,
+    })
 }

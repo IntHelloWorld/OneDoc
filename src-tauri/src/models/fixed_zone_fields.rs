@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DotxTemplateEntry, StudioZoneSelection, TemplateFieldDef, TemplateFieldDiagnostic,
-    TemplateHeaderFooterLockInfo,
+    DocxHeaderFooterPart, DotxTemplateEntry, StudioZoneSelection, TemplateFieldDef,
+    TemplateFieldDiagnostic, TemplateHeaderFooterLockInfo,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +80,8 @@ pub struct FixedZoneParaItem {
     pub text: String,
     pub in_table_cell: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_child_idx: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_block_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_confidence: Option<FixedZoneAnchorConfidence>,
@@ -123,6 +125,8 @@ pub struct FixedZoneTextView {
     pub diagnostics: Vec<TemplateFieldDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hf_scopes: Vec<HfSectionScope>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_footer_parts: Vec<DocxHeaderFooterPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_footer_lock: Option<TemplateHeaderFooterLockInfo>,
 }

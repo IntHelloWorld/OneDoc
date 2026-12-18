@@ -5,6 +5,14 @@ import type {
   StudioZoneSelection,
 } from "../../types/studioCompare";
 
+import {
+  buildSectionCrossingWarning,
+  containsChild,
+  describeIllegalCut,
+  partitionError,
+  rangesOverlap,
+} from "./studioRangeRules";
+
 export type StudioZoneKind = "fixed" | "body" | "excluded";
 
 export const SINGLE_BODY_DISCONTINUITY_MSG =
@@ -49,69 +57,23 @@ export interface ZoningActionResult {
   state: ZoningState;
   ok: boolean;
   reason?: string;
-  snappedTo?: number;
 }
 
 export interface DragCutPreviewResult {
   effectiveCutIdx: number;
-  snappedFromIllegal: boolean;
   illegalReason?: string;
   crossedSectionBreak: boolean;
   landedOnSectionBreak: boolean;
   sectionWarning?: string;
 }
 
-function rangesOverlap(a: BodyChildRange, b: BodyChildRange): boolean {
-  return (
-    a.startChildIdx < b.endChildIdxExclusive &&
-    b.startChildIdx < a.endChildIdxExclusive
-  );
-}
-
-function formatDisabledBoundaryReason(boundary: DocxCutBoundary): string {
-  const base = boundary.disabledReason ?? `边界 #${boundary.cutIdx} 不允许切分`;
-  if (boundary.nearestLegalCutIndex !== undefined) {
-    return `${base}（最近合法切点 #${boundary.nearestLegalCutIndex}）`;
-  }
-  return base;
-}
-
 export function validateZoneRangeAgainstReport(
   report: DocxBodyStructureReport,
-  range: BodyChildRange
+  range: BodyChildRange,
+  excludedRanges: readonly BodyChildRange[] = []
 ): { ok: boolean; reason?: string } {
-  if (
-    !Number.isSafeInteger(range.startChildIdx) ||
-    !Number.isSafeInteger(range.endChildIdxExclusive) ||
-    range.startChildIdx < 0 ||
-    range.startChildIdx >= range.endChildIdxExclusive ||
-    range.endChildIdxExclusive > report.totalTopLevelChildren
-  ) {
-    return {
-      ok: false,
-      reason: `正文选区范围无效：[${range.startChildIdx}, ${range.endChildIdxExclusive})`,
-    };
-  }
-  const startBoundary = report.cutBoundaries[range.startChildIdx];
-  if (startBoundary?.cutIdx !== range.startChildIdx) return { ok: false, reason: "缺少起点边界信息" };
-  if (!startBoundary.allowed) {
-    return { ok: false, reason: formatDisabledBoundaryReason(startBoundary) };
-  }
-  const endBoundary = report.cutBoundaries[range.endChildIdxExclusive];
-  if (endBoundary?.cutIdx !== range.endChildIdxExclusive) return { ok: false, reason: "缺少终点边界信息" };
-  if (!endBoundary.allowed) {
-    return { ok: false, reason: formatDisabledBoundaryReason(endBoundary) };
-  }
-  const excludedSlot = report.existingSlotChildIndices.find(
-    (idx) => idx < range.startChildIdx || idx >= range.endChildIdxExclusive
-  );
-  if (excludedSlot !== undefined) {
-    return {
-      ok: false,
-      reason: "固定区不能包含未选中的正文插槽标记 ({{body}} / od:body)",
-    };
-  }
-  return { ok: true };
+  const reason = partitionError(report, range, excludedRanges);
+  return reason ? { ok: false, reason } : { ok: true };
 }
 
 export function createInitialZoningState(
@@ -244,36 +206,14 @@ function validatePartition(
   segments: readonly ZoningSegment[],
   allowUnassigned = false
 ): { ok: boolean; reason?: string } {
-  const bodyIndices: number[] = [];
-  for (let i = 0; i < segments.length; i++) {
-    if (segments[i].zoneState === "body") bodyIndices.push(i);
+  const { bodyRange, excludedRanges } = deriveBodyAndExcludedRanges(segments);
+  if (!bodyRange && !allowUnassigned) return { ok: false, reason: REQUIRE_ONE_BODY_MSG };
+  if (bodyRange && segments.some((s) => s.zoneState !== "body" && rangesOverlap(bodyRange, s.range))) {
+    return { ok: false, reason: SINGLE_BODY_DISCONTINUITY_MSG };
   }
-  if (report) {
-    for (const seg of segments) {
-      if (seg.zoneState !== "excluded") continue;
-      const start = report.cutBoundaries[seg.range.startChildIdx];
-      const end = report.cutBoundaries[seg.range.endChildIdxExclusive];
-      if (!start || !end) return { ok: false, reason: "缺少排除边界信息" };
-      if (!start.allowed) return { ok: false, reason: formatDisabledBoundaryReason(start) };
-      if (!end.allowed) return { ok: false, reason: formatDisabledBoundaryReason(end) };
-    }
-  }
-  if (!bodyIndices.length) {
-    return allowUnassigned ? { ok: true } : { ok: false, reason: REQUIRE_ONE_BODY_MSG };
-  }
-  const firstBodyIdx = bodyIndices[0];
-  const lastBodyIdx = bodyIndices[bodyIndices.length - 1];
-  for (let i = firstBodyIdx + 1; i < lastBodyIdx; i++) {
-    if (segments[i].zoneState !== "body") {
-      return { ok: false, reason: SINGLE_BODY_DISCONTINUITY_MSG };
-    }
-  }
-  const bodyRange: BodyChildRange = {
-    startChildIdx: segments[firstBodyIdx].range.startChildIdx,
-    endChildIdxExclusive: segments[lastBodyIdx].range.endChildIdxExclusive,
-  };
-  if (!report) return { ok: true };
-  return validateZoneRangeAgainstReport(report, bodyRange);
+  if (!report) return { ok: false, reason: "请先载入范文结构" };
+  const reason = partitionError(report, bodyRange, excludedRanges);
+  return reason ? { ok: false, reason } : { ok: true };
 }
 
 export function selectZoningClip(
@@ -334,39 +274,6 @@ export function selectZoningClip(
   };
 }
 
-function buildSectionCrossingWarning(
-  report: DocxBodyStructureReport | null,
-  prevBody: BodyChildRange | null,
-  nextBody: BodyChildRange | null
-): string | null {
-  if (!report || !nextBody) return null;
-  const crossed: DocxCutBoundary[] = [];
-  const checkSpan = (a: number, b: number) => {
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    for (let idx = lo + 1; idx < hi; idx++) {
-      const bound = report.cutBoundaries[idx];
-      if (bound?.sectionBreakAtBoundary) crossed.push(bound);
-    }
-    const landing = report.cutBoundaries[b];
-    if (a !== b && landing?.sectionBreakAtBoundary) {
-      crossed.push(landing);
-    }
-  };
-  if (prevBody) {
-    checkSpan(prevBody.startChildIdx, nextBody.startChildIdx);
-    checkSpan(prevBody.endChildIdxExclusive, nextBody.endChildIdxExclusive);
-  } else {
-    checkSpan(nextBody.startChildIdx, nextBody.endChildIdxExclusive);
-  }
-  if (crossed.length === 0) return null;
-  const sample = crossed[0];
-  const summary =
-    sample.sectionChangeSummary ??
-    `第 ${sample.sectionIndexAfter ?? 2} 节 分节边界`;
-  return `已跨越分节符边界 (${summary})，请注意页码与独立页眉页脚变化`;
-}
-
 export function assignSegmentsZoneState(
   state: ZoningState,
   targetSegmentIds: readonly string[],
@@ -381,6 +288,9 @@ export function assignSegmentsZoneState(
     return { state, ok: false, reason: "未找到目标片段" };
   }
   const { bodyRange: prevBody } = deriveBodyAndExcludedRanges(state.segments);
+  if (targetZone === "body" && state.segments.some(s => targetSet.has(s.id) && s.zoneState === "excluded")) {
+    return { state, ok: false, reason: "请先恢复已剔除片段，再将其设为正文。" };
+  }
 
   let nextSegments: ZoningSegment[];
   if (state.styleOnly) {
@@ -490,9 +400,9 @@ function splitSegmentsListAtCut(
   const rightSeg: ZoningSegment = {
     ...seg,
     id: rightId,
-    title: `${seg.title} (分段 #${cutIdx})`,
+    title: report?.children[cutIdx]?.previewText || `第 ${cutIdx + 1} 块`,
     range: rightRange,
-    anchorBlockId: boundaryMeta?.anchorBlockId ?? seg.anchorBlockId,
+    anchorBlockId: report?.children[cutIdx]?.anchorBlockId,
     headingLevel: undefined,
     containsToc:
       tocSpans.length > 0
@@ -520,46 +430,28 @@ function splitSegmentsListAtCut(
 export function splitSegmentAtCut(
   state: ZoningState,
   cutIdx: number,
-  opts?: { snapToNearestLegal?: boolean }
 ): ZoningActionResult {
   const boundary = state.report?.cutBoundaries[cutIdx];
-  if (!boundary || boundary.cutIdx !== cutIdx) return { state, ok: false, reason: "缺少切分边界信息" };
-  let effectiveCut = cutIdx;
-  let snappedNotice: string | null = null;
-  let snappedTo: number | undefined;
-
-  if (!boundary.allowed) {
-    if (opts?.snapToNearestLegal && boundary.nearestLegalCutIndex !== undefined &&
-        state.report?.cutBoundaries[boundary.nearestLegalCutIndex]?.allowed) {
-      effectiveCut = boundary.nearestLegalCutIndex;
-      snappedTo = effectiveCut;
-      snappedNotice = `${boundary.disabledReason ?? "受保护边界"}，已吸附到最近合法切点 (#${effectiveCut})`;
-    } else {
-      const reason = formatDisabledBoundaryReason(boundary);
-      return {
-        state: { ...state, boundaryNotice: reason },
-        ok: false,
-        reason,
-      };
-    }
+  if (!state.report || !boundary || boundary.cutIdx !== cutIdx) {
+    return { state, ok: false, reason: "缺少切分边界信息" };
   }
+  if (!boundary.allowed) return { state, ok: false, reason: describeIllegalCut(state.report, cutIdx) };
 
   const splitOut = splitSegmentsListAtCut(
     state.report,
     state.segments,
-    effectiveCut
+    cutIdx
   );
   if (!splitOut) {
-    const reason = snappedNotice ?? "该位置已是片段边界，无需重复拆分";
+    const reason = "该位置已是片段边界，无需重复拆分";
     return {
-      state: { ...state, boundaryNotice: snappedNotice },
+      state: { ...state, boundaryNotice: null },
       ok: false,
       reason,
-      ...(snappedTo !== undefined ? { snappedTo } : {}),
     };
   }
 
-  const cutBoundary = state.report?.cutBoundaries[effectiveCut];
+  const cutBoundary = state.report?.cutBoundaries[cutIdx];
   const sectionWarning = cutBoundary?.sectionBreakAtBoundary
     ? `在分节符边界拆分 (${cutBoundary.sectionChangeSummary ?? `第 ${cutBoundary.sectionIndexAfter ?? 2} 节`})`
     : null;
@@ -571,11 +463,10 @@ export function splitSegmentAtCut(
       selectedClipIds: [splitOut.createdRightId],
       primarySelectedClipId: splitOut.createdRightId,
       lastClickedClipId: splitOut.createdRightId,
-      boundaryNotice: snappedNotice,
+      boundaryNotice: null,
       sectionWarning,
     },
     ok: true,
-    ...(snappedTo !== undefined ? { snappedTo } : {}),
   };
 }
 
@@ -602,44 +493,41 @@ export function mergeSegmentWithNeighbor(
   const first = state.segments[firstIdx];
   const second = state.segments[secondIdx];
 
-  const candidates: StudioZoneKind[] =
-    state.segments[idx].zoneState === state.segments[nIdx].zoneState
-      ? [state.segments[idx].zoneState]
-      : [state.segments[nIdx].zoneState, state.segments[idx].zoneState];
-
-  for (const chosenZone of candidates) {
-    const merged: ZoningSegment = {
-      ...first,
-      range: {
-        startChildIdx: first.range.startChildIdx,
-        endChildIdxExclusive: second.range.endChildIdxExclusive,
+  if (first.zoneState !== second.zoneState) {
+    return { state, ok: false, reason: "请先将两个片段设为同一分区，再合并。" };
+  }
+  const chosenZone = first.zoneState;
+  const merged: ZoningSegment = {
+    ...first,
+    range: {
+      startChildIdx: first.range.startChildIdx,
+      endChildIdxExclusive: second.range.endChildIdxExclusive,
+    },
+    zoneState: chosenZone,
+    containsToc: first.containsToc || second.containsToc,
+    hasSectionBreak: second.hasSectionBreak,
+    sectionBreakAfter: second.sectionBreakAfter,
+    hasPageBreak: first.hasPageBreak || second.hasPageBreak,
+    manualSplit: Boolean(first.manualSplit && first.id.includes("__split_")),
+  };
+  const nextSegments = [
+    ...state.segments.slice(0, firstIdx),
+    merged,
+    ...state.segments.slice(secondIdx + 1),
+  ];
+  const unassigned = !state.segments.some(s => s.zoneState === "body");
+  if (state.styleOnly || validatePartition(state.report, nextSegments, unassigned).ok) {
+    return {
+      state: {
+        ...state,
+        segments: nextSegments,
+        selectedClipIds: [merged.id],
+        primarySelectedClipId: merged.id,
+        lastClickedClipId: merged.id,
+        boundaryNotice: null,
       },
-      zoneState: chosenZone,
-      containsToc: first.containsToc || second.containsToc,
-      hasSectionBreak: second.hasSectionBreak,
-      sectionBreakAfter: second.sectionBreakAfter,
-      hasPageBreak: first.hasPageBreak || second.hasPageBreak,
-      manualSplit: Boolean(first.manualSplit && first.id.includes("__split_")),
+      ok: true,
     };
-    const nextSegments = [
-      ...state.segments.slice(0, firstIdx),
-      merged,
-      ...state.segments.slice(secondIdx + 1),
-    ];
-    const unassigned = !state.segments.some(s => s.zoneState === "body");
-    if (state.styleOnly || validatePartition(state.report, nextSegments, unassigned).ok) {
-      return {
-        state: {
-          ...state,
-          segments: nextSegments,
-          selectedClipIds: [merged.id],
-          primarySelectedClipId: merged.id,
-          lastClickedClipId: merged.id,
-          boundaryNotice: null,
-        },
-        ok: true,
-      };
-    }
   }
 
   return {
@@ -654,7 +542,8 @@ export function applyBodyRangeDirect(
   nextRange: BodyChildRange
 ): ZoningActionResult {
   if (!state.report) return { state, ok: false, reason: "请先载入范文结构" };
-  const check = validateZoneRangeAgainstReport(state.report, nextRange);
+  const { excludedRanges } = deriveBodyAndExcludedRanges(state.segments);
+  const check = validateZoneRangeAgainstReport(state.report, nextRange, excludedRanges);
   if (!check.ok) {
     return {
       state: { ...state, boundaryNotice: check.reason ?? "选区边界无效" },
@@ -678,6 +567,44 @@ export function applyBodyRangeDirect(
   const sectionWarning = buildSectionCrossingWarning(state.report, prevBody, nextRange);
   return {
     state: { ...state, styleOnly: false, segments: nextSegments, boundaryNotice: null, sectionWarning },
+    ok: true,
+  };
+}
+
+export function changeChildZone(
+  state: ZoningState, childIdx: number, zone: StudioZoneKind
+): ZoningActionResult {
+  const report = state.report;
+  if (!report || report.children[childIdx]?.childIdx !== childIdx) {
+    return { state, ok: false, reason: "未找到原文块" };
+  }
+  const original = state.segments.find(seg => containsChild(seg.range, childIdx));
+  if (original?.zoneState === zone) return { state, ok: true };
+  let parts = state.segments;
+  for (const cut of [childIdx, childIdx + 1]) {
+    if (!report.cutBoundaries[cut]?.allowed) {
+      return { state, ok: false, reason: describeIllegalCut(report, cut) };
+    }
+    if (parts.some(seg => seg.range.startChildIdx === cut || seg.range.endChildIdxExclusive === cut)) continue;
+    const split = splitSegmentsListAtCut(report, parts, cut);
+    if (!split) return { state, ok: false, reason: "该位置不能切分" };
+    parts = split.segments;
+  }
+  const part = parts.find(seg => seg.range.startChildIdx === childIdx);
+  if (!part) return { state, ok: false, reason: "未找到原文块" };
+  const result = assignSegmentsZoneState({ ...state, segments: parts }, [part.id], zone);
+  if (!result.ok) return { ...result, state };
+  return { ...result, state: selectZoningClip(result.state, part.id) };
+}
+
+export function clearBodyRange(state: ZoningState): ZoningActionResult {
+  const segments = state.segments.map((seg) =>
+    seg.zoneState === "body" ? { ...seg, zoneState: "fixed" as const } : seg
+  );
+  const check = validatePartition(state.report, segments, true);
+  if (!check.ok) return { state, ...check };
+  return {
+    state: { ...state, segments, styleOnly: false, boundaryNotice: null, sectionWarning: null },
     ok: true,
   };
 }
@@ -716,41 +643,20 @@ export function resolveDragCutPreview(
   originCutIdx?: number,
   bounds?: { minCut?: number; maxCut?: number }
 ): DragCutPreviewResult {
-  if (!report || report.cutBoundaries.length === 0) {
+  if (!report || !report.cutBoundaries.length) {
     return {
       effectiveCutIdx: targetCutIdx,
-      snappedFromIllegal: false,
+      illegalReason: "暂无合法切点",
       crossedSectionBreak: false,
       landedOnSectionBreak: false,
     };
   }
   const minCut = Math.max(0, bounds?.minCut ?? 0);
   const maxCut = Math.min(report.totalTopLevelChildren, bounds?.maxCut ?? report.totalTopLevelChildren);
-  const loBound = Math.min(minCut, maxCut);
-  const hiBound = Math.max(minCut, maxCut);
-  const clamped = Math.max(loBound, Math.min(hiBound, Math.round(targetCutIdx)));
-  const rawBoundary = report.cutBoundaries[clamped];
-  let effectiveCutIdx = clamped;
-  let snappedFromIllegal = false;
-  let illegalReason: string | undefined;
-  if (rawBoundary && !rawBoundary.allowed) {
-    const suggested = rawBoundary.nearestLegalCutIndex;
-    if (suggested !== undefined && suggested >= loBound && suggested <= hiBound) {
-      effectiveCutIdx = suggested;
-    } else {
-      let bestLegal = clamped;
-      let bestDist = Infinity;
-      for (let c = loBound; c <= hiBound; c++) {
-        if (report.cutBoundaries[c]?.allowed && Math.abs(c - clamped) < bestDist) {
-          bestDist = Math.abs(c - clamped);
-          bestLegal = c;
-        }
-      }
-      effectiveCutIdx = bestLegal;
-    }
-    snappedFromIllegal = true;
-    illegalReason = `${rawBoundary.disabledReason ?? "受保护边界不可拆"}，已吸附到最近合法切点`;
-  }
+  const effectiveCutIdx = Math.max(minCut, Math.min(maxCut, Math.round(targetCutIdx)));
+  const rawBoundary = report.cutBoundaries[effectiveCutIdx];
+  const illegalReason = rawBoundary?.allowed && rawBoundary.cutIdx === effectiveCutIdx
+    ? undefined : describeIllegalCut(report, effectiveCutIdx, minCut, maxCut);
   const landedBound = report.cutBoundaries[effectiveCutIdx];
   let crossedSectionBreak = false;
   let sectionBoundInfo: DocxCutBoundary | undefined;
@@ -773,7 +679,6 @@ export function resolveDragCutPreview(
     : undefined;
   return {
     effectiveCutIdx,
-    snappedFromIllegal,
     illegalReason,
     crossedSectionBreak,
     landedOnSectionBreak,

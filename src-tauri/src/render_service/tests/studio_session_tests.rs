@@ -141,6 +141,7 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
     assert_eq!(session.source_doc_key, "studio-src:sess-coalesce");
     assert_eq!(session.draft_doc_key, "studio-draft:sess-coalesce");
     assert!(!session.dotx_normalized_in_memory);
+    assert_eq!(session.imported_doc.title, "source");
     assert_eq!(session.role_map, crate::models::DotxRoleMap::default());
     assert_eq!(
         serde_json::to_value(&session.profile).unwrap(),
@@ -178,10 +179,11 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
         .await
         .unwrap_err();
     assert!(err.contains("STUDIO_ZONE_REQUIRED"));
+    assert_ne!(session.source_render_path, session.source_file_path);
     assert_eq!(
-        session.source_render_path,
-        src_docx.to_string_lossy().to_string(),
-        "original .docx must remain untouched for ExternalDocx RenderCache sharing"
+        sha256_hex(&fs::read(&session.source_render_path).unwrap()),
+        src_hash_before,
+        "the private DOCX copy retains the original bytes for render cache reuse"
     );
     assert_eq!(sha256_hex(&fs::read(&src_docx).unwrap()), src_hash_before);
 
@@ -308,6 +310,73 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
         .unwrap());
     assert!(!sdir.exists());
     render_mgr.stop_sync();
+}
+
+#[tokio::test]
+async fn replacing_docx_at_the_same_path_does_not_change_session_coordinates_or_extraction() {
+    let tmp = TempTestDir::new("onedoc_studio_snapshot");
+    let app_data_dir = tmp.path().join("app-data");
+    let user_path = tmp.path().join("reference.docx");
+    let make_source = |heading: &str| {
+        studio_session_compile::normalize_dotx_content_types_in_memory(&build_sample_dotx_bytes(
+            heading, "Body",
+        ))
+        .unwrap()
+        .0
+    };
+    let initial = make_source("Original");
+    fs::write(&user_path, &initial).unwrap();
+    let (spawner, _) = ScriptedSpawner::new(Vec::new());
+    let render_mgr = RenderServiceManager::with_deps(
+        None,
+        Arc::new(SharedScriptedSpawner(spawner)),
+        word_prober(),
+        None,
+        RenderServiceConfig::default(),
+    );
+    let manager = TemplateStudioSessionManager::default();
+    let request = OpenStudioDraftSessionRequest {
+        source_file_path: user_path.to_string_lossy().into_owned(),
+        session_id: Some("same-source".to_string()),
+        base_profile: preset_modern_report(),
+        role_map: None,
+        zone_selection: None,
+    };
+    let session = manager
+        .open_session(&app_data_dir, &render_mgr, request.clone())
+        .await
+        .unwrap();
+    let snapshot = std::path::Path::new(&session.source_render_path);
+    let report = crate::template_pkg::inspect_docx_body_structure_file(snapshot).unwrap();
+    assert_eq!(report.children[0].preview_text, "Original");
+
+    // The replacement has the same number of rows, so an index-only check would pass.
+    let replacement = make_source("Different");
+    fs::write(&user_path, &replacement).unwrap();
+    let changed = crate::template_pkg::inspect_docx_body_structure_file(&user_path).unwrap();
+    assert_eq!(changed.children.len(), report.children.len());
+    assert_eq!(changed.children[0].preview_text, "Different");
+    assert!(manager
+        .open_session(&app_data_dir, &render_mgr, request)
+        .await
+        .is_err());
+    assert_eq!(fs::read(snapshot).unwrap(), initial);
+    let selection = StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: report.children.len(),
+        excluded_ranges: vec![],
+    };
+    let (shell, retained) = manager
+        .get_shell_for_zone(&session.session_id, Some(&selection))
+        .unwrap();
+    assert_eq!(retained, initial);
+    assert!(shell.prefix_xml.contains("Original"));
+    assert!(!shell.prefix_xml.contains("Different"));
+    assert!(manager
+        .close_session(&render_mgr, &session.session_id)
+        .unwrap());
+    assert!(!snapshot.exists());
+    assert_eq!(fs::read(user_path).unwrap(), replacement);
 }
 
 #[tokio::test]

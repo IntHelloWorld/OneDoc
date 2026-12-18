@@ -1,6 +1,8 @@
 use super::body_regions::{extract_body_regions_with_stories, SlotExtractionRequest};
 use super::body_structure::inspect_docx_body_structure_bytes;
+use super::fixed_zone_view::build_fixed_zone_text_view_with_context;
 use super::sanitizer::sanitize_source_word_bytes_with_mode;
+use crate::models::{BodyChildRange, DocxBodyChildKind, StudioZoneSelection};
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -136,6 +138,217 @@ fn referenced_ephemeral_bookmarks_rejected_across_boundaries_and_kept_in_story()
 }
 
 #[test]
+fn source_children_resolve_toc_and_story_links_without_disabling_section_cuts() {
+    let doc_xml = wrap_document(concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> TOC \h </w:instrText><w:fldChar w:fldCharType="separate"/></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:hyperlink w:anchor="_toc35"><w:r><w:t>重复标题</w:t></w:r></w:hyperlink>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE</w:instrText><w:instrText>REF "_Toc35" \h</w:instrText><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:name="_Toc35" w:id="7"/><w:r><w:t>重复标题</w:t></w:r><w:bookmarkEnd w:id="7"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:name="odp2" w:id="8"/><w:r><w:t>重复标题</w:t></w:r><w:bookmarkEnd w:id="8"/></w:p>"#,
+        r#"<w:p><w:fldSimple w:instr=" REF _Toc35 "/><w:hyperlink w:anchor="missing"/></w:p>"#,
+    ));
+    let header = r#"<w:hdr><w:p><w:fldSimple w:instr=" HYPERLINK \l &quot;_Toc35&quot; "/><w:r><w:t>{{header}}</w:t></w:r></w:p></w:hdr>"#;
+    let bytes = build_zip_docx(&doc_xml, &[("word/header1.xml", header)]);
+    let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+    assert_eq!(report.children.len(), 5);
+    assert!(report.children[1].contains_toc);
+    assert!(report.children[1].has_section_break);
+    assert!(report.cut_boundaries[2].allowed);
+    assert_eq!(report.cut_boundaries[2].section_index_after, Some(2));
+    assert_eq!(report.children[2].anchor_block_id, None);
+    assert_eq!(report.children[3].anchor_block_id.as_deref(), Some("odp3"));
+    assert_eq!(
+        report.children[2].preview_text,
+        report.children[3].preview_text
+    );
+    assert!(report.children.iter().all(|c| c.field_keys.is_empty()));
+    assert_eq!(report.fields_summary.placeholder_keys, ["header"]);
+    assert_eq!(
+        report.bookmark_links[0].source_part.as_deref(),
+        Some("word/header1.xml")
+    );
+    assert!(report.bookmark_links[1..]
+        .iter()
+        .all(|l| l.source_part.is_none()));
+    let links: Vec<_> = report
+        .bookmark_links
+        .iter()
+        .map(|l| (l.name.as_str(), l.source_child_idx, l.target_child_idx))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("_Toc35", None, 2),
+            ("_Toc35", Some(1), 2),
+            ("_Toc35", Some(4), 2)
+        ]
+    );
+}
+
+#[test]
+fn invalid_body_markers_disable_every_cut_with_the_extraction_reason() {
+    for marker in [
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>{{body}}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+        "<w:p><w:r><w:t>Mixed {{body}} marker</w:t></w:r></w:p>",
+    ] {
+        let doc = wrap_document(&["<w:p/>", marker, "<w:p/>"].concat());
+        let bytes = build_zip_docx(&doc, &[]);
+        let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+        let reason =
+            sanitize_source_word_bytes_with_mode(&bytes, SlotExtractionRequest::user_range(0, 1))
+                .unwrap_err();
+        assert!(reason.contains("{{body}}"));
+        assert_eq!(report.cut_boundaries.len(), 4);
+        for cut in report.cut_boundaries {
+            assert!(!cut.allowed);
+            assert_eq!(cut.disabled_reason.as_ref(), Some(&reason));
+            assert!(cut.nearest_legal_cut_index.is_none());
+        }
+        sanitize_source_word_bytes_with_mode(&bytes, SlotExtractionRequest::StyleOnly).unwrap();
+    }
+}
+
+#[test]
+fn header_links_and_repeated_field_keys_follow_the_actual_retained_parts() {
+    let doc = wrap_document(concat!(
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="cover"/><w:footerReference w:type="default" r:id="foot"/></w:sectPr></w:pPr><w:r><w:t>Cover</w:t></w:r></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="7" w:name="Heading"/><w:r><w:t>{{shared}}</w:t></w:r><w:bookmarkEnd w:id="7"/></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="main"/></w:sectPr></w:pPr><w:r><w:t>End</w:t></w:r></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="8" w:name="Appendix"/><w:r><w:t>Tail</w:t></w:r><w:bookmarkEnd w:id="8"/></w:p>"#,
+    ));
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="cover" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="customCoverHdr.xml"/>
+        <Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>
+        <Relationship Id="foot" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
+        </Relationships>"#;
+    let cover = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{{shared}}</w:t></w:r><w:hyperlink w:anchor="Heading"><w:r><w:t>Heading</w:t></w:r></w:hyperlink><w:fldSimple w:instr=" REF Appendix "/></w:p></w:hdr>"#;
+    let main = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{{shared}}</w:t></w:r></w:p></w:hdr>"#;
+    let foot = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:fldSimple w:instr=" REF Appendix "/></w:p></w:ftr>"#;
+    let bytes = build_zip_docx(
+        &doc,
+        &[
+            ("word/_rels/document.xml.rels", rels),
+            ("word/customCoverHdr.xml", cover),
+            ("word/header2.xml", main),
+            ("word/footer1.xml", foot),
+        ],
+    );
+    let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+    assert_eq!(report.children[1].field_keys, ["shared"]);
+    assert_eq!(report.header_footer_parts.len(), 3);
+    let parts = &report.header_footer_parts;
+    assert_eq!(parts[0].part, "word/customCoverHdr.xml");
+    assert_eq!(parts[0].field_keys, ["shared"]);
+    assert_eq!(parts[1].part, "word/header2.xml");
+    assert_eq!(parts[1].field_keys, ["shared"]);
+    assert_eq!(parts[2].part, "word/footer1.xml");
+    assert!(parts[2].field_keys.is_empty());
+    let links: Vec<_> = report
+        .bookmark_links
+        .iter()
+        .map(|l| (l.source_part.as_deref(), l.target_child_idx))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (Some("word/customCoverHdr.xml"), 1),
+            (Some("word/customCoverHdr.xml"), 3),
+            (Some("word/footer1.xml"), 3),
+        ]
+    );
+
+    // Both candidates remove Heading. The first loses its custom header and
+    // inherits the footer. The second retains the header and breaks its link.
+    for start in [0, 1] {
+        let selection = StudioZoneSelection::UserTopLevelRange {
+            start_child_idx: start,
+            end_child_idx_exclusive: 3,
+            excluded_ranges: vec![],
+        };
+        let shell = sanitize_source_word_bytes_with_mode(&bytes, (&selection).into()).unwrap();
+        let view = build_fixed_zone_text_view_with_context(
+            &shell,
+            "studio_session",
+            Some("sess"),
+            None,
+            None,
+            None,
+            true,
+            None,
+            Some(&bytes),
+            Some(&selection),
+        )
+        .unwrap();
+        assert_eq!(view.header_footer_parts, parts[(1 - start)..]);
+        assert_eq!(view.fields.len(), 1);
+        assert_eq!(view.fields[0].key, "shared");
+        assert_eq!(
+            view.diagnostics
+                .iter()
+                .any(|d| d.code == "dangling_hyperlink_anchor"),
+            start == 1
+        );
+        assert!(view
+            .hf_scopes
+            .iter()
+            .any(|s| s.part == "word/footer1.xml" && s.link_to_previous));
+    }
+}
+
+#[test]
+fn fixed_paragraphs_keep_source_identity_across_exclusions_and_nested_tables() {
+    let doc_xml = wrap_document(concat!(
+        r#"<w:sdt><w:sdtContent><w:p><w:r><w:t>Leading</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
+        r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>Hide</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>First</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>____</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>____</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t>{{last}}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:p><w:r><w:t>Last</w:t></w:r></w:p>"#,
+    ));
+    let bytes = build_zip_docx(&doc_xml, &[]);
+    let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+    assert_eq!(report.children.len(), 5);
+    assert_eq!(report.children[3].field_keys, ["last"]);
+    assert_eq!(report.children[3].preview_text, "____ ____ {{last}}");
+    for (idx, zone) in [(2, "suffix"), (4, "prefix")] {
+        let selection = StudioZoneSelection::UserTopLevelRange {
+            start_child_idx: idx,
+            end_child_idx_exclusive: idx + 1,
+            excluded_ranges: vec![BodyChildRange {
+                start_child_idx: 1,
+                end_child_idx_exclusive: 2,
+            }],
+        };
+        let shell = sanitize_source_word_bytes_with_mode(&bytes, (&selection).into()).unwrap();
+        let view = build_fixed_zone_text_view_with_context(
+            &shell,
+            "studio_session",
+            Some("sess"),
+            None,
+            None,
+            None,
+            true,
+            None,
+            Some(&bytes),
+            Some(&selection),
+        )
+        .unwrap();
+        let paras = &view.paragraphs;
+        assert_eq!(paras.len(), 5);
+        assert_eq!(paras[0].source_child_idx, Some(0));
+        assert_eq!(paras[0].anchor_block_id, None);
+        let cells: Vec<_> = paras.iter().filter(|p| p.in_table_cell).collect();
+        assert_eq!(cells.len(), 3);
+        for cell in cells {
+            assert_eq!(cell.zone, zone);
+            assert_eq!(cell.source_child_idx, Some(3));
+            assert_eq!(cell.anchor_block_id.as_deref(), Some("odp2"));
+        }
+    }
+}
+
+#[test]
 fn inspect_docx_body_structure_aligns_odp_skips_sdt_detects_real_toc_and_cut_reasons() {
     let doc_xml = wrap_document(concat!(
         // child 0: sdt (NO odp increment!)
@@ -154,6 +367,21 @@ fn inspect_docx_body_structure_aligns_odp_skips_sdt_detects_real_toc_and_cut_rea
     let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
 
     assert_eq!(report.total_top_level_children, 6);
+    assert_eq!(report.children.len(), 6);
+    assert_eq!(report.children[0].kind, DocxBodyChildKind::Other);
+    assert_eq!(report.children[0].anchor_block_id, None);
+    assert_eq!(report.children[0].preview_text, "SDT Banner");
+    assert_eq!(report.children[1].field_keys, ["client_name"]);
+    assert_eq!(report.children[1].section_index, 1);
+    assert!(report.children[1].has_section_break);
+    assert_eq!(report.children[2].section_index, 2);
+    assert!(report.children[2..4].iter().all(|child| child.contains_toc));
+    assert_eq!(report.children[3].anchor_block_id, None);
+    assert_eq!(report.children[4].anchor_block_id.as_deref(), Some("odp3"));
+    assert!(!report.children[4].contains_toc);
+    assert_eq!(report.children[4].field_keys, ["ContractNo"]);
+    assert_eq!(report.children[5].kind, DocxBodyChildKind::Table);
+    assert_eq!(report.children[5].preview_text, "Cell");
     assert!(report.cut_boundaries[0].allowed);
     // Cut 2 is between child 1 (_GoBack id=1) and child 2 -> _GoBack unreferenced so cut 2 IS allowed!
     assert!(report.cut_boundaries[2].allowed);

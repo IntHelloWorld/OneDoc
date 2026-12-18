@@ -1,6 +1,6 @@
-use super::field_markers::scan_template_fields;
+use super::field_markers::scan_fixed_fields;
 use super::fixed_zone_para::{is_meaningful_para, InternalParaRecord};
-use super::fixed_zone_walk::collect_story_para_records;
+use super::fixed_zone_walk::{collect_sourced_para_records, collect_story_para_records};
 use super::hf_sections::{build_shell_source_context, inspect_hf_field_rewrite_lock_detailed};
 use super::sanitizer::SanitizedDotxShell;
 use crate::models::{
@@ -73,21 +73,23 @@ pub fn build_fixed_zone_text_view_with_context(
 ) -> Result<FixedZoneTextView, String> {
     let lock_inspection = inspect_hf_field_rewrite_lock_detailed(shell);
     let source_ctx =
-        build_shell_source_context(shell, source_bytes, zone_selection, &lock_inspection);
+        build_shell_source_context(shell, source_bytes, zone_selection, &lock_inspection)?;
 
     let mut all_records: Vec<InternalParaRecord> = Vec::new();
     if !shell.prefix_xml.is_empty() {
-        all_records.extend(collect_story_para_records(
+        all_records.extend(collect_sourced_para_records(
             "prefix",
             "prefix",
             &shell.prefix_xml,
+            Some(source_ctx.prefix_positions.len()),
         )?);
     }
     if !shell.suffix_xml.is_empty() {
-        all_records.extend(collect_story_para_records(
+        all_records.extend(collect_sourced_para_records(
             "suffix",
             "suffix",
             &shell.suffix_xml,
+            Some(source_ctx.suffix_positions.len()),
         )?);
     }
     for (part, xml) in &shell.headers {
@@ -97,7 +99,7 @@ pub fn build_fixed_zone_text_view_with_context(
         all_records.extend(collect_story_para_records(part, "footer", xml)?);
     }
 
-    let (fields, field_diags) = scan_template_fields(
+    let scan = scan_fixed_fields(
         &shell.prefix_xml,
         &shell.suffix_xml,
         &shell.headers,
@@ -122,11 +124,11 @@ pub fn build_fixed_zone_text_view_with_context(
 
     let mut paragraphs = Vec::with_capacity(meaningful_records.len());
     for rec in &meaningful_records {
-        let anchor_block_id = rec
+        let position = rec
             .top_level_item_idx
             .and_then(|idx| match rec.zone.as_str() {
-                "prefix" => source_ctx.prefix_top_odps.get(idx).and_then(|o| o.clone()),
-                "suffix" => source_ctx.suffix_top_odps.get(idx).and_then(|o| o.clone()),
+                "prefix" => source_ctx.prefix_positions[idx].as_ref(),
+                "suffix" => source_ctx.suffix_positions[idx].as_ref(),
                 _ => None,
             });
         let anchor_confidence = if let Some(ref tid) = rec.table_id {
@@ -148,7 +150,8 @@ pub fn build_fixed_zone_text_view_with_context(
             para_index: rec.para_index,
             text: rec.text.clone(),
             in_table_cell: rec.in_table_cell,
-            anchor_block_id,
+            source_child_idx: position.map(|p| p.child_idx),
+            anchor_block_id: position.and_then(|p| p.anchor_block_id.clone()),
             anchor_confidence,
             table_id: rec.table_id.clone(),
             row_index: rec.row_index,
@@ -163,7 +166,7 @@ pub fn build_fixed_zone_text_view_with_context(
         });
     }
 
-    let merged_diags = merge_field_diagnostics(&shell.diagnostics, field_diags);
+    let merged_diags = merge_field_diagnostics(&shell.diagnostics, scan.diagnostics);
     let header_footer_lock = if shell.headers.is_empty() && shell.footers.is_empty() {
         None
     } else {
@@ -179,7 +182,8 @@ pub fn build_fixed_zone_text_view_with_context(
         can_edit,
         read_only_reason: read_only_reason.map(str::to_string),
         paragraphs,
-        fields,
+        fields: scan.fields,
+        header_footer_parts: scan.header_footer_parts,
         diagnostics: merged_diags,
         hf_scopes: source_ctx.hf_scopes,
         header_footer_lock,

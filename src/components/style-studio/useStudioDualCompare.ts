@@ -38,7 +38,14 @@ const DRAFT_EDIT_DEBOUNCE_MS = 800;
 
 export type CompactAbSide = "source" | "draft";
 
+export interface StudioSourceSnapshot {
+  identity?: string;
+  sourceFilePath: string;
+  sourceRenderPath: string;
+}
+
 export interface UseStudioDualCompareParams {
+  onSourceSnapshot?: (snapshot: StudioSourceSnapshot | null) => void;
   manual?: boolean;
   baseProfile?: StyleProfile;
   identity?: string;
@@ -128,7 +135,7 @@ function scrollBothPanesOneShot(
 }
 
 export function useStudioDualCompare({
-  manual = false, identity, baseProfile,
+  manual = false, identity, baseProfile, onSourceSnapshot,
   sourceFilePath,
   onChangeSourceFilePath,
   effectiveDraft,
@@ -178,6 +185,7 @@ export function useStudioDualCompare({
 
   const leftSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
   const rightSurfaceRef = useRef<PdfJsSurfaceHandle | null>(null);
+  const pendingSourceJump = useRef<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const revisionSeqRef = useRef(0);
   const completedRevisionRef = useRef(0);
@@ -308,39 +316,15 @@ export function useStudioDualCompare({
       return mappings.map((m) => ({ ...m, isPrefixFixed: false }));
     }
     if (zoneSelection.mode === "userTopLevelRange" && structureReport) {
-      let prefixOdpEnd: number | undefined;
-      const cutAnchor =
-        structureReport.cutBoundaries[zoneSelection.startChildIdx]?.anchorBlockId;
-      const cutMatch = cutAnchor?.match(/^odp(\d+)$/);
-      if (cutMatch) {
-        prefixOdpEnd = Number(cutMatch[1]);
-      } else if (
-        zoneSelection.startChildIdx >= structureReport.totalTopLevelChildren
-      ) {
-        prefixOdpEnd = Number.POSITIVE_INFINITY;
-      } else {
-        const coveringGroup = structureReport.groups.find(
-          (g) =>
-            g.range.endChildIdxExclusive > zoneSelection.startChildIdx &&
-            g.anchorBlockId
-        );
-        const grpMatch = coveringGroup?.anchorBlockId?.match(/^odp(\d+)$/);
-        if (grpMatch && coveringGroup) {
-          prefixOdpEnd =
-            Number(grpMatch[1]) +
-            Math.max(
-              0,
-              zoneSelection.startChildIdx - coveringGroup.range.startChildIdx
-            );
-        }
-      }
-      if (prefixOdpEnd !== undefined) {
-        const threshold = prefixOdpEnd;
-        return mappings.map((m) => ({
-          ...m,
-          isPrefixFixed: m.sourceTopLevelIndex < threshold,
-        }));
-      }
+      const prefix = new Set(
+        structureReport.children
+          .filter((child) => child.childIdx < zoneSelection.startChildIdx)
+          .map((child) => child.anchorBlockId)
+      );
+      return mappings.map((m) => ({
+        ...m,
+        isPrefixFixed: prefix.has(m.sourceAnchorId),
+      }));
     }
     return mappings;
   }, [session?.anchorMappings, structureReport, zoneSelection]);
@@ -386,6 +370,8 @@ export function useStudioDualCompare({
     draftSignatureRef.current = "";
     revisionSeqRef.current = 0;
     completedRevisionRef.current = 0;
+    pendingSourceJump.current = null;
+    onSourceSnapshot?.(null);
     setActiveSegment(null);
     setExcludedSegmentNotice(null);
 
@@ -441,6 +427,12 @@ export function useStudioDualCompare({
         activeSessionIdRef.current = opened.sessionId;
         draftSignatureRef.current = latestSignature.current;
         setSession(opened);
+        // Structure inspection and the A render must read the very same bytes.
+        onSourceSnapshot?.({
+          identity,
+          sourceFilePath: opened.sourceFilePath,
+          sourceRenderPath: opened.sourceRenderPath,
+        });
         setOpeningSession(false);
 
         setLeftLoading(true);
@@ -497,7 +489,7 @@ export function useStudioDualCompare({
     };
     // Open session only when sourceFilePath changes; style and zone edits coalesce below without flashing left PDF.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceFilePath, identity, manual]);
+  }, [sourceFilePath, identity, manual, onSourceSnapshot]);
 
   useEffect(() => {
     const zoneSig = JSON.stringify(zoneSelection ?? null);
@@ -564,8 +556,46 @@ export function useStudioDualCompare({
     ]
   );
 
+  // A's targeting authority must never come from a successful render of B.
+  const sourceTierStatus = useMemo(() => resolveDualEngineTierStatus({
+    enginesStatus,
+    activeEngineId: leftEngineResult?.engine,
+    degradedToApprox: leftEngineResult?.degradedToApprox,
+    ole2MissingEngineError,
+  }), [enginesStatus, leftEngineResult, ole2MissingEngineError]);
+
+  const scrollSource = useCallback((id: string) => {
+    leftSurfaceRef.current?.scrollToBlock(id, { behavior: "smooth", align: "center" });
+  }, []);
+  useEffect(() => {
+    // A hidden compact viewer has no measurable page boxes until React reveals it.
+    if (activeAbSide !== "source" || !pendingSourceJump.current) return;
+    const frame = requestAnimationFrame(() => {
+      const id = pendingSourceJump.current;
+      pendingSourceJump.current = null;
+      if (id) scrollSource(id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeAbSide, scrollSource]);
+
+  const jumpToSourceAnchor = useCallback(
+    (anchorId?: string | null) => {
+      pendingSourceJump.current = null;
+      const id = anchorId?.trim();
+      if (!id) return;
+      if (manual && (!sourceTierStatus.isTruthGrade || leftLayoutMap?.byBlockId.get(id)?.interpolated !== false)) return;
+      if (compactSingleMode && activeAbSide !== "source") {
+        pendingSourceJump.current = id;
+        setActiveAbSide("source");
+      } else {
+        scrollSource(id);
+      }
+    },
+    [activeAbSide, compactSingleMode, leftLayoutMap, manual, scrollSource, sourceTierStatus.isTruthGrade]
+  );
+
   const selectSegment = useCallback(
-    (segment: StudioActiveSegment) => {
+    (segment: StudioActiveSegment, options?: { scroll: boolean }) => {
       const enrichedStartPage =
         segment.startPage ??
         (segment.sourceAnchorId
@@ -578,6 +608,11 @@ export function useStudioDualCompare({
           : {}),
       };
       setActiveSegment(normalized);
+      if (manual) {
+        setExcludedSegmentNotice(normalized.excluded ? formatExcludedSegmentNotice(normalized) : null);
+        if (options?.scroll !== false) jumpToSourceAnchor(normalized.sourceAnchorId);
+        return;
+      }
 
       const target = resolveSegmentAlignmentTarget({
         segment: normalized,
@@ -606,6 +641,8 @@ export function useStudioDualCompare({
       );
     },
     [
+      manual,
+      jumpToSourceAnchor,
       effectiveAnchorMappings,
       leftCurrentPage,
       leftLayoutMap,
@@ -649,21 +686,6 @@ export function useStudioDualCompare({
     session?.importedDoc,
   ]);
 
-  const jumpToSourceAnchor = useCallback(
-    (anchorId?: string | null) => {
-      const targetId = anchorId?.trim();
-      if (!targetId) return;
-      if (compactSingleMode) {
-        setActiveAbSide("source");
-      }
-      leftSurfaceRef.current?.scrollToBlock(targetId, {
-        behavior: "smooth",
-        align: "center",
-      });
-    },
-    [compactSingleMode]
-  );
-
   const handleJumpToDiagnosticAnchor = useCallback(
     (diag: StudioConversionDiagnostic) => {
       if (diag.sourceBookmark) {
@@ -693,22 +715,13 @@ export function useStudioDualCompare({
   }, [onChangeSourceFilePath]);
 
   const leftBookmarkIds = useMemo(() => {
-    const ordered: string[] = [];
-    const seen = new Set<string>();
-    const total = structureReport?.totalTopLevelChildren ?? 0;
-    for (let i = 0; i < total; i += 1) {
-      const id = `odp${i}`;
-      seen.add(id);
-      ordered.push(id);
+    const ids = new Set<string>();
+    for (const child of structureReport?.children ?? []) {
+      if (child.anchorBlockId) ids.add(child.anchorBlockId);
     }
-    for (const m of session?.anchorMappings ?? []) {
-      if (!seen.has(m.sourceAnchorId)) {
-        seen.add(m.sourceAnchorId);
-        ordered.push(m.sourceAnchorId);
-      }
-    }
-    return ordered.length > 0 ? ordered : undefined;
-  }, [session?.anchorMappings, structureReport?.totalTopLevelChildren]);
+    for (const m of session?.anchorMappings ?? []) ids.add(m.sourceAnchorId);
+    return ids.size > 0 ? Array.from(ids) : undefined;
+  }, [session?.anchorMappings, structureReport?.children]);
   const rightBookmarkIds = useMemo(
     () => session?.importedDoc.blocks.map((b) => b.id),
     [session?.importedDoc.blocks]
@@ -727,6 +740,7 @@ export function useStudioDualCompare({
     openingSession,
     openError,
     engineTierStatus,
+    sourceTierStatus,
     leftPdfPath,
     leftPages,
     setLeftPages,

@@ -494,6 +494,10 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
   it("enforces zero-null wire contract on E09-T02 zoning and studio DTOs", () => {
     const sampleReport: DocxBodyStructureReport = {
       totalTopLevelChildren: 4,
+      children: Array.from({ length: 4 }, (_, childIdx) => ({
+        childIdx, kind: "paragraph" as const, previewText: "Text " + childIdx,
+        anchorBlockId: "odp" + childIdx, sectionIndex: 1, containsToc: false, hasSectionBreak: false,
+      })),
       existingSlotChildIndices: [],
       groups: [
         {

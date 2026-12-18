@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren, studioLayout } from "./helpers/studioChildren";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -145,6 +146,7 @@ const INITIAL_STORE_STATE = useAppStore.getState();
 function makeStructureReport(): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 5,
+    children: studioChildren(["红头与标题", "目录", "第1章 绪论", "正文", "附注"], { 1: { containsToc: true } }),
     existingSlotChildIndices: [],
     groups: [
       { groupId: "g-cover", kind: "cover", title: "红头与标题", previewText: "关于印发专项工作通知", range: { startChildIdx: 0, endChildIdxExclusive: 1 }, childCount: 1, anchorBlockId: "odp1", containsToc: false, hasSectionBreak: false, hasPageBreak: false },
@@ -191,7 +193,7 @@ function makeSessionInfo(): StudioDraftSessionInfo {
   return {
     sessionId: "studio-sess-1",
     sourceFilePath: "C:\\ws\\source.docx",
-    sourceRenderPath: "C:\\ws\\source.pdf",
+    sourceRenderPath: "C:\\sessions\\studio-1\\normalized-source.docx",
     sourceDocKey: "src:studio-1",
     draftDocKey: "od:studio-draft-1",
     sourceKind: "docx",
@@ -241,13 +243,8 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     testState.sendAgentPromptCalled = 0;
     vi.clearAllMocks();
 
-    testState.layoutMapByKey.set("src:studio-1", {
-      engine: "mock", pageCount: 2,
-      anchors: [{ blockId: "odp2", page: 1, yRatio: 0.25 }, { blockId: "odp3", page: 1, yRatio: 0.6 }],
-    });
-    testState.layoutMapByKey.set("od:studio-draft-1", {
-      engine: "mock", pageCount: 2, anchors: [{ blockId: "h1", page: 1, yRatio: 0.55 }],
-    });
+    testState.layoutMapByKey.set("src:studio-1", studioLayout([["odp2", 1, 0.25], ["odp3", 1, 0.6]]));
+    testState.layoutMapByKey.set("od:studio-draft-1", studioLayout([["h1", 1, 0.55]]));
 
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeStructureReport());
     tauriMocks.openStudioDraftSession.mockImplementation(async ({ sourceFilePath }) => ({ ...makeSessionInfo(), sourceFilePath }));
@@ -301,7 +298,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     return await screen.findByRole("dialog", { name: "确认保存范围与目标" });
   }
 
-  it("loads document structure, keeps preview manual across StyleOnly changes, enforces boundaries, expands StaleToc, aligns A|B via E03 anchor, and forwards zoneSelection to audit", async () => {
+  it("loads document structure, keeps preview manual across StyleOnly changes, enforces boundaries, expands StaleToc, jumps only A via an exact anchor, and forwards zoneSelection to audit", async () => {
     window.innerWidth = 1366;
     useAppStore.getState().openTemplateStudio({
       mode: "create_from_word",
@@ -313,11 +310,9 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy();
     fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
     const rail = await screen.findByTestId("studio-vertical-track-rail");
-    expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledWith(
-      "C:\\ws\\source.docx"
-    );
-
     await screen.findByTestId("studio-range-picker");
+    expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledExactlyOnceWith(makeSessionInfo().sourceRenderPath);
+    expect(tauriMocks.renderDocxPdf).toHaveBeenCalledWith(expect.objectContaining({ docxPath: makeSessionInfo().sourceRenderPath }));
     expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1);
     expect(tauriMocks.openStudioDraftSession.mock.calls[0][0].zoneSelection).toBeUndefined();
     expect(tauriMocks.renderStudioDraftPdf).not.toHaveBeenCalled();
@@ -349,7 +344,6 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(testState.scrollToBlockCalls).toEqual([
       { resetKey: "src:studio-1", blockId: "odp2" },
       { resetKey: "src:studio-1", blockId: "odp3" },
-      { resetKey: "od:studio-draft-1", blockId: "h1" },
     ]);
 
     // An explicit TOC exclusion jumps left only and shows the notice outside B.
@@ -381,6 +375,9 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
 
     // StaleToc one-click inclusion expands selectedRange -> [1, 5) and refreshes right PDF without reopening session
     const renderCallsBeforeToc = tauriMocks.renderStudioDraftPdf.mock.calls.length;
+    fireEvent.click(within(rail).getByTestId("studio-include-toc-btn"));
+    expect(screen.getByTestId("studio-track-clip-g-toc").getAttribute("data-zone-state")).toBe("excluded");
+    fireEvent.click(screen.getByTestId("studio-clip-restore-g-toc"));
     fireEvent.click(within(rail).getByTestId("studio-include-toc-btn"));
     fireEvent.click(screen.getByTestId("studio-refresh-preview"));
     expect(
@@ -694,9 +691,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       )
     );
     await waitFor(() =>
-      expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledWith(
-        "C:\\ref\\visual-compare.docx"
-      )
+      expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledExactlyOnceWith(makeSessionInfo().sourceRenderPath)
     );
     await waitFor(() =>
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith(
@@ -775,7 +770,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     }));
     tauriMocks.inspectDocxBodyStructure.mockResolvedValueOnce({
       ...makeStructureReport(),
-      totalTopLevelChildren: 120,
+      totalTopLevelChildren: 119, children: studioChildren(Array(119).fill("内容")), groups: [],
       cutBoundaries,
     });
     useAppStore.getState().openTemplateStudio({

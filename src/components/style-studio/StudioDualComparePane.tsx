@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { PdfJsSurface, type PdfZoomMode, type PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
+import { buildSourceTargets, resolveSourceHit } from "./studioSourceGeometry";
 import { StudioSourceZoningOverlay } from "./StudioSourceZoningOverlay";
 import { resolveSpecimenTargetBlockId } from "./studioPreviewDoc";
 import type { TypographyRole } from "./styleStudioHelpers";
@@ -42,7 +43,7 @@ function ViewerFooter({ side, compare, zoom, setZoom }: {
   const source = side === "A";
   const pages = source ? compare.leftPages : compare.unassigned || compare.rightPdfPath ? compare.rightPages : 0;
   const page = source ? compare.leftCurrentPage : compare.rightCurrentPage;
-  const engine = compare.engineTierStatus;
+  const engine = source ? compare.sourceTierStatus : compare.engineTierStatus;
   return (
     <footer className="flex h-10 shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 text-[11px] text-slate-600">
       <span data-testid={source ? "studio-a-page-counter" : "studio-b-page-counter"} className="whitespace-nowrap tabular-nums">
@@ -81,13 +82,62 @@ export function StudioDualComparePane({
   onSelectTargetAnchor,
 }: StudioDualComparePaneProps) {
   const { session, engineTierStatus } = compare;
-  const canRenderSourceZoningOverlay = Boolean(
-    zoning?.report &&
-      engineTierStatus.isTruthGrade &&
-      compare.leftPdfPath &&
-      compare.leftLayoutMap &&
-      compare.leftLayoutMap.anchors.length > 0
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const getContainer = useCallback(
+    () => container ?? compare.leftSurfaceRef.current?.getScrollContainer() ?? null,
+    [container, compare.leftSurfaceRef]
   );
+  const [missingTarget, setMissingTarget] = useState(false);
+  const report = zoning?.report;
+  const targets = useMemo(() =>
+    report && compare.leftLayoutMap && compare.sourceTierStatus.isTruthGrade && compare.leftPdfPath
+      ? buildSourceTargets(report, compare.leftLayoutMap)
+      : null,
+    [report, compare.leftLayoutMap, compare.sourceTierStatus.isTruthGrade, compare.leftPdfPath]
+  );
+  const canRenderSourceZoningOverlay = Boolean(targets?.children.size);
+  const selected = zoning?.selectedChildIdx;
+  useEffect(() => setMissingTarget(false), [selected, targets]);
+
+  const handleSourceClick = (id: string, meta: PdfTargetAnchorMeta) => {
+    if (!zoning) {
+      onSelectTargetAnchor?.(id, meta);
+      return;
+    }
+    if (!targets) return;
+    const child = resolveSourceHit(targets, id, meta.page, meta.yRatio);
+    // A short top or bottom margin can place a real paragraph inside the
+    // viewer's generic header/footer hint. Prefer its measured start there.
+    const point = child && targets.cuts.get(child.childIdx);
+    const marginBody = point && (meta.zoneHint === "header" || point.yRatio >= 0.89);
+    if (meta.zoneHint && !marginBody) {
+      const nearest = meta.zoneHint === "header" ? meta.nearestBlockId : id;
+      const owner = nearest && targets.children.get(nearest);
+      if (!owner || targets.cuts.get(owner.childIdx)?.page !== meta.page) {
+        setMissingTarget(true);
+        return;
+      }
+      setMissingTarget(false);
+      onSelectTargetAnchor?.(nearest, { ...meta, nearestBlockId: nearest });
+      return;
+    }
+    const segment = child && zoning.segments.find(({ range }) =>
+      range.startChildIdx <= child.childIdx && range.endChildIdxExclusive > child.childIdx
+    );
+    if (!child || !segment) {
+      setMissingTarget(true);
+      return;
+    }
+    setMissingTarget(false);
+    zoning.selectChild(child.childIdx);
+    compare.selectSegment({
+      id: segment.id,
+      label: child.previewText,
+      sourceAnchorId: id,
+      excluded: segment.zoneState === "excluded",
+    }, { scroll: false });
+    onSelectTargetAnchor?.(id, marginBody ? { ...meta, zoneHint: undefined } : meta);
+  };
 
   useEffect(() => {
     if (compare.manual || !isGlobalTab || !session?.importedDoc.blocks.length) return;
@@ -114,6 +164,9 @@ export function StudioDualComparePane({
   const [leftZoom, setLeftZoom] = useState<PdfZoomMode>("page-width");
   const [rightZoom, setRightZoom] = useState<PdfZoomMode>("page-width");
   const [showZones, setShowZones] = useState(true);
+  const activeExcluded = zoning?.segments.find(seg =>
+    seg.id === compare.activeSegment?.id && seg.zoneState === "excluded"
+  );
   const context = compare.unassigned;
   const rightPath = context ? compare.leftPdfPath : compare.rightPdfPath;
 
@@ -253,12 +306,13 @@ export function StudioDualComparePane({
                 </label>
               )}
             </div>
-            {zoning?.report && !canRenderSourceZoningOverlay ? (
+            {report && (!canRenderSourceZoningOverlay || missingTarget ||
+              (selected != null && !targets?.cuts.has(selected))) ? (
               <div
                 data-testid="studio-a-zoning-fallback-hint"
                 className="px-3 py-1 bg-[#FFFBEB] border-b border-[#FDE68A] text-[10.5px] text-[#92400E] shrink-0 truncate"
               >
-                暂无可靠的页面坐标，请在文档结构中选择正文范围
+                此处没有唯一可靠的定位，请打开文档结构选择原文块或表格单元格
               </div>
             ) : null}
             <div className="flex-1 min-h-0 relative">
@@ -272,7 +326,8 @@ export function StudioDualComparePane({
                   externalLayoutMap={true}
                   disableTextSelection={true}
                   layoutMapBlockIds={compare.leftBookmarkIds}
-                  onSelectTargetAnchor={onSelectTargetAnchor}
+                  onActiveScrollContainerChange={setContainer}
+                  onSelectTargetAnchor={zoning || onSelectTargetAnchor ? handleSourceClick : undefined}
                   onLayoutMapChange={compare.setLeftLayoutMap}
                   onPagesCountChange={compare.setLeftPages}
                   onCurrentPageChange={compare.setLeftCurrentPage}
@@ -286,20 +341,11 @@ export function StudioDualComparePane({
                       : "未生成范文 PDF，当前环境使用近似文本预览"}
                 </div>
               )}
-              {showZones && canRenderSourceZoningOverlay && zoning && compare.leftLayoutMap ? (
+              {showZones && showLeftPane && targets && canRenderSourceZoningOverlay && zoning ? (
                 <StudioSourceZoningOverlay
                   zoning={zoning}
-                  leftLayoutMap={compare.leftLayoutMap}
-                  getScrollContainer={() =>
-                    compare.leftSurfaceRef.current?.getScrollContainer() ?? null
-                  }
-                  onSelectSegment={compare.selectSegment}
-                  onPassThroughClick={(clientX, clientY) =>
-                    compare.leftSurfaceRef.current?.selectTargetAtClientPoint?.(
-                      clientX,
-                      clientY
-                    )
-                  }
+                  targets={targets}
+                  getScrollContainer={getContainer}
                 />
               ) : null}
             </div>
@@ -355,7 +401,7 @@ export function StudioDualComparePane({
             </div>
 
             {/* Option 1: Static On-Demand Excluded Segment Notice OUTSIDE & ABOVE PDF container */}
-            {compare.excludedSegmentNotice && (
+            {compare.excludedSegmentNotice && (!zoning || activeExcluded) && (
               <div className="px-3 py-1 bg-[#F8FAFC] border-b border-[rgba(15,23,42,0.08)] flex items-center justify-between gap-2 shrink-0">
                 <div
                   role="status"
@@ -364,24 +410,11 @@ export function StudioDualComparePane({
                 >
                   {compare.excludedSegmentNotice}
                 </div>
-                {zoning ? (
+                {zoning && activeExcluded ? (
                   <button
                     type="button"
                     data-testid="studio-b-restore-segment-btn"
-                    onClick={() => {
-                      const activeId = compare.activeSegment?.id;
-                      if (
-                        activeId &&
-                        zoning.segments.some((s) => s.id === activeId)
-                      ) {
-                        zoning.restoreClip([activeId]);
-                      } else {
-                        const firstExcluded = zoning.segments.find(
-                          (s) => s.zoneState === "excluded"
-                        );
-                        zoning.restoreClip(firstExcluded ? [firstExcluded.id] : []);
-                      }
-                    }}
+                    onClick={() => zoning.restoreClip([activeExcluded.id])}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-[#93C5FD] text-[10.5px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] shrink-0 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" strokeWidth={1.5} />

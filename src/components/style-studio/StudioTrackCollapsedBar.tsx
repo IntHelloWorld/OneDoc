@@ -66,7 +66,7 @@ export function StudioTrackCollapsedBar({
                 data-testid={`studio-collapsed-seg-${clip.id}`}
                 data-zone-state={clip.zoneState}
                 aria-pressed={active}
-                title={`${clip.title}（第 ${clip.startPage} 页）`}
+                title={clip.startPage ? `${clip.title}（第 ${clip.startPage} 页）` : clip.title}
                 aria-label={clip.title}
                 onClick={() => onSelectClip(clip)}
                 className={`p-1.5 rounded-md cursor-pointer ${
@@ -84,7 +84,7 @@ export function StudioTrackCollapsedBar({
         data-testid="studio-collapsed-page-total"
         className="font-mono text-[9px] text-[#64748B] tabular-nums"
       >
-        {totalPages}页
+        {totalPages > 0 ? `${totalPages}页` : ""}
       </span>
     </aside>
   );

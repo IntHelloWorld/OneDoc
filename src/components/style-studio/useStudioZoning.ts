@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { affectedFieldKeys, containsChild, describeIllegalCut, rangesOverlap } from "./studioRangeRules";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { inspectDocxBodyStructure, isTauriRuntime } from "../../lib/tauri";
 import type {
@@ -9,6 +10,8 @@ import {
   STATIC_TOC_WARNING_MSG,
   applyBodyRangeDirect,
   assignSegmentsZoneState,
+  changeChildZone,
+  clearBodyRange,
   createInitialZoningState,
   deriveBodyAndExcludedRanges,
   deriveZoneSelection,
@@ -36,22 +39,31 @@ export {
 export interface ZoneChangeResult {
   ok: boolean;
   reason?: string;
-  snappedTo?: number;
+  pending?: boolean;
+}
+
+export type ZoningSnapshot = Pick<ZoningState, "segments" | "styleOnly">;
+
+export interface ZoningChange {
+  previous: ZoningSnapshot;
+  next: ZoningSnapshot;
+  previousSelection?: StudioZoneSelection;
+  nextSelection?: StudioZoneSelection;
+  disjoint: boolean;
+  affectedFieldKeys: string[];
+  commit: () => boolean;
 }
 
 export interface UseStudioZoningOptions {
   initialStyleOnly?: boolean;
   identity?: string;
+  beforeChange?: (change: ZoningChange) => boolean;
 }
 
-export type ZoningSnapshot = Pick<ZoningState, "segments" | "styleOnly">;
+type PendingEndpoint = { edge: "start" | "end"; cut: number };
 
-function toZoneChangeResult(res: ZoningActionResult): ZoneChangeResult {
-  return {
-    ok: res.ok,
-    ...(res.reason !== undefined ? { reason: res.reason } : {}),
-    ...(res.snappedTo !== undefined ? { snappedTo: res.snappedTo } : {}),
-  };
+function snapshotOf({ segments, styleOnly }: ZoningState): ZoningSnapshot {
+  return { segments, styleOnly };
 }
 
 export function useStudioZoning(
@@ -62,13 +74,25 @@ export function useStudioZoning(
   const identity = options?.identity;
   const [loaded, setLoaded] = useState({ sourceFilePath, identity });
   const [zoning, setZoning] = useState<ZoningState>(() => createInitialZoningState(null));
-  const [pendingStart, setPendingStart] = useState<number | null>(null);
+  const [pending, setPending] = useState<PendingEndpoint | null>(null);
+  const pendingRef = useRef<PendingEndpoint | null>(null);
+  const setEndpoint = useCallback((next: PendingEndpoint | null) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
+  const [selectedChildIdx, setSelectedChildIdx] = useState<number | null>(null);
+  const beforeChange = useRef(options?.beforeChange);
+  beforeChange.current = options?.beforeChange;
+  const revision = useRef(0);
+  useEffect(() => () => { revision.current++; }, []);
   // The previous document's range must never enter a new source request.
   if (loaded.sourceFilePath !== sourceFilePath || loaded.identity !== identity) {
     initialStyleOnlyRef.current = Boolean(options?.initialStyleOnly);
     setLoaded({ sourceFilePath, identity });
     setZoning(createInitialZoningState(null));
-    setPendingStart(null);
+    revision.current++;
+    setSelectedChildIdx(null);
+    setEndpoint(null);
   }
   const zoningRef = useRef<ZoningState>(zoning);
   zoningRef.current = zoning;
@@ -79,14 +103,48 @@ export function useStudioZoning(
 
   const commitResult = useCallback(
     (res: ZoningActionResult): ZoneChangeResult => {
-      if (res.ok && res.state.segments.some((seg) => seg.zoneState === "body")) {
-        setPendingStart(null);
+      const previous = zoningRef.current;
+      if (!res.ok) {
+        const reason = res.reason ?? "此处不能划分正文。";
+        const invalid = { ...previous, boundaryNotice: reason };
+        zoningRef.current = invalid;
+        setZoning(invalid);
+        return { ok: false, reason };
       }
-      zoningRef.current = res.state;
-      setZoning(res.state);
-      return toZoneChangeResult(res);
+      const next = res.state;
+      const prior = deriveBodyAndExcludedRanges(previous.segments);
+      const proposed = deriveBodyAndExcludedRanges(next.segments);
+      const expected = revision.current;
+      const commit = (): boolean => {
+        if (revision.current !== expected || zoningRef.current.report !== previous.report) return false;
+        revision.current++;
+        setEndpoint(null);
+        zoningRef.current = next;
+        setZoning(next);
+        return true;
+      };
+      const disjoint = Boolean(prior.bodyRange && proposed.bodyRange &&
+        !rangesOverlap(prior.bodyRange, proposed.bodyRange));
+      if (beforeChange.current && previous.report && (
+        previous.styleOnly !== next.styleOnly || JSON.stringify(prior) !== JSON.stringify(proposed)
+      )) {
+        const accepted = beforeChange.current({
+          previous: snapshotOf(previous),
+          next: snapshotOf(next),
+          previousSelection: deriveZoneSelection(previous),
+          nextSelection: deriveZoneSelection(next),
+          disjoint,
+          affectedFieldKeys: affectedFieldKeys(
+            previous.report, prior.bodyRange, proposed.bodyRange,
+            prior.excludedRanges, proposed.excludedRanges, previous.styleOnly, next.styleOnly
+          ),
+          commit,
+        });
+        if (!accepted) return { ok: false, pending: true };
+      }
+      return { ok: commit() };
     },
-    []
+    [setEndpoint]
   );
 
   const updateZoningState = useCallback(
@@ -165,52 +223,61 @@ export function useStudioZoning(
     [commitResult]
   );
 
-  const setStartCut = useCallback(
-    (cutIdx: number): ZoneChangeResult => {
-      const { report, segments } = zoningRef.current;
-      const boundary = report?.cutBoundaries[cutIdx];
-      if (!report || !boundary?.allowed || boundary.cutIdx !== cutIdx || cutIdx >= report.totalTopLevelChildren) {
-        const reason = boundary?.disabledReason ?? "请选择合法的正文起点";
-        updateZoningState((prev) => ({ ...prev, boundaryNotice: reason }));
-        return { ok: false, reason };
+  const chooseBoundary = useCallback(
+    (edge: "start" | "end", cut: number): ZoneChangeResult => {
+      const current = zoningRef.current;
+      const { report, segments } = current;
+      if (!report) return { ok: false, reason: "请先载入范文结构" };
+      const min = edge === "start" ? 0 : 1;
+      const max = edge === "start" ? report.totalTopLevelChildren - 1 : report.totalTopLevelChildren;
+      const boundary = report.cutBoundaries[cut];
+      if (!Number.isSafeInteger(cut) || cut < min || cut > max ||
+          boundary?.cutIdx !== cut || !boundary.allowed) {
+        return commitResult({ state: current, ok: false, reason: describeIllegalCut(report, cut, min, max) });
       }
+
+      const first = pendingRef.current;
       const { bodyRange } = deriveBodyAndExcludedRanges(segments);
-      if (!bodyRange) {
-        // A first endpoint is a transient pick, never a range extending to EOF.
-        setPendingStart(cutIdx);
-        updateZoningState((prev) => ({ ...prev, boundaryNotice: null }));
+      // Crossing the previous endpoint starts a tentative replacement. The
+      // original remains intact until the author supplies both boundaries.
+      if (!first && bodyRange) {
+        if (edge === "start" && cut < bodyRange.endChildIdxExclusive) {
+          return applyRange({ ...bodyRange, startChildIdx: cut });
+        }
+        if (edge === "end" && cut > bodyRange.startChildIdx) {
+          return applyRange({ ...bodyRange, endChildIdxExclusive: cut });
+        }
+      }
+      if (!first || first.edge === edge) {
+        setEndpoint({ edge, cut });
+        updateZoningState(prev => ({ ...prev, boundaryNotice: null }));
         return { ok: true };
       }
-      return applyRange({ ...bodyRange, startChildIdx: cutIdx });
-    },
-    [applyRange, updateZoningState]
-  );
 
-  const setEndCut = useCallback(
-    (cutIdx: number): ZoneChangeResult => {
-      const { bodyRange } = deriveBodyAndExcludedRanges(zoningRef.current.segments);
-      const start = bodyRange?.startChildIdx ?? pendingStart;
-      if (start === null) {
-        const reason = "请先选择正文起点";
-        updateZoningState((prev) => ({ ...prev, boundaryNotice: reason }));
-        return { ok: false, reason };
+      const start = edge === "start" ? cut : first.cut;
+      const end = edge === "end" ? cut : first.cut;
+      if (start >= end) {
+        return commitResult({ state: current, ok: false, reason: "终点不能在起点之前，请重新选择。" });
       }
-      return applyRange({ startChildIdx: start, endChildIdxExclusive: cutIdx });
+      return applyRange({ startChildIdx: start, endChildIdxExclusive: end });
     },
-    [applyRange, pendingStart, updateZoningState]
+    [applyRange, commitResult, setEndpoint, updateZoningState]
   );
+  const setStartCut = useCallback((cut: number) => chooseBoundary("start", cut), [chooseBoundary]);
+  const setEndCut = useCallback((cut: number) => chooseBoundary("end", cut), [chooseBoundary]);
+  const setStartChild = useCallback((idx: number) => setStartCut(idx), [setStartCut]);
+  const setEndChild = useCallback((idx: number) => setEndCut(idx + 1), [setEndCut]);
+  const clearRange = useCallback(() => commitResult(clearBodyRange(zoningRef.current)), [commitResult]);
 
   const toggleStyleOnly = useCallback(
     (next?: boolean) => {
-      setPendingStart(null);
-      updateZoningState((prev) => ({
-        ...prev,
-        styleOnly: next !== undefined ? next : !prev.styleOnly,
-        boundaryNotice: null,
-        sectionWarning: null,
-      }));
+      const prev = zoningRef.current;
+      return commitResult({
+        ok: true,
+        state: { ...prev, styleOnly: next ?? !prev.styleOnly, boundaryNotice: null, sectionWarning: null },
+      });
     },
-    [updateZoningState]
+    [commitResult]
   );
 
   const includeTocRange = useCallback(
@@ -243,12 +310,24 @@ export function useStudioZoning(
       modifiers?: { shiftKey?: boolean; ctrlOrMetaKey?: boolean },
       visibleClipOrder?: readonly string[]
     ) => {
+      setSelectedChildIdx(null);
       updateZoningState((prev) =>
         selectZoningClip(prev, clipId, modifiers, visibleClipOrder)
       );
     },
     [updateZoningState]
   );
+
+  const selectChild = useCallback((idx: number) => {
+    const current = zoningRef.current;
+    const segment = current.segments.find(seg => containsChild(seg.range, idx));
+    if (!segment || current.report?.children[idx]?.childIdx !== idx) return;
+    setSelectedChildIdx(idx);
+    updateZoningState(prev => selectZoningClip(prev, segment.id));
+  }, [updateZoningState]);
+
+  const setChildZoneState = useCallback((idx: number, target: StudioZoneKind) =>
+    commitResult(changeChildZone(zoningRef.current, idx, target)), [commitResult]);
 
   const setClipZoneState = useCallback(
     (clipIds: readonly string[], targetZone: StudioZoneKind): ZoneChangeResult =>
@@ -259,11 +338,8 @@ export function useStudioZoning(
   );
 
   const splitAtCut = useCallback(
-    (
-      cutIdx: number,
-      opts?: { snapToNearestLegal?: boolean }
-    ): ZoneChangeResult =>
-      commitResult(splitSegmentAtCut(zoningRef.current, cutIdx, opts)),
+    (cutIdx: number): ZoneChangeResult =>
+      commitResult(splitSegmentAtCut(zoningRef.current, cutIdx)),
     [commitResult]
   );
 
@@ -296,22 +372,33 @@ export function useStudioZoning(
     [zoning.segments, zoning.styleOnly]
   );
   const restoreSnapshot = useCallback((saved: ZoningSnapshot) => {
-    setPendingStart(null);
+    revision.current++;
+    setSelectedChildIdx(null);
+    setEndpoint(null);
     updateZoningState((prev) => ({
       ...createInitialZoningState(prev.report),
       ...saved,
     }));
-  }, [updateZoningState]);
+  }, [setEndpoint, updateZoningState]);
 
   const resetToUnassigned = useCallback(() => {
-    setPendingStart(null);
+    revision.current++;
+    setSelectedChildIdx(null);
+    setEndpoint(null);
     initialStyleOnlyRef.current = false;
     if (!zoningRef.current.report) setReloadNonce((n) => n + 1);
     updateZoningState((prev) => createInitialZoningState(prev.report));
-  }, [updateZoningState]);
+  }, [setEndpoint, updateZoningState]);
 
   return {
-    pendingStart,
+    pendingStart: pending?.edge === "start" ? pending.cut : null,
+    pendingEnd: pending?.edge === "end" ? pending.cut : null,
+    selectedChildIdx,
+    selectChild,
+    setChildZoneState,
+    setStartChild,
+    setEndChild,
+    clearRange,
     snapshot,
     restoreSnapshot,
     resetToUnassigned,
@@ -354,14 +441,15 @@ export type StudioZoningController = ReturnType<typeof useStudioZoning>;
 export function useStudioZoningShortcuts(params: {
   enabled: boolean;
   zoning?: StudioZoningController;
+  isBlocked: () => boolean;
   resolveSegmentIdsForClip: (clipId: string) => string[];
 }) {
-  const { enabled, zoning, resolveSegmentIdsForClip } = params;
+  const { enabled, zoning, isBlocked, resolveSegmentIdsForClip } = params;
 
   useEffect(() => {
     if (!enabled || !zoning) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || getModalStackDepth() > 0) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || isBlocked() || getModalStackDepth() > 0) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -379,6 +467,11 @@ export function useStudioZoningShortcuts(params: {
       };
       const targetZone = zoneMap[e.key];
       if (!targetZone) return;
+      if (zoning.selectedChildIdx !== null) {
+        e.preventDefault();
+        zoning.setChildZoneState(zoning.selectedChildIdx, targetZone);
+        return;
+      }
       const selectedClips =
         zoning.selectedClipIds.length > 0
           ? zoning.selectedClipIds
@@ -393,5 +486,5 @@ export function useStudioZoningShortcuts(params: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, resolveSegmentIdsForClip, zoning]);
+  }, [enabled, isBlocked, resolveSegmentIdsForClip, zoning]);
 }

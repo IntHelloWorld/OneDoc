@@ -222,7 +222,7 @@ function computeNormalizedYRatio(
     return { yRatio: 0, hasExplicitY: false };
   }
   if (!pageProxy) {
-    return { yRatio: 0, hasExplicitY: true };
+    return { yRatio: 0, hasExplicitY: false };
   }
   const view = Array.isArray(pageProxy.view) ? pageProxy.view : null;
   if (typeof pageProxy.getViewport === "function") {
@@ -233,7 +233,7 @@ function computeNormalizedYRatio(
           view && view.length >= 4 && Number.isFinite(view[0]) ? view[0] : 0;
         const pt = vp.convertToViewportPoint(xProbe, rawY);
         if (Array.isArray(pt) && typeof pt[1] === "number" && Number.isFinite(pt[1])) {
-          return { yRatio: clamp01(pt[1] / vp.height), hasExplicitY: true };
+          return { yRatio: clamp01(pt[1] / vp.height), hasExplicitY: pt[1] >= 0 && pt[1] <= vp.height };
         }
       }
     } catch {
@@ -246,11 +246,11 @@ function computeNormalizedYRatio(
     if (Number.isFinite(yMin) && Number.isFinite(yMax) && yMax > yMin) {
       return {
         yRatio: clamp01((yMax - rawY) / (yMax - yMin)),
-        hasExplicitY: true,
+        hasExplicitY: rawY >= yMin && rawY <= yMax,
       };
     }
   }
-  return { yRatio: 0, hasExplicitY: true };
+  return { yRatio: 0, hasExplicitY: false };
 }
 
 function scalarFromAnchor(page: number, yRatio: number): number {
@@ -370,9 +370,15 @@ export async function extractLayoutMap(
   };
 
   const resolvedByName = new Map<string, ResolvedDestLocation>();
+  const conflictingDestinations = new Set<string>();
   const recordResolved = (name: string, loc: ResolvedDestLocation | null) => {
     if (!loc) return;
     const prev = resolvedByName.get(name);
+    if (
+      mode === "external" && prev &&
+      (prev.page !== loc.page ||
+        (prev.hasExplicitY && loc.hasExplicitY && Math.abs(prev.yRatio - loc.yRatio) > POSITION_TIE_EPS))
+    ) conflictingDestinations.add(name);
     if (!prev || (!prev.hasExplicitY && loc.hasExplicitY)) {
       resolvedByName.set(name, loc);
     }
@@ -411,7 +417,8 @@ export async function extractLayoutMap(
           blockId: name,
           page: loc.page,
           yRatio: loc.yRatio,
-          interpolated: false,
+          // A page-only or conflicting destination is a navigation hint, never a cut.
+          interpolated: !loc.hasExplicitY || conflictingDestinations.has(name),
           ...(loc.dest ? { dest: loc.dest } : { dest: name }),
         },
       });

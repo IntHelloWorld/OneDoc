@@ -1,18 +1,23 @@
-use super::body_regions::{inspect_raw_body_child, parse_raw_body_children, BodyChildInfo};
+use super::body_regions::{
+    inspect_raw_body_child, parse_raw_body_children, BodyChildInfo, FldMarker,
+};
 use super::body_structure_diag::{
     build_cut_boundaries, build_toc_notices, compute_section_semantics,
     enrich_groups_with_sections, scan_complex_fields_and_tocs,
 };
-use super::bookmark_prune::{
-    compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories,
-};
-use super::field_markers::scan_template_fields;
+use super::bookmark_prune::{compute_prunable_bookmark_ids_from_pairs, scan_source_bookmarks};
+use super::field_markers::scan_source_fields;
 use super::sanitizer::source_docx_zip_limits;
-use super::xml_doc_parts::{is_word_footer_part_path, is_word_header_part_path};
+use super::xml_doc_parts::{
+    collect_hf_rel_targets, is_word_footer_part_path, is_word_header_part_path,
+};
 use super::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{read_archive_ordered_entries_safely, SafeZipEntry};
-use crate::models::{BodyChildRange, DocxBodyGroup, DocxBodyStructureReport, DocxFieldSummary};
+use crate::models::{
+    BodyChildRange, DocxBodyChild, DocxBodyChildKind, DocxBodyGroup, DocxBodyStructureReport,
+    DocxFieldSummary,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{BTreeMap, HashSet};
@@ -22,6 +27,54 @@ use std::path::Path;
 use zip::ZipArchive;
 
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+#[derive(Debug, Clone)]
+pub(super) struct SourcePosition {
+    pub child_idx: usize,
+    pub anchor_block_id: Option<String>,
+    odp_idx: Option<usize>,
+}
+
+pub(super) fn source_positions(infos: &[BodyChildInfo]) -> Vec<SourcePosition> {
+    let existing: HashSet<_> = infos
+        .iter()
+        .flat_map(|info| {
+            info.bookmark_starts
+                .iter()
+                .map(|(_, name)| name.to_ascii_lowercase())
+        })
+        .collect();
+    let mut next_odp = 0;
+    let mut field_depth = 0usize;
+    infos
+        .iter()
+        .enumerate()
+        .map(|(child_idx, info)| {
+            // ExternalParagraphs advances even when field interiors or name
+            // collisions suppress injection. Keep that index for draft filtering.
+            let odp_idx = matches!(info.local_root.as_str(), "p" | "tbl").then(|| {
+                let idx = next_odp;
+                next_odp += 1;
+                idx
+            });
+            let anchor_block_id = odp_idx
+                .filter(|_| field_depth == 0)
+                .map(|idx| format!("odp{idx}"))
+                .filter(|name| !existing.contains(name));
+            for marker in &info.fld_markers {
+                match marker {
+                    FldMarker::Begin => field_depth += 1,
+                    FldMarker::End => field_depth = field_depth.saturating_sub(1),
+                }
+            }
+            SourcePosition {
+                child_idx,
+                anchor_block_id,
+                odp_idx,
+            }
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone)]
 struct ChildMeta {
@@ -89,7 +142,7 @@ fn extract_child_display_meta(
     local: &str,
     info: &BodyChildInfo,
     anchor_block_id: Option<String>,
-) -> ChildMeta {
+) -> Result<ChildMeta, String> {
     let mut reader = Reader::from_str(&info.raw_xml);
     let mut buf = Vec::new();
     let mut text = String::new();
@@ -101,7 +154,8 @@ fn extract_child_display_meta(
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("正文结构解析失败: {e}")),
             Ok(Event::Start(ref e)) => {
                 depth += 1;
                 match local_name_bytes(e.name().as_ref()) {
@@ -135,20 +189,21 @@ fn extract_child_display_meta(
                 match local_name_bytes(e.name().as_ref()) {
                     b"pPr" if depth == 2 => in_ppr = false,
                     b"t" => in_text = false,
+                    b"p" if depth > 1 => text.push(' '),
                     _ => {}
                 }
                 depth = depth.saturating_sub(1);
             }
             Ok(Event::Text(ref t)) => {
                 if in_text {
-                    if let Ok(decoded) = t.unescape() {
-                        text.push_str(&decoded);
-                    }
+                    text.push_str(&t.unescape().map_err(|e| format!("正文文本解析失败: {e}"))?);
                 }
             }
             Ok(Event::CData(ref c)) => {
                 if in_text {
-                    text.push_str(&String::from_utf8_lossy(c.as_ref()));
+                    text.push_str(
+                        std::str::from_utf8(c.as_ref()).map_err(|_| "正文文本不是合法 UTF-8")?,
+                    );
                 }
             }
             _ => {}
@@ -164,7 +219,7 @@ fn extract_child_display_meta(
     } else {
         parse_heading_level(style_id.as_deref(), outline_lvl)
     };
-    ChildMeta {
+    Ok(ChildMeta {
         local: local.to_string(),
         anchor_block_id,
         text: normalize_ws(&text),
@@ -172,7 +227,7 @@ fn extract_child_display_meta(
         is_title,
         contains_toc: false,
         is_existing_slot: info.is_od_body_sdt || info.is_standalone_body_placeholder,
-    }
+    })
 }
 
 fn build_groups(
@@ -327,6 +382,16 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     let entries = read_archive_ordered_entries_safely(&mut zip, ".docx", source_docx_zip_limits())?;
 
     super::xml_meta::scan_custom_xml_strict(&entries)?;
+    let (header_targets, footer_targets) = match entries
+        .iter()
+        .find(|entry| entry.name == "word/_rels/document.xml.rels" && !entry.is_dir)
+    {
+        Some(rels) => collect_hf_rel_targets(
+            std::str::from_utf8(&rels.bytes)
+                .map_err(|_| "word/_rels/document.xml.rels 不是合法 UTF-8")?,
+        ),
+        None => (HashSet::new(), HashSet::new()),
+    };
     let mut doc_xml_bytes: Option<Vec<u8>> = None;
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     let mut footers: BTreeMap<String, String> = BTreeMap::new();
@@ -347,6 +412,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
             if !warnings.contains(&warning) {
                 warnings.push(warning);
             }
+            continue;
         }
         if name == "[Content_Types].xml" {
             let types =
@@ -356,14 +422,12 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
             }
         } else if name == "word/document.xml" {
             doc_xml_bytes = Some(bytes);
-        } else if is_word_header_part_path(&name) {
-            if let Ok(xml) = std::str::from_utf8(&bytes) {
-                headers.insert(name, xml.to_string());
-            }
-        } else if is_word_footer_part_path(&name) {
-            if let Ok(xml) = std::str::from_utf8(&bytes) {
-                footers.insert(name, xml.to_string());
-            }
+        } else if is_word_header_part_path(&name) || header_targets.contains(&name) {
+            let xml = String::from_utf8(bytes).map_err(|_| format!("{name} 不是合法 UTF-8"))?;
+            headers.insert(name, xml);
+        } else if is_word_footer_part_path(&name) || footer_targets.contains(&name) {
+            let xml = String::from_utf8(bytes).map_err(|_| format!("{name} 不是合法 UTF-8"))?;
+            footers.insert(name, xml);
         }
     }
 
@@ -372,30 +436,23 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         .map_err(|_| "无效模板：word/document.xml 不是合法 UTF-8".to_string())?;
 
     let (_, _, raw_children, trailing_sect_pr) = parse_raw_body_children(doc_xml)?;
-    let mut infos = Vec::with_capacity(raw_children.len());
-    let mut metas = Vec::with_capacity(raw_children.len());
-    let mut ext_idx = 0usize;
+    let infos = raw_children
+        .into_iter()
+        .map(|(local, raw_xml)| inspect_raw_body_child(&local, raw_xml))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut metas = Vec::with_capacity(infos.len());
     let mut existing_slot_child_indices = Vec::new();
-    let mut child_odp_indices = Vec::with_capacity(raw_children.len());
+    let mut child_odp_indices = Vec::with_capacity(infos.len());
 
-    for (child_idx, (local, raw_xml)) in raw_children.into_iter().enumerate() {
-        let info = inspect_raw_body_child(&local, raw_xml)?;
+    for (info, position) in infos.iter().zip(source_positions(&infos)) {
         if let Some(ref err) = info.nested_slot_error {
             warnings.push(err.clone());
         }
-        let (odp_opt, anchor_block_id) = if local == "p" || local == "tbl" {
-            let cur = ext_idx;
-            ext_idx += 1;
-            (Some(cur), Some(format!("odp{cur}")))
-        } else {
-            (None, None)
-        };
-        child_odp_indices.push(odp_opt);
-        let meta = extract_child_display_meta(&local, &info, anchor_block_id);
+        child_odp_indices.push(position.odp_idx);
+        let meta = extract_child_display_meta(&info.local_root, info, position.anchor_block_id)?;
         if meta.is_existing_slot {
-            existing_slot_child_indices.push(child_idx);
+            existing_slot_child_indices.push(position.child_idx);
         }
-        infos.push(info);
         metas.push(meta);
     }
 
@@ -406,11 +463,7 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         }
     }
 
-    let all_body_xml: String = infos.iter().map(|c| c.raw_xml.as_str()).collect();
-    let story_iter = std::iter::once(all_body_xml.as_str())
-        .chain(headers.values().map(String::as_str))
-        .chain(footers.values().map(String::as_str));
-    let scan = scan_bookmark_refs_across_stories(story_iter);
+    let (scan, bookmark_links) = scan_source_bookmarks(&infos, headers.iter().chain(&footers));
     let prunable_ids = compute_prunable_bookmark_ids_from_pairs(
         infos.iter().flat_map(|c| {
             c.bookmark_starts
@@ -424,9 +477,11 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     );
 
     let sec_plan = compute_section_semantics(&infos, trailing_sect_pr.as_deref());
+    let anchor_for_child: Vec<Option<String>> =
+        metas.iter().map(|m| m.anchor_block_id.clone()).collect();
     let cut_boundaries = build_cut_boundaries(
         &infos,
-        &child_odp_indices,
+        &anchor_for_child,
         &field_scan,
         &scan,
         &prunable_ids,
@@ -440,13 +495,35 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     );
     enrich_groups_with_sections(&mut groups, &sec_plan);
 
-    let anchor_for_child: Vec<Option<String>> =
-        metas.iter().map(|m| m.anchor_block_id.clone()).collect();
     let toc_notices = build_toc_notices(field_scan.toc_spans, &anchor_for_child);
     let contains_toc = !toc_notices.is_empty();
 
-    let (fields, field_diags) = scan_template_fields(&all_body_xml, "", &headers, &footers);
-    for diag in field_diags {
+    let source_fields = scan_source_fields(
+        infos.iter().map(|info| info.raw_xml.as_str()),
+        &headers,
+        &footers,
+    );
+    let children = metas
+        .into_iter()
+        .zip(source_fields.child_keys)
+        .enumerate()
+        .map(|(child_idx, (meta, field_keys))| DocxBodyChild {
+            child_idx,
+            kind: match meta.local.as_str() {
+                "p" => DocxBodyChildKind::Paragraph,
+                "tbl" => DocxBodyChildKind::Table,
+                _ => DocxBodyChildKind::Other,
+            },
+            preview_text: truncate_chars(&meta.text, 80),
+            anchor_block_id: meta.anchor_block_id,
+            section_index: sec_plan.child_section_index[child_idx],
+            contains_toc: meta.contains_toc,
+            has_section_break: infos[child_idx].ends_with_inline_sect_pr.is_some(),
+            field_keys,
+        })
+        .collect();
+    let fields = source_fields.fields;
+    for diag in source_fields.diagnostics {
         if diag.severity == "warning" {
             warnings.push(diag.message);
         }
@@ -473,6 +550,9 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     Ok((
         DocxBodyStructureReport {
             total_top_level_children: infos.len(),
+            children,
+            bookmark_links,
+            header_footer_parts: source_fields.header_footer_parts,
             existing_slot_child_indices,
             groups,
             cut_boundaries,

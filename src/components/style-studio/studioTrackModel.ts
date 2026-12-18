@@ -3,6 +3,7 @@ import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { DocBlock } from "../../types/document";
 import type {
   BodyChildRange,
+  DocxBodyChild,
   DocxBodyGroup,
   DocxBodyStructureReport,
 } from "../../types/studioCompare";
@@ -34,9 +35,8 @@ export interface StudioTrackClipItem {
   kind: string;
   zoneState: StudioZoneKind;
   sectionIndex: number;
-  startPage: number;
-  endPage: number;
-  pageSpan: number;
+  startPage?: number;
+  endPage?: number;
   range?: BodyChildRange;
   anchorBlockId?: string;
   containsToc?: boolean;
@@ -52,6 +52,7 @@ export interface StudioTrackClipItem {
   manualSplit?: boolean;
   markedCount: number;
   subHeadings: StudioTrackSubHeading[];
+  children?: readonly DocxBodyChild[];
   isSyntheticSaved?: boolean;
 }
 
@@ -238,40 +239,10 @@ function countFieldViewByZone(
   return counts;
 }
 
-function resolveGroupStartPages(
-  items: readonly { range: BodyChildRange; anchorBlockId?: string }[],
-  totalTopLevelChildren: number,
-  leftLayoutMap?: LayoutMap | null,
-  leftPages = 0
-): { startPages: number[]; totalPages: number } {
-  const estimatedPages = Math.max(
-    1,
-    leftPages || leftLayoutMap?.totalPages || Math.max(1, items.length)
-  );
-  const denom = Math.max(1, totalTopLevelChildren);
-  const startPages: number[] = [];
-  let maxSeenPage = 1;
-
-  for (const item of items) {
-    const mappedPage = item.anchorBlockId
-      ? leftLayoutMap?.byBlockId?.get(item.anchorBlockId)?.page
-      : undefined;
-    const rawPage =
-      mappedPage ??
-      Math.max(
-        1,
-        Math.min(
-          estimatedPages,
-          1 + Math.floor((item.range.startChildIdx / denom) * estimatedPages)
-        )
-      );
-    const monotonic = Math.max(maxSeenPage, rawPage);
-    maxSeenPage = monotonic;
-    startPages.push(monotonic);
-  }
-
-  const totalPages = Math.max(estimatedPages, maxSeenPage);
-  return { startPages, totalPages };
+function sourcePage(anchorId: string | undefined, map?: LayoutMap | null): number | undefined {
+  if (!anchorId) return undefined;
+  const anchor = map?.byBlockId.get(anchorId);
+  return anchor && !anchor.interpolated ? anchor.page : undefined;
 }
 
 function buildSectionSummariesFromReport(
@@ -388,27 +359,14 @@ export function buildStudioTrackModel(params: {
 
   const fieldCounts = countFieldViewByZone(fixedZoneView);
 
+  const totalPages = leftLayoutMap?.totalPages ?? leftPages;
   if (report) {
     const sourceItems = segments.map((segment) => ({
       ...segment,
       zoneState: styleOnly ? "excluded" as const : segment.zoneState,
     }));
 
-    const { startPages, totalPages } = resolveGroupStartPages(
-      sourceItems,
-      report.totalTopLevelChildren,
-      leftLayoutMap,
-      leftPages
-    );
-
-    const rawClips: StudioTrackClipItem[] = sourceItems.map((item, i) => {
-      const startPage = startPages[i];
-      const nextStart = startPages[i + 1];
-      const endPage =
-        nextStart !== undefined
-          ? Math.max(startPage, nextStart > startPage ? nextStart - 1 : startPage)
-          : Math.max(startPage, totalPages);
-      const pageSpan = Math.max(1, endPage - startPage + 1);
+    const rawClips: StudioTrackClipItem[] = sourceItems.map((item) => {
       return {
         id: item.id,
         title: item.title,
@@ -416,9 +374,6 @@ export function buildStudioTrackModel(params: {
         kind: item.kind,
         zoneState: item.zoneState,
         sectionIndex: item.sectionIndex,
-        startPage,
-        endPage,
-        pageSpan,
         range: item.range,
         anchorBlockId: item.anchorBlockId,
         containsToc: item.containsToc,
@@ -468,8 +423,6 @@ export function buildStudioTrackModel(params: {
           startChildIdx: prev.range.startChildIdx,
           endChildIdxExclusive: clip.range.endChildIdxExclusive,
         };
-        prev.endPage = Math.max(prev.endPage, clip.endPage);
-        prev.pageSpan = Math.max(1, prev.endPage - prev.startPage + 1);
         prev.hasSectionBreak = clip.hasSectionBreak;
         prev.sectionBreakAfter = clip.sectionBreakAfter;
         prev.segmentIds = [...(prev.segmentIds ?? [prev.id]), clip.id];
@@ -486,6 +439,17 @@ export function buildStudioTrackModel(params: {
       } else {
         mergedClips.push(clip);
       }
+    }
+
+    // Slice after folding. A child keeps its source index across split, merge,
+    // search and chapter operations, even if its PDF has no anchor.
+    for (const clip of mergedClips) {
+      if (!clip.range) continue;
+      const { startChildIdx: start, endChildIdxExclusive: end } = clip.range;
+      clip.children = report.children.slice(start, end);
+      clip.anchorBlockId = clip.children[0]?.anchorBlockId;
+      clip.startPage = sourcePage(clip.anchorBlockId, leftLayoutMap);
+      clip.endPage = sourcePage(clip.children.at(-1)?.anchorBlockId, leftLayoutMap);
     }
 
     const bodyIdx = mergedClips.findIndex((clip) => clip.zoneState === "body");
@@ -522,7 +486,6 @@ export function buildStudioTrackModel(params: {
     .map((h) => ({ id: h.id, title: h.text, level: h.level, anchorBlockId: h.id }));
 
   const savedClips: StudioTrackClipItem[] = [];
-  let pageCursor = 1;
   if (hasPrefix) {
     savedClips.push({
       id: "saved-prefix",
@@ -531,15 +494,11 @@ export function buildStudioTrackModel(params: {
       kind: "fixed_prefix",
       zoneState: "fixed",
       sectionIndex: 1,
-      startPage: pageCursor,
-      endPage: pageCursor,
-      pageSpan: 1,
       markedCount: fieldCounts.prefixMarked,
       hasSectionBreak: true,
       subHeadings: [],
       isSyntheticSaved: true,
     });
-    pageCursor += 1;
   }
 
   if (slot) {
@@ -553,9 +512,6 @@ export function buildStudioTrackModel(params: {
       kind: "body_slot",
       zoneState: "body",
       sectionIndex: slot.slotSectionIndex,
-      startPage: pageCursor,
-      endPage: pageCursor,
-      pageSpan: 1,
       markedCount: 0,
       hasSectionBreak: hasSuffix,
       subHeadings: headingItems,
@@ -564,7 +520,6 @@ export function buildStudioTrackModel(params: {
   }
 
   if (hasSuffix) {
-    pageCursor += 1;
     savedClips.push({
       id: "saved-suffix",
       title: "后置固定区",
@@ -572,9 +527,6 @@ export function buildStudioTrackModel(params: {
       kind: "fixed_suffix",
       zoneState: "fixed",
       sectionIndex: hasPrefix ? 3 : 2,
-      startPage: pageCursor,
-      endPage: pageCursor,
-      pageSpan: 1,
       markedCount: fieldCounts.suffixMarked,
       subHeadings: [],
       isSyntheticSaved: true,
@@ -632,7 +584,6 @@ export function buildStudioTrackModel(params: {
           },
         ];
 
-  const totalPages = Math.max(1, pageCursor);
   return {
     clips: savedClips,
     sections,

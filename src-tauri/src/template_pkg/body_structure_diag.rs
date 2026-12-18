@@ -352,7 +352,7 @@ fn find_nearest_legal_cut(cut_reasons: &[Option<String>], cut_idx: usize) -> Opt
 
 pub(super) fn build_cut_boundaries(
     infos: &[BodyChildInfo],
-    child_odp_indices: &[Option<usize>],
+    anchor_for_child: &[Option<String>],
     field_scan: &ComplexFieldScanOutcome,
     scan: &BookmarkRefScan,
     prunable_ids: &HashSet<String>,
@@ -427,9 +427,12 @@ pub(super) fn build_cut_boundaries(
         }
     }
 
+    // Extraction rejects a malformed slot before it applies any user range.
+    // Retain section metadata for inspection and offer no impossible cuts.
+    let invalid_slot = infos.iter().find_map(|c| c.nested_slot_error.as_ref());
     let nearest_legal: Vec<Option<usize>> = (0..=n)
         .map(|cut_idx| {
-            if cut_reasons[cut_idx].is_some() {
+            if invalid_slot.is_none() && cut_reasons[cut_idx].is_some() {
                 find_nearest_legal_cut(&cut_reasons, cut_idx)
             } else {
                 None
@@ -441,6 +444,7 @@ pub(super) fn build_cut_boundaries(
         .into_iter()
         .enumerate()
         .map(|(cut_idx, disabled_reason)| {
+            let disabled_reason = invalid_slot.cloned().or(disabled_reason);
             let next_sec_opt = sec_plan
                 .boundary_after_child_next_section
                 .get(cut_idx)
@@ -457,10 +461,9 @@ pub(super) fn build_cut_boundaries(
             DocxCutBoundary {
                 cut_idx,
                 allowed: disabled_reason.is_none(),
-                anchor_block_id: child_odp_indices
+                anchor_block_id: anchor_for_child
                     .get(cut_idx..)
-                    .and_then(|tail| tail.iter().flatten().copied().next())
-                    .map(|idx| format!("odp{idx}")),
+                    .and_then(|tail| tail.iter().flatten().next().cloned()),
                 disabled_reason,
                 nearest_legal_cut_index: nearest_legal[cut_idx],
                 section_break_at_boundary,

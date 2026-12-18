@@ -6,6 +6,7 @@ import {
   Lock,
   SlidersHorizontal,
 } from "lucide-react";
+import { describeBlock, hasLegalRange } from "./studioRangeRules";
 import type { StudioZoneKind } from "./studioZoningModel";
 import type { StudioZoningController } from "./useStudioZoning";
 
@@ -294,21 +295,28 @@ export function StudioRailZoningToolbar({
 }
 
 
-/** An initial start pick has no shell or history entry until an end is chosen. */
+/** Both dropdowns address the original child, with the exclusive end on the wire. */
 export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController }) {
   const report = zoning?.report;
-  const labels = useMemo(() => {
+  const excluded = zoning?.excludedRanges;
+  const start = zoning?.pendingEnd != null
+    ? null : zoning?.pendingStart ?? zoning?.selectedRange?.startChildIdx ?? null;
+  const end = zoning?.pendingStart != null
+    ? null : zoning?.pendingEnd ?? zoning?.selectedRange?.endChildIdxExclusive ?? null;
+  const options = useMemo(() => {
     if (!report) return [];
-    const titles: string[] = [];
-    for (const group of report.groups) {
-      const { startChildIdx, endChildIdxExclusive } = group.range;
-      const name = group.title || group.previewText;
-      for (let i = startChildIdx; i < endChildIdxExclusive; i++) {
-        titles[i] = name;
-      }
-    }
-    return titles;
+    return report.children.map(({ childIdx }) => {
+      const label = describeBlock(report, childIdx);
+      return {
+        childIdx, label,
+        before: report.cutBoundaries[childIdx],
+        after: report.cutBoundaries[childIdx + 1],
+      };
+    });
   }, [report]);
+  const hasRange = useMemo(
+    () => report && excluded && hasLegalRange(report, excluded), [report, excluded]
+  );
 
   if (!zoning || zoning.styleOnly) return null;
   if (!report || !report.totalTopLevelChildren) {
@@ -318,68 +326,75 @@ export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController 
       </p>
     );
   }
-  const start = zoning.selectedRange?.startChildIdx ?? zoning.pendingStart;
-  const end = zoning.selectedRange?.endChildIdxExclusive;
-  const options = (isStart: boolean) =>
-    report.cutBoundaries.map(({ cutIdx, allowed, disabledReason }) => {
-      if (isStart ? cutIdx === report.totalTopLevelChildren : cutIdx === 0) return null;
-      const outOfOrder = isStart
-        ? end !== undefined && cutIdx >= end
-        : start !== null && cutIdx <= start;
-      const label = labels[isStart ? cutIdx : cutIdx - 1];
-      return (
-        <option
-          key={cutIdx}
-          value={cutIdx}
-          disabled={!allowed || outOfOrder}
-          title={disabledReason}
-        >
-          #{cutIdx} {label?.slice(0, 28)}{!allowed && disabledReason ? `（${disabledReason}）` : ""}
-        </option>
-      );
-    });
+
   const controlClass = "block w-full min-w-0 mt-1.5 pl-2.5 pr-7 h-9 text-xs font-normal bg-white border border-slate-200 text-slate-700 rounded-lg";
+  const range = zoning.selectedRange;
+  const pending = zoning.pendingStart !== null || zoning.pendingEnd !== null;
   return (
     <section className="space-y-3 min-w-0 text-[13px] text-slate-800" data-testid="studio-range-picker">
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-sm">正文范围</h3>
-        <span className="text-xs text-slate-500">
-          {zoning.selectedRange ? "已设置" : start === null ? "未设置" : "待选终点"}
+        <span className="text-xs text-blue-700" role="status">
+          {pending ? start === null ? "待选起点" : "待选终点"
+            : range ? `连续 ${range.endChildIdxExclusive - range.startChildIdx} 块` : "未设置"}
         </span>
       </div>
-      <p className="text-xs leading-5 text-slate-500">
-        从范文中选出需要留给新文档写作的部分。范围外内容默认保留。
-      </p>
-      <label className="block font-medium">
-        正文起点
+      {!hasRange ? (
+        <p role="alert" className="text-xs text-amber-800">没有合法的连续正文范围，请检查受保护结构、书签和已剔除内容。</p>
+      ) : null}
+      <label className="block text-xs text-slate-600">
+        起点（包含本块）
         <select
           className={controlClass}
           aria-label="正文插槽起点边界"
           value={start ?? ""}
-          onChange={(event) => zoning.setStartCut(Number(event.target.value))}
+          onChange={(event) => zoning.setStartChild(Number(event.target.value))}
         >
           <option disabled value="">选择起始段落或表格</option>
-          {options(true)}
+          {options.map(({ childIdx, label, before }) => (
+            <option key={childIdx} value={childIdx} disabled={!before.allowed} title={before.disabledReason}>
+              {label}{!before.allowed ? `（${before.disabledReason ?? "受保护"}）` : ""}
+            </option>
+          ))}
         </select>
       </label>
-      {start !== null ? (
-        <label className="block font-medium">
-          正文终点
-          <select
-            className={controlClass}
-            aria-label="正文插槽终点边界"
-            value={end ?? ""}
-            onChange={(event) => zoning.setEndCut(Number(event.target.value))}
-          >
-            <option disabled value="">选择结束段落或表格</option>
-            {options(false)}
-          </select>
-        </label>
-      ) : null}
+      <label className="block text-xs text-slate-600">
+        终点（包含本块）
+        <select
+          className={controlClass}
+          aria-label="正文插槽终点边界"
+          value={end ?? ""}
+          onChange={(event) => zoning.setEndChild(Number(event.target.value) - 1)}
+        >
+          <option disabled value="">选择结束段落或表格</option>
+          {options.map(({ childIdx, label, after }) => (
+            <option key={childIdx} value={childIdx + 1} disabled={!after.allowed} title={after.disabledReason}>
+              {label}{!after.allowed ? `（${after.disabledReason ?? "受保护"}）` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-xs leading-5 text-slate-500">
+        {range && pending
+          ? `原范围为第 ${range.startChildIdx + 1}–${range.endChildIdxExclusive} 块，选完两端后再替换。`
+          : "新建文档时，这段范文将被清空。范围外内容默认保留。"}
+      </p>
       {zoning.boundaryNotice || zoning.sectionWarning ? (
         <p role="status" className="text-xs text-amber-800">
           {zoning.boundaryNotice ?? zoning.sectionWarning}
         </p>
+      ) : null}
+      {range || pending ? (
+        <div className="flex gap-2 justify-between text-xs text-blue-700">
+          {range && (
+            <button type="button" onClick={() => zoning.selectChild(range.startChildIdx)} className="cursor-pointer">
+              定位正文
+            </button>
+          )}
+          <button type="button" data-testid="studio-clear-range" onClick={zoning.clearRange} className="ml-auto cursor-pointer">
+            取消正文范围
+          </button>
+        </div>
       ) : null}
     </section>
   );

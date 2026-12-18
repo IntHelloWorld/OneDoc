@@ -2,6 +2,7 @@ import { ListTree, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { HeaderFooterConfig } from "../../types/style";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
+import { containsChild, describeIllegalCut } from "./studioRangeRules";
 import { expandSelectedClipSegmentIds } from "./studioTrackModel";
 import {
   STATIC_TOC_WARNING_MSG,
@@ -24,6 +25,8 @@ function resolveFocusedSegment(
   activeSegment: StudioActiveSegment | null
 ): ZoningSegment | null {
   if (!zoning || zoning.segments.length === 0) return null;
+  const childIdx = zoning.selectedChildIdx;
+  if (childIdx !== null) return zoning.segments.find(s => containsChild(s.range, childIdx)) ?? null;
   const primaryId = zoning.primarySelectedClipId ?? activeSegment?.id;
   if (primaryId) {
     const exact = zoning.segments.find((s) => s.id === primaryId);
@@ -54,7 +57,7 @@ export function StudioSegmentFocusCard({
   markedFieldCount,
   onEditHeaderFooter,
 }: StudioSegmentFocusCardProps) {
-  const focusedSeg = resolveFocusedSegment(zoning, activeSegment);
+  const focusedSeg = focusedHeaderSection ? null : resolveFocusedSegment(zoning, activeSegment);
 
   if (!activeSegment && !focusedSeg && !focusedHeaderSection) {
     return null;
@@ -67,9 +70,15 @@ export function StudioSegmentFocusCard({
   })();
 
   const selectedCount = zoning?.selectedClipIds.length ?? 0;
+  const child = !focusedHeaderSection && zoning?.selectedChildIdx != null
+    ? zoning.report?.children[zoning.selectedChildIdx] : undefined;
 
   const handleSetZone = (targetState: StudioZoneKind) => {
     if (!zoning) return;
+    if (child) {
+      zoning.setChildZoneState(child.childIdx, targetState);
+      return;
+    }
     const targetIds = resolveTargetSegmentIds(zoning, focusedSeg);
     if (targetIds.length === 0) return;
 
@@ -101,12 +110,14 @@ export function StudioSegmentFocusCard({
                 ? `${focusedHeaderSection.label} 页眉与页脚`
                 : selectedCount > 1
                   ? `已多选 ${selectedCount} 个结构片段`
+                  : child ? child.previewText || `第 ${child.childIdx + 1} 块`
                   : activeSegment?.label ?? focusedSeg?.title ?? "当前片段"}
             </span>
           </div>
           <div className="text-[11px] text-[#64748B]">
             {focusedHeaderSection
               ? focusedHeaderSection.statusLabel
+              : child ? `第 ${child.sectionIndex} 节  第 ${child.childIdx + 1} 块  ${child.kind === "table" ? "表格" : child.kind === "paragraph" ? "段落" : "结构块"}`
               : activeSegment?.startPage
                 ? activeSegment.endPage &&
                   activeSegment.endPage > activeSegment.startPage
@@ -161,6 +172,7 @@ export function StudioSegmentFocusCard({
             ).map((opt) => (
               <button
                 key={opt.id}
+                data-testid={child && opt.id === "excluded" ? "studio-child-exclude" : undefined}
                 type="button"
                 aria-pressed={focusedZoneState === opt.id}
                 onClick={() => handleSetZone(opt.id)}
@@ -175,6 +187,27 @@ export function StudioSegmentFocusCard({
             ))}
           </div>
 
+          {child && !zoning.styleOnly ? (
+            <div data-testid="studio-focused-child" data-child-idx={child.childIdx} className="space-y-2 text-xs">
+              {child.kind === "table" ? <p>划区整张表格生效，嵌套表格与单元格不能单独划分。</p> : null}
+              {!child.anchorBlockId ? <p>此块没有独立的 PDF 定位点，请按文档结构选择。</p> : null}
+              {child.fieldKeys?.length ? <p>涉及填写项 {child.fieldKeys.join("、")}</p> : null}
+              {[child.childIdx, child.childIdx + 1].map(cut => zoning.report?.cutBoundaries[cut]?.allowed
+                ? null : <p key={cut} className="text-amber-800">{describeIllegalCut(zoning.report!, cut)}</p>)}
+              {focusedZoneState !== "excluded" ? (
+                <div className="grid grid-cols-2 gap-2 text-slate-700">
+                  <button type="button" className="py-1.5 border border-slate-200 rounded-md" data-testid="studio-child-start"
+                    onClick={() => zoning.setStartChild(child.childIdx)}>设为起点</button>
+                  <button type="button" className="py-1.5 border border-slate-200 rounded-md" data-testid="studio-child-end"
+                    onClick={() => zoning.setEndChild(child.childIdx)}>设为终点</button>
+                  <button type="button" className="col-span-2 text-blue-700" data-testid="studio-child-only"
+                    onClick={() => zoning.applyRange({ startChildIdx: child.childIdx, endChildIdxExclusive: child.childIdx + 1 })}>
+                    仅用此块作正文
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {focusedSeg.containsToc && !zoning.styleOnly ? (
             <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] p-2 space-y-1.5 text-[10.5px]">
               <div className="text-[#92400E] leading-snug">
@@ -213,9 +246,9 @@ export function StudioSegmentFocusCard({
             {focusedZoneState === "excluded" && !zoning.styleOnly ? (
               <button
                 type="button"
-                data-testid="studio-inspector-restore-btn"
+                data-testid={child ? "studio-child-restore" : "studio-inspector-restore-btn"}
                 onClick={() =>
-                  zoning.restoreClip(resolveTargetSegmentIds(zoning, focusedSeg))
+                  child ? zoning.setChildZoneState(child.childIdx, "fixed") : zoning.restoreClip(resolveTargetSegmentIds(zoning, focusedSeg))
                 }
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] text-[11px] font-medium hover:bg-[#DBEAFE] cursor-pointer"
               >

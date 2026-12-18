@@ -217,4 +217,21 @@ describe("layoutMap PureLib (E03-T01)", () => {
       interpolated: false,
     });
   });
+
+  it("marks page-only, out-of-page and conflicting external positions as estimates", async () => {
+    const doc: PdfDocumentLike = {
+      numPages: 2,
+      getOutline: async () => [{ title: "odp2", dest: [0, { name: "FitH" }, 700] }],
+      getDestinations: async () => ({
+        odp0: [0, { name: "Fit" }],
+        odp1: [0, { name: "FitH" }, -10],
+        odp2: [0, { name: "FitH" }, 500],
+        odp3: [1, { name: "XYZ" }, 0, 500, null],
+        odp4: [0, { name: "FitH" }, 400],
+      }),
+      getPage: async (page) => page === 1 ? { view: [0, 0, 600, 800] } : {},
+    };
+    const { anchors } = await extractLayoutMap(doc, { mode: "external" });
+    expect(anchors.map((a) => a.interpolated)).toEqual([true, true, true, true, false]);
+  });
 });

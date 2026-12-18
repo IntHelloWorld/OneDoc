@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioChildren } from "./helpers/studioChildren";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
@@ -8,7 +9,8 @@ import type {
   DocxBodyStructureReport,
 } from "../../../types/studioCompare";
 import { useStudioAttachExemplar, type UseStudioAttachExemplarParams } from "../useStudioAttachExemplar";
-import { useStudioZoning } from "../useStudioZoning";
+import { hasLegalRange, partitionError } from "../studioRangeRules";
+import { useStudioZoning, type ZoningChange } from "../useStudioZoning";
 
 const api = vi.hoisted(() => ({
   isTauriRuntime: () => true,
@@ -21,6 +23,7 @@ vi.mock("../../../lib/tauri", () => api);
 function structure(title: string): DocxBodyStructureReport {
   return {
     totalTopLevelChildren: 5,
+    children: studioChildren([title, "引言", "样例一", "样例二", "尾注"]),
     existingSlotChildIndices: [],
     groups: [{
       groupId: "g1", title, kind: "heading_section", headingLevel: 1, previewText: title,
@@ -85,7 +88,7 @@ describe("Manual Studio intake", () => {
 
     act(() => {
       result.current.selectClip("g1");
-      expect(result.current.setEndCut(4).ok).toBe(false);
+      expect(result.current.setEndCut(0).ok).toBe(false);
       expect(result.current.setStartCut(3).ok).toBe(false);
       expect(result.current.setStartCut(1).ok).toBe(true);
     });
@@ -109,6 +112,97 @@ describe("Manual Studio intake", () => {
     });
     expect(result.current.primarySelectedClipId).toBeNull();
     expect(result.current.boundaryNotice).toBeNull();
+  });
+
+  it("supports end-first inclusive selection and whole-body replacement without erasing exclusions", async () => {
+    const { result } = renderHook(() => useStudioZoning("example.docx"));
+    await waitFor(() => expect(result.current.report).toBeTruthy());
+    act(() => { result.current.setEndChild(1); });
+    expect(result.current.pendingEnd).toBe(2);
+    expect(result.current.zoneSelection).toBeUndefined();
+    act(() => { expect(result.current.setStartChild(4).ok).toBe(false); });
+    expect(result.current.pendingEnd).toBe(2);
+    act(() => { result.current.setStartChild(1); });
+    expect(result.current.selectedRange).toEqual({ startChildIdx: 1, endChildIdxExclusive: 2 });
+    act(() => { result.current.setChildZoneState(4, "excluded"); });
+    const last = result.current.snapshot;
+    act(() => { expect(result.current.setEndChild(4).ok).toBe(false); });
+    expect(result.current.snapshot).toBe(last);
+    act(() => { result.current.clearRange(); });
+    expect(result.current.zoneSelection).toBeUndefined();
+    expect(result.current.excludedRanges).toEqual([{ startChildIdx: 4, endChildIdxExclusive: 5 }]);
+    act(() => {
+      result.current.setChildZoneState(4, "fixed");
+      result.current.setStartChild(0);
+      result.current.setEndChild(4);
+    });
+    expect(result.current.selectedRange).toEqual({ startChildIdx: 0, endChildIdxExclusive: 5 });
+    expect(result.current.excludedRanges).toEqual([]);
+  });
+
+  it("defers disjoint replacement and field loss until confirmation, rejecting stale commits", async () => {
+    const facts = structure("Chapter");
+    facts.children[4].fieldKeys = ["dept", "dept"];
+    api.inspectDocxBodyStructure.mockResolvedValue(facts);
+    const changes: ZoningChange[] = [];
+    const { result } = renderHook(() => useStudioZoning("example.docx", {
+      beforeChange: change => { changes.push(change); return !change.disjoint; },
+    }));
+    await waitFor(() => expect(result.current.report).toBeTruthy());
+    act(() => { result.current.applyRange({ startChildIdx: 0, endChildIdxExclusive: 1 }); });
+    const previous = result.current.snapshot;
+    act(() => { result.current.setStartChild(4); });
+    expect(changes).toHaveLength(1);
+    act(() => { expect(result.current.setEndChild(4).pending).toBe(true); });
+    expect(result.current.snapshot).toBe(previous);
+    expect(changes[1]).toMatchObject({ disjoint: true, affectedFieldKeys: ["dept"] });
+    act(() => { expect(changes[1].commit()).toBe(true); });
+    expect(changes[1].commit()).toBe(false);
+    expect(result.current.selectedRange).toEqual({ startChildIdx: 4, endChildIdxExclusive: 5 });
+    act(() => { result.current.applyRange({ startChildIdx: 0, endChildIdxExclusive: 1 }); });
+    act(() => result.current.restoreSnapshot(previous));
+    expect(changes[2].commit()).toBe(false);
+  });
+
+  it("protects original slots and references from retained TOC and header stories", async () => {
+    const facts = structure("Chapter");
+    facts.children[0].containsToc = true;
+    facts.existingSlotChildIndices = [1];
+    facts.bookmarkLinks = [
+      { name: "chapter", sourceChildIdx: 0, targetChildIdx: 1 },
+      { name: "header", targetChildIdx: 4 },
+    ];
+    api.inspectDocxBodyStructure.mockResolvedValue(facts);
+    const { result } = renderHook(() => useStudioZoning("example.docx"));
+    await waitFor(() => expect(result.current.report).toBeTruthy());
+    const initial = result.current.snapshot;
+    act(() => {
+      expect(result.current.applyRange({ startChildIdx: 0, endChildIdxExclusive: 1 }).reason).toContain("原有正文插槽");
+      expect(result.current.applyRange({ startChildIdx: 1, endChildIdxExclusive: 2 }).reason).toContain("目录");
+      expect(result.current.setChildZoneState(4, "excluded").reason).toContain("页眉或页脚");
+      expect(result.current.applyRange({ startChildIdx: 0, endChildIdxExclusive: 5 }).reason).toContain("header");
+    });
+    expect(result.current.snapshot).toBe(initial);
+    act(() => { expect(result.current.applyRange({ startChildIdx: 0, endChildIdxExclusive: 2 }).ok).toBe(true); });
+  });
+
+  it("recognizes legal multi-block reference cycles and reports when every body is protected", () => {
+    const report = structure("Chapter");
+    report.bookmarkLinks = [
+      { name: "first", sourceChildIdx: 1, targetChildIdx: 0 },
+      { name: "second", sourceChildIdx: 0, targetChildIdx: 1 },
+      { name: "retained", targetChildIdx: 2 },
+      { name: "last", targetChildIdx: 4 },
+    ];
+    expect(hasLegalRange(report, [])).toBe(true);
+    expect(hasLegalRange(report, [{ startChildIdx: 0, endChildIdxExclusive: 2 }])).toBe(false);
+    report.existingSlotChildIndices = [3];
+    expect(hasLegalRange(report, [])).toBe(false);
+    report.cutBoundaries[3].allowed = true;
+    expect(hasLegalRange(report, [])).toBe(true);
+    report.bookmarkLinks.push({ name: "conditional", sourcePart: "word/header2.xml", targetChildIdx: 3 });
+    expect(hasLegalRange(report, [])).toBe(true);
+    expect(partitionError(report, { startChildIdx: 3, endChildIdxExclusive: 4 }, [])).toBeUndefined();
   });
 
   it("isolates new bases even on the same source and rejects late inspection after reset", async () => {
