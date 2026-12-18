@@ -34,16 +34,17 @@ Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Use one date span in a fixed paragraph or table to trace the selected source offsets through draft rewrite, re-zoning and undo.
-- **Decisions** — Bind only explicit, verified source occurrences. Keep field edits reversible and scoped to the draft.
+- **Claimant / Session** — `Codex / E13 reversible field drafts`
+- **Claimed At** — `2026-12-18T14:47:58.388Z`
+- **Branch / Base SHA / Worktree** — `task/E13-T07-field-editor` / `ff0376e` / OneDoc-E13-Studio
+- **Modified / Uncommitted** — 75 code, test and SSOT files staged in the task worktree at tree `9c4c06c9cac4696aa24d4031a8789049bc6e01e6`. No task code commit or push. Verified local backup and resume notes in `.agent-acceptance/2026-12-18-E13-T07/` (`T07-checkpoint.patch`, `T07-manifest.txt`, `resume.md`).
+- **Last Green Command** — `npm run test:sidecar` after type checking and 521 frontend tests. All 33 Sidecar tests and the RPC smoke passed. Targeted Rust tests and Clippy passed separately.
+- **Blocker** — Paused at the user's request after `npm run verify` stopped during `test:integration`. The harness emits duplicate `openStudioDraftSession` exports for the TypeScript overloads. 36 of 53 passed, 17 failed. See `verify-branch.log` in the local evidence directory.
+- **Next First Action** — Resume the staged worktree without applying its backup again. Check `tests/integration/helpers/agentEngineHarness.mjs:93-99` and `src/lib/tauri/studioApi.ts`. Generate one stub per name, rerun integration and the full gate, rebase onto main and obtain independent final review before landing.
+- **Decisions** — Use complete field plans on immutable Word and library sessions with separate field and disk revisions. Hold inactive locations locally until their identities can be verified. Keep T08 pending.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T07 from design 08 and the manual authoring brief.
 - `2026-12-18` — Joined field editing and field transactions under a single reversible user operation.
+- `2026-12-18` — Paused after the verification run. Desktop checks covered seven source copies, partial dates, key reuse and unlinking, undo, exclusions, a 21-space run, empty merged cell, repeated rows, shared headers and locked footers. Audit, preview and discard left the saved library byte-identical. Recorded 79 PNGs and 2392 transition frames with no unexpected console or IPC errors. See `.agent-acceptance/2026-12-18-E13-T07/report.md`. Integration and final review remain open.
