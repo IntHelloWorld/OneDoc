@@ -52,7 +52,7 @@
 
 ### 2.2 `src/components/` Module Topology
 
-In the editable preview, `BlockInlineEditor` uses `HeadingRunTools` for an `.od` heading. Select title text and apply bold, italic or underline with the toolbar or `Ctrl+B`, `Ctrl+I` or `Ctrl+U`. The draft displays the styled result before commit. Generated numbers stay outside the editable text. Source editing and the preview share the same run representation.
+In the editable preview, `BlockInlineEditor` uses `InlineRunTools` for an `.od` heading or ordinary paragraph. Select literal text and toggle superscript, bold, italic or underline. Keyboard shortcuts include `Ctrl+B`, `Ctrl+I` and `Ctrl+U`. The draft displays the styled result before commit. Generated numbers stay outside the editable text. A paragraph can switch to Markdown when parsing it back preserves the original runs. Equations retain their separate controls. Plain text files keep literal characters, with no inline formatting controls or mark shortcuts.
 
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |

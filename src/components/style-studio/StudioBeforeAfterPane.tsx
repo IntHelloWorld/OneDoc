@@ -1,7 +1,7 @@
 import { StudioPreviewControls, type StudioPreviewChoice } from "./StudioPreviewControls";
 import { formatEngineDisplayName } from "../../lib/renderDisplay";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { DocBlock, DocDocument } from "../../types/document";
+import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { headingLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
@@ -31,6 +31,18 @@ export interface StudioBeforeAfterPaneProps {
   initialAnchorBlockId?: string | null;
   highlightedBlockId?: string | null;
   microSampleBlockIds?: readonly string[];
+}
+
+function renderHtmlRuns(runs: TextRun[]) {
+  return runs.map((run, index) => (
+    <span key={index} style={{
+      fontWeight: run.bold ? 700 : undefined,
+      fontStyle: run.italic ? "italic" : undefined,
+      textDecoration: run.underline ? "underline" : undefined,
+      fontFamily: run.code ? "monospace" : undefined,
+      color: run.color,
+    }}>{run.superscript ? <sup>{run.text}</sup> : run.text}</span>
+  ));
 }
 
 function renderHtmlBlockPreview(
@@ -117,15 +129,7 @@ function renderHtmlBlockPreview(
           }}
         >
           {prefix}
-          {block.runs ? headingRunsForDisplay(block, bodyText).map((run, index) => (
-            <span key={index} style={{
-              fontWeight: run.bold ? 700 : undefined,
-              fontStyle: run.italic ? "italic" : undefined,
-              textDecoration: run.underline ? "underline" : undefined,
-              fontFamily: run.code ? "monospace" : undefined,
-              color: run.color,
-            }}>{run.text}</span>
-          )) : bodyText}
+          {block.runs ? renderHtmlRuns(headingRunsForDisplay(block, bodyText)) : bodyText}
         </div>
       );
     }
@@ -139,7 +143,7 @@ function renderHtmlBlockPreview(
             color: body.color,
           }}
         >
-          {block.runs.map((run) => run.text).join("")}
+          {renderHtmlRuns(block.runs)}
         </p>
       );
     case "list":
@@ -154,7 +158,7 @@ function renderHtmlBlockPreview(
         >
           {block.items.map((item, idx) => (
             <li key={`${block.id}_${idx}`}>
-              {item.map((run) => run.text).join("")}
+              {renderHtmlRuns(item)}
             </li>
           ))}
         </ul>
@@ -190,7 +194,7 @@ function renderHtmlBlockPreview(
                       color: style.table.headerTextColor,
                     }}
                   >
-                    {header}
+                    {block.headerRuns?.[idx]?.length ? renderHtmlRuns(block.headerRuns[idx]) : header}
                   </th>
                 ))}
               </tr>
@@ -203,7 +207,7 @@ function renderHtmlBlockPreview(
                       key={`${block.id}_c_${rIdx}_${cIdx}`}
                       className="border border-slate-200 px-2 py-1 text-slate-700"
                     >
-                      {cell}
+                      {block.rowRuns?.[rIdx]?.[cIdx]?.length ? renderHtmlRuns(block.rowRuns[rIdx][cIdx]) : cell}
                     </td>
                   ))}
                 </tr>

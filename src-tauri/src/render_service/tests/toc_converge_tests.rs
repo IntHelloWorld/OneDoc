@@ -32,6 +32,7 @@ fn run(text: &str) -> Vec<TextRun> {
         bold: None,
         italic: None,
         underline: None,
+        superscript: None,
         code: None,
         color: None,
     }]

@@ -626,3 +626,27 @@ fn heading_runs_are_clipped_around_the_prefix_and_whitespace_on_import() {
     assert_eq!(italic.len(), 1);
     assert_eq!(italic[0].italic, Some(true));
 }
+
+#[test]
+fn superscript_ignores_previous_properties_in_tracked_formatting() {
+    let tmp = TempTestDir::new("current_superscript");
+    let path = tmp.path().join("current.docx");
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:rPr><w:vertAlign w:val="baseline"/><w:rPrChange w:id="1">
+    <w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:rPrChange></w:rPr><w:t>Standard text m</w:t></w:r>
+    <w:r><w:rPr><w:vertAlign w:val="superscript"/><w:rPrChange w:id="2">
+    <w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:rPrChange></w:rPr><w:t>2</w:t></w:r>
+    <w:r><w:t>rest</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
+    write_synthetic_docx(&path, &[("word/document.xml", xml)]);
+    let doc =
+        import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None).unwrap();
+    let DocBlock::Paragraph { runs, .. } = &doc.blocks[0] else {
+        panic!("expected paragraph")
+    };
+    assert_eq!(
+        runs.iter()
+            .map(|r| (r.text.as_str(), r.superscript))
+            .collect::<Vec<_>>(),
+        [("Standard text m", None), ("2", Some(true)), ("rest", None)]
+    );
+}

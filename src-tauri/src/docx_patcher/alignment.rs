@@ -253,33 +253,48 @@ pub(super) enum AlignedBlock {
 // Text alignment alone cannot distinguish a literal from native math, or two
 // expressions with different run boundaries. IDs may change on re-import.
 #[derive(PartialEq)]
-enum EquationBlock<'a> {
+enum MarkedBlock<'a> {
     Paragraph(&'a [TextRun], Option<bool>, Option<&'a str>),
     List(&'a [Vec<TextRun>], bool),
+    Table(Option<&'a [Vec<TextRun>]>, Option<&'a [Vec<Vec<TextRun>>]>),
 }
 
-fn equation_block(block: &DocBlock) -> Option<EquationBlock<'_>> {
+fn marked_block(block: &DocBlock, marked: fn(&TextRun) -> bool) -> Option<MarkedBlock<'_>> {
     match block {
         DocBlock::Paragraph {
             runs,
             indent,
             align,
             ..
-        } => runs
-            .iter()
-            .any(|run| run.math.is_some())
-            .then_some(EquationBlock::Paragraph(runs, *indent, align.as_deref())),
+        } => runs.iter().any(marked).then_some(MarkedBlock::Paragraph(
+            runs,
+            *indent,
+            align.as_deref(),
+        )),
         DocBlock::List { items, ordered, .. } => items
             .iter()
             .flatten()
-            .any(|run| run.math.is_some())
-            .then_some(EquationBlock::List(items, *ordered)),
+            .any(marked)
+            .then_some(MarkedBlock::List(items, *ordered)),
+        DocBlock::Table {
+            header_runs,
+            row_runs,
+            ..
+        } => header_runs
+            .iter()
+            .flatten()
+            .chain(row_runs.iter().flatten().flatten())
+            .flatten()
+            .any(marked)
+            .then_some(MarkedBlock::Table(
+                header_runs.as_deref(),
+                row_runs.as_deref(),
+            )),
         DocBlock::Title { .. }
         | DocBlock::Subtitle { .. }
         | DocBlock::Heading { .. }
         | DocBlock::Quote { .. }
         | DocBlock::CodeBlock { .. }
-        | DocBlock::Table { .. }
         | DocBlock::Divider { .. }
         | DocBlock::PageBreak { .. }
         | DocBlock::Image { .. }
@@ -318,8 +333,16 @@ pub(super) fn validate_tracked_run_edits(
                 index + 1
             ));
         }
-        let old_math = before.and_then(equation_block);
-        let new_math = after.and_then(equation_block);
+        let old_raised = before.and_then(|b| marked_block(b, |run| run.superscript == Some(true)));
+        let new_raised = after.and_then(|b| marked_block(b, |run| run.superscript == Some(true)));
+        if old_raised != new_raised || (old_raised.is_some() && modified) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个内容块涉及上标变动。请改用普通 DOCX 导出以保留格式。",
+                index + 1
+            ));
+        }
+        let old_math = before.and_then(|b| marked_block(b, |run| run.math.is_some()));
+        let new_math = after.and_then(|b| marked_block(b, |run| run.math.is_some()));
         if old_math != new_math || (old_math.is_some() && modified) {
             return Err(format!(
                 "无法导出红线修订：{side}第 {} 个内容块涉及含行内公式的段落或列表变动。为保留公式，请改用普通 DOCX 导出。",

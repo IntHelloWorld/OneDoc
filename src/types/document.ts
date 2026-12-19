@@ -11,6 +11,8 @@ export interface TextRun {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  /** Raised ordinary text. Omit the mark to restore the baseline. */
+  superscript?: true;
   code?: boolean;
   color?: string;
 }

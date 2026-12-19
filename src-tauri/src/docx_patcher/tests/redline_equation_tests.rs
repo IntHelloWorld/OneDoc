@@ -143,3 +143,42 @@ fn unchanged_equations_survive_other_revisions_in_original_order_even_when_ids_c
     assert!(xml[root..fraction].contains("<w:ins "));
     assert!(xml[root..fraction].contains("<w:del "));
 }
+
+#[test]
+fn superscript_only_change_blocks_lossy_tracked_output_before_writing() {
+    let dir = TempTestDir::new("redline_superscript");
+    let out = dir.path().join("changes.docx");
+    let plain = || paragraph("p", vec![TextRun::plain("m2")]);
+    let mut digit = TextRun::plain("2");
+    digit.superscript = Some(true);
+    let raised = || paragraph("p", vec![TextRun::plain("m"), digit.clone()]);
+    for (before, after) in [(plain(), raised()), (raised(), plain())] {
+        assert!(export(&out, vec![before], vec![after])
+            .unwrap_err()
+            .contains("上标"));
+        assert!(!out.exists());
+    }
+    export(&out, vec![raised()], vec![raised()]).unwrap();
+}
+
+#[test]
+fn superscript_move_between_identical_header_and_body_text_is_tracked() {
+    let dir = TempTestDir::new("redline_superscript_cell");
+    let out = dir.path().join("changes.docx");
+    let mut digit = TextRun::plain("2");
+    digit.superscript = Some(true);
+    let table = |header: bool| DocBlock::Table {
+        id: "table".into(),
+        caption: None,
+        headers: vec!["2".into()],
+        rows: vec![vec!["2".into()]],
+        col_aligns: None,
+        col_widths: None,
+        header_runs: header.then(|| vec![vec![digit.clone()]]),
+        row_runs: (!header).then(|| vec![vec![vec![digit.clone()]]]),
+    };
+    assert!(export(&out, vec![table(true)], vec![table(false)])
+        .unwrap_err()
+        .contains("上标"));
+    assert!(!out.exists());
+}

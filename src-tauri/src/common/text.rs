@@ -27,6 +27,7 @@ pub fn has_rich_runs(runs: &[TextRun]) -> bool {
                 || r.bold == Some(true)
                 || r.italic == Some(true)
                 || r.underline == Some(true)
+                || r.superscript == Some(true)
                 || r.code == Some(true)
                 || r.color.is_some()
         })

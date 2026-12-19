@@ -96,6 +96,8 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 Inline heading tags format the title separately from `<num>`. The manual-prefix repair adjusts the affected runs and keeps the remaining formatting. A formatting-only change remains reviewable even when the outline text matches.
 
+Use `<sup>` for raised text in an ordinary inline sequence. For example, `m<sup>2</sup>` contains two editable characters. Use the equation syntax for a mathematical expression. Keep the two elements separate.
+
 Both `od_write` and `od_edit` check the complete normalized proposal against the current effective style before applying a first draft or publishing a diff. Each `layoutRef` must identify a layout defined for the heading's level. A missing or mismatched layout returns `isError: true` with the current `docRevision` and leaves the document, fields, title, history and any previous proposal intact. To inherit the template's formatting, omit `layoutRef`.
 
 ---

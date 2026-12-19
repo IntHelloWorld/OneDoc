@@ -86,6 +86,7 @@ pub(super) struct InlineRunBuilder {
     bold: usize,
     italic: usize,
     underline: usize,
+    superscript: usize,
     code: usize,
     colors: Vec<Option<String>>,
     runs: Vec<TextRun>,
@@ -96,6 +97,7 @@ impl InlineRunBuilder {
         self.bold = 0;
         self.italic = 0;
         self.underline = 0;
+        self.superscript = 0;
         self.code = 0;
         self.colors.clear();
         self.runs.clear();
@@ -117,6 +119,11 @@ impl InlineRunBuilder {
         let bold = if self.bold > 0 { Some(true) } else { None };
         let italic = if self.italic > 0 { Some(true) } else { None };
         let underline = if self.underline > 0 { Some(true) } else { None };
+        let superscript = if self.superscript > 0 {
+            Some(true)
+        } else {
+            None
+        };
         let code = if self.code > 0 { Some(true) } else { None };
         let color = self.current_color();
 
@@ -125,6 +132,7 @@ impl InlineRunBuilder {
                 && last.bold == bold
                 && last.italic == italic
                 && last.underline == underline
+                && last.superscript == superscript
                 && last.code == code
                 && last.color == color
             {
@@ -138,6 +146,7 @@ impl InlineRunBuilder {
             bold,
             italic,
             underline,
+            superscript,
             code,
             color,
         });
@@ -153,6 +162,7 @@ impl InlineRunBuilder {
             "b" | "strong" => self.bold += 1,
             "i" | "em" => self.italic += 1,
             "u" => self.underline += 1,
+            "sup" => self.superscript += 1,
             "code" => self.code += 1,
             "span" => {
                 let col = match attrs.get("color") {
@@ -184,6 +194,7 @@ impl InlineRunBuilder {
             "b" | "strong" => self.bold = self.bold.saturating_sub(1),
             "i" | "em" => self.italic = self.italic.saturating_sub(1),
             "u" => self.underline = self.underline.saturating_sub(1),
+            "sup" => self.superscript = self.superscript.saturating_sub(1),
             "code" => self.code = self.code.saturating_sub(1),
             "span" => {
                 self.colors.pop();

@@ -45,6 +45,8 @@ pub(super) struct DocParaParser {
     cur_r_bold: Option<bool>,
     cur_r_italic: Option<bool>,
     cur_r_underline: bool,
+    cur_r_superscript: bool,
+    previous_properties_depth: usize,
     cur_r_color: ExtractedColor,
     cur_image_rid: Option<String>,
     cur_image_alt: Option<String>,
@@ -100,6 +102,7 @@ impl DocParaParser {
                     } else {
                         None
                     },
+                    superscript: self.cur_r_superscript.then_some(true),
                     underline: if self.cur_r_underline {
                         Some(true)
                     } else {
@@ -128,6 +131,12 @@ impl DocParaParser {
         theme: &ThemeInfo,
         referenced_theme: &mut bool,
     ) {
+        // w:rPrChange contains the old properties, including a complete w:rPr.
+        // Do not let that subtree override the current marks or close the active run.
+        if self.previous_properties_depth > 0 || local == "rPrChange" {
+            self.previous_properties_depth += usize::from(is_start);
+            return;
+        }
         let local = local.to_string();
         match local.as_str() {
             "p" if is_start => {
@@ -241,6 +250,7 @@ impl DocParaParser {
                 self.cur_r_bold = None;
                 self.cur_r_italic = None;
                 self.cur_r_underline = false;
+                self.cur_r_superscript = false;
                 self.cur_r_color = ExtractedColor::Unset;
             }
             "rPr" if is_start && self.in_r => self.in_r_rpr = true,
@@ -265,6 +275,9 @@ impl DocParaParser {
             }
             "i" if self.in_r_rpr => {
                 self.cur_r_italic = Some(parse_on_off_attr(e));
+            }
+            "vertAlign" if self.in_r_rpr => {
+                self.cur_r_superscript = attr_val(e, "w:val").as_deref() == Some("superscript");
             }
             "u" if self.in_r_rpr => {
                 let val = attr_val(e, "w:val").unwrap_or_default();
@@ -356,6 +369,10 @@ impl DocParaParser {
         paras_in_current_section: &mut usize,
         next_para_index: &mut usize,
     ) {
+        if self.previous_properties_depth > 0 {
+            self.previous_properties_depth -= 1;
+            return;
+        }
         let local = local.to_string();
         match local.as_str() {
             "t" => self.in_t = false,

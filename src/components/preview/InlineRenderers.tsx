@@ -107,7 +107,9 @@ export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
           color: r.color || undefined,
         }}
       >
-        {renderHighlightedText(r.text, hl)}
+        {r.superscript
+          ? <sup>{renderHighlightedText(r.text, hl)}</sup>
+          : renderHighlightedText(r.text, hl)}
       </span>
     );
   });

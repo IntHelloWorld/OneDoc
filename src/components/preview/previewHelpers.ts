@@ -226,7 +226,7 @@ export type InlineEditPayload =
         runs?: TextRun[];
       };
     }
-  | { equationRows: TextRun[][] };
+  | { runRows: TextRun[][] };
 
 export function initialHeadingDraft(
   heading: HeadingBlock,
@@ -277,14 +277,14 @@ export function applyInlineEditToDocument(
   let nextTitle = doc.title;
   const nextBlocks = doc.blocks.map((item) => {
     if (item.id !== blockId) return item;
-    if ("equationRows" in payload) {
-      if (item.type === "paragraph" && payload.equationRows.length === 1) {
-        return { ...item, runs: payload.equationRows[0] };
+    if ("runRows" in payload) {
+      if (item.type === "paragraph" && payload.runRows.length === 1) {
+        return { ...item, runs: payload.runRows[0] };
       }
-      if (item.type === "list" && payload.equationRows.length === item.items.length) {
-        return { ...item, items: payload.equationRows };
+      if (item.type === "list" && payload.runRows.length === item.items.length) {
+        return { ...item, items: payload.runRows };
       }
-      throw new Error("Inline equation edit no longer matches its block");
+      throw new Error("Inline text edit no longer matches its block");
     }
     const { textDraft, imageDraft } = payload;
     if (item.type === "title") {

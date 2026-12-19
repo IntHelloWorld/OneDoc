@@ -14,10 +14,11 @@ pub(super) fn write_rpr_from_spec(
     spec: &TextStyleSpec,
     override_bold: Option<bool>,
     override_italic: Option<bool>,
-    override_underline: Option<bool>,
-    override_color: Option<&str>,
-    is_code: bool,
+    run: Option<&TextRun>,
 ) -> Result<(), String> {
+    let is_code = run.and_then(|r| r.code) == Some(true);
+    let override_color = run.and_then(|r| r.color.as_deref());
+    let override_underline = run.and_then(|r| r.underline);
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
     let font_zh = &spec.font_zh;
@@ -76,6 +77,9 @@ pub(super) fn write_rpr_from_spec(
                 ("w:fill", "F1F5F9"),
             ],
         )?;
+    }
+    if run.and_then(|r| r.superscript) == Some(true) {
+        write_empty(w, "w:vertAlign", &[("w:val", "superscript")])?;
     }
     write_empty(w, "w:lang", &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")])?;
     end_el(w, "w:rPr")
@@ -327,15 +331,7 @@ fn write_profile_ppr(
             write_empty(w, "w:outlineLvl", &[("w:val", &level.to_string())])?;
         }
         // Word uses the paragraph mark's font metrics even when the body is empty.
-        write_rpr_from_spec(
-            w,
-            spec,
-            Some(spec.bold),
-            Some(spec.italic),
-            None,
-            None,
-            false,
-        )?;
+        write_rpr_from_spec(w, spec, Some(spec.bold), Some(spec.italic), None)?;
     }
     end_el(w, "w:pPr")
 }
@@ -379,9 +375,7 @@ pub(super) fn write_profile_run(
         spec,
         run.bold.or(reset_inherited.then_some(spec.bold)),
         run.italic.or(reset_inherited.then_some(spec.italic)),
-        run.underline,
-        run.color.as_deref(),
-        run.code.unwrap_or(false),
+        Some(run),
     )?;
     write_run_text_fragments(w, &run.text)?;
     end_el(w, "w:r")
@@ -452,6 +446,7 @@ pub(super) fn write_styleref_run(
     let has_delta = run.bold.is_some()
         || run.italic.is_some()
         || run.underline == Some(true)
+        || run.superscript == Some(true)
         || run.color.as_deref().map(has_visible_color).unwrap_or(false)
         || is_code;
 
@@ -512,6 +507,9 @@ pub(super) fn write_styleref_run(
                 ],
             )?;
         }
+        if run.superscript == Some(true) {
+            write_empty(w, "w:vertAlign", &[("w:val", "superscript")])?;
+        }
         end_el(w, "w:rPr")?;
     }
     write_run_text_fragments(w, &run.text)?;
@@ -566,7 +564,7 @@ fn write_style_definition(
     write_empty(w, "w:jc", &[("w:val", map_align(&spec.align))])?;
     end_el(w, "w:pPr")?;
 
-    write_rpr_from_spec(w, spec, None, None, None, None, false)?;
+    write_rpr_from_spec(w, spec, None, None, None)?;
     end_el(w, "w:style")
 }
 
@@ -625,7 +623,7 @@ fn write_toc_style_definition(
     } else {
         None
     };
-    write_rpr_from_spec(w, &toc_spec, override_bold, None, None, None, false)?;
+    write_rpr_from_spec(w, &toc_spec, override_bold, None, None)?;
     end_el(w, "w:style")
 }
 
@@ -649,15 +647,7 @@ pub(super) fn build_styles_xml(style: &StyleProfile) -> Result<Vec<u8>, String> 
     // DocDefaults
     start_el(&mut w, "w:docDefaults", &[])?;
     start_el(&mut w, "w:rPrDefault", &[])?;
-    write_rpr_from_spec(
-        &mut w,
-        &style.typography.body,
-        None,
-        None,
-        None,
-        None,
-        false,
-    )?;
+    write_rpr_from_spec(&mut w, &style.typography.body, None, None, None)?;
     end_el(&mut w, "w:rPrDefault")?;
     start_el(&mut w, "w:pPrDefault", &[])?;
     start_el(&mut w, "w:pPr", &[])?;

@@ -12,6 +12,7 @@ fn is_styled(run: &TextRun) -> bool {
     run.bold == Some(true)
         || run.italic == Some(true)
         || run.underline == Some(true)
+        || run.superscript == Some(true)
         || run.code == Some(true)
         || run.color.is_some()
 }

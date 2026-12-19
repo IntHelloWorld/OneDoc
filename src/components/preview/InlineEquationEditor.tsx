@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { inlineMathError } from "../../lib/inlineMath";
-import { parseInlineRuns, runsToMarkdown } from "../../lib/markdown";
 import { mergeRuns } from "../../lib/odxml";
 import type { DocBlock, TextRun } from "../../types/document";
 import { renderRuns } from "./InlineRenderers";
@@ -15,15 +14,12 @@ export function equationRows(block: DocBlock): TextRun[][] | undefined {
 
 export function insertEquation(
   runs: TextRun[],
-  draft: string,
   selection?: { selectionStart: number; selectionEnd: number }
 ): TextRun[][] {
-  // Never split a Markdown delimiter or reparse untouched literal text as markup.
-  const original = runsToMarkdown(runs);
   if (!selection) {
-    const prefix = draft === original ? runs : parseInlineRuns(draft);
-    return [[...prefix, { math: "omml", text: "x^{2}" }, { text: "" }]];
+    return [[...runs, { math: "omml", text: "x^{2}" }, { text: "" }]];
   }
+  const draft = runs.map(run => run.text).join("");
   const { selectionStart: start, selectionEnd: end } = selection;
   return [[
     { text: draft.slice(0, start) },

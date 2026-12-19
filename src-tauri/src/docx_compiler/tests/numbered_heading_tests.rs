@@ -389,3 +389,39 @@ fn heading_runs_keep_manual_formats_without_repeating_the_native_number() {
     assert!(after.contains("<w:i/>"));
     assert!(after.contains(">Test 18</w:t>"));
 }
+
+#[test]
+fn superscript_resets_at_both_boundaries_in_native_profile_and_styleref_runs() {
+    use crate::models::TextRun;
+    let style = preset_modern_report();
+    let mut raised = TextRun::plain("3");
+    raised.superscript = Some(true);
+    let runs = vec![TextRun::plain("m"), raised, TextRun::plain(" volume")];
+    let doc = make_doc(
+        &style,
+        vec![DocBlock::Paragraph {
+            id: "para".into(),
+            runs: runs.clone(),
+            indent: None,
+            align: None,
+        }],
+    );
+    let template = manual_template(&style);
+    let out =
+        compile_docx_bytes_with_native_shell(&doc, &style, &template, Some("native"), None, None)
+            .unwrap();
+    let xml = read_docx_part(&out, "word/document.xml");
+    let mut writer = crate::ooxml::xml_writer::new_writer();
+    for run in &runs {
+        super::super::style_builder::write_styleref_run(&mut writer, run, 10.0).unwrap();
+    }
+    let sparse = String::from_utf8(writer.into_inner().into_inner()).unwrap();
+    for text in [&xml, &sparse] {
+        let mark = r#"<w:vertAlign w:val="superscript"/>"#;
+        assert_eq!(text.matches(mark).count(), 1, "{text}");
+        let (before, after) = text.split_once(mark).unwrap();
+        assert!(before.contains(">m</w:t>"));
+        assert!(after.split_once("</w:r>").unwrap().0.contains(">3</w:t>"));
+        assert!(after.contains("> volume</w:t>"));
+    }
+}

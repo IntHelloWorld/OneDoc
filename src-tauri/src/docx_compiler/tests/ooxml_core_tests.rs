@@ -47,6 +47,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                         bold: Some(true),
                         italic: None,
                         underline: None,
+                        superscript: None,
                         code: None,
                         color: None,
                     },

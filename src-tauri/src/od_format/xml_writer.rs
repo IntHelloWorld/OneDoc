@@ -19,6 +19,7 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
             && run.bold != Some(true)
             && run.italic != Some(true)
             && run.underline != Some(true)
+            && run.superscript != Some(true)
             && run.code != Some(true)
             && run.color.is_none()
         {
@@ -35,6 +36,9 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
         }
         if run.code == Some(true) {
             s = format!("<code>{}</code>", s);
+        }
+        if run.superscript == Some(true) {
+            s = format!("<sup>{s}</sup>");
         }
         if run.underline == Some(true) {
             s = format!("<u>{}</u>", s);

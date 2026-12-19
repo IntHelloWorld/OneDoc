@@ -32,6 +32,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                         bold: Some(true),
                         italic: Some(true),
                         underline: None,
+                        superscript: None,
                         code: None,
                         color: None,
                     });
@@ -50,6 +51,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                         bold: Some(true),
                         italic: None,
                         underline: None,
+                        superscript: None,
                         code: None,
                         color: None,
                     });
@@ -68,6 +70,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                         bold: None,
                         italic: Some(true),
                         underline: None,
+                        superscript: None,
                         code: None,
                         color: None,
                     });
@@ -86,6 +89,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                         bold: None,
                         italic: None,
                         underline: None,
+                        superscript: None,
                         code: Some(true),
                         color: None,
                     });
@@ -104,6 +108,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                         bold: None,
                         italic: None,
                         underline: Some(true),
+                        superscript: None,
                         code: None,
                         color: None,
                     });

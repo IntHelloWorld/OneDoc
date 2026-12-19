@@ -151,6 +151,8 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
       // A plain-text diff would hide styling changes. Show both rendered headings.
       return b.runs ? null : b.text;
     case "paragraph":
+      // A text diff would flatten the raised text on both sides of the proposal.
+      if (b.runs.some((run) => run.superscript)) return null;
       return b.runs.map((r) => r.text).join("");
     case "quote":
       return b.text;

@@ -419,6 +419,7 @@ mod tests {
                     bold: None,
                     italic: None,
                     underline: None,
+                    superscript: None,
                     code: None,
                     color: None,
                 }],

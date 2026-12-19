@@ -1,17 +1,16 @@
+import type { FileKind } from "../../types/workspace";
 import { useEffect, useRef, useState } from "react";
-import { Bold, Code, Italic, Sigma, Underline } from "lucide-react";
-import { withHeadingText } from "../../lib/headingRuns";
-import { applyHeadingMark, HeadingRunTools } from "./HeadingRunTools";
-import { hasAnyRunFormatting } from "../../lib/odxml";
+import { editTextRuns } from "../../lib/odxml/inlineRuns";
+import { applyRunMark, InlineRunTools } from "./InlineRunTools";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
 } from "../../lib/style";
-import type { DocBlock } from "../../types/document";
+import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { resolveHeadingLayout, type Heading } from "../../lib/style/headingLayouts";
-import { equationRows, insertEquation, InlineEquationEditor } from "./InlineEquationEditor";
+import { equationRows, InlineEquationEditor } from "./InlineEquationEditor";
 import {
   getInitialImageEditDraft,
   getInitialTextEditDraft,
@@ -23,7 +22,7 @@ import {
 
 export interface BlockInlineEditorProps {
   block: DocBlock;
-  isOdDocument: boolean;
+  fileKind: FileKind | "welcome";
   style: StyleProfile;
   headingDisplayMap: HeadingDisplayMap;
   onToggleHeadingNumbered: (blockId: string) => void;
@@ -37,21 +36,26 @@ export interface BlockInlineEditorProps {
  */
 export function BlockInlineEditor({
   block,
-  isOdDocument,
+  fileKind,
   style,
   headingDisplayMap,
   onToggleHeadingNumbered,
   onCancel,
   onCommit,
 }: BlockInlineEditorProps) {
+  const isOdDocument = fileKind === "od";
   const [equations, setEquations] = useState(() => equationRows(block));
-  const [initialDraft] = useState(() =>
-    isOdDocument && block.type === "heading"
-      ? initialHeadingDraft(block, style.numbering, headingDisplayMap)
-      : equations ? "" : getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
-  );
+  const [initialDraft] = useState<string | TextRun[]>(() => {
+    if (equations) return "";
+    if (isOdDocument && block.type === "heading") {
+      const heading = initialHeadingDraft(block, style.numbering, headingDisplayMap);
+      return heading.runs ?? [{ text: heading.text }];
+    }
+    if ((isOdDocument || fileKind === "txt") && block.type === "paragraph") return block.runs;
+    return getInitialTextEditDraft(block, style.numbering, headingDisplayMap);
+  });
   const [draft, setDraft] = useState(initialDraft);
-  const editDraft = typeof draft === "string" ? draft : draft.text;
+  const editDraft = typeof draft === "string" ? draft : draft.map(run => run.text).join("");
   const [imageDraft, setImageDraft] = useState<ImageEditDraft>(() =>
     getInitialImageEditDraft(block)
   );
@@ -77,17 +81,18 @@ export function BlockInlineEditor({
       <InlineEquationEditor
         initial={equations}
         onCancel={onCancel}
-        onSave={(rows) => onCommit(block.id, { equationRows: rows })}
+        onSave={(rows) => onCommit(block.id, { runRows: rows })}
       />
     );
   }
 
-  const insertAtSelection = block.type === "paragraph" &&
-    !hasAnyRunFormatting(block.runs) && block.runs.map((r) => r.text).join("") === editDraft;
-
   const handleCommit = () => {
     if (invalidLayout) return;
     if (typeof draft !== "string") {
+      if (block.type === "paragraph") {
+        onCommit(block.id, { runRows: [draft] });
+        return;
+      }
       onCommit(block.id, {
         textDraft: editDraft,
         imageDraft,
@@ -95,37 +100,12 @@ export function BlockInlineEditor({
           level,
           layoutRef,
           preserveText: draft === initialDraft,
-          runs: draft.runs ?? [{ text: draft.text }],
+          runs: draft,
         },
       });
       return;
     }
     onCommit(block.id, { textDraft: editDraft, imageDraft });
-  };
-
-  const wrapSelection = (
-    prefix: string,
-    suffix: string,
-    placeholder: string
-  ) => {
-    const ta = textareaRef.current;
-    if (!ta) {
-      setDraft(`${editDraft}${prefix}${placeholder}${suffix}`);
-      return;
-    }
-    const start = ta.selectionStart ?? editDraft.length;
-    const end = ta.selectionEnd ?? editDraft.length;
-    const selected = editDraft.slice(start, end);
-    const inner = selected || placeholder;
-    const nextText =
-      editDraft.slice(0, start) + prefix + inner + suffix + editDraft.slice(end);
-    setDraft(nextText);
-    const selStart = start + prefix.length;
-    const selEnd = selStart + inner.length;
-    requestAnimationFrame(() => {
-      ta.focus();
-      ta.setSelectionRange(selStart, selEnd);
-    });
   };
 
   if (block.type === "image") {
@@ -290,65 +270,14 @@ export function BlockInlineEditor({
             </div>
           );
         })()}
-      {block.type === "paragraph" && (
-        <div className="flex items-center justify-between gap-2 pb-1 border-b border-[rgba(15,23,42,0.06)]">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => wrapSelection("**", "**", "粗体文本")}
-              title="加粗 (**...**)"
-              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
-            >
-              <Bold className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-            <button
-              type="button"
-              onClick={() => wrapSelection("*", "*", "斜体文本")}
-              title="斜体 (*...*)"
-              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
-            >
-              <Italic className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-            <button
-              type="button"
-              onClick={() => wrapSelection("<u>", "</u>", "下划线文本")}
-              title="下划线 (<u>...</u>)"
-              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
-            >
-              <Underline className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-            <button
-              type="button"
-              onClick={() => wrapSelection("`", "`", "code")}
-              title="行内代码 (`...`)"
-              className="p-1 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#EEF1F5] transition-colors duration-150 cursor-pointer"
-            >
-              <Code className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-            {isOdDocument && (
-              <button
-                type="button"
-                onClick={() => setEquations(insertEquation(
-                  block.runs,
-                  editDraft,
-                  insertAtSelection && textareaRef.current ? textareaRef.current : undefined
-                ))}
-                title={insertAtSelection ? "在光标处插入公式，或将选中文字转为公式" : "在段落末尾添加公式"}
-                className="inline-flex items-center gap-1 rounded-md p-1 text-xs text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
-              >
-                <Sigma size={14} />
-                {insertAtSelection ? "插入公式" : "末尾添加公式"}
-              </button>
-            )}
-          </div>
-          <span className="text-[10.5px] text-[#94A3B8]">
-            支持无损行内 Markdown 格式
-          </span>
-        </div>
-      )}
-
-      {typeof draft !== "string" && (
-        <HeadingRunTools draft={draft} input={textareaRef} onChange={setDraft} />
+      {fileKind !== "txt" && (block.type === "paragraph" || (isOdDocument && block.type === "heading")) && (
+        <InlineRunTools
+          kind={block.type}
+          draft={draft}
+          input={textareaRef}
+          onChange={setDraft}
+          onInsertEquation={isOdDocument && block.type === "paragraph" ? setEquations : undefined}
+        />
       )}
       <textarea
         ref={textareaRef}
@@ -357,7 +286,7 @@ export function BlockInlineEditor({
           const { value, selectionStart: caret } = e.currentTarget;
           const selection = selectionBeforeInput.current;
           selectionBeforeInput.current = undefined;
-          setDraft(prev => typeof prev === "string" ? value : withHeadingText(prev, value, { caret, selection }));
+          setDraft(prev => typeof prev === "string" ? value : editTextRuns(prev, value, { caret, selection }));
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -366,24 +295,12 @@ export function BlockInlineEditor({
           } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             handleCommit();
-          } else if (typeof draft !== "string" && (e.ctrlKey || e.metaKey)) {
+          } else if (fileKind !== "txt" && (typeof draft !== "string" || block.type === "paragraph") && (e.ctrlKey || e.metaKey)) {
             const key = e.key.toLowerCase();
             if (key === "b" || key === "i" || key === "u") {
               e.preventDefault();
               const mark = key === "b" ? "bold" : key === "i" ? "italic" : "underline";
-              setDraft(applyHeadingMark(draft, e.currentTarget, mark));
-            }
-          } else if (block.type === "paragraph" && (e.ctrlKey || e.metaKey)) {
-            const k = e.key.toLowerCase();
-            if (k === "b") {
-              e.preventDefault();
-              wrapSelection("**", "**", "粗体文本");
-            } else if (k === "i") {
-              e.preventDefault();
-              wrapSelection("*", "*", "斜体文本");
-            } else if (k === "u") {
-              e.preventDefault();
-              wrapSelection("<u>", "</u>", "下划线文本");
+              setDraft(applyRunMark(draft, e.currentTarget, mark));
             }
           }
         }}

@@ -6,6 +6,7 @@ import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
+import { assertSuperscript } from "./inlineRuns";
 import {
   isDefaultImageAlign,
   isDefaultParagraphAlign,
@@ -63,6 +64,7 @@ function serializeRuns(
 
   return effectiveRuns
     .map((run) => {
+      assertSuperscript(run);
       if (run.math !== undefined) {
         if (
           !allowMath || run.math !== "omml" ||
@@ -84,6 +86,7 @@ function serializeRuns(
         }
       }
       if (run.code) inner = `<code>${inner}</code>`;
+      if (run.superscript) inner = `<sup>${inner}</sup>`;
       if (run.underline) inner = `<u>${inner}</u>`;
       if (run.italic) inner = `<i>${inner}</i>`;
       if (run.bold) inner = `<b>${inner}</b>`;

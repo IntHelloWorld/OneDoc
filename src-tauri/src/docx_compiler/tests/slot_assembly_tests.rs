@@ -82,6 +82,7 @@ pub(super) fn para_block(id: &str, text: &str) -> DocBlock {
             bold: None,
             italic: None,
             underline: None,
+            superscript: None,
             code: None,
             color: None,
         }],

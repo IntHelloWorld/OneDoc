@@ -594,7 +594,7 @@ pub(super) fn emit_toc_block(
                     write_run(w, &toc_item_spec, &title_run)?;
 
                     start_el(w, "w:r", &[])?;
-                    write_rpr_from_spec(w, &toc_item_spec, None, None, None, None, false)?;
+                    write_rpr_from_spec(w, &toc_item_spec, None, None, None)?;
                     write_empty(w, "w:tab", &[])?;
                     end_el(w, "w:r")?;
 

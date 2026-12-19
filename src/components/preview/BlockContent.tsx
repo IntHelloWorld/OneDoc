@@ -2,7 +2,7 @@ import { memo, type CSSProperties } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
 import { headingRunsForDisplay } from "../../lib/headingRuns";
-import { parseInlineRuns } from "../../lib/markdown";
+import { parseLegacyCellRuns } from "../../lib/markdown/inlineRuns";
 import {
   buildFontFamily,
   getHeadingDisplayPrefix,
@@ -254,7 +254,7 @@ function BlockContentImpl({
                     const runs =
                       block.headerRuns?.[ci] && block.headerRuns[ci].length > 0
                         ? block.headerRuns[ci]
-                        : parseInlineRuns(h);
+                        : parseLegacyCellRuns(h);
                     const align =
                       block.colAligns?.[ci] ??
                       (style.typography.tableHeader
@@ -315,7 +315,7 @@ function BlockContentImpl({
                         block.rowRuns?.[ri]?.[ci] &&
                         block.rowRuns[ri][ci].length > 0
                           ? block.rowRuns[ri][ci]
-                          : parseInlineRuns(cell);
+                          : parseLegacyCellRuns(cell);
                       const align =
                         block.colAligns?.[ci] ??
                         (style.typography.tableCell

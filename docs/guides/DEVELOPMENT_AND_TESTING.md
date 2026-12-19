@@ -66,6 +66,8 @@ tool_timeout_sec = 300
 
 For mixed-format headings, exercise the inline editor, save and reopen the document, then change the title. Check the title in generated contents, the number and first styled character, the next baseline and the full-page comparison. Include a plain control and a heading whose handwritten number crosses a formatting boundary.
 
+For raised text, select repeated digits separately, remove a mark, undo, save and reopen. Compare the first raised glyph and the following normal glyph with their Word baselines. Include an unmarked control and check that a text edit retains unrelated marks.
+
 Use [compare-word.mjs](../../scripts/compare-word.mjs) from the repository root on a Windows acceptance machine. Rendering requires Microsoft Word, Windows PowerShell 5.1 and Poppler's `pdftoppm` on the path. The portable tests under `tests/scripts/` run without those tools or any private inputs.
 
 The default inventory is `.agent-test-resources/word-templates/cases/manifest.json`. To select a different inventory use `--manifest <root>/cases/manifest.json`. Each entry in the `required` array has a unique `id`, a `path` relative to that root, a byte count `bytes` and a hexadecimal `sha256`. A full run requires exactly six distinct DOCX inputs. A focused run can use a single-entry inventory. Both modes accept only DOCX files. Keep the entire inventory and its files outside version control.

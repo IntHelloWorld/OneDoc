@@ -1,3 +1,4 @@
+import type { FileKind } from "../../types/workspace";
 import { memo } from "react";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import type { HeadingDisplayMap } from "../../lib/style";
@@ -17,7 +18,7 @@ import {
 
 export interface BlockCardProps {
   block: DocBlock;
-  isOdDocument: boolean;
+  fileKind: FileKind | "welcome";
   style: StyleProfile;
   odAssets: Record<string, string>;
   allHeadings: HeadingBlock[];
@@ -42,7 +43,7 @@ export interface BlockCardProps {
 
 function BlockCardImpl({
   block,
-  isOdDocument,
+  fileKind,
   style,
   odAssets,
   allHeadings,
@@ -64,6 +65,7 @@ function BlockCardImpl({
   onDeleteBlock,
   onJumpToHeading,
 }: BlockCardProps) {
+  const isOdDocument = fileKind === "od";
   const canInlineEdit = isEditableBlock(block);
   const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts) : undefined;
   const headingExcluded =
@@ -241,7 +243,7 @@ function BlockCardImpl({
         <BlockInlineEditor
           key={block.id}
           block={block}
-          isOdDocument={isOdDocument}
+          fileKind={fileKind}
           style={style}
           headingDisplayMap={headingDisplayMap}
           onToggleHeadingNumbered={onToggleHeadingNumbered}

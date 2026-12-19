@@ -1,5 +1,6 @@
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import { assertNever } from "../assertNever";
+import { hasAnyRunFormatting } from "../odxml/inlineRuns";
 import { parseInlineRuns, runsToMarkdown } from "./inlineRuns";
 
 function uid(prefix = "b"): string {
@@ -60,12 +61,6 @@ function parseTableAligns(sepLine: string): ("left" | "center" | "right")[] | un
 
 function escapeTableCell(md: string): string {
   return md.replace(/\|/g, "\\|");
-}
-
-function hasAnyFormatting(runs: TextRun[]): boolean {
-  return runs.some(
-    (r) => Boolean(r.bold || r.italic || r.underline || r.code || r.color)
-  );
 }
 
 function parseImageLine(
@@ -437,8 +432,8 @@ export function markdownToAst(
         row.map((runs) => runs.map((r) => r.text).join(""))
       );
 
-      const hasRichHeader = headerRuns.some((runs) => hasAnyFormatting(runs));
-      const hasRichRow = rowRuns.some((row) => row.some((runs) => hasAnyFormatting(runs)));
+      const hasRichHeader = headerRuns.some(hasAnyRunFormatting);
+      const hasRichRow = rowRuns.some((row) => row.some(hasAnyRunFormatting));
 
       let caption = pendingTableMeta?.caption
         ? String(pendingTableMeta.caption)
@@ -451,6 +446,7 @@ export function markdownToAst(
           prev.runs[0].bold &&
           !prev.runs[0].italic &&
           !prev.runs[0].code &&
+          !prev.runs[0].superscript &&
           !prev.runs[0].underline
         ) {
           if (caption && prev.runs[0].text === caption) {

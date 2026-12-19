@@ -12,13 +12,7 @@ import { hasAnyRunFormatting, mergeRuns } from "./inlineRuns";
 import { checkElementAttributes } from "./normalizer";
 import type { XmlElementNode, XmlNode } from "./xmlParser";
 
-interface ActiveInlineStyle {
-  bold?: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  code?: boolean;
-  color?: string;
-}
+type ActiveInlineStyle = Omit<TextRun, "text" | "math">;
 
 /** Extracts formatted inline `TextRun[]` from ODXML inline child nodes with warning recovery. */
 export function extractInlineRuns(
@@ -69,12 +63,12 @@ export function extractInlineRuns(
       );
       continue;
     }
-    if (tag === "u") {
+    if (tag === "u" || tag === "sup") {
       checkElementAttributes(node, warnings, blockId);
       runs.push(
         ...extractInlineRuns(node.children, warnings, blockId, {
           ...inherited,
-          underline: true,
+          [tag === "u" ? "underline" : "superscript"]: true,
         })
       );
       continue;

@@ -37,6 +37,7 @@ pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
                 bold: None,
                 italic: None,
                 underline: None,
+                superscript: None,
                 code: None,
                 color: None,
             }],

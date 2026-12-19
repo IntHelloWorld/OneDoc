@@ -64,6 +64,9 @@ fn render_runs_html(runs: &[TextRun]) -> String {
                 "<code style=\"font-family:Consolas,monospace;background:#F1F5F9;padding:1px 4px;border-radius:3px;\">{s}</code>"
             );
         }
+        if r.superscript == Some(true) {
+            s = format!("<sup>{s}</sup>");
+        }
         if r.bold == Some(true) {
             s = format!("<strong>{s}</strong>");
         }

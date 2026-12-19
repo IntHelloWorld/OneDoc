@@ -279,6 +279,7 @@ fn test_table_weighted_col_widths_aligns_and_rich_runs() {
                     bold: Some(true),
                     italic: None,
                     underline: None,
+                    superscript: None,
                     code: None,
                     color: Some("#CC0000".to_string()),
                 }],

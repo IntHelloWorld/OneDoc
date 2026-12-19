@@ -66,7 +66,7 @@ ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f
 - 根节点: \`<od-doc version="1">...</od-doc>\`
 - 文档标题: \`<od-title>标题</od-title>\`、\`<od-subtitle>副标题</od-subtitle>\`
 - 多级标题: \`<h1>标题</h1>\`~\`<h4>标题</h4>\`（免编号章节或需保留字面编号的子标题加 \`numbered="false"\`，如 \`<h3 numbered="false">（一）附表说明</h3>\`）
-- 正文段落: \`<p>正文含 <b>粗体</b> <i>斜体</i> <u>下划线</u> <code>行内代码</code> <br/></p>\`（仅在极少数需偏离模板如右对齐落款时才写 \`align="right|center|left"\`，默认对齐与缩进由模板统一控制，无需写 \`align\`）
+- 正文段落: \`<p>正文含 <b>粗体</b> <i>斜体</i> <u>下划线</u> m<sup>2</sup> <code>行内代码</code> <br/></p>\`（上标 \`<sup>\` 仅用于文字，不可与行内公式 \`<math>\` 嵌套。仅在极少数需偏离模板如右对齐落款时才写 \`align="right|center|left"\`，默认对齐与缩进由模板统一控制，无需写 \`align\`）
 - 列表: \`<ul><li>...</li></ul>\`、\`<ol><li>...</li></ol>\`
 - 引用提示框: \`<blockquote data-variant="note|warning|tip" data-title="标题">...</blockquote>\`
 - 表格: \`<table data-col-widths="1,2" data-col-aligns="left,center"><caption>表1 ...</caption><thead><tr><th>...</th></tr></thead><tbody><tr><td>...</td></tr></tbody></table>\`

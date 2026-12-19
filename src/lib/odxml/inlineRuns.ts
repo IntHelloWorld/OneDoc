@@ -1,15 +1,26 @@
 import type { TextRun } from "../../types/document";
+import { InlineMathError } from "../inlineMath";
 
-function textRunEqual(a: TextRun, b: TextRun): boolean {
-  if (a === b) return true;
+export function assertSuperscript(run: TextRun): void {
+  if (run.superscript === undefined) return;
+  if (run.superscript !== true) throw new Error("上标须为 true，取消上标请移除 superscript 属性");
+  if (run.math !== undefined) throw new InlineMathError("行内公式不能带有上标文字格式");
+}
+
+function sameRunMarks(a: TextRun, b: TextRun): boolean {
   return (
-    a.text === b.text &&
-    a.math === b.math &&
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.italic) === Boolean(b.italic) &&
     Boolean(a.underline) === Boolean(b.underline) &&
-    Boolean(a.code) === Boolean(b.code) &&
-    (a.color ?? undefined) === (b.color ?? undefined)
+    a.superscript === b.superscript &&
+    Boolean(a.code) === Boolean(b.code)
+  );
+}
+
+function textRunEqual(a: TextRun, b: TextRun): boolean {
+  return a === b || (
+    a.text === b.text && a.math === b.math &&
+    a.color === b.color && sameRunMarks(a, b)
   );
 }
 
@@ -25,6 +36,7 @@ export function runsListEqual(a: TextRun[], b: TextRun[]): boolean {
 export function mergeRuns(runs: TextRun[]): TextRun[] {
   const merged: TextRun[] = [];
   for (const r of runs) {
+    assertSuperscript(r);
     // Formula boundaries are semantic, even between two adjacent equations.
     if (r.math !== undefined) {
       merged.push({ ...r });
@@ -35,10 +47,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
     if (
       prev &&
       prev.math === undefined &&
-      Boolean(prev.bold) === Boolean(r.bold) &&
-      Boolean(prev.italic) === Boolean(r.italic) &&
-      Boolean(prev.underline) === Boolean(r.underline) &&
-      Boolean(prev.code) === Boolean(r.code) &&
+      sameRunMarks(prev, r) &&
       (prev.color ?? "") === (r.color ?? "")
     ) {
       prev.text += r.text;
@@ -47,6 +56,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
       if (r.bold) clean.bold = true;
       if (r.italic) clean.italic = true;
       if (r.underline) clean.underline = true;
+      if (r.superscript) clean.superscript = true;
       if (r.code) clean.code = true;
       if (r.color) clean.color = r.color;
       merged.push(clean);
@@ -57,7 +67,8 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
 
 export function hasAnyRunFormatting(runs: TextRun[]): boolean {
   return runs.some(
-    (r) => r.math !== undefined || r.bold || r.italic || r.underline || r.code || Boolean(r.color)
+    (r) => r.math !== undefined || r.bold || r.italic || r.underline ||
+      r.superscript || r.code || Boolean(r.color)
   );
 }
 
@@ -78,4 +89,63 @@ export function sliceTextRuns(runs: TextRun[], start: number, end: number): Text
     offset = next;
   }
   return result;
+}
+
+interface RunEdit {
+  caret: number;
+  selection?: { start: number; end: number };
+}
+
+// Repeated characters can have different styles. Prefer the actual selected range
+// or infer a single insertion/deletion from the caret after the input event.
+function editBounds(old: string, text: string, edit?: RunEdit) {
+  if (edit) {
+    const { caret, selection } = edit;
+    const suffix = text.length - caret;
+    const end = old.length - suffix;
+    const start = selection ? selection.start : Math.min(caret, end);
+    if (
+      (!selection || selection.end === end) &&
+      start >= 0 && start <= Math.min(caret, end) && suffix >= 0 &&
+      text.slice(0, start) === old.slice(0, start) &&
+      text.slice(caret) === old.slice(end)
+    ) {
+      return { start, suffix };
+    }
+  }
+
+  // Full replacements and composition updates may not match the caret.
+  const limit = Math.min(old.length, text.length);
+  let start = 0;
+  while (start < limit && old[start] === text[start]) start++;
+  let suffix = 0;
+  while (suffix < limit - start && old[old.length - suffix - 1] === text[text.length - suffix - 1]) {
+    suffix++;
+  }
+  return { start, suffix };
+}
+
+/**
+ * A plain-text edit keeps both unchanged ends. A replacement takes the first
+ * replaced character's style. Typing at a boundary continues the preceding run.
+ */
+export function editTextRuns(runs: TextRun[], text: string, edit?: RunEdit): TextRun[] {
+  const old = runs.map(run => run.text).join("");
+  if (text === old) return runs;
+  if (!text || !hasAnyRunFormatting(runs)) return [{ text }];
+
+  let { start, suffix } = editBounds(old, text, edit);
+  // Different supplementary characters may share only part of a surrogate pair.
+  if (start && /[\uD800-\uDBFF]/.test(old[start - 1])) start--;
+  if (suffix && /[\uDC00-\uDFFF]/.test(old[old.length - suffix])) suffix--;
+
+  const end = old.length - suffix;
+  const next = sliceTextRuns(runs, 0, start);
+  const insertion = text.slice(start, text.length - suffix);
+  if (insertion) {
+    const source = start === end && start > 0 ? start - 1 : start;
+    const [style] = sliceTextRuns(runs, source, source + 1);
+    next.push({ ...style, text: insertion });
+  }
+  return mergeRuns(next.concat(sliceTextRuns(runs, end, old.length)));
 }

@@ -15,10 +15,28 @@ pub struct TextRun {
     pub italic: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_superscript"
+    )]
+    pub superscript: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+fn read_superscript<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(Some(true))
+    } else {
+        Err(serde::de::Error::custom(
+            "上标必须为 true，取消时请移除属性",
+        ))
+    }
 }
 
 // Derive the field mapping once. The wire decoder also validates the relationship
@@ -36,6 +54,7 @@ impl<'de> Deserialize<'de> for TextRun {
             if run.bold.is_some()
                 || run.italic.is_some()
                 || run.underline.is_some()
+                || run.superscript.is_some()
                 || run.code.is_some()
                 || run.color.is_some()
             {
@@ -63,6 +82,7 @@ impl TextRun {
             bold: None,
             italic: None,
             underline: None,
+            superscript: None,
             code: None,
             color: None,
         }
