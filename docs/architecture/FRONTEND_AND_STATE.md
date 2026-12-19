@@ -58,6 +58,8 @@ In a native paragraph or heading, `InlineRunTools` opens `InlineTypographyEditor
 
 `TableContent` renders origin cells and omitted edge spaces. A heading row that spans the body stays in the same HTML row group. For a structured `.od` table, `TableGridEditor` retains a draft per edited origin. Confirming the edit updates the whole block in one undo step. A stale draft cannot overwrite a changed block. Search and replacement use the same coordinates and preserve untouched formatting. Snippets and proposals containing grids require a native `.od` destination.
 
+`TableLayoutsEditor` in the numbering and table panel stages a private form in a stacked `ModalDialog`. Loading a checked JSON object changes only the form. Save updates the profile once. The editor uses one-based positions, while JSON uses zero-based indexes. Existing IDs are stable. Protect references from the active document or from the template skeleton and retained snippets. The grid editor applies a named layout explicitly. Preview treats exact row heights as minimums and renders a merged cell as one box with its final bottom edge. Use Word to check separately shaded continuations and precise heights.
+
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |
 | [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PaneResizeHandle.tsx`, `PreviewZoomControl.tsx`, `StyleRoleMappingForm.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |

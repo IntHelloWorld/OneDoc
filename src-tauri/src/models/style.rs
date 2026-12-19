@@ -151,6 +151,12 @@ pub struct StyleProfile {
         deserialize_with = "super::heading_layout::deserialize_layouts"
     )]
     pub heading_layouts: Option<Vec<super::HeadingLayout>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::table_layout::deserialize_layouts"
+    )]
+    pub table_layouts: Option<Vec<super::TableLayout>>,
     pub id: String,
     pub name: String,
     pub description: String,

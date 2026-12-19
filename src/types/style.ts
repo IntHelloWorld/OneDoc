@@ -132,6 +132,54 @@ export interface HeadingLayout {
   hangingTwips?: number;
 }
 
+/** Authored lengths are twips. Border sizes are eighths of a point, with 0 for none. */
+type TableEdge = "top" | "right" | "bottom" | "left";
+export type TableMargins = Partial<Record<TableEdge, number>>;
+export interface TableBorder {
+  size: number;
+  color?: string;
+}
+export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", TableBorder>>;
+
+export interface TableCellStyle {
+  margins?: TableMargins;
+  borders?: Pick<TableBorders, TableEdge>;
+  fill?: string;
+  paragraphFill?: string;
+  verticalAlign?: "top" | "center" | "bottom";
+  align?: "left" | "center" | "right" | "justify";
+  wordWrap?: boolean;
+  autoSpaceDE?: boolean;
+  autoSpaceDN?: boolean;
+  overflowPunct?: boolean;
+}
+
+export interface TableRowStyle {
+  heightTwips?: number;
+  heightRule?: "atLeast" | "exact" | "auto";
+  cantSplit?: boolean;
+  cell?: TableCellStyle;
+}
+
+/** Rule coordinates are zero-based, including the header row and skipped columns. */
+export interface TableRowRule { row: number; style: TableRowStyle }
+export interface TableCellRule { row: number; col: number; style: TableCellStyle }
+
+export interface TableLayout {
+  id: string;
+  name: string;
+  widthTwips?: number;
+  columnTwips?: number[];
+  fixed?: boolean;
+  repeatHeader?: boolean;
+  compactAfter?: boolean;
+  margins?: TableMargins;
+  borders?: TableBorders;
+  rowDefaults?: TableRowStyle;
+  rows?: TableRowRule[];
+  cells?: TableCellRule[];
+}
+
 export interface StyleProfile {
   schemaVersion?: number;
   id: string;
@@ -145,6 +193,7 @@ export interface StyleProfile {
   numbering: HeadingNumbering;
   headingLayouts?: HeadingLayout[];
   table: TableStyleSpec;
+  tableLayouts?: TableLayout[];
 }
 
 /** Flat RFC 6901 JSON Pointer map, e.g. { "/headerFooter/headerText": "XX标书" } */

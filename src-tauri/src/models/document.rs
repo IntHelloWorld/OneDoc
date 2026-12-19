@@ -254,7 +254,7 @@ pub enum DocBlock {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "super::table_grid::present"
+            deserialize_with = "super::table_layout::present_record"
         )]
         grid: Option<Box<TableGrid>>,
     },

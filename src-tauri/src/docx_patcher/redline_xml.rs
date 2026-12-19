@@ -192,7 +192,12 @@ pub(super) fn diff_para_xml(
     };
     let old_text = extract_plain_text_from_p_xml(base_p_xml);
     let new_text = extract_plain_text_from_p_xml(prop_p_xml);
-    let rpr = extract_first_rpr_from_p(base_p_xml);
+    // A named grid formats empty cells through their paragraph mark. The first
+    // real text has its own role-specific font in the proposed paragraph.
+    let rpr = match extract_first_rpr_from_p(base_p_xml) {
+        None if old_text.is_empty() && !new_text.is_empty() => extract_first_rpr_from_p(prop_p_xml),
+        props => props,
+    };
     let mut track_count = 0usize;
     let mut meta = TrackChangeMeta {
         author,

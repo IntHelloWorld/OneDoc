@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { odXmlToBlocks } from "../../../lib/odxml";
+import { useAppStore } from "../../../store/useAppStore";
+import type { DocBlock } from "../../../types/document";
+import type { TableLayout } from "../../../types/style";
+import { PagedPreview } from "../PagedPreview";
+
+vi.mock("../../../lib/tauri/runtime", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../lib/tauri/runtime")>(),
+  isTauriRuntime: () => false,
+}));
+
+const state = useAppStore.getState;
+const initial = state();
+const layout: TableLayout = {
+  id: "compact", name: "紧凑表格", widthTwips: 1800, columnTwips: [600, 800, 400],
+  fixed: true, compactAfter: true, repeatHeader: false,
+  margins: { left: 120, top: 80 }, borders: { insideH: { size: 4 }, right: { size: 8 } },
+  rowDefaults: { heightTwips: 480, heightRule: "exact", cell: { fill: "#ffeecc", align: "center" } },
+  rows: [{ row: 1, style: { heightTwips: 0, cell: { fill: "none" } } }],
+  cells: [
+    { row: 0, col: 0, style: { verticalAlign: "center", margins: { top: 0 }, paragraphFill: "#bbccdd" } },
+    { row: 1, col: 0, style: { borders: { bottom: { size: 16 } } } },
+    { row: 1, col: 2, style: { fill: "#abcdef", paragraphFill: "#ffffff", align: "right" } },
+  ],
+};
+const layouts = [
+  layout, { id: "short", name: "单列", columnTwips: [500] },
+  { id: "weighted", name: "按比例", widthTwips: 1200 },
+];
+const table = odXmlToBlocks([
+  '<od-doc><table id="first" data-col-widths="1,2,1">',
+  '<tr><th colspan="2" rowspan="2"><p>H</p><p></p></th><th>A</th></tr>',
+  '<tr><td></td></tr><tr><td>X</td><td>Y</td><td>Z</td></tr></table></od-doc>',
+].join("")).blocks[0] as Extract<DocBlock, { type: "table" }>;
+
+function openTable(ref?: string) {
+  const second = { ...table, id: "second", grid: { ...table.grid, ...(ref && { layoutRef: ref }) } };
+  useAppStore.setState({
+    activeFileKind: "od", activeFileName: "table.od", activeFilePath: null,
+    document: { ...initial.document, blocks: [table, second] },
+    effectiveStyle: { ...initial.effectiveStyle, tableLayouts: layouts },
+    selectedBlockIds: [], pendingDiff: null,
+  });
+  const { container } = render(<PagedPreview />);
+  return container.querySelector<HTMLElement>('[data-block-id="second"]')!;
+}
+
+afterEach(() => {
+  cleanup();
+  useAppStore.setState(initial, true);
+});
+
+describe("table layout selection in the editable preview", () => {
+  it("commits a text edit and explicit layout on one grid as one reversible change", () => {
+    const card = openTable();
+    fireEvent.doubleClick(card);
+    const editor = within(card);
+    const select = editor.getByLabelText("表格版式") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.querySelector<HTMLOptionElement>('option[value="short"]')?.disabled).toBe(true);
+    const field = editor.getByLabelText("第 3 行第 1 列") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Edited" } });
+    fireEvent.change(select, { target: { value: "compact" } });
+    expect(field.value).toBe("Edited");
+    expect(state().document.blocks[1]).not.toHaveProperty("grid.layoutRef");
+    fireEvent.click(editor.getByText("完成编辑"));
+    const committed = state().document.blocks;
+    expect(committed[0]).toEqual(table);
+    expect(committed[1]).toMatchObject({
+      grid: { ...table.grid, layoutRef: "compact" }, rows: [["", "", ""], ["Edited", "Y", "Z"]],
+    });
+    expect(state().odDocXml.match(/data-layout-ref=/g)).toHaveLength(1);
+    expect(odXmlToBlocks(state().odDocXml).blocks[1]).toEqual({ ...committed[1], id: "t2" });
+    act(() => state().undo());
+    expect(state().document.blocks[1]).toEqual({ ...table, id: "second" });
+    act(() => state().redo());
+    expect(state().document.blocks).toEqual(committed);
+    fireEvent.doubleClick(card);
+    fireEvent.change(editor.getByLabelText("表格版式"), { target: { value: "" } });
+    fireEvent.click(editor.getByText("取消"));
+    expect(state().document.blocks).toEqual(committed);
+  });
+
+  it("shows narrow widths, the merged continuation edge, blank fills and inherited rows", () => {
+    const card = openTable("compact");
+    const grid = card.querySelector("table")!;
+    expect(grid.style.width).toBe("90pt");
+    expect(grid.style.marginBottom).toBe("0.05pt");
+    expect(Array.from(grid.querySelectorAll("col"), col => col.style.width)).toEqual(["30pt", "40pt", "20pt"]);
+    const rows = grid.querySelectorAll("tr");
+    expect(rows[0].style.height).toBe("24pt");
+    expect(rows[1].style.height).toBe("0pt");
+    expect(rows[2].style.height).toBe("24pt");
+    const head = rows[0].querySelector("th")!;
+    expect(head.rowSpan).toBe(2);
+    expect(head.colSpan).toBe(2);
+    expect(head.style.borderBottomWidth).toBe("2pt");
+    expect(head.style.paddingTop).toBe("0pt");
+    expect(head.style.paddingLeft).toBe("6pt");
+    expect(head.style.verticalAlign).toBe("middle");
+    expect(head.querySelectorAll("p")).toHaveLength(2);
+    expect(head.style.backgroundColor).toBe("#ffeecc");
+    expect(head.querySelector("p")!.style.backgroundColor).toBe("#bbccdd");
+    const blank = rows[1].querySelector("td")!;
+    expect(blank.querySelector("p > br")).toBeTruthy();
+    expect(blank.style.textAlign).toBe("right");
+    expect(blank.style.borderRightWidth).toBe("1pt");
+    expect(blank.style.backgroundColor).toBe("#abcdef");
+    expect(blank.querySelector("p")!.style.backgroundColor).toBe("#ffffff");
+  });
+
+  it.each(["removed", "short"])("keeps an invalid selection repairable (%s) and reuses weights", ref => {
+    const card = openTable(ref);
+    expect(screen.getByRole("alert").textContent).toContain(ref);
+    fireEvent.doubleClick(card);
+    const editor = within(card);
+    expect((editor.getByText("完成编辑") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(editor.getByLabelText("表格版式"), { key: "Enter", ctrlKey: true });
+    expect(state().document.blocks[1]).toMatchObject({ grid: { layoutRef: ref } });
+    fireEvent.change(editor.getByLabelText("表格版式"), { target: { value: "weighted" } });
+    fireEvent.click(editor.getByText("完成编辑"));
+    expect(card.querySelector("table")!.style.width).toBe("60pt");
+    expect(card.querySelectorAll("col")[1].style.width).toBe("50.00%");
+    fireEvent.doubleClick(card);
+    fireEvent.change(editor.getByLabelText("表格版式"), { target: { value: "" } });
+    fireEvent.click(editor.getByText("完成编辑"));
+    expect(state().odDocXml).not.toContain("data-layout-ref");
+    expect(state().document.blocks[1]).toEqual({ ...table, id: "second" });
+  });
+});

@@ -199,7 +199,8 @@ export function convertTableElement(
     }
   }
 
-  const gridMode = el.attrs.has("data-grid") || source.some(usesGrid);
+  const layoutRef = el.attrs.get("data-layout-ref");
+  const gridMode = layoutRef !== undefined || el.attrs.has("data-grid") || source.some(usesGrid);
   if (gridMode && !source.length) throw new TableXmlError(el.startLine, "网格表格必须包含行");
   if (gridMode && misplacedLine !== undefined) {
     throw new TableXmlError(misplacedLine, "表格网格内有未放在单元格或标题中的内容");
@@ -207,6 +208,7 @@ export function convertTableElement(
   let tBlock: TableBlock;
   try {
     tBlock = readTableRows(source, id, warnings, gridMode);
+    if (tBlock.grid && layoutRef !== undefined) tBlock.grid.layoutRef = layoutRef;
   } catch (error) {
     if (!(error instanceof TableGridError)) throw error;
     const line = error.row === undefined ? el.startLine : source[error.row].tr.startLine;

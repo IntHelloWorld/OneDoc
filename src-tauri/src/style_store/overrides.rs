@@ -28,7 +28,10 @@ pub(super) fn decode_json_pointer(pointer: &str) -> Result<Vec<String>, String> 
 
 pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
-        1 => matches!(tokens[0].as_str(), "schemaVersion" | "headingLayouts"),
+        1 => matches!(
+            tokens[0].as_str(),
+            "schemaVersion" | "headingLayouts" | "tableLayouts"
+        ),
         2 => {
             (tokens[0] == "page"
                 && matches!(
@@ -107,6 +110,17 @@ pub fn apply_style_overrides(
 
         if pointer == "/headingLayouts" && !val.is_array() {
             return Err("标题版式覆写必须为数组".into());
+        }
+        if pointer == "/tableLayouts" {
+            let layouts = val.as_array().ok_or("表格版式覆写必须为数组")?;
+            // An empty replacement clears the last inherited layout. An
+            // effective profile always omits an empty collection.
+            if layouts.is_empty() {
+                root.as_object_mut()
+                    .expect("style profile object")
+                    .remove("tableLayouts");
+                continue;
+            }
         }
         let (parents, leaf) = tokens.split_at(tokens.len() - 1);
         let leaf_key = &leaf[0];

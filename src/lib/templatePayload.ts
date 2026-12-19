@@ -10,6 +10,7 @@ import type {
 import { assertNever } from "./assertNever";
 import { normalizeBlocksAgainstProfile } from "./odxml/normalizer";
 import { resolveTableGrid, TableGridError } from "./tableGrid";
+import { documentLayoutIssue } from "./style/tableLayouts";
 
 export const SUPPORTED_SKELETON_VERSION = 1;
 export const MAX_TEMPLATE_SNIPPETS = 64;
@@ -77,7 +78,8 @@ export function extractHeadingOnlySkeleton(
  */
 export function validateBlocksForTemplatePayload(
   blocks: readonly DocBlock[],
-  contextLabel = "模板内容"
+  contextLabel = "模板内容",
+  profile?: StyleProfile
 ): string | null {
   for (const block of blocks) {
     switch (block.type) {
@@ -106,6 +108,16 @@ export function validateBlocksForTemplatePayload(
       default:
         return assertNever(block, "validateBlocksForTemplatePayload");
     }
+  }
+  return profile ? documentLayoutIssue(blocks, profile) : null;
+}
+
+export function validateTemplateSnippets(
+  snippets: readonly TemplateSnippet[] | undefined, profile: StyleProfile | undefined
+): string | null {
+  for (const snippet of snippets ?? []) {
+    const issue = validateBlocksForTemplatePayload(snippet.blocks, `常用内容「${snippet.title}」`, profile);
+    if (issue) return issue;
   }
   return null;
 }

@@ -140,7 +140,7 @@ export function createFileCreationActions(
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
     const skeletonBlocks = kind === "od" ? matchedNativeDotx?.skeleton?.blocks ?? [] : [];
-    const invalidSkeleton = validateBlocksForTemplatePayload(skeletonBlocks, "新建时的初始内容");
+    const invalidSkeleton = validateBlocksForTemplatePayload(skeletonBlocks, "新建时的初始内容", templateSnap);
     if (invalidSkeleton) {
       get().showToast("error", invalidSkeleton);
       return false;

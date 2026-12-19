@@ -2,7 +2,13 @@ use super::body_emitter::{push_raw_element, BodyElement, EmissionMode};
 use super::style_builder::{
     write_ppr_from_spec, write_profile_run, write_styleref_ppr, write_styleref_run, RoleFormatting,
 };
-use crate::models::{split_cell_paragraphs, StyleProfile, TableGrid, TableSlot, TextRun};
+use super::table_layout::{
+    write_cell_options, write_cell_paragraph, write_compact_spacing, write_row_options,
+    write_table_options,
+};
+use crate::models::{
+    resolve_table_layout, split_cell_paragraphs, StyleProfile, TableGrid, TableSlot, TextRun,
+};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_twips;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -138,9 +144,14 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
     runs
 }
 
-fn compute_col_twips(content_twips: i64, col_count: usize, col_widths: Option<&[f64]>) -> Vec<i64> {
+fn compute_col_twips(
+    content_twips: i64,
+    col_count: usize,
+    col_widths: Option<&[f64]>,
+    exact_width: bool,
+) -> Vec<i64> {
     if col_count <= 1 {
-        return vec![content_twips.max(400)];
+        return vec![content_twips];
     }
 
     if let Some(raw_weights) = col_widths {
@@ -161,7 +172,11 @@ fn compute_col_twips(content_twips: i64, col_count: usize, col_widths: Option<&[
                 })
                 .collect();
             let total_w = weights.iter().sum::<f64>().max(1e-6);
-            let min_col = 300i64.min(content_twips / col_count as i64).max(1);
+            let min_col = if exact_width {
+                1
+            } else {
+                300i64.min(content_twips / col_count as i64).max(1)
+            };
             let mut widths = Vec::with_capacity(col_count);
             let mut remaining = content_twips;
             for (idx, w) in weights.iter().enumerate() {
@@ -202,7 +217,7 @@ pub(super) fn emit_table_block(
     grid: Option<&TableGrid>,
     mode_emit: &EmissionMode,
 ) -> Result<(), String> {
-    let layout = grid
+    let expanded = grid
         .map(|grid| grid.expand(headers, rows, header_runs, row_runs))
         .transpose()?;
     let style_ref = mode_emit.style_ref_ctx();
@@ -228,9 +243,29 @@ pub(super) fn emit_table_block(
         .unwrap_or(0);
     let col_count = headers.len().max(hr_cols).max(r_cols).max(rr_cols).max(1);
 
-    let effective_content_twips = content_twips.max(2000);
-    let col_twips = compute_col_twips(effective_content_twips, col_count, col_widths);
-    let total_w_str = effective_content_twips.to_string();
+    let layout = match grid {
+        Some(grid) => resolve_table_layout(style.table_layouts.as_deref(), grid, col_count)?,
+        None => None,
+    };
+    // Word's preferred width is independent of the grid. Explicit columns
+    // retain their physical widths, even for an automatic preferred width.
+    let columns = layout.and_then(|l| l.column_twips.as_deref());
+    let preferred = layout.and_then(|l| l.width_twips).map(i64::from);
+    let content = content_twips.max(2000);
+    let total = preferred.unwrap_or(if columns.is_some() { 0 } else { content });
+    let width_type = if total == 0 { "auto" } else { "dxa" };
+    let col_twips = match columns {
+        Some(columns) => columns.iter().copied().map(i64::from).collect(),
+        None => {
+            let exact = preferred.filter(|&n| n > 0);
+            compute_col_twips(
+                exact.unwrap_or(content),
+                col_count,
+                col_widths,
+                exact.is_some(),
+            )
+        }
+    };
 
     let tbl_spec = &style.table;
     let border_hex = clean_hex(&tbl_spec.border_color, "CBD5E1");
@@ -242,10 +277,16 @@ pub(super) fn emit_table_block(
         if let Some(tid) = mapped_tbl_style {
             write_empty(w, "w:tblStyle", &[("w:val", tid)])?;
         }
-        write_empty(w, "w:tblW", &[("w:w", &total_w_str), ("w:type", "dxa")])?;
+        write_empty(
+            w,
+            "w:tblW",
+            &[("w:w", &total.to_string()), ("w:type", width_type)],
+        )?;
         write_empty(w, "w:jc", &[("w:val", "center")])?;
 
-        if mapped_tbl_style.is_none() {
+        if let Some(layout) = layout {
+            write_table_options(w, layout)?;
+        } else if mapped_tbl_style.is_none() {
             // Table borders
             start_el(w, "w:tblBorders", &[])?;
             match mode {
@@ -343,7 +384,8 @@ pub(super) fn emit_table_block(
             write_empty(w, "w:bottom", &[("w:w", &pad_v), ("w:type", "dxa")])?;
             write_empty(w, "w:right", &[("w:w", &pad_h), ("w:type", "dxa")])?;
             end_el(w, "w:tblCellMar")?;
-        } else {
+        }
+        if mapped_tbl_style.is_some() {
             write_empty(
                 w,
                 "w:tblLook",
@@ -381,10 +423,12 @@ pub(super) fn emit_table_block(
                     &style.typography.table_cell,
                 ),
             };
-            let row = layout.as_ref().map(|rows| &rows[index]);
+            let row = expanded.as_ref().map(|rows| &rows[index]);
             start_el(w, "w:tr", &[])?;
             start_el(w, "w:trPr", &[])?;
-            write_empty(w, "w:cantSplit", &[])?;
+            if layout.is_none() {
+                write_empty(w, "w:cantSplit", &[])?;
+            }
             if let Some(row) = row {
                 if row.before > 0 {
                     write_empty(w, "w:gridBefore", &[("w:val", &row.before.to_string())])?;
@@ -409,13 +453,17 @@ pub(super) fn emit_table_block(
                     )?;
                 }
             }
-            if header && tbl_spec.repeat_header {
+            if let Some(layout) = layout {
+                write_row_options(w, layout, index, header)?;
+            } else if header && tbl_spec.repeat_header {
                 write_empty(w, "w:tblHeader", &[])?;
             }
             end_el(w, "w:trPr")?;
 
-            let header_fill =
-                header && mode != "three_line" && has_visible_color(&tbl_spec.header_bg);
+            let header_fill = layout.is_none()
+                && header
+                && mode != "three_line"
+                && has_visible_color(&tbl_spec.header_bg);
             let zebra = mode == "zebra"
                 && body_index.is_some_and(|i| i % 2 == 1)
                 && has_visible_color(&tbl_spec.zebra_bg);
@@ -446,7 +494,10 @@ pub(super) fn emit_table_block(
                 if let Some(kind) = merge {
                     write_empty(w, "w:vMerge", &[("w:val", kind)])?;
                 }
-                if mapped_tbl_style.is_none() {
+                let cell = layout.map(|l| l.cell_style(index, c));
+                if let Some(cell) = &cell {
+                    write_cell_options(w, cell)?;
+                } else if mapped_tbl_style.is_none() {
                     if header && mode == "three_line" {
                         start_el(w, "w:tcBorders", &[])?;
                         write_empty(
@@ -474,7 +525,9 @@ pub(super) fn emit_table_block(
                         )?;
                     }
                 }
-                write_empty(w, "w:vAlign", &[("w:val", "center")])?;
+                if layout.is_none() {
+                    write_empty(w, "w:vAlign", &[("w:val", "center")])?;
+                }
                 end_el(w, "w:tcPr")?;
 
                 // Structured cells are literal. Only legacy text-only tables allow
@@ -494,12 +547,22 @@ pub(super) fn emit_table_block(
                 };
                 for part in parts {
                     start_el(w, "w:p", &[])?;
-                    if mapped_tbl_style.is_some() {
+                    if let Some(cell) = &cell {
+                        write_cell_paragraph(
+                            w,
+                            cell,
+                            mapped_tbl_style.is_none().then_some(spec),
+                            col_align,
+                        )?;
+                    } else if mapped_tbl_style.is_some() {
                         write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
                     } else {
                         write_ppr_from_spec(w, spec, None, Some(false), col_align)?;
                     }
                     for mut run in part {
+                        if layout.is_some() && run.text.is_empty() {
+                            continue;
+                        }
                         if mapped_tbl_style.is_some() {
                             write_styleref_run(w, &run, (spec.size_pt - 1.0).max(8.5))?;
                         } else {
@@ -526,11 +589,15 @@ pub(super) fn emit_table_block(
     push_raw_element(elements, |w| {
         start_el(w, "w:p", &[])?;
         start_el(w, "w:pPr", &[])?;
-        write_empty(
-            w,
-            "w:spacing",
-            &[("w:before", "0"), ("w:after", "120"), ("w:line", "240")],
-        )?;
+        if layout.is_some_and(|l| l.compact_after == Some(true)) {
+            write_compact_spacing(w)?;
+        } else {
+            write_empty(
+                w,
+                "w:spacing",
+                &[("w:before", "0"), ("w:after", "120"), ("w:line", "240")],
+            )?;
+        }
         end_el(w, "w:pPr")?;
         end_el(w, "w:p")
     })

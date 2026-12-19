@@ -262,6 +262,16 @@ pub(super) fn read_attrs(
             }
             continue;
         }
+        if key.eq_ignore_ascii_case("data-layout-ref") {
+            if depth != 2 || tag != "table" {
+                return Err("data-layout-ref 仅可用于顶层表格".into());
+            }
+            crate::models::validate_layout_id(&val)?;
+            if map.insert("data-layout-ref".into(), val).is_some() {
+                return Err("表格的 data-layout-ref 重复".into());
+            }
+            continue;
+        }
         if key.eq_ignore_ascii_case("layoutRef") {
             if depth != 2 || !matches!(tag, "h1" | "h2" | "h3" | "h4") {
                 return Err("layoutRef 仅可用于正文顶层标题".into());

@@ -1,0 +1,161 @@
+use super::*;
+use crate::models::TableGrid;
+use serde_json::{json, Value};
+
+fn layout(body: Value) -> Value {
+    let mut entry = json!({"id":"rules-1","name":"Rules"});
+    entry
+        .as_object_mut()
+        .unwrap()
+        .extend(body.as_object().unwrap().clone());
+    entry
+}
+
+#[test]
+fn table_layout_cascade_keeps_zeroes_false_flags_and_independent_fills() {
+    let source = json!([layout(json!({
+        "widthTwips":0, "columnTwips":[1,31679], "fixed":false, "repeatHeader":false,
+        "compactAfter":true, "margins":{"right":0}, "borders":{"insideH":{"size":0}},
+        "rowDefaults":{
+            "heightTwips":31680, "heightRule":"atLeast", "cantSplit":true,
+            "cell":{
+                "margins":{"top":5,"right":10},
+                "borders":{"left":{"size":96,"color":"#ff0000"},"right":{"size":2}},
+                "fill":"#ffffff", "paragraphFill":"#ABCD12", "verticalAlign":"center",
+                "align":"justify", "wordWrap":true,"autoSpaceDE":true, "overflowPunct":false
+            }
+        },
+        "rows":[{"row":2,"style":{"heightTwips":0, "cantSplit":false,"cell":{
+            "margins":{"right":0,"bottom":8},"borders":{"left":{"size":0}},
+            "paragraphFill":"none","align":"left","autoSpaceDN":false
+        }}}],
+        "cells":[
+            {"row":2,"col":0,"style":{
+                "margins":{"top":0},"borders":{"top":{"size":8,"color":"auto"}},
+                "fill":"none","wordWrap":false,"autoSpaceDE":false
+            }},
+            {"row":4095,"col":63,"style":{"fill":"#000000"}}
+        ]
+    }))]);
+    let items = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&items).unwrap(), source);
+    let item = &items[0];
+    assert_eq!(item.row_style(1).height_twips, Some(31680));
+    let row = item.row_style(2);
+    assert_eq!(row.height_twips, Some(0));
+    assert_eq!(row.height_rule.as_deref(), Some("atLeast"));
+    assert_eq!(row.cant_split, Some(false));
+    assert_eq!(item.cell_style(2, 1).fill.as_deref(), Some("#ffffff"));
+    assert_eq!(
+        item.cell_style(1, 0).paragraph_fill.as_deref(),
+        Some("#ABCD12")
+    );
+    assert_eq!(
+        serde_json::to_value(item.cell_style(2, 0)).unwrap(),
+        json!({
+            "margins":{"top":0,"right":0,"bottom":8},
+            "borders":{"top":{"size":8,"color":"auto"},"left":{"size":0},"right":{"size":2}},
+            "fill":"none","paragraphFill":"none","verticalAlign":"center","align":"left",
+            "wordWrap":false,"autoSpaceDE":false,"autoSpaceDN":false,"overflowPunct":false
+        })
+    );
+}
+
+#[test]
+fn table_layout_definitions_reject_ambiguous_or_unsafe_records() {
+    let invalid = [
+        json!({}),
+        json!({"id":"bad id","widthTwips":5}),
+        json!({"id":"a".repeat(65),"fixed":true}),
+        json!({"name":"\u{feff}Title","fixed":true}),
+        json!({"name":"Title ","fixed":true}),
+        json!({"name":"Ta\nble","fixed":true}),
+        json!({"name":"x".repeat(65),"fixed":true}),
+        json!({"widthTwips":-1}),
+        json!({"widthTwips":31681}),
+        json!({"widthTwips":1.5}),
+        json!({"columnTwips":[]}),
+        json!({"columnTwips":[0]}),
+        json!({"columnTwips":[31680,1]}),
+        json!({"columnTwips":vec![10;65]}),
+        json!({"fixed":0}),
+        json!({"compactAfter":null}),
+        json!({"margins":{}}),
+        json!({"margins":{"top":null}}),
+        json!({"margins":{"bottom":31681}}),
+        json!({"margins":[1,2,3,4]}),
+        json!({"borders":{}}),
+        json!({"borders":{"left":{}}}),
+        json!({"borders":{"insideH":{"size":1}}}),
+        json!({"borders":{"top":{"size":97}}}),
+        json!({"borders":{"right":{"size":3,"color":"none"}}}),
+        json!({"borders":{"bottom":[2]}}),
+        json!({"rowDefaults":{}}),
+        json!({"rowDefaults":{"heightTwips":31681}}),
+        json!({"rowDefaults":{"heightRule":"default"}}),
+        json!({"rowDefaults":{"cell":{}}}),
+        json!({"rowDefaults":{"cell":{"fill":"auto"}}}),
+        json!({"rowDefaults":{"cell":{"paragraphFill":"#012"}}}),
+        json!({"rowDefaults":{"cell":{"verticalAlign":"middle"}}}),
+        json!({"rowDefaults":{"cell":{"align":"auto"}}}),
+        json!({"rowDefaults":{"cell":{"autoSpaceDe":true}}}),
+        json!({"rowDefaults":{"cell":{"wordWrap":null}}}),
+        json!({"rowDefaults":{"cell":{"borders":{"insideV":{"size":4}}}}}),
+        json!({"rows":[]}),
+        json!({"rows":[{"row":4096,"style":{"cantSplit":false}}]}),
+        json!({"rows":[{"row":0,"style":{}}]}),
+        json!({"rows":[[0,{"cantSplit":true}]]}),
+        json!({"cells":[]}),
+        json!({"cells":[{"row":0,"col":64,"style":{"fill":"none"}}]}),
+        json!({"cells":[{"row":0,"col":0,"style":{"xml":"<w:shd/>"}}]}),
+        json!({"cells":[{"row":0,"col":0,"style":{"align":"left"}},{"row":0,"col":0,"style":{"align":"right"}}]}),
+        json!({"rows":[{"row":1,"style":{"heightTwips":1}},{"row":0,"style":{"heightTwips":0}}]}),
+        json!({"xml":"<w:tblPr/>","fixed":true}),
+    ];
+    for body in invalid {
+        let source = json!([layout(body)]);
+        assert!(deserialize_layouts(&source).is_err(), "{source}");
+    }
+    let item = layout(json!({"widthTwips":0}));
+    for source in [
+        json!(null),
+        json!([]),
+        json!([item, item]),
+        json!([["id", "Name", 0]]),
+    ] {
+        assert!(deserialize_layouts(&source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn table_layout_enforces_counts_and_resolves_only_explicit_grid_references() {
+    let mut entries: Vec<_> = (0..32)
+        .map(|n| layout(json!({"id":n.to_string(),"widthTwips":1})))
+        .collect();
+    let layouts = deserialize_layouts(&json!(entries)).unwrap().unwrap();
+    entries.push(layout(json!({"id":"extra","fixed":true})));
+    assert!(deserialize_layouts(&json!(entries)).is_err());
+    let grid = TableGrid::default();
+    assert!(resolve_table_layout(Some(&layouts), &grid, 2)
+        .unwrap()
+        .is_none());
+    let selected = TableGrid {
+        layout_ref: Some("1".into()),
+        ..Default::default()
+    };
+    assert!(resolve_table_layout(None, &selected, 1).is_err());
+    assert!(resolve_table_layout(Some(&layouts), &selected, 2).is_err());
+    assert_eq!(
+        resolve_table_layout(Some(&layouts), &selected, 1).unwrap(),
+        Some(&layouts[1])
+    );
+
+    let mut cells: Vec<_> = (0..4097)
+        .map(|n| json!({"row":n/64,"col":n%64,"style":{"fill":"none"}}))
+        .collect();
+    let mut source = json!([layout(json!({"cells":cells}))]);
+    assert!(deserialize_layouts(&source).is_err());
+    cells.pop();
+    source[0]["cells"] = json!(cells);
+    assert!(deserialize_layouts(&source).is_ok());
+}

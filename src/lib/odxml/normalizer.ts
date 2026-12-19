@@ -324,7 +324,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   blockquote: new Set(["id", "data-variant", "data-title"]),
   pre: new Set(["id", "data-lang"]),
   code: new Set([]),
-  table: new Set(["id", "data-grid", "data-col-widths", "data-col-aligns"]),
+  table: new Set(["id", "data-grid", "data-layout-ref", "data-col-widths", "data-col-aligns"]),
   caption: new Set([]),
   thead: new Set([]),
   tbody: new Set([]),

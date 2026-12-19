@@ -34,7 +34,7 @@ pub fn build_custom_xml_parts_with_inherited_id(
         ));
     }
     validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
-    super::super::payload_limits::validate_template_headings(
+    super::super::payload_limits::validate_template_layouts(
         &meta.profile,
         meta.skeleton.as_ref(),
         meta.snippets.as_deref(),

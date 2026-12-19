@@ -6,3 +6,4 @@ mod odxml_tests;
 mod run_typography_tests;
 mod security_and_limits_tests;
 mod table_grid_tests;
+mod table_layout_tests;

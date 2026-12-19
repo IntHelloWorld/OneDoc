@@ -9,6 +9,7 @@ mod source_format;
 mod studio_compare;
 mod style;
 mod table_grid;
+mod table_layout;
 pub mod template_studio;
 
 pub use document::*;
@@ -22,6 +23,7 @@ pub use source_format::*;
 pub use studio_compare::*;
 pub use style::*;
 pub use table_grid::*;
+pub use table_layout::*;
 pub use template_studio::*;
 
 #[cfg(test)]

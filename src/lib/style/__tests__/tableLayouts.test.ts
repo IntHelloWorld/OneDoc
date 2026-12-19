@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
+import type { DocBlock, TableGrid } from "../../../types/document";
+import type { TableLayout } from "../../../types/style";
+import { blocksToOdXml, normalizeBlocksAgainstProfile, odXmlToBlocks } from "../../odxml";
+import { editTableGrid, TableGridError } from "../../tableGrid";
+import { cloneBlocksWithFreshIds, validateBlocksForTemplatePayload } from "../../templatePayload";
+import { applyStyleOverrides, detectTemplateUpgradeConflicts, diffStyleToOverrides, validateStyleProfile } from "../overrides";
+import {
+  documentLayoutIssue, resolveTableLayout, resolveTableStyles, validateTableLayouts, withTableLayout,
+} from "../tableLayouts";
+
+type Table = Extract<DocBlock, { type: "table" }>;
+const layout: TableLayout = {
+  id: "narrow-1", name: "窄表", widthTwips: 0, columnTwips: [1, 999],
+  fixed: false, repeatHeader: true, compactAfter: false,
+  margins: { top: 0, left: 160 },
+  borders: { insideH: { size: 2, color: "auto" }, insideV: { size: 96 }, left: { size: 0 } },
+  rowDefaults: {
+    heightTwips: 640, heightRule: "atLeast", cantSplit: true,
+    cell: {
+      borders: { top: { size: 4, color: "#00ab12" }, left: { size: 6 } },
+      margins: { right: 60 }, fill: "#001122", paragraphFill: "#ffeedd",
+      autoSpaceDE: true, autoSpaceDN: false, wordWrap: false, overflowPunct: true,
+    },
+  },
+  rows: [
+    { row: 1, style: { heightTwips: 0, cantSplit: false, cell: {
+      borders: { top: { size: 0 } }, fill: "none", wordWrap: true, margins: { left: 10 },
+    } } },
+    { row: 4095, style: { heightRule: "auto" } },
+  ],
+  cells: [
+    { row: 1, col: 1, style: { paragraphFill: "none", margins: { left: 0 }, verticalAlign: "center" } },
+    { row: 4095, col: 63, style: { align: "justify" } },
+  ],
+};
+const base = BUILTIN_STYLE_PRESETS[0];
+const profile = { ...base, tableLayouts: [layout] };
+const table: Table = {
+  type: "table", id: "t1", headers: [], rows: [["**literal**", ""]], grid: { layoutRef: layout.id },
+};
+
+describe("reusable table layouts", () => {
+  it("keeps whole-array overrides atomic and omits the last deleted definition from the profile", () => {
+    expect(validateStyleProfile(profile)).toBeNull();
+    expect(validateStyleProfile({ ...profile, tableLayouts: [] })).toContain("表格版式");
+    const added = diffStyleToOverrides(base, profile);
+    expect(added).toEqual({ "/tableLayouts": [layout] });
+    const applied = applyStyleOverrides(base, added);
+    expect(applied.effective).toEqual(profile);
+    expect(applied.validationError).toBeNull();
+    expect(applied.orphanPointers).toEqual([]);
+    const removed = diffStyleToOverrides(profile, base);
+    expect(removed).toEqual({ "/tableLayouts": [] });
+    expect(detectTemplateUpgradeConflicts(profile, base, removed)).toEqual([]);
+    const changed = { ...profile, tableLayouts: [{ ...layout, name: "新版" }] };
+    expect(detectTemplateUpgradeConflicts(profile, changed, removed)).toMatchObject([
+      { pointer: "/tableLayouts", overrideValue: [] },
+    ]);
+    expect(applyStyleOverrides(profile, removed).effective).toEqual(base);
+    const nested = "/tableLayouts/0/widthTwips";
+    expect(applyStyleOverrides(profile, { [nested]: 500 }).orphanPointers).toEqual([nested]);
+    expect(applyStyleOverrides(profile, { "/tableLayouts": null }).validationError).toContain("表格版式");
+    expect(profile.tableLayouts[0].widthTwips).toBe(0);
+  });
+
+  it("combines individual edges without reviving inherited color, zeros, false or removed fills", () => {
+    const styles = resolveTableStyles(layout);
+    expect(styles.row(0)).toMatchObject({ heightTwips: 640, cantSplit: true });
+    expect(styles.row(1)).toMatchObject({ heightTwips: 0, heightRule: "atLeast", cantSplit: false });
+    expect(styles.cell(1, 1)).toEqual({
+      borders: { top: { size: 0 }, left: { size: 6 } }, margins: { top: 0, left: 0, right: 60 },
+      fill: "none", paragraphFill: "none", verticalAlign: "center", wordWrap: true,
+      autoSpaceDE: true, autoSpaceDN: false, overflowPunct: true,
+    });
+    expect(styles.cell(1, 0)).toMatchObject({ paragraphFill: "#ffeedd", margins: { left: 10 } });
+    expect(styles.cell(2, 1)).toMatchObject({ fill: "#001122", margins: { left: 160 }, wordWrap: false });
+    expect(styles.cell(4095, 63).align).toBe("justify");
+    expect(documentLayoutIssue([table], profile)).toBeNull();
+  });
+
+  it("rejects malformed or unbounded layout definitions and nested properties", () => {
+    const minimal = { id: "x", name: "例" };
+    const row = { row: 1, style: { cantSplit: false } };
+    const cell = { row: 1, col: 0, style: { fill: "none" } };
+    const list = Array.from({ length: 32 }, (_, i) => ({ ...minimal, id: String(i), fixed: false }));
+    expect(validateTableLayouts(list)).toBeNull();
+    expect(validateTableLayouts([{ ...minimal, name: "🟩".repeat(64), widthTwips: 31680 }])).toBeNull();
+    for (const value of [
+      null, [], {}, [null], [minimal], [layout, layout], [...list, layout],
+      ...[
+        { name: " " }, { name: " x" }, { name: "a\nb" }, { name: "x".repeat(65) },
+        { id: "" }, { id: "a/b" }, { id: "a".repeat(65) }, { rawXml: "<x/>" },
+        { widthTwips: null }, { widthTwips: -1 }, { widthTwips: 31681 }, { fixed: 0 },
+        { repeatHeader: 1 }, { compactAfter: "false" }, { margins: [] }, { margins: {} },
+        { margins: { insideH: 6 } }, { margins: { left: 0.1 } },
+        ...[[], [0], [1.5], [-1], [1, 31680], Array(65).fill(1)].map(columnTwips => ({ columnTwips })),
+        { borders: {} }, { borders: { bottom: null } }, { borders: { top: { color: "auto" } } },
+        { borders: { top: { size: 1 } } }, { borders: { top: { size: 97 } } },
+        { borders: { top: { size: 6, color: "none" } } }, { borders: { left: { size: 0, raw: true } } },
+        { rowDefaults: {} }, { rowDefaults: { heightRule: "exactly" } }, { rowDefaults: { cantSplit: 0 } },
+        ...[
+          {}, { borders: { insideV: { size: 2 } } }, { margins: null }, { wordWrap: 1 },
+          { fill: "#fff" }, { fill: "auto" }, { paragraphFill: "red" }, { fill: "#zzzzzz" },
+          { align: "top" }, { verticalAlign: "left" }, { overflowPunct: null }, { innerXml: "" },
+        ].map(cell => ({ rowDefaults: { cell } })),
+        { rows: [] }, { rows: [row, row] }, { rows: [{ ...row, row: 4096 }] },
+        { rows: [{ ...row, col: 0 }] }, { rows: [{ ...row, style: { cell: {} } }] },
+        { cells: [] }, { cells: [cell, cell] }, { cells: [{ ...cell, col: 1 }, cell] },
+        { cells: [{ ...cell, row: -1 }] }, { cells: [{ ...cell, col: 64 }] },
+        { cells: [{ ...cell, name: "extra" }] }, { cells: [{ ...cell, style: { cantSplit: true } }] },
+        { cells: Array.from({ length: 4097 }, (_, i) => ({ ...cell, row: i >> 6, col: i % 64 })) },
+      ].map(change => [{ ...minimal, ...change }]),
+    ]) expect(validateTableLayouts(value)).toContain("表格版式");
+  });
+
+  it("uses a single explicit reference to opt in to grid semantics and preserves detached edits", () => {
+    const xml = '<od-doc><table data-grid="true" data-layout-ref="narrow-1"><tr><td>**literal**</td><td/></tr></table></od-doc>';
+    const result = odXmlToBlocks(xml, { profile });
+    expect(result.error).toBeUndefined();
+    expect(result.warnings).toEqual([]);
+    expect(result.blocks).toEqual([table]);
+    expect(result.normalizedXml).toContain('<table data-layout-ref="narrow-1">');
+    expect(odXmlToBlocks(result.normalizedXml).blocks).toEqual([table]);
+    const cloned = cloneBlocksWithFreshIds([table])[0] as Table;
+    expect(cloned.grid).not.toBe(table.grid);
+    const edited = editTableGrid(cloned, cell => cell.col === 1 ? [{ text: "second" }] : undefined);
+    expect(edited.grid).toEqual(table.grid);
+    const unbound = withTableLayout(edited, "");
+    expect(unbound.grid).toEqual({});
+    expect(blocksToOdXml([unbound])).toContain('<table data-grid="true">');
+    expect(resolveTableLayout(unbound, [layout])).toBeUndefined();
+    expect(withTableLayout(unbound, layout.id)).toEqual(edited);
+    expect(edited.colWidths).toBeUndefined();
+  });
+
+  it("validates references against logical width, preserves repairable reads and rejects invalid templates", () => {
+    const merged = { ...table, grid: { ...table.grid, cells: [{ row: 0, col: 0, colSpan: 2 }] } };
+    const xml = blocksToOdXml([merged]);
+    expect(odXmlToBlocks(xml, { profile }).blocks).toEqual([merged]);
+    expect(odXmlToBlocks(xml, { profile: base }).warnings).toContainEqual(expect.objectContaining({
+      kind: "unresolved-table-layout", detail: layout.id,
+    }));
+    expect(odXmlToBlocks(xml, { profile: base }).blocks).toEqual([merged]);
+    expect(validateBlocksForTemplatePayload([merged], "常用内容", base)).toContain(layout.id);
+    expect(validateBlocksForTemplatePayload([merged], "常用内容", profile)).toBeNull();
+    expect(resolveTableLayout(merged, [{ ...layout, columnTwips: [1000] }])).toBeUndefined();
+    expect(resolveTableLayout(merged, [{ ...layout, columnTwips: undefined, widthTwips: 1 }])).toBeUndefined();
+    expect(resolveTableLayout(merged, [{ ...layout, widthTwips: 1 }])).toBeDefined();
+  });
+
+  it("requires one valid reference on a top-level table and rejects forged structured grids", () => {
+    for (const body of [
+      '<table data-layout-ref=""/>', '<table data-layout-ref=" x"/>', '<table data-layout-ref/>',
+      '<table data-layout-ref="x" DATA-LAYOUT-REF="y"/>', '<h1 data-layout-ref="x"/>',
+      '<table><tr data-layout-ref="x"/></table>', '<div><table data-layout-ref="x"/></div>',
+    ]) expect(odXmlToBlocks("<od-doc>" + body + "</od-doc>").error).toContain("data-layout-ref");
+    expect(odXmlToBlocks('<od-doc><table data-layout-ref="x"/></od-doc>').error).toContain("行");
+    for (const layoutRef of [null, {}, 0, "bad:id", "", " ".repeat(64)]) {
+      const invalid = { ...table, grid: { layoutRef } as TableGrid };
+      expect(() => blocksToOdXml([invalid])).toThrow(TableGridError);
+      expect(() => normalizeBlocksAgainstProfile([invalid], profile)).toThrow(TableGridError);
+      expect(validateBlocksForTemplatePayload([invalid])).toContain("版式");
+    }
+  });
+});

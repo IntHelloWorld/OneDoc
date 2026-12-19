@@ -49,6 +49,7 @@ fn preset_spec(
 pub fn preset_academic_thesis() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
+        table_layouts: None,
         id: "academic-thesis".to_string(),
         name: "高校学术论文模板".to_string(),
         description: "宋体 + Times New Roman 小四正文、首行缩进 2 字符、标准三线表与多级章节编号"
@@ -303,6 +304,7 @@ pub fn preset_academic_thesis() -> StyleProfile {
 pub fn preset_bid_proposal() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
+        table_layouts: None,
         id: "bid-proposal".to_string(),
         name: "招投标书 / 商务方案".to_string(),
         description: "深海蓝商务视觉、第X章章节体系、强可读性跨页重复表头与网格商务表格"

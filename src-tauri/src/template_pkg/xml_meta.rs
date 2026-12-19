@@ -578,7 +578,7 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
         )
     };
     validate_template_payload(skeleton.as_ref(), snippets.as_deref())?;
-    super::payload_limits::validate_template_headings(
+    super::payload_limits::validate_template_layouts(
         &profile,
         skeleton.as_ref(),
         snippets.as_deref(),

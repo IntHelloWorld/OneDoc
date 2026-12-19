@@ -27,6 +27,12 @@ impl ParagraphBudget {
 pub struct TableGrid {
     #[serde(
         default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::heading_layout::deserialize_layout_ref"
+    )]
+    pub layout_ref: Option<String>,
+    #[serde(
+        default,
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "nonempty"
     )]
@@ -254,6 +260,9 @@ impl TableGrid {
     }
 
     fn slots(&self, height: usize, width: usize) -> Result<Vec<ExpandedTableRow>, String> {
+        if let Some(id) = &self.layout_ref {
+            super::validate_layout_id(id)?;
+        }
         check_dimensions(height, width)?;
         if self.rows.len() > height || self.cells.len() > height * width {
             return Err("表格网格属性数量超出范围".into());

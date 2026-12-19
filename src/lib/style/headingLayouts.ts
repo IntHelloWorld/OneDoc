@@ -14,7 +14,7 @@ export const LAYOUT_METRICS = {
 export type HeadingMetric = keyof typeof LAYOUT_METRICS;
 export const METRIC_KEYS = Object.keys(LAYOUT_METRICS) as HeadingMetric[];
 
-export function isHeadingLayoutId(id: unknown): id is string {
+export function isLayoutId(id: unknown): id is string {
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
@@ -33,7 +33,7 @@ export function validateHeadingLayouts(value: unknown): string | null {
       return "标题版式包含无效字段";
     }
     const { id, name, level } = item;
-    if (!isHeadingLayoutId(id) || ids.has(id)) return "标题版式标识无效或重复";
+    if (!isLayoutId(id) || ids.has(id)) return "标题版式标识无效或重复";
     if (![1, 2, 3, 4].includes(level)) return "标题版式只能用于 1–4 级标题";
     if (typeof name !== "string" || !name || name.trim() !== name ||
         [...name].length > 64 || /\p{Cc}/u.test(name)) {

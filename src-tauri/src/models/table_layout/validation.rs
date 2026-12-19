@@ -1,0 +1,244 @@
+use super::{Borders, CellStyle, Margins, RowStyle, TableLayout, MAX_LAYOUTS, MAX_RULES};
+use crate::models::{
+    validate_layout_id, DocBlock, TableGrid, MAX_TABLE_GRID_COLUMNS, MAX_TABLE_GRID_ROWS,
+};
+use std::collections::HashSet;
+
+const MAX_TWIPS: u16 = 31_680;
+
+fn is_rgb(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+fn validate_edges(
+    margins: Option<&Margins>,
+    borders: Option<&Borders>,
+    cell: bool,
+) -> Result<(), String> {
+    if let Some(m) = margins {
+        if *m == Margins::default()
+            || [m.top, m.right, m.bottom, m.left]
+                .into_iter()
+                .flatten()
+                .any(|n| n > MAX_TWIPS)
+        {
+            return Err("表格内边距不能为空，各边需在 0 至 31680 缇之间".into());
+        }
+    }
+    if let Some(b) = borders {
+        if *b == Borders::default() || cell && (b.inside_h.is_some() || b.inside_v.is_some()) {
+            return Err("表格边框不能为空，单元格只能设置四周边框".into());
+        }
+        for edge in [
+            &b.top,
+            &b.right,
+            &b.bottom,
+            &b.left,
+            &b.inside_h,
+            &b.inside_v,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !matches!(edge.size, 0 | 2..=96)
+                || edge
+                    .color
+                    .as_deref()
+                    .is_some_and(|c| c != "auto" && !is_rgb(c))
+            {
+                return Err("表格边框线宽或颜色无效".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_cell(style: &CellStyle) -> Result<(), String> {
+    if *style == CellStyle::default() {
+        return Err("表格单元格样式不能为空".into());
+    }
+    validate_edges(style.margins.as_ref(), style.borders.as_ref(), true)?;
+    for fill in [&style.fill, &style.paragraph_fill].into_iter().flatten() {
+        if fill != "none" && !is_rgb(fill) {
+            return Err("单元格或段落底纹需为 #RRGGBB 或 none".into());
+        }
+    }
+    if !matches!(
+        style.vertical_align.as_deref(),
+        None | Some("top" | "center" | "bottom")
+    ) || !matches!(
+        style.align.as_deref(),
+        None | Some("left" | "center" | "right" | "justify")
+    ) {
+        return Err("表格单元格对齐方式无效".into());
+    }
+    Ok(())
+}
+
+fn validate_row(style: &RowStyle) -> Result<(), String> {
+    if *style == RowStyle::default() {
+        return Err("表格行样式不能为空".into());
+    }
+    if style.height_twips.is_some_and(|h| h > MAX_TWIPS)
+        || !matches!(
+            style.height_rule.as_deref(),
+            None | Some("auto" | "atLeast" | "exact")
+        )
+    {
+        return Err("表格行高或行高规则无效".into());
+    }
+    if let Some(cell) = &style.cell {
+        validate_cell(cell)?;
+    }
+    Ok(())
+}
+
+fn validate_layout(layout: &TableLayout) -> Result<(), String> {
+    let name = layout.name.as_str();
+    if name != name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        || !(1..=64).contains(&name.chars().count())
+        || name.chars().any(char::is_control)
+    {
+        return Err("表格版式名称需为 1 至 64 个字符，不能含控制字符或首尾空白".into());
+    }
+    if layout.width_twips.is_none()
+        && layout.column_twips.is_none()
+        && layout.fixed.is_none()
+        && layout.repeat_header.is_none()
+        && layout.compact_after.is_none()
+        && layout.margins.is_none()
+        && layout.borders.is_none()
+        && layout.row_defaults.is_none()
+        && layout.rows.is_none()
+        && layout.cells.is_none()
+    {
+        return Err("请至少设置一个表格版式属性".into());
+    }
+    if layout.width_twips.is_some_and(|n| n > MAX_TWIPS) {
+        return Err("表格宽度需在 0 至 31680 缇之间".into());
+    }
+    if let Some(widths) = &layout.column_twips {
+        if !(1..=MAX_TABLE_GRID_COLUMNS).contains(&widths.len())
+            || widths.contains(&0)
+            || widths.iter().map(|&w| u32::from(w)).sum::<u32>() > u32::from(MAX_TWIPS)
+        {
+            return Err("表格需有 1 至 64 列正数列宽，总宽不能超过 31680 缇".into());
+        }
+    }
+    validate_edges(layout.margins.as_ref(), layout.borders.as_ref(), false)?;
+    if let Some(style) = &layout.row_defaults {
+        validate_row(style)?;
+    }
+    if let Some(rules) = &layout.rows {
+        if !(1..=MAX_RULES).contains(&rules.len()) {
+            return Err("表格行版式规则数量无效".into());
+        }
+        let mut previous = None;
+        for rule in rules {
+            if rule.row >= MAX_TABLE_GRID_ROWS || previous.is_some_and(|p| p >= rule.row) {
+                return Err("表格行版式索引越界、重复或乱序".into());
+            }
+            previous = Some(rule.row);
+            validate_row(&rule.style)?;
+        }
+    }
+    if let Some(rules) = &layout.cells {
+        if !(1..=MAX_RULES).contains(&rules.len()) {
+            return Err("表格单元格版式规则数量无效".into());
+        }
+        let mut previous = None;
+        for rule in rules {
+            let coord = (rule.row, rule.col);
+            if rule.row >= MAX_TABLE_GRID_ROWS
+                || rule.col >= MAX_TABLE_GRID_COLUMNS
+                || previous.is_some_and(|p| p >= coord)
+            {
+                return Err("表格单元格版式坐标越界、重复或乱序".into());
+            }
+            previous = Some(coord);
+            validate_cell(&rule.style)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_table_layouts(layouts: Option<&[TableLayout]>) -> Result<(), String> {
+    let Some(layouts) = layouts else {
+        return Ok(());
+    };
+    if !(1..=MAX_LAYOUTS).contains(&layouts.len()) {
+        return Err(format!(
+            "表格版式最多允许 {MAX_LAYOUTS} 项，无版式时应省略列表"
+        ));
+    }
+    let mut ids = HashSet::new();
+    for layout in layouts {
+        validate_layout_id(&layout.id)?;
+        if !ids.insert(&layout.id) {
+            return Err(format!("表格版式 ID 重复：{}", layout.id));
+        }
+        validate_layout(layout)?;
+    }
+    Ok(())
+}
+
+/// Only the explicit column list fixes a layout to a particular grid width.
+/// A rule outside this grid is allowed so a layout can serve shorter tables.
+pub(crate) fn resolve_table_layout<'a>(
+    layouts: Option<&'a [TableLayout]>,
+    grid: &TableGrid,
+    width: usize,
+) -> Result<Option<&'a TableLayout>, String> {
+    let Some(id) = &grid.layout_ref else {
+        return Ok(None);
+    };
+    validate_layout_id(id)?;
+    let layout = layouts
+        .into_iter()
+        .flatten()
+        .find(|l| &l.id == id)
+        .ok_or_else(|| format!("找不到表格版式「{id}」，请选择其他版式或恢复继承"))?;
+    if let Some(columns) = &layout.column_twips {
+        if columns.len() != width {
+            return Err(format!(
+                "表格版式「{}」需 {} 列，当前为 {width} 列",
+                layout.name,
+                columns.len()
+            ));
+        }
+    } else if layout
+        .width_twips
+        .is_some_and(|w| w > 0 && usize::from(w) < width)
+    {
+        return Err(format!(
+            "表格版式「{}」的宽度不足以分配给 {width} 列",
+            layout.name
+        ));
+    }
+    Ok(Some(layout))
+}
+
+pub(crate) fn validate_table_references(
+    layouts: Option<&[TableLayout]>,
+    blocks: &[DocBlock],
+) -> Result<(), String> {
+    for block in blocks {
+        if let DocBlock::Table {
+            headers,
+            rows,
+            grid: Some(grid),
+            ..
+        } = block
+        {
+            let width = if headers.is_empty() {
+                rows.first().map_or(0, Vec::len)
+            } else {
+                headers.len()
+            };
+            resolve_table_layout(layouts, grid, width)?;
+        }
+    }
+    Ok(())
+}

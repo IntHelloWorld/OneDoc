@@ -274,3 +274,63 @@ fn table_grid_rejects_unpaired_revisions_before_rewriting_rich_or_replacement_te
         assert!(!out.exists());
     }
 }
+
+#[test]
+fn named_grid_first_insertion_keeps_the_proposed_text_role_and_adjacent_content() {
+    let dir = TempTestDir::new("redline_blank_cell");
+    let out = dir.path().join("result.docx");
+    let mut style = preset_gov_gbt9704();
+    style.typography.table_cell.font_zh = "CellTypeface".into();
+    style.typography.table_cell.size_pt = 9.0;
+    style.typography.table_cell.color = "#128456".into();
+    style.table_layouts = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id":"t","name":"Two columns","columnTwips":[1800,1800],"compactAfter":true
+        }]))
+        .unwrap(),
+    );
+    let doc = |text: &str| DocDocument {
+        id: "edited".into(),
+        title: "Grid".into(),
+        style_profile_id: style.id.clone(),
+        fields: None,
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        blocks: vec![
+            serde_json::from_value(serde_json::json!({
+                "type":"table", "id":"grid", "headers":[], "grid":{"layoutRef":"t"},
+                "rows":[[text,"adjacent"]]
+            }))
+            .unwrap(),
+            paragraph("p", vec![TextRun::plain("tail")]),
+        ],
+    };
+    export_docx_redline(
+        &doc(""),
+        &doc("entered"),
+        &style,
+        &out.to_string_lossy(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut zip = ZipArchive::new(File::open(out).unwrap()).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "named grid insertion");
+    let (first, rest) = xml.split_once("</w:tc>").unwrap();
+    let insertion = first
+        .split_once("<w:ins ")
+        .unwrap()
+        .1
+        .split_once("</w:ins>")
+        .unwrap()
+        .0;
+    for value in ["entered", "CellTypeface", r#"<w:sz w:val="18""#, "128456"] {
+        assert!(insertion.contains(value), "{value} in {insertion}");
+    }
+    assert!(rest.contains("adjacent") && rest.contains("tail"));
+    assert!(!rest.contains("<w:ins "));
+}

@@ -8,7 +8,7 @@ import {
   findReferencesToChangedNumbers,
 } from "../../lib/numbering";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
-import { headingLayoutIssue } from "../../lib/style/headingLayouts";
+import { documentLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
@@ -105,7 +105,7 @@ export function createStyleSlice(
   initial: { initialStyleId: string; initialTemplateSnapshot: StyleProfile }
 ): StyleSlice {
   function acceptsLayouts(blocks: DocDocument["blocks"], style: StyleProfile, action: string) {
-    const issue = headingLayoutIssue(blocks, style.headingLayouts);
+    const issue = documentLayoutIssue(blocks, style);
     if (!issue) return true;
     get().showToast("error", `无法${action}：${issue}`);
     return false;
@@ -316,6 +316,11 @@ export function createStyleSlice(
   setActiveStyleId: (styleId) => get().switchDocumentTemplate(styleId),
 
   applyStyleToCurrentDoc: (editedProfile, headingNumberingMode) => {
+    const layoutError = validateTableLayouts(editedProfile.tableLayouts);
+    if (layoutError) {
+      get().showToast("error", layoutError);
+      return false;
+    }
     const snap = get().templateSnapshot;
     const rawOverrides = diffStyleToOverrides(snap, editedProfile);
     const nextOverrides = filterDocumentOverrides(rawOverrides);

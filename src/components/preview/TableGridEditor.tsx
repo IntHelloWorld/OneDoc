@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { editTableGrid, replaceTableCellRanges, TableGridError } from "../../lib/tableGrid";
+import { fitsTableLayout, tableLayoutIssue, withTableLayout } from "../../lib/style/tableLayouts";
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { TableContent } from "./TableContent";
@@ -39,15 +40,19 @@ function changeCell(runs: TextRun[], text: string, caret: number): TextRun[] {
 export function TableGridEditor({ block, style, onCancel, onSave }: TableGridEditorProps) {
   const [initial] = useState(block);
   const stale = initial !== block;
+  const [layoutRef, setLayoutRef] = useState(initial.grid?.layoutRef ?? "");
+  const draft = withTableLayout(initial, layoutRef);
+  const layouts = style.tableLayouts ?? [];
+  const issue = tableLayoutIssue([draft], layouts);
   const [error, setError] = useState("");
   // Keep only changed cells in memory. Keystrokes do not rerender the table
   // or update the document until the author commits the entire draft.
   const edits = useRef(new Map<string, TextRun[]>());
   const save = () => {
-    if (stale) return;
+    if (stale || issue) return;
     let updated: Table;
     try {
-      updated = editTableGrid(initial, ({ row, col }) =>
+      updated = editTableGrid(draft, ({ row, col }) =>
         edits.current.get(row + ":" + col), "paragraph");
     } catch (e) {
       if (!(e instanceof TableGridError)) throw e;
@@ -76,20 +81,47 @@ export function TableGridEditor({ block, style, onCancel, onSave }: TableGridEdi
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span>编辑单元格文字 · Ctrl+Enter 保存 · Esc 取消</span>
+        {(layouts.length > 0 || initial.grid?.layoutRef) && (
+          <label className="flex items-center gap-1.5">
+            表格版式
+            <select
+              aria-label="表格版式"
+              value={layoutRef}
+              disabled={stale}
+              aria-invalid={!!issue}
+              onChange={e => setLayoutRef(e.target.value)}
+              className="max-w-56 rounded-md border border-slate-300 bg-white px-2 py-1"
+            >
+              <option value="">继承模板设置</option>
+              {issue && !layouts.some(item => item.id === layoutRef) &&
+                <option disabled value={layoutRef}>版式已删除</option>}
+              {layouts.map(item => {
+                const fits = fitsTableLayout(initial, item);
+                const sameName = layouts.some(other => other.id !== item.id && other.name === item.name);
+                return (
+                  <option key={item.id} value={item.id} disabled={!fits}>
+                    {item.name}{sameName ? ` · ${item.id}` : ""}{fits ? "" : "（列数不符）"}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        )}
         <div className="flex items-center gap-2">
           <button type="button" onClick={onCancel} className="rounded-lg px-2.5 py-1 hover:bg-slate-100">
             取消
           </button>
-          <button type="button" disabled={stale} onClick={save}
+          <button type="button" disabled={stale || !!issue} onClick={save}
             className="onedoc-cobalt-cta rounded-lg px-3 py-1 font-semibold disabled:opacity-40">
             完成编辑
           </button>
         </div>
       </div>
       {error && <div role="alert" className="text-xs text-amber-800">{error}</div>}
+      {issue && <div role="alert" className="text-xs text-amber-800">{issue}</div>}
       {stale && <div role="alert" className="text-xs text-amber-800">表格已更新，请取消后重新编辑。</div>}
       <div className="max-h-[60vh] overflow-auto">
-        <TableContent block={initial} style={style} renderInput={({ row, col }, runs) => {
+        <TableContent block={draft} style={style} renderInput={({ row, col }, runs) => {
           const key = row + ":" + col;
           const text = runs.map((r) => r.text).join("");
           return (

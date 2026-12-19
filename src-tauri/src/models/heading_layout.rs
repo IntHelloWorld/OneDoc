@@ -66,7 +66,7 @@ pub(crate) fn validate_layout_id(id: &str) -> Result<(), String> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
     {
-        return Err("标题版式 ID 需为 1 至 64 个英文字母、数字、下划线或连字符".into());
+        return Err("版式 ID 需为 1 至 64 个英文字母、数字、下划线或连字符".into());
     }
     Ok(())
 }

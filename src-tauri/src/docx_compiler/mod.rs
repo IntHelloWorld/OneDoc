@@ -20,6 +20,7 @@ mod sections;
 mod slot_plan;
 mod style_builder;
 mod styles_patch;
+mod table_layout;
 mod table_renderer;
 mod template_bake;
 mod template_bake_parts;

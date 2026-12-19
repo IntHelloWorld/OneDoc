@@ -1,4 +1,4 @@
-import { tableGridIssue } from "../../lib/tableGrid";
+import { tableGridIssue, TableGridError } from "../../lib/tableGrid";
 import { isEditableDocumentKind } from "../../lib/docUtils";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
@@ -10,7 +10,7 @@ import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
 } from "../../lib/odxml";
-import { headingLayoutIssue } from "../../lib/style/headingLayouts";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import { runTypographyIssue } from "../../lib/odxml/runTypography";
 import {
   areDocumentFieldsEqual,
@@ -42,8 +42,8 @@ export type DiffSlice = Pick<
 
 // The effective template may have changed since the Agent submitted the proposal.
 function canAcceptChanges(state: AppState, blocks: DocDocument["blocks"]): boolean {
-  const issue = headingLayoutIssue(
-    blocks, state.effectiveStyle.headingLayouts, "请先恢复兼容的版式，或拒绝相关修改"
+  const issue = documentLayoutIssue(
+    blocks, state.effectiveStyle, "请先恢复兼容的版式，或拒绝相关修改"
   );
   if (!issue) return true;
   state.showToast("error", `无法接受修改：${issue}`);
@@ -64,11 +64,15 @@ export function createDiffSlice(
     const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
 
-    const norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, {
-      migrateLegacyNum: true,
-    });
-    const issue = headingLayoutIssue(
-      norm.blocks, activeStyle.headingLayouts, "请使用当前样式中同级的版式 ID，或移除 layoutRef 属性以继承格式"
+    let norm;
+    try {
+      norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, { migrateLegacyNum: true });
+    } catch (error) {
+      if (!(error instanceof TableGridError)) throw error;
+      return error.message;
+    }
+    const issue = documentLayoutIssue(
+      norm.blocks, activeStyle, "请使用当前样式中匹配的版式 ID，或移除版式引用以继承格式"
     ) ?? tableGridIssue(state.activeFileKind, norm.blocks) ?? runTypographyIssue(state.activeFileKind, norm.blocks);
     if (issue) return issue;
     const curFields = normalizeDocumentFields(cur.fields);

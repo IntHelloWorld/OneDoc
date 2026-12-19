@@ -5,7 +5,8 @@ import {
 } from "../../presets/stylePresets";
 import { isNonSemanticDocument } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
-import { headingLayoutIssue } from "../../lib/style/headingLayouts";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
+import { validateTemplateSnippets } from "../../lib/templatePayload";
 import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
@@ -108,6 +109,11 @@ export function createStyleLibraryActions(
         };
 
     const existingEntry = existingDotx.find((d) => d.id === candidate.id);
+    const snippetIssue = validateTemplateSnippets(existingEntry?.snippets, candidate);
+    if (snippetIssue) {
+      get().showToast("error", snippetIssue);
+      return null;
+    }
     let savedEntry: DotxTemplateEntry;
     if (isTauriRuntime()) {
       try {
@@ -144,7 +150,7 @@ export function createStyleLibraryActions(
     if (state.activeFileKind === "od") {
       if (state.templateSnapshot.id === savedProfile.id) {
         const hasOverrides = Object.keys(state.docOverrides).length > 0;
-        const issue = headingLayoutIssue(state.document.blocks, savedProfile.headingLayouts);
+        const issue = documentLayoutIssue(state.document.blocks, savedProfile);
         if (!hasOverrides && !issue) {
           const nextSnap = cloneStyleProfile(savedProfile);
           const norm = normalizeBlocksAgainstProfile(

@@ -132,6 +132,7 @@ pub(super) struct TableParseState {
     cell: Option<Cell>,
     rows: Vec<Row>,
     grid: bool,
+    layout_ref: Option<String>,
     unexpected_content: bool,
 }
 
@@ -141,12 +142,14 @@ impl TableParseState {
         col_widths: Option<Vec<f64>>,
         col_aligns: Option<Vec<String>>,
         grid: bool,
+        layout_ref: Option<String>,
     ) -> Self {
         Self {
             id,
             col_widths,
             col_aligns,
-            grid,
+            grid: grid || layout_ref.is_some(),
+            layout_ref,
             ..Self::default()
         }
     }
@@ -266,7 +269,8 @@ impl TableParseState {
                     || (row.header_cells > 0 && row.header_cells == row.physical.cells.len())
             });
             let physical = self.rows.into_iter().map(|row| row.physical).collect();
-            let (grid, mut dense) = TableGrid::from_physical(physical)?;
+            let (mut grid, mut dense) = TableGrid::from_physical(physical)?;
+            grid.layout_ref = self.layout_ref;
             let headers = if header { dense.remove(0) } else { Vec::new() };
             (Some(Box::new(grid)), headers, dense)
         } else {

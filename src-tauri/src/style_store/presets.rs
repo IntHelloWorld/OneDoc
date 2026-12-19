@@ -48,6 +48,7 @@ fn gov_spec(
 pub fn preset_gov_gbt9704() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
+        table_layouts: None,
         id: "gov-gbt9704".to_string(),
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),
@@ -168,6 +169,7 @@ fn report_spec(
 pub fn preset_modern_report() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
+        table_layouts: None,
         id: "modern-report".to_string(),
         name: "现代技术/商业报告".to_string(),
         description: "清爽微软雅黑 + Calibri 混排，适合产品白皮书、研发方案与工作汇报".to_string(),

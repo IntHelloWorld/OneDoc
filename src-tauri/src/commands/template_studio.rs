@@ -250,8 +250,10 @@ fn save_studio_template_with_override_inner(
             return Err(format!("请修复当前文档的 doc.xml 后重试：{error}"));
         }
         // Reject a dangling reference before changing the installed template.
-        crate::models::validate_heading_references(
-            effective_override.as_ref().unwrap_or(&profile).layouts(),
+        let effective = effective_override.as_ref().unwrap_or(&profile);
+        crate::models::validate_heading_references(effective.layouts(), &payload.document.blocks)?;
+        crate::models::validate_table_references(
+            effective.table_layouts.as_deref(),
             &payload.document.blocks,
         )?;
         Some((p.to_path_buf(), payload))

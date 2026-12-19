@@ -4,7 +4,7 @@ import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePre
 import { blocksToOdXml } from "../../lib/odxml";
 import { computeStyleFingerprint } from "../../lib/style";
 import type { DocDocument, OdPackagePayload } from "../../types/document";
-import type { HeadingLayout } from "../../types/style";
+import type { HeadingLayout, TableLayout } from "../../types/style";
 import {
   EMPTY_OD_ASSETS,
   pruneUnreferencedOdAssets,
@@ -228,6 +228,82 @@ describe("PR-4d-3: HistoryManager (800ms coalescing), lazy serialization, and od
     expect(reopened.effectiveStyle.headingLayouts).toEqual(layouts);
     expect(reopened.templateSnapshot).not.toHaveProperty("headingLayouts");
     expect(reopened.document.blocks).toEqual(document.blocks);
+  });
+
+  it("reopens a detached table layout override and protects the edited grid during reset and undo", async () => {
+    const { useAppStore: store } = await import("../useAppStore");
+    const state = store.getState;
+    const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const layout: TableLayout = {
+      id: "small", name: "窄表", widthTwips: 1000, columnTwips: [200, 800],
+      cells: [{ row: 0, col: 0, style: { fill: "none", paragraphFill: "#224466" } }],
+    };
+    const effective = { ...base, tableLayouts: [layout] };
+    const path = "C:/ws/table.od";
+    const document = makeDoc("table-layout-doc", "");
+    store.setState({
+      activeFileKind: "od", activeFilePath: path, activeFileName: "table.od",
+      workspacePath: "C:/ws", document, templateSnapshot: base,
+      activeStyleId: base.id, effectiveStyle: base, docOverrides: {},
+    });
+    expect(state().applyStyleToCurrentDoc(effective)).toBe(true);
+    const body = '<table data-layout-ref="small"><tr><td colspan="2"><p>Title</p><p/></td></tr></table>';
+    expect(state().updateOdDocXml("<od-doc>" + body + body + "<p>After</p></od-doc>")).toBe(true);
+    const authored = state().document.blocks;
+    expect(await state().saveActiveFile()).toBe(true);
+    expect(diskOd.get(path)?.docXml.match(/data-layout-ref="small"/g)).toHaveLength(2);
+    store.setState({
+      activeFilePath: null, document: makeDoc("other", "其他"),
+      docOverrides: {}, effectiveStyle: base,
+    });
+    await state().openFileNode({
+      name: "table.od", relativePath: "table.od", path, isDir: false, kind: "od",
+    });
+    expect(state().effectiveStyle.tableLayouts).toEqual([layout]);
+    expect(state().templateSnapshot).not.toHaveProperty("tableLayouts");
+    expect(state().document.blocks).toEqual(authored);
+    expect(state().resetStyleOverride("/tableLayouts")).toBe(false);
+    expect(state().applyStyleToCurrentDoc({
+      ...base, tableLayouts: [{ ...layout, columnTwips: [1000] }],
+    })).toBe(false);
+    expect(state().updateOdDocXml("<od-doc><p>After</p></od-doc>")).toBe(true);
+    expect(state().resetStyleOverride("/tableLayouts")).toBe(true);
+    const beforeUndo = state();
+    beforeUndo.undo();
+    expect(state().toast?.text).toContain("small");
+    expect(state().undoStack).toBe(beforeUndo.undoStack);
+    expect(state().redoStack).toBe(beforeUndo.redoStack);
+    expect(state().applyStyleToCurrentDoc(effective)).toBe(true);
+    state().undo();
+    expect(state().document.blocks).toEqual(authored);
+    state().redo();
+    expect(state().document.blocks).toHaveLength(1);
+  });
+
+  it("rejects unresolved table layouts before writing or exporting and allows repair", async () => {
+    const { useAppStore: store } = await import("../useAppStore");
+    const { exportDocx, exportPdf } = await import("../../lib/tauri");
+    const state = store.getState;
+    const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const path = "C:/ws/table.od";
+    store.setState({
+      activeFileKind: "od", activeFilePath: path, activeFileName: "table.od",
+      workspacePath: "C:/ws", document: makeDoc("table", ""), templateSnapshot: base,
+      activeStyleId: base.id, effectiveStyle: base, docOverrides: {},
+    });
+    const xml = '<od-doc><table data-layout-ref="absent"><tr><td>Retain</td></tr></table></od-doc>';
+    expect(state().updateOdDocXml(xml)).toBe(true);
+    expect(await state().saveActiveFile()).toBe(false);
+    expect(writeOdCalls).toEqual([]);
+    expect(state().toast?.text).toContain("absent");
+    expect(await state().exportActiveDocx("C:/ws/table.docx")).toBeNull();
+    expect(await state().exportActivePdf("C:/ws/table.pdf")).toBeNull();
+    expect(exportDocx).not.toHaveBeenCalled();
+    expect(exportPdf).not.toHaveBeenCalled();
+    expect(state().isDirty).toBe(true);
+    expect(state().updateOdDocXml(xml.replace('data-layout-ref="absent"', 'data-grid="true"'))).toBe(true);
+    expect(await state().saveActiveFile()).toBe(true);
+    expect(diskOd.get(path)?.docXml).toContain("<td>Retain</td>");
   });
 
   it("store coalesces rapid updateRawText / updateOdDocXml edits within 800ms and lazily serializes by file kind", async () => {

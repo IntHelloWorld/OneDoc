@@ -8,6 +8,7 @@ import {
   normalizeDocumentFields,
 } from "../../lib/templateFields";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import {
   checkInstalledFonts,
   exportDocx,
@@ -73,6 +74,17 @@ function buildNativeExportOpts(
       ? { headingNumberingMode: hnChoice }
       : {}),
   };
+}
+
+function canExportLayouts(state: AppState, ...revisions: DocDocument["blocks"][]) {
+  for (const blocks of revisions) {
+    const issue = documentLayoutIssue(blocks, state.effectiveStyle);
+    if (issue) {
+      state.showToast("error", `无法导出：${issue}`);
+      return false;
+    }
+  }
+  return true;
 }
 
 // Capture one immutable editor revision before a native file picker yields.
@@ -164,11 +176,13 @@ export function createLintAndExportSlice(
   },
 
   exportActiveDocx: async (explicitPath) => {
+    const state = get();
+    if (!canExportLayouts(state, state.document.blocks)) return null;
     if (!isTauriRuntime()) {
       get().showToast("info", "请在 Tauri 桌面端中执行原生 .docx 编译导出");
       return null;
     }
-    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(get());
+    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(state);
 
     const candidate = resolveExportOutputPath(
       explicitPath,
@@ -207,6 +221,8 @@ export function createLintAndExportSlice(
   },
 
   exportActivePdf: async (explicitPath) => {
+    const state = get();
+    if (!canExportLayouts(state, state.document.blocks)) return null;
     if (!isTauriRuntime()) {
       get().triggerPrintFallback();
       const res: PdfExportResult = {
@@ -217,7 +233,7 @@ export function createLintAndExportSlice(
       get().showToast("info", res.message);
       return res;
     }
-    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(get());
+    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(state);
 
     const candidate = resolveExportOutputPath(
       explicitPath,
@@ -276,6 +292,7 @@ export function createLintAndExportSlice(
       get().showToast("info", "当前没有待审核的修订对比 (Diff)");
       return null;
     }
+    if (!canExportLayouts(state, diff.baseBlocks, diff.proposedBlocks)) return null;
     if (!isTauriRuntime()) {
       get().showToast("info", "请在 Tauri 桌面端中导出带修订痕迹的 .docx 文档");
       return null;

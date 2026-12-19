@@ -31,6 +31,8 @@ export interface TextRun {
 
 /** Sparse exceptions to the dense table text and run matrices, in row-major order. */
 export interface TableGrid {
+  /** Explicit reference to a named table layout in the effective style. */
+  layoutRef?: string;
   rows?: TableGridRow[];
   cells?: TableGridCell[];
 }
@@ -218,6 +220,7 @@ export type XmlNormalizeWarningKind =
   | "stripped-tag"
   | "auto-id"
   | "duplicate-id"
+  | "unresolved-table-layout"
   | "auto-num-prefix"
   | "ambiguous-num-prefix"
   | "unescaped-ampersand"

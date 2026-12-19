@@ -5,8 +5,8 @@ import {
   isNonSemanticDocument,
 } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import { runTypographyIssue } from "../../lib/odxml/runTypography";
-import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
   applyStyleOverrides,
@@ -19,6 +19,7 @@ import {
   cloneBlocksWithFreshIds,
   validateBlocksForTemplatePayload,
   validateSkeletonHeadingBlocks,
+  validateTemplateSnippets,
 } from "../../lib/templatePayload";
 import {
   auditDotxTemplateLeak,
@@ -120,7 +121,7 @@ function planEditCopyUpgrade(
     )
   );
   const nextEffective = deriveEffectiveStyle(nextSnap, minimalOverrides);
-  const issue = headingLayoutIssue(state.document.blocks, nextEffective.headingLayouts);
+  const issue = documentLayoutIssue(state.document.blocks, nextEffective);
   return { nextSnap, minimalOverrides, nextEffective, issue };
 }
 
@@ -372,17 +373,11 @@ export function createTemplateEditActions(
           return null;
         }
       }
-      if (params.snippets) {
-        for (const snip of params.snippets) {
-          const err = validateBlocksForTemplatePayload(
-            snip.blocks,
-            `常用内容「${snip.title}」`
-          );
-          if (err) {
-            get().showToast("error", err);
-            return null;
-          }
-        }
+      const profile = get().dotxTemplates.find(entry => entry.id === params.templateId)?.profile;
+      const issue = validateTemplateSnippets(params.snippets, profile);
+      if (issue) {
+        get().showToast("error", issue);
+        return null;
       }
       if (!isTauriRuntime()) {
         get().showToast("info", "请在 Tauri 桌面端中保存模板扩展内容");
@@ -427,6 +422,11 @@ export function createTemplateEditActions(
     },
 
     saveCurrentDocAsDotxTemplate: async (request: SaveAsTemplateRequest) => {
+      const profileError = validateStyleProfile(request.styleProfile);
+      if (profileError) {
+        get().showToast("error", profileError);
+        return null;
+      }
       if (request.includeSkeletonBlocks) {
         const err = validateSkeletonHeadingBlocks(
           request.includeSkeletonBlocks,
@@ -437,17 +437,10 @@ export function createTemplateEditActions(
           return null;
         }
       }
-      if (request.includeSnippets) {
-        for (const snip of request.includeSnippets) {
-          const err = validateBlocksForTemplatePayload(
-            snip.blocks,
-            `常用内容「${snip.title}」`
-          );
-          if (err) {
-            get().showToast("error", err);
-            return null;
-          }
-        }
+      const issue = validateTemplateSnippets(request.includeSnippets, request.styleProfile);
+      if (issue) {
+        get().showToast("error", issue);
+        return null;
       }
       if (!isTauriRuntime()) {
         get().showToast("info", "请在 Tauri 桌面端中另存为 .dotx 模板");
@@ -517,19 +510,11 @@ export function createTemplateEditActions(
           return { result: null, error: skelErr };
         }
       }
-      if (request.snippets) {
-        for (const snip of request.snippets) {
-          const snipErr = validateBlocksForTemplatePayload(
-            snip.blocks,
-            `常用内容「${snip.title}」`
-          );
-          if (snipErr) {
-            return { result: null, error: snipErr };
-          }
-        }
-      }
-
       const before = get();
+      const retained = request.clearSnippets ? undefined :
+        before.dotxTemplates.find(entry => entry.id === request.templateId)?.snippets;
+      const issue = validateTemplateSnippets(request.snippets ?? retained, request.effectiveProfile);
+      if (issue) return { result: null, error: issue };
       const switchSeq = ctx.openSwitchSeq;
       if (request.upgradeCurrentDocument &&
           (before.activeFileKind !== "od" || !pathsEqual(before.activeFilePath, request.activeOdPath))) {
@@ -539,7 +524,7 @@ export function createTemplateEditActions(
         const { effective, validationError } = applyStyleOverrides(
           request.effectiveProfile, filterDocumentOverrides(request.nextDocOverrides ?? {})
         );
-        const issue = validationError ?? headingLayoutIssue(before.document.blocks, effective.headingLayouts);
+        const issue = validationError ?? documentLayoutIssue(before.document.blocks, effective);
         if (issue) return { result: null, error: `无法升级当前文档：${issue}` };
       }
 
@@ -606,7 +591,7 @@ export function createTemplateEditActions(
           : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
               migrateLegacyNum: true,
             });
-        const issue = headingLayoutIssue(norm.blocks, nextEffective.headingLayouts);
+        const issue = documentLayoutIssue(norm.blocks, nextEffective);
         if (issue) {
           if (res.appliedToLibrary) {
             set({ dotxTemplates: nextDotxTemplates, styleVersion: latest.styleVersion + 1 });
@@ -734,9 +719,9 @@ export function createTemplateEditActions(
     insertTemplateSnippet: (snippet) => {
       const err = validateBlocksForTemplatePayload(
         snippet.blocks,
-        `常用内容「${snippet.title}」`
-      ) ?? headingLayoutIssue(snippet.blocks, get().effectiveStyle.headingLayouts)
-        ?? tableGridIssue(get().activeFileKind, snippet.blocks) ?? runTypographyIssue(get().activeFileKind, snippet.blocks);
+        `常用内容「${snippet.title}」`,
+        get().effectiveStyle
+      ) ?? tableGridIssue(get().activeFileKind, snippet.blocks) ?? runTypographyIssue(get().activeFileKind, snippet.blocks);
       if (err) {
         get().showToast("error", err);
         return false;

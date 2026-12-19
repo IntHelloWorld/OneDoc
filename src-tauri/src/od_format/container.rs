@@ -43,6 +43,23 @@ fn check_heading_references(
     }
 }
 
+fn check_table_references(
+    snapshot: &StyleProfile,
+    overrides: &BTreeMap<String, serde_json::Value>,
+    blocks: &[DocBlock],
+) -> Result<(), String> {
+    use crate::models::{
+        parse_table_layout_override, validate_table_layouts, validate_table_references,
+    };
+    validate_table_layouts(snapshot.table_layouts.as_deref())?;
+    if let Some(value) = overrides.get("/tableLayouts") {
+        let layouts = parse_table_layout_override(value)?;
+        validate_table_references(layouts.as_deref(), blocks)
+    } else {
+        validate_table_references(snapshot.table_layouts.as_deref(), blocks)
+    }
+}
+
 pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
     let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
@@ -94,6 +111,9 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
 
     if let Err(err) = check_heading_references(&template_snapshot, &doc_overrides, &blocks) {
         warnings.push(format!("标题版式引用无效：{err}"));
+    }
+    if let Err(err) = check_table_references(&template_snapshot, &doc_overrides, &blocks) {
+        warnings.push(format!("表格版式引用无效：{err}"));
     }
     if !doc_overrides.is_empty() {
         match apply_style_overrides(&template_snapshot, &doc_overrides) {
@@ -251,6 +271,7 @@ pub fn write_od_file_with_template(
     }
 
     check_heading_references(template_snapshot, doc_overrides, &doc.blocks)?;
+    check_table_references(template_snapshot, doc_overrides, &doc.blocks)?;
     // Ordinary style validation must not block saving user prose.
     // Collect warnings for the Style Studio UI.
     let mut warnings = Vec::new();

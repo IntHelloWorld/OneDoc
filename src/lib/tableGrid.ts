@@ -1,4 +1,5 @@
 import type { FileKind } from "../types/workspace";
+import { isLayoutId } from "./style/headingLayouts";
 import type {
   DocBlock,
   TableGrid,
@@ -98,7 +99,10 @@ function checkRecord(value: object, allowed: string[]): void {
 }
 
 function resolveSparseGrid(grid: TableGrid, height: number, width: number): TableGridLayout {
-  checkRecord(grid, ["rows", "cells"]);
+  checkRecord(grid, ["layoutRef", "rows", "cells"]);
+  if (grid.layoutRef !== undefined && !isLayoutId(grid.layoutRef)) {
+    throw new TableGridError("的版式标识无效");
+  }
   const { rows = [], cells = [] } = grid;
   if (
     !Array.isArray(rows) || !Array.isArray(cells) ||

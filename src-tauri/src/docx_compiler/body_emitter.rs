@@ -190,6 +190,7 @@ pub(super) fn emit_body_fragment_with_mode(
 ) -> Result<(BodyFragment, EmissionLedger), String> {
     crate::models::validate_heading_ids(&doc.blocks)?;
     crate::models::validate_heading_layouts(style.layouts())?;
+    crate::models::validate_table_layouts(style.table_layouts.as_deref())?;
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
     } else {

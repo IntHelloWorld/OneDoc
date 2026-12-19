@@ -20,6 +20,7 @@ import type {
   TemplateEditCopySessionInfo,
   TemplateHeaderFooterLockInfo,
   TextStyleSpec,
+  TemplateSnippet,
 } from "../../types/style";
 import { UI_BTN_GHOST_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import type { FixedZoneLocateTarget } from "./FixedZoneTextSelector";
@@ -41,6 +42,7 @@ import {
 import type { SourceFormatReport } from "../../types/sourceFormat";
 import { StudioQuickStyles } from "./StudioQuickStyles";
 import { TypographyTab } from "./TypographyTab";
+import { TableLayoutsEditor } from "./TableLayoutsEditor";
 import { HeadingLayoutsEditor } from "./HeadingLayoutsEditor";
 import { StudioRangePicker } from "./StudioRailZoningToolbar";
 import { ModalDialog } from "../common/ModalDialog";
@@ -77,6 +79,7 @@ export interface StudioInspectorPanelProps {
   matchedNativeTemplate?: DotxTemplateEntry | null;
   onEditFixedZonesInWord?: () => void;
   draftSkeletonBlocks: DocBlock[];
+  draftSnippets: readonly TemplateSnippet[];
   onChangeSkeletonBlocks: (next: DocBlock[]) => void;
   activeDoc: DocDocument;
   activeFileName: string;
@@ -136,6 +139,7 @@ export function StudioInspectorPanel({
   matchedNativeTemplate,
   onEditFixedZonesInWord,
   draftSkeletonBlocks,
+  draftSnippets,
   onChangeSkeletonBlocks,
   activeDoc,
   activeFileName,
@@ -583,6 +587,18 @@ export function StudioInspectorPanel({
                     onAddUnnumberedTitles={onAddUnnumberedTitles}
                     onRemoveUnnumberedTitle={onRemoveUnnumberedTitle}
                     onResetUnnumberedTitles={onResetUnnumberedTitles}
+                  />
+                  <TableLayoutsEditor
+                    key={JSON.stringify([draft.id, draftResetSeq])}
+                    layouts={draft.tableLayouts ?? []}
+                    blocks={entryIntent === "tune_active_doc" ? activeDoc.blocks
+                      : [...draftSkeletonBlocks, ...draftSnippets.flatMap(snippet => snippet.blocks)]}
+                    onChange={tableLayouts => {
+                      const next = { ...draft };
+                      if (tableLayouts.length) next.tableLayouts = tableLayouts;
+                      else delete next.tableLayouts;
+                      onChangeDraft(next);
+                    }}
                   />
                 </div>
               ) : null}

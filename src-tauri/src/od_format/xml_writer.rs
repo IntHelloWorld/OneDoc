@@ -251,11 +251,12 @@ pub(super) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <table");
-                if grid
-                    .as_ref()
-                    .is_some_and(|g| g.rows.is_empty() && g.cells.is_empty())
-                {
-                    out.push_str(" data-grid=\"true\"");
+                if let Some(grid) = grid {
+                    if let Some(id) = &grid.layout_ref {
+                        out.push_str(&format!(" data-layout-ref=\"{}\"", escape_xml_attr(id)));
+                    } else if grid.rows.is_empty() && grid.cells.is_empty() {
+                        out.push_str(" data-grid=\"true\"");
+                    }
                 }
                 if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
                     let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();

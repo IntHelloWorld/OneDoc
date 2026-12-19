@@ -243,6 +243,7 @@ fn open_top_level_block(
                 col_widths,
                 col_aligns,
                 attrs.contains_key("data-grid"),
+                attrs.get("data-layout-ref").cloned(),
             ))))
         }
         "figure" => {
@@ -461,7 +462,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 )?;
                 parse_typography(*parents.last().expect("root context"), &tag, &attrs)?;
 
-                if tag == "table" && attrs.contains_key("data-grid") {
+                if tag == "table"
+                    && (attrs.contains_key("data-grid") || attrs.contains_key("data-layout-ref"))
+                {
                     return Err("网格表格必须包含行".into());
                 }
                 if !seen_root {

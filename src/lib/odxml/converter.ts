@@ -12,6 +12,7 @@ import {
   extractInlineRuns,
 } from "./blockConverters";
 import { convertTableElement, TableXmlError } from "./tableConverter";
+import { tableLayoutIssue } from "../style/tableLayouts";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
 import { blocksToOdXml } from "./serializer";
 import { normalizeDocumentFields } from "../templateFields";
@@ -336,6 +337,13 @@ function convertTopLevelElementsToBlocks(
       );
       checkElementAttributes(el, warnings, id);
       const tBlock = convertTableElement(el, id, warnings);
+      if (opts?.profile && tBlock.grid?.layoutRef) {
+        const issue = tableLayoutIssue([tBlock], opts.profile.tableLayouts);
+        if (issue) warnings.push({
+          kind: "unresolved-table-layout", line: el.startLine, blockId: id,
+          detail: tBlock.grid.layoutRef, message: issue,
+        });
+      }
       results.push({ block: tBlock, startLine: el.startLine, endLine: el.endLine });
       continue;
     }

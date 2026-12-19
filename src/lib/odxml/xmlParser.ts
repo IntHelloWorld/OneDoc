@@ -1,6 +1,6 @@
 import type { RunTypography, XmlNormalizeWarning } from "../../types/document";
 import { inlineMathError } from "../inlineMath";
-import { isHeadingLayoutId } from "../style/headingLayouts";
+import { isLayoutId } from "../style/headingLayouts";
 import { parseTypographyAttribute, typographyAttributes } from "./runTypography";
 
 // ============================================================================
@@ -415,14 +415,17 @@ export function parseXmlTree(
         // Boolean attribute shorthand
         attrVal = "true";
       }
-      if (attrName === "layoutref" && (
-        !/^h[1-4]$/.test(tagName) || stack.length !== 1 || stack[0].tag !== "od-doc" ||
-        !hasValue || !isHeadingLayoutId(attrVal) || attrs.has(attrName)
-      )) {
-        return {
-          error: `第 ${attrLine} 行 layoutRef 仅可在顶层标题使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
-          errorLine: attrLine,
-        };
+      if (attrName === "layoutref" || attrName === "data-layout-ref") {
+        const heading = attrName === "layoutref";
+        const validTag = heading ? /^h[1-4]$/.test(tagName) : tagName === "table";
+        if (!validTag || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+            !hasValue || !isLayoutId(attrVal) || attrs.has(attrName)) {
+          const target = heading ? "layoutRef 仅可在顶层标题" : "data-layout-ref 仅可在顶层表格";
+          return {
+            error: `第 ${attrLine} 行 ${target}使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
+            errorLine: attrLine,
+          };
+        }
       }
       if (attrName === "data-grid" && (
         tagName !== "table" || stack.length !== 1 || stack[0].tag !== "od-doc" ||

@@ -708,6 +708,7 @@ function TemplateStudioOverlayBody() {
               matchedNativeTemplate={studio.matchedDraftNativeTemplate}
               onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
               draftSkeletonBlocks={studio.draftSkeletonBlocks}
+              draftSnippets={studio.draftSnippets}
               onChangeSkeletonBlocks={studio.setDraftSkeletonBlocks}
               activeDoc={studio.activeDoc}
               activeFileName={studio.activeFileName}

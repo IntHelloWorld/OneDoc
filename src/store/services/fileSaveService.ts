@@ -5,6 +5,7 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
 import { getBaseName, pathsEqual } from "../../lib/pathUtils";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import { normalizeDocumentFields } from "../../lib/templateFields";
 import {
   isTauriRuntime,
@@ -46,6 +47,9 @@ function nativeSaveOptions(
   state: AppState,
   templateId: string
 ): Parameters<typeof writeOdFile>[7] {
+  // Saves may adopt a newer revision while queued. Check the actual revision being written.
+  const issue = documentLayoutIssue(state.document.blocks, state.effectiveStyle);
+  if (issue) throw new Error(issue);
   const active = state.activeNativeTemplate;
   if (active?.id !== templateId) {
     return state.pendingClearDotxOnSave ? { nativeTemplateId: "" } : undefined;

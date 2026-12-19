@@ -32,6 +32,7 @@ fn placeholder_style_profile() -> StyleProfile {
     let spec = placeholder_text_spec();
     StyleProfile {
         heading_layouts: None,
+        table_layouts: None,
         id: "net-budget-estimate".to_string(),
         name: "Budget Estimate".to_string(),
         description: String::new(),

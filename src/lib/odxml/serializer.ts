@@ -227,7 +227,8 @@ function serializeBlock(
       const layout = resolveTableGrid(block);
       const attrs = attrsToString([
         idPair(block.id),
-        ["data-grid", block.grid && !block.grid.rows && !block.grid.cells ? "true" : undefined],
+        ["data-layout-ref", block.grid?.layoutRef],
+        ["data-grid", block.grid && !block.grid.layoutRef && !block.grid.rows && !block.grid.cells ? "true" : undefined],
         [
           "data-col-widths",
           block.colWidths && block.colWidths.length > 0

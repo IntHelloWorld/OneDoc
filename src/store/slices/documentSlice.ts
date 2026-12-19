@@ -9,7 +9,7 @@ import {
   renumberDocumentHeadings,
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
-import { headingLayoutIssue } from "../../lib/style/headingLayouts";
+import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
@@ -98,8 +98,8 @@ export function createDocumentSlice(
     const norm = normalizeBlocksAgainstProfile(target.blocks, activeStyle, {
       migrateLegacyNum: true,
     });
-    const issue = headingLayoutIssue(
-      norm.blocks, activeStyle.headingLayouts, "请先恢复兼容的模板或版式"
+    const issue = documentLayoutIssue(
+      norm.blocks, activeStyle, "请先恢复兼容的模板或版式"
     );
     if (issue) {
       const action = direction === "undo" ? "撤销" : "重做";

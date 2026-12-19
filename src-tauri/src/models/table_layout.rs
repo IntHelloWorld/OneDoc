@@ -1,0 +1,345 @@
+use super::table_grid::present;
+use serde::{Deserialize, Serialize};
+
+mod validation;
+mod wire;
+
+pub(crate) use validation::{
+    resolve_table_layout, validate_table_layouts, validate_table_references,
+};
+pub(crate) use wire::parse_table_layout_override;
+use wire::{columns, record, rules};
+pub(super) use wire::{deserialize_layouts, present_record};
+
+const MAX_LAYOUTS: usize = 32;
+const MAX_RULES: usize = 4096;
+
+/// Named table properties. A missing value inherits the previous layer,
+/// including when the explicit value at that layer is zero or false.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableLayout {
+    pub id: String,
+    pub name: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub width_twips: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "columns"
+    )]
+    pub column_twips: Option<Vec<u16>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub fixed: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub repeat_header: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub compact_after: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub margins: Option<Margins>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub borders: Option<Borders>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub row_defaults: Option<RowStyle>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "rules"
+    )]
+    pub rows: Option<Vec<TableRowRule>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "rules"
+    )]
+    pub cells: Option<Vec<TableCellRule>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Margins {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub top: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub right: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub bottom: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub left: Option<u16>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Borders {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub top: Option<Border>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub right: Option<Border>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub bottom: Option<Border>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub left: Option<Border>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub inside_h: Option<Border>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub inside_v: Option<Border>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Border {
+    pub size: u16,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RowStyle {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub height_twips: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub height_rule: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub cant_split: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub cell: Option<CellStyle>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableRowRule {
+    pub row: usize,
+    #[serde(deserialize_with = "record")]
+    pub style: RowStyle,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CellStyle {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub margins: Option<Margins>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub borders: Option<Borders>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub fill: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub paragraph_fill: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub vertical_align: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub align: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub word_wrap: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "autoSpaceDE",
+        deserialize_with = "present"
+    )]
+    pub auto_space_de: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "autoSpaceDN",
+        deserialize_with = "present"
+    )]
+    pub auto_space_dn: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub overflow_punct: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableCellRule {
+    pub row: usize,
+    pub col: usize,
+    #[serde(deserialize_with = "record")]
+    pub style: CellStyle,
+}
+
+impl TableLayout {
+    pub fn row_style(&self, row: usize) -> RowStyle {
+        let mut style = self.row_defaults.clone().unwrap_or_default();
+        if let Some(rules) = &self.rows {
+            if let Ok(i) = rules.binary_search_by_key(&row, |r| r.row) {
+                let delta = &rules[i].style;
+                style.height_twips = delta.height_twips.or(style.height_twips);
+                apply(&mut style.height_rule, &delta.height_rule);
+                style.cant_split = delta.cant_split.or(style.cant_split);
+                if let Some(cell) = &delta.cell {
+                    style.cell.get_or_insert_default().overlay(cell);
+                }
+            }
+        }
+        style
+    }
+
+    /// Call once per physical cell, including the start of each continuation.
+    /// The column coordinate is the logical grid index before spanning.
+    pub fn cell_style(&self, row: usize, col: usize) -> CellStyle {
+        let mut style = self.row_style(row).cell.unwrap_or_default();
+        if let Some(rules) = &self.cells {
+            if let Ok(i) = rules.binary_search_by_key(&(row, col), |r| (r.row, r.col)) {
+                style.overlay(&rules[i].style);
+            }
+        }
+        style
+    }
+}
+
+fn apply<T: Clone>(target: &mut Option<T>, delta: &Option<T>) {
+    if delta.is_some() {
+        target.clone_from(delta);
+    }
+}
+
+impl CellStyle {
+    fn overlay(&mut self, delta: &Self) {
+        if let Some(m) = &delta.margins {
+            let dest = self.margins.get_or_insert_default();
+            dest.top = m.top.or(dest.top);
+            dest.right = m.right.or(dest.right);
+            dest.bottom = m.bottom.or(dest.bottom);
+            dest.left = m.left.or(dest.left);
+        }
+        if let Some(b) = &delta.borders {
+            let dest = self.borders.get_or_insert_default();
+            apply(&mut dest.top, &b.top);
+            apply(&mut dest.right, &b.right);
+            apply(&mut dest.bottom, &b.bottom);
+            apply(&mut dest.left, &b.left);
+        }
+        apply(&mut self.fill, &delta.fill);
+        apply(&mut self.paragraph_fill, &delta.paragraph_fill);
+        apply(&mut self.vertical_align, &delta.vertical_align);
+        apply(&mut self.align, &delta.align);
+        self.word_wrap = delta.word_wrap.or(self.word_wrap);
+        self.auto_space_de = delta.auto_space_de.or(self.auto_space_de);
+        self.auto_space_dn = delta.auto_space_dn.or(self.auto_space_dn);
+        self.overflow_punct = delta.overflow_punct.or(self.overflow_punct);
+    }
+}
+
+#[cfg(test)]
+mod tests;

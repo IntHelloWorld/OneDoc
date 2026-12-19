@@ -98,3 +98,100 @@ fn heading_layout_detached_odtpl_and_document_keep_own_named_layouts() {
     );
     assert_eq!(fs::read(path).unwrap(), original_doc);
 }
+
+#[test]
+fn table_layout_survives_detached_snippets_and_prevents_an_invalid_upgrade() {
+    let dir = TempTestDir::new("studio_table_layout");
+    let library = dir.path().join("templates");
+    fs::create_dir_all(&library).unwrap();
+    let blocks = od_format::od_xml_to_blocks(
+        r#"<od-doc><table data-layout-ref="form"><tr><td colspan="2">A</td></tr></table></od-doc>"#,
+    )
+    .unwrap()
+    .0;
+    let snippet = crate::models::TemplateSnippet {
+        id: "form-snippet".into(),
+        title: "Blank form".into(),
+        description: None,
+        blocks: blocks.clone(),
+    };
+    let mut req = default_save_req(None, None, "Form", preset_modern_report());
+    req.snippets = Some(vec![snippet.clone()]);
+    assert!(save_studio_template_inner(&library, req)
+        .unwrap_err()
+        .contains("表格版式"));
+
+    let mut profile = preset_modern_report();
+    profile.table_layouts = Some(
+        serde_json::from_value(json!([{
+            "id":"form","name":"Form","columnTwips":[420,780],
+            "rowDefaults":{"cell":{"fill":"none","paragraphFill":"#FF0000"}}
+        }]))
+        .unwrap(),
+    );
+    let mut req = default_save_req(None, None, "Form", profile.clone());
+    req.snippets = Some(vec![snippet]);
+    let installed = save_studio_template_inner(&library, req).unwrap().entry;
+    let package = dir.path().join("form.odtpl");
+    export_odtpl_template_inner(
+        &library,
+        &installed.id,
+        package.to_str().unwrap(),
+        installed.template_revision.as_deref(),
+        None,
+        Some(true),
+        None,
+    )
+    .unwrap();
+    let bytes = fs::read(&package).unwrap();
+    let (_, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes).unwrap();
+    assert_eq!(entry.profile.table_layouts, profile.table_layouts);
+    assert_eq!(entry.snippets.unwrap()[0].blocks, blocks);
+    let path = dir.path().join("form.od");
+    let doc = DocDocument {
+        id: "form".into(),
+        title: "Form".into(),
+        style_profile_id: entry.id.clone(),
+        fields: None,
+        updated_at: "2026-12-19T00:00:00Z".into(),
+        blocks,
+    };
+    od_format::write_od_file_with_template(
+        &path,
+        &doc,
+        &entry.profile,
+        &Default::default(),
+        &OdWriteOptions::default(),
+        OdTemplateDotxWrite::Embed(&bytes),
+    )
+    .unwrap();
+    let opened = od_format::read_od_file(&path).unwrap();
+    assert_eq!(opened.document.blocks, doc.blocks);
+    assert_eq!(
+        opened.native_template.unwrap().profile.table_layouts,
+        profile.table_layouts
+    );
+
+    let original = template_pkg::load_dotx_bytes(&library, &installed.id).unwrap();
+    let original_doc = fs::read(&path).unwrap();
+    let mut req = default_save_req(
+        Some(installed.id.clone()),
+        installed.template_revision,
+        "Revised",
+        installed.profile,
+    );
+    req.upgrade_current_document = true;
+    req.active_od_path = Some(path.to_string_lossy().into_owned());
+    req.next_doc_overrides = Some(std::collections::BTreeMap::from([(
+        "/tableLayouts".into(),
+        json!([]),
+    )]));
+    assert!(save_studio_template_inner(&library, req)
+        .unwrap_err()
+        .contains("表格版式"));
+    assert_eq!(
+        template_pkg::load_dotx_bytes(&library, &installed.id).unwrap(),
+        original
+    );
+    assert_eq!(fs::read(path).unwrap(), original_doc);
+}

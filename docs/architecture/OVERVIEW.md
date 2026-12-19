@@ -81,6 +81,8 @@ Paragraphs, list items, table cells and heading titles share the optional supers
 
 The optional [table grid](../specs/OD_FORMAT_AND_ODXML.md) shares one text model across ODXML, preview, templates and export. Only the origin of each span owns content. The physical Word representation also includes any vertical continuation cells.
 
+Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to the profile. An editable grid stores a reference. Template and document persistence validate the referenced column count against the effective profile, including overrides.
+
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
 [lib.rs](../../src-tauri/src/lib.rs) (151 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
