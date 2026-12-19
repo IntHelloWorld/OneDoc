@@ -13,7 +13,7 @@
 | `E13-T06` | `手动配置排版并刷新 Word 对照预览` | `[feat]` | `DONE` | `E13-T05` | `83f6356 [feat] edit template roles and refresh explicit full-document Word previews` | [T06](./active/E13-manual-style-studio/T06-feat-style-preview.md) |
 | `E13-T07` | `配置段落、表格与页眉页脚填写项，支持重划和撤销` | `[feat]` | `DONE` | `E13-T04` | `b778866 [feat] stage reversible template fields in isolated Word and library drafts` | [T07](./active/E13-manual-style-studio/T07-feat-field-editor.md) |
 | `E13-T08` | `保存净版模板，脱离原件新建文档并导出` | `[feat]` | `DONE` | `E13-T06`, `E13-T07` | `cce6e5b [feat] deliver clean Studio templates and pin independent document exports` | [T08](./active/E13-manual-style-studio/T08-feat-template-delivery.md) |
-| `E13-T09` | `红头公文制模验收，验证直接格式与版记` | `[spike]` | `TODO` | `E13-T08` | - | [T09](./active/E13-manual-style-studio/T09-spike-redhead.md) |
+| `E13-T09` | `红头公文制模验收，验证直接格式与版记` | `[spike]` | `DONE` | `E13-T08` | `Spike / Go for T10` | [T09](./active/E13-manual-style-studio/T09-spike-redhead.md) |
 | `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `TODO` | `E13-T09` | - | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |

@@ -20,20 +20,25 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 ## Findings and decision
 
-Record the tested revision, environment, observed result, first failure if any, Go/No-Go decision and follow-up task IDs here. Omit document contents, filenames, hashes and machine-specific paths.
+**Go for E13-T10.** On landed revision `cd55a66`, Windows WebView2 and Microsoft Word 16.0.20813, the original was stable across two runs. The independent native export matched every page box and all three full pages at 144 dpi, with zero changed pixels in either comparison. No unrepresentable visible property was observed for this case.
+
+- Authored the full title and narrative as 35 writable blocks, including blank paragraphs. Applied title, two heading levels and body settings through Studio, with one editable date in the suffix and no exclusions. Saved the audited package, closed Studio and imported only that package into a separate installation profile. Created, saved and reopened a document before entering the field and semantic content in the editor. All 52 body children matched in text. Direct formatting, line spacing, indents, rules, numbering, signatures and trailing matter passed the full-page check.
+- A second document changed only the intended field occurrence. Adding 24 paragraphs moved the signature and final table to page four. Shortening to three writable blocks moved them to pages one and two respectively without artificial breaks. Reopening the original document and the template confirmed independent values and an unchanged master. All embedded template snapshots matched the installed master.
+- Retain the letter as a regression check after shared repairs in E13-T10 through E13-T13. No product follow-up for the letter.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Confirm the intended title, body, signature and fixed field against the original letter in the tree and A.
-- **Decisions** — This is the first complete proof of user-authored layout, including direct formatting and natural reflow.
+- **Claimant / Session** — `Codex / E13 letter acceptance`
+- **Claimed At** — `2026-12-19T11:03:46+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `cd55a66` / main checkout
+- **Modified / Uncommitted** — None. Private evidence only.
+- **Last Green Command** — `npm run verify` on the clean, landed `cd55a66` tree with Studio closed. Independent Word comparison and reuse checks passed.
+- **Blocker** — None.
+- **Next First Action** — Run T10 on the three independent academic layouts.
+- **Decisions** — Go for T10. Keep the letter as the regression case for shared changes.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T09 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved template delivery to T08 and made the letter the first end-to-end verdict.
+- `2026-12-19` — Independent review confirmed three matching pages, zero differing pixels, sequential page numbers and four-page then two-page reflow. The first verify attempt overlapped the app and hit a Windows executable lock. The isolated rerun passed. Evidence in `.agent-acceptance/2026-12-19-E13-T09/`.
