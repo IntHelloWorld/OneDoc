@@ -33,6 +33,7 @@ pub(super) struct DocTableParser {
     in_t: bool,
     cell_r_underline: bool,
     cell_r_superscript: bool,
+    cell_direct: super::run_typography::DirectTypography,
     previous_properties_depth: usize,
     cell_r_text: String,
     cell_r_font_zh: Option<String>,
@@ -148,6 +149,7 @@ impl DocTableParser {
         e: &BytesStart<'_>,
         theme: &ThemeInfo,
         referenced_theme: &mut bool,
+        losses: &mut super::inline_loss::InlineLosses,
     ) {
         if !self.recording() {
             return;
@@ -169,6 +171,9 @@ impl DocTableParser {
         {
             self.previous_properties_depth += usize::from(is_start);
             return;
+        }
+        if self.in_cell_rpr {
+            self.cell_direct.observe(local, e, losses);
         }
         // Even an empty or vertically continued Word cell needs one paragraph.
         if local == "tc"
@@ -328,6 +333,7 @@ impl DocTableParser {
                 self.cell_r_italic = None;
                 self.cell_r_underline = false;
                 self.cell_r_superscript = false;
+                self.cell_direct = Default::default();
                 self.cell_r_color = ExtractedColor::Unset;
             }
             "rPr" if is_start && self.in_cell_r => self.in_cell_rpr = true,
@@ -473,6 +479,7 @@ impl DocTableParser {
                             italic: self.cell_r_italic.filter(|&v| v),
                             underline: self.cell_r_underline.then_some(true),
                             superscript: self.cell_r_superscript.then_some(true),
+                            typography: self.cell_direct.properties(),
                             color,
                             ..TextRun::plain(std::mem::take(&mut self.cell_r_text))
                         });

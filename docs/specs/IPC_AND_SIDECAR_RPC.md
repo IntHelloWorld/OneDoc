@@ -131,6 +131,8 @@ A heading can carry `runs` alongside its plain `text`. Omit the field for plain 
 
 For a raised `TextRun`, send `superscript: true`. Removing the property restores the baseline. The decoder rejects explicit false, null, other types and use on an equation.
 
+The optional `TextRun.typography` object uses the [ODXML character property contract](./OD_FORMAT_AND_ODXML.md). Missing values inherit independently. The wire reader preserves zero character spacing and a false grid flag and rejects null values, unknown keys and empty objects.
+
 A table may carry an explicit [grid](./OD_FORMAT_AND_ODXML.md). Its optional omissions and span descriptors must agree with the dense text and rich matrices. The decoder rejects a null grid, hidden text and invalid geometry. Studio conversion diagnostics distinguish `TABLE_GRID_IMPORTED` and `UNSUPPORTED_TABLE_GRID` by the original table anchor.
 
 1. **Zero-`null` IPC wire contract:**

@@ -87,6 +87,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
                 italic: None,
                 underline: None,
                 superscript: None,
+                typography: None,
                 code: None,
                 color: None,
             }],
@@ -460,6 +461,7 @@ fn plain_run(text: &str) -> TextRun {
         italic: None,
         underline: None,
         superscript: None,
+        typography: None,
         code: None,
         color: None,
     }

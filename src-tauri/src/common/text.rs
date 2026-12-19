@@ -21,16 +21,7 @@ pub fn is_cjk_or_fullwidth(c: char) -> bool {
 }
 
 pub fn has_rich_runs(runs: &[TextRun]) -> bool {
-    runs.len() > 1
-        || runs.iter().any(|r| {
-            r.math.is_some()
-                || r.bold == Some(true)
-                || r.italic == Some(true)
-                || r.underline == Some(true)
-                || r.superscript == Some(true)
-                || r.code == Some(true)
-                || r.color.is_some()
-        })
+    runs.len() > 1 || runs.iter().any(|r| r.math.is_some() || r.has_text_style())
 }
 
 pub fn runs_plain_text(runs: &[TextRun]) -> String {

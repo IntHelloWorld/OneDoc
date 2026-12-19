@@ -208,6 +208,7 @@ mod tests {
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     }],

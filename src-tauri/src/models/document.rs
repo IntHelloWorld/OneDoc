@@ -1,4 +1,4 @@
-use super::{parse_inline_math, MathKind, TableGrid};
+use super::{parse_inline_math, MathKind, RunTypography, TableGrid};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,12 @@ pub struct TextRun {
     pub code: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
+    pub typography: Option<Box<RunTypography>>,
 }
 
 fn read_superscript<'de, D: serde::Deserializer<'de>>(
@@ -43,6 +49,8 @@ fn read_superscript<'de, D: serde::Deserializer<'de>>(
 // between the math discriminator, the linear expression and text-only styles.
 impl Serialize for TextRun {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate_typography()
+            .map_err(serde::ser::Error::custom)?;
         Self::serialize(self, serializer)
     }
 }
@@ -57,6 +65,7 @@ impl<'de> Deserialize<'de> for TextRun {
                 || run.superscript.is_some()
                 || run.code.is_some()
                 || run.color.is_some()
+                || run.typography.is_some()
             {
                 return Err(serde::de::Error::custom("行内公式不能带有文字样式"));
             }
@@ -67,6 +76,26 @@ impl<'de> Deserialize<'de> for TextRun {
 }
 
 impl TextRun {
+    pub(crate) fn validate_typography(&self) -> Result<(), String> {
+        if let Some(properties) = &self.typography {
+            if self.math.is_some() {
+                return Err("行内公式不能带有文字样式".into());
+            }
+            properties.validate()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_text_style(&self) -> bool {
+        self.bold == Some(true)
+            || self.italic == Some(true)
+            || self.underline == Some(true)
+            || self.superscript == Some(true)
+            || self.code == Some(true)
+            || self.color.is_some()
+            || self.typography.is_some()
+    }
+
     pub fn equation(text: String) -> Result<Self, String> {
         parse_inline_math(&text)?;
         Ok(Self {
@@ -83,6 +112,7 @@ impl TextRun {
             italic: None,
             underline: None,
             superscript: None,
+            typography: None,
             code: None,
             color: None,
         }

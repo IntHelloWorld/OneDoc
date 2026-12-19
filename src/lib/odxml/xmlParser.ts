@@ -1,6 +1,7 @@
-import type { XmlNormalizeWarning } from "../../types/document";
+import type { RunTypography, XmlNormalizeWarning } from "../../types/document";
 import { inlineMathError } from "../inlineMath";
 import { isHeadingLayoutId } from "../style/headingLayouts";
+import { parseTypographyAttribute, typographyAttributes } from "./runTypography";
 
 // ============================================================================
 // XML Escaping & Unescaping
@@ -96,6 +97,7 @@ export interface XmlElementNode {
   kind: "element";
   tag: string;
   attrs: Map<string, string>;
+  typography?: RunTypography;
   children: XmlNode[];
   startLine: number;
   endLine: number;
@@ -138,9 +140,9 @@ function validGridAttributeLocation(
   return true;
 }
 
-// Generic ODXML recovers malformed entities as literal text. A mistyped numeric
-// reference in an equation must not silently change the expression.
-function invalidMathReference(text: string): boolean {
+// Generic ODXML recovers malformed entities as literal text. Typed span values
+// and formulas reject invalid scalar references before UTF-16 decoding.
+function invalidScalarReference(text: string): boolean {
   for (const match of text.matchAll(/&#(?:(x[0-9a-fA-F]+|[0-9]+);)?/g)) {
     const digits = match[1];
     if (!digits || digits.length > 11) return true;
@@ -148,6 +150,13 @@ function invalidMathReference(text: string): boolean {
     if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return true;
   }
   return false;
+}
+
+function inRunContext(stack: XmlElementNode[]): boolean {
+  let i = stack.length - 1;
+  while (i > 0 && /^(span|b|strong|i|em|u|sup|code)$/.test(stack[i].tag)) i--;
+  const path = stack.slice(1, i + 1).map(node => node.tag).join("/");
+  return /^(?:p|h[1-4]|[ou]l\/li|table\/(?:thead\/|tbody\/)?tr\/t[dh](?:\/p)?)$/.test(path);
 }
 
 export function parseXmlTree(
@@ -184,7 +193,7 @@ export function parseXmlTree(
       }
       const rawText = xml.slice(start, pos);
       if (stack.length > 0) {
-        if (stack.at(-1)?.tag === "math" && invalidMathReference(rawText)) {
+        if (stack.at(-1)?.tag === "math" && invalidScalarReference(rawText)) {
           return { error: `第 ${startLine} 行公式含无效的数字字符引用`, errorLine: startLine };
         }
         const decoded = decodeXmlEntities(rawText, startLine, warnings);
@@ -335,6 +344,7 @@ export function parseXmlTree(
     }
 
     const attrs = new Map<string, string>();
+    let typography: RunTypography | undefined;
     let selfClosing = false;
 
     while (pos < len) {
@@ -361,6 +371,7 @@ export function parseXmlTree(
         advance();
       }
       const attrName = xml.slice(attrStart, pos).toLowerCase();
+      const field = typographyAttributes.get(attrName);
       if (!attrName) {
         return {
           error: `第 ${attrLine} 行标签 <${tagName}> 存在无效属性字符 "${xml[pos]}"`,
@@ -389,6 +400,9 @@ export function parseXmlTree(
           }
           const rawVal = xml.slice(valStart, pos);
           advance(); // closing quote
+          if (field && invalidScalarReference(rawVal)) {
+            return { error: `第 ${attrLine} 行 ${attrName} 含无效的数字字符引用`, errorLine: attrLine };
+          }
           attrVal = decodeXmlEntities(rawVal, attrLine, warnings);
         } else {
           // Tolerate unquoted attribute values? Reject to keep XML strict, or recover
@@ -428,6 +442,19 @@ export function parseXmlTree(
           };
         }
       }
+      if (field) {
+        if (tagName !== "span" || !hasValue || attrs.has(attrName) || !inRunContext(stack)) {
+          return {
+            error: `第 ${attrLine} 行 ${attrName} 仅可用于文字中的 <span>，须提供值且不能重复`,
+            errorLine: attrLine,
+          };
+        }
+        const parsed = parseTypographyAttribute(field, attrVal);
+        if ("error" in parsed) {
+          return { error: `第 ${attrLine} 行 ${attrName}：${parsed.error}`, errorLine: attrLine };
+        }
+        typography = { ...typography, ...parsed.value };
+      }
       attrs.set(attrName, attrVal);
     }
 
@@ -446,6 +473,7 @@ export function parseXmlTree(
       kind: "element",
       tag: tagName,
       attrs,
+      ...(typography && { typography }),
       children: [],
       startLine: tagStartLine,
       endLine: line,

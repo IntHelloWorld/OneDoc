@@ -68,6 +68,8 @@ For mixed-format headings, exercise the inline editor, save and reopen the docum
 
 For raised text, select repeated digits separately, remove a mark, undo, save and reopen. Compare the first raised glyph and the following normal glyph with their Word baselines. Include an unmarked control and check that a text edit retains unrelated marks.
 
+Use a selection containing spaces to check inline typography. Apply different basic Latin and extended Latin fonts, a script hint, explicit zero spacing and a disabled grid. Check a mixed selection, clear the settings, undo and reopen. Compare both glyph positions and adjacent unformatted text in Word.
+
 For structured tables, test a header that spans into the body, a combined horizontal and vertical merge, both omitted edges and blank paragraphs. Edit an origin, undo and reopen. Compare the exported physical cells, paragraph order, significant spaces, column grid and merge chains in Word. Separately verify legacy ragged tables, untouched fixed tables and tracked export of a change after the first cell paragraph.
 
 Use [compare-word.mjs](../../scripts/compare-word.mjs) from the repository root on a Windows acceptance machine. Rendering requires Microsoft Word, Windows PowerShell 5.1 and Poppler's `pdftoppm` on the path. The portable tests under `tests/scripts/` run without those tools or any private inputs.

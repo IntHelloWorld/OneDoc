@@ -4,6 +4,17 @@ import type {
   StyleProfile,
 } from "./style";
 
+/** Explicit Word character overrides. Omitted fields inherit from the role. */
+export interface RunTypography {
+  ascii?: string;
+  hAnsi?: string;
+  eastAsia?: string;
+  hint?: "eastAsia" | "default";
+  sizeHalfPt?: number;
+  spacingTwips?: number;
+  snapToGrid?: boolean;
+}
+
 export interface TextRun {
   text: string;
   /** A standalone, unstyled inline equation. text is its editable linear expression. */
@@ -15,6 +26,7 @@ export interface TextRun {
   superscript?: true;
   code?: boolean;
   color?: string;
+  typography?: RunTypography;
 }
 
 /** Sparse exceptions to the dense table text and run matrices, in row-major order. */

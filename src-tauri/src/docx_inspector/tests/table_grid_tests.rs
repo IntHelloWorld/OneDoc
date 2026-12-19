@@ -19,7 +19,7 @@ const GRID: &str = r#"<w:tbl>
     <w:tr>
         <w:tc><w:p><w:r><w:t>Left</w:t></w:r></w:p></w:tc>
         <w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>
-            <w:p><w:r><w:rPr><w:b/><w:vertAlign w:val="superscript"/><w:rPrChange w:id="4"><w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:rPrChange></w:rPr><w:t>Title</w:t></w:r></w:p>
+            <w:p><w:r><w:rPr><w:b/><w:spacing w:val="-3"/><w:vertAlign w:val="superscript"/><w:rPrChange w:id="4"><w:rPr><w:spacing w:val="42"/><w:vertAlign w:val="baseline"/></w:rPr></w:rPrChange></w:rPr><w:t>Title</w:t></w:r></w:p>
             <w:p/><w:p><w:r><w:t>Subtitle</w:t></w:r></w:p>
         </w:tc>
         <w:tc><w:p><w:r><w:t>Right</w:t></w:r></w:p></w:tc>
@@ -83,6 +83,19 @@ fn table_grid_import_preserves_physical_chain_offsets_rich_runs_and_blank_paragr
         header_runs.as_ref().unwrap()[1].last().unwrap().superscript,
         None
     );
+    assert_eq!(
+        header_runs.as_ref().unwrap()[1][0]
+            .typography
+            .as_ref()
+            .unwrap()
+            .spacing_twips,
+        Some(-3)
+    );
+    assert!(header_runs.as_ref().unwrap()[1]
+        .last()
+        .unwrap()
+        .typography
+        .is_none());
     let rich = row_runs.as_ref().unwrap();
     assert!(rich[0].iter().all(Vec::is_empty));
     assert_eq!(rich[1][0][0].underline, Some(true));
@@ -396,4 +409,44 @@ fn word_paragraph_budget_counts_empty_cells_and_resets_after_rejection() {
     };
     assert_eq!(headers[1].len(), MAX_TABLE_GRID_PARAGRAPHS - 2);
     check_rejected_table_before_editable_grid(&path, &table(MAX_TABLE_GRID_PARAGRAPHS), "段落总数");
+}
+
+#[test]
+fn simple_cells_preserve_typography_even_when_another_slot_is_unsupported() {
+    let tmp = TempTestDir::new("typed-simple");
+    let path = tmp.path().join("table.docx");
+    let xml = document(
+        r#"<w:tbl>
+        <w:tr><w:tc><w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hint="cs"/></w:rPr>
+        <w:t xml:space="preserve"> A </w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:r><w:rPr><w:spacing w:val="-2"/></w:rPr>
+        <w:t xml:space="preserve">   </w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:r><w:t> B </w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl>"#,
+    );
+    write_synthetic_docx(&path, &[("word/document.xml", &xml)]);
+    let doc =
+        import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None).unwrap();
+    let [DocBlock::Table {
+        grid: None,
+        headers,
+        rows,
+        header_runs: Some(h),
+        row_runs: Some(r),
+        ..
+    }] = doc.blocks.as_slice()
+    else {
+        panic!("expected a simple table with rich text")
+    };
+    assert_eq!(headers, &[" A "]);
+    assert_eq!(rows, &[["   "], ["B"]]);
+    assert_eq!(
+        h[0][0].typography.as_ref().unwrap().ascii.as_deref(),
+        Some("Arial")
+    );
+    assert_eq!(
+        r[0][0][0].typography.as_ref().unwrap().spacing_twips,
+        Some(-2)
+    );
+    assert_eq!(r[1][0][0].text, "B");
 }

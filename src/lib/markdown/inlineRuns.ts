@@ -1,5 +1,6 @@
 import type { TextRun } from "../../types/document";
-import { assertSuperscript, mergeRuns } from "../odxml/inlineRuns";
+import { assertRunFormatting, mergeRuns } from "../odxml/inlineRuns";
+import { hasRunTypography } from "../odxml/runTypography";
 
 type RunStyle = Omit<TextRun, "text" | "math">;
 
@@ -197,7 +198,7 @@ function emphasis(run: TextRun): string {
 }
 
 function markdownRun(r: TextRun, marker: string): string {
-  assertSuperscript(r);
+  assertRunFormatting(r);
   const plain = r.code ? "`" + r.text + "`" : r.text;
   let text = marker + plain + marker;
   if (r.superscript) text = "<sup>" + text + "</sup>";
@@ -207,6 +208,7 @@ function markdownRun(r: TextRun, marker: string): string {
 }
 
 export function runsToMarkdown(runs: TextRun[]): string {
+  assertMarkdownTypography(runs);
   const output: string[] = [];
   for (let start = 0; start < runs.length;) {
     const marker = emphasis(runs[start]);
@@ -223,4 +225,10 @@ export function runsToMarkdown(runs: TextRun[]): string {
     start = end;
   }
   return output.join("");
+}
+
+export function assertMarkdownTypography(runs: TextRun[]): void {
+  if (hasRunTypography(runs)) {
+    throw new Error("Markdown 无法保留局部字体与间距，请使用 .od 文档");
+  }
 }

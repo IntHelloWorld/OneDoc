@@ -29,6 +29,7 @@ import { useAnchoredPopover } from "../common/useAnchoredPopover";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { STUDIO_MICRO_SAMPLE_BADGE } from "./studioPreviewDoc";
 import { StudioDualComparePane } from "./StudioDualComparePane";
+import { renderHtmlRuns } from "./StudioBeforeAfterPane";
 import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { useStudioTruthPreview } from "./useStudioTruthPreview";
 import "../docx-preview.css";
@@ -364,11 +365,12 @@ export function TemplateStudioPreviewPane({
                       )}
                       {block.type === "heading" && (
                         <div className="font-semibold pt-2">
-                          {numPrefix ? `${numPrefix}` : `H${block.level} `}{block.text}
+                          {numPrefix ? `${numPrefix}` : `H${block.level} `}
+                          {block.runs ? renderHtmlRuns(block.runs) : block.text}
                         </div>
                       )}
                       {block.type === "paragraph" && (
-                        <p>{block.runs.map((r) => r.text).join("")}</p>
+                        <p>{renderHtmlRuns(block.runs)}</p>
                       )}
                       {block.type === "quote" && (
                         <blockquote className="pl-3 border-l-2 border-[#BFDBFE] text-[#475569]">

@@ -44,6 +44,7 @@ impl Cell {
         &mut self,
         tag: &str,
         attrs: &Attributes,
+        typography: Option<Box<crate::models::RunTypography>>,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         if tag == "p" {
@@ -65,7 +66,7 @@ impl Cell {
                 return Err("表格段落不能与其他行内内容或换行符混用".into());
             }
             self.direct_inline |= !self.in_paragraph;
-            self.inline.enter_inline(tag, attrs, warnings);
+            self.inline.enter_inline(tag, attrs, typography, warnings);
         }
         Ok(())
     }
@@ -154,6 +155,7 @@ impl TableParseState {
         &mut self,
         tag: &str,
         attrs: &Attributes,
+        typography: Option<Box<crate::models::RunTypography>>,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match tag {
@@ -183,7 +185,7 @@ impl TableParseState {
             }
             _ => {
                 if let Some(cell) = self.cell.as_mut() {
-                    cell.start(tag, attrs, warnings)?;
+                    cell.start(tag, attrs, typography, warnings)?;
                     self.grid |= cell.paragraphs > 1;
                 } else if self.caption_buf.is_none() {
                     self.unexpected_content = true;
@@ -207,7 +209,7 @@ impl TableParseState {
         attrs: &Attributes,
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
-        self.handle_start(tag, attrs, warnings)?;
+        self.handle_start(tag, attrs, None, warnings)?;
         if tag == "tr" {
             self.row.as_mut().expect("opened row").self_closing = true;
         }

@@ -8,17 +8,8 @@ pub(super) fn deserialize_heading_runs<'de, D: serde::Deserializer<'de>>(
     Vec::deserialize(d).map(Some)
 }
 
-fn is_styled(run: &TextRun) -> bool {
-    run.bold == Some(true)
-        || run.italic == Some(true)
-        || run.underline == Some(true)
-        || run.superscript == Some(true)
-        || run.code == Some(true)
-        || run.color.is_some()
-}
-
 pub(super) fn is_plain(runs: &Option<Vec<TextRun>>) -> bool {
-    !runs.iter().flatten().any(is_styled)
+    !runs.iter().flatten().any(TextRun::has_text_style)
 }
 
 /// Outlines, contents and search read the plain string. Styled text must
@@ -74,7 +65,7 @@ pub(crate) fn slice_heading_runs(runs: &[TextRun], body: Range<usize>) -> Option
         }
     }
     assert!(body.start <= body.end && body.end <= offset);
-    pieces.iter().any(is_styled).then_some(pieces)
+    pieces.iter().any(TextRun::has_text_style).then_some(pieces)
 }
 
 /// Numbering and generated contents are keyed by heading ID. Unlike ID-less

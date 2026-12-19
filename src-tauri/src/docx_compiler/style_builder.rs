@@ -1,9 +1,10 @@
 use super::body_emitter::{EmissionMode, NativeHeadingStyle};
 use super::paragraph_layout::{write_indent, write_spacing};
+use super::run_properties::{write_code_and_superscript, write_fonts, write_metrics, write_snap};
 use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
 use crate::models::{HeadingLayout, StyleProfile, TextRun, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
-use crate::ooxml::spec::{map_align, pt_to_half_pt, pt_to_twips, W_NS};
+use crate::ooxml::spec::{map_align, pt_to_twips, W_NS};
 use crate::ooxml::xml_writer::{
     end_el, finish_writer, new_writer, start_el, write_empty, write_text_el, write_xml_decl,
 };
@@ -18,20 +19,10 @@ pub(super) fn write_rpr_from_spec(
 ) -> Result<(), String> {
     let is_code = run.and_then(|r| r.code) == Some(true);
     let override_color = run.and_then(|r| r.color.as_deref());
-    let override_underline = run.and_then(|r| r.underline);
+    let properties = run.and_then(|r| r.typography.as_deref());
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
-    let font_zh = &spec.font_zh;
-    write_empty(
-        w,
-        "w:rFonts",
-        &[
-            ("w:ascii", font_en),
-            ("w:hAnsi", font_en),
-            ("w:eastAsia", font_zh),
-            ("w:cs", font_en),
-        ],
-    )?;
+    write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
 
     let bold = override_bold.unwrap_or(spec.bold);
     if bold {
@@ -49,10 +40,10 @@ pub(super) fn write_rpr_from_spec(
         write_empty(w, "w:i", &[("w:val", "0")])?;
     }
 
-    if override_underline == Some(true) {
+    if run.and_then(|r| r.underline) == Some(true) {
         write_empty(w, "w:u", &[("w:val", "single")])?;
     }
-
+    write_snap(w, properties)?;
     let color_hex = override_color
         .map(|c| clean_hex(c, "1E293B"))
         .unwrap_or_else(|| clean_hex(&spec.color, "1E293B"));
@@ -63,24 +54,8 @@ pub(super) fn write_rpr_from_spec(
     } else {
         spec.size_pt
     };
-    let half_pt = pt_to_half_pt(sz_pt).to_string();
-    write_empty(w, "w:sz", &[("w:val", &half_pt)])?;
-    write_empty(w, "w:szCs", &[("w:val", &half_pt)])?;
-
-    if is_code {
-        write_empty(
-            w,
-            "w:shd",
-            &[
-                ("w:val", "clear"),
-                ("w:color", "auto"),
-                ("w:fill", "F1F5F9"),
-            ],
-        )?;
-    }
-    if run.and_then(|r| r.superscript) == Some(true) {
-        write_empty(w, "w:vertAlign", &[("w:val", "superscript")])?;
-    }
+    write_metrics(w, properties, Some(sz_pt))?;
+    write_code_and_superscript(w, run)?;
     write_empty(w, "w:lang", &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")])?;
     end_el(w, "w:rPr")
 }
@@ -366,6 +341,7 @@ pub(super) fn write_profile_run(
     run: &TextRun,
     reset_inherited: bool,
 ) -> Result<(), String> {
+    run.validate_typography()?;
     if run.math.is_some() {
         return super::inline_math::write_equation(w, &run.text);
     }
@@ -439,6 +415,7 @@ pub(super) fn write_styleref_run(
     run: &TextRun,
     code_size_pt: f64,
 ) -> Result<(), String> {
+    run.validate_typography()?;
     if run.math.is_some() {
         return super::inline_math::write_equation(w, &run.text);
     }
@@ -447,23 +424,15 @@ pub(super) fn write_styleref_run(
         || run.italic.is_some()
         || run.underline == Some(true)
         || run.superscript == Some(true)
+        || run.typography.is_some()
         || run.color.as_deref().map(has_visible_color).unwrap_or(false)
         || is_code;
 
     start_el(w, "w:r", &[])?;
     if has_delta {
         start_el(w, "w:rPr", &[])?;
-        if is_code {
-            write_empty(
-                w,
-                "w:rFonts",
-                &[
-                    ("w:ascii", "Consolas"),
-                    ("w:hAnsi", "Consolas"),
-                    ("w:cs", "Consolas"),
-                ],
-            )?;
-        }
+        let properties = run.typography.as_deref();
+        write_fonts(w, properties, is_code.then_some("Consolas"), None)?;
         match run.bold {
             Some(true) => {
                 write_empty(w, "w:b", &[])?;
@@ -484,32 +453,16 @@ pub(super) fn write_styleref_run(
             }
             None => {}
         }
+        write_snap(w, properties)?;
         if let Some(c) = run.color.as_deref().filter(|c| has_visible_color(c)) {
             let color_hex = clean_hex(c, "1E293B");
             write_empty(w, "w:color", &[("w:val", &color_hex)])?;
         }
-        if is_code {
-            let half_pt = pt_to_half_pt(code_size_pt.max(8.5)).to_string();
-            write_empty(w, "w:sz", &[("w:val", &half_pt)])?;
-            write_empty(w, "w:szCs", &[("w:val", &half_pt)])?;
-        }
+        write_metrics(w, properties, is_code.then_some(code_size_pt.max(8.5)))?;
         if run.underline == Some(true) {
             write_empty(w, "w:u", &[("w:val", "single")])?;
         }
-        if is_code {
-            write_empty(
-                w,
-                "w:shd",
-                &[
-                    ("w:val", "clear"),
-                    ("w:color", "auto"),
-                    ("w:fill", "F1F5F9"),
-                ],
-            )?;
-        }
-        if run.superscript == Some(true) {
-            write_empty(w, "w:vertAlign", &[("w:val", "superscript")])?;
-        }
+        write_code_and_superscript(w, Some(run))?;
         end_el(w, "w:rPr")?;
     }
     write_run_text_fragments(w, &run.text)?;

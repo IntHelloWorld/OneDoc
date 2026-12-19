@@ -2,6 +2,7 @@ import { createElement, type ReactElement } from "react";
 import { findAllRanges } from "../../lib/docSearch";
 import { sliceTextRuns } from "../../lib/odxml/inlineRuns";
 import { parseInlineMath, type MathNode } from "../../lib/inlineMath";
+import { runPreviewSegments } from "../../lib/style/cssMapper";
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
@@ -86,8 +87,8 @@ export function InlineEquation({ source }: { source: string }) {
   );
 }
 
-export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
-  return runs.map((r, idx) => {
+function styledRuns(runs: TextRun[]) {
+  return runs.flatMap((r, idx) => {
     if (r.math === "omml") return <InlineEquation key={idx} source={r.text} />;
     const cls = [
       r.code
@@ -97,45 +98,65 @@ export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
     ]
       .filter(Boolean)
       .join(" ");
-    return (
+    return runPreviewSegments(r).map(({ text, style }, part) => (
       <span
-        key={idx}
+        key={idx + "-" + part}
         className={cls}
         style={{
           fontWeight: r.bold ? 700 : undefined,
           fontStyle: r.italic ? "italic" : undefined,
           color: r.color || undefined,
+          ...style,
         }}
       >
-        {r.superscript
-          ? <sup>{renderHighlightedText(r.text, hl)}</sup>
-          : renderHighlightedText(r.text, hl)}
+        {r.superscript ? <sup>{text}</sup> : text}
       </span>
-    );
+    ));
   });
 }
 
-/** Search headings as one label, even when a match crosses run boundaries. */
-export function renderHeadingRuns(runs: TextRun[], hl?: HighlightConfig) {
-  if (!hl?.query.trim()) return renderRuns(runs);
+/** Search text as one label, even when a match crosses font or mark boundaries. */
+export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
+  if (!hl?.query.trim()) return styledRuns(runs);
+  if (!runs.some(run => run.math)) return highlightTextRuns(runs, hl);
+
+  // Keep the same search boundaries as docSearch. An equation is indivisible,
+  // but ordinary text on either side can span several scripts and runs.
+  const groups: ReactElement[] = [];
+  let start = 0;
+  for (const [index, run] of runs.entries()) {
+    if (!run.math) continue;
+    if (start < index) {
+      groups.push(<span key={start}>{highlightTextRuns(runs.slice(start, index), hl)}</span>);
+    }
+    groups.push(<InlineEquation key={index} source={run.text} />);
+    start = index + 1;
+  }
+  if (start < runs.length) {
+    groups.push(<span key={start}>{highlightTextRuns(runs.slice(start), hl)}</span>);
+  }
+  return groups;
+}
+
+function highlightTextRuns(runs: TextRun[], hl: HighlightConfig) {
   const text = runs.map(run => run.text).join("");
   const matches = findAllRanges(text, hl.query, hl.caseSensitive);
-  if (!matches.length) return renderRuns(runs);
+  if (!matches.length) return styledRuns(runs);
   const result: ReactElement[] = [];
   let offset = 0;
   for (const { start, end } of matches) {
     if (offset < start) {
-      result.push(<span key={offset}>{renderRuns(sliceTextRuns(runs, offset, start))}</span>);
+      result.push(<span key={offset}>{styledRuns(sliceTextRuns(runs, offset, start))}</span>);
     }
     result.push(
       <mark key={start} className={markClass(hl.isActiveBlock)}>
-        {renderRuns(sliceTextRuns(runs, start, end))}
+        {styledRuns(sliceTextRuns(runs, start, end))}
       </mark>
     );
     offset = end;
   }
   if (offset < text.length) {
-    result.push(<span key={offset}>{renderRuns(sliceTextRuns(runs, offset, text.length))}</span>);
+    result.push(<span key={offset}>{styledRuns(sliceTextRuns(runs, offset, text.length))}</span>);
   }
   return result;
 }

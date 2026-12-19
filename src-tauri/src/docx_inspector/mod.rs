@@ -17,6 +17,7 @@ mod office_math;
 mod outline;
 mod role_assign;
 mod role_cluster;
+mod run_typography;
 mod source_format;
 mod style_analysis;
 mod style_profile;

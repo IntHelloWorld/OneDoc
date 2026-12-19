@@ -224,6 +224,7 @@ pub(super) fn clean_delta_runs(runs: &[TextRun], role_default_color: &str) -> Ve
                 && prev.italic == r.italic
                 && prev.underline == r.underline
                 && prev.superscript == r.superscript
+                && prev.typography == r.typography
                 && prev.code == r.code
                 && prev.color == r.color
             {

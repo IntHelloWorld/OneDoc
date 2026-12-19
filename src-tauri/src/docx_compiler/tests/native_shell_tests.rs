@@ -423,6 +423,7 @@ fn test_e02_t06_native_shell_styleref_diff_patch_preserves_snaptogrid_and_kinsok
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     },

@@ -1,7 +1,13 @@
 import type { TextRun } from "../../types/document";
 import { InlineMathError } from "../inlineMath";
+import { runTypographyError, sameTypography } from "./runTypography";
 
-export function assertSuperscript(run: TextRun): void {
+export function assertRunFormatting(run: TextRun): void {
+  if (run.typography !== undefined) {
+    if (run.math !== undefined) throw new InlineMathError("行内公式不能带有文字排版设置");
+    const error = runTypographyError(run.typography);
+    if (error) throw new Error(error);
+  }
   if (run.superscript === undefined) return;
   if (run.superscript !== true) throw new Error("上标须为 true，取消上标请移除 superscript 属性");
   if (run.math !== undefined) throw new InlineMathError("行内公式不能带有上标文字格式");
@@ -13,7 +19,8 @@ function sameRunMarks(a: TextRun, b: TextRun): boolean {
     Boolean(a.italic) === Boolean(b.italic) &&
     Boolean(a.underline) === Boolean(b.underline) &&
     a.superscript === b.superscript &&
-    Boolean(a.code) === Boolean(b.code)
+    Boolean(a.code) === Boolean(b.code) &&
+    sameTypography(a.typography, b.typography)
   );
 }
 
@@ -36,7 +43,7 @@ export function runsListEqual(a: TextRun[], b: TextRun[]): boolean {
 export function mergeRuns(runs: TextRun[]): TextRun[] {
   const merged: TextRun[] = [];
   for (const r of runs) {
-    assertSuperscript(r);
+    assertRunFormatting(r);
     // Formula boundaries are semantic, even between two adjacent equations.
     if (r.math !== undefined) {
       merged.push({ ...r });
@@ -59,6 +66,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
       if (r.superscript) clean.superscript = true;
       if (r.code) clean.code = true;
       if (r.color) clean.color = r.color;
+      if (r.typography) clean.typography = { ...r.typography };
       merged.push(clean);
     }
   }
@@ -68,7 +76,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
 export function hasAnyRunFormatting(runs: TextRun[]): boolean {
   return runs.some(
     (r) => r.math !== undefined || r.bold || r.italic || r.underline ||
-      r.superscript || r.code || Boolean(r.color)
+      r.superscript || r.code || Boolean(r.color) || r.typography !== undefined
   );
 }
 

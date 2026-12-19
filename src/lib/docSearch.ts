@@ -1,5 +1,6 @@
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
 import { withHeadingRuns } from "./headingRuns";
+import { mergeRuns } from "./odxml/inlineRuns";
 import { assertNever } from "./assertNever";
 import { editTableGrid, replaceTableCellRanges } from "./tableGrid";
 
@@ -210,7 +211,7 @@ export function replaceInRuns(
     if (!inserted) {
       inserted = true;
       const mergedText = `${before}${replacement}${after}`;
-      if (mergedText.length > 0 || runs.length === 1) {
+      if (mergedText.length > 0) {
         next.push({ ...run, text: mergedText });
       }
     } else {
@@ -376,6 +377,33 @@ export function replaceAllInDocumentBlocks(
     return res.next;
   };
 
+  // Search the same text as collectDocumentMatches, even across explicit
+  // font boundaries. Each new fragment inherits its first matched character.
+  const repRuns = (runs: TextRun[]): TextRun[] => {
+    const ranges = findRunRanges(runs, find, caseSensitive);
+    if (!ranges.length) return runs;
+    totalCount += ranges.length;
+    let offset = 0;
+    let next = 0;
+    let skipTo = 0;
+    const updated = runs.map(run => {
+      const start = offset;
+      offset += run.text.length;
+      if (run.math) return run;
+      let text = "";
+      while (next < ranges.length && ranges[next].start < offset) {
+        const match = ranges[next++];
+        text += run.text.slice(Math.max(0, skipTo - start), match.start - start) + replace;
+        skipTo = match.end;
+      }
+      return { ...run, text: text + run.text.slice(Math.max(0, skipTo - start)) };
+    });
+    const merged = mergeRuns(updated);
+    return merged.length ? merged : [{ text: "" }];
+  };
+  const repCell = (text: string, runs?: TextRun[]) =>
+    runs?.length ? runs.map(run => run.text).join("") : rep(text);
+
   const nextBlocks: DocBlock[] = doc.blocks.map((b) => {
     switch (b.type) {
       case "title":
@@ -383,38 +411,13 @@ export function replaceAllInDocumentBlocks(
         return { ...b, text: rep(b.text) };
       case "heading": {
         if (!b.runs) return { ...b, text: rep(b.text) };
-        const ranges = findAllRanges(b.text, find, caseSensitive);
-        if (!ranges.length) return b;
-        totalCount += ranges.length;
-        // Match across style boundaries and give each replacement its first character's style.
-        let offset = 0;
-        let next = 0;
-        let skipTo = 0;
-        const runs = b.runs.map(run => {
-          const start = offset;
-          offset += run.text.length;
-          let text = "";
-          while (next < ranges.length && ranges[next].start < offset) {
-            const match = ranges[next++];
-            text += b.text.slice(Math.max(start, skipTo), match.start) + replace;
-            skipTo = match.end;
-          }
-          return { ...run, text: text + b.text.slice(Math.max(start, skipTo), offset) };
-        });
-        return withHeadingRuns(b, runs);
+        const runs = repRuns(b.runs);
+        return runs === b.runs ? b : withHeadingRuns(b, runs);
       }
       case "paragraph":
-        return {
-          ...b,
-          runs: b.runs.map((r) => r.math ? r : { ...r, text: rep(r.text) }),
-        };
+        return { ...b, runs: repRuns(b.runs) };
       case "list":
-        return {
-          ...b,
-          items: b.items.map((item) =>
-            item.map((r) => r.math ? r : { ...r, text: rep(r.text) })
-          ),
-        };
+        return { ...b, items: b.items.map(repRuns) };
       case "quote":
         return {
           ...b,
@@ -423,7 +426,7 @@ export function replaceAllInDocumentBlocks(
         };
       case "code_block":
         return { ...b, code: rep(b.code) };
-      case "table":
+      case "table": {
         if (b.grid !== undefined) {
           const table = editTableGrid(b, (_cell, text, runs) => {
             const ranges = findAllRanges(text, find, caseSensitive);
@@ -433,28 +436,17 @@ export function replaceAllInDocumentBlocks(
           });
           return b.caption === undefined ? table : { ...table, caption: rep(b.caption) };
         }
+        const headerRuns = b.headerRuns?.map(repRuns);
+        const rowRuns = b.rowRuns?.map(row => row.map(repRuns));
         return {
           ...b,
           ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
-          headers: b.headers.map(rep),
-          rows: b.rows.map((row) => row.map(rep)),
-          ...(b.headerRuns
-            ? {
-                headerRuns: b.headerRuns.map((cell) =>
-                  cell.map((r) => ({ ...r, text: rep(r.text) }))
-                ),
-              }
-            : {}),
-          ...(b.rowRuns
-            ? {
-                rowRuns: b.rowRuns.map((row) =>
-                  row.map((cell) =>
-                    cell.map((r) => ({ ...r, text: rep(r.text) }))
-                  )
-                ),
-              }
-            : {}),
+          headers: b.headers.map((text, col) => repCell(text, headerRuns?.[col])),
+          rows: b.rows.map((row, i) => row.map((text, col) => repCell(text, rowRuns?.[i]?.[col]))),
+          ...(headerRuns && { headerRuns }),
+          ...(rowRuns && { rowRuns }),
         };
+      }
       case "image":
         return {
           ...b,

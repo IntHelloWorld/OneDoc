@@ -220,12 +220,20 @@ pub(super) fn parse_document_xml(
                         e,
                         theme,
                         referenced_theme,
+                        &mut inline_losses,
                     );
                     buf.clear();
                     continue;
                 }
 
-                para_parser.handle_start_or_empty(&local, is_start, e, theme, referenced_theme);
+                para_parser.handle_start_or_empty(
+                    &local,
+                    is_start,
+                    e,
+                    theme,
+                    referenced_theme,
+                    &mut inline_losses,
+                );
             }
             Ok(Event::Text(ref e)) => {
                 if del_depth > 0 || txbx_depth > 0 || fallback_depth > 0 {

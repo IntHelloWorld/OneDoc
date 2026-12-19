@@ -77,6 +77,8 @@ The [heading text contract](../specs/OD_FORMAT_AND_ODXML.md) is shared by the ed
 
 Paragraphs, list items, table cells and heading titles share the optional superscript mark. The model retains text and formatting independently so search and numbering see the original characters.
 
+[Inline typography](../specs/OD_FORMAT_AND_ODXML.md) stores only directly assigned character properties on document runs. Ordinary runs continue to inherit from the active style. Keep direct formatting separate from the reusable style fingerprint.
+
 The optional [table grid](../specs/OD_FORMAT_AND_ODXML.md) shares one text model across ODXML, preview, templates and export. Only the origin of each span owns content. The physical Word representation also includes any vertical continuation cells.
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)

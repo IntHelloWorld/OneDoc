@@ -1,5 +1,6 @@
 mod assets;
 mod container;
+mod span;
 mod xml_parser;
 mod xml_parser_active;
 mod xml_parser_state;

@@ -15,6 +15,7 @@ mod native_shell;
 mod numbering_xml;
 mod ooxml_patch;
 mod paragraph_layout;
+mod run_properties;
 mod sections;
 mod slot_plan;
 mod style_builder;

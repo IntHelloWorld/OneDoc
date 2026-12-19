@@ -355,7 +355,7 @@ fn check_grid_change(old: &DocBlock, new: &DocBlock, modified: bool) -> Result<(
 }
 
 /// Only unchanged spans are copied verbatim. All other redline paths can
-/// rebuild text with only the first run properties, losing Office Math or heading styles.
+/// rebuild text with only the first run properties, losing formulas or local styles.
 pub(super) fn validate_tracked_run_edits(
     aligned: &[AlignedBlock],
     base: &[DocBlock],
@@ -388,6 +388,14 @@ pub(super) fn validate_tracked_run_edits(
         if old_title != new_title || (old_title.is_some() && modified) {
             return Err(format!(
                 "无法导出红线修订：{side}第 {} 个内容块涉及带局部格式的标题变动。请改用普通 DOCX 导出以保留格式。",
+                index + 1
+            ));
+        }
+        let old_fonts = before.and_then(|b| marked_block(b, |run| run.typography.is_some()));
+        let new_fonts = after.and_then(|b| marked_block(b, |run| run.typography.is_some()));
+        if old_fonts != new_fonts || (old_fonts.is_some() && modified) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个内容块涉及行内排版变动。请改用普通 DOCX 导出以保留格式。",
                 index + 1
             ));
         }

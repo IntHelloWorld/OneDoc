@@ -1,10 +1,11 @@
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::models::{
-    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, StyleProfile, TableSlot,
-    TextRun, TextStyleSpec,
+    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, RunFontHint, RunTypography,
+    StyleProfile, TableSlot, TextRun, TextStyleSpec,
 };
 use std::collections::HashMap;
+use std::fmt::Write;
 
 fn sanitize_css_align(raw: &str, default: &'static str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -14,6 +15,21 @@ fn sanitize_css_align(raw: &str, default: &'static str) -> &'static str {
         "justify" => "justify",
         _ => default,
     }
+}
+
+// CSS string quotes live inside a double-quoted HTML attribute. Keep the
+// containing role intact when a run inherits just some of its font slots.
+fn css_font(name: &str) -> String {
+    let mut quoted = String::from("\"");
+    for c in name.chars() {
+        if c == '"' || c == '\\' || c.is_control() {
+            write!(quoted, "\\{:x} ", c as u32).unwrap();
+        } else {
+            quoted.push(c);
+        }
+    }
+    quoted.push('"');
+    escape_html(&quoted)
 }
 
 pub(super) fn spec_css(
@@ -39,9 +55,9 @@ pub(super) fn spec_css(
     };
     let align = sanitize_css_align(align_override.unwrap_or(&spec.align), "left");
     let mut css = format!(
-        "font-family:\"{}\",\"{}\",\"Microsoft YaHei\",serif;font-size:{}pt;font-weight:{};font-style:{};color:{};text-align:{};line-height:{};margin-top:{}pt;margin-bottom:{}pt;text-indent:{}em;",
-        escape_html(&spec.font_en),
-        escape_html(&spec.font_zh),
+        "font-family:{},{},&quot;Microsoft YaHei&quot;,serif;font-size:{}pt;font-weight:{};font-style:{};color:{};text-align:{};line-height:{};margin-top:{}pt;margin-bottom:{}pt;text-indent:{}em;",
+        css_font(&spec.font_en),
+        css_font(&spec.font_zh),
         spec.size_pt,
         if spec.bold { 700 } else { 400 },
         if spec.italic { "italic" } else { "normal" },
@@ -58,10 +74,64 @@ pub(super) fn spec_css(
     css
 }
 
+// Approximate the preview's script slots. Grid alignment belongs to Word.
+fn character_font(c: char, p: &RunTypography) -> Option<&str> {
+    if c.is_ascii() {
+        return p.ascii.as_deref();
+    }
+    let eastern = crate::common::text::is_cjk_or_fullwidth(c)
+        || matches!(c as u32, 0x1100..=0x11ff | 0x3040..=0x31ff | 0xac00..=0xd7af | 0x20000..=0x323af)
+        || (p.hint == Some(RunFontHint::EastAsia)
+            && matches!(c as u32, 0xa0..=0xbf | 0x2000..=0x206f));
+    if eastern {
+        p.east_asia.as_deref()
+    } else {
+        p.h_ansi.as_deref()
+    }
+}
+
+fn render_run_text(run: &TextRun) -> String {
+    let text = |s: &str| escape_html(s).replace('\n', "<br/>");
+    let Some(p) = &run.typography else {
+        return text(&run.text);
+    };
+    run.validate_typography()
+        .expect("validated run at PDF export");
+    let mut out = String::new();
+    let mut start = 0;
+    let mut font = None;
+    let mut append = |fragment: &str, name: Option<&str>| {
+        if let Some(name) = name {
+            write!(
+                out,
+                r#"<span style="font-family:{}">{}</span>"#,
+                css_font(name),
+                text(fragment)
+            )
+            .unwrap();
+        } else {
+            out.push_str(&text(fragment));
+        }
+    };
+    for (i, c) in run.text.char_indices() {
+        if matches!(c as u32, 0x300..=0x36f | 0xfe00..=0xfe0f) {
+            continue;
+        }
+        let next = character_font(c, p);
+        if next != font {
+            append(&run.text[start..i], font);
+            font = next;
+            start = i;
+        }
+    }
+    append(&run.text[start..], font);
+    out
+}
+
 fn render_runs_html(runs: &[TextRun]) -> String {
     let mut out = String::new();
     for r in runs {
-        let mut s = escape_html(&r.text).replace('\n', "<br/>");
+        let mut s = render_run_text(r);
         if r.code == Some(true) {
             s = format!(
                 "<code style=\"font-family:Consolas,monospace;background:#F1F5F9;padding:1px 4px;border-radius:3px;\">{s}</code>"
@@ -69,6 +139,16 @@ fn render_runs_html(runs: &[TextRun]) -> String {
         }
         if r.superscript == Some(true) {
             s = format!("<sup>{s}</sup>");
+        }
+        if let Some(p) = &r.typography {
+            let mut css = String::from("white-space:pre-wrap;");
+            if let Some(size) = p.size_half_pt {
+                write!(css, "font-size:{}pt;", f64::from(size) / 2.0).unwrap();
+            }
+            if let Some(spacing) = p.spacing_twips {
+                write!(css, "letter-spacing:{}pt;", f64::from(spacing) / 20.0).unwrap();
+            }
+            s = format!(r#"<span style="{css}">{s}</span>"#);
         }
         if r.bold == Some(true) {
             s = format!("<strong>{s}</strong>");

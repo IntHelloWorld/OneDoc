@@ -54,6 +54,8 @@
 
 In the editable preview, `BlockInlineEditor` uses `InlineRunTools` for an `.od` heading or ordinary paragraph. Select literal text and toggle superscript, bold, italic or underline. Keyboard shortcuts include `Ctrl+B`, `Ctrl+I` and `Ctrl+U`. The draft displays the styled result before commit. Generated numbers stay outside the editable text. A paragraph can switch to Markdown when parsing it back preserves the original runs. Equations retain their separate controls. Plain text files keep literal characters, with no inline formatting controls or mark shortcuts.
 
+In a native paragraph or heading, `InlineRunTools` opens `InlineTypographyEditor` for a nonempty literal selection. The editor keeps untouched mixed values and applies only the selected changes. Clearing direct typography preserves emphasis and superscript. Finishing the draft creates one document history entry. A lossy Markdown conversion cannot replace the structured draft.
+
 `TableContent` renders origin cells and omitted edge spaces. A heading row that spans the body stays in the same HTML row group. For a structured `.od` table, `TableGridEditor` retains a draft per edited origin. Confirming the edit updates the whole block in one undo step. A stale draft cannot overwrite a changed block. Search and replacement use the same coordinates and preserve untouched formatting. Snippets and proposals containing grids require a native `.od` destination.
 
 | Directory / Root File | Role & Boundaries | Key Modules |

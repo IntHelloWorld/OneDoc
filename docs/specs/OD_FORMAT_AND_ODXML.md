@@ -89,6 +89,20 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 - **Canonical nesting order (outer to inner):** `<b>` → `<i>` → `<u>` → `<sup>` → `<code>` → `<span color="...">`. Parsers accept aliases `<strong>` (equivalent to `<b>`) and `<em>` (equivalent to `<i>`), merge adjacent ordinary runs with identical attributes, and serialize `\n` inside text as `<br/>`.
 - **Entities & illegal control chars:** Writers strip illegal XML control characters before serialization (retaining `0x09`, `0x0A`, `0x0D`, and valid Unicode scalar ranges). Readers leniently escape unescaped `&` outside CDATA as `&amp;` and normalize `&nbsp;` to U+00A0 (`&#160;`).
 
+A `TextRun` may carry a `typography` object for direct character formatting. Keep only the properties the author selected. A single innermost `<span>` stores color and typography together. Inner spans override individual fields independently. Spaces are significant. For example, `<span font-ascii="Arial" hint="eastAsia" spacing-twips="0" snap-to-grid="false">A </span>` changes the Latin font and explicitly disables character grid fitting.
+
+| ODXML attribute | Run property | Accepted value |
+| --- | --- | --- |
+| `font-ascii` | `ascii` | Font name for basic Latin |
+| `font-h-ansi` | `hAnsi` | Font name for extended Latin |
+| `font-east-asia` | `eastAsia` | East Asian font name |
+| `hint` | `hint` | `eastAsia` or `default` |
+| `size-half-pt` | `sizeHalfPt` | Integer 2 through 400 in half points |
+| `spacing-twips` | `spacingTwips` | Integer from -31,680 through 31,680 in twentieths of a point |
+| `snap-to-grid` | `snapToGrid` | `true` or `false` |
+
+Names contain 1 to 63 Unicode scalars with no leading or trailing whitespace, controls, ASCII quotation marks, angle brackets, backslash, comma, semicolon or braces. Omit `typography` for inherited settings. A null, empty, malformed or unknown property set is invalid. Equations cannot carry these marks. Adjacent runs with different font slots, sizes, spacing or grid settings remain distinct.
+
 #### Editable table grids
 
 A table with spans, row offsets or multiple cell paragraphs owns a `grid`. Write only cell origins in ODXML. For example, `<table><tr><td rowspan="2">Group</td><td>A</td></tr><tr><td><p>B</p><p>C</p></td></tr></table>` has two columns. Its last row has one new cell and a continuation of the group label. Overlapping spans, missing slots and nonrectangular grids are errors.

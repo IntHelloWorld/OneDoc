@@ -5,6 +5,7 @@ import {
   isNonSemanticDocument,
 } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { runTypographyIssue } from "../../lib/odxml/runTypography";
 import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
@@ -735,7 +736,7 @@ export function createTemplateEditActions(
         snippet.blocks,
         `常用内容「${snippet.title}」`
       ) ?? headingLayoutIssue(snippet.blocks, get().effectiveStyle.headingLayouts)
-        ?? tableGridIssue(get().activeFileKind, snippet.blocks);
+        ?? tableGridIssue(get().activeFileKind, snippet.blocks) ?? runTypographyIssue(get().activeFileKind, snippet.blocks);
       if (err) {
         get().showToast("error", err);
         return false;

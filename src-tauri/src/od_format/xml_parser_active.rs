@@ -1,7 +1,7 @@
 use super::xml_parser_state::{sanitize_img_src, InlineRunBuilder};
 use super::xml_parser_table::TableParseState;
 use crate::common::text::{has_rich_runs, runs_plain_text};
-use crate::models::{DocBlock, TextRun};
+use crate::models::{DocBlock, RunTypography, TextRun};
 use std::collections::HashMap;
 
 pub(super) enum ActiveBlock {
@@ -142,6 +142,7 @@ impl ActiveBlock {
         &mut self,
         tag: &str,
         attrs: &HashMap<String, String>,
+        typography: Option<Box<RunTypography>>,
         warnings: &mut Vec<String>,
         depth: usize,
     ) -> Result<(), String> {
@@ -159,18 +160,18 @@ impl ActiveBlock {
                 } else if *in_num && tag == "br" {
                     num_prefix.as_mut().expect("active number").push('\n');
                 } else if !*in_num {
-                    inline.enter_inline(tag, attrs, warnings);
+                    inline.enter_inline(tag, attrs, typography, warnings);
                 }
             }
             ActiveBlock::Paragraph { inline, .. } => {
-                inline.enter_inline(tag, attrs, warnings);
+                inline.enter_inline(tag, attrs, typography, warnings);
             }
             ActiveBlock::List { in_li, inline, .. } => {
                 if tag == "li" {
                     *in_li = true;
                     inline.reset();
                 } else if *in_li {
-                    inline.enter_inline(tag, attrs, warnings);
+                    inline.enter_inline(tag, attrs, typography, warnings);
                 }
             }
             ActiveBlock::Quote {
@@ -190,7 +191,7 @@ impl ActiveBlock {
                     *in_code = true;
                 }
             }
-            ActiveBlock::Table(table) => table.handle_start(tag, attrs, warnings)?,
+            ActiveBlock::Table(table) => table.handle_start(tag, attrs, typography, warnings)?,
             ActiveBlock::Figure {
                 src,
                 alt,

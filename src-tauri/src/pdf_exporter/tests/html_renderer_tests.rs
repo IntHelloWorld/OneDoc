@@ -4,6 +4,32 @@ use super::helpers::*;
 use crate::models::{DocBlock, TextRun};
 
 #[test]
+fn run_typography_html_preserves_whitespace_and_escapes_each_script_slot() {
+    let mut style = sample_gbt9704_style();
+    style.typography.body.font_en = "Body \"A\"".into();
+    let paragraph: DocBlock = serde_json::from_value(serde_json::json!({
+        "type":"paragraph", "id":"p",
+        "runs":[{"text":"A  <é中","typography":{
+            "ascii":"A & B","eastAsia":"CJK","hAnsi":"West","sizeHalfPt":23,"spacingTwips":-3
+        }}]
+    }))
+    .unwrap();
+    let doc = sample_pdf_doc(
+        "doc-html",
+        "Fonts",
+        &style,
+        "2026-11-27T00:00:00Z",
+        vec![paragraph],
+    );
+    let html = render_document_html(&doc, &style, None);
+    assert!(html.contains(r#"<p style="font-family:&quot;Body \22 A\22 &quot;,"#));
+    assert!(html.contains("white-space:pre-wrap;font-size:11.5pt;letter-spacing:-0.15pt;"));
+    assert!(html.contains(r#"font-family:&quot;A &amp; B&quot;">A  &lt;</span>"#));
+    assert!(html.contains(r#"font-family:&quot;West&quot;">é</span>"#));
+    assert!(html.contains(r#"font-family:&quot;CJK&quot;">中</span>"#));
+}
+
+#[test]
 fn test_render_document_html_produces_valid_print_markup() {
     let style = sample_gbt9704_style();
     let doc = sample_pdf_doc(
@@ -93,6 +119,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                         italic: Some(true),
                         underline: Some(true),
                         superscript: None,
+                        typography: None,
                         code: Some(true),
                         color: Some("#CC0000".to_string()),
                     },
@@ -118,6 +145,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     }],
@@ -149,6 +177,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     }],
@@ -163,6 +192,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                         italic: Some(true),
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     }],

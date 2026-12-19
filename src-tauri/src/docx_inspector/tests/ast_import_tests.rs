@@ -651,3 +651,32 @@ fn superscript_ignores_previous_properties_in_tracked_formatting() {
         [("Standard text m", None), ("2", Some(true)), ("rest", None)]
     );
 }
+
+#[test]
+fn run_typography_import_preserves_local_whitespace_properties_without_leaking() {
+    let tmp = TempTestDir::new("inline-font");
+    let path = tmp.path().join("fonts.docx");
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:t>Text before spaces</w:t></w:r>
+    <w:r><w:rPr><w:rFonts w:ascii="A &amp; B" w:hAnsi="Other" w:eastAsia="Serif" w:hint="eastAsia"/>
+    <w:snapToGrid w:val="0"/><w:spacing w:val="-4"/><w:sz w:val="21"/>
+    <w:rPrChange w:id="4"><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrChange>
+    </w:rPr><w:t xml:space="preserve">   </w:t></w:r><w:r><w:t>end</w:t></w:r></w:p>
+    <w:sectPr/></w:body></w:document>"#;
+    write_synthetic_docx(&path, &[("word/document.xml", xml)]);
+    let doc =
+        import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None).unwrap();
+    let DocBlock::Paragraph { runs, .. } = &doc.blocks[0] else {
+        panic!("paragraph")
+    };
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].text, "   ");
+    assert!(runs[0].typography.is_none() && runs[2].typography.is_none());
+    assert_eq!(
+        serde_json::to_value(&runs[1].typography).unwrap(),
+        serde_json::json!({
+            "ascii":"A & B","hAnsi":"Other","eastAsia":"Serif","hint":"eastAsia",
+            "sizeHalfPt":21,"spacingTwips":-4,"snapToGrid":false
+        })
+    );
+}

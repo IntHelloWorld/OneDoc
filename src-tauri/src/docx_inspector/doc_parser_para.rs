@@ -46,6 +46,7 @@ pub(super) struct DocParaParser {
     cur_r_italic: Option<bool>,
     cur_r_underline: bool,
     cur_r_superscript: bool,
+    direct: super::run_typography::DirectTypography,
     previous_properties_depth: usize,
     cur_r_color: ExtractedColor,
     cur_image_rid: Option<String>,
@@ -103,6 +104,7 @@ impl DocParaParser {
                         None
                     },
                     superscript: self.cur_r_superscript.then_some(true),
+                    typography: self.direct.properties(),
                     underline: if self.cur_r_underline {
                         Some(true)
                     } else {
@@ -130,12 +132,16 @@ impl DocParaParser {
         e: &BytesStart<'_>,
         theme: &ThemeInfo,
         referenced_theme: &mut bool,
+        losses: &mut super::inline_loss::InlineLosses,
     ) {
         // w:rPrChange contains the old properties, including a complete w:rPr.
         // Do not let that subtree override the current marks or close the active run.
         if self.previous_properties_depth > 0 || local == "rPrChange" {
             self.previous_properties_depth += usize::from(is_start);
             return;
+        }
+        if self.in_r_rpr {
+            self.direct.observe(local, e, losses);
         }
         let local = local.to_string();
         match local.as_str() {
@@ -251,6 +257,7 @@ impl DocParaParser {
                 self.cur_r_italic = None;
                 self.cur_r_underline = false;
                 self.cur_r_superscript = false;
+                self.direct = Default::default();
                 self.cur_r_color = ExtractedColor::Unset;
             }
             "rPr" if is_start && self.in_r => self.in_r_rpr = true,

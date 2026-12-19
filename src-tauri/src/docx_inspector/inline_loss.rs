@@ -9,6 +9,7 @@ const OFFICE_NS: &[u8] = b"urn:schemas-microsoft-com:office:office";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    UnsupportedTypography,
     ConvertedEquation,
     OfficeMath,
     EmbeddedEquation,
@@ -20,6 +21,10 @@ pub(super) enum Kind {
 impl Kind {
     fn warning(self) -> (&'static str, &'static str) {
         match self {
+            Self::UnsupportedTypography => (
+                "UNSUPPORTED_RUN_TYPOGRAPHY",
+                "部分行内字体或间距超出可编辑范围，已忽略对应的局部属性。请核对排版。",
+            ),
             Self::ConvertedEquation => (
                 "LEGACY_EQUATION_CONVERTED",
                 "旧版 MathType 公式已转为可编辑的 Word 原生公式。字体、宽度和基线可能变化，请核对排版。",

@@ -20,6 +20,7 @@ import {
 } from "../style/color";
 import { hasAnyRunFormatting, mergeRuns, runsListEqual } from "./inlineRuns";
 import type { XmlElementNode } from "./xmlParser";
+import { typographyAttributes } from "./runTypography";
 
 // ============================================================================
 // Delta-Only Style Normalization Helpers
@@ -353,7 +354,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   em: new Set([]),
   u: new Set([]),
   sup: new Set([]),
-  span: new Set(["color"]),
+  span: new Set(["color", ...typographyAttributes.keys()]),
   br: new Set([]),
 };
 

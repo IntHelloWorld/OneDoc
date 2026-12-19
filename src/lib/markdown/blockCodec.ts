@@ -1,7 +1,7 @@
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import { assertNever } from "../assertNever";
 import { hasAnyRunFormatting } from "../odxml/inlineRuns";
-import { parseInlineRuns, runsToMarkdown } from "./inlineRuns";
+import { assertMarkdownTypography, parseInlineRuns, runsToMarkdown } from "./inlineRuns";
 
 function uid(prefix = "b"): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -559,6 +559,7 @@ export function astToMarkdown(doc: DocDocument): string {
         chunks.push(`> [!NOTE] 副标题\n> ${b.text}`);
         break;
       case "heading":
+        if (b.runs) assertMarkdownTypography(b.runs);
         chunks.push(`${"#".repeat(Math.min(5, b.level + 1))} ${b.text}`);
         break;
       case "paragraph":

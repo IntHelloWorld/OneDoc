@@ -1,6 +1,7 @@
+use super::span::{typography_key, SpanStyle};
 use crate::common::image::{classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::is_safe_color_value;
-use crate::models::TextRun;
+use crate::models::{RunTypography, TextRun};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
@@ -87,7 +88,7 @@ pub(super) struct InlineRunBuilder {
     underline: usize,
     superscript: usize,
     code: usize,
-    colors: Vec<Option<String>>,
+    spans: Vec<SpanStyle>,
     runs: Vec<TextRun>,
 }
 
@@ -98,12 +99,8 @@ impl InlineRunBuilder {
         self.underline = 0;
         self.superscript = 0;
         self.code = 0;
-        self.colors.clear();
+        self.spans.clear();
         self.runs.clear();
-    }
-
-    fn current_color(&self) -> Option<String> {
-        self.colors.iter().rev().find_map(|c| c.clone())
     }
 
     pub(super) fn push_equation(&mut self, text: String) -> Result<(), String> {
@@ -124,7 +121,7 @@ impl InlineRunBuilder {
             None
         };
         let code = if self.code > 0 { Some(true) } else { None };
-        let color = self.current_color();
+        let SpanStyle { color, typography } = self.spans.last().cloned().unwrap_or_default();
 
         if let Some(last) = self.runs.last_mut() {
             if last.math.is_none()
@@ -134,6 +131,7 @@ impl InlineRunBuilder {
                 && last.superscript == superscript
                 && last.code == code
                 && last.color == color
+                && last.typography == typography
             {
                 last.text.push_str(text);
                 return;
@@ -148,6 +146,7 @@ impl InlineRunBuilder {
             superscript,
             code,
             color,
+            typography,
         });
     }
 
@@ -155,6 +154,7 @@ impl InlineRunBuilder {
         &mut self,
         tag: &str,
         attrs: &HashMap<String, String>,
+        typography: Option<Box<RunTypography>>,
         warnings: &mut Vec<String>,
     ) {
         match tag {
@@ -178,7 +178,9 @@ impl InlineRunBuilder {
                     }
                     None => None,
                 };
-                self.colors.push(col);
+                let mut style = self.spans.last().cloned().unwrap_or_default();
+                style.overlay(col, typography);
+                self.spans.push(style);
             }
             "br" => self.push_text("\n"),
             "font" | "center" | "big" | "small" | "strike" | "s" | "mark" => {
@@ -196,7 +198,7 @@ impl InlineRunBuilder {
             "sup" => self.superscript = self.superscript.saturating_sub(1),
             "code" => self.code = self.code.saturating_sub(1),
             "span" => {
-                self.colors.pop();
+                self.spans.pop();
             }
             _ => {}
         }
@@ -220,6 +222,15 @@ pub(super) fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(|err| format!("doc.xml 元素 <{tag}> 的属性无效：{err}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        if let Some(name) = typography_key(&key) {
+            let value = attr
+                .unescape_value()
+                .map_err(|e| format!("行内属性 {key} 无效：{e}"))?;
+            if map.insert(name.to_string(), value.into_owned()).is_some() {
+                return Err(format!("行内属性 {name} 重复"));
+            }
+            continue;
+        }
         let val = attr
             .unescape_value()
             .map(|c| c.into_owned())

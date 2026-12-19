@@ -46,6 +46,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     },

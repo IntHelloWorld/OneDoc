@@ -1,3 +1,4 @@
+use super::span::{parse_typography, typography_key, SpanContext};
 use super::xml_parser_active::ActiveBlock;
 use super::xml_parser_state::{
     prescan_declared_block_ids, read_attrs, sanitize_loose_ampersands, BlockIdAllocator,
@@ -271,9 +272,31 @@ fn open_top_level_block(
     }
 }
 
-// Check numeric entities before the lenient ODXML reader repairs bare
-// ampersands. A malformed code point in an expression must not become text.
-fn validate_equation_references(xml: &str) -> Result<(), String> {
+fn validate_numeric_references(raw: &[u8], source: &str) -> Result<(), String> {
+    let text = std::str::from_utf8(raw).map_err(|e| e.to_string())?;
+    for suffix in text.split("&#").skip(1) {
+        let error = || format!("{source}中存在无效的数字字符引用");
+        let n = suffix
+            .split_once(';')
+            .map(|(n, _)| n)
+            .filter(|n| n.len() <= 11)
+            .ok_or_else(error)?;
+        let (radix, digits) = n.strip_prefix('x').map_or((10, n), |s| (16, s));
+        if digits.starts_with('+')
+            || u32::from_str_radix(digits, radix)
+                .ok()
+                .and_then(char::from_u32)
+                .is_none()
+        {
+            return Err(error());
+        }
+    }
+    Ok(())
+}
+
+// Reject malformed scalar references before the general ODXML reader
+// repairs bare ampersands in prose.
+fn validate_inline_references(xml: &str) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     let mut math = false;
     loop {
@@ -281,27 +304,18 @@ fn validate_equation_references(xml: &str) -> Result<(), String> {
             .read_event()
             .map_err(|err| format!("doc.xml 解析失败: {err}"))?
         {
-            Event::Start(e) => math = e.name().as_ref() == b"math",
-            Event::End(_) => math = false,
-            Event::Text(t) if math => {
-                let raw = std::str::from_utf8(t.as_ref()).map_err(|e| e.to_string())?;
-                for suffix in raw.split("&#").skip(1) {
-                    let n = suffix
-                        .split_once(';')
-                        .map(|(n, _)| n)
-                        .filter(|n| n.len() <= 11)
-                        .ok_or("公式中存在无效的数字字符引用")?;
-                    let (radix, digits) = n.strip_prefix('x').map_or((10, n), |s| (16, s));
-                    if digits.starts_with('+')
-                        || u32::from_str_radix(digits, radix)
-                            .ok()
-                            .and_then(char::from_u32)
-                            .is_none()
-                    {
-                        return Err("公式中存在无效的数字字符引用".into());
+            Event::Start(e) | Event::Empty(e) if e.name().as_ref() == b"span" => {
+                for attr in e.attributes() {
+                    let attr = attr.map_err(|e| format!("行内属性无效：{e}"))?;
+                    let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+                    if typography_key(key).is_some() {
+                        validate_numeric_references(attr.value.as_ref(), key)?;
                     }
                 }
             }
+            Event::Start(e) => math = e.name().as_ref() == b"math",
+            Event::End(_) => math = false,
+            Event::Text(t) if math => validate_numeric_references(t.as_ref(), "公式")?,
             Event::Eof => return Ok(()),
             _ => {}
         }
@@ -330,8 +344,8 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
 
 pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let xml = xml.trim_start_matches('\u{feff}');
-    if xml.contains("<math") && xml.contains("&#") {
-        validate_equation_references(xml)?;
+    if xml.contains("&#") && (xml.contains("<math") || xml.contains("<span")) {
+        validate_inline_references(xml)?;
     }
     let cleaned = sanitize_loose_ampersands(xml);
     let mut ids = BlockIdAllocator::new(prescan_declared_block_ids(&cleaned));
@@ -348,6 +362,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let mut closed_root = false;
     let mut active: Option<ActiveBlock> = None;
     let mut active_fields: Option<ActiveFieldsSection> = None;
+    let mut parents = vec![SpanContext::Root];
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -381,6 +396,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     depth,
                     matches!(active, Some(ActiveBlock::Table(_))),
                 )?;
+                let parent = *parents.last().expect("root context");
+                let typography = parse_typography(parent, &tag, &attrs)?;
+                parents.push(parent.child(&tag));
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -418,7 +436,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}>"));
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_start(&tag, &attrs, &mut warnings, depth)?;
+                    blk.handle_start(&tag, &attrs, typography, &mut warnings, depth)?;
                 } else if tag == "od-fields" {
                     active_fields = Some(ActiveFieldsSection {
                         active_field: None,
@@ -441,6 +459,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     depth + 1,
                     matches!(active, Some(ActiveBlock::Table(_))),
                 )?;
+                parse_typography(*parents.last().expect("root context"), &tag, &attrs)?;
 
                 if tag == "table" && attrs.contains_key("data-grid") {
                     return Err("网格表格必须包含行".into());
@@ -537,6 +556,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
             }
             Ok(Event::End(ref e)) => {
                 depth = depth.checked_sub(1).ok_or("doc.xml 标签未配对")?;
+                parents.pop();
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if let Some(ref mut sec) = active_fields {
                     if sec.unexpected_child_depth > 0 {

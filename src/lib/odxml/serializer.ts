@@ -7,7 +7,8 @@ import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
 import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
-import { assertSuperscript } from "./inlineRuns";
+import { assertRunFormatting } from "./inlineRuns";
+import { serializeTypographyAttributes } from "./runTypography";
 import {
   isDefaultImageAlign,
   isDefaultParagraphAlign,
@@ -65,7 +66,7 @@ function serializeRuns(
 
   return effectiveRuns
     .map((run) => {
-      assertSuperscript(run);
+      assertRunFormatting(run);
       if (run.math !== undefined) {
         if (
           !allowMath || run.math !== "omml" ||
@@ -78,13 +79,14 @@ function serializeRuns(
         return `<math>${escapeXmlText(run.text)}</math>`;
       }
       let inner = serializeInlineTextWithBreaks(run.text);
-      if (run.color && isSafeColorValue(run.color)) {
-        if (
-          !stripDefaults ||
-          !isRedundantRunColor(run.color, roleDefaultColor)
-        ) {
-          inner = `<span color="${escapeXmlAttr(run.color)}">${inner}</span>`;
-        }
+      const color = run.color && isSafeColorValue(run.color) &&
+        (!stripDefaults || !isRedundantRunColor(run.color, roleDefaultColor)) ? run.color : undefined;
+      if (color || run.typography) {
+        const attrs = attrsToString([
+          ["color", color],
+          ...(run.typography ? serializeTypographyAttributes(run.typography) : []),
+        ]);
+        inner = `<span${attrs}>${inner}</span>`;
       }
       if (run.code) inner = `<code>${inner}</code>`;
       if (run.superscript) inner = `<sup>${inner}</sup>`;

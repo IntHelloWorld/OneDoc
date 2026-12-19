@@ -11,6 +11,32 @@ use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 #[test]
+fn run_typography_preserves_sparse_and_profile_defaults_with_explicit_resets() {
+    use crate::ooxml::xml_writer::{finish_writer, new_writer};
+    let mut run: TextRun = serde_json::from_value(serde_json::json!({
+        "text":"  ", "typography":{"ascii":"A & B","hint":"default","snapToGrid":false,"spacingTwips":0}
+    })).unwrap();
+    let mut w = new_writer();
+    style_builder::write_styleref_run(&mut w, &run, 10.0).unwrap();
+    let sparse = String::from_utf8(finish_writer(w).unwrap()).unwrap();
+    assert_eq!(
+        sparse,
+        r#"<w:r><w:rPr><w:rFonts w:ascii="A &amp; B" w:hint="default"/><w:snapToGrid w:val="0"/><w:spacing w:val="0"/></w:rPr><w:t xml:space="preserve">  </w:t></w:r>"#
+    );
+    let p = run.typography.as_mut().unwrap();
+    p.size_half_pt = Some(23);
+    p.spacing_twips = Some(-4);
+    p.east_asia = Some("East".into());
+    let mut style = sample_gbt9704_style();
+    style.typography.body.font_en = "Latin".into();
+    let mut w = new_writer();
+    style_builder::write_run(&mut w, &style.typography.body, &run).unwrap();
+    let full = String::from_utf8(finish_writer(w).unwrap()).unwrap();
+    assert!(full.contains(r#"<w:rFonts w:ascii="A &amp; B" w:hAnsi="Latin" w:eastAsia="East" w:cs="Latin" w:hint="default"/>"#));
+    assert!(full.contains(r#"<w:spacing w:val="-4"/><w:sz w:val="23"/><w:szCs w:val="23"/>"#));
+}
+
+#[test]
 fn test_compile_docx_produces_valid_ooxml_parts() {
     let style = sample_gbt9704_style();
     let doc = DocDocument {
@@ -48,6 +74,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                         italic: None,
                         underline: None,
                         superscript: None,
+                        typography: None,
                         code: None,
                         color: None,
                     },

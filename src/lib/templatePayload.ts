@@ -1,4 +1,4 @@
-import type { DocBlock } from "../types/document";
+import type { DocBlock, TextRun } from "../types/document";
 import type {
   StyleProfile,
   TemplateFieldDef,
@@ -110,6 +110,12 @@ export function validateBlocksForTemplatePayload(
   return null;
 }
 
+function cloneRuns(runs: TextRun[]) {
+  return runs.map(run => run.typography
+    ? { ...run, typography: { ...run.typography } }
+    : { ...run });
+}
+
 function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
   switch (block.type) {
     case "title":
@@ -120,19 +126,19 @@ function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
       return {
         ...block,
         id,
-        ...(block.runs && { runs: block.runs.map(r => ({ ...r })) }),
+        ...(block.runs && { runs: cloneRuns(block.runs) }),
       };
     case "paragraph":
       return {
         ...block,
         id,
-        runs: block.runs.map((r) => ({ ...r })),
+        runs: cloneRuns(block.runs),
       };
     case "list":
       return {
         ...block,
         id,
-        items: block.items.map((item) => item.map((r) => ({ ...r }))),
+        items: block.items.map(cloneRuns),
       };
     case "quote":
       return { ...block, id };
@@ -153,20 +159,8 @@ function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
         }),
         ...(block.colWidths ? { colWidths: [...block.colWidths] } : {}),
         ...(block.colAligns ? { colAligns: [...block.colAligns] } : {}),
-        ...(block.headerRuns
-          ? {
-              headerRuns: block.headerRuns.map((cell) =>
-                cell.map((r) => ({ ...r }))
-              ),
-            }
-          : {}),
-        ...(block.rowRuns
-          ? {
-              rowRuns: block.rowRuns.map((row) =>
-                row.map((cell) => cell.map((r) => ({ ...r })))
-              ),
-            }
-          : {}),
+        ...(block.headerRuns && { headerRuns: block.headerRuns.map(cloneRuns) }),
+        ...(block.rowRuns && { rowRuns: block.rowRuns.map(row => row.map(cloneRuns)) }),
       };
     case "image":
       return { ...block, id };

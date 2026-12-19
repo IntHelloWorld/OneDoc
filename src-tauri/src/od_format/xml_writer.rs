@@ -1,38 +1,29 @@
+use super::span::span_attributes;
 use crate::common::image::{classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{
     escape_cdata_content, escape_xml_attr, escape_xml_text, escape_xml_text_with_br,
-    format_clean_f64, is_safe_color_value,
+    format_clean_f64,
 };
 use crate::models::{split_cell_paragraphs, DocBlock, ExpandedTableRow, TableSlot, TextRun};
 use std::collections::BTreeMap;
 
-fn serialize_runs_xml(runs: &[TextRun]) -> String {
+fn serialize_runs_xml(runs: &[TextRun]) -> Result<String, String> {
     let mut out = String::new();
     for run in runs {
+        run.validate_typography()?;
         if run.math.is_some() {
             out.push_str("<math>");
             out.push_str(&escape_xml_text(&run.text));
             out.push_str("</math>");
             continue;
         }
-        if run.text.is_empty()
-            && run.bold != Some(true)
-            && run.italic != Some(true)
-            && run.underline != Some(true)
-            && run.superscript != Some(true)
-            && run.code != Some(true)
-            && run.color.is_none()
-        {
+        if run.text.is_empty() && !run.has_text_style() {
             continue;
         }
         let mut s = escape_xml_text_with_br(&run.text);
-        if let Some(color) = run
-            .color
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| is_safe_color_value(c))
-        {
-            s = format!("<span color=\"{}\">{}</span>", escape_xml_attr(color), s);
+        let attrs = span_attributes(run);
+        if !attrs.is_empty() {
+            s = format!("<span{attrs}>{s}</span>");
         }
         if run.code == Some(true) {
             s = format!("<code>{}</code>", s);
@@ -51,7 +42,7 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
         }
         out.push_str(&s);
     }
-    out
+    Ok(out)
 }
 
 fn write_grid_row(
@@ -60,7 +51,7 @@ fn write_grid_row(
     tag: &str,
     text: &[String],
     rich: Option<&[Vec<TextRun>]>,
-) {
+) -> Result<(), String> {
     out.push_str("      <tr");
     if row.before > 0 {
         out.push_str(&format!(" data-grid-before=\"{}\"", row.before));
@@ -89,7 +80,7 @@ fn write_grid_row(
         match (paragraphs, rich) {
             (true, Some(cells)) => {
                 for runs in split_cell_paragraphs(&cells[col]) {
-                    out.push_str(&format!("<p>{}</p>", serialize_runs_xml(&runs)));
+                    out.push_str(&format!("<p>{}</p>", serialize_runs_xml(&runs)?));
                 }
             }
             (true, None) => {
@@ -97,12 +88,13 @@ fn write_grid_row(
                     out.push_str(&format!("<p>{}</p>", escape_xml_text(value)));
                 }
             }
-            (false, Some(cells)) => out.push_str(&serialize_runs_xml(&cells[col])),
+            (false, Some(cells)) => out.push_str(&serialize_runs_xml(&cells[col])?),
             (false, None) => out.push_str(&escape_xml_text_with_br(&text[col])),
         }
         out.push_str(&format!("</{tag}>"));
     }
     out.push_str("</tr>\n");
+    Ok(())
 }
 
 pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
@@ -185,7 +177,7 @@ pub(super) fn try_document_to_od_xml(
                 }
                 if let Some(runs) = runs {
                     crate::models::validate_heading_runs(text, runs)?;
-                    out.push_str(&serialize_runs_xml(runs));
+                    out.push_str(&serialize_runs_xml(runs)?);
                 } else {
                     out.push_str(&escape_xml_text(text));
                 }
@@ -208,7 +200,7 @@ pub(super) fn try_document_to_od_xml(
                     ));
                 }
                 out.push('>');
-                out.push_str(&serialize_runs_xml(runs));
+                out.push_str(&serialize_runs_xml(runs)?);
                 out.push_str("</p>\n");
             }
             DocBlock::List { ordered, items, .. } => {
@@ -216,7 +208,7 @@ pub(super) fn try_document_to_od_xml(
                 out.push_str(&format!("  <{}>\n", tag));
                 for item in items {
                     out.push_str("    <li>");
-                    out.push_str(&serialize_runs_xml(item));
+                    out.push_str(&serialize_runs_xml(item)?);
                     out.push_str("</li>\n");
                 }
                 out.push_str(&format!("  </{}>\n", tag));
@@ -292,7 +284,13 @@ pub(super) fn try_document_to_od_xml(
                     let has_header = !headers.is_empty();
                     if has_header {
                         out.push_str("    <thead>\n");
-                        write_grid_row(&mut out, &layout[0], "th", headers, header_runs.as_deref());
+                        write_grid_row(
+                            &mut out,
+                            &layout[0],
+                            "th",
+                            headers,
+                            header_runs.as_deref(),
+                        )?;
                         out.push_str("    </thead>\n");
                     }
                     out.push_str("    <tbody>\n");
@@ -304,7 +302,7 @@ pub(super) fn try_document_to_od_xml(
                             "td",
                             text,
                             rich,
-                        );
+                        )?;
                     }
                     out.push_str("    </tbody>\n  </table>\n");
                     continue;
@@ -320,6 +318,7 @@ pub(super) fn try_document_to_od_xml(
                             .and_then(|hr| hr.get(c))
                             .filter(|r| !r.is_empty())
                             .map(|r| serialize_runs_xml(r))
+                            .transpose()?
                             .unwrap_or_else(|| {
                                 escape_xml_text_with_br(
                                     headers.get(c).map(String::as_str).unwrap_or(""),
@@ -355,6 +354,7 @@ pub(super) fn try_document_to_od_xml(
                             .and_then(|row| row.get(c))
                             .filter(|runs| !runs.is_empty())
                             .map(|runs| serialize_runs_xml(runs))
+                            .transpose()?
                             .unwrap_or_else(|| {
                                 escape_xml_text_with_br(
                                     rows.get(r)

@@ -13,7 +13,7 @@ import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { headingLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
-import { renderHeadingRuns, renderHighlightedText, renderRuns } from "./InlineRenderers";
+import { renderHighlightedText, renderRuns } from "./InlineRenderers";
 import { LocalImageView } from "./LocalImageView";
 import { TableContent } from "./TableContent";
 import {
@@ -82,7 +82,7 @@ function BlockContentImpl({
       return (
         <div style={{ ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) }}>
           {block.runs ? (
-            renderHeadingRuns(headingRunsForDisplay(block, headingBody, headingPrefix), highlight)
+            renderRuns(headingRunsForDisplay(block, headingBody, headingPrefix), highlight)
           ) : highlight ? (
             renderHighlightedText(displayText, highlight)
           ) : (

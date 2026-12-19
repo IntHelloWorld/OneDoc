@@ -8,6 +8,21 @@ use std::io::Read;
 use std::path::Path;
 use zip::ZipArchive;
 
+#[test]
+fn run_typography_only_edits_stop_redline_before_writing() {
+    let dir = TempTestDir::new("redline_fonts");
+    let path = dir.path().join("out.docx");
+    fs::write(&path, b"original").unwrap();
+    let run: TextRun =
+        serde_json::from_str(r#"{"text":"x","typography":{"spacingTwips":0}}"#).unwrap();
+    let custom = paragraph("p", vec![run]);
+    let plain = paragraph("p", vec![TextRun::plain("x")]);
+    let err = export(&path, vec![custom.clone()], vec![plain]).unwrap_err();
+    assert!(err.contains("行内排版"));
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    export(&path, vec![custom.clone()], vec![custom]).unwrap();
+}
+
 fn math(expression: &str) -> TextRun {
     TextRun::equation(expression.to_string()).unwrap()
 }
