@@ -1,9 +1,11 @@
 use super::*;
-use crate::commands::template_studio::save_studio_template_with_override_inner;
-use crate::commands::template_studio_export::audit_dotx_template_leak_with_override_inner;
+use crate::commands::template_studio::save_studio_request;
+use crate::commands::template_studio_budget::estimate_studio_net_budget_inner;
+use crate::commands::template_studio_export::audit_studio_request;
 use crate::models::{
-    DocBlock, DocDocument, FixedZoneAltBranch, FixedZoneFieldRewriteOp,
-    OpenStudioDraftSessionRequest, StudioTemplateSaveRequest, TemplateLeakAuditRequest, TextRun,
+    DocBlock, DocDocument, FixedZoneAltBranch, FixedZoneFieldLabel, FixedZoneFieldRewriteOp,
+    OdtplNetBudgetRequest, OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest,
+    StudioTemplateSaveRequest, TemplateLeakAuditRequest, TextRun,
 };
 use crate::render_service::RenderServiceManager;
 use crate::style_store::presets::preset_gov_gbt9704;
@@ -100,6 +102,35 @@ fn build_source_word_with_alt_and_blank() -> Vec<u8> {
     ])
 }
 
+fn save_req() -> StudioTemplateSaveRequest {
+    StudioTemplateSaveRequest {
+        template_id: None,
+        expected_revision: None,
+        name: "会话补标保存模板".to_string(),
+        description: None,
+        category: "custom".to_string(),
+        base_profile: None,
+        effective_profile: preset_gov_gbt9704(),
+        role_map: None,
+        heading_numbering_mode: None,
+        skeleton: None,
+        clear_skeleton: None,
+        snippets: None,
+        clear_snippets: None,
+        shared_style_conflict_strategy: None,
+        apply_to_library: true,
+        upgrade_current_document: false,
+        active_od_path: None,
+        source_native_template_id: None,
+        source_native_shell_hash: None,
+        source_file_path: None,
+        session_id: None,
+        expected_field_revision: None,
+        zone_selection: None,
+        next_doc_overrides: None,
+    }
+}
+
 #[test]
 fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_save() {
     let dir = TempDirGuard::new("session_flow");
@@ -133,6 +164,7 @@ fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_
         Some(&studio_mgr),
         FixedZoneTextViewRequest {
             session_id: Some(session_info.session_id.clone()),
+            expected_field_revision: Some(0),
             zone_selection: Some(StudioZoneSelection::AutoCompat),
             ..Default::default()
         },
@@ -151,6 +183,9 @@ fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_
         .find(|p| p.part == "word/header1.xml" && p.alt_branch == Some(FixedZoneAltBranch::Choice))
         .unwrap();
     let mark_party = FixedZoneFieldRewriteOp {
+        action: None,
+        replacement_text: None,
+        source_child_idx: prefix.source_child_idx,
         part: prefix.part.clone(),
         para_index: prefix.para_index,
         char_start: 11,
@@ -160,6 +195,9 @@ fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_
         field_key: "party_b".to_string(),
     };
     let mark_header = FixedZoneFieldRewriteOp {
+        action: None,
+        replacement_text: None,
+        source_child_idx: header.source_child_idx,
         part: header.part.clone(),
         para_index: header.para_index,
         char_start: 4,
@@ -168,132 +206,147 @@ fn session_rewrites_isolate_templates_dir_until_save_and_propagate_to_audit_and_
         expected_selected_text: "____".to_string(),
         field_key: "doc_no".to_string(),
     };
-    let apply = |ops, replay, zone_selection| {
+    let sid = &session_info.session_id;
+    let apply = |rev, ops, zone_selection| {
         apply_fixed_zone_field_rewrites_inner(
-            &templates_dir,
-            Some(&studio_mgr),
+            &studio_mgr,
             ApplyFixedZoneFieldRewritesRequest {
-                session_id: Some(session_info.session_id.clone()),
+                session_id: sid.clone(),
+                expected_field_revision: rev,
                 zone_selection,
                 ops,
-                replay,
-                ..Default::default()
+                labels: vec![],
             },
         )
     };
     let zone = Some(StudioZoneSelection::AutoCompat);
-    let report = apply(
-        vec![mark_party.clone(), mark_header.clone()],
-        None,
-        zone.clone(),
-    )
-    .unwrap();
+    let ops = vec![mark_party.clone(), mark_header.clone()];
+    let report = apply(0, ops.clone(), zone.clone()).unwrap();
     assert_eq!(report.target_kind, "studio_session");
+    assert_eq!(report.view.field_revision, Some(1));
+    assert_eq!(
+        report.view.source_paragraphs.as_ref(),
+        Some(&view.paragraphs)
+    );
+    assert_eq!(report.rewritten_count, 3);
     assert!(report.fields.iter().any(|f| f.key == "party_b"));
     assert!(report
         .fields
         .iter()
         .any(|f| f.key == "doc_no" && f.has_fallback_coverage == Some(true)));
-    // Zero templates_dir mutation before Save!
     assert_eq!(fs::read_dir(&templates_dir).unwrap().count(), 0);
+    assert!(apply(0, vec![], zone.clone())
+        .unwrap_err()
+        .contains("STUDIO_FIELD_REVISION_CONFLICT"));
 
-    // Undo all, redo in two batches, then prove failed replay leaves the prior state intact.
-    let cleared = apply(vec![], Some(vec![]), zone.clone()).unwrap();
-    assert_eq!(cleared.view, view);
-    // Source changes on disk must never enter the open session or its audit.
-    let original = fs::read(&src_docx).unwrap();
-    fs::write(&src_docx, b"changed after session opened").unwrap();
-    let (restored, bytes) =
-        extract_session_override(&studio_mgr, Some(&session_info.session_id), zone.as_ref())
-            .unwrap()
-            .unwrap();
-    assert_eq!(bytes, original);
-    assert_eq!(
-        Some(template_pkg::compute_shell_hash(&restored)),
-        view.shell_hash
-    );
-    let empty = apply(vec![], Some(vec![]), None).unwrap();
-    assert!(empty.view.paragraphs.is_empty());
-    let replayed = apply(
-        vec![],
-        Some(vec![vec![mark_party.clone()], vec![mark_header.clone()]]),
-        zone.clone(),
-    )
-    .unwrap();
-    assert_eq!(replayed.view, report.view);
-    // The header rewrite updates both the Choice and Fallback branches.
-    assert_eq!(replayed.rewritten_count, 3);
+    let inspect = |rev, zone_selection| {
+        inspect_fixed_zone_text_view_inner(
+            &templates_dir,
+            Some(&studio_mgr),
+            FixedZoneTextViewRequest {
+                session_id: Some(sid.clone()),
+                expected_field_revision: Some(rev),
+                zone_selection,
+                ..Default::default()
+            },
+        )
+    };
+    let alternate = Some(StudioZoneSelection::StyleOnly);
+    let alt = inspect(1, alternate.clone()).unwrap();
+    assert!(alt.source_paragraphs.is_none());
+    assert!(alt.paragraphs.iter().all(|p| p.part != "prefix"));
+    assert!(studio_mgr
+        .with_fields(sid, 1, |f| f.current(alternate.as_ref()))
+        .unwrap_err()
+        .contains("ZONE_CONFLICT"));
+    assert!(apply(1, ops.clone(), alternate).is_err());
+    assert_eq!(inspect(1, zone.clone()).unwrap(), report.view);
+
+    // Re-projecting onto a new range must not infer a location from equal text.
+    let mut wrong = mark_party.clone();
+    wrong.source_child_idx = Some(1);
+    assert!(apply(1, vec![wrong], zone.clone()).is_err());
     assert!(apply(
-        vec![],
-        Some(vec![vec![mark_party.clone()], vec![mark_party.clone()]]),
+        1,
+        vec![mark_party.clone(), mark_party.clone()],
         zone.clone()
     )
     .is_err());
-    assert!(apply(vec![mark_party], Some(vec![]), zone.clone()).is_err());
-    assert!(apply(vec![], Some(vec![vec![mark_header]]), None)
+    assert!(apply(1, vec![mark_header.clone()], None)
         .unwrap_err()
         .contains("STUDIO_ZONE_REQUIRED"));
-    assert_eq!(fs::read_dir(&templates_dir).unwrap().count(), 0);
+    assert_eq!(inspect(1, zone.clone()).unwrap(), report.view);
+    let excluded = Some(StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: 2,
+        excluded_ranges: vec![crate::models::BodyChildRange {
+            start_child_idx: 0,
+            end_child_idx_exclusive: 1,
+        }],
+    });
+    assert!(apply(1, ops.clone(), excluded.clone()).is_err());
+    let moved = apply(1, vec![mark_header], excluded.clone()).unwrap();
+    assert_eq!(moved.view, inspect(2, excluded).unwrap());
+    assert!(moved.view.paragraphs.iter().all(|p| p.part != "prefix"));
+    assert!(moved.fields.iter().any(|f| f.key == "doc_no"));
+    assert!(!moved.fields.iter().any(|f| f.key == "party_b"));
+    let restored = apply(2, ops.clone(), zone.clone()).unwrap();
+    assert_eq!(restored.view.paragraphs, report.view.paragraphs);
+    let cleared = apply(3, vec![], zone.clone()).unwrap();
+    assert_eq!(cleared.view.paragraphs, view.paragraphs);
+    assert_eq!(cleared.view.shell_hash, view.shell_hash);
+    assert!(cleared.view.source_paragraphs.is_none());
 
-    // Override flows into leak audit + save_studio_template
-    let (ov_shell, bytes) =
-        extract_session_override(&studio_mgr, Some(&session_info.session_id), zone.as_ref())
-            .unwrap()
-            .unwrap();
-    let revision = template_pkg::compute_template_revision(&original);
-
-    let audit_report = audit_dotx_template_leak_with_override_inner(
-        &templates_dir,
-        TemplateLeakAuditRequest {
-            source_file_path: Some(src_docx.to_string_lossy().to_string()),
-            session_id: Some(session_info.session_id.clone()),
-            template_id: None,
-            source_od_path: None,
-            expected_shell_hash: None,
-            expected_revision: None,
-            draft_skeleton: None,
-            zone_selection: Some(StudioZoneSelection::AutoCompat),
-            ..Default::default()
-        },
-        Some((ov_shell.clone(), bytes)),
-    )
-    .unwrap();
-    assert_eq!(audit_report.template_revision, Some(revision));
+    // Replacing the source file on disk cannot affect the draft, audit or save.
+    let original = fs::read(&src_docx).unwrap();
+    fs::write(&src_docx, b"changed after session opened").unwrap();
+    let empty = apply(4, vec![], None).unwrap();
+    assert_eq!(empty.view.field_revision, Some(5));
+    assert!(empty.view.paragraphs.is_empty());
+    let replayed = apply(5, ops, zone.clone()).unwrap();
+    assert_eq!(replayed.view.paragraphs, report.view.paragraphs);
+    let audit_req = TemplateLeakAuditRequest {
+        session_id: Some(sid.clone()),
+        expected_field_revision: Some(6),
+        zone_selection: zone.clone(),
+        ..Default::default()
+    };
+    let audit_report =
+        audit_studio_request(&templates_dir, &studio_mgr, audit_req.clone()).unwrap();
+    assert_eq!(
+        audit_report.template_revision,
+        Some(template_pkg::compute_template_revision(&original))
+    );
     assert_eq!(
         audit_report.shell_hash.as_deref(),
         Some(report.shell_hash.as_str())
     );
-
-    let saved = save_studio_template_with_override_inner(
+    assert!(audit_studio_request(
         &templates_dir,
-        StudioTemplateSaveRequest {
-            template_id: None,
-            expected_revision: None,
-            name: "会话补标保存模板".to_string(),
-            description: None,
-            category: "custom".to_string(),
-            base_profile: None,
-            effective_profile: preset_gov_gbt9704(),
-            role_map: None,
-            heading_numbering_mode: None,
-            skeleton: None,
-            clear_skeleton: None,
-            snippets: None,
-            clear_snippets: None,
-            shared_style_conflict_strategy: None,
-            apply_to_library: true,
-            upgrade_current_document: false,
-            active_od_path: None,
-            source_native_template_id: None,
-            source_native_shell_hash: None,
+        &studio_mgr,
+        TemplateLeakAuditRequest {
             source_file_path: Some(src_docx.to_string_lossy().to_string()),
-            session_id: Some(session_info.session_id.clone()),
-            zone_selection: Some(StudioZoneSelection::AutoCompat),
-            next_doc_overrides: None,
-        },
-        Some(ov_shell),
+            ..audit_req
+        }
     )
-    .unwrap();
+    .is_err());
+    let save_request = StudioTemplateSaveRequest {
+        session_id: Some(sid.clone()),
+        expected_field_revision: Some(6),
+        zone_selection: zone.clone(),
+        ..save_req()
+    };
+    assert!(save_studio_request(
+        &templates_dir,
+        &studio_mgr,
+        StudioTemplateSaveRequest {
+            expected_field_revision: Some(3),
+            ..save_request.clone()
+        }
+    )
+    .is_err());
+    assert_eq!(fs::read_dir(&templates_dir).unwrap().count(), 0);
+    let saved = save_studio_request(&templates_dir, &studio_mgr, save_request).unwrap();
 
     assert!(saved
         .entry
@@ -332,114 +385,253 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
     let src_docx = dir.path().join("src.docx");
     fs::write(&src_docx, build_source_word_with_alt_and_blank()).unwrap();
 
-    let saved = save_studio_template_with_override_inner(
+    let studio_mgr = TemplateStudioSessionManager::default();
+    let saved = save_studio_request(
         &templates_dir,
+        &studio_mgr,
         StudioTemplateSaveRequest {
-            template_id: None,
-            expected_revision: None,
-            name: "库编辑母版".to_string(),
-            description: None,
-            category: "custom".to_string(),
-            base_profile: None,
-            effective_profile: preset_gov_gbt9704(),
-            role_map: None,
-            heading_numbering_mode: None,
-            skeleton: None,
-            clear_skeleton: None,
-            snippets: None,
-            clear_snippets: None,
-            shared_style_conflict_strategy: None,
-            apply_to_library: true,
-            upgrade_current_document: false,
-            active_od_path: None,
-            source_native_template_id: None,
-            source_native_shell_hash: None,
             source_file_path: Some(src_docx.to_string_lossy().to_string()),
-            session_id: None,
             zone_selection: Some(StudioZoneSelection::AutoCompat),
-            next_doc_overrides: None,
+            skeleton: Some(crate::models::TemplateSkeleton {
+                version: 1,
+                blocks: vec![DocBlock::Heading {
+                    id: "section".into(),
+                    text: "Part A".into(),
+                    level: 1,
+                    num_prefix: None,
+                    numbered: None,
+                }],
+            }),
+            ..save_req()
         },
-        None,
     )
     .unwrap();
-
-    let view = inspect_fixed_zone_text_view_inner(
-        &templates_dir,
-        None,
-        FixedZoneTextViewRequest {
-            template_id: Some(saved.entry.id.clone()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let open_req = OpenStudioLibrarySessionRequest {
+        template_id: saved.entry.id.clone(),
+        expected_revision: saved.entry.template_revision.clone().unwrap(),
+        expected_shell_hash: saved.entry.shell_hash.clone(),
+    };
+    let read = || {
+        template_pkg::load_dotx_bytes(&templates_dir, &saved.entry.id)
+            .unwrap()
+            .unwrap()
+    };
+    let original = read();
+    let open = |req| studio_mgr.open_library_session(templates_dir.clone(), req);
+    assert!(open(OpenStudioLibrarySessionRequest {
+        expected_revision: "".into(),
+        ..open_req.clone()
+    })
+    .is_err());
+    assert!(open(OpenStudioLibrarySessionRequest {
+        expected_shell_hash: "wrong".into(),
+        ..open_req.clone()
+    })
+    .is_err());
+    assert!(open(OpenStudioLibrarySessionRequest {
+        template_id: "gov-gbt9704".into(),
+        ..open_req.clone()
+    })
+    .unwrap_err()
+    .contains("BUILTIN_READONLY"));
+    let session = open(open_req.clone()).unwrap();
+    let second = open(open_req.clone()).unwrap();
+    assert_ne!(session.session_id, second.session_id);
+    let inspect = |id: &str, rev| {
+        inspect_fixed_zone_text_view_inner(
+            &templates_dir,
+            Some(&studio_mgr),
+            FixedZoneTextViewRequest {
+                session_id: Some(id.into()),
+                expected_field_revision: Some(rev),
+                ..Default::default()
+            },
+        )
+    };
+    let view = inspect(&session.session_id, 0).unwrap();
+    assert!(view.can_edit);
     let prefix = view.paragraphs.iter().find(|p| p.part == "prefix").unwrap();
     let op = FixedZoneFieldRewriteOp {
+        action: None,
+        replacement_text: None,
+        source_child_idx: None,
         part: prefix.part.clone(),
         para_index: prefix.para_index,
         char_start: 3,
         char_end: 7,
         occurrence_index: 0,
-        expected_selected_text: "____".to_string(),
-        field_key: "party_a".to_string(),
+        expected_selected_text: "____".into(),
+        field_key: "party_a".into(),
     };
-    let invalid = apply_fixed_zone_field_rewrites_inner(
-        &templates_dir,
-        None,
-        ApplyFixedZoneFieldRewritesRequest {
-            template_id: Some(saved.entry.id.clone()),
-            expected_revision: saved.entry.template_revision.clone(),
-            replay: Some(vec![vec![op.clone()]]),
-            ..Default::default()
-        },
-    )
-    .unwrap_err();
-    assert!(invalid.contains("INVALID_STUDIO_REPLAY"));
+    let plan = |id: &str| ApplyFixedZoneFieldRewritesRequest {
+        session_id: id.into(),
+        expected_field_revision: 0,
+        zone_selection: None,
+        ops: vec![op.clone()],
+        labels: vec![FixedZoneFieldLabel {
+            field_key: "party_a".into(),
+            label: "甲方".into(),
+        }],
+    };
+    // A racing stale full plan must never overwrite the winner.
+    let results = std::thread::scope(|scope| {
+        let execute =
+            || apply_fixed_zone_field_rewrites_inner(&studio_mgr, plan(&session.session_id));
+        let other = scope.spawn(execute);
+        [execute(), other.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(results.iter().any(|result| result
+        .as_ref()
+        .is_err_and(|e| e.contains("FIELD_REVISION_CONFLICT"))));
+    let updated = results.into_iter().find_map(Result::ok).unwrap();
+    assert_eq!(updated.view.field_revision, Some(1));
+    assert_eq!(updated.template_revision, saved.entry.template_revision);
+    assert_eq!(updated.view, inspect(&session.session_id, 1).unwrap());
+    assert_eq!(updated.view.fields[0].label, "甲方");
+    assert_eq!(
+        inspect(&second.session_id, 0).unwrap().paragraphs,
+        view.paragraphs
+    );
+    assert_eq!(read(), original);
+    assert!(studio_mgr
+        .close_session(&RenderServiceManager::default(), &session.session_id)
+        .unwrap());
+    assert!(inspect(&session.session_id, 1).is_err());
+    assert_eq!(read(), original);
 
-    // Stale CAS revision fails fast
-    let cas_err = apply_fixed_zone_field_rewrites_inner(
-        &templates_dir,
-        None,
+    let id = &second.session_id;
+    let projected = apply_fixed_zone_field_rewrites_inner(&studio_mgr, plan(id)).unwrap();
+    let budget = |rev| {
+        estimate_studio_net_budget_inner(
+            &templates_dir,
+            Some(&studio_mgr),
+            OdtplNetBudgetRequest {
+                session_id: Some(id.clone()),
+                expected_field_revision: Some(rev),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(budget(0).is_err());
+    assert!(budget(1).is_ok());
+    let audit = || {
+        audit_studio_request(
+            &templates_dir,
+            &studio_mgr,
+            TemplateLeakAuditRequest {
+                session_id: Some(id.clone()),
+                expected_field_revision: Some(1),
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(audit().unwrap().shell_hash, Some(projected.shell_hash));
+    let copy_req = StudioTemplateSaveRequest {
+        session_id: Some(id.clone()),
+        expected_field_revision: Some(1),
+        ..save_req()
+    };
+    let copy = save_studio_request(&templates_dir, &studio_mgr, copy_req.clone()).unwrap();
+    assert_ne!(copy.entry.id, saved.entry.id);
+    assert!(copy.entry.skeleton.is_some());
+    assert_eq!(copy.entry.fields.unwrap()[0].label, "甲方");
+    assert_eq!(read(), original);
+    let stored = open(OpenStudioLibrarySessionRequest {
+        template_id: copy.entry.id.clone(),
+        expected_revision: copy.entry.template_revision.clone().unwrap(),
+        expected_shell_hash: copy.entry.shell_hash.clone(),
+    })
+    .unwrap();
+    let stored_view = inspect(&stored.session_id, 0).unwrap();
+    assert_eq!(stored_view.fields[0].label, "甲方");
+    let first = stored_view
+        .paragraphs
+        .iter()
+        .find(|p| p.part == "prefix")
+        .unwrap();
+    let token = &first.existing_tokens[0];
+    let remove = |literal| {
+        apply_fixed_zone_field_rewrites_inner(
+            &studio_mgr,
+            ApplyFixedZoneFieldRewritesRequest {
+                session_id: stored.session_id.clone(),
+                expected_field_revision: 0,
+                ops: vec![FixedZoneFieldRewriteOp {
+                    action: Some(crate::models::FixedZoneFieldAction::Replace),
+                    replacement_text: literal,
+                    char_start: token.char_start,
+                    char_end: token.char_end,
+                    expected_selected_text: token.raw_token.clone(),
+                    ..op.clone()
+                }],
+                ..Default::default()
+            },
+        )
+    };
+    assert!(remove(None).is_err());
+    let removed = remove(Some("确认替换".into())).unwrap();
+    assert!(removed.fields.is_empty());
+    assert!(removed.view.paragraphs[0].text.contains("确认替换"));
+    let reset = apply_fixed_zone_field_rewrites_inner(
+        &studio_mgr,
         ApplyFixedZoneFieldRewritesRequest {
-            template_id: Some(saved.entry.id.clone()),
-            expected_revision: Some("rev-stale-mismatch".to_string()),
-            ops: vec![op.clone()],
-            ..Default::default()
-        },
-    )
-    .expect_err("stale CAS rejected");
-    assert!(cas_err.contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
-
-    // Correct CAS succeeds & returns new revision
-    let updated = apply_fixed_zone_field_rewrites_inner(
-        &templates_dir,
-        None,
-        ApplyFixedZoneFieldRewritesRequest {
-            template_id: Some(saved.entry.id.clone()),
-            expected_revision: saved.entry.template_revision.clone(),
-            ops: vec![op.clone()],
+            session_id: stored.session_id.clone(),
+            expected_field_revision: 1,
             ..Default::default()
         },
     )
     .unwrap();
-    assert_eq!(updated.target_kind, "library_template");
-    assert_ne!(
-        updated.template_revision.as_deref(),
-        saved.entry.template_revision.as_deref()
-    );
-
-    // Builtin template rejects mutation
-    let builtin_err = apply_fixed_zone_field_rewrites_inner(
-        &templates_dir,
-        None,
+    assert_eq!(reset.view.paragraphs, stored_view.paragraphs);
+    assert_eq!(reset.fields, stored_view.fields);
+    let relabel = apply_fixed_zone_field_rewrites_inner(
+        &studio_mgr,
         ApplyFixedZoneFieldRewritesRequest {
-            template_id: Some("gov-gbt9704".to_string()),
-            expected_revision: Some("rev".to_string()),
-            ops: vec![op.clone()],
+            session_id: stored.session_id.clone(),
+            expected_field_revision: 2,
+            labels: vec![FixedZoneFieldLabel {
+                field_key: "party_a".into(),
+                label: "签署单位".into(),
+            }],
             ..Default::default()
         },
     )
-    .expect_err("builtin readonly");
-    assert!(builtin_err.contains("[BUILTIN_READONLY]"));
+    .unwrap();
+    assert_eq!(relabel.fields[0].label, "签署单位");
+    assert!(relabel.view.source_paragraphs.is_none());
+    assert_eq!(relabel.view.paragraphs, stored_view.paragraphs);
+
+    let other_session = open(open_req.clone()).unwrap();
+    let overwrite = StudioTemplateSaveRequest {
+        clear_skeleton: Some(true),
+        template_id: Some(saved.entry.id.clone()),
+        expected_revision: saved.entry.template_revision.clone(),
+        ..copy_req.clone()
+    };
+    assert!(save_studio_request(
+        &templates_dir,
+        &studio_mgr,
+        StudioTemplateSaveRequest {
+            template_id: Some(copy.entry.id.clone()),
+            ..overwrite.clone()
+        }
+    )
+    .is_err());
+    let new_entry = save_studio_request(&templates_dir, &studio_mgr, overwrite)
+        .unwrap()
+        .entry;
+    assert!(new_entry.skeleton.is_none());
+    assert_ne!(read(), original);
+    assert!(inspect(&other_session.session_id, 0)
+        .unwrap_err()
+        .contains(template_pkg::TEMPLATE_CAS_CONFLICT_CODE));
+    assert!(
+        apply_fixed_zone_field_rewrites_inner(&studio_mgr, plan(&other_session.session_id))
+            .is_err()
+    );
+    assert!(audit().is_err());
+    assert!(budget(1).is_err());
+    assert!(save_studio_request(&templates_dir, &studio_mgr, copy_req).is_err());
 
     // U3 Option A: .od with unowned embedded snapshot is read-only & refuses fork shell
     let unowned_od = dir.path().join("unowned.od");
@@ -480,7 +672,6 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
         &templates_dir,
         None,
         FixedZoneTextViewRequest {
-            template_id: Some("unowned-remote-tpl".to_string()),
             source_od_path: Some(unowned_od.to_string_lossy().to_string()),
             ..Default::default()
         },
@@ -494,18 +685,11 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
         .unwrap_or("")
         .contains("在 Word 中微调固定区"));
 
-    let u3_err = apply_fixed_zone_field_rewrites_inner(
-        &templates_dir,
-        None,
-        ApplyFixedZoneFieldRewritesRequest {
-            template_id: Some("unowned-remote-tpl".to_string()),
-            expected_revision: updated.template_revision.clone(),
-            ops: vec![op],
-            ..Default::default()
-        },
-    )
-    .expect_err("must refuse unowned fork");
-    assert!(u3_err.contains("[UNOWNED_OD_READONLY]"));
+    assert!(open(OpenStudioLibrarySessionRequest {
+        template_id: "unowned-remote-tpl".into(),
+        ..open_req
+    })
+    .is_err());
 
     // Zero-null DTO serialization check
     let zero_null_cases = [
@@ -520,4 +704,41 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
             "found null in DTO JSON: {raw_json}"
         );
     }
+}
+
+#[test]
+fn studio_wire_rejects_legacy_write_through_mixed_identity_and_unversioned_plans() {
+    use crate::models::OpenStudioSessionRequest;
+    use serde_json::json;
+    let library = json!({"templateId":"tpl","expectedRevision":"a","expectedShellHash":"b"});
+    let mut word = json!({"sourceFilePath":"base.docx","baseProfile":preset_gov_gbt9704()});
+    let parse = |v| serde_json::from_value::<OpenStudioSessionRequest>(v);
+    assert!(matches!(
+        parse(library.clone()),
+        Ok(OpenStudioSessionRequest::Library(_))
+    ));
+    assert!(matches!(
+        parse(word.clone()),
+        Ok(OpenStudioSessionRequest::Word(_))
+    ));
+    word.as_object_mut()
+        .unwrap()
+        .extend(library.as_object().unwrap().clone());
+    assert!(parse(word).is_err());
+    let plan = json!({"sessionId":"id","expectedFieldRevision":0,"ops":[],"labels":[]});
+    let parse_plan = |v| serde_json::from_value::<ApplyFixedZoneFieldRewritesRequest>(v);
+    assert!(parse_plan(plan.clone()).is_ok());
+    for extra in ["templateId", "sourceFilePath", "expectedRevision", "replay"] {
+        let mut mixed = plan.clone();
+        mixed[extra] = json!("unexpected");
+        assert!(parse_plan(mixed).is_err());
+    }
+    for required in ["sessionId", "expectedFieldRevision", "ops", "labels"] {
+        let mut missing = plan.clone();
+        missing.as_object_mut().unwrap().remove(required);
+        assert!(parse_plan(missing).is_err());
+    }
+    assert!(session_target(Some("id"), None, false).is_err());
+    assert!(session_target(None, Some(0), false).is_err());
+    assert!(session_target(Some("id"), Some(0), true).is_err());
 }

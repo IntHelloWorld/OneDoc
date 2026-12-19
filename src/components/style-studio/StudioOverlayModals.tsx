@@ -6,12 +6,14 @@ import { StudioModeBConfirmModal } from "./StudioModeBConfirmModal";
 import { StudioUnsavedExitDialog } from "./StudioUnsavedExitDialog";
 import { TemplateLeakAuditModal } from "./TemplateLeakAuditModal";
 import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
-import type { useStudioDualCompare } from "./useStudioDualCompare";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 
 export interface StudioOverlayModalsProps {
   studio: ReturnType<typeof useStyleStudioDraft>;
-  dualCompare: ReturnType<typeof useStudioDualCompare>;
+  studioSessionId?: string;
+  fieldRevision: number;
+  fieldEdits: boolean;
+  pendingDraft: boolean;
   zoneSelection?: StudioZoneSelection;
   extractionSourcePath: string | null;
   previewOdPath: string | null;
@@ -26,7 +28,7 @@ export interface StudioOverlayModalsProps {
 
 export function StudioOverlayModals({
   studio,
-  dualCompare,
+  studioSessionId, fieldRevision, fieldEdits, pendingDraft,
   zoneSelection,
   extractionSourcePath,
   previewOdPath,
@@ -41,7 +43,6 @@ export function StudioOverlayModals({
   // An unassigned attachment is a reference. Only explicit zoning can replace
   // an existing shell, including its saved field tokens and locked parts.
   const sourceFilePath = zoneSelection ? extractionSourcePath ?? undefined : undefined;
-  const studioSessionId = sourceFilePath ? dualCompare.session?.sessionId : undefined;
   return (
     <>
       <TemplateLibraryManagerModal
@@ -90,6 +91,7 @@ export function StudioOverlayModals({
         sourceOdPath={previewOdPath ?? undefined}
         sourceFilePath={sourceFilePath}
         studioSessionId={studioSessionId}
+        fieldRevision={fieldRevision}
         zoneSelection={zoneSelection}
         draftSkeletonBlocks={studio.draftSkeletonBlocks}
         onUpdateSkeletonBlocks={studio.setDraftSkeletonBlocks}
@@ -110,7 +112,7 @@ export function StudioOverlayModals({
         headingNumberingMode={studio.effectiveHeadingNumberingMode}
         skeletonBlocks={studio.draftSkeletonBlocks}
         snippets={studio.draftSnippets}
-        hasStructuralChanges={studio.hasStructuralChanges}
+        hasStructuralChanges={fieldEdits || studio.hasStructuralChanges}
         isBuiltinSource={studio.isBuiltinDraft}
         isNewDraft={studio.isNewDraft}
         canUpgradeCurrentDoc={studio.canUpgradeCurrentDoc}
@@ -119,10 +121,11 @@ export function StudioOverlayModals({
             ? studio.activeFilePath
             : undefined
         }
-        sourceNativeTemplateId={studio.matchedDraftNativeTemplate?.id}
-        sourceNativeShellHash={studio.matchedDraftNativeTemplate?.shellHash}
+        sourceNativeTemplateId={sourceFilePath ? undefined : studio.matchedDraftNativeTemplate?.id}
+        sourceNativeShellHash={sourceFilePath ? undefined : studio.matchedDraftNativeTemplate?.shellHash}
         sourceFilePath={sourceFilePath}
         studioSessionId={studioSessionId}
+        fieldRevision={fieldRevision}
         zoneSelection={zoneSelection}
         savePostAction={studio.savePostAction}
         nextDocOverrides={studio.nextDocOverrides}
@@ -182,6 +185,7 @@ export function StudioOverlayModals({
       <FixedZoneReloadDiffModal
         open={reloadModalOpen && Boolean(pendingReloadDiff)}
         diff={pendingReloadDiff}
+        pendingDraft={pendingDraft}
         locatedKey={locatedFieldKey}
         onLocateItem={onLocateReloadItem}
         onConfirmReload={onConfirmReload}

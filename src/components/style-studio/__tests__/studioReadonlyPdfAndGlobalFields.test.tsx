@@ -208,6 +208,7 @@ import {
 } from "../../pdf/pdfSurfaceHelpers";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { StudioFixedZoneFieldsPanel } from "../StudioFixedZoneFieldsPanel";
+import { useStudioFieldSessions } from "../useStudioFieldSessions";
 import { useStudioFixedZoneFields } from "../useStudioFixedZoneFields";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
@@ -283,6 +284,7 @@ function makeStructureReport(): DocxBodyStructureReport {
 function makeSession(profile: StyleProfile): StudioDraftSessionInfo {
   return {
     sessionId: "sess-e11-t04",
+    fieldRevision: 0,
     sourceFilePath: "C:/tmp/contract.docx",
     sourceRenderPath: "C:/tmp/contract.docx",
     sourceDocKey: "studio-src:sess-e11-t04",
@@ -351,6 +353,7 @@ function makeE11T04View(): FixedZoneTextView {
     sessionId: "sess-e11-t04",
     shellHash: "hash-t04-v1",
     canEdit: true,
+    fieldRevision: 0,
     paragraphs: [
       {
         part: "prefix",
@@ -668,7 +671,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
       ).toBe("true")
     );
 
-    // 7. Manual selection bar key autocomplete + same-name sync reminder
+    // 7. Reusing an existing key requires an explicit decision.
     fireEvent.click(screen.getByTestId("fz-scope-all-btn"));
     const fixedLiteralNode = Array.from(
       screen.getByTestId("fz-para-prefix-3").querySelectorAll('[data-fz-seg-start]')
@@ -685,8 +688,11 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
     vi.spyOn(window, "getSelection").mockReturnValue(fakeSel);
     fireEvent.mouseUp(screen.getByTestId("fz-para-prefix-3").querySelector("[data-fz-para-key]")!);
     const keyInput = (await screen.findByTestId("fz-manual-key-input")) as HTMLInputElement;
-    expect(keyInput.getAttribute("list")).toBe("fz-existing-keys-datalist");
-    fireEvent.click(screen.getByTestId("fz-suggest-key-party_a"));
+    expect(keyInput.value).toBe("");
+    fireEvent.change(screen.getByTestId("fz-reuse-key"), { target: { value: "party_a" } });
+    expect((screen.getByTestId("fz-manual-apply-btn") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("fz-reuse-confirm"));
+    expect((screen.getByTestId("fz-manual-apply-btn") as HTMLButtonElement).disabled).toBe(false);
     const syncNotice = screen.getByTestId("fz-same-name-sync-notice");
     expect(syncNotice.textContent).toMatch(/^出现在 2 处：.*（同名同步）$/);
 
@@ -698,6 +704,8 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
     tauriMocks.inspectFixedZoneTextView.mockImplementation(async (req) => ({
       ...makeE11T04View(),
       targetKind: "library_template",
+      canEdit: false,
+      sessionId: undefined,
       templateId: req.templateId,
       templateRevision: req.expectedRevision ?? "rev-1",
     }));
@@ -705,11 +713,9 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
     function Harness({ templateId, rev }: { templateId: string; rev: string }) {
       const fieldsState = useStudioFixedZoneFields({
         active: true,
-        studioMode: "edit_library",
+        sessions: useStudioFieldSessions("readonly"),
         templateId,
         expectedRevision: rev,
-        hasLibraryOwnership: true,
-        isBuiltin: false,
       });
       return <StudioFixedZoneFieldsPanel fieldsState={fieldsState} />;
     }

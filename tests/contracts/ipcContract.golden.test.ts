@@ -544,6 +544,7 @@ describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
       warnings: [],
     };
     const sampleDraftResult: RenderStudioDraftPdfResult = {
+      fieldRevision: 3,
       sessionId: "s-1",
       revision: 2,
       docKey: "od:studio-draft",

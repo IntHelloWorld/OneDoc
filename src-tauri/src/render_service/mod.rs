@@ -216,6 +216,7 @@ pub struct RenderProgressEvent {
 pub use doc_convert::ConvertedDocxResult;
 pub use engines::resolve_engine_executable;
 pub use manager::RenderServiceManager;
+pub(crate) use studio_session::StudioFields;
 pub use studio_session::TemplateStudioSessionManager;
 pub use toc_converge::{compute_printed_heading_pages, TocConvergenceSource};
 pub use worker::run_render_worker_from_stdio;

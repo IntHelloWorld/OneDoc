@@ -33,6 +33,7 @@ import { TemplateStudioTopBar } from "./TemplateStudioTopBar";
 import { useBuiltinExemplarCompare } from "./useBuiltinExemplarCompare";
 import { useStudioAttachExemplar } from "./useStudioAttachExemplar";
 import { useStudioDualCompare, type StudioSourceSnapshot } from "./useStudioDualCompare";
+import { useStudioFieldSessions } from "./useStudioFieldSessions";
 import { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
 import { useStudioNetBudget } from "./useStudioNetBudget";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
@@ -65,7 +66,6 @@ function TemplateStudioOverlayBody() {
   );
   const [emptyExemplarSide, setEmptyExemplarSide] = useState<"a" | "b">("a");
   const [pendingStyleOnlyImport, setPendingStyleOnlyImport] = useState(false);
-  const [fixedZoneRevision, setFixedZoneRevision] = useState(0);
   const [numberingGroupExpanded, setNumberingGroupExpanded] = useState(false);
   const [savedFocusedSegment, setSavedFocusedSegment] =
     useState<StudioActiveSegment | null>(null);
@@ -177,6 +177,16 @@ function TemplateStudioOverlayBody() {
   const sourceZone = isBuiltinCompare && !zoning.report
     ? { mode: "styleOnly" as const }
     : extractionSourcePath ? zoning.zoneSelection : undefined;
+  const saved = studio.entryIntent === "edit_saved_template" || studio.entryIntent === "attach_exemplar";
+  const libraryEntry = saved && !studio.isBuiltinDraft && !studio.isNewDraft
+    ? studio.matchedDraftNativeTemplate : undefined;
+  const sessionIdentity = libraryEntry ? JSON.stringify([studio.draft.id, studio.draftResetSeq]) : identity;
+  const sessions = useStudioFieldSessions(sessionIdentity, libraryEntry ?? undefined);
+  const library = sessions.library;
+  const keepSavedShell = !studio.isNewDraft && Boolean(studio.matchedDraftNativeTemplate) && !sourceZone;
+  const shellSource = keepSavedShell ? null : extractionSourcePath;
+  const librarySession = keepSavedShell ? library.session : undefined;
+  const libraryRevision = sessions.revision(librarySession?.sessionId);
   const storedSlot = studio.matchedDraftNativeTemplate?.slotMeta;
   const fullTemplate = sourceZone ? sourceZone.mode !== "styleOnly"
     : Boolean(storedSlot && storedSlot.kind !== "styleOnly");
@@ -240,13 +250,14 @@ function TemplateStudioOverlayBody() {
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
     targetCacheKey,
     docIdentityKey,
-    docKey: "studio-preview",
+    docKey: librarySession?.draftDocKey ?? "studio-preview",
+    librarySession, fieldRevision: libraryRevision, roleMap: studio.draftRoleMap,
     initialAnchorBlockId:
       studio.entryIntent === "tune_active_doc"
         ? studio.initialAnchorBlockId
         : null,
     variant: previewVariant, refreshSequence, renderBlocked,
-    suspended: dualCompareActive || beforeAfterActive || emptyExemplarActive,
+    suspended: dualCompareActive || beforeAfterActive || emptyExemplarActive || library.waiting,
   });
 
   const attachExemplar = useStudioAttachExemplar({
@@ -263,7 +274,16 @@ function TemplateStudioOverlayBody() {
     draft: studio.draft,
     extractionSourcePath: zoning.zoneSelection?.mode === "userTopLevelRange" ? inspectionPath : extractionSourcePath,
     onSetCompareSourcePath: setCompareSourcePath,
-    onSetSourceDocxPath: studio.setSourceDocxPath,
+    onSetSourceDocxPath: path => {
+      if (libraryEntry && path !== extractionSourcePath) {
+        if (sourceZone) sessions.setMarks(sessions.marks?.library);
+        else if (sessions.marks?.inactiveWord) {
+          const { inactiveWord, ...savedMarks } = sessions.marks;
+          sessions.setMarks(savedMarks.ops.length || savedMarks.labels.length ? savedMarks : undefined);
+        }
+      }
+      studio.setSourceDocxPath(path);
+    },
     onSetEntryIntent: studio.setEntryIntent,
     onSetCompareBeforeActive: studio.setCompareBeforeActive,
     onResetPendingStyleOnly: () => setPendingStyleOnlyImport(false),
@@ -278,7 +298,7 @@ function TemplateStudioOverlayBody() {
     manual: isExemplarMode,
     baseProfile: studio.baseTemplate,
     identity: docIdentityKey,
-    onChangeSourceFilePath: path => studio.requestSwitch(() => attachExemplar.handleChangeCompareSource(path), "reference"),
+    onChangeSourceFilePath: path => changeReference(() => attachExemplar.handleChangeCompareSource(path)),
     effectiveDraft: studio.draft,
     roleMap: studio.draftRoleMap,
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
@@ -286,11 +306,12 @@ function TemplateStudioOverlayBody() {
     windowWidth,
     zoneSelection: sourceZone,
     structureReport: extractionSourcePath ? zoning.report : null,
-    fixedZoneRevision,
+    librarySession,
+    fixedZoneRevision: librarySession ? libraryRevision : sessions.revision(sessions.marks?.sessionId ?? snapshot?.sessionId),
   });
-
-  const keepSavedShell = !studio.isNewDraft && Boolean(studio.matchedDraftNativeTemplate) && !sourceZone;
-  const shellSource = keepSavedShell ? null : extractionSourcePath;
+  const wordId = dualCompare.session?.sessionId;
+  const sessionId = shellSource ? wordId : librarySession?.sessionId;
+  const fixedZoneRevision = sessions.revision(sessionId);
   const headerFooterLock = useMemo(() => {
     if (!shellSource) return studio.headerFooterLock;
     if (sourceZone?.mode === "styleOnly") return undefined;
@@ -307,43 +328,21 @@ function TemplateStudioOverlayBody() {
       (studio.tab !== "global" &&
         (studio.entryIntent !== "browse_builtin" || isBuiltinCompare)) ||
       Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff),
-    studioMode: studio.studioMode,
-    sessionId: shellSource ? dualCompare.session?.sessionId : undefined,
-    sourceFilePath: shellSource,
-    zoneSelection: sourceZone,
-    templateId:
-      !studio.isNewDraft && !studio.isBuiltinDraft
-        ? studio.matchedDraftNativeTemplate?.id ?? studio.draft.id
-        : undefined,
-    templateName:
-      studio.matchedDraftNativeTemplate?.name ?? studio.draft.name,
+    sessions, sessionId, sourceFilePath: shellSource, zoneSelection: sourceZone,
+    templateId: !studio.isNewDraft && !studio.isBuiltinDraft ? studio.matchedDraftNativeTemplate?.id : undefined,
     expectedRevision: studio.matchedDraftNativeTemplate?.templateRevision,
     sourceOdPath: previewOdPath,
-    hasLibraryOwnership:
-      studio.isInstalledCustomDraft && !studio.hasEmbeddedSnapshotOnly,
-    isBuiltin: studio.isBuiltinDraft,
-    onSessionShellRewritten: (ops) => {
-      history.append(ops);
-      setFixedZoneRevision((n) => n + 1);
-    },
-    onLibraryEntryUpdated: studio.refreshLibraryFields,
   });
-
-  const history = useStudioHistory(
-    identity, studio, zoning, fixedZoneFields, dualCompare.session?.sessionId,
-    () => setFixedZoneRevision((n) => n + 1), rangeBusy,
-  );
+  const history = useStudioHistory(identity, studio, zoning, fixedZoneFields, wordId, sessions, rangeBusy);
   const guard = useStudioRangeGuard({
-    identity, sessionId: dualCompare.session?.sessionId,
-    report: zoning.report,
-    savedFields: studio.matchedDraftNativeTemplate?.fields,
-    marks: history.marks, onRebased: history.onRebased, setBusy: setRangeBusy,
+    identity, sessionId: wordId, sessions, report: zoning.report,
+    savedFields: studio.matchedDraftNativeTemplate?.fields, setBusy: setRangeBusy,
   });
   const closeError = useStudioWindowClose(
     history.dirty, history.busy || fixedZoneFields.applying || studio.savingTemplate, studio.requestSwitch,
   );
   const unassigned = Boolean(shellSource) && !sourceZone;
-  const previewBlocked = renderBlocked || history.busy || fixedZoneFields.applying ||
+  const previewBlocked = library.waiting || renderBlocked || history.busy || fixedZoneFields.applying ||
     emptyExemplarActive || (dualCompareActive && (!dualCompare.session || unassigned));
   const choose = (variant: StudioPreviewVariant) => {
     if (previewBlocked) return;
@@ -352,7 +351,11 @@ function TemplateStudioOverlayBody() {
   };
   const choice = studio.entryIntent === "tune_active_doc" ? undefined
     : { variant: previewVariant, refreshSequence, blocked: previewBlocked, choose };
-  const pickSource = () => studio.requestSwitch(() => void attachExemplar.pickAndAttachExemplar(), "reference");
+  function changeReference(change: () => void) {
+    if (libraryEntry && !sourceZone && !sessions.marks?.inactiveWord) return change();
+    studio.requestSwitch(change, "reference");
+  }
+  const pickSource = () => changeReference(() => void attachExemplar.pickAndAttachExemplar());
   useEffect(() => {
     if (!resetOpen && !history.busy && resetTrigger.current) {
       resetTrigger.current.focus();
@@ -373,13 +376,14 @@ function TemplateStudioOverlayBody() {
   const pendingSource = isExemplarMode && shellSource && (
     dualCompare.openingSession || dualCompare.session?.sourceFilePath !== shellSource
   );
-  const saveError = emptyExemplarActive ? "请先选择参考范文"
+  const saveError = library.error ?? (library.waiting ? "请等待模板库草稿加载完成"
+    : emptyExemplarActive ? "请先选择参考范文"
     : unassigned
     ? "请先在文档结构中选择正文范围"
     : pendingSource ? dualCompare.openError ?? "请等待范文解析完成"
     : history.busy || fixedZoneFields.applying
       ? "请等待填写项更新完成"
-      : studio.validationError;
+      : studio.validationError);
 
   useEffect(() => {
     attachExemplar.syncKnownFieldKeys(fixedZoneFields.view?.fields);
@@ -398,20 +402,19 @@ function TemplateStudioOverlayBody() {
   const handleConfirmStudioReload = useCallback(
     async (resolutions: Record<string, "override" | "template">) => {
       await studio.handleConfirmStudioReloadDiff(resolutions);
-      setFixedZoneRevision((n) => n + 1);
-      await fixedZoneFields.reloadView();
+
     },
-    [studio, fixedZoneFields]
+    [studio]
   );
 
   const netBudget = useStudioNetBudget({
     active: Boolean(
-      !unassigned && (shellSource?.trim() ||
+      !library.waiting && !unassigned && (shellSource?.trim() ||
         (!studio.isNewDraft &&
           !studio.isBuiltinDraft &&
           studio.matchedDraftNativeTemplate))
     ),
-    sessionId: shellSource ? dualCompare.session?.sessionId : undefined,
+    sessionId,
     sourceFilePath: shellSource,
     templateId:
       !shellSource &&
@@ -615,13 +618,13 @@ function TemplateStudioOverlayBody() {
           }
         />
 
-        {studio.validationError || history.error || closeError || guard.error ? (
+        {library.error || studio.validationError || history.error || closeError || guard.error ? (
           <div
             role="alert"
             className="px-4 py-1.5 bg-[#FDECEE] border-b border-[#F5C2C8] text-xs text-[#C2253A] flex items-center gap-2 shrink-0"
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-            <span>{guard.error || closeError || history.error || studio.validationError}</span>
+            <span>{library.error || guard.error || closeError || history.error || studio.validationError}</span>
           </div>
         ) : null}
 
@@ -631,7 +634,7 @@ function TemplateStudioOverlayBody() {
           aligning={attachExemplar.aligning}
           error={attachExemplar.alignError}
           sourceFilePath={effectiveComparePath}
-          onDetachExemplar={() => studio.requestSwitch(attachExemplar.detachExemplar, "reference")}
+          onDetachExemplar={() => changeReference(attachExemplar.detachExemplar)}
           onDismiss={attachExemplar.dismissBanner}
         />
 
@@ -745,7 +748,10 @@ function TemplateStudioOverlayBody() {
       </ModalDialog>
       <StudioOverlayModals
         studio={studio}
-        dualCompare={dualCompare}
+        studioSessionId={sessionId}
+        fieldRevision={fixedZoneRevision}
+        fieldEdits={Boolean(sessions.marks || (libraryEntry && sourceZone))}
+        pendingDraft={history.dirty}
         zoneSelection={sourceZone}
         extractionSourcePath={extractionSourcePath}
         previewOdPath={previewOdPath}

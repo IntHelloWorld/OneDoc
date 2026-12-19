@@ -83,7 +83,7 @@ pub(super) fn close_alt_scope(scope: AltScope, part_name: &str, reg: &mut ScanRe
     }
 }
 
-fn find_next_brace_open(text: &str, from: usize) -> Option<(usize, usize, bool)> {
+pub(super) fn find_next_brace_open(text: &str, from: usize) -> Option<(usize, usize, bool)> {
     let slice = &text[from..];
     for (idx, ch) in slice.char_indices() {
         if ch != '{' && ch != '｛' {
@@ -105,7 +105,7 @@ fn find_next_brace_open(text: &str, from: usize) -> Option<(usize, usize, bool)>
     None
 }
 
-fn find_next_brace_close(text: &str, from: usize) -> Option<(usize, usize, bool)> {
+pub(super) fn find_next_brace_close(text: &str, from: usize) -> Option<(usize, usize, bool)> {
     let slice = &text[from..];
     for (idx, ch) in slice.char_indices() {
         if ch != '}' && ch != '｝' {
@@ -135,23 +135,12 @@ pub(super) fn scan_flushed_text(
     alt_stack: &mut [AltScope],
     branch_stack: &[AltBranch],
 ) {
-    if text.is_empty() {
-        return;
-    }
-    let mut cursor = 0usize;
-    while let Some((open_start, inner_start, open_fw)) = find_next_brace_open(text, cursor) {
-        let Some((close_start, close_end, close_fw)) = find_next_brace_close(text, inner_start)
-        else {
-            break;
-        };
-        let raw_token = &text[open_start..close_end];
-        let inner = text[inner_start..close_start].trim();
-        cursor = close_end;
-
+    for (span, inner, fullwidth) in super::marker_spans(text) {
+        let raw_token = &text[span];
         if inner.is_empty() {
             continue;
         }
-        if open_fw || close_fw {
+        if fullwidth {
             reg.push_diag(
                 "fullwidth_placeholder",
                 "warning",
@@ -165,10 +154,8 @@ pub(super) fn scan_flushed_text(
             continue;
         }
 
-        let (key, label) = if is_valid_ascii_field_key(inner) {
-            (inner.to_string(), inner.to_string())
-        } else if !inner.is_ascii() {
-            let machine = deterministic_fallback_key("field", inner);
+        let machine = super::placeholder_key(inner);
+        if !inner.is_ascii() {
             reg.push_diag(
                 "non_ascii_key",
                 "warning",
@@ -178,9 +165,7 @@ pub(super) fn scan_flushed_text(
                 part_name,
                 Some(raw_token.to_string()),
             );
-            (machine, inner.to_string())
-        } else {
-            let machine = deterministic_fallback_key("field", inner);
+        } else if !is_valid_ascii_field_key(inner) {
             reg.push_diag(
                 "invalid_placeholder_key",
                 "warning",
@@ -190,10 +175,10 @@ pub(super) fn scan_flushed_text(
                 part_name,
                 Some(raw_token.to_string()),
             );
-            (machine, inner.to_string())
-        };
+        }
 
-        let recorded_key = reg.record_field(key, label, "placeholder", true, location);
+        let recorded_key =
+            reg.record_field(machine, inner.to_string(), "placeholder", true, location);
         register_hit_in_alt(&recorded_key, raw_token, alt_stack, branch_stack);
     }
 }

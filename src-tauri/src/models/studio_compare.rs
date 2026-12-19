@@ -47,7 +47,40 @@ pub struct StudioAnchorMapping {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenStudioLibrarySessionRequest {
+    pub template_id: String,
+    pub expected_revision: String,
+    pub expected_shell_hash: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum OpenStudioSessionRequest {
+    Word(Box<OpenStudioDraftSessionRequest>),
+    Library(OpenStudioLibrarySessionRequest),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum OpenStudioSessionResult {
+    Word(Box<StudioDraftSessionInfo>),
+    Library(StudioLibrarySessionInfo),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StudioLibrarySessionInfo {
+    pub session_id: String,
+    pub draft_doc_key: String,
+    pub template_id: String,
+    pub template_revision: String,
+    pub shell_hash: String,
+    pub field_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenStudioDraftSessionRequest {
     pub source_file_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +95,7 @@ pub struct OpenStudioDraftSessionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioDraftSessionInfo {
+    pub field_revision: u64,
     pub session_id: String,
     pub source_file_path: String,
     pub source_render_path: String,
@@ -85,6 +119,7 @@ pub struct StudioDraftSessionInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderStudioDraftPdfRequest {
+    pub expected_field_revision: u64,
     pub session_id: String,
     pub revision: u64,
     pub effective_profile: StyleProfile,
@@ -104,6 +139,7 @@ pub struct RenderStudioDraftPdfRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderStudioDraftPdfResult {
+    pub field_revision: u64,
     pub session_id: String,
     pub revision: u64,
     pub doc_key: String,

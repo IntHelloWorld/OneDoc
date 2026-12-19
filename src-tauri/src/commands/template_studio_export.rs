@@ -203,7 +203,35 @@ pub(crate) fn audit_dotx_template_leak_inner(
     audit_dotx_template_leak_with_override_inner(templates_dir, request, None)
 }
 
-pub(crate) fn audit_dotx_template_leak_with_override_inner(
+pub(super) fn audit_studio_request(
+    templates_dir: &Path,
+    manager: &TemplateStudioSessionManager,
+    request: TemplateLeakAuditRequest,
+) -> Result<TemplateLeakAuditReport, String> {
+    let session = request.session_id.clone();
+    let Some((sid, rev)) = super::template_studio_fields::session_target(
+        session.as_deref(),
+        request.expected_field_revision,
+        request.source_file_path.is_some()
+            || request.source_od_path.is_some()
+            || request.template_id.is_some()
+            || request.expected_shell_hash.is_some()
+            || request.expected_revision.is_some(),
+    )?
+    else {
+        return audit_dotx_template_leak_with_override_inner(templates_dir, request, None);
+    };
+    manager.with_fields(sid, rev, |fields| {
+        let shell = fields.current(request.zone_selection.as_ref())?;
+        audit_dotx_template_leak_with_override_inner(
+            templates_dir,
+            request,
+            Some((shell, (*fields.bytes).clone())),
+        )
+    })
+}
+
+fn audit_dotx_template_leak_with_override_inner(
     templates_dir: &Path,
     request: TemplateLeakAuditRequest,
     override_shell: Option<(template_pkg::SanitizedDotxShell, Vec<u8>)>,
@@ -393,16 +421,9 @@ pub async fn audit_dotx_template_leak(
     }
     let manager = studio_mgr.inner().clone();
     let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let override_shell = super::template_studio_fields::extract_session_override(
-            &manager,
-            request.session_id.as_deref(),
-            request.zone_selection.as_ref(),
-        )?;
-        audit_dotx_template_leak_with_override_inner(&templates_dir, request, override_shell)
-    })
-    .await
-    .map_err(|e| format!("模板泄露审查任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || audit_studio_request(&templates_dir, &manager, request))
+        .await
+        .map_err(|e| format!("模板泄露审查任务失败: {e}"))?
 }
 
 pub(crate) fn export_odtpl_template_inner(

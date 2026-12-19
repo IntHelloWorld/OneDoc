@@ -12,9 +12,9 @@ use self::helpers::{
 };
 use super::style::app_templates_dir;
 use crate::models::{
-    DocxBodyStructureReport, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
-    RenderStudioDraftPdfResult, SourceFormatReport, SourceFormatRequest, StudioDraftSessionInfo,
-    StudioTemplateSaveRequest, StudioTemplateSaveResult,
+    DocxBodyStructureReport, OpenStudioSessionRequest, OpenStudioSessionResult,
+    RenderStudioDraftPdfRequest, RenderStudioDraftPdfResult, SourceFormatReport,
+    SourceFormatRequest, StudioTemplateSaveRequest, StudioTemplateSaveResult,
 };
 use crate::od_format;
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
@@ -99,7 +99,74 @@ pub(crate) fn save_studio_template_inner(
     save_studio_template_with_override_inner(templates_dir, request, None)
 }
 
-pub(super) fn save_studio_template_with_override_inner(
+pub(super) fn save_studio_request(
+    templates_dir: &Path,
+    manager: &TemplateStudioSessionManager,
+    request: StudioTemplateSaveRequest,
+) -> Result<StudioTemplateSaveResult, String> {
+    let session = request.session_id.clone();
+    let Some((sid, rev)) = super::template_studio_fields::session_target(
+        session.as_deref(),
+        request.expected_field_revision,
+        request.source_file_path.is_some(),
+    )?
+    else {
+        return save_studio_template_with_override_inner(templates_dir, request, None);
+    };
+    if !request.apply_to_library
+        || request.template_id.is_some() != request.expected_revision.is_some()
+        || request
+            .template_id
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty())
+    {
+        return Err("草稿会话仅支持另存为新模板或指定模板及版本后保存到库".into());
+    }
+    manager.with_fields(sid, rev, |fields| {
+        let shell = fields.current(request.zone_selection.as_ref())?;
+        if let Some(source) = &fields.library {
+            let info = &source.info;
+            if request
+                .source_native_template_id
+                .as_ref()
+                .is_some_and(|id| id != &info.template_id)
+                || request
+                    .source_native_shell_hash
+                    .as_ref()
+                    .is_some_and(|hash| hash != &info.shell_hash)
+                || request
+                    .template_id
+                    .as_ref()
+                    .is_some_and(|id| id != &info.template_id)
+                || request
+                    .expected_revision
+                    .as_ref()
+                    .is_some_and(|rev| rev != &info.template_revision)
+            {
+                return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.into());
+            }
+            // In-place saves already verify under this lock. For Save As,
+            // retain the source lock until the new independent copy is ready.
+            if request.template_id.is_none() {
+                return template_pkg::with_template_write_lock(&info.template_id, || {
+                    template_pkg::verify_disk_template_cas(
+                        templates_dir,
+                        &info.template_id,
+                        Some(&info.template_revision),
+                    )?;
+                    save_studio_template_with_override_inner(templates_dir, request, Some(shell))
+                });
+            }
+        } else if request.source_native_template_id.is_some()
+            || request.source_native_shell_hash.is_some()
+        {
+            return Err("Word 草稿会话不能混用本地母版来源".into());
+        }
+        save_studio_template_with_override_inner(templates_dir, request, Some(shell))
+    })
+}
+
+fn save_studio_template_with_override_inner(
     templates_dir: &Path,
     request: StudioTemplateSaveRequest,
     override_shell: Option<template_pkg::SanitizedDotxShell>,
@@ -189,10 +256,10 @@ pub(super) fn save_studio_template_with_override_inner(
 
     let take_source = || -> Result<Option<template_pkg::SanitizedDotxShell>, String> {
         let mut shell = match (override_shell, src_file_opt) {
-            (Some(cached), _) => {
-                template_pkg::SlotExtractionRequest::require_zone(request.zone_selection.as_ref())?;
-                cached
-            }
+            // A verified library session already owns a managed shell and has no Word zone.
+            (Some(cached), None) if request.zone_selection.is_none() => return Ok(Some(cached)),
+            (Some(cached), None) => cached,
+            (Some(_), Some(_)) => return Err("草稿会话不能使用其他 Word 原文".into()),
             (None, Some(file)) => {
                 let path = Path::new(file);
                 let (_, shell) = read_source_file_for_audit(path, request.zone_selection.as_ref())?;
@@ -256,9 +323,9 @@ pub(super) fn save_studio_template_with_override_inner(
                         request.role_map.as_ref().or(Some(&old_entry.role_map)),
                         heading_mode.as_deref(),
                         preserved_skeleton,
-                        false,
+                        clear_skeleton,
                         preserved_snippets,
-                        false,
+                        clear_snippets,
                         false,
                         Some(old_entry.source_kind.as_str()),
                         conflict_strategy,
@@ -508,17 +575,9 @@ pub async fn save_studio_template(
     }
     let manager = studio_mgr.inner().clone();
     let templates_dir = app_templates_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let override_shell = super::template_studio_fields::extract_session_override(
-            &manager,
-            request.session_id.as_deref(),
-            request.zone_selection.as_ref(),
-        )?
-        .map(|(shell, _)| shell);
-        save_studio_template_with_override_inner(&templates_dir, request, override_shell)
-    })
-    .await
-    .map_err(|e| format!("模板工作室保存任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || save_studio_request(&templates_dir, &manager, request))
+        .await
+        .map_err(|e| format!("模板工作室保存任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -526,18 +585,33 @@ pub async fn open_studio_draft_session(
     app: AppHandle,
     render_mgr: State<'_, RenderServiceManager>,
     studio_mgr: State<'_, TemplateStudioSessionManager>,
-    request: OpenStudioDraftSessionRequest,
-) -> Result<StudioDraftSessionInfo, String> {
+    request: OpenStudioSessionRequest,
+) -> Result<OpenStudioSessionResult, String> {
     render_mgr.bind_app_cache_if_unset(&app)?;
     render_mgr.bind_app_templates_dir_if_unset(&app)?;
     render_mgr.bind_app_progress_emitter(&app);
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
-    studio_mgr
-        .open_session(&app_data_dir, &render_mgr, request)
-        .await
+    match request {
+        OpenStudioSessionRequest::Word(word) => {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("无法获取应用数据目录: {e}"))?;
+            let session = studio_mgr
+                .open_session(&app_data_dir, &render_mgr, *word)
+                .await?;
+            Ok(OpenStudioSessionResult::Word(Box::new(session)))
+        }
+        OpenStudioSessionRequest::Library(library) => {
+            let templates_dir = app_templates_dir(&app)?;
+            let manager = studio_mgr.inner().clone();
+            tokio::task::spawn_blocking(move || {
+                manager.open_library_session(templates_dir, library)
+            })
+            .await
+            .map_err(|e| format!("打开模板库草稿失败: {e}"))?
+            .map(OpenStudioSessionResult::Library)
+        }
+    }
 }
 
 fn source_format_from_bytes(

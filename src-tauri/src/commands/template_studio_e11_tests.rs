@@ -123,6 +123,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
             source_native_shell_hash: None,
             source_file_path: Some(src_path.to_string_lossy().to_string()),
             session_id: None,
+            expected_field_revision: None,
             zone_selection: Some(zone),
             next_doc_overrides: None,
         },
@@ -237,6 +238,7 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
                 source_native_shell_hash: None,
                 source_file_path: Some(info1.exemplar_path.clone()),
                 session_id: None,
+                expected_field_revision: None,
                 zone_selection: Some(StudioZoneSelection::UserTopLevelRange {
                     start_child_idx: 5,
                     end_child_idx_exclusive: report.total_top_level_children,

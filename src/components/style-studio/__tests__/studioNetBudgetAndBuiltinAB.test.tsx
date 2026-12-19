@@ -1,3 +1,4 @@
+import type { StudioLibrarySessionInfo, OpenStudioLibrarySessionRequest } from "../../../types/studioCompare";
 // @vitest-environment happy-dom
 import { studioChildren } from "./helpers/studioChildren";
 import { forwardRef, useImperativeHandle } from "react";
@@ -216,7 +217,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       makeStructure()
     );
     vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue({
-      sessionId: "sess-builtin-1",
+      fieldRevision: 0, sessionId: "sess-builtin-1",
       sourceFilePath: exemplarPath,
       sourceRenderPath: exemplarPath,
       sourceDocKey: "studio-a",
@@ -252,7 +253,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       durationMs: 10,
     });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "sess-builtin-1",
+      fieldRevision: 0, sessionId: "sess-builtin-1",
       revision: 1,
       docKey: "studio-b",
       ok: true,
@@ -341,12 +342,23 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
 
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     const modeB = await screen.findByTestId("studio-mode-b-confirm-modal");
+    const openSaved: (req: OpenStudioLibrarySessionRequest) => Promise<StudioLibrarySessionInfo> =
+      tauriApi.openStudioDraftSession;
+    vi.mocked(openSaved).mockImplementation(async () => ({
+      sessionId: "saved", templateId: savedEntry.id, templateRevision: "rev-clean-1",
+      shellHash: savedEntry.shellHash, draftDocKey: "saved-preview", fieldRevision: 0,
+    }));
+    vi.mocked(tauriApi.renderStudioDraftPdf).mockImplementation(async req => ({
+      sessionId: req.sessionId, revision: req.revision, fieldRevision: req.expectedFieldRevision,
+      docKey: "saved-preview", ok: true, pdfPath: "saved.pdf", engine: "word", pages: 1,
+      isTruthGrade: true, cached: false, durationMs: 15, warnings: [],
+    }));
     fireEvent.click(within(modeB).getByRole("button", { name: "仅保存模板" }));
 
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
     expect(saveSpy.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
-        sourceFilePath: exemplarPath,
+        sessionId: "sess-builtin-1", expectedFieldRevision: 0,
         zoneSelection: { mode: "styleOnly" },
       })
     );
@@ -397,7 +409,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
       durationMs: 5,
     });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "sess-a",
+      fieldRevision: 0, sessionId: "sess-a",
       revision: 1,
       docKey: "studio-b",
       ok: true,
@@ -417,7 +429,7 @@ describe("StudioNetBudgetBanner and browse_builtin A|B unified studio", () => {
     const openSpy = vi
       .spyOn(tauriApi, "openStudioDraftSession")
       .mockResolvedValueOnce({
-        sessionId: "sess-a",
+        fieldRevision: 0, sessionId: "sess-a",
         sourceFilePath: docA,
         sourceRenderPath: "C:\\sessions\\sess-a\\normalized-source.docx",
         sourceDocKey: "studio-a",

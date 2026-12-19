@@ -192,7 +192,7 @@ function makeSavedEntry(id = "tpl-zoning-1", name = "政务标准模板"): DotxT
 function makeSessionInfo(): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "studio-sess-1",
+    fieldRevision: 0, sessionId: "studio-sess-1",
     sourceFilePath: "C:\\ws\\source.docx",
     sourceRenderPath: "C:\\sessions\\studio-1\\normalized-source.docx",
     sourceDocKey: "src:studio-1",
@@ -248,9 +248,12 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     testState.layoutMapByKey.set("od:studio-draft-1", studioLayout([["h1", 1, 0.55]]));
 
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeStructureReport());
-    tauriMocks.openStudioDraftSession.mockImplementation(async ({ sourceFilePath }) => ({ ...makeSessionInfo(), sourceFilePath }));
+    tauriMocks.openStudioDraftSession.mockImplementation(async req => req.templateId ? {
+      sessionId: "saved-zoning", draftDocKey: "lib-preview", fieldRevision: 0,
+      templateId: req.templateId, templateRevision: req.expectedRevision, shellHash: req.expectedShellHash,
+    } : { ...makeSessionInfo(), sourceFilePath: req.sourceFilePath });
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId, revision: req.revision, docKey: "od:studio-draft-1",
+      fieldRevision: req.expectedFieldRevision, sessionId: req.sessionId, revision: req.revision, docKey: "od:studio-draft-1",
       ok: true, cached: false, durationMs: 9,
       pdfPath: `C:\\ws\\draft-rev-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
       slotMeta: req.zoneSelection?.mode === "styleOnly"
@@ -436,7 +439,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     await waitFor(() => {
       expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(
         expect.objectContaining({
-          sourceFilePath: "C:\\ws\\source.docx",
+          sessionId: "studio-sess-1", expectedFieldRevision: 0,
           zoneSelection: { mode: "styleOnly" },
         })
       );
@@ -484,7 +487,8 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1);
     });
     const savedReq = tauriMocks.saveStudioTemplate.mock.calls[0]?.[0];
-    expect(savedReq.sourceFilePath).toBe("C:\\ws\\source.docx");
+    expect(savedReq).not.toHaveProperty("sourceFilePath");
+    expect(savedReq).toMatchObject({ sessionId: "studio-sess-1", expectedFieldRevision: 0 });
     expect(savedReq.zoneSelection).toEqual({
       mode: "userTopLevelRange",
       startChildIdx: 2,
@@ -717,9 +721,10 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     const modeB = await triggerTopBarSaveAndPassAudit("保存模板");
     fireEvent.click(within(modeB).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
-    expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.sourceFilePath).toBe(
-      "C:\\ref\\visual-compare.docx"
-    );
+    expect(tauriMocks.saveStudioTemplate.mock.calls[0][0]).not.toHaveProperty("sourceFilePath");
+    expect(tauriMocks.saveStudioTemplate.mock.calls[0][0]).toMatchObject({
+      sessionId: "studio-sess-1", expectedFieldRevision: 0,
+    });
     expect(tauriMocks.saveStudioTemplate.mock.calls[0]?.[0]?.zoneSelection).toEqual({
       mode: "userTopLevelRange",
       startChildIdx: 2,
@@ -742,7 +747,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(screen.queryByTestId("studio-track-collapsed-bar")).toBeNull();
     cleanup();
 
-    // 3. create_from_word -> '仅保存模板' -> re-zone to StyleOnly -> '保存模板并新建文档' sends templateId + expectedRevision + sourceFilePath + updated zoneSelection
+    // 3. create_from_word -> '仅保存模板' -> re-zone to StyleOnly -> '保存模板并新建文档' sends templateId + expectedRevision + sessionId + updated zoneSelection
     vi.clearAllMocks();
     useAppStore.setState({ dotxTemplates: [], activeFilePath: null });
     useAppStore.getState().openTemplateStudio({ mode: "create_from_word", sourceDocxPath: "C:\\ws\\source.docx" });
@@ -762,7 +767,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(tauriMocks.saveStudioTemplate.mock.calls[1]?.[0]).toEqual(expect.objectContaining({
       templateId: "tpl-zoning-1",
       expectedRevision: "rev-zoning-1",
-      sourceFilePath: "C:\\ws\\source.docx",
+      sessionId: "studio-sess-1", expectedFieldRevision: 0,
       zoneSelection: { mode: "styleOnly" },
     }));
   });

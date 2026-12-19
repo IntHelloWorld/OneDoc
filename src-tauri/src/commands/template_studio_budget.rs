@@ -16,16 +16,19 @@ pub(crate) fn estimate_studio_net_budget_inner(
     studio_mgr: Option<&TemplateStudioSessionManager>,
     request: OdtplNetBudgetRequest,
 ) -> Result<OdtplNetBudgetReport, String> {
-    let shell = if let Some(sid) = request
-        .session_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let shell = if let Some((sid, rev)) = super::template_studio_fields::session_target(
+        request.session_id.as_deref(),
+        request.expected_field_revision,
+        request.template_id.is_some() || request.source_file_path.is_some(),
+    )? {
+        let mgr = studio_mgr.ok_or("Studio 会话管理器不可用，无法通过 sessionId 估算净体积")?;
+        mgr.with_fields(sid, rev, |fields| {
+            fields.current(request.zone_selection.as_ref())
+        })?
+    } else if request.template_id.is_some()
+        && (request.source_file_path.is_some() || request.zone_selection.is_some())
     {
-        let mgr = studio_mgr
-            .ok_or_else(|| "Studio 会话管理器不可用，无法通过 sessionId 估算净体积".to_string())?;
-        mgr.get_shell_for_zone(sid, request.zone_selection.as_ref())?
-            .0
+        return Err("模板库净体积估算不接受 Word 原文和正文范围".into());
     } else if let Some(src_path) = request
         .source_file_path
         .as_deref()

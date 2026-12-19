@@ -1,4 +1,4 @@
-use super::field_markers::scan_fixed_fields;
+use super::field_markers::{preserve_placeholder_labels, scan_fixed_fields};
 use super::fixed_zone_para::{is_meaningful_para, InternalParaRecord};
 use super::fixed_zone_walk::{collect_sourced_para_records, collect_story_para_records};
 use super::hf_sections::{build_shell_source_context, inspect_hf_field_rewrite_lock_detailed};
@@ -99,13 +99,14 @@ pub fn build_fixed_zone_text_view_with_context(
         all_records.extend(collect_story_para_records(part, "footer", xml)?);
     }
 
-    let scan = scan_fixed_fields(
+    let mut scan = scan_fixed_fields(
         &shell.prefix_xml,
         &shell.suffix_xml,
         &shell.headers,
         &shell.footers,
     );
 
+    preserve_placeholder_labels(&mut scan.fields, &shell.fields);
     let meaningful_records: Vec<&InternalParaRecord> = all_records
         .iter()
         .filter(|rec| is_meaningful_para(rec))
@@ -150,6 +151,8 @@ pub fn build_fixed_zone_text_view_with_context(
             para_index: rec.para_index,
             text: rec.text.clone(),
             in_table_cell: rec.in_table_cell,
+            insertable_cell: rec.insertable_cell.then_some(true),
+            canonical_para_index: rec.canonical_para_index(),
             source_child_idx: position.map(|p| p.child_idx),
             anchor_block_id: position.and_then(|p| p.anchor_block_id.clone()),
             anchor_confidence,
@@ -179,6 +182,8 @@ pub fn build_fixed_zone_text_view_with_context(
         template_id: template_id.map(str::to_string),
         shell_hash: shell_hash.map(str::to_string),
         template_revision: template_revision.map(str::to_string),
+        field_revision: None,
+        source_paragraphs: None,
         can_edit,
         read_only_reason: read_only_reason.map(str::to_string),
         paragraphs,

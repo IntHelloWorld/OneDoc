@@ -5,7 +5,7 @@ import type {
   FixedZoneFieldRewriteOp, FixedZoneParaItem, FixedZoneTextView, StudioZoneSelection,
 } from "../../../types/style";
 import type { DocxBodyStructureReport } from "../../../types/studioCompare";
-import { planRangeFields, type SessionMarks } from "../studioRangeFields";
+import { labelsAfterEdit, planRangeFields, returnToLibrary, type SessionMarks } from "../studioRangeFields";
 import { StudioRangeConfirmation, useStudioRangeGuard } from "../StudioRangeConfirmation";
 import { resolvePaneATargetAnchor } from "../fixedZoneSelectorModel";
 import type { ZoningChange } from "../useStudioZoning";
@@ -40,7 +40,7 @@ const from = view(para(4, 0, 0), para(5, 1, 0), para(5, 2, 1), header);
 const to = view(para(5, 0, 0), para(5, 1, 1), header);
 const marks: SessionMarks = {
   zone: zone(1, 4),
-  batches: [[op("lost", 0), op("second", 2)], [op("company", 0, header.part)]],
+  sessionId: "session", labels: [], ops: [op("lost", 0), op("second", 2), op("company", 0, header.part)],
 };
 
 function change(): ZoningChange {
@@ -51,9 +51,16 @@ function change(): ZoningChange {
   };
 }
 
+function controller(value?: SessionMarks) {
+  return { marks: value, revision: () => 7, setMarks: vi.fn(),
+    library: { waiting: false, session: undefined, error: undefined },
+    apply: rewrite.mockResolvedValue({ fieldRevision: 8 }),
+  };
+}
+
 function mount() {
   const options = {
-    identity: "draft", sessionId: "session", marks, setBusy: vi.fn(), onRebased: vi.fn(),
+    identity: "draft", sessionId: "session", sessions: controller(marks), setBusy: vi.fn(),
   };
   const hook = renderHook(useStudioRangeGuard, { initialProps: options });
   return { ...hook, options };
@@ -65,7 +72,48 @@ describe("fixed field safety during manual zoning", () => {
   it("rebases repeated cells by original child and ordinal, preserving batch order", () => {
     const plan = planRangeFields(marks, from, zone(1, 5), to);
     expect(plan.removed).toEqual(["lost"]);
-    expect(plan.retained).toEqual([[op("second", 1)], [op("company", 0, header.part)]]);
+    expect(plan.next.ops).toEqual([op("second", 1), op("company", 0, header.part)]);
+  });
+
+  it("suspends a removed row and its label and restores only the original occurrence", () => {
+    const label = { fieldKey: "lost", label: "Invoice" };
+    const moved = planRangeFields({ ...marks, labels: [label] }, from, zone(1, 5), to);
+    expect(moved.next.labels).toEqual([]);
+    expect(moved.next.inactiveLabels).toEqual([label]);
+    expect(moved.next.ops.map(op => op.fieldKey)).not.toContain("lost");
+    const back = planRangeFields(moved.next, to, marks.zone, from);
+    expect(back.next.labels).toEqual([label]);
+    expect(back.next.ops.at(-1)).toEqual(op("lost", 0));
+    expect(back.restored).toHaveLength(1);
+    const changed = view({ ...para(4, 0, 0), text: "___!" }, ...from.paragraphs.slice(1));
+    expect(() => planRangeFields(moved.next, to, marks.zone, changed)).toThrow("位置无法核实");
+  });
+
+  it("restores the shared label when the last visible peer was removed or renamed", () => {
+    const label = { fieldKey: "year", label: "Signing year" };
+    const shared = { ...marks, ops: [op("year", 0), op("year", 2)], labels: [label] };
+    const { next } = planRangeFields(shared, from, zone(1, 5), to);
+    expect(next.labels).toEqual([label]);
+    expect(labelsAfterEdit(next, { ops: next.ops, labels: [{ ...label, label: "Year" }] })).toEqual([]);
+    for (const ops of [[], [op("other", 1)]]) {
+      const plan = { ops, labels: [] };
+      const edited = { ...next, ...plan, inactiveLabels: labelsAfterEdit(next, plan) };
+      expect(edited.inactiveLabels).toEqual([label]);
+      const back = planRangeFields(edited, to, shared.zone, from);
+      expect(back.next.labels).toEqual([label]);
+      expect(back.next.ops).toEqual([...ops.map(() => op("other", 2)), op("year", 0)]);
+    }
+  });
+
+  it("retains the Word positions while the attached library shell is active", () => {
+    const old = { sessionId: "saved", ops: [op("original", 0)], labels: [] };
+    const cleared = planRangeFields({ ...marks, library: old }, from, undefined, undefined);
+    const library = returnToLibrary(cleared.next, "saved")!;
+    expect(library.ops).toEqual(old.ops);
+    expect(library.inactiveWord?.ops).toEqual([]);
+    const revived = planRangeFields(library.inactiveWord!, undefined, marks.zone, from);
+    expect(revived.next.ops).toEqual(marks.ops);
+    expect(revived.restored).toHaveLength(3);
   });
 
   it("moves a surviving suffix table to the prefix and reports a pruned header", () => {
@@ -77,7 +125,7 @@ describe("fixed field safety during manual zoning", () => {
       excludedRanges: [{ startChildIdx: 4, endChildIdxExclusive: 5 }],
     }, view(...prefix));
     expect(plan.removed).toEqual(["lost", "company"]);
-    expect(plan.retained).toEqual([[op("second", 5, "prefix")]]);
+    expect(plan.next.ops).toEqual([op("second", 5, "prefix")]);
   });
 
   it("refuses to guess when a destination cell or source identity is missing", () => {
@@ -98,11 +146,11 @@ describe("fixed field safety during manual zoning", () => {
     expect(screen.queryByText("second")).toBeNull();
     fireEvent.click(screen.getByTestId("studio-confirm-range-change"));
     await waitFor(() => expect(next.commit).toHaveBeenCalledTimes(1));
-    const retained = [[op("second", 1)], [op("company", 0, header.part)]];
-    expect(rewrite).toHaveBeenCalledWith({
-      sessionId: "session", zoneSelection: next.nextSelection, ops: [], replay: retained,
-    });
-    expect(options.onRebased).toHaveBeenCalledWith({ zone: next.nextSelection, batches: retained });
+    const retained = [op("second", 1), op("company", 0, header.part)];
+    expect(rewrite).toHaveBeenCalledWith("session", next.nextSelection, { ops: retained, labels: [] });
+    expect(options.sessions.setMarks).toHaveBeenCalledWith(expect.objectContaining({
+      zone: next.nextSelection, ops: retained, suspended: [expect.objectContaining({ op: op("lost", 0) })],
+    }));
   });
 
   it("leaves native state and the draft unchanged on cancellation or invalid replay", async () => {
@@ -118,7 +166,7 @@ describe("fixed field safety during manual zoning", () => {
     await act(async () => result.current.confirm());
     expect(result.current.error).toContain("stale selection");
     expect(next.commit).not.toHaveBeenCalled();
-    expect(options.onRebased).not.toHaveBeenCalled();
+    expect(options.sessions.setMarks).not.toHaveBeenCalled();
   });
 
   it("rejects a late mapping from the previous document", async () => {
@@ -171,7 +219,7 @@ describe("manual range targeting and confirmation", () => {
     const stableBusy = vi.fn();
     const next = { ...change(), nextSelection: zone(6, 8), disjoint: true };
     const { result } = renderHook(() => useStudioRangeGuard({
-      identity: "new", setBusy: stableBusy, onRebased: vi.fn(),
+      identity: "new", setBusy: stableBusy, sessions: controller(),
     }));
     act(() => { expect(result.current.beforeChange(next)).toBe(false); });
     expect(next.commit).not.toHaveBeenCalled();
@@ -188,11 +236,9 @@ describe("manual range targeting and confirmation", () => {
     await act(async () => { result.current.beforeChange(next); });
     await act(async () => result.current.confirm());
     expect(rewrite).toHaveBeenCalledTimes(2);
-    expect(rewrite).toHaveBeenLastCalledWith({
-      sessionId: "session", zoneSelection: marks.zone, ops: [], replay: marks.batches,
-    });
+    expect(rewrite).toHaveBeenLastCalledWith("session", marks.zone, { ops: marks.ops, labels: [] }, 8);
     expect(result.current.error).toContain("范围已变化");
-    expect(options.onRebased).not.toHaveBeenCalled();
+    expect(options.sessions.setMarks).not.toHaveBeenCalled();
   });
 });
 
@@ -208,7 +254,7 @@ describe("surviving story preflight", () => {
   };
   const setup = (source = report) => {
     const options = { identity: "draft", sessionId: "session", report: source,
-      setBusy: vi.fn(), onRebased: vi.fn() };
+      setBusy: vi.fn(), sessions: controller() };
     return renderHook(useStudioRangeGuard, { initialProps: options });
   };
 
@@ -250,12 +296,39 @@ describe("surviving story preflight", () => {
     await act(async () => { result.current.beforeChange(next); });
     expect(result.current.pending).toBeNull();
     expect(next.commit).toHaveBeenCalledTimes(1);
-    expect(inspect).toHaveBeenLastCalledWith({ sessionId: "session", zoneSelection: next.nextSelection });
+    expect(inspect).toHaveBeenLastCalledWith({ sessionId: "session", expectedFieldRevision: 7, zoneSelection: next.nextSelection });
+  });
+
+  it("discloses both saved rows even when the attached source keeps one identical key and category", async () => {
+    const field = { key: "client", label: "Client", sourceKind: "placeholder", required: false,
+      locations: ["prefixTable" as const] };
+    const existing = (rowIndex: number): FixedZoneParaItem => ({
+      ...para(4, rowIndex, 1), part: "prefix", zone: "prefix", rowIndex, text: "{{client}}",
+      existingTokens: [{ fieldKey: "client", rawToken: "{{client}}", charStart: 0, charEnd: 10 }],
+    });
+    const saved = { ...view(existing(0), existing(1)), sessionId: "library", fields: [field] };
+    const source = { ...view(existing(0)), fields: [field] };
+    const sessions = { ...controller(), library: {
+      waiting: false, error: undefined, session: { sessionId: "library", draftDocKey: "lib", fieldRevision: 7,
+        templateId: "tpl", templateRevision: "rev", shellHash: "hash" },
+    } };
+    const options = { identity: "draft", sessionId: "session", setBusy: vi.fn(), sessions, savedFields: [field] };
+    const { result } = renderHook(useStudioRangeGuard, { initialProps: options });
+    const next = { ...change(), previousSelection: undefined };
+    inspect.mockResolvedValueOnce(source).mockResolvedValueOnce(saved);
+    await act(async () => { result.current.beforeChange(next); });
+    expect(result.current.pending?.fields?.locations).toEqual([
+      "client · prefix，第 1 行，第 2 列，段落 1，第 1 字符",
+      "client · prefix，第 2 行，第 2 列，段落 2，第 1 字符",
+    ]);
+    expect(next.commit).not.toHaveBeenCalled();
+    act(() => result.current.cancel());
+    expect(rewrite).not.toHaveBeenCalled();
   });
 
   it("checks saved field locations independently of their keys", async () => {
     const field = { key: "company", label: "Company", sourceKind: "placeholder", required: false };
-    const options = { identity: "draft", sessionId: "session", setBusy: vi.fn(), onRebased: vi.fn(),
+    const options = { identity: "draft", sessionId: "session", setBusy: vi.fn(), sessions: controller(),
       savedFields: [{ ...field, locations: ["header" as const, "prefixBody" as const] }] };
     const { result } = renderHook(useStudioRangeGuard, { initialProps: options });
     const next = { ...change(), previousSelection: undefined };

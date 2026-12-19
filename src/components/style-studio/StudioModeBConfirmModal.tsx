@@ -47,6 +47,7 @@ export interface StudioModeBConfirmModalProps {
   sourceNativeShellHash?: string;
   sourceFilePath?: string;
   studioSessionId?: string;
+  fieldRevision?: number;
   zoneSelection?: StudioZoneSelection;
   savePostAction?: "save_only" | "save_and_create_od";
   nextDocOverrides?: DocStyleOverrides;
@@ -90,6 +91,7 @@ function StudioModeBConfirmModalBody({
   sourceNativeShellHash,
   sourceFilePath,
   studioSessionId,
+  fieldRevision,
   zoneSelection,
   savePostAction = "save_only",
   nextDocOverrides,
@@ -165,8 +167,8 @@ function StudioModeBConfirmModalBody({
         ...(activeOdPath ? { activeOdPath } : {}),
         ...(sourceNativeTemplateId ? { sourceNativeTemplateId } : {}),
         ...(sourceNativeShellHash ? { sourceNativeShellHash } : {}),
-        ...(sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
-        ...(studioSessionId ? { sessionId: studioSessionId } : {}),
+        ...(!studioSessionId && sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
+        ...(studioSessionId && applyToLibrary ? { sessionId: studioSessionId, expectedFieldRevision: fieldRevision } : {}),
         ...(zoneSelection ? { zoneSelection } : {}),
         ...(nextDocOverrides ? { nextDocOverrides } : {}),
       };
@@ -234,7 +236,7 @@ function StudioModeBConfirmModalBody({
 
           {hasStructuralChanges && !saveAsNew && (
             <div className="p-3 rounded-xl bg-[#FEF3C7]/75 border border-[#FDE68A] text-[#92400E] text-[11.5px] leading-relaxed">
-              检测到结构性修改（初始大纲、常用内容、模板名称或跨模板切换），已锁定勾选「更新本机模板库」，您可独立决定是否同步升级当前文档。
+              检测到结构性修改（填写项、正文范围、初始大纲、常用内容、模板名称或跨模板切换），已锁定勾选「更新本机模板库」，您可独立决定是否同步升级当前文档。
             </div>
           )}
 

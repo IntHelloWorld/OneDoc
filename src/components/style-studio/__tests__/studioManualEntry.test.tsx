@@ -147,7 +147,7 @@ function makeReport(): DocxBodyStructureReport {
 function makeSessionInfo(overrides: Partial<StudioDraftSessionInfo> = {}): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "sess-manual-1", sourceFilePath: "C:\\ws\\2025年度项目立项申报书.docx", sourceRenderPath: "C:\\session\\source.docx",
+    fieldRevision: 0, sessionId: "sess-manual-1", sourceFilePath: "C:\\ws\\2025年度项目立项申报书.docx", sourceRenderPath: "C:\\session\\source.docx",
     sourceDocKey: "src:manual-1", draftDocKey: "od:manual-1", sourceKind: "docx", dotxNormalizedInMemory: false, convertedFromLegacy: false,
     profile, roleMap: { body: "Normal", h1: "Heading1" },
     importedDoc: { id: "imp-doc-1", title: "立项申报书", styleProfileId: profile.id, blocks: [{ type: "heading", id: "h1", level: 1, text: "项目立项背景" }, { type: "paragraph", id: "p1", runs: [{ text: "正文示例" }] }], updatedAt: "2026-01-01T00:00:00Z" },
@@ -178,9 +178,12 @@ describe("Manual Studio entry and double-numbering safety", () => {
     setViewportWidth(1440);
 
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeReport());
-    tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
+    tauriMocks.openStudioDraftSession.mockImplementation(async req => req.templateId ? {
+      sessionId: "lib-manual", draftDocKey: "lib-preview", fieldRevision: 0,
+      templateId: req.templateId, templateRevision: req.expectedRevision, shellHash: req.expectedShellHash,
+    } : makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId, revision: req.revision, docKey: "od:manual-1", ok: true, cached: false, durationMs: 6,
+      fieldRevision: req.expectedFieldRevision, sessionId: req.sessionId, revision: req.revision, docKey: "od:manual-1", ok: true, cached: false, durationMs: 6,
       pdfPath: `C:\\ws\\draft-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
     }));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue({
@@ -434,20 +437,19 @@ describe("Manual Studio entry and double-numbering safety", () => {
     await act(async () => {
       useAppStore.getState().openTemplateStudio({ mode: "edit_library", intent: "edit_saved_template", templateId: suspectedEntry.id });
     });
-
     const firstRender = render(<TemplateStudioOverlay />);
+    await waitFor(() => expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     expect(screen.queryByTestId("dotx-double-numbering-dialog")).toBeNull();
     expect(screen.getByTestId("studio-mode-b-confirm-modal")).toBeTruthy();
     firstRender.unmount();
-
     const confirmedEntry = makeSavedDotxEntry("tpl-confirmed", makeConfirmedDn());
     useAppStore.setState({ dotxTemplates: [confirmedEntry], activeNativeTemplate: confirmedEntry, resolvedDoubleNumberingKeys: {} });
     await act(async () => {
       useAppStore.getState().openTemplateStudio({ mode: "edit_library", intent: "edit_saved_template", templateId: confirmedEntry.id });
     });
-
     const secondRender = render(<TemplateStudioOverlay />);
+    await waitFor(() => expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     const gateDialog = screen.getByTestId("dotx-double-numbering-dialog");
     expect(gateDialog.textContent).not.toContain("·");
@@ -575,7 +577,8 @@ describe("Manual Studio entry and double-numbering safety", () => {
       roleMap: saved.roleMap,
       effectiveProfile: saved.profile,
     });
-    for (const key of ["sourceFilePath", "sessionId", "zoneSelection", "baseProfile"]) {
+    expect(request).toMatchObject({ sessionId: "lib-manual", expectedFieldRevision: 0 });
+    for (const key of ["sourceFilePath", "zoneSelection", "baseProfile"]) {
       expect(request).not.toHaveProperty(key);
     }
   });
@@ -650,11 +653,11 @@ describe("Manual Studio entry and double-numbering safety", () => {
       fireEvent.click(within(modeBModal).getByRole("button", { name: "仅保存模板" }));
     });
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
-
     const savedReq = tauriMocks.saveStudioTemplate.mock.calls[0][0];
     expect(savedReq.headingNumberingMode).toBe("suppress");
     expect(savedReq.baseProfile).toEqual(useAppStore.getState().templateSnapshot);
-    expect(savedReq.sourceFilePath).toBe(makeSessionInfo().sourceFilePath);
+    expect(savedReq).not.toHaveProperty('sourceFilePath');
+    expect(savedReq.expectedFieldRevision).toBe(0);
     expect(savedReq.sessionId).toBe(makeSessionInfo().sessionId);
     expect(savedReq.roleMap).toBeUndefined();
     expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
@@ -727,7 +730,6 @@ describe("Manual Studio entry and double-numbering safety", () => {
         warnings: [],
       },
     }));
-
     const { rerender } = render(
       <StudioModeBConfirmModal
         open

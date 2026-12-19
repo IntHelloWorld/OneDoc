@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { DocxBodyStructureReport } from "../../../types/studioCompare";
 import { applyBodyRangeDirect, createInitialZoningState, deriveZoneSelection } from "../studioZoningModel";
+import { useStudioFieldSessions } from "../useStudioFieldSessions";
 import { useStudioHistory } from "../useStudioHistory";
 import type { StudioStyleSnapshot } from "../useStyleStudioDraft";
 import type { ZoningSnapshot } from "../useStudioZoning";
@@ -31,13 +32,18 @@ const field = (fieldKey: string) => ({
   expectedSelectedText: "___", occurrenceIndex: 0,
 });
 
-function useExample({ identity, loaded }: { identity: string; loaded: boolean }) {
+replay.mockImplementation(({ sessionId, expectedFieldRevision }) => Promise.resolve({
+  view: { sessionId, fieldRevision: expectedFieldRevision + 1 },
+}));
+
+function useExample({ identity, loaded, attached }: { identity: string; loaded: boolean; attached?: boolean }) {
   const [style, setStyle] = useState(base);
   const [authored, setAuthored] = useState<ZoningSnapshot>();
   const source = createInitialZoningState(loaded ? report : null);
   const state = { ...source, ...authored };
   const outer = useRef(false);
   const zoneRestores = useRef(0);
+  const sessions = useStudioFieldSessions(identity);
   const history = useStudioHistory(identity, {
     styleSnapshot: style,
     isDirtyDraft: style !== base,
@@ -54,8 +60,15 @@ function useExample({ identity, loaded }: { identity: string; loaded: boolean })
       setAuthored(snapshot);
     },
     resetToUnassigned: () => setAuthored(undefined),
-  }, { applying: false, reloadView: async () => {} }, identity, () => {});
+  }, { applying: false }, identity, attached ? {
+    ...sessions, library: { ...sessions.library, session: {
+      templateId: "tpl", templateRevision: "v1", fieldRevision: 0, shellHash: "shell",
+      sessionId: "library", draftDocKey: "lib",
+    } },
+  } : sessions);
   return {
+    setMarks: sessions.setMarks,
+    append: (ops: ReturnType<typeof field>[]) => sessions.setMarks({ sessionId: identity, ops, zone: deriveZoneSelection(state), labels: [] }),
     ...history, style, setStyle, zoneRestores, zone: deriveZoneSelection(state), segments: state.segments,
     select: (startChildIdx: number) => {
       const next = applyBodyRangeDirect(source, { startChildIdx, endChildIdxExclusive: 4 });
@@ -66,7 +79,7 @@ function useExample({ identity, loaded }: { identity: string; loaded: boolean })
 }
 
 const initialProps = { identity: "first", loaded: true };
-afterEach(() => { cleanup(); replay.mockReset(); });
+afterEach(() => { cleanup(); replay.mockClear(); });
 
 describe("Studio draft history", () => {
   it("hydrates early style steps without synthesizing an edit, and respects text inputs", () => {
@@ -113,14 +126,14 @@ describe("Studio draft history", () => {
     act(() => result.current.setStyle(adjusted));
     act(() => result.current.append([field("client")]));
     await act(async () => result.current.reset());
-    expect(replay).toHaveBeenCalledWith({ sessionId: "first", ops: [], replay: [], zoneSelection: undefined });
+    expect(replay).toHaveBeenCalledWith({ sessionId: "first", ops: [], labels: [], expectedFieldRevision: 0, zoneSelection: undefined });
     expect(result.current.zone).toBeUndefined();
     expect(result.current.dirty).toBe(false);
     await act(async () => result.current.undo());
     expect(result.current.style).toBe(adjusted);
     expect(result.current.zone).toEqual(zone);
     expect(replay).toHaveBeenLastCalledWith({
-      sessionId: "first", ops: [], replay: [[field("client")]], zoneSelection: zone,
+      sessionId: "first", ops: [field("client")], labels: [], expectedFieldRevision: 1, zoneSelection: zone,
     });
     await act(async () => result.current.redo());
     expect(result.current.dirty).toBe(false);
@@ -140,12 +153,33 @@ describe("Studio draft history", () => {
     expect(result.current.canRedo).toBe(false);
     await act(async () => result.current.undo());
     expect(replay).toHaveBeenLastCalledWith(expect.objectContaining({
-      replay: [[field("one")]], zoneSelection: first,
+      ops: [field("one")], labels: [], zoneSelection: first,
     }));
     await act(async () => result.current.redo());
     expect(replay).toHaveBeenLastCalledWith(expect.objectContaining({
-      replay: [[field("two")]], zoneSelection: second,
+      ops: [field("two")], labels: [], zoneSelection: second,
     }));
+  });
+
+  it("clears both active and suspended shells on reset and restores both on undo", async () => {
+    const { result } = renderHook(useExample, { initialProps: { ...initialProps, attached: true } });
+    act(() => result.current.select(1));
+    const zone = result.current.zone;
+    const library = { sessionId: "library", ops: [field("saved")], labels: [] };
+    act(() => result.current.setMarks({ sessionId: "first", ops: [field("word")], labels: [], library, zone }));
+    await act(async () => result.current.reset());
+    expect(replay.mock.calls.map(([req]) => [req.sessionId, req.ops, req.zoneSelection])).toEqual([
+      ["library", [], undefined], ["first", [], undefined],
+    ]);
+    expect(result.current.marks).toBeUndefined();
+    await act(async () => result.current.undo());
+    expect(replay.mock.calls.slice(2).map(([req]) => [req.sessionId, req.ops, req.zoneSelection])).toEqual([
+      ["library", [field("saved")], undefined], ["first", [field("word")], zone],
+    ]);
+    await act(async () => result.current.reset());
+    act(() => result.current.select(1));
+    expect(result.current.marks).toBeUndefined();
+    expect(replay.mock.calls.at(-1)?.[0]).toMatchObject({ sessionId: "first", ops: [], expectedFieldRevision: 2 });
   });
 
   it("rejects late replay and forgets prior batches even after returning to an old identity", async () => {

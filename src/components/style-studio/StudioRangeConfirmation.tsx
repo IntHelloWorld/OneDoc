@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { applyFixedZoneFieldRewrites, inspectFixedZoneTextView } from "../../lib/tauri";
+import { inspectFixedZoneTextView } from "../../lib/tauri";
 import type { StudioZoneSelection, TemplateFieldDef } from "../../types/style";
 import { ModalDialog } from "../common/ModalDialog";
 import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 import type { DocxBodyStructureReport } from "../../types/studioCompare";
 import {
-  checkSavedFields, checkStoryChanges, needsStoryCheck, planRangeFields,
-  type RangeFieldPlan, type SessionMarks,
+  activePlan, returnToLibrary, checkSavedFields, checkStoryChanges, needsStoryCheck, planRangeFields,
+  type RangeFieldPlan,
 } from "./studioRangeFields";
+import type { useStudioFieldSessions } from "./useStudioFieldSessions";
 import type { ZoningChange } from "./useStudioZoning";
 
 interface ChangePlan {
@@ -19,16 +20,16 @@ interface ChangePlan {
 interface GuardOptions {
   identity: string;
   sessionId?: string;
-  marks?: SessionMarks;
+  sessions: Pick<ReturnType<typeof useStudioFieldSessions>, "marks" | "apply" | "setMarks" | "revision" | "library">;
   report?: DocxBodyStructureReport | null;
   savedFields?: readonly TemplateFieldDef[];
-  onRebased: (marks: SessionMarks | undefined) => void;
   setBusy: (busy: boolean) => void;
 }
 
 export function useStudioRangeGuard({
-  identity, sessionId, marks, report, savedFields, onRebased, setBusy,
+  identity, sessionId, sessions, report, savedFields, setBusy,
 }: GuardOptions) {
+  const { marks } = sessions;
   const [pending, setPending] = useState<ChangePlan | null>(null);
   const [error, setError] = useState("");
   const generation = useRef(0);
@@ -67,19 +68,16 @@ export function useStudioRangeGuard({
     }
     if (!sessionId) throw Error("范文会话已结束，请重新打开。");
     const next = change.nextSelection;
-    const retained = next && fields.retained.length
-      ? { zone: next, batches: fields.retained } : undefined;
-    const replay = (value?: SessionMarks) => applyFixedZoneFieldRewrites({
-      sessionId, zoneSelection: value?.zone, replay: value?.batches ?? [], ops: [],
-    });
-    await replay(retained);
+    const value = fields.next;
+    const returning = !next && sessions.library.session;
+    const view = await sessions.apply(sessionId, next, activePlan(value));
     if (!current()) return;
     if (!change.commit()) {
-      await replay(marks);
+      const prev = marks.sessionId === sessionId ? marks : undefined;
+      await sessions.apply(sessionId, prev?.zone, activePlan(prev), view.fieldRevision);
       throw Error("范围已变化，请重新选择。");
     }
-    // Batch both state updates in one turn so a single undo restores both.
-    onRebased(retained);
+    sessions.setMarks(returning ? returnToLibrary(value, returning.sessionId) : value);
   }
 
   function beforeChange(change: ZoningChange): boolean {
@@ -102,7 +100,7 @@ export function useStudioRangeGuard({
     void run(async current => {
       if (!sessionId) throw Error("请等待参考范文加载完成，再调整正文范围。");
       const inspect = (zoneSelection: StudioZoneSelection) =>
-        inspectFixedZoneTextView({ sessionId, zoneSelection });
+        inspectFixedZoneTextView({ sessionId, zoneSelection, expectedFieldRevision: sessions.revision(sessionId) });
       const original = marks?.zone ?? previous;
       const [from, to] = await Promise.all([
         original ? inspect(original) : undefined,
@@ -111,10 +109,41 @@ export function useStudioRangeGuard({
       if (!current()) return;
       if (replacingSaved) checkSavedFields(savedFields, to, removed);
       if (report && checkStories && next) checkStoryChanges(report, next, from, to, removed);
-      const fields = marks && from ? planRangeFields(marks, from, next, to) : undefined;
+      let fields: RangeFieldPlan | undefined;
+      if ((marks && marks.sessionId !== sessionId) || (replacingSaved && sessions.library.session)) {
+        const existing = marks ?? {
+          sessionId: sessions.library.session!.sessionId, ops: [], labels: [], inactiveWord: undefined,
+        };
+        if (existing.sessionId !== sessions.library.session?.sessionId) {
+          throw Error("原文会话已变化，请重新确认填写项位置。");
+        }
+        const { inactiveWord, ...library } = existing;
+        if (inactiveWord && inactiveWord.sessionId !== sessionId) {
+          throw Error("参考范文已变化，不能恢复先前的标记。");
+        }
+        const resumed = inactiveWord && planRangeFields(inactiveWord, undefined, next, to);
+        const saved = await inspectFixedZoneTextView({
+          sessionId: existing.sessionId, expectedFieldRevision: sessions.revision(existing.sessionId),
+        });
+        if (!current()) return;
+        const affected = [...new Set([...saved.fields.map(f => f.key),
+          ...existing.ops.map(op => op.fieldKey), ...existing.labels.map(l => l.fieldKey)])];
+        fields = {
+          removed: affected, restored: resumed?.restored ?? [],
+          locations: saved.paragraphs.flatMap(p => p.existingTokens.map(t => {
+            const cell = p.rowIndex !== undefined && p.colIndex !== undefined
+              ? "，第 " + (p.rowIndex + 1) + " 行，第 " + (p.colIndex + 1) + " 列" : "";
+            return t.fieldKey + " · " + p.part + cell + "，段落 " + (p.paraIndex + 1) +
+              "，第 " + (t.charStart + 1) + " 字符";
+          })),
+          next: { sessionId, zone: next, ops: [], labels: [], ...resumed?.next, library },
+        };
+      } else if (marks) {
+        fields = planRangeFields(marks, from, next, to);
+      }
       for (const name of fields?.removed ?? []) removed.add(name);
       const plan = { change, removed: [...removed], fields };
-      if (removed.size || change.disjoint) setPending(plan);
+      if (removed.size || change.disjoint || fields?.restored.length) setPending(plan);
       else await commit(plan, current);
     });
     return false;
@@ -154,9 +183,16 @@ export function StudioRangeConfirmation({ guard }: { guard: ReturnType<typeof us
             <p>以下填写项在新范围内将失去部分或全部固定位置。</p>
             <ul className="mt-1 max-h-40 list-inside list-disc overflow-auto break-all">
               {removed.map(name => <li key={name}>{name}</li>)}
+              {plan.fields?.locations.map((location, i) => <li key={i}>{location}</li>)}
             </ul>
           </div>
         )}
+        {plan.fields?.locations.length ? (
+          <p>{plan.fields.next.library && !change.previousSelection
+            ? "将用范文的固定区替换模板库原有位置。请核对同名标记和显示名称，有差异时需重新标记。撤销可恢复模板库草稿。"
+            : "移出的草稿标记不会写入模板。原位置重新成为固定区并核对一致后可恢复。"}</p>
+        ) : null}
+        {plan.fields?.restored.length ? <p>将恢复 {plan.fields.restored.join("、")}</p> : null}
         <p>只修改模板草稿，原文件保持不变。可撤销本次调整。</p>
       </div>
       <div className="mt-6 flex justify-end gap-3 text-sm">

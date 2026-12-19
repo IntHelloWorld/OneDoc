@@ -71,6 +71,7 @@ export function useStudioNetBudget({
     const timer = setTimeout(() => {
       void estimateStudioNetBudget({
         sessionId: trimmedSessionId,
+        expectedFieldRevision: trimmedSessionId ? fixedZoneRevision : undefined,
         sourceFilePath: trimmedSessionId ? undefined : trimmedSourcePath,
         templateId:
           trimmedSessionId || trimmedSourcePath ? undefined : trimmedTemplateId,

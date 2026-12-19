@@ -163,6 +163,7 @@ pub(super) fn default_save_req(
         source_native_shell_hash: None,
         source_file_path: None,
         session_id: None,
+        expected_field_revision: None,
         zone_selection: None,
         next_doc_overrides: None,
     }
@@ -198,7 +199,7 @@ fn word_sources_cannot_override_explicit_base_or_bindings_through_embedded_metad
     for cached in [None, Some(shell.clone())] {
         let mut req = default_save_req(None, None, "manual", chosen.clone());
         req.base_profile = Some(chosen.clone());
-        req.source_file_path = Some(path.to_string_lossy().to_string());
+        req.source_file_path = cached.is_none().then(|| path.to_string_lossy().to_string());
         req.zone_selection = Some(crate::models::StudioZoneSelection::AutoCompat);
         let saved = save_studio_template_with_override_inner(&templates_dir, req, cached).unwrap();
         assert_eq!(saved.entry.role_map, DotxRoleMap::default());

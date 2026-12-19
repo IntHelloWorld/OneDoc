@@ -29,6 +29,7 @@ import { StudioFixedZoneFieldsPanel } from "./StudioFixedZoneFieldsPanel";
 import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 import { StudioSourceSelection } from "./StudioSourceSelection";
+import { StudioSegmentFields } from "./StudioSegmentFields";
 import { StudioSegmentFocusCard } from "./StudioSegmentFocusCard";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import {
@@ -296,6 +297,15 @@ export function StudioInspectorPanel({
                 setPageOpen(true);
               }}
             />
+            {showFields && !unassigned && (
+              <StudioSegmentFields
+                fieldsState={fixedZoneFields}
+                zoning={zoning}
+                activeSegment={activeSegment}
+                section={focusedHeaderSection}
+                onOpenFields={() => onChangeTab("fields")}
+              />
+            )}
           </>
         ) : null}
         {/* Preserve the exact paragraph, run and story only during a round trip
@@ -344,7 +354,7 @@ export function StudioInspectorPanel({
               </div>
             ) : null}
 
-            {showFields && (
+            {showFields && unassigned && (
               <section className="px-[18px] py-4">
                 <h3 className="mb-2 text-sm font-semibold text-slate-900">固定内容</h3>
                 <p>

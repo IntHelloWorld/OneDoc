@@ -37,6 +37,7 @@ export interface TemplateLeakAuditModalProps {
   sourceOdPath?: string;
   sourceFilePath?: string;
   studioSessionId?: string;
+  fieldRevision?: number;
   zoneSelection?: StudioZoneSelection;
   expectedShellHash?: string;
   expectedRevision?: string;
@@ -81,6 +82,7 @@ function TemplateLeakAuditModalBody({
   sourceOdPath,
   sourceFilePath,
   studioSessionId,
+  fieldRevision,
   zoneSelection,
   expectedShellHash,
   expectedRevision,
@@ -114,20 +116,16 @@ function TemplateLeakAuditModalBody({
           (b) => b.type === "heading"
         );
         const useExportSavedTarget = intent === "export" && Boolean(templateId);
+        const session = !useExportSavedTarget && studioSessionId;
         const res = await auditStudioTemplateLeak({
-          ...(templateId ? { templateId } : {}),
-          ...(!useExportSavedTarget && sourceOdPath ? { sourceOdPath } : {}),
-          ...(!useExportSavedTarget && sourceFilePath
-            ? { sourceFilePath }
-            : {}),
-          ...(!useExportSavedTarget && studioSessionId
-            ? { sessionId: studioSessionId }
-            : {}),
-          ...(!useExportSavedTarget && zoneSelection
-            ? { zoneSelection }
-            : {}),
-          ...(expectedShellHash ? { expectedShellHash } : {}),
-          ...(expectedRevision ? { expectedRevision } : {}),
+          ...(session ? { sessionId: session, expectedFieldRevision: fieldRevision } : {
+            ...(templateId ? { templateId } : {}),
+            ...(!useExportSavedTarget && sourceOdPath ? { sourceOdPath } : {}),
+            ...(!useExportSavedTarget && sourceFilePath ? { sourceFilePath } : {}),
+            ...(expectedShellHash ? { expectedShellHash } : {}),
+            ...(expectedRevision ? { expectedRevision } : {}),
+          }),
+          ...(!useExportSavedTarget && zoneSelection ? { zoneSelection } : {}),
           ...(profileOverride ? { profileOverride } : {}),
           ...(intent === "export"
             ? {
@@ -153,7 +151,7 @@ function TemplateLeakAuditModalBody({
       templateId,
       sourceOdPath,
       sourceFilePath,
-      studioSessionId,
+      studioSessionId, fieldRevision,
       zoneSelection,
       expectedShellHash,
       expectedRevision,
@@ -176,7 +174,7 @@ function TemplateLeakAuditModalBody({
     void runAudit();
     // Run on mount/target change only so inline outline edits do not re-trigger fetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateId, sourceOdPath, sourceFilePath, zoneSig]);
+  }, [templateId, sourceOdPath, sourceFilePath, studioSessionId, fieldRevision, zoneSig]);
 
   const liveHeadings = draftSkeletonBlocks.filter(
     (b): b is Extract<DocBlock, { type: "heading" }> => b.type === "heading"

@@ -1,10 +1,7 @@
 use super::fixed_zone_para::{is_meaningful_para, InternalParaRecord};
 use super::fixed_zone_walk::collect_story_para_records;
 use super::sanitizer::SanitizedDotxShell;
-use crate::models::{
-    FixedZoneAltBranch, FixedZoneAltPairingStatus, FixedZoneReloadFieldDiffReport,
-    FixedZoneReloadFieldItem, TemplateFieldDef,
-};
+use crate::models::{FixedZoneReloadFieldDiffReport, FixedZoneReloadFieldItem, TemplateFieldDef};
 use std::collections::{HashMap, HashSet};
 
 const CONTEXT_WINDOW_CHARS: usize = 24;
@@ -74,11 +71,9 @@ fn collect_all_records(shell: &SanitizedDotxShell) -> Result<Vec<InternalParaRec
     Ok(records)
 }
 
-fn is_redundant_paired_fallback(rec: &InternalParaRecord) -> bool {
-    rec.alt_path
-        .last()
-        .is_some_and(|(_, branch, _)| *branch == FixedZoneAltBranch::Fallback)
-        && rec.alt_pairing_status == Some(FixedZoneAltPairingStatus::Paired)
+fn is_redundant_peer(rec: &InternalParaRecord) -> bool {
+    rec.canonical_para_index()
+        .is_some_and(|i| i != rec.para_index)
 }
 
 fn label_map_from_fields(fields: &[TemplateFieldDef]) -> HashMap<String, String> {
@@ -97,7 +92,7 @@ fn extract_anchor_occurrences(
     let mut seen_keys = HashSet::new();
 
     for rec in records {
-        if !is_meaningful_para(rec) || is_redundant_paired_fallback(rec) {
+        if !is_meaningful_para(rec) || is_redundant_peer(rec) {
             continue;
         }
         for tok in &rec.existing_tokens {
@@ -124,7 +119,7 @@ fn extract_anchor_occurrences(
         }
         let mut matched_span = false;
         for rec in records {
-            if !is_meaningful_para(rec) || is_redundant_paired_fallback(rec) {
+            if !is_meaningful_para(rec) || is_redundant_peer(rec) {
                 continue;
             }
             for span in &rec.locked_spans {

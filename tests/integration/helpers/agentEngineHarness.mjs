@@ -77,7 +77,7 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
     .filter((f) => f.endsWith(".ts"))
     .map((f) => fs.readFileSync(path.join(tauriDir, f), "utf-8"))
     .join("\n");
-  const overriddenNames = new Set([
+  const emittedNames = new Set([
     "isTauriRuntime",
     "piStartSidecar",
     "piSidecarStatus",
@@ -94,7 +94,9 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
     /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g
   )) {
     const fnName = match[1];
-    if (!overriddenNames.has(fnName)) {
+    if (!emittedNames.has(fnName)) {
+      // TypeScript overload declarations share one runtime export.
+      emittedNames.add(fnName);
       extraStubs.push(`export async function ${fnName}() { return null; }`);
     }
   }

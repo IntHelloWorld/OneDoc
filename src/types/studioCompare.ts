@@ -39,7 +39,23 @@ export interface OpenStudioDraftSessionRequest {
   zoneSelection?: StudioZoneSelection;
 }
 
+export interface OpenStudioLibrarySessionRequest {
+  templateId: string;
+  expectedRevision: string;
+  expectedShellHash: string;
+}
+
+export interface StudioLibrarySessionInfo {
+  sessionId: string;
+  draftDocKey: string;
+  fieldRevision: number;
+  templateId: string;
+  templateRevision: string;
+  shellHash: string;
+}
+
 export interface StudioDraftSessionInfo {
+  fieldRevision: number;
   sessionId: string;
   sourceFilePath: string;
   sourceRenderPath: string;
@@ -59,6 +75,7 @@ export interface StudioDraftSessionInfo {
 }
 
 export interface RenderStudioDraftPdfRequest {
+  expectedFieldRevision: number;
   sessionId: string;
   revision: number;
   effectiveProfile: StyleProfile;
@@ -71,6 +88,7 @@ export interface RenderStudioDraftPdfRequest {
 }
 
 export interface RenderStudioDraftPdfResult {
+  fieldRevision: number;
   sessionId: string;
   revision: number;
   docKey: string;

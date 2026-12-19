@@ -64,3 +64,10 @@ export function previewError(e: unknown): string {
 export function clampPreviewPage(pages: number) {
   return (currentPage: number) => Math.max(1, Math.min(pages, currentPage));
 }
+
+// The same saved shell may be previewed alone and then beside a reference.
+// Request ordering must survive a change of viewer.
+let previewRequest = 0;
+export function nextPreviewRequest() {
+  return ++previewRequest;
+}

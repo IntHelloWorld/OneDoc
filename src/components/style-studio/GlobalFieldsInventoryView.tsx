@@ -23,17 +23,20 @@ export function GlobalFieldsInventoryView({
 
   const filteredGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter(
+    const ordered = highlightedFieldKey ? [...groups].sort((a, b) =>
+      Number(b.fieldKey === highlightedFieldKey) - Number(a.fieldKey === highlightedFieldKey)) : groups;
+    if (!q) return ordered;
+    return ordered.filter(
       (g) =>
         g.fieldKey.toLowerCase().includes(q) ||
+        g.label?.toLowerCase().includes(q) ||
         g.locations.some(
           (loc) =>
             loc.locationLabel.toLowerCase().includes(q) ||
             loc.snippet.toLowerCase().includes(q)
         )
     );
-  }, [groups, query]);
+  }, [groups, highlightedFieldKey, query]);
 
   const totalOccurrences = useMemo(
     () => groups.reduce((acc, g) => acc + g.occurrenceCount, 0),
@@ -49,7 +52,7 @@ export function GlobalFieldsInventoryView({
         <div className="min-w-0 flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.75} />
           <div className="text-xs font-semibold text-[#0F172A] truncate">
-            全局字段清单 ({groups.length})
+            填写项 ({groups.length})
           </div>
           <span className="rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-1.5 py-0 text-[10px] font-medium text-[#1D4ED8] tabular-nums shrink-0">
             共 {totalOccurrences} 处引用
@@ -75,7 +78,7 @@ export function GlobalFieldsInventoryView({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索字段键或位置..."
+            placeholder="搜索名称、键名或位置"
             className={`${UI_INPUT_CLS} !pl-7 !py-1 text-xs`}
           />
         </div>
@@ -84,7 +87,7 @@ export function GlobalFieldsInventoryView({
       {filteredGroups.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-4 text-center text-[11px] text-[#64748B]">
           {groups.length === 0
-            ? "当前模板尚未标定跨区域字段"
+            ? "当前模板还没有填写项"
             : "未匹配到符合条件的字段"}
         </div>
       ) : (
@@ -101,8 +104,11 @@ export function GlobalFieldsInventoryView({
                     : "border-[#E2E8F0] bg-[#F8FAFC]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center rounded-md bg-[#2563EB] px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+                {group.label && group.label !== group.fieldKey && (
+                  <h4 className="text-xs font-semibold text-slate-900 [overflow-wrap:anywhere]">{group.label}</h4>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="max-w-full [overflow-wrap:anywhere] rounded-md bg-[#2563EB] px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
                     {`{{${group.fieldKey}}}`}
                   </span>
                   <span className="text-[10.5px] text-[#475569] tabular-nums">
@@ -126,11 +132,11 @@ export function GlobalFieldsInventoryView({
                         className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-left hover:border-[#93C5FD] hover:bg-[#EFF6FF]/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-[11px] font-medium text-[#0F172A] truncate">
-                            {loc.locationLabel}
+                          <div className="text-[11px] font-medium text-[#0F172A] [overflow-wrap:anywhere]">
+                            {idx + 1}. {loc.locationLabel}，第 {loc.charStart + 1} 字符
                           </div>
                           {loc.snippet && (
-                            <div className="text-[10px] text-[#64748B] truncate">
+                            <div className="text-[11px] text-[#64748B] [overflow-wrap:anywhere]">
                               {loc.snippet}
                             </div>
                           )}

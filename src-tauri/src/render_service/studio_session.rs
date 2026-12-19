@@ -14,29 +14,26 @@ use crate::common::fs_io::atomic_write;
 use crate::docx_inspector::inspect_docx_conversion_losses;
 use crate::models::{
     DotxRoleMap, DoubleNumberingReport, OpenStudioDraftSessionRequest, RenderStudioDraftPdfRequest,
-    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StudioZoneSelection, StyleProfile,
+    RenderStudioDraftPdfResult, StudioDraftSessionInfo, StyleProfile,
 };
 use crate::template_pkg::{
-    inspect_docx_body_structure_bytes, sanitize_source_word_bytes_with_mode, SanitizedDotxShell,
-    SlotExtractionRequest, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
+    inspect_docx_body_structure_bytes, sanitize_source_word_bytes_with_mode,
+    MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
 };
 
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
 const STUDIO_RENDER_TIMEOUT_MS: u64 = 45_000;
 
-#[derive(Clone)]
-struct SessionFixedZoneOverride {
-    slot_req: SlotExtractionRequest,
-    shell: SanitizedDotxShell,
-}
+#[path = "studio_session_fields.rs"]
+mod fields;
+pub(crate) use fields::StudioFields;
 
 struct StudioSessionEntry {
-    session_dir: PathBuf,
-    source_bytes: Vec<u8>,
+    session_dir: Option<PathBuf>,
+    fields: StudioFields,
     base_profile: StyleProfile,
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
-    fixed_zone_override: Option<SessionFixedZoneOverride>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,
@@ -118,11 +115,13 @@ fn parse_source_extension(path: &Path) -> Result<&'static str, String> {
 fn stale_revision_result(
     session_id: &str,
     revision: u64,
+    field_revision: u64,
     doc_key: String,
 ) -> RenderStudioDraftPdfResult {
     RenderStudioDraftPdfResult {
         session_id: session_id.to_string(),
         revision,
+        field_revision,
         doc_key,
         ok: false,
         cached: false,
@@ -157,7 +156,7 @@ impl TemplateStudioSessionManager {
             guard
                 .sessions
                 .values()
-                .map(|s| s.session_dir.clone())
+                .filter_map(|s| s.session_dir.clone())
                 .collect()
         };
         if let Ok(entries) = fs::read_dir(&root) {
@@ -304,15 +303,19 @@ impl TemplateStudioSessionManager {
 
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.sessions.contains_key(&session_id) {
+                let _ = fs::remove_file(&source_render_path);
+                let _ = fs::remove_dir(&session_dir);
+                return Err("Studio 会话 ID 已被使用".into());
+            }
             guard.sessions.insert(
                 session_id.clone(),
                 StudioSessionEntry {
-                    session_dir,
-                    source_bytes: normalized_bytes,
+                    session_dir: Some(session_dir),
+                    fields: StudioFields::new(&session_id, normalized_bytes, None),
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
-                    fixed_zone_override: None,
                     highest_revision: 0,
                     completed_revision: 0,
                     last_engine: None,
@@ -321,6 +324,7 @@ impl TemplateStudioSessionManager {
         }
 
         Ok(StudioDraftSessionInfo {
+            field_revision: 0,
             session_id,
             source_file_path: src_trimmed,
             source_render_path: analysis_path_str,
@@ -340,33 +344,6 @@ impl TemplateStudioSessionManager {
         })
     }
 
-    pub(crate) fn get_shell_for_zone(
-        &self,
-        raw_session_id: &str,
-        zone_selection: Option<&StudioZoneSelection>,
-    ) -> Result<(SanitizedDotxShell, Vec<u8>), String> {
-        let session_id = validate_session_id(raw_session_id)?;
-        let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
-        let (cached_shell, source_bytes) = {
-            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = guard
-                .sessions
-                .get(&session_id)
-                .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
-            let matched = entry
-                .fixed_zone_override
-                .as_ref()
-                .filter(|ov| ov.slot_req == slot_req)
-                .map(|ov| ov.shell.clone());
-            (matched, entry.source_bytes.clone())
-        };
-        let shell = match cached_shell {
-            Some(sh) => sh,
-            None => sanitize_source_word_bytes_with_mode(&source_bytes, slot_req)?,
-        };
-        Ok((shell, source_bytes))
-    }
-
     pub(crate) fn get_source_bytes(&self, raw_session_id: &str) -> Result<Vec<u8>, String> {
         let session_id = validate_session_id(raw_session_id)?;
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -374,38 +351,10 @@ impl TemplateStudioSessionManager {
             .sessions
             .get(&session_id)
             .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
-        Ok(entry.source_bytes.clone())
-    }
-
-    pub(crate) fn clear_rewritten_shell(&self, raw_session_id: &str) -> Result<(), String> {
-        let session_id = validate_session_id(raw_session_id)?;
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard
-            .sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
-        entry.fixed_zone_override = None;
-        Ok(())
-    }
-
-    pub(crate) fn set_rewritten_shell_for_zone(
-        &self,
-        raw_session_id: &str,
-        zone_selection: Option<&StudioZoneSelection>,
-        new_shell: SanitizedDotxShell,
-    ) -> Result<(), String> {
-        let session_id = validate_session_id(raw_session_id)?;
-        let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard
-            .sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
-        entry.fixed_zone_override = Some(SessionFixedZoneOverride {
-            slot_req,
-            shell: new_shell,
-        });
-        Ok(())
+        if entry.fields.library.is_some() {
+            return Err("库模板会话没有 Word 原文".into());
+        }
+        Ok((*entry.fields.bytes).clone())
     }
 
     pub async fn render_draft_pdf(
@@ -419,26 +368,24 @@ impl TemplateStudioSessionManager {
         let heading_mode =
             parse_validated_numbering_mode(request.heading_numbering_mode.as_deref())?;
 
-        let slot_req_for_override =
-            SlotExtractionRequest::require_zone(request.zone_selection.as_ref())?;
-        let (
-            source_bytes,
-            base_profile,
-            base_role_map,
-            double_numbering,
-            override_shell,
-            should_cancel_engine_switch,
-        ) = {
+        let (fields, base_profile, base_role_map, double_numbering, should_cancel_engine_switch) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = guard
                 .sessions
                 .get_mut(&session_id)
                 .ok_or_else(|| format!("Studio 会话不存在或已关闭: {session_id}"))?;
 
+            entry
+                .fields
+                .check_revision(request.expected_field_revision)?;
+            entry
+                .fields
+                .check_output_zone(request.zone_selection.as_ref())?;
             if request.revision <= entry.highest_revision {
                 return Ok(stale_revision_result(
                     &session_id,
                     request.revision,
+                    request.expected_field_revision,
                     draft_doc_key,
                 ));
             }
@@ -446,18 +393,11 @@ impl TemplateStudioSessionManager {
             entry.highest_revision = request.revision;
             let engine_switched = prev_revision > 0 && entry.last_engine != preferred_engine;
             entry.last_engine = preferred_engine;
-            let matched_override = entry
-                .fixed_zone_override
-                .as_ref()
-                .filter(|ov| ov.slot_req == slot_req_for_override)
-                .map(|ov| ov.shell.clone());
-
             (
-                entry.source_bytes.clone(),
+                entry.fields.clone(),
                 entry.base_profile.clone(),
                 entry.base_role_map.clone(),
                 entry.double_numbering.clone(),
-                matched_override,
                 engine_switched,
             )
         };
@@ -473,9 +413,11 @@ impl TemplateStudioSessionManager {
             let eff_profile = request.effective_profile.clone();
             let role_ov = request.role_map.clone();
             let zone = request.zone_selection.clone();
+            let snapshot = fields.clone();
             tokio::task::spawn_blocking(move || {
+                snapshot.check_disk()?;
                 compile_studio_draft_docx_bytes(
-                    &source_bytes,
+                    snapshot.current(zone.as_ref())?,
                     &sid,
                     &base_profile,
                     &base_role_map,
@@ -484,8 +426,6 @@ impl TemplateStudioSessionManager {
                     role_ov.as_ref(),
                     heading_mode.as_deref(),
                     &request.doc,
-                    zone.as_ref(),
-                    override_shell,
                 )
             })
             .await
@@ -500,12 +440,13 @@ impl TemplateStudioSessionManager {
             guard
                 .sessions
                 .get(&session_id)
-                .is_none_or(|e| request.revision < e.highest_revision)
+                .is_none_or(|e| !fields.matches(&e.fields) || request.revision < e.highest_revision)
         };
         if stale_before_enqueue {
             return Ok(stale_revision_result(
                 &session_id,
                 request.revision,
+                request.expected_field_revision,
                 draft_doc_key,
             ));
         }
@@ -528,12 +469,20 @@ impl TemplateStudioSessionManager {
             )
             .await?;
 
+        if raw_res.ok && fields.library.is_some() {
+            // A Word worker can outlive an external template reload.
+            let snapshot = fields.clone();
+            tokio::task::spawn_blocking(move || snapshot.check_disk())
+                .await
+                .map_err(|e| format!("重新校验库模板版本失败: {e}"))??;
+        }
         let superseded_after = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             match guard.sessions.get_mut(&session_id) {
                 None => true,
                 Some(entry) => {
-                    if request.revision < entry.completed_revision {
+                    if !fields.matches(&entry.fields) || request.revision < entry.completed_revision
+                    {
                         true
                     } else {
                         if raw_res.ok && request.revision > entry.completed_revision {
@@ -548,6 +497,7 @@ impl TemplateStudioSessionManager {
             return Ok(stale_revision_result(
                 &session_id,
                 request.revision,
+                request.expected_field_revision,
                 draft_doc_key,
             ));
         }
@@ -555,6 +505,7 @@ impl TemplateStudioSessionManager {
         Ok(RenderStudioDraftPdfResult {
             session_id,
             revision: request.revision,
+            field_revision: fields.revision,
             doc_key: draft_doc_key,
             ok: raw_res.ok,
             cached: raw_res.cached,
@@ -590,7 +541,9 @@ impl TemplateStudioSessionManager {
             guard.sessions.remove(&valid_id)
         };
         if let Some(entry) = removed {
-            let _ = fs::remove_dir_all(entry.session_dir);
+            if let Some(dir) = entry.session_dir {
+                let _ = fs::remove_dir_all(dir);
+            }
             Ok(true)
         } else {
             Ok(false)
@@ -603,7 +556,9 @@ impl TemplateStudioSessionManager {
             guard.sessions.drain().map(|(_, v)| v).collect()
         };
         for entry in drained {
-            let _ = fs::remove_dir_all(entry.session_dir);
+            if let Some(dir) = entry.session_dir {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
 
@@ -613,6 +568,6 @@ impl TemplateStudioSessionManager {
         guard
             .sessions
             .get(session_id)
-            .map(|e| e.session_dir.clone())
+            .and_then(|e| e.session_dir.clone())
     }
 }

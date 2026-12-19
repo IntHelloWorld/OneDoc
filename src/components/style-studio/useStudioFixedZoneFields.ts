@@ -1,19 +1,19 @@
+import { labelsAfterEdit, reservedFieldKeys } from "./studioRangeFields";
 import type { DocxBodyChild } from "../../types/studioCompare";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  applyFixedZoneFieldRewrites,
   inspectFixedZoneTextView,
 } from "../../lib/tauri";
 import type { StudioZoneSelection } from "../../types/studioCompare";
 import type {
-  ApplyFixedZoneFieldRewritesRequest,
-  FixedZoneFieldRewriteOp,
+  StudioFieldPlan,
   FixedZoneTextView,
   FixedZoneTextViewRequest,
   HfKind,
   HfSectionScope,
 } from "../../types/style";
-import type { TemplateStudioMode } from "../../store/types";
+import type { useStudioFieldSessions } from "./useStudioFieldSessions";
+import { EMPTY_FIELD_PLAN } from "./useStudioFieldSessions";
 import {
   buildGlobalFieldsInventory,
   resolvePaneATargetAnchor,
@@ -26,6 +26,7 @@ export interface TargetHighlightState {
   paraIndex?: number;
   tableId?: string;
   fieldKey?: string;
+  charStart?: number;
   nonce: number;
 }
 
@@ -50,34 +51,17 @@ export function validateAsciiFieldKey(raw: string): string | null {
 
 export interface UseStudioFixedZoneFieldsParams {
   active: boolean;
-  studioMode: TemplateStudioMode;
+  sessions: ReturnType<typeof useStudioFieldSessions>;
   sessionId?: string;
   sourceFilePath?: string | null;
   zoneSelection?: StudioZoneSelection;
   templateId?: string;
-  templateName?: string;
   expectedRevision?: string;
   sourceOdPath?: string | null;
-  hasLibraryOwnership: boolean;
-  isBuiltin: boolean;
-  onSessionShellRewritten?: (ops: FixedZoneFieldRewriteOp[]) => void;
-  onLibraryEntryUpdated?: () => Promise<void>;
 }
 
 export function useStudioFixedZoneFields({
-  active,
-  studioMode,
-  sessionId,
-  sourceFilePath,
-  zoneSelection,
-  templateId,
-  templateName,
-  expectedRevision,
-  sourceOdPath,
-  hasLibraryOwnership,
-  isBuiltin,
-  onSessionShellRewritten,
-  onLibraryEntryUpdated,
+  active, sessions, sessionId, sourceFilePath, zoneSelection, templateId, expectedRevision, sourceOdPath,
 }: UseStudioFixedZoneFieldsParams) {
   const [view, setView] = useState<FixedZoneTextView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -94,87 +78,24 @@ export function useStudioFixedZoneFields({
   const reqSeqRef = useRef(0);
   const highlightNonceRef = useRef(0);
 
+  const expectedFieldRevision = sessions.revision(sessionId);
+  const marks = sessions.marks?.sessionId === sessionId ? sessions.marks : undefined;
+  const fieldPlan = useMemo<StudioFieldPlan>(() =>
+    marks ? { ops: marks.ops, labels: marks.labels, reservedKeys: reservedFieldKeys(marks) } : EMPTY_FIELD_PLAN, [marks]);
   const targetDescriptor = useMemo(() => {
-    const trimmedSession = sessionId?.trim() || undefined;
-    const trimmedSource = sourceFilePath?.trim() || undefined;
-    const trimmedTpl = templateId?.trim() || undefined;
-    const trimmedOd = sourceOdPath?.trim() || undefined;
-
-    if ((trimmedSource || trimmedSession) && !zoneSelection) {
-      return { mode: "none" as const, hasLibraryNotice: false, inspectReq: null };
-    }
-    if (studioMode === "create_from_word" || trimmedSource || trimmedSession) {
-      if (trimmedSession) {
-        return {
-          mode: "session" as const,
-          hasLibraryNotice: false,
-          inspectReq: {
-            sessionId: trimmedSession,
-            ...(trimmedSource ? { sourceFilePath: trimmedSource } : {}),
-            ...(zoneSelection ? { zoneSelection } : {}),
-          } satisfies FixedZoneTextViewRequest,
-        };
-      }
-      if (trimmedSource) {
-        return {
-          mode: "source_wait" as const,
-          hasLibraryNotice: false,
-          inspectReq: {
-            sourceFilePath: trimmedSource,
-            ...(zoneSelection ? { zoneSelection } : {}),
-          } satisfies FixedZoneTextViewRequest,
-        };
-      }
+    if (sourceFilePath && !zoneSelection) return { mode: "none", inspectReq: null };
+    if (sessionId) {
       return {
-        mode: "none" as const,
-        hasLibraryNotice: false,
-        inspectReq: null,
+        mode: "session",
+        inspectReq: { sessionId, expectedFieldRevision, ...(zoneSelection ? { zoneSelection } : {}) },
       };
     }
-
-    if (
-      (studioMode === "edit_library" ||
-        (studioMode === "tune_active_doc" && hasLibraryOwnership)) &&
-      trimmedTpl &&
-      !isBuiltin
-    ) {
-      return {
-        mode: "library" as const,
-        hasLibraryNotice: studioMode === "tune_active_doc",
-        inspectReq: {
-          templateId: trimmedTpl,
-          ...(expectedRevision ? { expectedRevision } : {}),
-        } satisfies FixedZoneTextViewRequest,
-      };
-    }
-
-    if (trimmedOd || trimmedTpl) {
-      return {
-        mode: "od_readonly" as const,
-        hasLibraryNotice: false,
-        inspectReq: {
-          ...(trimmedTpl ? { templateId: trimmedTpl } : {}),
-          ...(trimmedOd ? { sourceOdPath: trimmedOd } : {}),
-        } satisfies FixedZoneTextViewRequest,
-      };
-    }
-
-    return {
-      mode: "none" as const,
-      hasLibraryNotice: false,
-      inspectReq: null,
-    };
-  }, [
-    studioMode,
-    sessionId,
-    sourceFilePath,
-    zoneSelection,
-    templateId,
-    expectedRevision,
-    sourceOdPath,
-    hasLibraryOwnership,
-    isBuiltin,
-  ]);
+    if (sourceFilePath || sessions.library.waiting) return { mode: "none", inspectReq: null };
+    if (sourceOdPath) return { mode: "od_readonly", inspectReq: { sourceOdPath } };
+    if (templateId) return { mode: "library", inspectReq: { templateId, expectedRevision } };
+    return { mode: "none", inspectReq: null };
+  }, [sessionId, expectedFieldRevision, sourceFilePath, zoneSelection, sessions.library.waiting,
+      templateId, expectedRevision, sourceOdPath]);
 
   const targetResetKey = useMemo(() => {
     const req: FixedZoneTextViewRequest | null = targetDescriptor.inspectReq;
@@ -189,6 +110,7 @@ export function useStudioFixedZoneFields({
     });
   }, [targetDescriptor.mode, targetDescriptor.inspectReq]);
 
+  const lastViewTarget = useRef<string | undefined>(undefined);
   const prevTargetResetKeyRef = useRef(targetResetKey);
   useEffect(() => {
     if (prevTargetResetKeyRef.current === targetResetKey) return;
@@ -217,6 +139,10 @@ export function useStudioFixedZoneFields({
     try {
       const next = await inspectFixedZoneTextView(targetDescriptor.inspectReq);
       if (seq !== reqSeqRef.current) return;
+      if (sessionId && (next.sessionId !== sessionId || next.fieldRevision !== expectedFieldRevision)) {
+        throw Error("填写项版本已变化，请刷新后重新选择。");
+      }
+      lastViewTarget.current = targetResetKey;
       setView(next);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
@@ -226,109 +152,67 @@ export function useStudioFixedZoneFields({
         setLoading(false);
       }
     }
-  }, [targetDescriptor.inspectReq, setView]);
-
-  const inspectKey = useMemo(
-    () =>
-      targetDescriptor.inspectReq
-        ? JSON.stringify(targetDescriptor.inspectReq)
-        : "",
-    [targetDescriptor.inspectReq]
-  );
+  }, [targetDescriptor.inspectReq, sessionId, expectedFieldRevision, targetResetKey]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || (sessionId && view?.sessionId === sessionId &&
+        view.fieldRevision === expectedFieldRevision && prevTargetResetKeyRef.current === targetResetKey &&
+        lastViewTarget.current === targetResetKey)) return;
     void reloadView();
-  }, [active, inspectKey, reloadView]);
+  // A read-only view has no revision to observe. Do not refetch on setView.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, reloadView, sessionId, expectedFieldRevision, targetResetKey]);
 
-  const submitRewriteOps = useCallback(
-    async (ops: FixedZoneFieldRewriteOp[]): Promise<boolean> => {
-      if (ops.length === 0) return false;
-      for (const op of ops) {
-        const keyErr = validateAsciiFieldKey(op.fieldKey);
-        if (keyErr) {
-          setErrorMsg(keyErr);
-          return false;
-        }
+  const inFlight = useRef(false);
+  async function applyFieldPlan(plan: StudioFieldPlan): Promise<boolean> {
+    if (inFlight.current) return false;
+    if (!sessionId || !view?.canEdit || view.sessionId !== sessionId ||
+        view.fieldRevision !== expectedFieldRevision || prevTargetResetKeyRef.current !== targetResetKey) {
+      setErrorMsg(view?.readOnlyReason ?? "当前填写项为只读或版本已变化，请重新选择。");
+      return false;
+    }
+    for (const item of [...plan.ops, ...plan.labels]) {
+      const keyErr = validateAsciiFieldKey(item.fieldKey);
+      if (keyErr) {
+        setErrorMsg(keyErr);
+        return false;
       }
-
-      const trimmedSession = sessionId?.trim() || undefined;
-      const trimmedTpl = templateId?.trim() || undefined;
-      const trimmedSource = sourceFilePath?.trim() || undefined;
-
-      let req: ApplyFixedZoneFieldRewritesRequest;
-      if (targetDescriptor.mode === "session" && trimmedSession) {
-        req = {
-          sessionId: trimmedSession,
-          ...(trimmedSource ? { sourceFilePath: trimmedSource } : {}),
-          ...(zoneSelection ? { zoneSelection } : {}),
-          ops,
-        };
-      } else if (targetDescriptor.mode === "library" && trimmedTpl) {
-        const activeRev = view?.templateRevision ?? expectedRevision;
-        if (!activeRev) {
-          setErrorMsg("缺少模板乐观锁版本，请刷新固定区视图后再试");
-          return false;
-        }
-        req = {
-          templateId: trimmedTpl,
-          expectedRevision: activeRev,
-          ops,
-        };
+    }
+    inFlight.current = true;
+    const target = prevTargetResetKeyRef.current;
+    setApplying(true);
+    setErrorMsg(null);
+    setAltUnpairedMsg(null);
+    setStatusMsg(null);
+    try {
+      const next = await sessions.apply(sessionId, zoneSelection, plan);
+      if (target !== prevTargetResetKeyRef.current) return false;
+      reqSeqRef.current++;
+      setLoading(false);
+      lastViewTarget.current = targetResetKey;
+      setView(next);
+      const inactiveLabels = labelsAfterEdit(marks, plan);
+      sessions.setMarks(plan.ops.length || plan.labels.length || marks?.suspended?.length ||
+        inactiveLabels?.length || marks?.library || marks?.inactiveWord
+        ? { ...marks, ...plan, sessionId, zone: zoneSelection, inactiveLabels } : undefined);
+      setStatusMsg("填写项已更新到草稿，保存后生效。");
+      return true;
+    } catch (err) {
+      if (target !== prevTargetResetKeyRef.current) return false;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("[ALT_CONTENT_UNPAIRED]")) {
+        setAltUnpairedMsg(msg.replace("[ALT_CONTENT_UNPAIRED]", "").trim());
+      } else if (msg.includes("[HEADER_FOOTER_LOCKED]")) {
+        setErrorMsg(msg.replace("[HEADER_FOOTER_LOCKED]", "").trim());
       } else {
-        setErrorMsg(
-          view?.readOnlyReason ??
-            "当前视图为只读，无法直接写入固定区；请编辑模板库母版或使用「在 Word 中微调固定区」"
-        );
-        return false;
+        setErrorMsg(msg);
       }
-
-      const target = prevTargetResetKeyRef.current;
-      setApplying(true);
-      setErrorMsg(null);
-      setAltUnpairedMsg(null);
-      setStatusMsg(null);
-      try {
-        const report = await applyFixedZoneFieldRewrites(req);
-        if (target !== prevTargetResetKeyRef.current) return false;
-        setView(report.view);
-        setStatusMsg(`已将 ${report.rewrittenCount} 处固定区空白改写为字段占位符`);
-        if (report.targetKind === "studio_session") {
-          onSessionShellRewritten?.(ops);
-        } else if (report.targetKind === "library_template") {
-          await onLibraryEntryUpdated?.();
-        }
-        return true;
-      } catch (err) {
-        if (target !== prevTargetResetKeyRef.current) return false;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("[ALT_CONTENT_UNPAIRED]")) {
-          setAltUnpairedMsg(msg.replace("[ALT_CONTENT_UNPAIRED]", "").trim());
-        } else if (msg.includes("[HEADER_FOOTER_LOCKED]")) {
-          setErrorMsg(msg.replace("[HEADER_FOOTER_LOCKED]", "").trim());
-        } else {
-          setErrorMsg(msg);
-        }
-        return false;
-      } finally {
-        setApplying(false);
-      }
-    },
-    [
-      sessionId,
-      templateId,
-      sourceFilePath,
-      zoneSelection,
-      targetDescriptor.mode,
-      view?.templateRevision,
-      view?.readOnlyReason,
-      expectedRevision,
-      setView,
-      onSessionShellRewritten,
-      onLibraryEntryUpdated,
-    ]
-  );
-
+      return false;
+    } finally {
+      inFlight.current = false;
+      setApplying(false);
+    }
+  }
 
   const globalFields = useMemo(
     () => buildGlobalFieldsInventory(view),
@@ -443,10 +327,8 @@ export function useStudioFixedZoneFields({
     globalInventoryOpen,
     setGlobalInventoryOpen,
     targetMode: targetDescriptor.mode,
-    showOwnedLibraryHint: targetDescriptor.hasLibraryNotice,
-    ownedLibraryTemplateName: templateName,
     reloadView,
-    applyManualSelection: submitRewriteOps,
+    applyFieldPlan, fieldPlan,
     focusTargetParagraph,
     focusHfScope,
     handlePaneATargetClick,

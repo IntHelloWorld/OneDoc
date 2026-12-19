@@ -157,6 +157,32 @@ fn deterministic_fallback_key(prefix: &str, raw: &str) -> String {
     format!("{prefix}_{}", &hex[..8])
 }
 
+pub(super) fn placeholder_key(inner: &str) -> String {
+    if is_valid_ascii_field_key(inner) {
+        inner.to_string()
+    } else {
+        deterministic_fallback_key("field", inner)
+    }
+}
+
+/// Keep display names only for live placeholders. Locations, native property
+/// names and AlternateContent coverage always come from the XML being scanned.
+pub(super) fn preserve_placeholder_labels(
+    fields: &mut [TemplateFieldDef],
+    base: &[TemplateFieldDef],
+) {
+    let labels: HashMap<_, _> = base
+        .iter()
+        .filter(|f| f.source_kind == "placeholder" && !f.label.trim().is_empty())
+        .map(|f| (&f.key, &f.label))
+        .collect();
+    for field in fields.iter_mut().filter(|f| f.source_kind == "placeholder") {
+        if let Some(label) = labels.get(&field.key) {
+            field.label.clone_from(label);
+        }
+    }
+}
+
 fn is_onedoc_internal_prop(name: &str) -> bool {
     matches!(name, "onedocTemplateId" | "shellHash" | "onedocMetaVersion")
 }
@@ -206,6 +232,24 @@ mod field_tokens;
 use field_tokens::{
     close_alt_scope, handle_fld_char_event, process_native_field_instr, scan_flushed_text,
 };
+
+/// The inventory, editable spans and post-rewrite validation must agree on
+/// exactly which characters form a marker, including mixed-width braces.
+pub(super) fn marker_spans(
+    text: &str,
+) -> impl Iterator<Item = (std::ops::Range<usize>, &str, bool)> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        let (start, inner_start, wide_open) = field_tokens::find_next_brace_open(text, cursor)?;
+        let (inner_end, end, wide_close) = field_tokens::find_next_brace_close(text, inner_start)?;
+        cursor = end;
+        Some((
+            start..end,
+            text[inner_start..inner_end].trim(),
+            wide_open || wide_close,
+        ))
+    })
+}
 
 fn scan_story_xml(xml: &str, part_name: &str, story: ScanStoryKind, reg: &mut ScanRegistry) {
     scan_fragment(xml, part_name, story, reg, &mut Vec::new());

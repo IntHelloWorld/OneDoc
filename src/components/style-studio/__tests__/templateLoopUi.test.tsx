@@ -26,6 +26,11 @@ vi.mock("../../../lib/tauri/studioApi", async (importOriginal) => {
   return {
     ...actual,
     inspectFixedZoneTextView: studioMocks.inspectFixedZoneTextView,
+    openStudioDraftSession: async (req: {templateId: string; expectedShellHash: string}) => ({
+      templateId: req.templateId, templateRevision: "rev-1", shellHash: req.expectedShellHash,
+      sessionId: "library", draftDocKey: "lib", fieldRevision: 0,
+    }),
+    closeStudioDraftSession: async () => true,
   };
 });
 
@@ -521,8 +526,9 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     const cancelSpy = vi.fn(async () => {});
     const initStylesSpy = vi.fn(async () => {});
 
+    entry.templateRevision = "rev-1";
     studioMocks.inspectFixedZoneTextView.mockResolvedValue({
-      targetKind: "library_template",
+      targetKind: "studio_session", sessionId: "library", fieldRevision: 0,
       templateId: entry.id,
       templateName: entry.name,
       templateRevision: "rev-1",
@@ -550,9 +556,17 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
       diagnostics: [],
     });
 
-    const scrollSpy = vi.fn();
-    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.id === "studio-inspector-content") return new DOMRect(0, 100, 300, 500);
+        if (this.dataset.locatedPara === "true") {
+          const offset = this.closest<HTMLElement>('[role="tabpanel"]')!.scrollTop;
+          return new DOMRect(0, 820 - offset, 280, 64);
+        }
+        return originalRect.call(this);
+      },
+    );
 
     const diff: TemplateReloadDiff = {
       sessionId: "sess-studio-1",
@@ -638,10 +652,12 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
       expect(cancelSpy).not.toHaveBeenCalled();
       expect(screen.queryByTestId("fixed-zone-reload-diff-modal")).toBeNull();
       expect(screen.getByTestId("studio-locate-banner").textContent).toContain("{{doc_no}}");
-      await waitFor(() =>
-        expect(screen.getByTestId("fz-located-pill-doc_no")).toBeTruthy()
-      );
-      expect(scrollSpy).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(screen.getByTestId("fz-located-pill-doc_no")).toBeTruthy();
+        // The selector scrolls only the inspector, leaving the PDF and window in place.
+        expect(screen.getByRole("tabpanel").scrollTop).toBe(712);
+        expect(window.scrollY).toBe(0);
+      });
 
       // 2. Banner offers 打开重载校验弹窗 -> reopens modal cleanly with located badge preserved
       const reopenBtn = screen.getByTestId("studio-reopen-reload-diff-btn");
@@ -662,7 +678,7 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
       });
       expect(cancelSpy).toHaveBeenCalledTimes(1);
     } finally {
-      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      layout.mockRestore();
     }
   });
 });

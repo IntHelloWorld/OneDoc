@@ -352,7 +352,17 @@ pub fn extract_and_sanitize_dotx_bytes(
     bytes: &[u8],
     mode: SlotExtractionRequest,
 ) -> Result<SanitizedDotxShell, String> {
-    extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, dotx_zip_limits())
+    let mut shell = extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, dotx_zip_limits())?;
+    // A managed template can supply display labels. A Word source only
+    // contributes its stories, even if it contains OneDoc metadata.
+    if let Some(saved) = shell
+        .existing_meta
+        .as_ref()
+        .and_then(|m| m.fields.as_deref())
+    {
+        super::field_markers::preserve_placeholder_labels(&mut shell.fields, saved);
+    }
+    Ok(shell)
 }
 
 pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(

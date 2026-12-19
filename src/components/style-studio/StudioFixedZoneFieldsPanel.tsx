@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
   UI_BTN_PRIMARY_CLS,
   UI_BTN_SECONDARY_CLS,
 } from "../common/FormControls";
-import type { FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
+import { sourceParagraphs, type FieldOccurrenceLocation } from "./fixedZoneSelectorModel";
 import {
   FixedZoneTextSelector,
   type FixedZoneLocateTarget,
@@ -40,8 +40,8 @@ export interface StudioFixedZoneFieldsPanelProps {
 }
 
 const TARGET_KIND_LABELS: Record<string, string> = {
-  studio_session: "提取草稿会话（未保存前不改写模板库）",
-  library_template: "模板库母版（CAS 版本并发保护）",
+  studio_session: "更改保留在草稿中，保存后生效。",
+  library_template: "模板库（只读）",
   source_file: "源文档提取（只读等待会话）",
   od_readonly: "文档内嵌快照（只读）",
 };
@@ -71,14 +71,15 @@ export function StudioFixedZoneFieldsPanel({
     activeHfScopeFilter,
     globalInventoryOpen,
     setGlobalInventoryOpen,
-    showOwnedLibraryHint,
-    ownedLibraryTemplateName,
+    targetMode,
+    fieldPlan,
     reloadView,
-    applyManualSelection,
+    applyFieldPlan,
     focusTargetParagraph,
     focusHfScope,
   } = fieldsState;
 
+  const [pinnedKey, setPinnedKey] = useState<string>();
   const hfScopes: readonly HfSectionScope[] = view?.hfScopes ?? [];
 
   const matchedHfScopes = useMemo(() => {
@@ -108,30 +109,20 @@ export function StudioFixedZoneFieldsPanel({
 
   const scopedParagraphs = useMemo(() => {
     if (!view) return [];
-    if (!activeHfScopeFilter) return view.paragraphs;
+    const original = sourceParagraphs(view);
+    if (!activeHfScopeFilter) return original;
     if (matchedHfScopes.length > 0) {
       const partSet = new Set(matchedHfScopes.map((s) => s.part));
-      return view.paragraphs.filter((p) => partSet.has(p.part));
+      return original.filter((p) => partSet.has(p.part));
     }
     if (hfScopes.length === 0 && activeHfScopeFilter.part) {
-      const partMatches = view.paragraphs.filter((p) => p.part === activeHfScopeFilter.part);
-      if (partMatches.length > 0) return partMatches;
+      return original.filter((p) => p.part === activeHfScopeFilter.part);
     }
-    if (hfScopes.length === 0 && activeHfScopeFilter.zone) {
-      const zoneMatches = view.paragraphs.filter((p) => p.zone === activeHfScopeFilter.zone);
-      if (zoneMatches.length > 0) return zoneMatches;
-    }
-    return view.paragraphs;
+    return [];
   }, [view, activeHfScopeFilter, matchedHfScopes, hfScopes.length]);
 
-  const activeScopeLocked = Boolean(
-    activeHfScope
-      ? activeHfScope.locked
-      : activeHfScopeFilter &&
-          matchedHfScopes.length > 0 &&
-          matchedHfScopes.every((s) => s.locked)
-  );
-  const effectiveCanEdit = Boolean(view?.canEdit && !activeScopeLocked);
+  const activeScopeLocked = matchedHfScopes.length > 0 && matchedHfScopes.every((s) => s.locked);
+  const effectiveCanEdit = Boolean(view?.canEdit && targetMode === "session" && !activeScopeLocked && !loading);
 
   return (
     <div
@@ -142,7 +133,7 @@ export function StudioFixedZoneFieldsPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-[#0F172A]">
-              固定区字段标定
+              固定区填写项
             </div>
             <div className="text-[11px] text-[#64748B]">
               {view
@@ -165,11 +156,11 @@ export function StudioFixedZoneFieldsPanel({
             <button
               type="button"
               data-testid="studio-global-fields-btn"
-              onClick={() => setGlobalInventoryOpen(!globalInventoryOpen)}
+              onClick={() => { setPinnedKey(undefined); setGlobalInventoryOpen(!globalInventoryOpen); }}
               className={`${UI_BTN_GHOST_CLS} !py-1 !px-2 text-[11px] border border-[#CBD5E1] bg-white`}
             >
               <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>全局字段 ({markedCount})</span>
+              <span>{globalInventoryOpen ? "返回段落" : `查看清单 (${markedCount})`}</span>
               <ChevronRight className="w-3 h-3" />
             </button>
             <button
@@ -249,13 +240,6 @@ export function StudioFixedZoneFieldsPanel({
           </div>
         )}
 
-        {showOwnedLibraryHint && view?.canEdit && (
-          <div className="rounded border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-1.5 text-[11px] text-[#0369A1]">
-            当前处于模板库归属模式：改写将直接同步更新母版「
-            {ownedLibraryTemplateName || view.templateId}
-            」，不会生成无主文档分叉副本。
-          </div>
-        )}
       </div>
 
       {view && !view.canEdit && view.readOnlyReason && (
@@ -327,10 +311,10 @@ export function StudioFixedZoneFieldsPanel({
       {view && globalInventoryOpen && (
         <GlobalFieldsInventoryView
           groups={globalFields}
-          highlightedFieldKey={activeTargetHighlight?.fieldKey ?? null}
+          highlightedFieldKey={pinnedKey ?? activeTargetHighlight?.fieldKey ?? null}
           onBackToInspector={() => setGlobalInventoryOpen(false)}
           onJumpToOccurrence={(loc) => {
-            if ((loc.zone === "header" || loc.zone === "footer") && loc.sectionIndex) {
+            if ((loc.zone === "header" || loc.zone === "footer") && loc.sectionIndex !== undefined) {
               focusHfScope({
                 sectionIndex: loc.sectionIndex,
                 part: loc.part,
@@ -343,6 +327,7 @@ export function StudioFixedZoneFieldsPanel({
               part: loc.part,
               paraIndex: loc.paraIndex,
               fieldKey: loc.fieldKey,
+              charStart: loc.charStart,
             });
             onJumpToFieldOccurrence?.(loc);
           }}
@@ -351,6 +336,31 @@ export function StudioFixedZoneFieldsPanel({
 
       {view && !globalInventoryOpen && (
         <>
+          {globalFields.length > 0 && (
+            <div className="max-h-40 space-y-1 overflow-y-auto">
+              {globalFields.map((group) => (
+                <button
+                  key={group.fieldKey}
+                  type="button"
+                  data-testid={`fz-field-pill-${group.fieldKey}`}
+                  className="flex w-full items-center gap-2 rounded-md bg-blue-50 px-2 py-1.5 text-left text-xs text-blue-900 hover:bg-blue-100 cursor-pointer"
+                  onClick={() => { setPinnedKey(group.fieldKey); setGlobalInventoryOpen(true); }}
+                >
+                  <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+                    {group.label && group.label !== group.fieldKey && <strong>{group.label} </strong>}
+                    <code>{`{{${group.fieldKey}}}`}</code>
+                    {group.hasFallbackCoverage !== undefined && (
+                      <span className="block text-[11px]">
+                        {group.hasFallbackCoverage ? "双分支已覆盖" : "Fallback缺失"}
+                      </span>
+                    )}
+                  </span>
+                  <span>{group.occurrenceCount} 处</span>
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              ))}
+            </div>
+          )}
           {hfScopes.length > 0 && (
             <div
               data-testid="fz-hf-scope-tabs"
@@ -465,12 +475,13 @@ export function StudioFixedZoneFieldsPanel({
           <div className="border-t border-[#E2E8F0] pt-3">
             <FixedZoneTextSelector
               paragraphs={scopedParagraphs}
-              globalFields={globalFields}
+              view={view}
+              fieldPlan={fieldPlan}
               activeTargetHighlight={activeTargetHighlight}
               canEdit={effectiveCanEdit}
               applying={applying}
               locatedTarget={locatedTarget}
-              onApplySelection={applyManualSelection}
+              onApplyFieldPlan={applyFieldPlan}
               onSelectFallbackCell={(cell) =>
                 focusTargetParagraph({
                   part: cell.part,
@@ -481,48 +492,18 @@ export function StudioFixedZoneFieldsPanel({
             />
           </div>
 
-          {(view.fields.length > 0 || view.diagnostics.length > 0) && (
-            <div className="border-t border-[#E2E8F0] pt-3 space-y-2">
-              <h4 className="text-xs font-semibold text-[#0F172A]">
-                已识别字段与分支校验 ({view.fields.length})
-              </h4>
-              {view.fields.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {view.fields.map((f) => (
-                    <span
-                      key={f.key}
-                      data-testid={`fz-field-pill-${f.key}`}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#BAE6FD] bg-[#F0F9FF] px-2 py-0.5 text-[11px] text-[#0369A1]"
-                    >
-                      <code className="font-mono font-semibold">
-                        {`{{${f.key}}}`}
-                      </code>
-                      {f.hasFallbackCoverage === true && (
-                        <span className="rounded bg-emerald-100 px-1 text-[10px] text-emerald-800">
-                          双分支已覆盖
-                        </span>
-                      )}
-                      {f.hasFallbackCoverage === false && (
-                        <span className="rounded bg-rose-100 px-1 text-[10px] text-rose-800">
-                          Fallback缺失
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {view.diagnostics.length > 0 && (
-                <div className="space-y-1">
-                  {view.diagnostics.map((d, idx) => (
+          {view.diagnostics.length > 0 && (
+            <div className="border-t border-[#E2E8F0] pt-3">
+              <div className="space-y-1">
+                {view.diagnostics.map((d, idx) => (
                     <div
                       key={`${d.code}-${idx}`}
                       className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900"
                     >
                       [{d.code}] {d.message}
                     </div>
-                  ))}
-                </div>
-              )}
+                ))}
+              </div>
             </div>
           )}
         </>

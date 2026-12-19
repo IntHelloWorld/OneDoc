@@ -5,6 +5,8 @@ import type {
   AttachExemplarAlignmentReport,
   DocxBodyStructureReport,
   OpenStudioDraftSessionRequest,
+  OpenStudioLibrarySessionRequest,
+  StudioLibrarySessionInfo,
   RenderStudioDraftPdfRequest,
   RenderStudioDraftPdfResult,
   StudioDraftSessionInfo,
@@ -42,6 +44,7 @@ function cleanRenderStudioDraftRequest(
   const clean: RenderStudioDraftPdfRequest = {
     sessionId: request.sessionId,
     revision: request.revision,
+    expectedFieldRevision: request.expectedFieldRevision,
     effectiveProfile: request.effectiveProfile,
     doc: request.doc,
   };
@@ -57,11 +60,17 @@ function cleanRenderStudioDraftRequest(
   return clean;
 }
 
-export async function openStudioDraftSession(
-  request: OpenStudioDraftSessionRequest
-): Promise<StudioDraftSessionInfo> {
-  return invoke<StudioDraftSessionInfo>("open_studio_draft_session", {
-    request: cleanOpenSessionRequest(request),
+export function openStudioDraftSession(request: OpenStudioLibrarySessionRequest): Promise<StudioLibrarySessionInfo>;
+export function openStudioDraftSession(request: OpenStudioDraftSessionRequest): Promise<StudioDraftSessionInfo>;
+export function openStudioDraftSession(
+  request: OpenStudioDraftSessionRequest | OpenStudioLibrarySessionRequest
+): Promise<StudioDraftSessionInfo | StudioLibrarySessionInfo> {
+  return invoke<StudioDraftSessionInfo | StudioLibrarySessionInfo>("open_studio_draft_session", {
+    request: "templateId" in request ? {
+      templateId: request.templateId,
+      expectedRevision: request.expectedRevision,
+      expectedShellHash: request.expectedShellHash,
+    } : cleanOpenSessionRequest(request),
   });
 }
 
@@ -105,6 +114,7 @@ function cleanFixedZoneTextViewRequest(
   request: FixedZoneTextViewRequest
 ): FixedZoneTextViewRequest {
   const clean: FixedZoneTextViewRequest = {};
+  if (request.expectedFieldRevision !== undefined) clean.expectedFieldRevision = request.expectedFieldRevision;
   if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
   if (request.sourceFilePath !== undefined) {
     clean.sourceFilePath = request.sourceFilePath;
@@ -128,22 +138,11 @@ function cleanFixedZoneTextViewRequest(
 function cleanApplyFixedZoneFieldRewritesRequest(
   request: ApplyFixedZoneFieldRewritesRequest
 ): ApplyFixedZoneFieldRewritesRequest {
-  const clean: ApplyFixedZoneFieldRewritesRequest = {
-    ops: request.ops,
+  const { sessionId, expectedFieldRevision, zoneSelection, ops, labels } = request;
+  return {
+    sessionId, expectedFieldRevision, ops, labels,
+    ...(zoneSelection !== undefined ? { zoneSelection } : {}),
   };
-  if (request.replay !== undefined) clean.replay = request.replay;
-  if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
-  if (request.sourceFilePath !== undefined) {
-    clean.sourceFilePath = request.sourceFilePath;
-  }
-  if (request.zoneSelection !== undefined) {
-    clean.zoneSelection = request.zoneSelection;
-  }
-  if (request.templateId !== undefined) clean.templateId = request.templateId;
-  if (request.expectedRevision !== undefined) {
-    clean.expectedRevision = request.expectedRevision;
-  }
-  return clean;
 }
 
 export async function inspectFixedZoneTextView(
@@ -169,6 +168,7 @@ function cleanOdtplNetBudgetRequest(
   request: OdtplNetBudgetRequest
 ): OdtplNetBudgetRequest {
   const clean: OdtplNetBudgetRequest = {};
+  if (request.expectedFieldRevision !== undefined) clean.expectedFieldRevision = request.expectedFieldRevision;
   if (request.sessionId !== undefined) clean.sessionId = request.sessionId;
   if (request.sourceFilePath !== undefined) {
     clean.sourceFilePath = request.sourceFilePath;

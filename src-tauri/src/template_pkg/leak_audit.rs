@@ -521,19 +521,7 @@ fn bounded_custom_prop_preview(inner_xml: &str) -> Option<String> {
 }
 
 fn scan_custom_properties(shell: &SanitizedDotxShell) -> Vec<TemplateLeakCustomPropItem> {
-    let mut allowed: HashSet<&str> = HashSet::new();
-    for field in &shell.fields {
-        if matches!(field.source_kind.as_str(), "docproperty" | "placeholder") {
-            let key = field.key.trim();
-            if !key.is_empty() {
-                allowed.insert(key);
-            }
-            let label = field.label.trim();
-            if !label.is_empty() {
-                allowed.insert(label);
-            }
-        }
-    }
+    let allowed = super::doc_props::allowed_field_prop_names(&shell.fields);
     shell
         .doc_props_custom
         .foreign_props

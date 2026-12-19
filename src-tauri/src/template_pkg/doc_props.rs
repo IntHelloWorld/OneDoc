@@ -80,7 +80,7 @@ pub(crate) fn bounded_xml_fragment_preview(inner_xml: &str) -> Option<String> {
     bounded_preview(&collected)
 }
 
-fn allowed_field_prop_names(fields: &[TemplateFieldDef]) -> HashSet<&str> {
+pub(super) fn allowed_field_prop_names(fields: &[TemplateFieldDef]) -> HashSet<&str> {
     let mut allowed = HashSet::new();
     for field in fields {
         if matches!(field.source_kind.as_str(), "docproperty" | "placeholder") {
@@ -89,7 +89,8 @@ fn allowed_field_prop_names(fields: &[TemplateFieldDef]) -> HashSet<&str> {
                 allowed.insert(key);
             }
             let label = field.label.trim();
-            if !label.is_empty() {
+            // A placeholder's editable display name is never a property binding.
+            if field.source_kind == "docproperty" && !label.is_empty() {
                 allowed.insert(label);
             }
         }

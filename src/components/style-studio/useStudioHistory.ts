@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { applyFixedZoneFieldRewrites } from "../../lib/tauri";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { useStudioFieldSessions } from "./useStudioFieldSessions";
+import { activePlan } from "./studioRangeFields";
 import { closeAppWindow, interceptAppWindowClose } from "../../lib/tauri/runtime";
-import type { FixedZoneFieldRewriteOp, StudioZoneSelection } from "../../types/style";
+import type { StudioZoneSelection } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
 import type { SessionMarks } from "./studioRangeFields";
 import type { useStudioZoning } from "./useStudioZoning";
@@ -13,7 +14,7 @@ type Studio = Pick<ReturnType<typeof useStyleStudioDraft>,
   "handleResetToTemplateDefault" | "restoreStyleSnapshot">;
 type Zoning = Pick<ReturnType<typeof useStudioZoning>,
   "snapshot" | "zoneSelection" | "report" | "resetToUnassigned" | "restoreSnapshot">;
-type Fields = Pick<ReturnType<typeof useStudioFixedZoneFields>, "applying" | "reloadView">;
+type Fields = Pick<ReturnType<typeof useStudioFixedZoneFields>, "applying">;
 type Snapshot = {
   style: Studio["styleSnapshot"];
   zoning: Zoning["snapshot"];
@@ -40,21 +41,15 @@ export function useStudioHistory(
   studio: Studio,
   zoning: Zoning,
   fields: Fields,
-  sessionId: string | undefined,
-  onReplay: () => void,
+  wordSessionId: string | undefined,
+  sessions: Pick<ReturnType<typeof useStudioFieldSessions>, "marks" | "setMarks" | "apply" | "library">,
   rangeBusy = false,
 ) {
-  const [fieldEdits, setFieldEdits] = useState<Snapshot["marks"]>();
+  const { marks, setMarks } = sessions;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(identity);
   const replaying = useRef(false);
-  const [fieldIdentity, setFieldIdentity] = useState(identity);
-  if (fieldIdentity !== identity) {
-    setFieldIdentity(identity);
-    setFieldEdits(undefined);
-  }
-  const marks = fieldIdentity === identity ? fieldEdits : undefined;
   const current: Snapshot = {
     style: studio.styleSnapshot,
     zoning: zoning.snapshot,
@@ -97,18 +92,6 @@ export function useStudioHistory(
     });
   });
 
-  const append = useCallback((batch: FixedZoneFieldRewriteOp[]) => {
-    const zone = zoning.zoneSelection;
-    if (active.current !== identity || !zone) return;
-    // The native session holds one rewritten shell. A new target starts
-    // from source, while history keeps the prior batches and their own zone.
-    setFieldEdits(prev => ({
-      zone,
-      batches: prev && JSON.stringify(prev.zone) === JSON.stringify(zone)
-        ? [...prev.batches, batch] : [batch],
-    }));
-  }, [identity, zoning.zoneSelection]);
-
   const zoneDirty = timeline.identity === identity && timeline.initialZone !== JSON.stringify(current.zoning);
   const externallyDirty = zoneDirty || marks !== undefined;
   studio.externalDirtyRef.current = externallyDirty;
@@ -127,16 +110,39 @@ export function useStudioHistory(
     const needReplay = target?.marks !== marks;
     setError("");
     if (needReplay) {
-      if (!sessionId) {
+      const libraryId = sessions.library.session?.sessionId;
+      const next = target?.marks;
+      const find = (value: SessionMarks | undefined, id: string) =>
+        value?.sessionId === id ? value : value?.library?.sessionId === id ? value.library : undefined;
+      const ids = new Set([marks?.sessionId, marks?.library?.sessionId, next?.sessionId, next?.library?.sessionId]);
+      if ([...ids].some(id => id && id !== wordSessionId && id !== libraryId)) {
         setError("原会话已结束，请重新打开范文");
         return;
       }
       replaying.current = true;
       setBusy(true);
       try {
-        await applyFixedZoneFieldRewrites({
-          sessionId, zoneSelection: target?.marks?.zone, ops: [], replay: target?.marks?.batches ?? [],
-        });
+        // A reset can retire edits in both the attached source and the saved shell.
+        // Restore the library first so a disk conflict never clears the Word draft.
+        const saved = libraryId ? find(marks, libraryId) : undefined;
+        const desired = libraryId ? find(next, libraryId) : undefined;
+        let appliedRevision: number | undefined;
+        if (libraryId && desired !== saved) {
+          const result = await sessions.apply(libraryId, undefined, activePlan(desired));
+          appliedRevision = result.fieldRevision;
+        }
+        if (active.current !== identity) return;
+        if (wordSessionId && find(marks, wordSessionId) !== find(next, wordSessionId)) {
+          const word = find(next, wordSessionId);
+          try {
+            await sessions.apply(wordSessionId, word?.zone ?? target?.zone, activePlan(word));
+          } catch (err) {
+            if (libraryId && appliedRevision !== undefined && active.current === identity) {
+              await sessions.apply(libraryId, undefined, activePlan(saved), appliedRevision);
+            }
+            throw err;
+          }
+        }
         if (active.current !== identity) return;
       } catch (err) {
         if (active.current === identity) setError(String(err));
@@ -145,8 +151,7 @@ export function useStudioHistory(
         replaying.current = false;
         setBusy(false);
       }
-      setFieldEdits(target?.marks);
-      onReplay();
+      setMarks(target?.marks);
     }
     if (target) {
       studio.restoreStyleSnapshot(target.style);
@@ -165,9 +170,6 @@ export function useStudioHistory(
     } else {
       studio.handleResetToTemplateDefault();
       zoning.resetToUnassigned();
-    }
-    if (needReplay && target?.zone && JSON.stringify(target.zone) === JSON.stringify(current.zone)) {
-      void fields.reloadView();
     }
   }
 
@@ -192,11 +194,7 @@ export function useStudioHistory(
   });
 
   return {
-    append, busy: busy || rangeBusy, dirty, error, canUndo, canRedo, marks,
-    onRebased: (value: SessionMarks | undefined) => {
-      setFieldEdits(value);
-      onReplay();
-    },
+    busy: busy || rangeBusy, dirty, error, canUndo, canRedo, marks,
     undo: () => void restore("undo"),
     redo: () => void restore("redo"),
     reset: () => void restore("reset"),

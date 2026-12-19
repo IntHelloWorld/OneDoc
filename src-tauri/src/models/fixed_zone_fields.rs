@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    DocxHeaderFooterPart, DotxTemplateEntry, StudioZoneSelection, TemplateFieldDef,
-    TemplateFieldDiagnostic, TemplateHeaderFooterLockInfo,
+    DocxHeaderFooterPart, StudioZoneSelection, TemplateFieldDef, TemplateFieldDiagnostic,
+    TemplateHeaderFooterLockInfo,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +80,10 @@ pub struct FixedZoneParaItem {
     pub text: String,
     pub in_table_cell: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insertable_cell: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_para_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_child_idx: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_block_id: Option<String>,
@@ -108,6 +112,10 @@ pub struct FixedZoneParaItem {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FixedZoneTextView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_paragraphs: Option<Vec<FixedZoneParaItem>>,
     pub target_kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -132,8 +140,10 @@ pub struct FixedZoneTextView {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FixedZoneTextViewRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,11 +160,33 @@ pub struct FixedZoneTextViewRequest {
     pub expected_revision: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum FixedZoneFieldAction {
+    Mark,
+    InsertCell,
+    Rename,
+    Replace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FixedZoneFieldLabel {
+    pub field_key: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FixedZoneFieldRewriteOp {
     pub part: String,
     pub para_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<FixedZoneFieldAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_child_idx: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_text: Option<String>,
     pub char_start: usize,
     pub char_end: usize,
     pub occurrence_index: usize,
@@ -163,21 +195,14 @@ pub struct FixedZoneFieldRewriteOp {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApplyFixedZoneFieldRewritesRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_file_path: Option<String>,
+    pub session_id: String,
+    pub expected_field_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_selection: Option<StudioZoneSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub template_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_revision: Option<String>,
     pub ops: Vec<FixedZoneFieldRewriteOp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replay: Option<Vec<Vec<FixedZoneFieldRewriteOp>>>,
+    pub labels: Vec<FixedZoneFieldLabel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +233,4 @@ pub struct FixedZoneFieldRewriteReport {
     pub fields: Vec<TemplateFieldDef>,
     pub diagnostics: Vec<TemplateFieldDiagnostic>,
     pub view: FixedZoneTextView,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_entry: Option<DotxTemplateEntry>,
 }

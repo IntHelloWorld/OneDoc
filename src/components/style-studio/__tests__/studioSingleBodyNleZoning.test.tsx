@@ -360,7 +360,7 @@ function makeNleReport(): DocxBodyStructureReport {
 function makeSessionInfo(): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "nle-sess-1",
+    fieldRevision: 0, sessionId: "nle-sess-1",
     sourceFilePath: "C:\\ws\\exemplar.docx",
     sourceRenderPath: "C:\\ws\\exemplar.docx",
     sourceDocKey: "src:nle-1",
@@ -443,7 +443,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeNleReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockResolvedValue({
-      sessionId: "nle-sess-1",
+      fieldRevision: 0, sessionId: "nle-sess-1",
       revision: 1,
       docKey: "od:nle-draft-1",
       ok: true,
@@ -546,7 +546,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     let resolveDelayedRender!: (v: unknown) => void;
     tauriMocks.renderStudioDraftPdf
       .mockImplementationOnce(async req => ({
-        sessionId: req.sessionId,
+        fieldRevision: req.expectedFieldRevision, sessionId: req.sessionId,
         revision: req.revision,
         docKey: "od:nle-draft-1",
         ok: true,
@@ -634,7 +634,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
     await act(async () => {
       await new Promise((r) => setTimeout(r, 260));
       resolveDelayedRender?.({
-        sessionId: "nle-sess-1",
+        fieldRevision: 0, sessionId: "nle-sess-1",
         revision: tauriMocks.renderStudioDraftPdf.mock.calls.at(-1)?.[0].revision,
         docKey: "od:nle-draft-1",
         ok: true,

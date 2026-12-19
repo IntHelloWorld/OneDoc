@@ -71,8 +71,10 @@ pub struct TemplateHeaderFooterLockInfo {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateLeakAuditRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,8 +129,10 @@ pub struct SharedStyleSplitInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioTemplateSaveRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,8 +336,10 @@ pub struct StudioTemplateSaveResult {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OdtplNetBudgetRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

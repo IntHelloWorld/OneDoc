@@ -13,12 +13,10 @@ use crate::docx_compiler::{
     FieldOutputMode, NativeShellCompileOptions, SharedStyleConflictStrategy, TemplateBakeRequest,
 };
 use crate::models::{
-    DocDocument, DotxMetadata, DotxRoleMap, DoubleNumberingReport, StudioZoneSelection,
-    StyleProfile, TemplateSlotMeta,
+    DocDocument, DotxMetadata, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateSlotMeta,
 };
 use crate::template_pkg::{
-    sanitize_source_word_bytes_with_mode, SanitizedDotxShell, SlotExtractionRequest,
-    MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES, MAX_TEMPLATE_SOURCE_ENTRIES,
+    SanitizedDotxShell, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES, MAX_TEMPLATE_SOURCE_ENTRIES,
     MAX_TEMPLATE_SOURCE_ENTRY_BYTES, ONEDOC_META_VERSION,
 };
 
@@ -205,7 +203,7 @@ pub(crate) struct CompiledStudioDraftOutput {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_studio_draft_docx_bytes(
-    source_bytes: &[u8],
+    mut shell: SanitizedDotxShell,
     session_id: &str,
     base_profile: &StyleProfile,
     base_role_map: &DotxRoleMap,
@@ -214,14 +212,7 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     role_map_override: Option<&DotxRoleMap>,
     heading_numbering_mode: Option<&str>,
     doc: &DocDocument,
-    zone_selection: Option<&StudioZoneSelection>,
-    override_shell: Option<SanitizedDotxShell>,
 ) -> Result<CompiledStudioDraftOutput, String> {
-    let slot_req = SlotExtractionRequest::require_zone(zone_selection)?;
-    let mut shell = match override_shell {
-        Some(cached) => cached,
-        None => sanitize_source_word_bytes_with_mode(source_bytes, slot_req)?,
-    };
     let active_role_map = role_map_override.unwrap_or(base_role_map);
 
     let outcome = bake_style_into_shell(

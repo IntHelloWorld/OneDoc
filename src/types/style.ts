@@ -458,6 +458,7 @@ export interface TemplateLeakDocPropItem {
 }
 
 export interface TemplateLeakAuditRequest {
+  expectedFieldRevision?: number;
   sessionId?: string;
   templateId?: string;
   sourceOdPath?: string;
@@ -492,6 +493,7 @@ export interface SharedStyleSplitInfo {
 }
 
 export interface StudioTemplateSaveRequest {
+  expectedFieldRevision?: number;
   baseProfile?: StyleProfile;
   templateId?: string;
   expectedRevision?: string;
@@ -560,6 +562,8 @@ export interface FixedZoneExistingToken {
 }
 
 export interface FixedZoneParaItem {
+  insertableCell?: boolean;
+  canonicalParaIndex?: number;
   sourceChildIdx?: number;
   part: string;
   zone: "prefix" | "suffix" | "header" | "footer";
@@ -581,6 +585,8 @@ export interface FixedZoneParaItem {
 }
 
 export interface FixedZoneTextView {
+  fieldRevision?: number;
+  sourceParagraphs?: FixedZoneParaItem[];
   targetKind: string;
   sessionId?: string;
   templateId?: string;
@@ -597,6 +603,7 @@ export interface FixedZoneTextView {
 }
 
 export interface FixedZoneTextViewRequest {
+  expectedFieldRevision?: number;
   sessionId?: string;
   sourceFilePath?: string;
   zoneSelection?: StudioZoneSelection;
@@ -607,6 +614,9 @@ export interface FixedZoneTextViewRequest {
 }
 
 export interface FixedZoneFieldRewriteOp {
+  action?: "mark" | "insertCell" | "rename" | "replace";
+  replacementText?: string;
+  sourceChildIdx?: number;
   part: string;
   paraIndex: number;
   charStart: number;
@@ -616,14 +626,22 @@ export interface FixedZoneFieldRewriteOp {
   fieldKey: string;
 }
 
-export interface ApplyFixedZoneFieldRewritesRequest {
-  sessionId?: string;
-  sourceFilePath?: string;
-  zoneSelection?: StudioZoneSelection;
-  templateId?: string;
-  expectedRevision?: string;
+export interface FixedZoneFieldLabel {
+  fieldKey: string;
+  label: string;
+}
+
+export interface StudioFieldPlan {
+  /** Local inactive positions. Never part of the submitted projection. */
+  reservedKeys?: readonly string[];
   ops: FixedZoneFieldRewriteOp[];
-  replay?: FixedZoneFieldRewriteOp[][];
+  labels: FixedZoneFieldLabel[];
+}
+
+export interface ApplyFixedZoneFieldRewritesRequest extends Pick<StudioFieldPlan, "ops" | "labels"> {
+  sessionId: string;
+  expectedFieldRevision: number;
+  zoneSelection?: StudioZoneSelection;
 }
 
 export interface FixedZoneAppliedRewriteItem {
@@ -646,12 +664,12 @@ export interface FixedZoneFieldRewriteReport {
   fields: TemplateFieldDef[];
   diagnostics: TemplateFieldDiagnostic[];
   view: FixedZoneTextView;
-  updatedEntry?: DotxTemplateEntry;
 }
 
 export type OdtplNetBudgetStatus = "ok" | "warning" | "exceeded";
 
 export interface OdtplNetBudgetRequest {
+  expectedFieldRevision?: number;
   sessionId?: string;
   sourceFilePath?: string;
   templateId?: string;

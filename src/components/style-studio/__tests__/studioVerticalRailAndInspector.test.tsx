@@ -155,7 +155,7 @@ function makeRichReport(): DocxBodyStructureReport {
 function makeFixedZoneView(): FixedZoneTextView {
   return {
     targetKind: "session",
-    sessionId: "studio-sess-e10",
+    fieldRevision: 0, sessionId: "studio-sess-e10",
     canEdit: true,
     paragraphs: [
       {
@@ -176,7 +176,7 @@ function makeFixedZoneView(): FixedZoneTextView {
 function makeSessionInfo(): StudioDraftSessionInfo {
   const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "studio-sess-e10",
+    fieldRevision: 0, sessionId: "studio-sess-e10",
     sourceFilePath: "C:\\ws\\source.docx",
     sourceRenderPath: "C:\\sessions\\studio-1\\normalized-source.docx",
     sourceDocKey: "src:e10",
@@ -231,7 +231,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeRichReport());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeSessionInfo());
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId, revision: req.revision, docKey: "od:e10", ok: true, cached: false, durationMs: 8,
+      fieldRevision: req.expectedFieldRevision, sessionId: req.sessionId, revision: req.revision, docKey: "od:e10", ok: true, cached: false, durationMs: 8,
       pdfPath: `C:\\ws\\draft-${req.revision}.pdf`, engine: "word", isTruthGrade: true, pages: 2, warnings: [],
     }));
     tauriMocks.auditDotxTemplateLeak.mockResolvedValue({

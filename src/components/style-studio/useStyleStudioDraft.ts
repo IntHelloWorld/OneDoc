@@ -794,7 +794,6 @@ export function useStyleStudioDraft() {
     handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
     handleLeakAuditProceed, requestSwitch, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
     ...actions,
-    refreshLibraryFields: actions.refreshDotxLibrary,
     refreshDotxLibrary: handleRefreshLibraryEntry,
   };
 }

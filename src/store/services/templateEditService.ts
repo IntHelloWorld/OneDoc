@@ -427,7 +427,8 @@ export function createTemplateEditActions(
 
     auditStudioTemplateLeak: async (request) => {
       const hasDiskOrLibraryTarget = Boolean(
-        request.templateId?.trim() ||
+        request.sessionId?.trim() ||
+          request.templateId?.trim() ||
           request.sourceOdPath?.trim() ||
           request.sourceFilePath?.trim()
       );

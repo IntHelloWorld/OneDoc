@@ -13,6 +13,9 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+#[path = "field_transactions_tests.rs"]
+mod field_transactions_tests;
+
 fn select(
     para: &crate::models::FixedZoneParaItem,
     text: &str,
@@ -33,6 +36,9 @@ fn select(
         occurrence_index: nth,
         expected_selected_text: text.to_string(),
         field_key: key.to_string(),
+        action: None,
+        source_child_idx: None,
+        replacement_text: None,
     }
 }
 
@@ -116,7 +122,7 @@ fn rewrites_cross_run_blank_preserving_first_rpr_and_bookmarks() {
         .get("candidates")
         .is_none());
     let op = select(&view.paragraphs[0], "____", 0, "party_a");
-    let out = apply_field_rewrites_to_shell(&shell, &[op]).expect("rewrite succeeds");
+    let out = apply_field_rewrites_to_shell(&shell, &[op], &[]).expect("rewrite succeeds");
 
     assert_ne!(out.shell_hash, old_hash);
     assert!(out
@@ -158,7 +164,7 @@ fn disambiguates_duplicate_blanks_by_occurrence_and_rejects_mismatch() {
     .expect("view");
 
     let second = select(&view.paragraphs[0], "____", 1, "party_b");
-    let out = apply_field_rewrites_to_shell(&shell, std::slice::from_ref(&second))
+    let out = apply_field_rewrites_to_shell(&shell, std::slice::from_ref(&second), &[])
         .expect("rewrite second instance only");
 
     let after_view = build_fixed_zone_text_view(
@@ -188,7 +194,11 @@ fn disambiguates_duplicate_blanks_by_occurrence_and_rejects_mismatch() {
             occurrence_index: 0,
             expected_selected_text: "____".to_string(),
             field_key: "party_b".to_string(),
+            action: None,
+            source_child_idx: None,
+            replacement_text: None,
         }],
+        &[],
     )
     .expect_err("mismatched occurrence should fail");
     assert!(err.contains("不一致"));
@@ -218,7 +228,7 @@ fn detects_and_blocks_protected_spans_barriers_and_table_boundaries() {
     // Explicit selections inside a simple field or hyperlink must be rejected.
     for text in ["【作者】", "____"] {
         let op = select(&view.paragraphs[0], text, 0, "locked");
-        let err = apply_field_rewrites_to_shell(&shell, &[op]).expect_err("locked text");
+        let err = apply_field_rewrites_to_shell(&shell, &[op], &[]).expect_err("locked text");
         assert!(err.contains("受保护"), "{err}");
     }
 
@@ -237,7 +247,11 @@ fn detects_and_blocks_protected_spans_barriers_and_table_boundaries() {
             occurrence_index: 0,
             expected_selected_text: "前缀\t____".to_string(),
             field_key: "bad_cross_tab".to_string(),
+            action: None,
+            source_child_idx: None,
+            replacement_text: None,
         }],
+        &[],
     )
     .expect_err("cross-barrier rewrite rejected");
     assert!(err.contains("受保护") || err.contains("非文本屏障"));
@@ -291,7 +305,7 @@ fn syncs_paired_alternate_content_choice_and_fallback_transactionally() {
     assert_eq!(choice.para_index, 1);
     assert_eq!(choice.paired_para_index, Some(2));
     let op = select(choice, "____", 0, "doc_no");
-    let out = apply_field_rewrites_to_shell(&shell, &[op])
+    let out = apply_field_rewrites_to_shell(&shell, &[op], &[])
         .expect("paired AlternateContent rewrite succeeds");
 
     let rewritten_hdr = out
@@ -347,6 +361,7 @@ fn rolls_back_whole_transaction_on_unpaired_alternate_content() {
             select(prefix, "【日期】", 0, "date"),
             select(alt, "____", 0, "doc_no"),
         ],
+        &[],
     )
     .expect_err("must abort on unpaired AlternateContent");
     assert!(err.contains("[ALT_CONTENT_UNPAIRED]"), "err was: {err}");
@@ -368,7 +383,7 @@ fn leaves_unmarked_text_unassigned_and_rejects_reserved_keys() {
         .is_none());
     for bad_key in ["body", "甲方", "1num", ""] {
         let op = select(&view.paragraphs[0], "20__年__月__日", 0, bad_key);
-        let res = apply_field_rewrites_to_shell(&shell, &[op]);
+        let res = apply_field_rewrites_to_shell(&shell, &[op], &[]);
         assert!(res.is_err(), "key `{bad_key}` must be rejected");
     }
 }
@@ -546,12 +561,13 @@ fn e11_t04_header_footer_lock_blocks_complex_hf_parts_and_allows_unlocked_parts(
         .iter()
         .find(|p| p.part == "word/footer2.xml")
         .unwrap();
-    let err = apply_field_rewrites_to_shell(&shell, &[select(locked, "____", 0, "hdr_field")])
+    let err = apply_field_rewrites_to_shell(&shell, &[select(locked, "____", 0, "hdr_field")], &[])
         .expect_err("locked header write must fail");
     assert!(err.contains("[HEADER_FOOTER_LOCKED]"), "err: {err}");
 
-    let ok = apply_field_rewrites_to_shell(&shell, &[select(unlocked, "____", 0, "ftr_field")])
-        .expect("unlocked footer with PAGE field must succeed");
+    let ok =
+        apply_field_rewrites_to_shell(&shell, &[select(unlocked, "____", 0, "ftr_field")], &[])
+            .expect("unlocked footer with PAGE field must succeed");
     assert!(ok.new_shell.footers["word/footer2.xml"].contains("{{ftr_field}}"));
 }
 
@@ -589,8 +605,9 @@ fn e11_t04_real_word_wrapped_alt_content_textbox_stays_unlocked_and_rewrites_bot
         .iter()
         .find(|p| p.alt_branch == Some(FixedZoneAltBranch::Choice))
         .unwrap();
-    let out = apply_field_rewrites_to_shell(&shell, &[select(choice, "____", 0, "doc_serial")])
-        .expect("paired wrapped AlternateContent textbox rewrite must succeed");
+    let out =
+        apply_field_rewrites_to_shell(&shell, &[select(choice, "____", 0, "doc_serial")], &[])
+            .expect("paired wrapped AlternateContent textbox rewrite must succeed");
     assert_eq!(
         out.new_shell.headers["word/header1.xml"]
             .matches("{{doc_serial}}")
@@ -646,7 +663,7 @@ fn e11_t04_alt_content_wrapping_non_txbx_drawing_or_pic_still_locks_header() {
             .iter()
             .find(|p| p.part == part && p.text.contains("____"))
             .unwrap();
-        let err = apply_field_rewrites_to_shell(&shell, &[select(para, "____", 0, "locked")])
+        let err = apply_field_rewrites_to_shell(&shell, &[select(para, "____", 0, "locked")], &[])
             .unwrap_err();
         assert!(err.contains("[HEADER_FOOTER_LOCKED]"), "{err}");
     }

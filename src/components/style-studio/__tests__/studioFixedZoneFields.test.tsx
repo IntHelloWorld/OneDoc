@@ -180,7 +180,7 @@ function makeSessionView(override?: Partial<FixedZoneTextView>): FixedZoneTextVi
   return {
     targetKind: "studio_session",
     sessionId: "sess-fields-ui",
-    shellHash: "hash-v1",
+    fieldRevision: 0, shellHash: "hash-v1",
     canEdit: true,
     paragraphs: [
       {
@@ -227,7 +227,7 @@ function makeSessionView(override?: Partial<FixedZoneTextView>): FixedZoneTextVi
 
 function makeFakeSessionInfo(profile: StyleProfile): StudioDraftSessionInfo {
   return {
-    sessionId: "sess-fields-ui",
+    fieldRevision: 0, sessionId: "sess-fields-ui",
     sourceFilePath: "C:/tmp/source.docx",
     sourceRenderPath: "C:/tmp/source.docx",
     sourceDocKey: "studio-src:sess-fields-ui",
@@ -331,7 +331,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeFakeStructure());
     tauriMocks.openStudioDraftSession.mockResolvedValue(makeFakeSessionInfo(prof));
     tauriMocks.renderStudioDraftPdf.mockImplementation(async (req) => ({
-      sessionId: req.sessionId,
+      fieldRevision: req.expectedFieldRevision, sessionId: req.sessionId,
       revision: req.revision,
       superseded: false,
       docKey: "studio-draft:sess-fields-ui",
@@ -347,7 +347,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
 
     const initialView = makeSessionView();
     const rewrittenView = makeSessionView({
-      shellHash: "hash-v2",
+      fieldRevision: 1, sourceParagraphs: initialView.paragraphs, shellHash: "hash-v2",
       paragraphs: [
         {
           part: "prefix",
@@ -441,7 +441,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     await waitFor(() =>
       expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledWith(
         expect.objectContaining({
-          sessionId: "sess-fields-ui",
+          sessionId: "sess-fields-ui", expectedFieldRevision: 0, labels: [],
           ops: [
             expect.objectContaining({
               part: "prefix",
@@ -461,6 +461,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     await waitFor(() => expect(tauriMocks.renderStudioDraftPdf).toHaveBeenCalledTimes(1));
 
     const first = tauriMocks.renderStudioDraftPdf.mock.calls[0][0];
+    expect(first.expectedFieldRevision).toBe(1);
     expect(first.doc.blocks.map((b: { type: string }) => b.type)).toEqual(["paragraph"]);
     expect(first.doc.blocks[0].runs).toEqual([{ text: "" }]);
     const pane = screen.getByTestId("studio-compare-right-draft");
@@ -501,7 +502,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     fireEvent.click(screen.getByTestId("studio-more-leak-audit"));
     await waitFor(() =>
       expect(tauriMocks.auditDotxTemplateLeak).toHaveBeenCalledWith(
-        expect.objectContaining({ sessionId: "sess-fields-ui" })
+        expect.objectContaining({ sessionId: "sess-fields-ui", expectedFieldRevision: 1 })
       )
     );
 
@@ -544,7 +545,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
         ]}
         canEdit={true}
         applying={false}
-        onApplySelection={onApplySelection}
+        view={makeSessionView()} fieldPlan={{ ops: [], labels: [] }} onApplyFieldPlan={onApplySelection}
       />
     );
 
@@ -572,7 +573,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     fireEvent.click(screen.getByTestId("fz-manual-apply-btn"));
 
     await waitFor(() =>
-      expect(onApplySelection).toHaveBeenCalledWith([
+      expect(onApplySelection).toHaveBeenCalledWith({ labels: [], ops: [
         {
           part: "prefix",
           paraIndex: 0,
@@ -582,7 +583,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
           expectedSelectedText: "____",
           fieldKey: "party_b",
         },
-      ])
+      ] })
     );
 
     // Cross-paragraph drag must show warning and never submit
@@ -601,7 +602,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     expect(onApplySelection).toHaveBeenCalledTimes(1);
   });
 
-  it("recovers from [ALT_CONTENT_UNPAIRED] with Word escape hatch and refreshes library on edit_library", async () => {
+  it("recovers from [ALT_CONTENT_UNPAIRED] with Word escape hatch and stages library edits without writing or refreshing disk", async () => {
     const prof = makeDraftProfile("tpl-lib-owned", "正式通知模板");
     const entry: DotxTemplateEntry = {
       id: "tpl-lib-owned",
@@ -623,6 +624,10 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
       warnings: [],
     };
     tauriMocks.listDotxTemplates.mockResolvedValue([entry]);
+    tauriMocks.openStudioDraftSession.mockResolvedValue({
+      templateId: entry.id, templateRevision: entry.templateRevision, shellHash: entry.shellHash,
+      draftDocKey: "studio-draft:sess-fields-ui", fieldRevision: 0, sessionId: "sess-fields-ui",
+    });
     tauriMocks.exportDotxEditCopy.mockResolvedValue({
       editCopyPath: "C:/tmp/edit-copy.docx",
       baseShellHash: "hash-lib-1",
@@ -631,8 +636,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     });
     tauriMocks.inspectFixedZoneTextView.mockResolvedValue(
       makeSessionView({
-        targetKind: "library_template",
-        sessionId: undefined,
+        targetKind: "studio_session",
         templateId: "tpl-lib-owned",
         templateRevision: "rev-lib-1",
       })
@@ -644,18 +648,18 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
         )
       )
       .mockResolvedValueOnce({
-        targetKind: "library_template",
+        targetKind: "studio_session",
         templateId: "tpl-lib-owned",
         rewrittenCount: 1,
         appliedItems: [],
         shellHash: "hash-lib-2",
-        templateRevision: "rev-lib-2",
+        templateRevision: "rev-lib-1",
         fields: [],
         diagnostics: [],
         view: makeSessionView({
-          targetKind: "library_template",
+          fieldRevision: 1, targetKind: "studio_session",
           templateId: "tpl-lib-owned",
-          templateRevision: "rev-lib-2",
+          templateRevision: "rev-lib-1",
         }),
       });
 
@@ -679,9 +683,14 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     await waitFor(() =>
       expect(tauriMocks.applyFixedZoneFieldRewrites).toHaveBeenCalledTimes(2)
     );
-    await waitFor(() =>
-      expect(tauriMocks.listDotxTemplates).toHaveBeenCalled()
-    );
+    expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith({
+      templateId: entry.id, expectedRevision: entry.templateRevision, expectedShellHash: entry.shellHash,
+    });
+    const sent = tauriMocks.applyFixedZoneFieldRewrites.mock.calls.at(-1)![0];
+    expect(sent).toMatchObject({ sessionId: "sess-fields-ui", expectedFieldRevision: 0 });
+    expect(sent).not.toHaveProperty("templateId");
+    expect(tauriMocks.listDotxTemplates).not.toHaveBeenCalled();
+    expect(useAppStore.getState().dotxTemplates[0]).toEqual(entry);
   });
 
   it("enforces U3 Option A read-only guidance in tune_active_doc without library ownership and keeps PDF Canvas decoupled", async () => {

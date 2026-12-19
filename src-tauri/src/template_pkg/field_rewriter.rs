@@ -1,20 +1,22 @@
-use super::field_markers::{is_valid_ascii_field_key, scan_template_fields};
-use super::fixed_zone_para::{
-    build_para_record, count_non_overlapping_before, InternalParaRecord, ParaSegment,
-};
+use super::field_markers::scan_template_fields;
+use super::fixed_zone_para::{build_para_record, InternalParaRecord, ParaSegment};
 use super::fixed_zone_view::merge_field_diagnostics;
 use super::fixed_zone_walk::{collect_story_para_records, walk_or_rewrite_story, WalkCtx};
 use super::sanitizer::SanitizedDotxShell;
 use super::shell_hash::compute_shell_hash;
 use crate::common::xml::{
-    emit_raw_seq_item, emit_unmatched_text_segment, escape_xml_text, flatten_text_atoms,
-    TextAtomSpan, XmlRunSeqItem,
+    emit_raw_seq_item, emit_unmatched_text_segment, escape_xml_text, extract_first_rpr_and_text,
+    flatten_text_atoms, TextAtomSpan, XmlRunSeqItem,
 };
 use crate::models::{
-    FixedZoneAltPairingStatus, FixedZoneAppliedRewriteItem, FixedZoneFieldRewriteOp,
-    TemplateFieldDef, TemplateFieldDiagnostic,
+    FixedZoneAltPairingStatus, FixedZoneAppliedRewriteItem, FixedZoneFieldAction,
+    FixedZoneFieldLabel, FixedZoneFieldRewriteOp, TemplateFieldDef, TemplateFieldDiagnostic,
 };
 use std::collections::{HashMap, HashSet};
+
+#[path = "field_validation.rs"]
+mod field_validation;
+use field_validation::{apply_labels, validate_op_in_record, validate_operation};
 
 #[derive(Debug)]
 pub struct ShellFieldRewriteOutcome {
@@ -34,10 +36,8 @@ struct PlannedSpanRewrite {
     expected_text: String,
     field_key: String,
     token: String,
-    is_auto_paired: bool,
     paired_alt_branch_synced: bool,
     paired_para_index: Option<usize>,
-    touched_alt: bool,
 }
 
 struct ByteRewrite<'a> {
@@ -58,14 +58,6 @@ fn zone_for_part<'a>(shell: &'a SanitizedDotxShell, part: &str) -> Option<(&'sta
         }
         _ => None,
     }
-}
-
-fn slice_chars(text: &str, start: usize, end: usize) -> Option<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if start >= end || end > chars.len() {
-        return None;
-    }
-    Some(chars[start..end].iter().collect())
 }
 
 fn char_to_byte_idx(s: &str, char_idx: usize) -> Option<usize> {
@@ -94,99 +86,14 @@ fn char_range_to_byte_range(
     Ok((b_start, b_end))
 }
 
-fn validate_op_in_record(
-    rec: &InternalParaRecord,
-    char_start: usize,
-    char_end: usize,
-    expected_selected_text: &str,
-    expected_occurrence: Option<usize>,
-) -> Result<(), String> {
-    let Some(actual_text) = slice_chars(&rec.text, char_start, char_end) else {
-        return Err(format!(
-            "段落 #{} 选区 [{char_start}..{char_end}) 超出文本范围",
-            rec.para_index + 1
-        ));
-    };
-    if actual_text != expected_selected_text {
-        return Err(format!(
-            "段落 #{} 选区内容已变化（期望「{}」，实际「{}」），请刷新后重试",
-            rec.para_index + 1,
-            expected_selected_text,
-            actual_text
-        ));
-    }
-    if let Some(occ) = expected_occurrence {
-        let actual_occ =
-            count_non_overlapping_before(&rec.text, expected_selected_text, char_start);
-        if actual_occ != occ {
-            return Err(format!(
-                "段落 #{} 重复空白第 {} 处与当前第 {} 处不一致，请重新选择或刷新列表",
-                rec.para_index + 1,
-                occ + 1,
-                actual_occ + 1
-            ));
-        }
-    }
-
-    if let Some(lock) = rec
-        .locked_spans
-        .iter()
-        .find(|s| s.char_start < char_end && s.char_end > char_start)
-    {
-        return Err(format!(
-            "选区包含受保护的{}（{}），不支持跨区自动改写，请仅选择纯文本范围或使用「在 Word 中微调固定区」",
-            lock.label, lock.kind
-        ));
-    }
-
-    for tok in &rec.existing_tokens {
-        if tok.char_start < char_end
-            && tok.char_end > char_start
-            && !(char_start <= tok.char_start && char_end >= tok.char_end)
-        {
-            return Err(format!(
-                "选区不能截断已有字段占位符 {}，请完整选中占位符或仅选择空白文本",
-                tok.raw_token
-            ));
-        }
-    }
-
-    let in_single_slice = rec.segments.iter().any(|seg| match seg {
-        ParaSegment::EditableSlice {
-            char_start: sl_s,
-            char_end: sl_e,
-            ..
-        } => *sl_s <= char_start && char_end <= *sl_e,
-        _ => false,
-    });
-    if !in_single_slice {
-        return Err(
-            "选区跨越了非文本屏障或受保护结构（域/超链接/换行/表格边界），不支持自动改写，请使用「在 Word 中微调固定区」".to_string(),
-        );
-    }
-    Ok(())
-}
-
 fn plan_rewrites(
     shell: &SanitizedDotxShell,
     ops: &[FixedZoneFieldRewriteOp],
 ) -> Result<(Vec<PlannedSpanRewrite>, HashSet<String>), String> {
-    if ops.is_empty() {
-        return Err("至少需要提供一条固定区字段改写请求".to_string());
-    }
-
     let hf_lock = super::hf_sections::inspect_hf_field_rewrite_lock_detailed(shell);
     let mut records_by_part: HashMap<String, Vec<InternalParaRecord>> = HashMap::new();
     for op in ops {
-        if !is_valid_ascii_field_key(&op.field_key) || op.field_key == "body" {
-            return Err(format!(
-                "字段键 `{}` 不合法：仅允许 [A-Za-z][A-Za-z0-9_.-]* 且不能使用保留键 `body`",
-                op.field_key
-            ));
-        }
-        if op.char_start >= op.char_end || op.expected_selected_text.is_empty() {
-            return Err("字段改写选区为空或字符范围无效".to_string());
-        }
+        validate_operation(op)?;
         if !records_by_part.contains_key(&op.part) {
             let Some((zone, xml)) = zone_for_part(shell, &op.part) else {
                 return Err(format!("固定区中不存在部件 `{}`", op.part));
@@ -206,22 +113,12 @@ fn plan_rewrites(
             return Err(format!(
                 "未在 `{}` 中找到段落 #{}",
                 op.part,
-                op.para_index + 1
+                op.para_index.saturating_add(1)
             ));
         };
 
-        validate_op_in_record(
-            rec,
-            op.char_start,
-            op.char_end,
-            &op.expected_selected_text,
-            Some(op.occurrence_index),
-        )?;
-
-        let mut paired_peers: Vec<usize> = Vec::new();
-        let mut touched_alt = false;
+        validate_op_in_record(rec, op)?;
         if !rec.alt_path.is_empty() {
-            touched_alt = true;
             if rec.alt_pairing_status != Some(FixedZoneAltPairingStatus::Paired)
                 || rec.paired_para_indices.is_empty()
             {
@@ -240,20 +137,15 @@ fn plan_rewrites(
                             .to_string(),
                     );
                 };
-                if let Err(reason) = validate_op_in_record(
-                    peer_rec,
-                    op.char_start,
-                    op.char_end,
-                    &op.expected_selected_text,
-                    None,
-                ) {
+                if let Err(reason) = validate_op_in_record(peer_rec, op) {
                     return Err(format!(
                         "[ALT_CONTENT_UNPAIRED] AlternateContent 对等分支校验失败（{reason}），已回滚本次修改，请使用「在 Word 中微调固定区」"
                     ));
                 }
-                paired_peers.push(peer_idx);
             }
-            alt_keys_touched.insert(op.field_key.clone());
+            if op.action != Some(FixedZoneFieldAction::Replace) {
+                alt_keys_touched.insert(op.field_key.clone());
+            }
         }
 
         if let Some(reasons) = hf_lock.part_reasons.get(&op.part) {
@@ -264,62 +156,41 @@ fn plan_rewrites(
             ));
         }
 
-        let token = format!("{{{{{}}}}}", op.field_key);
-        let primary_key = (op.part.clone(), op.para_index, op.char_start, op.char_end);
-        if let Some(existing) = planned_by_loc.get_mut(&primary_key) {
-            if existing.field_key != op.field_key {
-                return Err(format!(
-                    "[ALT_CONTENT_UNPAIRED] 同一位置不能同时指定冲突字段键 `{}` 与 `{}`",
-                    existing.field_key, op.field_key
-                ));
+        let token = op
+            .replacement_text
+            .clone()
+            .unwrap_or_else(|| format!("{{{{{}}}}}", op.field_key));
+        for para_index in
+            std::iter::once(op.para_index).chain(rec.paired_para_indices.iter().copied())
+        {
+            let key = (op.part.clone(), para_index, op.char_start, op.char_end);
+            if planned_by_loc.contains_key(&key) {
+                return Err(if rec.alt_path.is_empty() {
+                    "同一原文位置只能执行一次改写，请核对重复选区".into()
+                } else {
+                    "[ALT_CONTENT_UNPAIRED] 同一组 Choice/Fallback 已联动改写，请只选择其中一个分支"
+                        .into()
+                });
             }
-            existing.is_auto_paired = false;
-        } else {
+            let peer = if para_index == op.para_index {
+                rec.paired_para_indices.first().copied()
+            } else {
+                Some(op.para_index)
+            };
             planned_by_loc.insert(
-                primary_key,
+                key,
                 PlannedSpanRewrite {
                     part: op.part.clone(),
-                    para_index: op.para_index,
+                    para_index,
                     char_start: op.char_start,
                     char_end: op.char_end,
                     expected_text: op.expected_selected_text.clone(),
                     field_key: op.field_key.clone(),
                     token: token.clone(),
-                    is_auto_paired: false,
-                    paired_alt_branch_synced: !paired_peers.is_empty(),
-                    paired_para_index: paired_peers.first().copied(),
-                    touched_alt,
+                    paired_alt_branch_synced: peer.is_some(),
+                    paired_para_index: peer,
                 },
             );
-        }
-
-        for peer_idx in paired_peers {
-            let peer_key = (op.part.clone(), peer_idx, op.char_start, op.char_end);
-            if let Some(existing) = planned_by_loc.get(&peer_key) {
-                if existing.field_key != op.field_key {
-                    return Err(format!(
-                        "[ALT_CONTENT_UNPAIRED] 配对 AlternateContent 分支不能指定冲突字段键 `{}` 与 `{}`，请使用「在 Word 中微调固定区」",
-                        existing.field_key, op.field_key
-                    ));
-                }
-            } else {
-                planned_by_loc.insert(
-                    peer_key,
-                    PlannedSpanRewrite {
-                        part: op.part.clone(),
-                        para_index: peer_idx,
-                        char_start: op.char_start,
-                        char_end: op.char_end,
-                        expected_text: op.expected_selected_text.clone(),
-                        field_key: op.field_key.clone(),
-                        token: token.clone(),
-                        is_auto_paired: true,
-                        paired_alt_branch_synced: true,
-                        paired_para_index: Some(op.para_index),
-                        touched_alt: true,
-                    },
-                );
-            }
         }
     }
 
@@ -379,6 +250,7 @@ fn emit_rewritten_editable_slice(
         });
     }
 
+    field_validation::validate_marker_boundaries(&combined, &byte_rws)?;
     let mut emitted = vec![false; byte_rws.len()];
     for (idx, item) in items.iter().enumerate() {
         let cur_byte = item_byte_pos[idx];
@@ -433,7 +305,7 @@ fn emit_rewritten_editable_slice(
                         continue;
                     }
                     if !emitted[rw_idx] {
-                        out.push_str("<w:r>");
+                        out.push_str(r_open);
                         if let Some(rp) = rpr {
                             out.push_str(rp);
                         }
@@ -522,15 +394,36 @@ fn rewrite_story_xml(
         by_para.entry(rw.para_index).or_default().push(rw);
     }
     let mut ctx = WalkCtx::new(part, zone);
-    walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items| {
-        let para_rws = by_para.get(&para_idx).map(Vec::as_slice).unwrap_or(&[]);
-        rewrite_para_items(walk, para_idx, items, para_rws)
-    })
+    let output = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items, original| {
+        let para_rws = by_para.remove(&para_idx).unwrap_or_default();
+        // Keep untouched XML verbatim unless a nested text box changed.
+        if let Some(inner) = original {
+            if para_rws.is_empty() {
+                return Ok(inner.to_string());
+            }
+            if let [insert] = para_rws.as_slice() {
+                if insert.char_start == insert.char_end {
+                    let (style, _) = extract_first_rpr_and_text(inner);
+                    return Ok(format!(
+                        r#"{inner}<w:r>{}<w:t xml:space="preserve">{}</w:t></w:r>"#,
+                        style.as_deref().unwrap_or(""),
+                        escape_xml_text(&insert.token)
+                    ));
+                }
+            }
+        }
+        rewrite_para_items(walk, para_idx, items, &para_rws)
+    })?;
+    if !by_para.is_empty() {
+        return Err("未完整改写所选段落，已回滚本次修改".into());
+    }
+    Ok(output)
 }
 
 pub fn apply_field_rewrites_to_shell(
     shell: &SanitizedDotxShell,
     ops: &[FixedZoneFieldRewriteOp],
+    labels: &[FixedZoneFieldLabel],
 ) -> Result<ShellFieldRewriteOutcome, String> {
     let (planned, alt_keys_touched) = plan_rewrites(shell, ops)?;
     let mut by_part: HashMap<&str, Vec<&PlannedSpanRewrite>> = HashMap::new();
@@ -558,33 +451,26 @@ pub fn apply_field_rewrites_to_shell(
         }
     }
 
-    let (scanned_fields, scanned_diags) = scan_template_fields(
+    let (mut scanned_fields, scanned_diags) = scan_template_fields(
         &new_shell.prefix_xml,
         &new_shell.suffix_xml,
         &new_shell.headers,
         &new_shell.footers,
     );
 
-    if !alt_keys_touched.is_empty() {
-        for key in &alt_keys_touched {
-            let covered = scanned_fields
-                .iter()
-                .find(|f| &f.key == key)
-                .is_some_and(|f| f.has_fallback_coverage == Some(true));
-            let has_alt_warn = scanned_diags.iter().any(|d| {
-                d.code == "unsupported_alt_branch"
-                    && d.raw_token
-                        .as_deref()
-                        .is_some_and(|tok| tok.contains(key.as_str()))
-            });
-            if !covered || has_alt_warn {
-                return Err(format!(
+    for key in &alt_keys_touched {
+        let covered = scanned_fields
+            .iter()
+            .find(|f| &f.key == key)
+            .is_some_and(|f| f.has_fallback_coverage == Some(true));
+        if !covered {
+            return Err(format!(
                     "[ALT_CONTENT_UNPAIRED] 改写字段 `{key}` 后 AlternateContent Choice/Fallback 未通过双分支对等校验，已回滚本次修改，请使用「在 Word 中微调固定区」"
                 ));
-            }
         }
     }
 
+    apply_labels(&mut scanned_fields, &shell.fields, labels)?;
     let merged_diags = merge_field_diagnostics(&new_shell.diagnostics, scanned_diags);
     new_shell.fields = scanned_fields.clone();
     new_shell.diagnostics = merged_diags.clone();
@@ -600,7 +486,6 @@ pub fn apply_field_rewrites_to_shell(
 
     let applied_items = planned
         .into_iter()
-        .filter(|rw| !rw.is_auto_paired || rw.touched_alt)
         .map(|rw| FixedZoneAppliedRewriteItem {
             part: rw.part,
             para_index: rw.para_index,

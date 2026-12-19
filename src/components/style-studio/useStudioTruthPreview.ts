@@ -13,7 +13,7 @@ import {
   cancelRender,
   getRenderEngines,
   isTauriRuntime,
-  renderDocxPdf,
+  renderDocxPdf, renderStudioDraftPdf,
   subscribeRenderProgress,
 } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
@@ -23,7 +23,9 @@ import type {
   RenderEnginePreference,
   RenderEnginesStatus,
 } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
+import type { StudioLibrarySessionInfo } from "../../types/studioCompare";
+import { nextPreviewRequest } from "./studioPreviewRender";
+import type { DotxRoleMap, StyleProfile } from "../../types/style";
 import type { PdfJsSurfaceHandle, PdfZoomMode } from "../pdf/PdfJsSurface";
 
 import { useStudioPdfFrame } from "./useStudioPdfFrame";
@@ -46,9 +48,7 @@ export const HTML_APPROX_BANNER =
   "HTML 近似预览（未启用本机 Word/WPS/LibreOffice 引擎）：仅供参考，最终排版以 Word 导出为准";
 
 const STUDIO_DOC_KEY = "studio-preview";
-// A standalone hook and the after pane can take turns owning the same docKey.
-// Keep their cancellation and progress IDs distinct, even across remounts.
-let nextStudioRequest = 0;
+
 const MIN_APPROX_ZOOM = 0.5;
 const MAX_APPROX_ZOOM = 1.5;
 
@@ -65,6 +65,9 @@ export interface TruthPreviewArtifact {
 export interface UseStudioTruthPreviewParams {
   previewDoc: DocDocument;
   effectiveDraft: StyleProfile;
+  librarySession?: StudioLibrarySessionInfo;
+  fieldRevision?: number;
+  roleMap?: DotxRoleMap;
   nativeTemplateId?: string;
   nativeShellHash?: string;
   odPath?: string | null;
@@ -108,6 +111,7 @@ function clampApproxZoom(value: number): number {
  */
 export function useStudioTruthPreview({
   previewDoc,
+  librarySession, fieldRevision = 0, roleMap,
   effectiveDraft,
   nativeTemplateId,
   nativeShellHash,
@@ -130,7 +134,7 @@ export function useStudioTruthPreview({
   );
 
   const truthCacheKey = JSON.stringify([
-    targetCacheKey, variant, nativeTemplateId, nativeShellHash, headingNumberingMode,
+    librarySession?.sessionId, fieldRevision, targetCacheKey, variant, nativeTemplateId, nativeShellHash, headingNumberingMode,
     odPath, workspacePath, renderEnginePreference,
   ]);
   const renderGenRef = useRef(0);
@@ -236,9 +240,13 @@ export function useStudioTruthPreview({
         if (!current()) return;
         setEnginesStatus(status);
         requirePreviewEngine(status, renderEnginePreference);
-        const requestId = ++nextStudioRequest;
+        const requestId = nextPreviewRequest();
         activeRequestIdRef.current = requestId;
-        const result = await renderDocxPdf({
+        const result = librarySession ? await renderStudioDraftPdf({
+          sessionId: librarySession.sessionId, revision: requestId, expectedFieldRevision: fieldRevision,
+          doc: previewDoc, effectiveProfile: effectiveDraft, roleMap, headingNumberingMode,
+          ...(renderEnginePreference !== "auto" ? { engine: renderEnginePreference } : {}),
+        }) : await renderDocxPdf({
           docKey,
           requestId,
           doc: previewDoc,
@@ -253,7 +261,9 @@ export function useStudioTruthPreview({
           ...(renderEnginePreference !== "auto" ? { engine: renderEnginePreference } : {}),
         });
         if (!current()) return;
-        if (result.requestId !== undefined && result.requestId !== requestId) {
+        if ("revision" in result
+          ? result.revision !== requestId || result.sessionId !== librarySession?.sessionId || result.fieldRevision !== fieldRevision
+          : result.requestId !== undefined && result.requestId !== requestId) {
           throw new Error("返回的预览请求已失效，请重新更新预览");
         }
         const { engine, pages, pdfPath } = requirePreviewPdf(result, renderEnginePreference);
@@ -273,7 +283,7 @@ export function useStudioTruthPreview({
       } catch (err) {
         if (!current()) return;
         const message = previewError(err);
-        if (hasPdf) {
+        if (hasPdf || librarySession) {
           setTruthError(message);
           return;
         }

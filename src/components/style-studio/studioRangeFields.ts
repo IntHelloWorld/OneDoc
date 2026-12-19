@@ -3,15 +3,59 @@ import type {
   FixedZoneParaItem,
   FixedZoneTextView,
   StudioZoneSelection,
+  StudioFieldPlan,
   TemplateFieldDef,
 } from "../../types/style";
 
 import type { DocxBodyStructureReport } from "../../types/studioCompare";
 
-type Batch = FixedZoneFieldRewriteOp[];
-export interface SessionMarks {
-  zone: StudioZoneSelection;
-  batches: Batch[];
+interface Suspended {
+  op: FixedZoneFieldRewriteOp;
+  story: string;
+  position: number;
+  count: number;
+  paragraph: FixedZoneParaItem;
+}
+
+export interface SessionMarks extends StudioFieldPlan {
+  sessionId: string;
+  zone?: StudioZoneSelection;
+  suspended?: Suspended[];
+  inactiveLabels?: StudioFieldPlan["labels"];
+  library?: SessionMarks;
+  inactiveWord?: SessionMarks;
+}
+
+// With the reference unassigned, the installed template is the active
+// destination. Only React retains the inactive Word plan, never its output.
+export function returnToLibrary(value: SessionMarks, sessionId: string): SessionMarks | undefined {
+  if (!value.suspended?.length && !value.inactiveLabels?.length) return value.library;
+  return {
+    ...(value.library ?? { sessionId, ops: [], labels: [] }),
+    inactiveWord: { ...value, library: undefined },
+  };
+}
+
+export function reservedFieldKeys(marks?: SessionMarks) {
+  return [...new Set([
+    ...(marks?.suspended?.map(item => item.op.fieldKey) ?? []),
+    ...(marks?.inactiveLabels?.map(item => item.fieldKey) ?? []),
+  ])];
+}
+
+// A shared label stays active until the last visible occurrence is removed.
+// Keep it with any suspended peers so a verified restoration can reuse it.
+export function labelsAfterEdit(marks: SessionMarks | undefined, plan: StudioFieldPlan) {
+  if (!marks) return;
+  const reserved = new Set(reservedFieldKeys(marks));
+  const active = new Set(plan.labels.map(label => label.fieldKey));
+  return [...marks.labels, ...(marks.inactiveLabels ?? [])].filter(
+    label => reserved.has(label.fieldKey) && !active.has(label.fieldKey),
+  );
+}
+
+export function activePlan(marks?: SessionMarks): StudioFieldPlan {
+  return { ops: marks?.ops ?? [], labels: marks?.labels ?? [] };
 }
 
 interface ParagraphAddress {
@@ -51,50 +95,78 @@ function remainsFixed(index: number, next: StudioZoneSelection | undefined) {
 
 export interface RangeFieldPlan {
   removed: string[];
-  retained: Batch[];
+  locations: string[];
+  restored: string[];
+  next: SessionMarks;
 }
 
-// A paragraph index is relative to the extracted prefix/suffix, not the
-// original document. Only the immutable source child and the ordinal inside
-// it survive a boundary move. Never match repeated text or table labels.
+function addressOf(item: Suspended) {
+  const { op, paragraph } = item;
+  const child = paragraph.sourceChildIdx;
+  const part = child === undefined ? op.part : "原文第 " + (child + 1) + " 项";
+  const cell = paragraph.rowIndex !== undefined && paragraph.colIndex !== undefined
+    ? "，第 " + (paragraph.rowIndex + 1) + " 行，第 " + (paragraph.colIndex + 1) + " 列" : "";
+  return op.fieldKey + " · " + part + cell + "，段落 " + (item.position + 1);
+}
+
+// Position is the ordinal within one immutable body child or story. Never
+// search for text matches in other rows. Suspended positions stay local.
 export function planRangeFields(
   marks: SessionMarks,
-  current: FixedZoneTextView,
+  current: FixedZoneTextView | undefined,
   next: StudioZoneSelection | undefined,
   destination: FixedZoneTextView | undefined,
 ): RangeFieldPlan {
-  const before = indexParagraphs(current.paragraphs);
-  const after = indexParagraphs(destination?.paragraphs ?? []);
+  const before = indexParagraphs(current?.sourceParagraphs ?? current?.paragraphs ?? []);
+  const after = indexParagraphs(destination?.sourceParagraphs ?? destination?.paragraphs ?? []);
   const removed = new Set<string>();
-  const retained: Batch[] = [];
-  for (const batch of marks.batches) {
-    const moved: Batch = [];
-    for (const op of batch) {
-      const old = before.addresses.get(JSON.stringify([op.part, op.paraIndex]));
-      if (!old) {
-        throw Error("无法确认填写项「" + op.fieldKey + "」的原文位置，请撤销标记后再调整范围。");
-      }
-      const child = old.paragraph.sourceChildIdx;
-      if (!destination || (child !== undefined && !remainsFixed(child, next))) {
+  const locations: string[] = [];
+  const restored: string[] = [];
+  const ops: FixedZoneFieldRewriteOp[] = [];
+  const suspended: Suspended[] = [];
+  function project(item: Suspended, inactive: boolean) {
+    const { op, story, position, count, paragraph } = item;
+    const child = paragraph.sourceChildIdx;
+    const group = after.stories.get(story);
+    if (!destination || (child !== undefined ? !remainsFixed(child, next) : !group)) {
+      suspended.push(item);
+      if (!inactive) {
         removed.add(op.fieldKey);
-        continue;
+        locations.push(addressOf(item));
       }
-      const group = after.stories.get(old.story);
-      if (!group && child === undefined) {
-        // Section pruning can legitimately remove an entire header/footer story.
-        removed.add(op.fieldKey);
-        continue;
-      }
-      const target = group?.[old.position];
-      if (!target || group?.length !== before.stories.get(old.story)?.length ||
-          !sameCell(old.paragraph, target)) {
-        throw Error("填写项「" + op.fieldKey + "」的位置无法核实，已保留原范围。");
-      }
-      moved.push({ ...op, part: target.part, paraIndex: target.paraIndex });
+      return;
     }
-    if (moved.length) retained.push(moved);
+    const target = group?.[position];
+    if (!target || group?.length !== count || !sameCell(paragraph, target) ||
+        paragraph.text !== target.text || paragraph.insertableCell !== target.insertableCell) {
+      throw Error("填写项「" + op.fieldKey + "」的位置无法核实，已保留原范围。");
+    }
+    if (inactive) restored.push(addressOf(item));
+    ops.push({ ...op, part: target.part, paraIndex: target.paraIndex });
   }
-  return { removed: [...removed], retained };
+  for (const op of marks.ops) {
+    const old = before.addresses.get(JSON.stringify([op.part, op.paraIndex]));
+    if (!old || (op.sourceChildIdx !== undefined && op.sourceChildIdx !== old.paragraph.sourceChildIdx)) {
+      throw Error("无法确认填写项「" + op.fieldKey + "」的原文位置，请撤销标记后再调整范围。");
+    }
+    project({ op, ...old, count: before.stories.get(old.story)!.length }, false);
+  }
+  for (const item of marks.suspended ?? []) project(item, true);
+  const keys = new Set(ops.filter(op => op.action !== "replace").map(op => op.fieldKey));
+  for (const p of destination?.sourceParagraphs ?? destination?.paragraphs ?? []) {
+    for (const token of p.existingTokens) {
+      if (!ops.some(op => op.part === p.part && op.paraIndex === (p.canonicalParaIndex ?? p.paraIndex)
+        && op.charStart === token.charStart && op.charEnd === token.charEnd)) keys.add(token.fieldKey);
+    }
+  }
+  const all = [...marks.labels, ...(marks.inactiveLabels ?? [])];
+  const labels = all.filter(label => keys.has(label.fieldKey));
+  const inactiveLabels = all.filter(label => !keys.has(label.fieldKey));
+  for (const label of marks.labels) if (!keys.has(label.fieldKey)) removed.add(label.fieldKey);
+  return {
+    removed: [...removed], locations, restored,
+    next: { sessionId: marks.sessionId, zone: next, ops, labels, suspended, inactiveLabels, library: marks.library },
+  };
 }
 
 export function needsStoryCheck(

@@ -34,6 +34,7 @@ export interface FieldOccurrenceLocation {
 
 export interface GlobalFieldInventoryGroup {
   fieldKey: string;
+  label?: string;
   occurrenceCount: number;
   locations: FieldOccurrenceLocation[];
   hasFallbackCoverage?: boolean;
@@ -74,6 +75,37 @@ export const ZONE_LABELS: Record<string, string> = {
 
 export function paraKeyOf(part: string, paraIndex: number): string {
   return `${part}::${paraIndex}`;
+}
+
+/** A paired Word shape can have Choice and Fallback paragraphs for one occurrence. */
+export function primaryParagraph(para: FixedZoneParaItem): boolean {
+  if (para.canonicalParaIndex !== undefined) return para.canonicalParaIndex === para.paraIndex;
+  return !(para.altPairingStatus === "paired" && para.altBranch === "fallback" && para.pairedParaIndex !== undefined);
+}
+
+export function sourceParagraphs(view: FixedZoneTextView) {
+  return (view.sourceParagraphs ?? view.paragraphs).filter(primaryParagraph);
+}
+
+export function fieldLockReason(para: FixedZoneParaItem, view: FixedZoneTextView): string | undefined {
+  if (!view.canEdit) return view.readOnlyReason || "当前固定区只读。";
+  if (para.altPairingStatus === "unpaired") {
+    return para.altBlockedReason || "Word 的两个显示分支不一致，请在 Word 中微调固定区。";
+  }
+  if (para.zone !== "header" && para.zone !== "footer") return;
+  const locked = view.hfScopes?.find(scope => scope.part === para.part && scope.locked);
+  const lock = view.headerFooterLock;
+  if (locked || (lock?.locked && (!lock.lockedParts.length || lock.lockedParts.includes(para.part)))) {
+    return (locked?.lockReasons ?? lock?.reasons)?.join("，") || "本页眉页脚已锁定。";
+  }
+}
+
+export function linkedScopeText(view: FixedZoneTextView, para: FixedZoneParaItem) {
+  const scopes = view.hfScopes?.filter(s => s.part === para.part) ?? [];
+  const shared = [...new Set(scopes.flatMap(scope => [scope.sectionIndex, ...scope.syncSectionIndices]))].sort((a, b) => a - b);
+  if (!shared.length) return;
+  const kinds = [...new Set(scopes.map(s => ({ default: "常规页", first: "首页", even: "偶数页" })[s.headerFooterKind]))];
+  return `${kinds.join("、")}　${shared.length > 1 ? "修改将同步第 " : "第 "}${shared.join("、")} 节`;
 }
 
 export function buildParaSegments(
@@ -124,9 +156,6 @@ export function buildParaSegments(
     const m = markers[i];
     if (m.end <= cursor) continue;
     const clampedStart = Math.max(cursor, m.start);
-    if (clampedStart > m.start && m.priority > 1) {
-      continue;
-    }
     if (clampedStart > cursor) {
       out.push({
         key: `lit-${cursor}-${clampedStart}`,
@@ -204,6 +233,7 @@ export function buildGlobalFieldsInventory(
   const map = new Map<string, FieldOccurrenceLocation[]>();
 
   for (const para of view.paragraphs) {
+    if (!primaryParagraph(para)) continue;
     const locLabel = formatParaLocationLabel(para, view.hfScopes);
     const matchingScopes =
       para.zone === "header" || para.zone === "footer"
@@ -223,7 +253,7 @@ export function buildGlobalFieldsInventory(
         anchorBlockId: para.anchorBlockId,
         sectionIndex: secIdx,
         locationLabel: locLabel,
-        snippet: para.text.trim().slice(0, 48),
+        snippet: Array.from(para.text).slice(Math.max(0, tok.charStart - 14), tok.charEnd + 14).join(""),
       });
       map.set(tok.fieldKey, list);
     }
@@ -237,6 +267,7 @@ export function buildGlobalFieldsInventory(
 
   return Array.from(map.entries()).map(([fieldKey, locations]) => ({
     fieldKey,
+    label: fieldMetaByKey.get(fieldKey)?.label,
     occurrenceCount: locations.length,
     locations,
     hasFallbackCoverage: fieldMetaByKey.get(fieldKey)?.hasFallbackCoverage,
@@ -281,7 +312,8 @@ export function resolvePaneATargetAnchor(
     return { kind: "hf", zone: meta.zoneHint, sectionIndex: scope.sectionIndex, scope };
   }
 
-  const matchedParas = (view?.paragraphs ?? []).filter(
+  const paragraphs = view ? sourceParagraphs(view) : [];
+  const matchedParas = paragraphs.filter(
     (p) => p.anchorBlockId === anchorId
   );
   if (matchedParas.length > 0) {
@@ -289,8 +321,8 @@ export function resolvePaneATargetAnchor(
       (p) => p.anchorConfidence === "table_fallback" && p.tableId
     );
     if (tableFallbackPara?.tableId) {
-      const cellParas = (view?.paragraphs ?? []).filter(
-        (p) => p.tableId === tableFallbackPara.tableId
+      const cellParas = paragraphs.filter(
+        (p) => p.part === tableFallbackPara.part && p.tableId === tableFallbackPara.tableId
       );
       return {
         kind: "table_fallback",

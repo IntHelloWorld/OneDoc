@@ -16,6 +16,7 @@ export interface FixedZoneReloadDiffModalProps {
   open: boolean;
   diff: TemplateReloadDiff | null;
   locatedKey?: string | null;
+  pendingDraft?: boolean;
   onLocateItem: (item: FixedZoneReloadFieldItem) => void;
   onConfirmReload: (resolutions: Record<string, "override" | "template">) => Promise<void>;
   onCancelReload: () => Promise<void>;
@@ -62,6 +63,7 @@ function buildFallbackReport(diff: TemplateReloadDiff): FixedZoneReloadFieldDiff
 export function FixedZoneReloadDiffModal({
   open,
   diff,
+  pendingDraft = false,
   locatedKey,
   onLocateItem,
   onConfirmReload,
@@ -70,6 +72,9 @@ export function FixedZoneReloadDiffModal({
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const docOverrides = useAppStore((s) => s.docOverrides);
 
+  const [discard, setDiscard] = useState(false);
+  useEffect(() => { setDiscard(false); }, [open, diff, pendingDraft]);
+  const needsDecision = pendingDraft && !discard;
   const [submitting, setSubmitting] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, "override" | "template">>({});
 
@@ -101,7 +106,7 @@ export function FixedZoneReloadDiffModal({
   if (!open || !diff || !report) return null;
 
   const handleConfirm = async () => {
-    if (submitting) return;
+    if (submitting || needsDecision) return;
     setSubmitting(true);
     try {
       await onConfirmReload(resolutions);
@@ -156,6 +161,13 @@ export function FixedZoneReloadDiffModal({
             <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
+        {pendingDraft && (
+          <label className="flex gap-2 items-start mx-5 mt-3 p-3 text-xs bg-amber-50 text-amber-900 rounded-lg">
+            <input type="checkbox" checked={discard} disabled={submitting}
+              onChange={event => setDiscard(event.target.checked)} />
+            确认放弃未保存的填写项、范围和样式，使用外部副本。更换原文后需重新核对填写项位置。
+          </label>
+        )}
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
           <div className="rounded-xl border border-[#CBD5E1]/70 bg-[#F8FAFC] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -255,7 +267,7 @@ export function FixedZoneReloadDiffModal({
             <button
               type="button"
               data-testid="fixed-zone-reload-confirm-btn"
-              disabled={submitting}
+              disabled={submitting || needsDecision}
               onClick={() => void handleConfirm()}
               className={`${UI_BTN_COBALT_CLS} px-4`}
             >

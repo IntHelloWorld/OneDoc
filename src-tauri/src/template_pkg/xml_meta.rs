@@ -158,8 +158,8 @@ fn is_vt_string_inner_xml(inner_xml: &str) -> bool {
     }
 }
 
-/// Retains only custom properties matching a scanned `docproperty`/`placeholder` field (`label` or
-/// `key`), scrubs `<vt:lpwstr>`/`<vt:lpstr>` string values to `<vt:lpwstr></vt:lpwstr>`, and drops
+/// Retains only custom properties matching a scanned key or native property name,
+/// scrubs `<vt:lpwstr>`/`<vt:lpstr>` string values to `<vt:lpwstr></vt:lpwstr>`, and drops
 /// unrelated third-party custom properties during template sanitization.
 pub fn retain_scanned_field_custom_props(
     foreign: &[ForeignCustomProp],
@@ -168,19 +168,7 @@ pub fn retain_scanned_field_custom_props(
     if foreign.is_empty() || fields.is_empty() {
         return Vec::new();
     }
-    let mut allowed = std::collections::HashSet::new();
-    for field in fields {
-        if matches!(field.source_kind.as_str(), "docproperty" | "placeholder") {
-            let key = field.key.trim();
-            let label = field.label.trim();
-            if !key.is_empty() {
-                allowed.insert(key);
-            }
-            if !label.is_empty() {
-                allowed.insert(label);
-            }
-        }
-    }
+    let allowed = super::doc_props::allowed_field_prop_names(fields);
     if allowed.is_empty() {
         return Vec::new();
     }

@@ -19,7 +19,7 @@ const sample: DocDocument = {
   blocks: [{ id: "sample", type: "paragraph", runs: [{ text: "Disposable text" }] }],
 };
 const session: StudioDraftSessionInfo = {
-  sessionId: "sample-session",
+  fieldRevision: 0, sessionId: "sample-session",
   sourceFilePath: "exemplar.docx",
   sourceRenderPath: "snapshot.docx",
   sourceDocKey: "source",
@@ -56,7 +56,7 @@ const ok: RenderDocxPdfResult = {
 const loaded = { loading: false, updating: false, error: null };
 const draft = (revision: number, pages = 6): RenderStudioDraftPdfResult => ({
   ...ok,
-  sessionId: session.sessionId, revision, docKey: session.draftDocKey,
+  fieldRevision: 0, sessionId: session.sessionId, revision, docKey: session.draftDocKey,
   pdfPath: "draft-" + revision + ".pdf", warnings: [], pages,
 });
 
@@ -136,7 +136,7 @@ describe("explicit Studio preview snapshots", () => {
       stale: true, refreshing: false, rightBookmarkIds: ["sample"],
     });
     act(() => result.current.setRightCurrentPage(4));
-    vi.mocked(api.renderStudioDraftPdf).mockResolvedValueOnce(draft(3, 2));
+    vi.mocked(api.renderStudioDraftPdf).mockResolvedValueOnce({ ...draft(3, 2), fieldRevision: 1 });
     await act(async () => result.current.refresh());
     expect(result.current).toMatchObject({ rightPages: 2, rightCurrentPage: 2, stale: false });
   });

@@ -97,7 +97,7 @@ function makeMockSession(
 ): StudioDraftSessionInfo {
   const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
   return {
-    sessionId: "ss-test-1",
+    fieldRevision: 0, sessionId: "ss-test-1",
     sourceFilePath: "C:\\docs\\sample.dotx",
     sourceRenderPath: "C:\\tmp\\studio-sessions\\ss-test-1\\normalized-source.docx",
     sourceDocKey: "studio-src:ss-test-1",
@@ -287,7 +287,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       durationMs: 120,
     });
     const renderDraftSpy = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "ss-test-1",
+      fieldRevision: 0, sessionId: "ss-test-1",
       revision: 1,
       docKey: "studio-draft:ss-test-1",
       ok: true,
@@ -333,7 +333,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     expect(screen.getByTestId("studio-conversion-diag-list").textContent).toContain("合并单元格");
 
     renderDraftSpy.mockResolvedValueOnce({
-      sessionId: "ss-test-1",
+      fieldRevision: 0, sessionId: "ss-test-1",
       revision: 2,
       docKey: "studio-draft:ss-test-1",
       ok: true,
@@ -378,7 +378,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       durationMs: 80,
     });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "ss-test-1",
+      fieldRevision: 0, sessionId: "ss-test-1",
       revision: 1,
       docKey: "studio-draft:ss-test-1",
       ok: true,
@@ -448,7 +448,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     await act(async () => resolveOld(original));
     expect(tauriApi.closeStudioDraftSession).toHaveBeenCalledWith(original.sessionId);
     expect(publish.mock.calls.filter(([value]) => value)).toEqual([[{
-      identity: "current", sourceFilePath: original.sourceFilePath, sourceRenderPath: latest.sourceRenderPath,
+      identity: "current", sessionId: latest.sessionId, sourceFilePath: original.sourceFilePath, sourceRenderPath: latest.sourceRenderPath,
     }]]);
     expect(pdf).toHaveBeenCalledWith(expect.objectContaining({ docxPath: latest.sourceRenderPath }));
     expect(pdf).toHaveBeenCalledTimes(1);
@@ -475,7 +475,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       .spyOn(tauriApi, "renderStudioDraftPdf")
       .mockImplementationOnce(() => stalePromiseA)
       .mockResolvedValueOnce({
-        sessionId: "ss-b",
+        fieldRevision: 0, sessionId: "ss-b",
         revision: 1,
         docKey: "studio-draft:ss-b",
         ok: true,
@@ -506,7 +506,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
 
     await act(async () => {
       resolveStaleDraftA({
-        sessionId: "ss-a",
+        fieldRevision: 0, sessionId: "ss-a",
         revision: 1,
         docKey: "studio-draft:ss-a",
         ok: true,
@@ -539,7 +539,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true, pdfPath: "left-large.pdf", cached: true, engine: "libreOffice", pages: 20, durationMs: 200,
     });
     const draft = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: largeSession.sessionId, revision: 1, docKey: largeSession.draftDocKey,
+      fieldRevision: 0, sessionId: largeSession.sessionId, revision: 1, docKey: largeSession.draftDocKey,
       ok: true, cached: false, durationMs: 180, pdfPath: "right-full.pdf",
       engine: "libreoffice", isTruthGrade: false, pages: 6, warnings: [],
     });
@@ -563,7 +563,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
       ok: true, pdfPath: "left.pdf", cached: true, engine: "word", pages: 4, durationMs: 50,
     });
     const renderSpy = vi.spyOn(tauriApi, "renderStudioDraftPdf").mockImplementation(async req => ({
-      ...req, docKey: "draft", ok: true, cached: false, durationMs: 100,
+      ...req, fieldRevision: req.expectedFieldRevision, docKey: "draft", ok: true, cached: false, durationMs: 100,
       pdfPath: "right.pdf", engine: "word", isTruthGrade: true, pages: 4, warnings: [],
     }));
     const { rerender } = render(<DualCompareHarness sourcePath="sample.docx" unassigned />);
@@ -595,7 +595,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(makeMockSession());
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({ ok: true, pdfPath: "C:\\cache\\left.pdf", cached: true, engine: "word", pages: 4, durationMs: 50 });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "ss-test-1",
+      fieldRevision: 0, sessionId: "ss-test-1",
       revision: 1,
       docKey: "studio-draft:ss-test-1",
       ok: true,
@@ -665,7 +665,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
     vi.spyOn(tauriApi, "openStudioDraftSession").mockResolvedValue(midSession);
     vi.spyOn(tauriApi, "renderDocxPdf").mockResolvedValue({ ok: true, pdfPath: "C:\\cache\\left-mid.pdf", cached: true, engine: "word", pages: 4, durationMs: 2 });
     vi.spyOn(tauriApi, "renderStudioDraftPdf").mockResolvedValue({
-      sessionId: "ss-test-1",
+      fieldRevision: 0, sessionId: "ss-test-1",
       revision: 1,
       docKey: "studio-draft:ss-test-1",
       ok: true,

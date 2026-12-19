@@ -1,3 +1,4 @@
+import { nextPreviewRequest } from "./studioPreviewRender";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   formatExcludedSegmentNotice,
@@ -27,7 +28,7 @@ import type {
   DocxBodyStructureReport,
   RenderStudioDraftPdfResult,
   StudioConversionDiagnostic,
-  StudioDraftSessionInfo,
+  StudioDraftSessionInfo, StudioLibrarySessionInfo,
   StudioZoneSelection,
 } from "../../types/studioCompare";
 import type { PdfJsSurfaceHandle, PdfSurfaceLoadState } from "../pdf/PdfJsSurface";
@@ -43,6 +44,7 @@ import {
 export type CompactAbSide = "source" | "draft";
 
 export interface StudioSourceSnapshot {
+  sessionId: string;
   identity?: string;
   sourceFilePath: string;
   sourceRenderPath: string;
@@ -63,6 +65,7 @@ export interface UseStudioDualCompareParams {
   zoneSelection?: StudioZoneSelection;
   structureReport?: DocxBodyStructureReport | null;
   fixedZoneRevision?: number;
+  librarySession?: StudioLibrarySessionInfo;
   previewDoc: DocDocument;
   variant: StudioPreviewVariant;
   renderBlocked: boolean;
@@ -148,7 +151,7 @@ export function useStudioDualCompare({
   windowWidth,
   zoneSelection,
   structureReport,
-  fixedZoneRevision = 0,
+  fixedZoneRevision = 0, librarySession,
   previewDoc,
   variant,
   renderBlocked,
@@ -195,7 +198,7 @@ export function useStudioDualCompare({
   const sourceRender = useRef<SourceRender | null>(null);
   const revisionSeq = useRef(0);
   const openingRefresh = useRef<((opened: StudioDraftSessionInfo) => void) | null>(null);
-  const unassigned = !zoneSelection;
+  const unassigned = !zoneSelection && !librarySession;
   const signature = useMemo(() => JSON.stringify({
     effectiveDraft,
     previewDoc,
@@ -203,11 +206,11 @@ export function useStudioDualCompare({
     headingNumberingMode,
     renderEnginePreference,
     zoneSelection,
-    fixedZoneRevision,
+    fixedZoneRevision, libraryId: librarySession?.sessionId,
     variant,
   }), [
     effectiveDraft, previewDoc, roleMap, headingNumberingMode, renderEnginePreference,
-    zoneSelection, fixedZoneRevision, variant,
+    zoneSelection, fixedZoneRevision, variant, librarySession?.sessionId,
   ]);
 
   // A can be shared by multiple explicit B requests. Always wait for its
@@ -253,7 +256,7 @@ export function useStudioDualCompare({
   async function dispatch(opened: StudioDraftSessionInfo, requestDraft: boolean) {
     if (activeSession.current !== opened) return;
     const ready = ensureSource(opened);
-    if (!requestDraft || !zoneSelection || renderBlocked) return;
+    if (!requestDraft || unassigned || renderBlocked) return;
     const revision = ++revisionSeq.current;
     const current = () => activeSession.current === opened && revision === revisionSeq.current;
     setRefreshing(true);
@@ -261,9 +264,10 @@ export function useStudioDualCompare({
     try {
       const engine = await ready;
       if (!engine || !current()) return;
+      const sessionId = librarySession?.sessionId ?? opened.sessionId;
+      const renderRevision = librarySession ? nextPreviewRequest() : revision;
       const result = await renderStudioDraftPdf({
-        sessionId: opened.sessionId,
-        revision,
+        sessionId, revision: renderRevision, expectedFieldRevision: fixedZoneRevision,
         doc: previewDoc,
         effectiveProfile: effectiveDraft,
         roleMap,
@@ -272,7 +276,7 @@ export function useStudioDualCompare({
         engine,
       });
       if (!current()) return;
-      if (result.sessionId !== opened.sessionId || result.revision !== revision) {
+      if (result.sessionId !== sessionId || result.revision !== renderRevision || result.fieldRevision !== fixedZoneRevision) {
         throw new Error("预览会话或版本已失效，请重新更新预览");
       }
       const { pages } = requirePreviewPdf(result, engine);
@@ -337,7 +341,7 @@ export function useStudioDualCompare({
       onSourceSnapshot?.({
         identity,
         sourceFilePath: opened.sourceFilePath,
-        sourceRenderPath: opened.sourceRenderPath,
+        sourceRenderPath: opened.sourceRenderPath, sessionId: opened.sessionId,
       });
       setOpeningSession(false);
       if (openingRefresh.current) openingRefresh.current(opened);

@@ -158,13 +158,14 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
     assert!(json.get("slotMeta").is_none());
     assert!(json.get("exemplarStylePool").is_none());
     assert!(studio_mgr
-        .get_shell_for_zone(&session.session_id, None)
+        .with_fields(&session.session_id, 0, |fields| fields.current(None))
         .unwrap_err()
         .contains("STUDIO_ZONE_REQUIRED"));
     let err = studio_mgr
         .render_draft_pdf(
             &render_mgr,
             RenderStudioDraftPdfRequest {
+                expected_field_revision: 0,
                 session_id: session.session_id.clone(),
                 revision: 1,
                 effective_profile: session.profile.clone(),
@@ -211,6 +212,7 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
             sm.render_draft_pdf(
                 &rm,
                 RenderStudioDraftPdfRequest {
+                    expected_field_revision: 0,
                     session_id: sid,
                     revision: rev,
                     effective_profile: style,
@@ -273,6 +275,7 @@ async fn test_studio_session_coalesce_only_never_kills_warm_com_and_rejects_stal
         .render_draft_pdf(
             &render_mgr,
             RenderStudioDraftPdfRequest {
+                expected_field_revision: 0,
                 session_id: session.session_id.clone(),
                 revision: 2,
                 effective_profile: base_style,
@@ -365,7 +368,9 @@ async fn replacing_docx_at_the_same_path_does_not_change_session_coordinates_or_
         excluded_ranges: vec![],
     };
     let (shell, retained) = manager
-        .get_shell_for_zone(&session.session_id, Some(&selection))
+        .with_fields(&session.session_id, 0, |fields| {
+            Ok((fields.current(Some(&selection))?, (*fields.bytes).clone()))
+        })
         .unwrap();
     assert_eq!(retained, initial);
     assert!(shell.prefix_xml.contains("Original"));
@@ -454,6 +459,7 @@ async fn test_studio_dotx_content_types_normalized_without_mutating_source_and_s
         .render_draft_pdf(
             &render_mgr,
             RenderStudioDraftPdfRequest {
+                expected_field_revision: 0,
                 session_id: session.session_id.clone(),
                 revision: 1,
                 effective_profile: preset_modern_report(),
@@ -559,6 +565,7 @@ fn test_studio_compare_dto_zero_null_serialization() {
 fn studio_session_rejects_missing_body_and_partial_render_requests() {
     let mut request = serde_json::json!({
         "sessionId": "preview",
+        "expectedFieldRevision":0,
         "revision": 1,
         "effectiveProfile": preset_modern_report(),
         "zoneSelection": {"mode": "styleOnly"}
@@ -658,14 +665,14 @@ async fn test_studio_dynamic_zone_selection_keeps_fixed_zones_and_discards_exemp
         .unwrap();
     assert!(!ch1.is_prefix_fixed);
 
-    let (mut shell, _) = studio_mgr
-        .get_shell_for_zone(&session.session_id, Some(&zone))
-        .unwrap();
-    shell.prefix_xml = shell
-        .prefix_xml
-        .replace("Cover Text", "Cover Text {{client}}");
     studio_mgr
-        .set_rewritten_shell_for_zone(&session.session_id, Some(&zone), shell)
+        .with_fields(&session.session_id, 0, |fields| {
+            let mut shell = fields.current(Some(&zone))?;
+            shell.prefix_xml = shell
+                .prefix_xml
+                .replace("Cover Text", "Cover Text {{client}}");
+            studio_mgr.publish_fields(fields, Some(zone.clone()), Some(shell), true)
+        })
         .unwrap();
 
     let mut specimen = sample_doc("specimen", "ROLE_BODY");
@@ -690,6 +697,7 @@ async fn test_studio_dynamic_zone_selection_keeps_fixed_zones_and_discards_exemp
             .render_draft_pdf(
                 &render_mgr,
                 RenderStudioDraftPdfRequest {
+                    expected_field_revision: 1,
                     session_id: session.session_id.clone(),
                     revision: i as u64 + 1,
                     effective_profile,
@@ -704,6 +712,7 @@ async fn test_studio_dynamic_zone_selection_keeps_fixed_zones_and_discards_exemp
             .await
             .unwrap();
         assert!(res.ok);
+        assert_eq!(res.field_revision, 1);
         let meta = res.slot_meta.as_ref().unwrap();
         assert!(meta.has_prefix);
         assert!(meta.has_suffix);

@@ -27,6 +27,7 @@ pub(crate) struct InternalParaRecord {
     pub(crate) para_index: usize,
     pub(crate) text: String,
     pub(crate) in_table_cell: bool,
+    pub(crate) insertable_cell: bool,
     pub(crate) alt_path: Vec<(String, FixedZoneAltBranch, usize)>,
     pub(crate) locked_spans: Vec<FixedZoneLockedSpan>,
     pub(crate) existing_tokens: Vec<FixedZoneExistingToken>,
@@ -39,6 +40,15 @@ pub(crate) struct InternalParaRecord {
     pub(crate) row_index: Option<usize>,
     pub(crate) col_index: Option<usize>,
     pub(crate) has_nested_tbl: bool,
+}
+
+impl InternalParaRecord {
+    pub(crate) fn canonical_para_index(&self) -> Option<usize> {
+        self.paired_para_indices
+            .iter()
+            .min()
+            .map(|peer| (*peer).min(self.para_index))
+    }
 }
 
 pub(crate) fn is_ppr_element(raw: &str) -> bool {
@@ -209,27 +219,21 @@ fn scan_existing_placeholders_in_slice(
     slice_char_start: usize,
     out: &mut Vec<FixedZoneExistingToken>,
 ) {
-    let mut byte_cursor = 0usize;
-    while let Some(rel_open) = slice_text[byte_cursor..].find("{{") {
-        let open_byte = byte_cursor + rel_open;
-        let inner_byte = open_byte + 2;
-        let Some(rel_close) = slice_text[inner_byte..].find("}}") else {
-            break;
-        };
-        let close_byte = inner_byte + rel_close;
-        let end_byte = close_byte + 2;
-        let inner = slice_text[inner_byte..close_byte].trim();
-        if !inner.is_empty() && inner != "body" {
-            let char_start = slice_char_start + slice_text[..open_byte].chars().count();
-            let char_end = slice_char_start + slice_text[..end_byte].chars().count();
+    let mut cursor = 0;
+    let mut position = slice_char_start;
+    for (span, inner, fullwidth) in super::field_markers::marker_spans(slice_text) {
+        if !fullwidth && !inner.is_empty() && inner != "body" {
+            let char_start = position + slice_text[cursor..span.start].chars().count();
+            let char_end = char_start + slice_text[span.clone()].chars().count();
+            position = char_end;
+            cursor = span.end;
             out.push(FixedZoneExistingToken {
                 char_start,
                 char_end,
-                raw_token: slice_text[open_byte..end_byte].to_string(),
-                field_key: inner.to_string(),
+                raw_token: slice_text[span].to_string(),
+                field_key: super::field_markers::placeholder_key(inner),
             });
         }
-        byte_cursor = end_byte;
     }
 }
 
@@ -534,6 +538,7 @@ pub(crate) fn build_para_record(
         para_index,
         text,
         in_table_cell,
+        insertable_cell: false,
         alt_path: alt_path.to_vec(),
         locked_spans,
         existing_tokens,
@@ -550,7 +555,17 @@ pub(crate) fn build_para_record(
 }
 
 pub(crate) fn is_meaningful_para(rec: &InternalParaRecord) -> bool {
-    !rec.text.trim().is_empty() || !rec.locked_spans.is_empty()
+    // Explicitly replacing the only marker with "" leaves its styled w:t.
+    // Keep that paragraph addressable in the projected inventory and peers.
+    !rec.text.is_empty()
+        || !rec.locked_spans.is_empty()
+        || rec.insertable_cell
+        || rec.segments.iter().any(|segment| {
+            matches!(segment,
+                ParaSegment::EditableSlice { items, .. }
+                if items.iter().any(|item| matches!(item, XmlRunSeqItem::TextAtom { .. }))
+            )
+        })
 }
 
 pub(crate) fn count_non_overlapping_before(
