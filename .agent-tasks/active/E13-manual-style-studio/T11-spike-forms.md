@@ -34,10 +34,11 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 - **Modified / Uncommitted** — Private evidence under `.agent-acceptance/2026-12-19-E13-T11/`. No changes to the source or exported documents.
 - **Last Green Command** — `npm run verify` passed. The original reference was stable.
 - **Blocker** — First difference on page 7 and one extra page. Complete T37–T43 and repeat the Word and reuse gates.
-- **Next First Action** — Start with the isolated no-fill header test in T37. Repeat T11 from an unmodified source after the repairs.
+- **Next First Action** — Finish publication of T37 and preserve its controls. Begin T38 with the first heading and rerun T11 after all repairs.
 - **Decisions** — Keep T12 pending. Preserve the verified fixed forms and address the editable body independently.
 
 ## 进度日志（追加写）
 
 - `2026-12-18` — Added technical report acceptance with focused checks for form fields and complex tables.
 - `2026-12-19` — Blocked on first technical report run. Split T37–T43.
+- `2026-12-19` — T37 passed its focused checks locally. The no-fill technical diagnostic still has 15 pages against 14 and first differs on page 7. It uses different table settings from the first run. Do not attribute the entire change in pixel count to T37.

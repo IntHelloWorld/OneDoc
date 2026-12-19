@@ -20,7 +20,7 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 - **Modified / Uncommitted** — `-`
 - **Last Green Command** — `-`
 - **Blocker** — `-`
-- **Next First Action** — Reproduce the T11 observation with a portable example.
+- **Next First Action** — Use a synthetic heading with two upright characters and an italic suffix containing digits. Check direct formatting in Word and plain text in contents, search and numbering.
 - **Decisions** — Preserve the full original comparison and the separate changed-document check.
 
 ## 进度日志（追加写）
