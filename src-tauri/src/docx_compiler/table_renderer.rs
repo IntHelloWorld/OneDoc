@@ -215,6 +215,7 @@ pub(super) fn emit_table_block(
     header_runs: Option<&[Vec<TextRun>]>,
     row_runs: Option<&[Vec<Vec<TextRun>>]>,
     grid: Option<&TableGrid>,
+    followed_by_text: bool,
     mode_emit: &EmissionMode,
 ) -> Result<(), String> {
     let expanded = grid
@@ -591,6 +592,13 @@ pub(super) fn emit_table_block(
         start_el(w, "w:pPr", &[])?;
         if layout.is_some_and(|l| l.compact_after == Some(true)) {
             write_compact_spacing(w)?;
+            // Even one twip can shift the following baseline in Word. Hide only
+            // the empty mark, retaining the paragraph for the redline ledger.
+            if followed_by_text {
+                start_el(w, "w:rPr", &[])?;
+                write_empty(w, "w:vanish", &[])?;
+                end_el(w, "w:rPr")?;
+            }
         } else {
             write_empty(
                 w,

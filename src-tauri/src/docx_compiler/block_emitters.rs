@@ -18,6 +18,7 @@ pub(super) fn emit_block(
     images: &mut Vec<EmittedImage>,
     style: &StyleProfile,
     block: &DocBlock,
+    next_block: Option<&DocBlock>,
     geom: &SectionGeometry,
     heading_display: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
     heading_previews: &[HeadingPreview],
@@ -272,6 +273,10 @@ pub(super) fn emit_block(
             header_runs.as_deref(),
             row_runs.as_deref(),
             grid.as_deref(),
+            matches!(
+                next_block,
+                Some(DocBlock::Paragraph { .. } | DocBlock::Heading { .. })
+            ),
             mode,
         ),
         DocBlock::Divider {

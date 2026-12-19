@@ -460,4 +460,10 @@ fn named_grid_first_insertion_keeps_the_proposed_text_role_and_adjacent_content(
     }
     assert!(rest.contains("adjacent") && rest.contains("tail"));
     assert!(!rest.contains("<w:ins "));
+    let (_, following) = rest.split_once("</w:tbl>").unwrap();
+    let (separator, tail) = following.split_once("</w:p>").unwrap();
+    assert!(separator.contains(r#"w:line="1" w:lineRule="exact""#));
+    assert!(separator.ends_with("<w:rPr><w:vanish/></w:rPr></w:pPr>"));
+    assert!(tail.contains("tail"));
+    assert_eq!(xml.matches("<w:vanish").count(), 1);
 }

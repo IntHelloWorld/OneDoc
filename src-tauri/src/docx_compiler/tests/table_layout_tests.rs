@@ -244,15 +244,65 @@ fn compact_table_separators_preserve_caption_adjacent_and_following_redline_rang
         assert_eq!(span.elem_range, expected);
     }
     let xml = read_docx_part(&bytes, "word/document.xml");
-    let separator = concat!(
+    let compact = concat!(
         r#"</w:tbl><w:p><w:pPr><w:snapToGrid w:val="0"/>"#,
         r#"<w:spacing w:before="0" w:after="0" w:line="1" w:lineRule="exact"/>"#,
-        "</w:pPr></w:p>"
     );
-    assert_eq!(xml.matches(separator).count(), 3);
-    assert!(xml.contains(&format!("{separator}<w:tbl>")));
-    assert!(xml.contains(&format!("{separator}<w:p>")));
+    let visible = format!("{compact}</w:pPr></w:p>");
+    let hidden = format!("{compact}<w:rPr><w:vanish/></w:rPr></w:pPr></w:p>");
+    assert_eq!(xml.matches(compact).count(), 3);
+    assert!(xml.contains(&format!("{visible}<w:tbl>")));
+    assert!(xml.contains(&format!("{hidden}<w:p>")));
+    assert!(xml.contains(&format!("{visible}<w:sectPr")));
+    assert_eq!(xml.matches("<w:vanish").count(), 1);
     assert!(xml.contains(">Following</w:t>"));
+}
+
+#[test]
+fn compact_separator_stays_visible_before_page_and_section_breaks() {
+    let style = style();
+    let doc = make_doc(
+        &style,
+        vec![
+            table("first", "narrow"),
+            DocBlock::PageBreak { id: "page".into() },
+            para_block("next", "Next page"),
+            table("second", "narrow"),
+            serde_json::from_value(json!({"type":"section_break","id":"section"})).unwrap(),
+            para_block("last", "Next section"),
+        ],
+    );
+    let xml = read_docx_part(
+        &compile_docx_bytes(&doc, &style).unwrap(),
+        "word/document.xml",
+    );
+    assert_eq!(xml.matches(r#"w:line="1" w:lineRule="exact""#).count(), 2);
+    assert!(!xml.contains("<w:vanish"));
+}
+
+#[test]
+fn ordinary_separators_keep_their_spacing_before_text() {
+    let style = style();
+    let plain = serde_json::from_value(json!({
+        "type":"table", "id":"plain", "headers":[], "rows":[["Value"]]
+    }))
+    .unwrap();
+    for block in [
+        plain,
+        table("omitted", "weighted"),
+        table("disabled", "auto"),
+    ] {
+        let doc = make_doc(&style, vec![block, para_block("after", "Following")]);
+        let xml = read_docx_part(
+            &compile_docx_bytes(&doc, &style).unwrap(),
+            "word/document.xml",
+        );
+        assert!(xml.contains(concat!(
+            r#"</w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="120" w:line="240"/>"#,
+            "</w:pPr></w:p><w:p>"
+        )));
+        assert!(!xml.contains("<w:vanish"));
+    }
 }
 
 #[test]
@@ -272,7 +322,11 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
     )
     .unwrap();
     let mut shell = crate::template_pkg::sanitize_dotx_bytes(&clean).unwrap();
-    let doc = make_doc(&style, vec![table("t", "narrow")]);
+    let heading = serde_json::from_value(json!({
+        "type":"heading","id":"h","text":"Next topic","level":1
+    }))
+    .unwrap();
+    let doc = make_doc(&style, vec![table("t", "narrow"), heading]);
     for mapped in [false, true] {
         let meta = shell.existing_meta.as_mut().unwrap();
         meta.profile = style.clone();
@@ -296,6 +350,11 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
         assert!(tbl.contains(r#"<w:color w:val="993322"/>"#));
         assert!(tbl.contains(r#"<w:wordWrap w:val="0"/>"#));
         assert_eq!(grid_widths(tbl), [95, 655, 430, 150]);
+        let (_, tail) = xml.split_once("</w:tbl>").unwrap();
+        let (separator, heading) = tail.split_once("</w:p>").unwrap();
+        assert!(separator.ends_with("<w:rPr><w:vanish/></w:rPr></w:pPr>"));
+        assert!(heading.contains("Next topic"));
+        assert_eq!(xml.matches("<w:vanish").count(), 1);
     }
 }
 

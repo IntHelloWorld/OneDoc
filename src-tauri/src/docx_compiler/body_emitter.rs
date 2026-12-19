@@ -212,13 +212,14 @@ pub(super) fn emit_body_fragment_with_mode(
         let geom = compute_section_geometry(style, sec.cfg.orientation.as_deref());
         let mut elements = Vec::new();
 
-        for block in &sec.blocks {
+        for (index, &block) in sec.blocks.iter().enumerate() {
             let before = elements.len();
             emit_block(
                 &mut elements,
                 &mut images,
                 style,
                 block,
+                sec.blocks.get(index + 1).copied(),
                 &geom,
                 heading_display.as_ref(),
                 &heading_previews,
