@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / passive artwork`
 - **Claimed At** — `2026-12-19T19:35:35+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t43-passive-artwork` / `4da29a4` / isolated authoring worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the T11 observation with a portable example.
-- **Decisions** — Preserve the full original comparison and the separate changed-document check.
+- **Branch / Base SHA / Worktree** — `main` / `84029f5` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main, desktop round trip and Word comparison.
+- **Blocker** — None.
+- **Next First Action** — Use the typed drawing path for fresh detached documents.
+- **Decisions** — Keep only the validated display commands. Rebuild the drawing without embedded parts or escape instructions.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report investigation.
+- `2026-12-19` — `84029f5 [feat] import and place passive line drawings in editable paragraphs`. The drawing survives reflow with the same display commands. Whole-document comparison passed after the follow-up cell and template work.

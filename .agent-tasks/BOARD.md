@@ -38,13 +38,13 @@
 | `E13-T40` | `保留可编辑表格的跨格、错列与多段单元格` | `[feat]` | `DONE` | `E13-T10` | `479e160 [fix] reject lossy grid replacements and empty grid input` | [T40](./active/E13-manual-style-studio/T40-feat-table-grid.md) |
 | `E13-T41` | `保留正文表格的宽度、行高、边框与底纹` | `[feat]` | `DONE` | `E13-T40` | `ff6356d [feat] define reusable Word table layouts with absolute column widths` | [T41](./active/E13-manual-style-studio/T41-feat-table-layout.md) |
 | `E13-T42` | `保留正文图片的显式尺寸、裁剪和浮动布局` | `[feat]` | `DONE` | `E13-T10` | `8e1ec97 [fix] preserve legacy Word picture scaling and reserve shape identifiers` | [T42](./active/E13-manual-style-studio/T42-feat-picture-layout.md) |
-| `E13-T43` | `安全支持旧绘图的静态预览与绕排` | `[feat]` | `IN_PROGRESS` | `E13-T10` | `task/e13-t43-passive-artwork` | [T43](./active/E13-manual-style-studio/T43-feat-passive-artwork.md) |
+| `E13-T43` | `安全支持旧绘图的静态预览与绕排` | `[feat]` | `DONE` | `E13-T10` | `84029f5 [feat] import and place passive line drawings in editable paragraphs` | [T43](./active/E13-manual-style-studio/T43-feat-passive-artwork.md) |
 | `E13-T44` | `支持局部字体与中西文标点字形选择` | `[feat]` | `DONE` | `E13-T39` | `1611d32 [feat] preserve explicit font slots and spacing in editable runs` | [T44](./active/E13-manual-style-studio/T44-feat-inline-fonts.md) |
 | `E13-T45` | `支持可复用的正文段落版式与精确行距` | `[feat]` | `DONE` | `E13-T39` | `4da29a4 [feat] apply reusable paragraph layouts to body text and headings` | [T45](./active/E13-manual-style-studio/T45-feat-paragraph-layout.md) |
 | `E13-T46` | `消除紧凑表格后多余的行高` | `[fix]` | `DONE` | `E13-T45` | `0bc0d41 [fix] remove compact table separator height before body text` | [T46](./active/E13-manual-style-studio/T46-fix-table-separator.md) |
-| `E13-T47` | `支持表格单元格结束标记独立加粗` | `[feat]` | `IN_PROGRESS` | `E13-T46` | `task/e13-t47-cell-end-marks` | [T47](./active/E13-manual-style-studio/T47-feat-cell-end-marks.md) |
-| `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `BLOCKED` | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45`, `E13-T46`, `E13-T47` | `Word differs on page 8. See T37–T47.` | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
-| `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
+| `E13-T47` | `支持表格单元格结束标记独立加粗` | `[feat]` | `DONE` | `E13-T46` | `a252deb [feat] control final cell mark weight without changing table text` | [T47](./active/E13-manual-style-studio/T47-feat-cell-end-marks.md) |
+| `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `DONE` | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45`, `E13-T46`, `E13-T47` | `Spike / Go for T12` | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
+| `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `IN_PROGRESS` | `E13-T11` | `main` | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E12` | **`多正文区全栈升级`** · `真实制模需要多个独立可写区时再展开，先评审专项 ADR` | Epic | `PLANNING` | `E11` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |

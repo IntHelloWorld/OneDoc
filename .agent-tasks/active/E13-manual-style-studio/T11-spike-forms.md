@@ -30,12 +30,12 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 - **Claimant / Session** — `Codex / E13 technical report`
 - **Claimed At** — `2026-12-19T15:27:32+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `ab07636` / main checkout
-- **Modified / Uncommitted** — Private evidence under `.agent-acceptance/2026-12-19-E13-T11/`. No changes to the source or exported documents.
-- **Last Green Command** — `npm run verify` passed. The original reference was stable.
-- **Blocker** — Three pages still differ in the combined T43 and T46 trial. Complete T43 and T47 and repeat both Word and reuse checks.
-- **Next First Action** — Check the cell mark and the two figure placements in an independently authored template.
-- **Decisions** — Keep T12 pending. Preserve the verified fixed forms and address the editable body independently.
+- **Branch / Base SHA / Worktree** — `main` / `a252deb` / main checkout
+- **Modified / Uncommitted** — None. Run artifacts are private.
+- **Last Green Command** — `npm run verify` on `a252deb` and four stable, whole-document Word comparisons.
+- **Blocker** — None.
+- **Next First Action** — Exercise the tender and proposal.
+- **Decisions** — Keep one writable range. Use the physical display extents measured in Word for the legacy picture.
 
 ## 进度日志（追加写）
 
@@ -44,3 +44,4 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 - `2026-12-19` — T37 passed its focused checks locally. The no-fill technical diagnostic still has 15 pages against 14 and first differs on page 7. It uses different table settings from the first run. Do not attribute the entire change in pixel count to T37.
 - `2026-12-19` — T38 and T39 passed focused checks. Three raised digits have the correct baseline shift. Direct font differences in punctuation and spaces and several paragraph layouts remain. Split T44 and T45.
 - `2026-12-19` — T40–T42 and T44–T46 landed. The combined drawing trial preserves the 14 pages with differences on pages 8–10. Split T47 for independently weighted cell marks.
+- `2026-12-19` — Go. Recreated the template in Studio and imported it without the source. The 14-page report was identical across all pages. The longer copy grew to 17 pages, changed one of two repeated titles and retained the other. Checked native forms, editable cells, boundaries, graphics, figures and numbering. The letter, academic report and course paper still matched. Private results in the T47 run.

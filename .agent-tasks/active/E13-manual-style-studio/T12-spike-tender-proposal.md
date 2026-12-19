@@ -26,10 +26,10 @@ Record the tested revision, environment, observed result, first failure if any, 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
+- **Claimant / Session** — `Codex / long documents`
+- **Claimed At** — `2026-12-19T20:25:10+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `a252deb` / main checkout
+- **Modified / Uncommitted** — Private acceptance only.
 - **Last Green Command** — `-`
 - **Blocker** — `-`
 - **Next First Action** — Reproduce the tender's intended clause boundaries and verify referenced bookmarks and adjacent sections before saving.
