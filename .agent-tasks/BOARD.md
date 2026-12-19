@@ -19,7 +19,7 @@
 | `E13-T16` | `保留目录格式、固定标题和可跳转的页码引用` | `[feat]` | `TODO` | `E13-T09` | - | [T16](./active/E13-manual-style-studio/T16-feat-linked-native-toc.md) |
 | `E13-T17` | `保留原生标题编号的悬挂缩进与段落间距` | `[fix]` | `TODO` | `E13-T09` | - | [T17](./active/E13-manual-style-studio/T17-fix-numbered-heading-layout.md) |
 | `E13-T18` | `评估固定区矢量图与行内公式的安全呈现方式` | `[spike]` | `DONE` | `E13-T09` | `Spike / Go for T19 and T20` | [T18](./active/E13-manual-style-studio/T18-spike-safe-artwork.md) |
-| `E13-T19` | `在 Word 模板固定区保留经过校验的原生矢量图` | `[feat]` | `TODO` | `E13-T18` | - | [T19](./active/E13-manual-style-studio/T19-feat-native-vector-artwork.md) |
+| `E13-T19` | `在 Word 模板固定区保留经过校验的原生矢量图` | `[feat]` | `DONE` | `E13-T18` | `370d49e [feat] preserve validated native vector drawings in fixed Word stories` | [T19](./active/E13-manual-style-studio/T19-feat-native-vector-artwork.md) |
 | `E13-T20` | `验证行内公式原生编辑与旧版公式预览的保留方式` | `[spike]` | `TODO` | `E13-T18` | - | [T20](./active/E13-manual-style-studio/T20-spike-inline-equation.md) |
 | `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20` | `Word fidelity / T14–T20` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
