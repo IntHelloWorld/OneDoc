@@ -1,6 +1,6 @@
 # E13-T10 · [spike] Validate three academic layouts through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -37,8 +37,8 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
-- **Blocker** — Native linked contents, numbered heading layout and the original illustrated thesis still require complete Word comparisons.
-- **Next First Action** — Measure the numbered heading delta after T17 and rebuild the linked academic contents in T16. Repeat the full illustrated workflow with the editable expression. Keep original section transitions and confirm every target.
+- **Blocker** — Native linked contents, direct heading layout exceptions and the complete illustrated paper remain open.
+- **Next First Action** — Repeat report authoring and delivery with T16, then confirm the H2 label and second H1 baseline after T25. Test the entire illustrated paper with live links and editable content.
 - **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
@@ -52,3 +52,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-19` — T19 restored the native fixed drawing in both reopened documents. A matched all first four pages. B differed there only in the intended author rectangle. Both contained shortened diagnostic bodies.
 - `2026-12-19` — T20 proved Word can edit a bounded conversion, but OneDoc loses the formula and the native appearance differs. Keep the full comparison and reuse gates.
 - `2026-12-19` — T21 through T24 landed. The desktop preserved an editable radical, superscript and number in both exports, and Word reopened both edits. Conversion changes typography. The isolated diagnostic differs by 1,236 aligned ink pixels. It does not satisfy the full-document gate.
+- `2026-12-19` — T17 restored list inheritance. The report still differs by 36,024 pixels in total. T25 tracks the two remaining heading bands. Both control documents stayed exact.

@@ -28,7 +28,8 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T22](./T22-fix-equation-loss-warning.md) | `E13-T20` | `[fix]` Report equation losses at editable DOCX import |
 | [E13-T23](./T23-feat-inline-office-math.md) | `E13-T22` | `[feat]` Support typed editable inline Office Math |
 | [E13-T24](./T24-feat-legacy-equation-import.md) | `E13-T23` | `[feat]` Import supported legacy equations without object activation |
-| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24` | `[spike]` Validate three academic layouts through Studio |
+| [E13-T25](./T25-feat-heading-layout-controls.md) | `E13-T17` | `[feat]` Allow deliberate heading layout exceptions |
+| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25` | `[spike]` Validate three academic layouts through Studio |
 | [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all seven Word comparisons |
