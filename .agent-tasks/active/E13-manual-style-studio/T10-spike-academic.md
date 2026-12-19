@@ -19,6 +19,12 @@ Require separate [Word and reuse verdicts](./EPIC.md) for both templates. Change
 
 This investigation has no product commit. Run `npm run verify` for Tier 0 and exercise the actual app with Microsoft Word. Keep private run evidence in `.agent-acceptance/<YYYY-MM-DD>-E13-T10/`. If either check fails, record the blocker, split any required change into its own task and rerun before closing.
 
+## Decision for the retained cases
+
+**Go for the academic report and course paper.** The two retained source fingerprints match the verified Word inputs from `ff3ca2e`. The five-page academic report and eight-page course paper matched exactly. Their changed-content documents grew to six pages with six working links for the report and ten pages with the intended changes for the course paper. T25 and the course paper findings below record the reuse evidence. The three-page control letter remained exact.
+
+The withdrawn case contributes no pass or failure. Its last comparison remains a historical failure in T29. T13 still requires all six cases on a single final revision.
+
 ## Historical findings under the original inventory
 
 **No-Go for E13-T11 on `1499f2c`.** The three source references were independently stable in Microsoft Word 16.0.20813 at 144 dpi on Windows. Used distinct Studio and detached import profiles, real editor fields, semantic content and native save dialogs. Each template was created from its own source. No exclusions or manual package edits. The full automated gate passed.
@@ -41,12 +47,12 @@ The same 20-page export was compared against both stable 18-page references. The
 
 - **Claimant / Session** — `Codex / academic acceptance`
 - **Claimed At** — `2026-12-19T11:11:58+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `ff3ca2e` / main checkout
+- **Branch / Base SHA / Worktree** — `main` / `a980d85` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
-- **Last Green Command** — `npm run verify` on `ff3ca2e`. All 16 pages across the three controls still match.
-- **Blocker** — Confirm the revised inventory with T36 before closing the two retained cases.
-- **Next First Action** — Review existing evidence for the academic report and course paper after T36.
-- **Decisions** — Exclude the withdrawn case and its separate reference from the gate. Keep the prior verdict for the record.
+- **Last Green Command** — `npm run verify` on `a980d85`. Both retained case fingerprints match the Word reports from `ff3ca2e`.
+- **Blocker** — Only publication of T36 is pending. The withdrawn case no longer gates the two retained cases.
+- **Next First Action** — Once T36 is published and recorded, close the retained cases and proceed to T11 with the technical DOCX.
+- **Decisions** — Go for the two retained cases under the revised scope. Keep the historical illustrated-paper verdict and repeat all six cases at T13.
 
 ## 进度日志（追加写）
 
@@ -65,3 +71,4 @@ The same 20-page export was compared against both stable 18-page references. The
 - `2026-12-19` — Verified T26 and prepared an independent reference from the original with only Word contents and native math updated. Both strict reports are still No-Go. Split cover, contents geometry and complete body replay into T27 through T29.
 - `2026-12-19` — T27 matched all four opening pages. T28 matched every contents baseline and right edge. T29 retained both full comparisons and ruled out a new T28 regression in the extended document. No-Go. Follow T30 through T35, keeping T11 through T13 gated.
 - `2026-12-19` — The author withdrew the illustrated paper. Its historical failure is excluded from the two retained verdicts. T36 updates the runner.
+- `2026-12-19` — Verified the retained source identities against T28 and reviewed T10 and T25 reuse evidence. Both cases pass. Formal closure awaits publication of T36.
