@@ -669,16 +669,50 @@ pub(crate) fn inject_preview_bookmarks_into_doc_xml(
     doc_xml: &[u8],
     ledger: &EmissionLedger,
     start_bookmark_id: u64,
+    toc_origin: Option<(usize, &str)>,
 ) -> Result<Vec<u8>, String> {
     if ledger.spans.is_empty() || ledger.zones.editable_range.is_empty() {
         return Ok(doc_xml.to_vec());
     }
-    let plan = build_od_injection_plan(ledger);
+    let mut plan = build_od_injection_plan(ledger);
     let r = &ledger.zones.editable_range;
+    let mut start = r.start;
+    if let Some((child, name)) = toc_origin {
+        if !ledger.zones.prefix_range.contains(&child)
+            || super::bookmarks_package::collect_existing_bookmark_names(doc_xml)?
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(name))
+            || ledger
+                .spans
+                .iter()
+                .any(|s| block_bookmark_name(&s.block_id) == name)
+        {
+            return Err("目录分节定位书签冲突或超出固定区".to_string());
+        }
+        // Only one of these targets can match. The normal field, paragraph and
+        // first-cell guards still apply, including for self-closing paragraphs.
+        start = child;
+        plan.para_names.insert(child, vec![name.to_string()]);
+        plan.table_targets
+            .entry(child)
+            .or_default()
+            .row0_names
+            .push(name.to_string());
+    }
     let edits = collect_bookmark_edits(
         doc_xml,
-        ScanTargetMode::OdLedger(&plan, r.start, r.end),
+        ScanTargetMode::OdLedger(&plan, start, r.end),
         start_bookmark_id,
     )?;
+    if let Some((_, name)) = toc_origin {
+        if edits
+            .iter()
+            .filter(|edit| edit.insert.contains(name))
+            .count()
+            != 1
+        {
+            return Err("无法安全插入目录分节定位书签".to_string());
+        }
+    }
     apply_byte_edits(doc_xml, edits)
 }

@@ -1,17 +1,17 @@
 use super::super::protocol::{WorkerOp, WorkerPidsEvent, WorkerRequest, WorkerResponse};
 use super::super::state::RenderServiceConfig;
-use super::super::toc_converge::compute_printed_heading_pages_with_cover_start;
+use super::super::toc_converge::compute_printed_heading_pages_with_origin;
 use super::super::transport::{BoxFuture, ShutdownHandler, WorkerSession, WorkerSpawner};
 use super::super::*;
 use super::helpers::{word_prober, FakeProber};
-use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates};
+use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates, NativeTocOrigin};
 use crate::models::{
     DocBlock, DocDocument, DotxMetadata, DotxRoleMap, StyleProfile, TemplateSlotFlowMode, TextRun,
 };
 use crate::style_store::presets::preset_modern_report;
 use crate::template_pkg::{
-    compute_shell_hash, sanitize_dotx_bytes, save_dotx_template, write_sanitized_dotx_bytes,
-    ONEDOC_META_VERSION,
+    compute_shell_hash, extract_and_sanitize_dotx_bytes, save_dotx_template,
+    write_sanitized_dotx_bytes, SlotExtractionRequest, ONEDOC_META_VERSION,
 };
 use crate::test_support::TempTestDir;
 use lopdf::dictionary;
@@ -322,16 +322,42 @@ fn assert_cache_dir_clean(cache_dir: &Path) {
     }
 }
 
-fn make_independent_page_cover_template(templates_dir: &Path, template_id: &str) -> StyleProfile {
-    let doc_xml = concat!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
-        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
-        r#"<w:body>"#,
-        r#"<w:p><w:r><w:t>独立封面标题</w:t></w:r></w:p>"#,
-        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>"#,
-        r#"<w:sdt><w:sdtPr><w:tag w:val="od:body"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>示例正文</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
-        r#"<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#,
-        r#"</w:body></w:document>"#
+fn make_cover_template(
+    templates_dir: &Path,
+    template_id: &str,
+    retained: &[&str],
+    restart: bool,
+) -> StyleProfile {
+    let (body, request) = if retained.is_empty() {
+        (
+            r#"<w:sdt><w:sdtPr><w:tag w:val="od:body"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>示例正文</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
+            SlotExtractionRequest::AutoCompat,
+        )
+    } else {
+        let first = 2 + retained.len();
+        (
+            "<w:p><w:r><w:t>Replace</w:t></w:r></w:p>",
+            SlotExtractionRequest::user_range(first, first + 1),
+        )
+    };
+    let doc_xml = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:body>"#,
+            r#"<w:p><w:r><w:t>独立封面标题</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>"#,
+            "{}{}",
+            r#"<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/>{}</w:sectPr>"#,
+            r#"</w:body></w:document>"#
+        ),
+        retained.concat(),
+        body,
+        if restart {
+            r#"<w:pgNumType w:start="1"/>"#
+        } else {
+            ""
+        }
     );
     let styles_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -348,11 +374,14 @@ fn make_independent_page_cover_template(templates_dir: &Path, template_id: &str)
         zw.write_all(styles_xml).unwrap();
         zw.finish().unwrap();
     }
-    let shell = sanitize_dotx_bytes(&cur.into_inner()).expect("sanitize cover shell");
-    assert_eq!(
-        shell.slot_meta.prefix_flow,
-        Some(TemplateSlotFlowMode::IndependentPage)
-    );
+    let shell =
+        extract_and_sanitize_dotx_bytes(&cur.into_inner(), request).expect("sanitize cover shell");
+    if retained.is_empty() {
+        assert_eq!(
+            shell.slot_meta.prefix_flow,
+            Some(TemplateSlotFlowMode::IndependentPage)
+        );
+    }
     let mut style = preset_modern_report();
     style.id = template_id.to_string();
     let meta = DotxMetadata {
@@ -430,7 +459,8 @@ fn compute_printed_pages_handles_cover_offset_and_section_resets() {
     phys.insert(block_bookmark_name("sec2"), 7);
     phys.insert(block_bookmark_name("h3"), 7);
 
-    let printed = compute_printed_heading_pages_with_cover_start(&doc, &phys, true, None);
+    let printed =
+        compute_printed_heading_pages_with_origin(&doc, &phys, Some(&NativeTocOrigin::Editable(1)));
     assert_eq!(printed.get("h1"), Some(&2)); // 3 - 1 = 2
     assert_eq!(printed.get("h2"), Some(&4)); // sec1 has page_number_start=None -> keeps -1 offset (5 - 1 = 4)
     assert_eq!(printed.get("h3"), Some(&1)); // sec2 resets page_number_start=Some(1) at phys 7 -> printed 1
@@ -683,7 +713,7 @@ async fn converge_native_shell_independent_cover_maps_printed_pages() {
     let tpl_dir = tmp.path().join("templates");
     let cache_dir = tmp.path().join("cache");
     fs::create_dir_all(&tpl_dir).unwrap();
-    let style = make_independent_page_cover_template(&tpl_dir, "cover_tpl");
+    let style = make_cover_template(&tpl_dir, "cover_tpl", &[], false);
 
     let doc = toc_doc(&[("h1", "正文一", 1), ("h2", "正文二", 2)]);
     let spawner = TocScriptedSpawner::new(vec![
@@ -732,3 +762,6 @@ async fn converge_native_shell_independent_cover_maps_printed_pages() {
     mgr.stop_sync();
     assert_cache_dir_clean(&cache_dir);
 }
+
+#[path = "toc_origin_tests.rs"]
+mod toc_origin_tests;

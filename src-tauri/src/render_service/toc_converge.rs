@@ -1,17 +1,12 @@
 use super::cache::RenderCache;
 use super::transport::{OdCompileSource, RenderSourceInput, DEFAULT_RENDER_TIMEOUT_MS};
 use super::{RenderFieldsMode, RenderMarkupMode, RenderServiceManager};
-use crate::common::xml::{attr_val, local_name_bytes};
-use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates};
-use crate::models::{DocBlock, DocDocument, FieldCacheHints, StyleProfile, TemplateSlotFlowMode};
-use crate::od_format;
+use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates, NativeTocOrigin};
+use crate::models::{DocBlock, DocDocument, FieldCacheHints, StyleProfile};
 use crate::pdf_reader::extract_pdf_bookmark_pages;
-use crate::template_pkg;
-use quick_xml::events::Event;
-use quick_xml::Reader;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Default)]
 pub struct TocConvergenceSource<'a> {
@@ -22,15 +17,9 @@ pub struct TocConvergenceSource<'a> {
     pub heading_numbering_mode: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct NativeCoverInfo {
-    pub(crate) prefix_is_independent_page: bool,
-    pub(crate) slot_sect_pr_start: Option<usize>,
-}
-
 struct LogicalSection<'a> {
     page_number_start: Option<usize>,
-    block_ids: Vec<&'a str>,
+    first_id: Option<&'a str>,
     headings: Vec<&'a str>,
 }
 
@@ -88,96 +77,24 @@ fn block_id_and_is_heading(block: &DocBlock) -> (&str, bool) {
     }
 }
 
-fn parse_sect_pr_pg_num_start(sect_pr_xml: &str) -> Option<usize> {
-    let trimmed = sect_pr_xml.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut reader = Reader::from_str(trimmed);
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                if local_name_bytes(e.name().as_ref()) == b"pgNumType" {
-                    return attr_val(e, "w:start").and_then(|v| v.trim().parse::<usize>().ok());
-                }
-            }
-            Ok(Event::Eof) | Err(_) => return None,
-            _ => {}
-        }
-        buf.clear();
-    }
-}
-
-async fn inspect_native_cover_info(
-    templates_dir: Option<PathBuf>,
-    style_id: String,
-    source: &TocConvergenceSource<'_>,
-) -> NativeCoverInfo {
-    let od_path = source.od_path.map(ToOwned::to_owned);
-    let native_id = source.native_template_id.map(ToOwned::to_owned);
-    let native_hash = source.native_shell_hash.map(ToOwned::to_owned);
-    tokio::task::spawn_blocking(move || {
-        let od_file = od_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        let Ok(Some(dotx_bytes)) = template_pkg::resolve_native_shell_bytes_pinned(
-            templates_dir.as_deref(),
-            &style_id,
-            native_id.as_deref(),
-            native_hash.as_deref(),
-            || match od_file.as_deref().filter(|p| p.is_file()) {
-                Some(p) => od_format::load_od_template_dotx(p),
-                None => Ok(None),
-            },
-        ) else {
-            return NativeCoverInfo::default();
-        };
-        let Ok(shell) = template_pkg::extract_and_sanitize_dotx_bytes(
-            &dotx_bytes,
-            template_pkg::SlotExtractionRequest::AutoCompat,
-        ) else {
-            return NativeCoverInfo::default();
-        };
-        let prefix_is_independent_page = shell.slot_meta.has_prefix
-            && shell.slot_meta.prefix_flow == Some(TemplateSlotFlowMode::IndependentPage);
-        let base_sect_pr = if !shell.slot_sect_pr_xml.trim().is_empty() {
-            shell.slot_sect_pr_xml.as_str()
-        } else {
-            shell.sect_pr_xml.as_str()
-        };
-        let slot_sect_pr_start = parse_sect_pr_pg_num_start(base_sect_pr);
-        NativeCoverInfo {
-            prefix_is_independent_page,
-            slot_sect_pr_start,
-        }
-    })
-    .await
-    .unwrap_or_default()
-}
-
-/// Maps 1-based physical PDF bookmark pages into printed heading page numbers,
-/// accounting for Section 0 cover restarts (`IndependentPage` / `pgNumType/@w:start`)
-/// and explicit `SectionBreak.page_number_start` resets across body sections.
+/// Maps physical PDF bookmark pages into printed numbers for a document
+/// without a native prefix, accounting for explicit section restarts.
 pub fn compute_printed_heading_pages(
     doc: &DocDocument,
     bookmark_physical_pages: &BTreeMap<String, usize>,
 ) -> BTreeMap<String, usize> {
-    compute_printed_heading_pages_with_cover_start(doc, bookmark_physical_pages, false, None)
+    compute_printed_heading_pages_with_origin(doc, bookmark_physical_pages, None)
 }
 
-pub(crate) fn compute_printed_heading_pages_with_cover_start(
+pub(super) fn compute_printed_heading_pages_with_origin(
     doc: &DocDocument,
     bookmark_physical_pages: &BTreeMap<String, usize>,
-    prefix_is_independent_page: bool,
-    slot_sect_pr_start: Option<usize>,
+    native_origin: Option<&NativeTocOrigin>,
 ) -> BTreeMap<String, usize> {
     let mut sections: Vec<LogicalSection<'_>> = Vec::new();
     let mut current = LogicalSection {
         page_number_start: None,
-        block_ids: Vec::new(),
+        first_id: None,
         headings: Vec::new(),
     };
     let mut seen_non_section = false;
@@ -192,12 +109,12 @@ pub(crate) fn compute_printed_heading_pages_with_cover_start(
             let start = page_number_start.map(|v| v as usize);
             if !seen_non_section {
                 current.page_number_start = start;
-                current.block_ids.push(id.as_str());
+                current.first_id = Some(id.as_str());
             } else {
                 sections.push(current);
                 current = LogicalSection {
                     page_number_start: start,
-                    block_ids: vec![id.as_str()],
+                    first_id: Some(id.as_str()),
                     headings: Vec::new(),
                 };
             }
@@ -205,7 +122,7 @@ pub(crate) fn compute_printed_heading_pages_with_cover_start(
         }
         seen_non_section = true;
         let (id, is_heading) = block_id_and_is_heading(block);
-        current.block_ids.push(id);
+        current.first_id.get_or_insert(id);
         if is_heading {
             current.headings.push(id);
         }
@@ -213,34 +130,45 @@ pub(crate) fn compute_printed_heading_pages_with_cover_start(
     sections.push(current);
 
     let mut out = BTreeMap::new();
-    let mut offset: isize = 0;
-
+    let mut base = (1usize, 1usize);
     for (sec_idx, sec) in sections.iter().enumerate() {
-        let sec_first_phys = sec
-            .block_ids
-            .iter()
-            .filter_map(|id| {
-                bookmark_physical_pages
-                    .get(&block_bookmark_name(id))
-                    .copied()
-            })
-            .min();
-
-        if sec_idx == 0 {
-            let explicit_start = sec
-                .page_number_start
-                .or(slot_sect_pr_start)
-                .or_else(|| prefix_is_independent_page.then_some(1));
-            if let (Some(start), Some(p0)) = (explicit_start, sec_first_phys) {
-                offset = start as isize - p0 as isize;
+        let first = sec
+            .first_id
+            .and_then(|id| bookmark_physical_pages.get(&block_bookmark_name(id)))
+            .copied();
+        // Only the first block can locate a restart. A later surviving bookmark
+        // may already be a different physical page after repagination.
+        let restart = match (sec_idx, native_origin) {
+            (0, Some(NativeTocOrigin::Document(start))) => Some((*start as usize, Some(1))),
+            (0, Some(NativeTocOrigin::Editable(start))) => Some((*start as usize, first)),
+            (
+                0,
+                Some(NativeTocOrigin::Retained {
+                    start, bookmark, ..
+                }),
+            ) => Some((
+                *start as usize,
+                bookmark_physical_pages.get(bookmark).copied(),
+            )),
+            _ => sec.page_number_start.map(|start| (start, first)),
+        };
+        if let Some((printed, physical)) = restart {
+            let Some(physical) = physical else {
+                return BTreeMap::new();
+            };
+            if physical == 0 || first.is_some_and(|p| p < physical) {
+                return BTreeMap::new();
             }
-        } else if let (Some(start), Some(pk)) = (sec.page_number_start, sec_first_phys) {
-            offset = start as isize - pk as isize;
+            base = (printed, physical);
         }
-
         for hid in &sec.headings {
-            if let Some(&phys_page) = bookmark_physical_pages.get(&block_bookmark_name(hid)) {
-                let printed = (phys_page as isize + offset).max(1) as usize;
+            if let Some(&page) = bookmark_physical_pages.get(&block_bookmark_name(hid)) {
+                let Some(printed) = page
+                    .checked_sub(base.1)
+                    .and_then(|delta| base.0.checked_add(delta))
+                else {
+                    return BTreeMap::new();
+                };
                 out.insert((*hid).to_string(), printed);
             }
         }
@@ -281,8 +209,8 @@ impl RenderServiceManager {
         source: &TocConvergenceSource<'_>,
         doc_key: String,
         hints: Option<FieldCacheHints>,
-        cover_info: NativeCoverInfo,
     ) -> Option<TocRoundOutcome> {
+        let toc_probe = Arc::new(OnceLock::new());
         let compiled_source = RenderSourceInput::OdCompiled(Box::new(OdCompileSource {
             doc: doc.clone(),
             style: style.clone(),
@@ -292,6 +220,7 @@ impl RenderServiceManager {
             native_shell_hash: source.native_shell_hash.map(ToOwned::to_owned),
             heading_numbering_mode: source.heading_numbering_mode.map(ToOwned::to_owned),
             field_cache_hints: hints,
+            toc_probe: Some(toc_probe.clone()),
         }));
 
         let res = self
@@ -337,12 +266,8 @@ impl RenderServiceManager {
         .ok()?
         .ok()?;
 
-        let printed_pages = compute_printed_heading_pages_with_cover_start(
-            doc,
-            &bookmark_pages,
-            cover_info.prefix_is_independent_page,
-            cover_info.slot_sect_pr_start,
-        );
+        let printed_pages =
+            compute_printed_heading_pages_with_origin(doc, &bookmark_pages, toc_probe.get());
         Some(TocRoundOutcome {
             printed_pages,
             total_pages,
@@ -364,24 +289,10 @@ impl RenderServiceManager {
             return None;
         }
 
-        let templates_dir = self
-            .inner
-            .templates_dir
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let cover_info = inspect_native_cover_info(templates_dir, style.id.clone(), &source).await;
         let run_id = uuid::Uuid::new_v4();
 
         let r1 = self
-            .render_toc_round(
-                doc,
-                style,
-                &source,
-                format!("export-toc:{run_id}:r1"),
-                None,
-                cover_info,
-            )
+            .render_toc_round(doc, style, &source, format!("export-toc:{run_id}:r1"), None)
             .await?;
         let (r1_toc_pages, r1_complete) = filter_toc_pages(&initial_estimates, &r1.printed_pages);
         if r1_complete && r1_toc_pages == initial_estimates {
@@ -404,7 +315,6 @@ impl RenderServiceManager {
                 &source,
                 format!("export-toc:{run_id}:r2"),
                 Some(r1_hints),
-                cover_info,
             )
             .await?;
         let (r2_toc_pages, r2_complete) = filter_toc_pages(&initial_estimates, &r2.printed_pages);

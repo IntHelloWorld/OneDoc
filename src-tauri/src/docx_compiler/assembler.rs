@@ -174,7 +174,7 @@ pub(super) fn assemble_docx_bytes_with_bookmarks(
     let doc_xml = match bookmark_ctx {
         Some((ledger, BookmarkInjectionMode::Preview)) => {
             let start_bm_id = (image_bindings.len() as u64).saturating_add(1);
-            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, ledger, start_bm_id)?
+            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, ledger, start_bm_id, None)?
         }
         _ => raw_doc_xml,
     };

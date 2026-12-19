@@ -304,6 +304,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
         base_dir,
         extra_assets,
         options,
+        None,
     )
 }
 
@@ -323,6 +324,7 @@ pub fn compile_docx_with_sanitized_shell_and_options(
         base_dir,
         extra_assets,
         options,
+        None,
     )?;
     Ok(bytes)
 }
@@ -334,6 +336,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     options: &NativeShellCompileOptions<'_>,
+    toc_probe: Option<&std::sync::OnceLock<super::NativeTocOrigin>>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     let compression = options.compression;
     let transformed =
@@ -622,7 +625,8 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
                 } else {
                     base_bm
                 };
-            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, &ledger, start_bm_id)?
+            let origin = super::toc_origin::measure_origin(&plan, toc_probe)?;
+            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, &ledger, start_bm_id, origin)?
         }
     };
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));

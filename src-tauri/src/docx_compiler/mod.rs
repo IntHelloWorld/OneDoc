@@ -20,6 +20,7 @@ mod table_renderer;
 mod template_bake;
 mod template_bake_parts;
 mod template_bake_styles;
+mod toc_origin;
 
 use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};
@@ -43,6 +44,7 @@ pub use native_shell::{
 pub(crate) use native_shell::{
     compile_docx_with_native_shell_and_ledger,
     compile_docx_with_native_shell_and_ledger_with_options,
+    compile_docx_with_sanitized_shell_and_ledger_with_options,
 };
 pub(crate) use ooxml_patch::scan_shell_max_ids;
 use std::collections::HashMap;
@@ -52,6 +54,7 @@ use std::path::Path;
 pub use template_bake::{
     bake_style_into_shell, SharedStyleConflictStrategy, TemplateBakeOutcome, TemplateBakeRequest,
 };
+pub(crate) use toc_origin::NativeTocOrigin;
 use zip::CompressionMethod;
 
 /// Options controlling built-in shell `.docx` compilation.

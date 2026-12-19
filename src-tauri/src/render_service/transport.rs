@@ -10,9 +10,9 @@ use super::{
 use crate::common::crypto::sha256_hex;
 use crate::common::fs_io::CREATE_NO_WINDOW;
 use crate::docx_compiler::{
-    compile_docx_bytes_with_options, compile_docx_with_native_shell_and_ledger_with_options,
+    compile_docx_bytes_with_options, compile_docx_with_sanitized_shell_and_ledger_with_options,
     inject_external_docx_paragraph_bookmarks, BookmarkInjectionMode, BuiltinCompileOptions,
-    FieldOutputMode, NativeShellCompileOptions,
+    FieldOutputMode, NativeShellCompileOptions, NativeTocOrigin,
 };
 use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 use crate::od_format;
@@ -23,7 +23,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -262,6 +262,7 @@ pub(super) struct OdCompileSource {
     pub(super) native_shell_hash: Option<String>,
     pub(super) heading_numbering_mode: Option<String>,
     pub(super) field_cache_hints: Option<FieldCacheHints>,
+    pub(super) toc_probe: Option<Arc<OnceLock<NativeTocOrigin>>>,
 }
 
 pub(super) enum RenderSourceInput {
@@ -327,6 +328,7 @@ pub(super) fn validate_render_request(
                 native_shell_hash: req.native_shell_hash,
                 heading_numbering_mode: req.heading_numbering_mode,
                 field_cache_hints: None,
+                toc_probe: None,
             })),
             req.fields.unwrap_or(RenderFieldsMode::None),
         )
@@ -389,6 +391,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             let native_hash_c = inner.native_shell_hash.clone();
             let heading_mode_c = inner.heading_numbering_mode.clone();
             let hints_c = inner.field_cache_hints.clone();
+            let toc_probe = inner.toc_probe.clone();
             tokio::task::spawn_blocking(move || {
                 let od_file = od_c
                     .as_deref()
@@ -423,13 +426,15 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                         bookmark_mode: BookmarkInjectionMode::Preview,
                         field_cache_hints: hints_c.as_ref(),
                     };
-                    let (compiled, _) = compile_docx_with_native_shell_and_ledger_with_options(
+                    let shell = template_pkg::sanitize_dotx_bytes(&dotx_bytes)?;
+                    let (compiled, _) = compile_docx_with_sanitized_shell_and_ledger_with_options(
                         &doc_c,
                         &style_c,
-                        &dotx_bytes,
+                        &shell,
                         base_dir,
                         assets_map.as_ref(),
                         &compile_opts,
+                        toc_probe.as_deref(),
                     )?;
                     compiled
                 } else {

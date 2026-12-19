@@ -240,7 +240,7 @@ pub fn strip_od_bookmarks(docx_bytes: &[u8]) -> Result<Vec<u8>, String> {
     })
 }
 
-fn collect_existing_bookmark_names(doc_xml: &[u8]) -> Result<HashSet<String>, String> {
+pub(super) fn collect_existing_bookmark_names(doc_xml: &[u8]) -> Result<HashSet<String>, String> {
     let mut reader = Reader::from_reader(doc_xml);
     let mut buf = Vec::new();
     let mut names = HashSet::new();
