@@ -1,6 +1,6 @@
 # E13-T11 · [spike] Validate the technical report and its forms through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45`, `E13-T46` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45`, `E13-T46`, `E13-T47` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -33,8 +33,8 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 - **Branch / Base SHA / Worktree** — `main` / `ab07636` / main checkout
 - **Modified / Uncommitted** — Private evidence under `.agent-acceptance/2026-12-19-E13-T11/`. No changes to the source or exported documents.
 - **Last Green Command** — `npm run verify` passed. The original reference was stable.
-- **Blocker** — First difference on page 7 and one extra page. Complete T40–T45 and repeat the Word and reuse gates.
-- **Next First Action** — Continue editable table work. Recheck all affected content after the layout and media changes.
+- **Blocker** — Three pages still differ in the combined T43 and T46 trial. Complete T43 and T47 and repeat both Word and reuse checks.
+- **Next First Action** — Check the cell mark and the two figure placements in an independently authored template.
 - **Decisions** — Keep T12 pending. Preserve the verified fixed forms and address the editable body independently.
 
 ## 进度日志（追加写）
@@ -43,3 +43,4 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 - `2026-12-19` — Blocked on first technical report run. Split T37–T43.
 - `2026-12-19` — T37 passed its focused checks locally. The no-fill technical diagnostic still has 15 pages against 14 and first differs on page 7. It uses different table settings from the first run. Do not attribute the entire change in pixel count to T37.
 - `2026-12-19` — T38 and T39 passed focused checks. Three raised digits have the correct baseline shift. Direct font differences in punctuation and spaces and several paragraph layouts remain. Split T44 and T45.
+- `2026-12-19` — T40–T42 and T44–T46 landed. The combined drawing trial preserves the 14 pages with differences on pages 8–10. Split T47 for independently weighted cell marks.

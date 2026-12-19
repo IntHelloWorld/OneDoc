@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / compact table separator`
 - **Claimed At** — `2026-12-19T19:58:03+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t46-table-separator` / `8e1ec97` / isolated grid worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the difference with an independent example.
-- **Decisions** — Keep the full page acceptance unchanged.
+- **Branch / Base SHA / Worktree** — `main` / `0bc0d41` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main, a 10-page Word probe, desktop export and Word comparisons.
+- **Blocker** — None.
+- **Next First Action** — Continue T43 and T47.
+- **Decisions** — Preserve the paragraph ledger, ordinary table separators and adjacent-table spacing.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report follow-up.
+- `2026-12-19` — `0bc0d41 [fix] remove compact table separator height before body text`. Word text and grid geometry on page 8 now agree. A single pixel remains at a bold cell mark. The letter control still matches.
