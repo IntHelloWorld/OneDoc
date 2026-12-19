@@ -4,7 +4,7 @@ use super::bookmarks::{
 use super::ooxml_patch::scan_shell_max_ids;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{validate_archive_entry_size, validate_zip_entry_path};
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
@@ -240,18 +240,68 @@ pub fn strip_od_bookmarks(docx_bytes: &[u8]) -> Result<Vec<u8>, String> {
     })
 }
 
-pub(super) fn collect_existing_bookmark_names(doc_xml: &[u8]) -> Result<HashSet<String>, String> {
+#[derive(Default)]
+pub(super) struct ExistingBookmarks {
+    pub(super) names: HashSet<String>,
+    pub(super) max_id: u64,
+}
+
+impl ExistingBookmarks {
+    // Word resolves XML character references before comparing bookmark identities.
+    // Decode once for allocation only. Retained XML must remain byte-for-byte intact.
+    fn record(&mut self, element: &BytesStart<'_>, start: bool) -> Result<(), String> {
+        let mut id = None;
+        let mut name = None;
+        for attr in element.attributes() {
+            let attr = attr.map_err(|e| format!("书签属性无效: {e}"))?;
+            let slot = match local_name_bytes(attr.key.as_ref()) {
+                b"id" => &mut id,
+                b"name" if start => &mut name,
+                _ => continue,
+            };
+            if slot.is_some() {
+                return Err("书签属性重复".into());
+            }
+            *slot = Some(
+                attr.unescape_value()
+                    .map_err(|e| format!("书签属性解码失败: {e}"))?,
+            );
+        }
+        let value = id
+            .ok_or("书签缺少编号")?
+            .trim_matches([' ', '\t', '\n', '\r'])
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= i32::MAX as u32)
+            .ok_or("书签编号无效")?;
+        self.max_id = self.max_id.max(u64::from(value));
+        if start {
+            let name = name.ok_or("书签缺少名称")?;
+            if name.trim().is_empty()
+                || name
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+            {
+                return Err("书签名称无效".into());
+            }
+            self.names.insert(name.into_owned());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn collect_existing_bookmarks(doc_xml: &[u8]) -> Result<ExistingBookmarks, String> {
     let mut reader = Reader::from_reader(doc_xml);
     let mut buf = Vec::new();
-    let mut names = HashSet::new();
+    let mut existing = ExistingBookmarks::default();
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Eof) => break,
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                if local_name_bytes(e.name().as_ref()) == b"bookmarkStart" {
-                    if let Some(name) = attr_val(e, "w:name") {
-                        names.insert(name);
-                    }
+                match local_name_bytes(e.name().as_ref()) {
+                    b"bookmarkStart" => existing.record(e, true)?,
+                    b"bookmarkEnd" => existing.record(e, false)?,
+                    _ => {}
                 }
             }
             Ok(_) => {}
@@ -259,7 +309,11 @@ pub(super) fn collect_existing_bookmark_names(doc_xml: &[u8]) -> Result<HashSet<
         }
         buf.clear();
     }
-    Ok(names)
+    Ok(existing)
+}
+
+pub(super) fn collect_existing_bookmark_names(doc_xml: &[u8]) -> Result<HashSet<String>, String> {
+    Ok(collect_existing_bookmarks(doc_xml)?.names)
 }
 
 /// Injects `odp<n>` paragraph/table-start bookmarks into an external `.docx` byte buffer without
@@ -271,13 +325,17 @@ pub fn inject_external_docx_paragraph_bookmarks(docx_bytes: &[u8]) -> Result<Vec
         let mut blobs = Vec::with_capacity(extra_blobs.len() + 1);
         blobs.push(doc_str);
         blobs.extend_from_slice(extra_blobs);
-        let id_scan = scan_shell_max_ids(&blobs);
-        let start_id = id_scan.safe_next_bookmark_id();
-        let existing_names = collect_existing_bookmark_names(doc_bytes)?;
+        let mut id_scan = scan_shell_max_ids(&blobs);
+        let mut existing_names = HashSet::new();
+        for xml in blobs {
+            let existing = collect_existing_bookmarks(xml.as_bytes())?;
+            id_scan.max_bookmark_id = id_scan.max_bookmark_id.max(existing.max_id);
+            existing_names.extend(existing.names.into_iter().map(|s| s.to_ascii_lowercase()));
+        }
         let edits = collect_bookmark_edits(
             doc_bytes,
             ScanTargetMode::ExternalParagraphs(&existing_names),
-            start_id,
+            id_scan.safe_next_bookmark_id(),
         )?;
         if edits.is_empty() {
             return Ok(None);

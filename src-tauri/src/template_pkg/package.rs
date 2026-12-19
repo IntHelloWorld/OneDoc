@@ -251,6 +251,7 @@ pub(super) fn assemble_dotx_zip_entries(
     meta: &DotxMetadata,
 ) -> Result<BTreeMap<String, (Vec<u8>, CompressionMethod)>, String> {
     validate_template_id(&meta.template_id)?;
+    super::native_toc::validate_styles(meta.slot_meta.as_ref(), shell.styles_xml.as_deref())?;
     let custom_parts =
         build_custom_xml_parts_with_inherited_id(meta, shell.existing_item_id.as_deref())?;
     let item_xml = custom_parts.item_xml;
@@ -503,6 +504,7 @@ pub fn build_builtin_dotx_from_parts_with_payload(
     let slot_meta = TemplateSlotMeta {
         kind: TemplateSlotKind::StyleOnly,
         source_selection: None,
+        native_toc: None,
         prefix_flow: None,
         suffix_flow: None,
         has_prefix: false,

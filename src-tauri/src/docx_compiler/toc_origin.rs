@@ -4,12 +4,23 @@ use super::slot_plan::SlotAssemblyPlan;
 use crate::common::xml::{attr_val, local_name_bytes};
 use quick_xml::events::Event;
 use quick_xml::Reader;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LinkedPage {
+    pub(crate) key: String,
+    pub(crate) estimate: usize,
+    pub(crate) destination: String,
+    pub(crate) printed_start: u32,
+    pub(crate) physical_origin: Option<String>,
+}
 
 /// Physical location of the last printed-page restart governing the first editable section.
 /// This is private to one TOC measurement. It never becomes template metadata or a field hint.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NativeTocOrigin {
+    Linked(Vec<LinkedPage>),
     Document(u32),
     Editable(u32),
     Retained {
@@ -51,7 +62,11 @@ enum SectionStart {
     Nested,
 }
 
-fn resolve_origin(prefix: &[String], slot: &str) -> Result<NativeTocOrigin, String> {
+fn scan_sections(
+    prefix: &[String],
+    slot: &str,
+    mut end_section: impl FnMut(usize, SectionStart, u32) -> Result<(), String>,
+) -> Result<(SectionStart, u32), String> {
     // Each sectPr describes the section ending there. A block control can
     // contain both the last paragraph of a section and the next section.
     let mut current = SectionStart::Document;
@@ -88,6 +103,7 @@ fn resolve_origin(prefix: &[String], slot: &str) -> Result<NativeTocOrigin, Stri
                     {
                         restart = (current, start);
                     }
+                    end_section(child, restart.0, restart.1)?;
                     current = SectionStart::AwaitingBlock;
                     continue;
                 }
@@ -106,7 +122,12 @@ fn resolve_origin(prefix: &[String], slot: &str) -> Result<NativeTocOrigin, Stri
     if let Some(start) = printed_start(slot)? {
         restart = (current, start);
     }
-    let (at, start) = restart;
+    end_section(prefix.len(), restart.0, restart.1)?;
+    Ok(restart)
+}
+
+fn resolve_origin(prefix: &[String], slot: &str) -> Result<NativeTocOrigin, String> {
+    let (at, start) = scan_sections(prefix, slot, |_, _, _| Ok(()))?;
     match at {
         SectionStart::Document => Ok(NativeTocOrigin::Document(start)),
         SectionStart::AwaitingBlock => Ok(NativeTocOrigin::Editable(start)),
@@ -117,6 +138,72 @@ fn resolve_origin(prefix: &[String], slot: &str) -> Result<NativeTocOrigin, Stri
         }),
         SectionStart::Nested => Err("无法安全定位目录页码所在分节的起点".to_string()),
     }
+}
+
+/// Measure all live destinations against the sections of the assembled
+/// document. A retained heading may precede the editable section's restart,
+/// and a suffix can continue a restart introduced by the new body.
+pub(super) fn linked_origins(
+    xml: &[u8],
+    targets: &BTreeMap<usize, String>,
+    mut rows: impl Iterator<Item = (String, usize)>,
+    origins: &mut BTreeMap<usize, String>,
+) -> Result<NativeTocOrigin, String> {
+    let existing: HashSet<_> = super::bookmarks_package::collect_existing_bookmark_names(xml)?
+        .into_iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let body = split_direct_children(std::str::from_utf8(xml).map_err(|e| e.to_string())?)?
+        .children
+        .into_iter()
+        .find(|(tag, _)| tag == "body")
+        .ok_or("缺少正文")?
+        .1;
+    let mut children = split_direct_children(&body)?.children;
+    let (_, last) = children
+        .pop()
+        .filter(|(tag, _)| tag == "sectPr")
+        .ok_or("缺少文末分节")?;
+    let blocks = children.into_iter().map(|(_, xml)| xml).collect::<Vec<_>>();
+    let mut pending = targets.iter().peekable();
+    let mut pages = Vec::with_capacity(targets.len());
+    scan_sections(&blocks, &last, |end, location, printed_start| {
+        while pending.peek().is_some_and(|(index, _)| **index <= end) {
+            let (_, destination) = pending.next().ok_or("目录引用顺序无效")?;
+            let physical_origin = match location {
+                SectionStart::Document => None,
+                SectionStart::Direct(child) => {
+                    let name = match targets.get(&child) {
+                        Some(permanent) => permanent.clone(),
+                        None => {
+                            let marker = block_bookmark_name(&format!("\0toc-origin/{child}"));
+                            if existing.contains(&marker) {
+                                return Err("目录分节定位书签冲突".into());
+                            }
+                            origins.entry(child).or_insert(marker).clone()
+                        }
+                    };
+                    Some(name)
+                }
+                SectionStart::Nested | SectionStart::AwaitingBlock => {
+                    return Err("无法安全定位目录页码所在分节的起点".into())
+                }
+            };
+            let (key, estimate) = rows.next().ok_or("目录目标数量不匹配")?;
+            pages.push(LinkedPage {
+                key,
+                estimate,
+                destination: destination.clone(),
+                printed_start,
+                physical_origin,
+            });
+        }
+        Ok(())
+    })?;
+    if pending.next().is_some() || rows.next().is_some() {
+        return Err("目录目标数量不匹配".into());
+    }
+    Ok(NativeTocOrigin::Linked(pages))
 }
 
 pub(super) fn measure_origin<'a>(

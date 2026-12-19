@@ -543,6 +543,7 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
     };
     if let Some(slot) = &slot_meta {
         validate_source_selection(slot)?;
+        super::native_toc::validate(slot)?;
     }
     let fields: Option<Vec<TemplateFieldDef>> = if fields_json.is_empty() {
         None

@@ -400,6 +400,11 @@ pub(super) fn emit_toc_block(
 ) -> Result<(), String> {
     let style_ref = mode.style_ref_ctx();
     let body_style_id = mode.body_style_id();
+    if let Some(ctx) = style_ref {
+        if let Some(toc) = &ctx.linked_toc {
+            return toc.emit(elements, title, max_level, field_cache_hints, ctx);
+        }
+    }
     let converged = field_cache_hints.is_some_and(|h| h.converged);
     let max_lvl = max_level.unwrap_or(3).clamp(1, 4);
     let toc_title = title

@@ -744,6 +744,7 @@ pub fn extract_body_regions_with_stories(
         slot_meta: TemplateSlotMeta {
             kind,
             source_selection,
+            native_toc: None,
             prefix_flow: detect_prefix_flow(
                 &infos,
                 slot_start,

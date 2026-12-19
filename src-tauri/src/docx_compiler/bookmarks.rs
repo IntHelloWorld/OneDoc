@@ -660,7 +660,50 @@ pub(super) fn collect_bookmark_edits(
         }
         buf.clear();
     }
+    if next_id > i32::MAX as u64 + 1 {
+        return Err("书签编号已用尽".into());
+    }
     Ok(edits)
+}
+
+/// Permanent TOC destinations are explicitly planned headings. Only temporary
+/// section probes may also target the first cell of a top-level table.
+pub(super) fn inject_toc_targets(
+    doc_xml: &[u8],
+    targets: &std::collections::BTreeMap<usize, String>,
+    origins: &std::collections::BTreeMap<usize, String>,
+    next_id: u64,
+) -> Result<(Vec<u8>, u64), String> {
+    let mut plan = OdBodyInjectionPlan::default();
+    for (&index, name) in targets.iter().chain(origins) {
+        plan.para_names.entry(index).or_default().push(name.clone());
+    }
+    for (&index, name) in origins {
+        plan.table_targets
+            .entry(index)
+            .or_default()
+            .row0_names
+            .push(name.clone());
+    }
+    let count = targets.len() + origins.len();
+    let next = next_id
+        .checked_add(count as u64)
+        .filter(|&id| id < i32::MAX as u64)
+        .ok_or("目录书签编号已用尽")?;
+    let edits = collect_bookmark_edits(
+        doc_xml,
+        ScanTargetMode::OdLedger(&plan, 0, usize::MAX),
+        next_id,
+    )?;
+    if edits
+        .iter()
+        .map(|e| e.insert.matches("bookmarkStart ").count())
+        .sum::<usize>()
+        != count
+    {
+        return Err("目录书签位置无效或位于复杂域内".into());
+    }
+    Ok((apply_byte_edits(doc_xml, edits)?, next))
 }
 
 /// Injects zero-width block and table-stride preview bookmarks into compiled `word/document.xml`
@@ -675,13 +718,12 @@ pub(crate) fn inject_preview_bookmarks_into_doc_xml(
         return Ok(doc_xml.to_vec());
     }
     let mut plan = build_od_injection_plan(ledger);
+    let existing = super::bookmarks_package::collect_existing_bookmarks(doc_xml)?;
     let r = &ledger.zones.editable_range;
     let mut start = r.start;
     if let Some((child, name)) = toc_origin {
         if !ledger.zones.prefix_range.contains(&child)
-            || super::bookmarks_package::collect_existing_bookmark_names(doc_xml)?
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(name))
+            || existing.names.iter().any(|n| n.eq_ignore_ascii_case(name))
             || ledger
                 .spans
                 .iter()
@@ -702,7 +744,7 @@ pub(crate) fn inject_preview_bookmarks_into_doc_xml(
     let edits = collect_bookmark_edits(
         doc_xml,
         ScanTargetMode::OdLedger(&plan, start, r.end),
-        start_bookmark_id,
+        start_bookmark_id.max(existing.max_id + 1),
     )?;
     if let Some((_, name)) = toc_origin {
         if edits

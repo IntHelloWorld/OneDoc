@@ -72,6 +72,7 @@ fn make_shell(
         slot_meta: TemplateSlotMeta {
             kind: TemplateSlotKind::StyleOnly,
             source_selection: None,
+            native_toc: None,
             prefix_flow: None,
             suffix_flow: None,
             has_prefix,

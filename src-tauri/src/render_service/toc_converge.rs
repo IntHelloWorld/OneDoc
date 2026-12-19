@@ -24,6 +24,7 @@ struct LogicalSection<'a> {
 }
 
 struct TocRoundOutcome {
+    linked_estimates: Option<BTreeMap<String, usize>>,
     printed_pages: BTreeMap<String, usize>,
     total_pages: usize,
 }
@@ -91,6 +92,24 @@ pub(super) fn compute_printed_heading_pages_with_origin(
     bookmark_physical_pages: &BTreeMap<String, usize>,
     native_origin: Option<&NativeTocOrigin>,
 ) -> BTreeMap<String, usize> {
+    if let Some(NativeTocOrigin::Linked(pages)) = native_origin {
+        let mut measured = BTreeMap::new();
+        for page in pages {
+            let base = match &page.physical_origin {
+                Some(name) => bookmark_physical_pages.get(name).copied(),
+                None => Some(1),
+            };
+            let destination = bookmark_physical_pages.get(&page.destination).copied();
+            if let Some(printed) = base
+                .filter(|&p| p > 0)
+                .and_then(|p| destination?.checked_sub(p))
+                .and_then(|delta| delta.checked_add(page.printed_start as usize))
+            {
+                measured.insert(page.key.clone(), printed);
+            }
+        }
+        return measured;
+    }
     let mut sections: Vec<LogicalSection<'_>> = Vec::new();
     let mut current = LogicalSection {
         page_number_start: None,
@@ -268,7 +287,14 @@ impl RenderServiceManager {
 
         let printed_pages =
             compute_printed_heading_pages_with_origin(doc, &bookmark_pages, toc_probe.get());
+        let linked_estimates = match toc_probe.get() {
+            Some(NativeTocOrigin::Linked(pages)) => {
+                Some(pages.iter().map(|p| (p.key.clone(), p.estimate)).collect())
+            }
+            _ => None,
+        };
         Some(TocRoundOutcome {
+            linked_estimates,
             printed_pages,
             total_pages,
         })
@@ -285,7 +311,11 @@ impl RenderServiceManager {
             return None;
         }
         let initial_estimates = collect_toc_heading_estimates(doc, style);
-        if initial_estimates.is_empty() {
+        // An attached template can have only retained outline entries.
+        if initial_estimates.is_empty()
+            && source.native_template_id.is_none()
+            && source.od_path.is_none()
+        {
             return None;
         }
 
@@ -294,8 +324,12 @@ impl RenderServiceManager {
         let r1 = self
             .render_toc_round(doc, style, &source, format!("export-toc:{run_id}:r1"), None)
             .await?;
-        let (r1_toc_pages, r1_complete) = filter_toc_pages(&initial_estimates, &r1.printed_pages);
-        if r1_complete && r1_toc_pages == initial_estimates {
+        let estimates = r1.linked_estimates.as_ref().unwrap_or(&initial_estimates);
+        if estimates.is_empty() {
+            return None;
+        }
+        let (r1_toc_pages, r1_complete) = filter_toc_pages(estimates, &r1.printed_pages);
+        if r1_complete && &r1_toc_pages == estimates {
             return Some(FieldCacheHints {
                 heading_pages: r1.printed_pages,
                 total_pages: (r1.total_pages > 0).then_some(r1.total_pages),
@@ -317,8 +351,11 @@ impl RenderServiceManager {
                 Some(r1_hints),
             )
             .await?;
-        let (r2_toc_pages, r2_complete) = filter_toc_pages(&initial_estimates, &r2.printed_pages);
-        let converged = r1_complete && r2_complete && r2_toc_pages == r1_toc_pages;
+        let (r2_toc_pages, r2_complete) = filter_toc_pages(estimates, &r2.printed_pages);
+        let converged = r1_complete
+            && r2_complete
+            && r2_toc_pages == r1_toc_pages
+            && r2.linked_estimates == r1.linked_estimates;
 
         Some(FieldCacheHints {
             heading_pages: r2.printed_pages,

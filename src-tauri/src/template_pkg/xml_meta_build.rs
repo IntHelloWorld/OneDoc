@@ -101,6 +101,7 @@ pub fn build_custom_xml_parts_with_inherited_id(
         ));
     }
     if let Some(ref sm) = meta.slot_meta {
+        super::super::native_toc::validate(sm)?;
         let sm_json =
             serde_json::to_string(sm).map_err(|e| format!("序列化插槽元数据失败: {e}"))?;
         item_xml.push_str(&format!(

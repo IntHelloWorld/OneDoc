@@ -763,7 +763,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let (fields, field_diags) = scan_template_fields(&prefix_xml, &suffix_xml, &headers, &footers);
     diagnostics.extend(field_diags);
 
-    let shell = SanitizedDotxShell {
+    let mut shell = SanitizedDotxShell {
         doc_root_attrs,
         body_attrs,
         prefix_xml,
@@ -792,5 +792,6 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         warnings,
     };
     native_vector::validate_retained(&shell, &entry_map, validate_all_vectors)?;
+    super::native_toc::resolve(&mut shell, doc_xml)?;
     Ok(shell)
 }

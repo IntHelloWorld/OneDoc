@@ -2,7 +2,7 @@ use super::assembler::write_slotted_body_sections_to_writer;
 use super::body_emitter::{
     emit_body_fragment_with_mode, EmissionLedger, EmissionMode, StyleRefContext,
 };
-use super::bookmarks::{inject_preview_bookmarks_into_doc_xml, BookmarkInjectionMode};
+use super::bookmarks::BookmarkInjectionMode;
 use super::builtin_shell::build_root_rels;
 use super::deliverable_props::build_deliverable_custom_props_xml;
 use super::field_emitter::{apply_fixed_zone_fields, FieldOutputMode};
@@ -407,7 +407,8 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         &effective_style.typography.body,
         has_toc_block,
     )?;
-    let ctx = StyleRefContext {
+    let mut ctx = StyleRefContext {
+        linked_toc: None,
         role_map,
         native_heading_styles: super::body_emitter::native_heading_styles(
             &heading_numbering_mode,
@@ -420,6 +421,20 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
         toc_style_ids: toc_plan.style_ids,
     };
+    let linked_toc = if has_toc_block {
+        super::linked_toc::prepare(
+            shell,
+            doc,
+            effective_style,
+            &working_styles,
+            &transformed,
+            &xml_blobs,
+            &ctx,
+        )?
+    } else {
+        None
+    };
+    ctx.linked_toc = linked_toc.clone();
 
     let (body, mut ledger) = emit_body_fragment_with_mode(
         doc,
@@ -612,22 +627,16 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         &plan.suffix_elements,
         &plan.trailing_sect_pr,
     )?;
-    let raw_doc_xml = finish_writer(w)?;
-    let doc_xml = match options.bookmark_mode {
-        BookmarkInjectionMode::Disabled => raw_doc_xml,
-        BookmarkInjectionMode::Preview => {
-            let base_bm = id_scan.safe_next_bookmark_id();
-            let body_imgs = image_bindings.len() as u64;
-            let start_bm_id =
-                if base_bm.saturating_add(body_imgs) < (i32::MAX as u64).saturating_sub(100_000) {
-                    base_bm.saturating_add(body_imgs)
-                } else {
-                    base_bm
-                };
-            let origin = super::toc_origin::measure_origin(&plan, toc_probe)?;
-            inject_preview_bookmarks_into_doc_xml(&raw_doc_xml, &ledger, start_bm_id, origin)?
-        }
-    };
+    let doc_xml = super::linked_toc::finish_native_bookmarks(
+        finish_writer(w)?,
+        &ledger,
+        &plan,
+        linked_toc.as_deref(),
+        options.bookmark_mode,
+        id_scan.safe_next_bookmark_id(),
+        image_bindings.len() as u64,
+        toc_probe,
+    )?;
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));
 
     let custom_props_opt = build_deliverable_custom_props_xml(

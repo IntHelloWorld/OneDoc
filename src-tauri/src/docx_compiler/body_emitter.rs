@@ -23,6 +23,7 @@ pub(super) struct StyleRefContext {
     pub(super) base_doc_pr_id: usize,
     pub(super) list_bullet_num_id: String,
     pub(super) list_ordered_start_num_id: usize,
+    pub(super) linked_toc: Option<std::sync::Arc<super::linked_toc::LinkedToc>>,
     pub(super) toc_style_ids: [String; 4],
 }
 

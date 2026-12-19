@@ -250,6 +250,35 @@ pub enum TemplateSlotKind {
     StyleOnly,
 }
 
+/// Layout only. All entries, anchors and page references come from live headings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTocLayout {
+    pub title_style: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hyperlink_style: Option<String>,
+    pub levels: Vec<NativeTocLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTocLevel {
+    pub level: u8,
+    pub numbered: bool,
+    pub style_id: String,
+    pub tabs: Vec<NativeTocTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTocTab {
+    pub alignment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader: Option<String>,
+    /// Position in twips.
+    pub position: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSlotMeta {
@@ -257,6 +286,8 @@ pub struct TemplateSlotMeta {
     /// Input ordinals only. Never apply these to a newly attached source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_selection: Option<super::StudioZoneSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_toc: Option<NativeTocLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_flow: Option<TemplateSlotFlowMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

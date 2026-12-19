@@ -2,6 +2,7 @@ mod bookmarks_tests;
 mod elements_and_ledger_tests;
 mod field_emitter_tests;
 mod helpers;
+mod linked_toc_tests;
 mod native_shell_tests;
 mod native_vector_tests;
 mod numbered_heading_tests;

@@ -534,6 +534,7 @@ pub(super) fn style_only_regions(
         slot_meta: TemplateSlotMeta {
             kind: TemplateSlotKind::StyleOnly,
             source_selection: None,
+            native_toc: None,
             prefix_flow: None,
             suffix_flow: None,
             has_prefix: false,

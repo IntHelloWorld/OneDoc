@@ -233,10 +233,31 @@ export type TemplateSlotKind =
   | "userSelectedRange"
   | "styleOnly";
 
+export interface NativeTocTab {
+  alignment: string;
+  leader?: string;
+  /** Position in twips. */
+  position: number;
+}
+
+export interface NativeTocLevel {
+  level: number;
+  numbered: boolean;
+  styleId: string;
+  tabs: NativeTocTab[];
+}
+
+export interface NativeTocLayout {
+  titleStyle: string;
+  hyperlinkStyle?: string;
+  levels: NativeTocLevel[];
+}
+
 export interface TemplateSlotMeta {
   kind: TemplateSlotKind;
   /** Original ordinals for comparison only. A new attachment always starts unassigned. */
   sourceSelection?: Extract<StudioZoneSelection, { mode: "userTopLevelRange" }>;
+  nativeToc?: NativeTocLayout;
   prefixFlow?: TemplateSlotFlowMode;
   suffixFlow?: TemplateSlotFlowMode;
   hasPrefix: boolean;

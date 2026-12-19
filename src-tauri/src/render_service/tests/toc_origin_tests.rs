@@ -207,3 +207,110 @@ async fn measures_the_retained_restart_again_after_repagination() {
         }
     }
 }
+
+#[tokio::test]
+async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
+    use crate::models::{NativeTocLayout, NativeTocLevel, NativeTocTab};
+    let tmp = TempTestDir::new("linked_toc_measurement");
+    let templates = tmp.path().join("templates");
+    fs::create_dir_all(&templates).unwrap();
+    let style = make_cover_template(
+        &templates,
+        "linked",
+        &[
+            RETAINED[0],
+            RETAINED[1],
+            r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Fixed Title</w:t></w:r></w:p>"#,
+        ],
+        true,
+    );
+    let original = load_dotx_bytes(&templates, "linked").unwrap().unwrap();
+    let mut shell = crate::template_pkg::sanitize_dotx_bytes(&original).unwrap();
+    let mut meta = shell.existing_meta.take().unwrap();
+    shell.styles_xml=Some(shell.styles_xml.as_ref().unwrap().replace("</w:styles>",r#"
+        <w:style w:type="paragraph" w:styleId="Index"><w:name w:val="TOC Heading"/></w:style>
+        <w:style w:type="paragraph" w:styleId="Entry"><w:name w:val="toc 1"/></w:style></w:styles>"#));
+    meta.slot_meta.as_mut().unwrap().native_toc = Some(NativeTocLayout {
+        title_style: "Index".into(),
+        hyperlink_style: None,
+        levels: vec![NativeTocLevel {
+            level: 1,
+            numbered: false,
+            style_id: "Entry".into(),
+            tabs: vec![NativeTocTab {
+                alignment: "right".into(),
+                leader: Some("dot".into()),
+                position: 7740,
+            }],
+        }],
+    });
+    meta.shell_hash = compute_shell_hash(&shell);
+    let managed = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    save_dotx_template(&templates, "linked", &managed).unwrap();
+
+    let destination = |key: &str| format!("odtoc1{}", &block_bookmark_name(key)[2..]);
+    let restart = block_bookmark_name("\0toc-origin/2");
+    let key = "\0toc/prefix/4";
+    for (fixed, origin, editable) in [
+        (true, true, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut outlines = Vec::new();
+        if origin {
+            outlines.push((restart.clone(), 2));
+        }
+        if fixed {
+            outlines.push((destination(key), 3));
+        }
+        if editable {
+            outlines.push((destination("h"), 6));
+        }
+        let doc = if editable {
+            toc_doc(&[("h", "Main", 1)])
+        } else {
+            toc_doc(&[])
+        };
+        let spawner = TocScriptedSpawner::new(vec![RoundPdfScript {
+            total_pages: 6,
+            outlines,
+        }]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((tmp.path().join("cache"), 4 * 1024 * 1024, 32)),
+            Arc::new(SharedTocSpawner(spawner.clone())),
+            word_prober(),
+            None,
+            RenderServiceConfig::default(),
+        );
+        mgr.set_templates_dir(templates.clone());
+        let hints = mgr
+            .converge_toc_hints_for_export(
+                &doc,
+                &style,
+                TocConvergenceSource {
+                    native_template_id: Some("linked"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        mgr.stop_sync();
+        assert_eq!(hints.converged, fixed && origin);
+        assert_eq!(
+            hints.heading_pages.get(key).copied(),
+            (fixed && origin).then_some(2)
+        );
+        assert_eq!(
+            hints.heading_pages.get("h").copied(),
+            (editable && origin).then_some(5)
+        );
+        let rounds = spawner.captured_inputs();
+        assert_eq!(rounds.len(), 2);
+        for round in rounds {
+            assert_eq!(round.fields, Some(RenderFieldsMode::None));
+            assert!(round.document_xml.contains(&restart));
+            assert!(round.document_xml.contains(&destination(key)));
+        }
+    }
+}

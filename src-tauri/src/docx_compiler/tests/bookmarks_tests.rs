@@ -555,6 +555,64 @@ fn test_one_docx_literal_byte_equality_builtin_and_native_shell() {
 }
 
 #[test]
+fn bookmark_allocation_decodes_character_references_across_stories_once() {
+    let doc = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:bookmarkStart w:name="&#111;dp0" w:id="&#49;8"/><w:bookmarkEnd w:id="1&#56;"/></w:p>
+    <w:p/><w:p/><w:p><w:bookmarkStart w:name="&amp;#111;dp3" w:id="3"/><w:bookmarkEnd w:id="3"/></w:p>
+    </w:body></w:document>"#;
+    let header = br#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <w:p><w:bookmarkStart w:id="&#x34;2" w:name="&#79;DP1"></w:bookmarkStart><w:bookmarkEnd w:id="4&#50;"/></w:p>
+    </w:hdr>"#;
+    let found = bookmarks_package::collect_existing_bookmarks(doc).unwrap();
+    assert_eq!(found.max_id, 18);
+    assert_eq!(
+        found.names,
+        HashSet::from(["odp0".into(), "&#111;dp3".into()])
+    );
+    let input = write_test_dotx(&[("word/document.xml", doc), ("word/header1.xml", header)]);
+    let injected = inject_external_docx_paragraph_bookmarks(&input).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(injected)).unwrap();
+    let xml = read_zip_string(&mut zip, "word/document.xml");
+    assert!(xml.contains(r#"w:name="&#111;dp0" w:id="&#49;8""#));
+    assert!(xml.contains(r#"w:name="&amp;#111;dp3""#));
+    assert_eq!(
+        read_zip_string(&mut zip, "word/header1.xml").as_bytes(),
+        header
+    );
+    let injected: Vec<_> = scan_doc_xml_bookmarks(&xml)
+        .into_iter()
+        .filter(|b| b.name.starts_with("odp"))
+        .map(|b| (b.name, b.id))
+        .collect();
+    assert_eq!(
+        injected,
+        [("odp2".into(), "43".into()), ("odp3".into(), "44".into())]
+    );
+}
+
+#[test]
+fn invalid_bookmark_attributes_are_rejected_before_allocation() {
+    for xml in [
+        r#"<w:bookmarkStart w:id="1" w:name="&unknown;"/>"#,
+        r#"<w:bookmarkStart w:id="1" w:name="&#xD800;"/>"#,
+        r#"<w:bookmarkStart w:id="1" w:name="&#1;"/>"#,
+        r#"<w:bookmarkStart w:id="1" w:name="" />"#,
+        r#"<w:bookmarkStart w:id="1"/>"#,
+        r#"<w:bookmarkStart w:id="1" w:name="a" w:name="b"/>"#,
+        r#"<w:bookmarkStart w:id="&#49;a" w:name="a"/>"#,
+        r#"<w:bookmarkEnd w:id="&#x110000;"/>"#,
+        r#"<w:bookmarkEnd w:id="-1"/>"#,
+        r#"<w:bookmarkEnd w:id="2147483648"/>"#,
+        r#"<w:bookmarkEnd/>"#,
+    ] {
+        assert!(
+            bookmarks_package::collect_existing_bookmarks(xml.as_bytes()).is_err(),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
 fn test_external_docx_streaming_bookmark_injection() {
     let ext_doc_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">

@@ -88,6 +88,7 @@ fn minimal_shell_with_fixed_hf_image(fields: Vec<TemplateFieldDef>) -> Sanitized
         slot_meta: TemplateSlotMeta {
             kind: TemplateSlotKind::BodyTag,
             source_selection: None,
+            native_toc: None,
             prefix_flow: None,
             suffix_flow: None,
             has_prefix: true,

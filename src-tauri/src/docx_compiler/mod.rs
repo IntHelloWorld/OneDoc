@@ -9,6 +9,7 @@ mod deliverable_props;
 mod field_emitter;
 mod field_xml;
 mod inline_math;
+mod linked_toc;
 mod media_renderer;
 mod native_shell;
 mod numbering_xml;
