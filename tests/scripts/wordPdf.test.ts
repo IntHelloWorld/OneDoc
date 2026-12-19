@@ -1,9 +1,12 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { degrees, PDFDocument, PDFName, PDFNumber, type PDFPage, rgb } from "pdf-lib";
+import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exitCode, parseOptions, runComparison } from "../../scripts/compare-word.mjs";
+import { digest } from "../../scripts/word-comparison/inputs.mjs";
 import { comparePdfs, rasterEnvironment } from "../../scripts/word-comparison/pdf.mjs";
 
 // Exercise real PDF parsing and the complete PPM/PNG paths without installing Poppler.
@@ -12,16 +15,19 @@ vi.mock("node:child_process", () => ({ spawnSync: poppler }));
 let directory: string;
 const fixtures = new Map<string, Buffer[]>();
 
-async function createPdf(name: string, values: number[], configure?: (page: PDFPage) => void) {
+async function createPdf(
+  name: string, values: (number | { blue: number, x: number })[], configure?: (page: PDFPage) => void
+) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(name);
-  const rasters = values.map((value) => {
+  const rasters = values.map((square) => {
+    const { blue, x } = typeof square === "number" ? { blue: square, x: 5 } : square;
     const page = pdf.addPage([3, 2]);
-    // A half-point blue square is exactly the bottom-right pixel at 144 DPI.
-    page.drawRectangle({ x: 2.5, y: 0, width: 0.5, height: 0.5, color: rgb(0, 0, value / 255) });
+    // Half a point spans one pixel at 144 DPI. Coordinates start on the last row.
+    page.drawRectangle({ x: x / 2, y: 0, width: 0.5, height: 0.5, color: rgb(0, 0, blue / 255) });
     configure?.(page);
     const pixels = Buffer.alloc(6 * 4 * 3, 255);
-    pixels.set([0, 0, value], pixels.length - 3);
+    pixels.set([0, 0, blue], (3 * 6 + x) * 3);
     return Buffer.concat([Buffer.from("P6\n6 4\n255\n"), pixels]);
   });
   const bytes = Buffer.from(await pdf.save());
@@ -51,6 +57,56 @@ afterEach(() => {
 });
 
 describe("full-page Word PDF comparison", () => {
+  it("fails the delivery run when the export shifts one mark by a pixel on the last page", async () => {
+    const docx = async (indent: number) => {
+      const file = new JSZip();
+      file.file("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+      file.file("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        '<w:body><w:p><w:r><w:t>Cover</w:t></w:r></w:p>' +
+        '<w:p><w:pPr><w:pageBreakBefore/><w:ind w:left="' + indent + '"/></w:pPr>' +
+        '<w:r><w:t>Mark</w:t></w:r></w:p></w:body></w:document>');
+      return file.generateAsync({ type: "nodebuffer" });
+    };
+    // Ten twips map to one pixel at the fixed comparison resolution.
+    const source = await docx(50);
+    const exported = await docx(40);
+    const manifest = join(directory, "cases", "manifest.json");
+    mkdirSync(join(directory, "cases"));
+    writeFileSync(join(directory, "original.docx"), source);
+    writeFileSync(join(directory, "delivery.docx"), exported);
+    writeFileSync(manifest, JSON.stringify({ required: [
+      { id: "delivery", path: "original.docx", bytes: source.length, sha256: digest(source) },
+    ] }));
+    const original = await createPdf("original", [32, 120]);
+    const shifted = await createPdf("shifted", [32, { blue: 120, x: 4 }]);
+    const options = parseOptions(["--case", "delivery", "--manifest", manifest, "--exports", directory]);
+    const report = await runComparison(options, directory, {
+      comparePdfs,
+      rasterEnvironment: () => ({ dpi: 144 }),
+      renderWord(input: string, output: string) {
+        const bytes = readFileSync(input);
+        if (!bytes.equals(source) && !bytes.equals(exported)) throw new Error("Unexpected render input");
+        copyFileSync(bytes.equals(source) ? original : shifted, output);
+        return { build: "synthetic" };
+      },
+    });
+    expect(exitCode(report.status)).toBe(1);
+    expect(JSON.parse(readFileSync(join(directory, "report.json"), "utf8"))).toMatchObject({
+      status: "different",
+      cases: [{
+        stability: { status: "match", comparedPages: 2, changedPixels: 0 },
+        comparison: {
+          status: "different", comparedPages: 2, firstAffectedPage: 2, changedPixels: 2,
+          pages: [{ changedPixels: 0 }, {
+            changedPixels: 2, boundingBox: { x: 4, y: 3, width: 2, height: 1 }, differenceFile: "page-2.png",
+          }],
+        },
+      }],
+    });
+    expect(readdirSync(join(directory, "delivery", "export-differences"))).toEqual(["page-2.png"]);
+  });
+
   it("records the Poppler version, page box, resolution and color policy", () => {
     poppler.mockReturnValueOnce({ status: 0, stderr: Buffer.from("pdftoppm version 25.01.0\r\n") });
     expect(rasterEnvironment()).toMatchObject({
