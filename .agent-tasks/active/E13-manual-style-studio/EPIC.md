@@ -52,7 +52,8 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T50](./T50-feat-intentional-blank.md) | `E13-T11` | `[feat]` Let authors leave a fixed field intentionally blank |
 | [E13-T51](./T51-feat-paragraph-break-marks.md) | `E13-T47` | `[feat]` Retain independent paragraph mark weights and named page break layouts |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50`, `E13-T51` | `[spike]` Validate the tender and research proposal through Studio |
-| [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
+| [E13-T52](./T52-fix-painted-viewport.md) | `E13-T12` | `[fix]` Retain the old PDF until the replacement viewport is painted |
+| [E13-T13](./T13-test-workflow-regression.md) | `E13-T12`, `E13-T52` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
 
 1. Establish the comparison method and measure today's user journey before changing the product. An inability to complete a user action is a baseline result.
 2. Build the full-template workflow around the government letter. Check each interaction with real documents as it lands. Field editing can proceed alongside format inspection and preview after zoning. Serialize shared session, assembly, IPC, package and SSOT edits.
