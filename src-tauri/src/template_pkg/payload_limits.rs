@@ -106,6 +106,22 @@ pub fn validate_template_snippets(snippets: &[TemplateSnippet]) -> Result<(), St
     Ok(())
 }
 
+pub(super) fn validate_template_headings(
+    profile: &crate::models::StyleProfile,
+    skeleton: Option<&TemplateSkeleton>,
+    snippets: Option<&[TemplateSnippet]>,
+) -> Result<(), String> {
+    use crate::models::{validate_heading_layouts, validate_heading_references};
+    validate_heading_layouts(profile.layouts())?;
+    if let Some(skeleton) = skeleton {
+        validate_heading_references(profile.layouts(), &skeleton.blocks)?;
+    }
+    for snippet in snippets.into_iter().flatten() {
+        validate_heading_references(profile.layouts(), &snippet.blocks)?;
+    }
+    Ok(())
+}
+
 pub fn validate_template_payload(
     skeleton: Option<&TemplateSkeleton>,
     snippets: Option<&[TemplateSnippet]>,

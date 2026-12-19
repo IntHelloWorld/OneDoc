@@ -218,6 +218,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 1,
         text: h1_a.to_string(),
         num_prefix: None,
+        layout_ref: None,
         numbered: None,
     });
     blocks.push(p_block("ex-p1", p_a));
@@ -226,6 +227,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 2,
         text: h2_a.to_string(),
         num_prefix: None,
+        layout_ref: None,
         numbered: None,
     });
     blocks.push(DocBlock::List {
@@ -238,6 +240,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 3,
         text: h3_a.to_string(),
         num_prefix: None,
+        layout_ref: None,
         numbered: None,
     });
     blocks.push(p_block("ex-p2", p_b));

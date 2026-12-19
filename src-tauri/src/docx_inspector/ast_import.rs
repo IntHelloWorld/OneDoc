@@ -594,6 +594,7 @@ pub(super) fn import_docx_with_trace(
                             level: lvl,
                             text: pure_text,
                             num_prefix,
+                            layout_ref: None,
                             numbered,
                         });
                     }

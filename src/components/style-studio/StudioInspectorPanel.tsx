@@ -41,6 +41,7 @@ import {
 import type { SourceFormatReport } from "../../types/sourceFormat";
 import { StudioQuickStyles } from "./StudioQuickStyles";
 import { TypographyTab } from "./TypographyTab";
+import { HeadingLayoutsEditor } from "./HeadingLayoutsEditor";
 import { StudioRangePicker } from "./StudioRailZoningToolbar";
 import { ModalDialog } from "../common/ModalDialog";
 import type { useStudioFixedZoneFields } from "./useStudioFixedZoneFields";
@@ -461,7 +462,17 @@ export function StudioInspectorPanel({
                     templateColors={templateColors}
                     onRoleChange={onRoleChange}
                     onUpdateSpec={onUpdateSpec}
-                  />
+                  >
+                    {(role === "h1" || role === "h2" || role === "h3" || role === "h4") && (
+                      <HeadingLayoutsEditor
+                        key={JSON.stringify([draft.id, draftResetSeq, role, draft.headingLayouts])}
+                        level={Number(role[1]) as 1 | 2 | 3 | 4}
+                        layouts={draft.headingLayouts ?? []}
+                        blocks={entryIntent === "tune_active_doc" ? activeDoc.blocks : draftSkeletonBlocks}
+                        onChange={headingLayouts => onChangeDraft({ ...draft, headingLayouts })}
+                      />
+                    )}
+                  </TypographyTab>
                 </div>
               ) : null}
             </section>

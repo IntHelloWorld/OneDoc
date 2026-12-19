@@ -480,6 +480,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 level: 1,
                 text: "Kept Section Heading".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: Some(false),
             },
             DocBlock::Paragraph {
@@ -516,6 +517,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 level: 1,
                 text: "Kept Section Heading".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: Some(false),
             },
             DocBlock::Paragraph {

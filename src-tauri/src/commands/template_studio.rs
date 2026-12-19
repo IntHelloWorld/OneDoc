@@ -227,9 +227,11 @@ fn save_studio_template_with_override_inner(
     }
 
     let next_overrides = request.next_doc_overrides.clone().unwrap_or_default();
-    if !next_overrides.is_empty() {
-        style_store::apply_style_overrides(&profile, &next_overrides)?;
-    }
+    let effective_override = if next_overrides.is_empty() {
+        None
+    } else {
+        Some(style_store::apply_style_overrides(&profile, &next_overrides)?.0)
+    };
 
     let active_od_path_str = request
         .active_od_path
@@ -243,7 +245,16 @@ fn save_studio_template_with_override_inner(
         if !p.is_file() {
             return Err(format!("未找到待升级的 .od 文档: {od_str}"));
         }
-        Some((p.to_path_buf(), od_format::read_od_file(p)?))
+        let payload = od_format::read_od_file(p)?;
+        if let Some(error) = &payload.error {
+            return Err(format!("请修复当前文档的 doc.xml 后重试：{error}"));
+        }
+        // Reject a dangling reference before changing the installed template.
+        crate::models::validate_heading_references(
+            effective_override.as_ref().unwrap_or(&profile).layouts(),
+            &payload.document.blocks,
+        )?;
+        Some((p.to_path_buf(), payload))
     } else {
         None
     };

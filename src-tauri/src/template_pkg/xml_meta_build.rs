@@ -34,6 +34,11 @@ pub fn build_custom_xml_parts_with_inherited_id(
         ));
     }
     validate_template_payload(meta.skeleton.as_ref(), meta.snippets.as_deref())?;
+    super::super::payload_limits::validate_template_headings(
+        &meta.profile,
+        meta.skeleton.as_ref(),
+        meta.snippets.as_deref(),
+    )?;
     let profile_json = serde_json::to_string(&meta.profile)
         .map_err(|e| format!("序列化模板 Profile 元数据失败: {e}"))?;
     let mut item_xml = String::new();

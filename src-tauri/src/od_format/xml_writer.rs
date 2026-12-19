@@ -103,6 +103,7 @@ pub fn document_to_od_xml(
                 text,
                 num_prefix,
                 numbered,
+                layout_ref,
                 ..
             } => {
                 let lvl = (*level).clamp(1, 4);
@@ -111,7 +112,11 @@ pub fn document_to_od_xml(
                     Some(false) => " numbered=\"false\"",
                     None => "",
                 };
-                out.push_str(&format!("  <h{}{}>", lvl, num_attr));
+                out.push_str(&format!("  <h{lvl}{num_attr}"));
+                if let Some(id) = layout_ref {
+                    out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
+                }
+                out.push('>');
                 if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
                     out.push_str(&format!("<num>{}</num>", escape_xml_text(prefix)));
                 }

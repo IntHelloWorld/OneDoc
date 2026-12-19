@@ -1,5 +1,6 @@
 mod document;
 mod fixed_zone_fields;
+mod heading_layout;
 mod inline_math;
 mod ipc;
 mod source_format;
@@ -9,6 +10,7 @@ pub mod template_studio;
 
 pub use document::*;
 pub use fixed_zone_fields::*;
+pub use heading_layout::*;
 pub use inline_math::*;
 pub use ipc::*;
 pub use source_format::*;

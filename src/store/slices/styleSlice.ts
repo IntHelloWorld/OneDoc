@@ -8,6 +8,7 @@ import {
   findReferencesToChangedNumbers,
 } from "../../lib/numbering";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
@@ -103,6 +104,13 @@ export function createStyleSlice(
   ctx: WorkspaceRuntimeContext,
   initial: { initialStyleId: string; initialTemplateSnapshot: StyleProfile }
 ): StyleSlice {
+  function acceptsLayouts(blocks: DocDocument["blocks"], style: StyleProfile, action: string) {
+    const issue = headingLayoutIssue(blocks, style.headingLayouts);
+    if (!issue) return true;
+    get().showToast("error", `无法${action}：${issue}`);
+    return false;
+  }
+
   return {
     stylesLoaded: false,
     activeStyleId: initial.initialStyleId,
@@ -182,7 +190,7 @@ export function createStyleSlice(
     const target = all.find((s) => s.id === styleId);
     if (!target) {
       get().showToast("error", `未找到目标样式模板: ${styleId}`);
-      return;
+      return false;
     }
 
     const nextSnap = cloneStyleProfile(normalizeProfileSchema(target));
@@ -220,6 +228,7 @@ export function createStyleSlice(
       : normalizeBlocksAgainstProfile(curDoc.blocks, effective, {
           migrateLegacyNum: true,
         });
+    if (!skipDocMutation && !acceptsLayouts(norm.blocks, effective, "切换模板")) return false;
     const blocksChanged = norm.blocks !== curDoc.blocks;
     const nextDoc: DocDocument = skipDocMutation
       ? curDoc
@@ -301,11 +310,10 @@ export function createStyleSlice(
         `已切换模板「${nextSnap.name}」（原文档不兼容的局部样式覆写已重置）`
       );
     }
+    return true;
   },
 
-  setActiveStyleId: (styleId) => {
-    get().switchDocumentTemplate(styleId);
-  },
+  setActiveStyleId: (styleId) => get().switchDocumentTemplate(styleId),
 
   applyStyleToCurrentDoc: (editedProfile, headingNumberingMode) => {
     const snap = get().templateSnapshot;
@@ -326,6 +334,7 @@ export function createStyleSlice(
       : normalizeBlocksAgainstProfile(curDoc.blocks, applied.effective, {
           migrateLegacyNum: true,
         });
+    if (!skipDocMutation && !acceptsLayouts(norm.blocks, applied.effective, "应用样式")) return false;
     const blocksChanged = norm.blocks !== curDoc.blocks;
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
@@ -386,7 +395,7 @@ export function createStyleSlice(
       nextEffective = state.templateSnapshot;
     } else {
       const candidate = { ...state.docOverrides };
-      if (!(pointer in candidate)) return;
+      if (!(pointer in candidate)) return false;
       delete candidate[pointer];
       const check = applyStyleOverrides(state.templateSnapshot, candidate);
       if (check.validationError) {
@@ -394,7 +403,7 @@ export function createStyleSlice(
           "error",
           `无法单独撤销该覆写（与其余覆写组合后非法：${check.validationError}），请先撤销关联参数或恢复全部模板默认`
         );
-        return;
+        return false;
       }
       nextOverrides = candidate;
       nextEffective =
@@ -408,6 +417,7 @@ export function createStyleSlice(
       : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
           migrateLegacyNum: true,
         });
+    if (!skipDocMutation && !acceptsLayouts(norm.blocks, nextEffective, "重置样式")) return false;
     const blocksChanged = norm.blocks !== curDoc.blocks;
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }
@@ -442,6 +452,7 @@ export function createStyleSlice(
     if (!skipDocMutation) {
       scheduleAutoSaveIfNeeded(get);
     }
+    return true;
   },
 
   syncUpgradedTemplate: (resolutions) => {
@@ -507,6 +518,7 @@ export function createStyleSlice(
       : normalizeBlocksAgainstProfile(curDoc.blocks, finalCheck.effective, {
           migrateLegacyNum: true,
         });
+    if (!skipDocMutation && !acceptsLayouts(norm.blocks, finalCheck.effective, "升级模板")) return false;
     const blocksChanged = norm.blocks !== curDoc.blocks;
     const nextDoc = blocksChanged
       ? { ...curDoc, blocks: norm.blocks, updatedAt: new Date().toISOString() }

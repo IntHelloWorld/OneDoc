@@ -49,6 +49,7 @@ pub(super) fn emit_block(
             text,
             num_prefix,
             numbered,
+            layout_ref,
         } => {
             let lvl = (*level).clamp(1, 4);
             let (key, standard_id) = match lvl {
@@ -57,8 +58,12 @@ pub(super) fn emit_block(
                 3 => ("h3", "Heading3"),
                 _ => ("h4", "Heading4"),
             };
+            let layout = layout_ref
+                .as_deref()
+                .map(|id| crate::models::resolve_heading_layout(style.layouts(), *level, id))
+                .transpose()?;
             let role = RoleFormatting::new(mode, style, key, standard_id)
-                .with_heading_numbering(*numbered);
+                .with_heading_options(*numbered, layout);
             let display_text = if role.has_native_heading_style() {
                 text.clone()
             } else {

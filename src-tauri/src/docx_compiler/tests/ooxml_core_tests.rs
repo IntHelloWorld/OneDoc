@@ -33,6 +33,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                 level: 1,
                 text: "总体要求".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -201,6 +202,7 @@ fn test_multi_section_cover_roman_arabic_and_landscape_table() {
                 level: 1,
                 text: "系统架构".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -288,6 +290,7 @@ fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: Some(false),
             },
             DocBlock::Heading {
@@ -295,6 +298,7 @@ fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
                 level: 1,
                 text: "显式前缀标题".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -302,6 +306,7 @@ fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
                 level: 1,
                 text: "无前缀标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -309,6 +314,7 @@ fn test_od1_heading_numbering_disabled_vs_enabled_native_and_idempotent() {
                 level: 2,
                 text: "二级子标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
         ],
@@ -510,6 +516,7 @@ fn test_at_least_line_spacing_in_styles_and_paragraphs() {
                 level: 1,
                 text: "章节标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {

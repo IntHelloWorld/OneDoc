@@ -44,6 +44,7 @@ fn unmapped_profile_is_local_to_the_generated_body_and_preserves_fixed_native_st
                 level: 1,
                 text: "Heading".into(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             para_block("b", "Generated body"),
@@ -433,6 +434,7 @@ fn test_e02_t06_native_shell_heading_numbering_native_vs_suppress_and_builtin_do
             level: 1,
             text: "章节总则".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(true),
         }],
     };
@@ -527,6 +529,7 @@ fn native_numbering_uses_the_detected_numeric_style_only_for_the_affected_manual
         level,
         text: text.into(),
         num_prefix: None,
+        layout_ref: None,
         numbered: Some(true),
     };
     let doc = make_doc(&style, vec![heading(1, "Chapter"), heading(2, "Section")]);

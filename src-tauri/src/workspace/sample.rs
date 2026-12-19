@@ -31,6 +31,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 level: 1,
                 text: "建设背景与核心痛点".to_string(),
                 num_prefix: Some("1. ".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -62,6 +63,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 level: 1,
                 text: "核心能力对比".to_string(),
                 num_prefix: Some("2. ".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Table {
@@ -127,6 +129,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 level: 1,
                 text: "工作目标".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -142,6 +145,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 level: 2,
                 text: "统一字体与行距标准".to_string(),
                 num_prefix: Some("（一）".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {

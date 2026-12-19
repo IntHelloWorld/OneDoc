@@ -190,7 +190,7 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
 
 ### 3.4 Rust Cargo Tests (`src-tauri/`)
 
-[Numbered heading tests](../../src-tauri/src/docx_compiler/tests/numbered_heading_tests.rs) exercise inheritance across three native list levels, role spacing, suppression, and positive and zero indent edits. [Studio save tests](../../src-tauri/src/commands/template_studio_tests.rs) reopen the package after an explicit reset and after later changes. Check label positions and text baselines in Microsoft Word during desktop acceptance.
+[Numbered heading tests](../../src-tauri/src/docx_compiler/tests/numbered_heading_tests.rs) exercise inheritance across three native list levels, role spacing, suppression, and positive and zero indent edits. [Studio save tests](../../src-tauri/src/commands/template_studio_tests.rs) reopen the package after an explicit reset and after later changes. Check label positions and text baselines in Microsoft Word during desktop acceptance. [Layout transition tests](../../src/store/__tests__/headingLayoutTransitions.test.ts) cover stale references during profile and history changes. In the desktop, create two variants, apply each to one occurrence, reopen the document without its source and check both the affected and unmodified headings.
 
 - **Black-box integration & cross-language Golden suites (`src-tauri/tests/`):**
   - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 10 `fixtures/ipc/*.json` zero-`null` wire contracts, with target-specific builders in [common/ipc_builders.rs](../../src-tauri/tests/common/ipc_builders.rs))

@@ -67,6 +67,7 @@ fn with_background_color(mut spec: TextStyleSpec, bg: &str) -> TextStyleSpec {
 
 pub fn golden_style_profile() -> StyleProfile {
     StyleProfile {
+        heading_layouts: None,
         id: "gov-gbt9704".to_string(),
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),
@@ -217,6 +218,7 @@ pub fn golden_doc_document() -> DocDocument {
                 level: 1,
                 text: "总体要求".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {

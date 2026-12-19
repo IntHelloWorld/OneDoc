@@ -25,6 +25,7 @@ export type DocBlock =
       text: string;
       numPrefix?: string;
       numbered?: boolean;
+      layoutRef?: string;
     }
   | {
       type: "paragraph";

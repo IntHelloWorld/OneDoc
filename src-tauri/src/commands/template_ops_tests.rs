@@ -230,6 +230,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
             level: 1,
             text: "通用汇报模板".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: None,
         }],
     };
@@ -334,6 +335,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
                 level: 1,
                 text: "一、总体情况".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             }]),
             include_snippets: None,
@@ -461,6 +463,7 @@ fn test_concurrent_metadata_cas_conflict_and_pin_fail_fast_protect_library() {
                 level: 1,
                 text: "冲突章节".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             }],
         }),

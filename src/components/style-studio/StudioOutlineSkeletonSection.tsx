@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
 import type { DocBlock } from "../../types/document";
+import type { HeadingLayout } from "../../types/style";
+import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
 import {
   extractHeadingOnlySkeleton,
   validateSkeletonHeadingBlocks,
 } from "../../lib/templatePayload";
 
 export interface StudioOutlineSkeletonSectionProps {
+  layouts?: readonly HeadingLayout[];
   skeletonBlocks: DocBlock[];
   onChangeSkeletonBlocks: (next: DocBlock[]) => void;
   activeDocumentBlocks?: DocBlock[];
@@ -27,6 +30,7 @@ function makeHeadingBlock(level: 1 | 2 | 3 | 4, text: string): HeadingBlock {
 }
 
 export function StudioOutlineSkeletonSection({
+  layouts = [],
   skeletonBlocks,
   onChangeSkeletonBlocks,
   activeDocumentBlocks,
@@ -52,7 +56,7 @@ export function StudioOutlineSkeletonSection({
   const handleUpdateLevel = (index: number, level: 1 | 2 | 3 | 4) => {
     setExtractWarning(null);
     onChangeSkeletonBlocks(
-      headingItems.map((item, idx) => (idx === index ? { ...item, level } : item))
+      headingItems.map((item, idx) => (idx === index ? withHeadingLayout(item, level, "") : item))
     );
   };
 
@@ -193,7 +197,7 @@ export function StudioOutlineSkeletonSection({
                 <div
                   key={item.id}
                   data-testid={`studio-outline-item-${idx}`}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5"
                 >
                   <select
                     aria-label={`第 ${idx + 1} 项标题级别`}
@@ -224,6 +228,22 @@ export function StudioOutlineSkeletonSection({
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
+                  {(item.layoutRef !== undefined || layouts.some(l => l.level === item.level)) && (
+                    <select
+                      aria-label={`第 ${idx + 1} 项标题版式`}
+                      value={item.layoutRef ?? ""}
+                      onChange={e => onChangeSkeletonBlocks(headingItems.map((h, i) =>
+                        idx === i ? withHeadingLayout(h, h.level, e.target.value) : h
+                      ))}
+                      className="h-6 w-full rounded border border-slate-200 px-1 text-[11px] text-slate-700"
+                    >
+                      <option value="">继承 H{item.level} 格式</option>
+                      {item.layoutRef && !resolveHeadingLayout(item, layouts) &&
+                        <option value={item.layoutRef} disabled>版式失效，请重新选择</option>}
+                      {layouts.filter(l => l.level === item.level).map(l =>
+                        <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </select>
+                  )}
                 </div>
               ))}
             </div>

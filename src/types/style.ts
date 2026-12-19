@@ -121,6 +121,17 @@ export interface TableStyleSpec {
   cellPaddingPt: number;
 }
 
+/** Named, level-specific direct formatting. One twip is 1/20 pt. */
+export interface HeadingLayout {
+  id: string;
+  name: string;
+  level: 1 | 2 | 3 | 4;
+  beforeTwips?: number;
+  afterTwips?: number;
+  leftTwips?: number;
+  hangingTwips?: number;
+}
+
 export interface StyleProfile {
   schemaVersion?: number;
   id: string;
@@ -132,6 +143,7 @@ export interface StyleProfile {
   colors: ColorPalette;
   typography: TypographySet;
   numbering: HeadingNumbering;
+  headingLayouts?: HeadingLayout[];
   table: TableStyleSpec;
 }
 

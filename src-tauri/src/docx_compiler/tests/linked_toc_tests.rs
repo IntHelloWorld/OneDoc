@@ -95,6 +95,7 @@ fn heading(id: &str, level: u8, text: &str) -> DocBlock {
         text: text.into(),
         num_prefix: (level == 2).then(|| "2.1 ".into()),
         numbered: None,
+        layout_ref: None,
     }
 }
 

@@ -375,8 +375,8 @@ export function TitleBar({
             selectedStyleValue={selectedStyleValue}
             overrideCount={overrideCount}
             onSelectTemplate={(id) => {
-              if (hasEmbeddedOnlyStyle && id === templateSnapshot.id) return;
-              switchDocumentTemplate(id);
+              if (hasEmbeddedOnlyStyle && id === templateSnapshot.id) return true;
+              return switchDocumentTemplate(id);
             }}
             onOpenStyleStudio={() =>
               openTemplateStudio({

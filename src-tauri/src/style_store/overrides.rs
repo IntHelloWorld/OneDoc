@@ -28,7 +28,7 @@ pub(super) fn decode_json_pointer(pointer: &str) -> Result<Vec<String>, String> 
 
 pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
-        1 => tokens[0] == "schemaVersion",
+        1 => matches!(tokens[0].as_str(), "schemaVersion" | "headingLayouts"),
         2 => {
             (tokens[0] == "page"
                 && matches!(
@@ -105,6 +105,9 @@ pub fn apply_style_overrides(
             }
         };
 
+        if pointer == "/headingLayouts" && !val.is_array() {
+            return Err("标题版式覆写必须为数组".into());
+        }
         let (parents, leaf) = tokens.split_at(tokens.len() - 1);
         let leaf_key = &leaf[0];
 

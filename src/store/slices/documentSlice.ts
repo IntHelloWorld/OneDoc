@@ -9,6 +9,7 @@ import {
   renumberDocumentHeadings,
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
@@ -85,6 +86,65 @@ export function createDocumentSlice(
   ctx: WorkspaceRuntimeContext,
   initial: InitialDocumentBundle
 ): DocumentSlice {
+  function restoreHistory(direction: "undo" | "redo") {
+    const state = get();
+    const { undoStack, redoStack } = ctx.historyManager.snapshot();
+    const stack = direction === "undo" ? undoStack : redoStack;
+    const target = stack[stack.length - 1];
+    if (!target) return;
+    // History snapshots contain blocks, while layout definitions live in the current style.
+    // Validate before changing either stack or releasing any retained assets.
+    const activeStyle = state.getActiveStyle();
+    const norm = normalizeBlocksAgainstProfile(target.blocks, activeStyle, {
+      migrateLegacyNum: true,
+    });
+    const issue = headingLayoutIssue(
+      norm.blocks, activeStyle.headingLayouts, "请先恢复兼容的模板或版式"
+    );
+    if (issue) {
+      const action = direction === "undo" ? "撤销" : "重做";
+      state.showToast("error", `无法${action}：历史版本中的${issue}`);
+      return;
+    }
+    const restored = norm.blocks === target.blocks ? target : { ...target, blocks: norm.blocks };
+    const repr = deriveDocumentRepresentations({
+      doc: restored,
+      kind: state.activeFileKind,
+      fileName: state.activeFileName,
+      activeStyle,
+      prevRawText: state.rawText,
+    });
+    const res = ctx.historyManager[direction](state.document);
+    const nextAssets =
+      state.activeFileKind === "od"
+        ? pruneUnreferencedOdAssets(
+            state.odAssets,
+            collectLiveDocumentBlockLists({
+              document: restored,
+              pendingDiff: null,
+              undoStack: res.undoStack,
+              redoStack: res.redoStack,
+            })
+          )
+        : state.odAssets;
+    set({
+      document: restored,
+      rawText: repr.rawText,
+      odDocXml: repr.odDocXml,
+      odAssets: nextAssets,
+      odCorruptError: null,
+      undoStack: res.undoStack,
+      redoStack: res.redoStack,
+      pendingDiff: null,
+      docContentVersion: state.docContentVersion + 1,
+      editRevision: state.editRevision + 1,
+      isDirty: isEditableDocumentKind(state.activeFileKind)
+        ? true
+        : state.isDirty,
+    });
+    scheduleAutoSaveIfNeeded(get);
+  }
+
   return {
     editRevision: 0,
     document: initial.initialDoc,
@@ -557,102 +617,7 @@ export function createDocumentSlice(
     get().showToast("info", "已丢弃本地 doc.xml 恢复草稿");
   },
 
-  undo: () => {
-    const state = get();
-    const cur = state.document;
-    const res = ctx.historyManager.undo(cur);
-    if (!res.target) return;
-    const prev = res.target;
-    const activeStyle = state.getActiveStyle();
-    const norm = normalizeBlocksAgainstProfile(prev.blocks, activeStyle, {
-      migrateLegacyNum: true,
-    });
-    const finalPrev: DocDocument =
-      norm.blocks === prev.blocks ? prev : { ...prev, blocks: norm.blocks };
-    const repr = deriveDocumentRepresentations({
-      doc: finalPrev,
-      kind: state.activeFileKind,
-      fileName: state.activeFileName,
-      activeStyle,
-      prevRawText: state.rawText,
-    });
-    const nextAssets =
-      state.activeFileKind === "od"
-        ? pruneUnreferencedOdAssets(
-            state.odAssets,
-            collectLiveDocumentBlockLists({
-              document: finalPrev,
-              pendingDiff: null,
-              undoStack: res.undoStack,
-              redoStack: res.redoStack,
-            })
-          )
-        : state.odAssets;
-    set({
-      document: finalPrev,
-      rawText: repr.rawText,
-      odDocXml: repr.odDocXml,
-      odAssets: nextAssets,
-      odCorruptError: null,
-      undoStack: res.undoStack,
-      redoStack: res.redoStack,
-      pendingDiff: null,
-      docContentVersion: state.docContentVersion + 1,
-      editRevision: state.editRevision + 1,
-      isDirty: isEditableDocumentKind(state.activeFileKind)
-        ? true
-        : state.isDirty,
-    });
-    scheduleAutoSaveIfNeeded(get);
-  },
-
-  redo: () => {
-    const state = get();
-    const cur = state.document;
-    const res = ctx.historyManager.redo(cur);
-    if (!res.target) return;
-    const next = res.target;
-    const activeStyle = state.getActiveStyle();
-    const norm = normalizeBlocksAgainstProfile(next.blocks, activeStyle, {
-      migrateLegacyNum: true,
-    });
-    const finalNext: DocDocument =
-      norm.blocks === next.blocks ? next : { ...next, blocks: norm.blocks };
-    const repr = deriveDocumentRepresentations({
-      doc: finalNext,
-      kind: state.activeFileKind,
-      fileName: state.activeFileName,
-      activeStyle,
-      prevRawText: state.rawText,
-    });
-    const nextAssets =
-      state.activeFileKind === "od"
-        ? pruneUnreferencedOdAssets(
-            state.odAssets,
-            collectLiveDocumentBlockLists({
-              document: finalNext,
-              pendingDiff: null,
-              undoStack: res.undoStack,
-              redoStack: res.redoStack,
-            })
-          )
-        : state.odAssets;
-    set({
-      document: finalNext,
-      rawText: repr.rawText,
-      odDocXml: repr.odDocXml,
-      odAssets: nextAssets,
-      odCorruptError: null,
-      undoStack: res.undoStack,
-      redoStack: res.redoStack,
-      pendingDiff: null,
-      docContentVersion: state.docContentVersion + 1,
-      editRevision: state.editRevision + 1,
-      isDirty: isEditableDocumentKind(state.activeFileKind)
-        ? true
-        : state.isDirty,
-    });
-    scheduleAutoSaveIfNeeded(get);
-  },
+  undo: () => restoreHistory("undo"),
+  redo: () => restoreHistory("redo"),
   };
 }

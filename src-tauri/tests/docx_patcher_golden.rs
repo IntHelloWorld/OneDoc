@@ -54,6 +54,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 level: 1,
                 text: "变更清单".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
@@ -131,6 +132,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 level: 1,
                 text: "变更清单".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {

@@ -26,6 +26,7 @@ fn make_toc_test_doc(include_toc: bool) -> DocDocument {
             level: 1,
             text: "第一章 概述".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(false),
         },
         DocBlock::Paragraph {
@@ -39,6 +40,7 @@ fn make_toc_test_doc(include_toc: bool) -> DocDocument {
             level: 2,
             text: "背景与目标".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(false),
         },
         DocBlock::Heading {
@@ -46,6 +48,7 @@ fn make_toc_test_doc(include_toc: bool) -> DocDocument {
             level: 3,
             text: "技术路径".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(false),
         },
         DocBlock::Heading {
@@ -53,6 +56,7 @@ fn make_toc_test_doc(include_toc: bool) -> DocDocument {
             level: 4,
             text: "补充说明".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(false),
         },
     ]);

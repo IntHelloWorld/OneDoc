@@ -197,6 +197,7 @@ fn test_toc_emits_settings_update_fields_and_toc_field() {
                 level: 1,
                 text: "背景概述".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -204,6 +205,7 @@ fn test_toc_emits_settings_update_fields_and_toc_field() {
                 level: 2,
                 text: "技术路径".to_string(),
                 num_prefix: Some("（一）".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -211,6 +213,7 @@ fn test_toc_emits_settings_update_fields_and_toc_field() {
                 level: 3,
                 text: "三级细节".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
         ],
@@ -442,6 +445,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 level: 1,
                 text: "一级标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             // 8: Heading level 2
@@ -450,6 +454,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 level: 2,
                 text: "二级标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             // 9: Paragraph -> 1 element

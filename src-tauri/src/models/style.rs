@@ -145,6 +145,12 @@ pub struct TableStyleSpec {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StyleProfile {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::heading_layout::deserialize_layouts"
+    )]
+    pub heading_layouts: Option<Vec<super::HeadingLayout>>,
     pub id: String,
     pub name: String,
     pub description: String,

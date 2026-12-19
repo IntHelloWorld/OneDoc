@@ -24,6 +24,25 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
+// Resolve this independently of ordinary style warnings. A dangling layout
+// reference changes the meaning of a heading, even if its text is intact.
+fn check_heading_references(
+    snapshot: &StyleProfile,
+    overrides: &BTreeMap<String, serde_json::Value>,
+    blocks: &[DocBlock],
+) -> Result<(), String> {
+    use crate::models::{validate_heading_layouts, validate_heading_references, HeadingLayout};
+    validate_heading_layouts(snapshot.layouts())?;
+    if let Some(value) = overrides.get("/headingLayouts") {
+        let layouts: Vec<HeadingLayout> =
+            serde_json::from_value(value.clone()).map_err(|e| format!("标题版式覆写无效：{e}"))?;
+        validate_heading_layouts(&layouts)?;
+        validate_heading_references(&layouts, blocks)
+    } else {
+        validate_heading_references(snapshot.layouts(), blocks)
+    }
+}
+
 pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
     let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
@@ -73,6 +92,9 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         ),
     };
 
+    if let Err(err) = check_heading_references(&template_snapshot, &doc_overrides, &blocks) {
+        warnings.push(format!("标题版式引用无效：{err}"));
+    }
     if !doc_overrides.is_empty() {
         match apply_style_overrides(&template_snapshot, &doc_overrides) {
             Ok((_, override_warnings)) => warnings.extend(override_warnings),
@@ -228,8 +250,9 @@ pub fn write_od_file_with_template(
         ));
     }
 
-    // Style validation MUST NOT block saving user prose (autosave must never drop content);
-    // validation errors are collected into warnings and enforced in the Style Studio UI.
+    check_heading_references(template_snapshot, doc_overrides, &doc.blocks)?;
+    // Ordinary style validation must not block saving user prose.
+    // Collect warnings for the Style Studio UI.
     let mut warnings = Vec::new();
     if let Err(err) = validate_style_profile(template_snapshot) {
         warnings.push(format!("模板样式校验告警（正文已照常保存）: {err}"));

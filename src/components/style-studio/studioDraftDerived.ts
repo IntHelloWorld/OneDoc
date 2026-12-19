@@ -4,6 +4,7 @@ import {
   cloneStyleProfile,
 } from "../../presets/stylePresets";
 import { isNonSemanticDocument } from "../../lib/docUtils";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import {
   computeHeadingNumbers,
   resolveNumberingSchemeId,
@@ -273,7 +274,12 @@ export function resolveStudioDraftDerivations(
     baseTemplate,
     draft
   );
-  const validationError = validateStyleProfile(draft);
+  const validationError = validateStyleProfile(draft) ?? headingLayoutIssue(
+    studioMode === "tune_active_doc"
+      ? activeDocBlocks
+      : [...draftSkeletonBlocks, ...draftSnippets.flatMap(s => s.blocks)],
+    draft.headingLayouts
+  );
   const migrationPromptMeta = buildMigrationPromptMeta(
     transitionDirection,
     solidifyPlan,

@@ -25,7 +25,7 @@
 | | `od_edit` | `summary*`, `edits*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; executes single-snapshot atomic MultiEdit (`oldText` and/or `startLine`/`endLine`) and submits result to canvas `PendingDiff` review (see Section 3) |
 | | `od_write` | `summary*`, `xml*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; omits `sectionId` for full-document drafting or targets `sectionId` for section rewrite (protecting existing heading line), submitting to `PendingDiff` review (see Section 3) |
 | **Style & Linting** | `inspect_style_profile` | None | Returns the complete active `StyleProfile` (`activeStyle`) and all `availableStyles` (`id`, `name`, `category`) |
-| | `update_style_profile` | `styleId?`, `bodyFontZh?`, `bodySizePt?`, `bodyLineSpacingValue?`, `bodyFirstLineIndentChars?`, `tableStyle?`, `numberingEnabled?` | Switches bound template or writes document-scoped RFC 6901 overrides without mutating the machine template library under `<app_data_dir>/templates/*.dotx`; invalid overrides return `isError: true` |
+| | `update_style_profile` | `styleId?`, `bodyFontZh?`, `bodySizePt?`, `bodyLineSpacingValue?`, `bodyFirstLineIndentChars?`, `tableStyle?`, `numberingEnabled?` | Switches the bound template or writes document-scoped RFC 6901 overrides. The machine template library under `<app_data_dir>/templates/*.dotx` stays unchanged. An incompatible heading layout makes the switch return `isError: true` before any requested tweaks run. Invalid overrides also return `isError: true`. |
 | | `lint_document` | `autoFix?`, `checkFonts?` | Rejects read-only files; runs `lintDocument` (optionally calling `check_installed_fonts`); when `autoFix: true`, runs `autoFixLintIssues`, updates the document, refreshes `lintReport`, and reports `staleReferences` |
 | **Workspace Reference Files** | `list_workspace_files` | None | Flattens current workspace tree and lists all supported files (`.od`/`.docx`/`.md`/`.txt`/`.json`/`.pdf`) with paths and kinds |
 | | `read_workspace_file` | `path*`, `offset?` (default `0`), `limit?` (default `12000`, clamped `[100, 50000]`) | Desktop-only; dispatches by extension to `extract_od_text` / `extract_docx_text` / `extract_pdf_text` / `read_text_file`, returning paged slice plus `hasMore`/`truncated` |
@@ -91,6 +91,10 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
   - Strips redundant outer `<od-doc>` wrappers from incoming fragments.
   - **Protected section heading:** If the target section starts with an `<h1>`–`<h4>` heading and the replacement fragment's first block is not a matching-level heading, preserves the original heading line at the top and emits a `preserved-section-heading` warning.
   - Preserves the original `sectionId` across replacement when leading heading level and pre-heading structure match cleanly, keeping Diff alignment and subsequent edits anchored.
+
+### 3.5 Heading Layout References
+
+Both `od_write` and `od_edit` check the complete normalized proposal against the current effective style before applying a first draft or publishing a diff. Each `layoutRef` must identify a layout defined for the heading's level. A missing or mismatched layout returns `isError: true` with the current `docRevision` and leaves the document, fields, title, history and any previous proposal intact. To inherit the template's formatting, omit `layoutRef`.
 
 ---
 

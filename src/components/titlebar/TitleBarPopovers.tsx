@@ -203,7 +203,7 @@ export interface StylePresetPopoverProps {
   hasEmbeddedOnlyStyle: boolean;
   selectedStyleValue: string;
   overrideCount: number;
-  onSelectTemplate: (styleId: string) => void;
+  onSelectTemplate: (styleId: string) => boolean;
   onOpenStyleStudio: () => void;
   onSaveAsTemplate?: () => void;
   onClose: () => void;
@@ -268,8 +268,7 @@ export function StylePresetPopover({
               role="menuitemradio"
               aria-checked={active}
               onClick={() => {
-                onSelectTemplate(st.id);
-                onClose();
+                if (onSelectTemplate(st.id)) onClose();
               }}
               className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors duration-150 cursor-pointer ${
                 active

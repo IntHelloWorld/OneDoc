@@ -288,9 +288,8 @@ export function useStyleStudioActions({
 
     const effectiveDraft = getSanitizedDraft();
 
-    if (switchedTemplateId !== null) {
-      switchDocumentTemplate(switchedTemplateId, { keepOverrides: false });
-    }
+    if (switchedTemplateId !== null &&
+        !switchDocumentTemplate(switchedTemplateId, { keepOverrides: false })) return;
 
     const ok = applyStyleToCurrentDoc(effectiveDraft, mode);
     if (ok) {

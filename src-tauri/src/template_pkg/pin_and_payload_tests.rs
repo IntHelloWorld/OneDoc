@@ -191,6 +191,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
                 level: 1,
                 text: "一、总体要求".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Heading {
@@ -198,6 +199,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
                 level: 2,
                 text: "建设目标".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
         ],

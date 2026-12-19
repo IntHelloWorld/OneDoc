@@ -18,6 +18,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("一、".to_string()),
+            layout_ref: None,
             numbered: None,
         },
         DocBlock::Heading {
@@ -25,6 +26,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             level: 1,
             text: "摘要".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(false),
         },
         DocBlock::Paragraph {
@@ -248,6 +250,7 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
             level: 2,
             text: "自动编号章节".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: None,
         },
         DocBlock::Heading {
@@ -255,6 +258,7 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
             level: 2,
             text: "空前缀章节".to_string(),
             num_prefix: Some("".to_string()),
+            layout_ref: None,
             numbered: Some(false),
         },
         DocBlock::Paragraph {

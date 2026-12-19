@@ -32,6 +32,7 @@ fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
                 level: 1,
                 text: "插图章节".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             // Two identical PNGs -> must deduplicate to 1 asset!
@@ -143,6 +144,7 @@ fn test_od_save_as_asset_inheritance_and_unclosed_xml_rejection() {
                 level: 1,
                 text: "概述".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Image {

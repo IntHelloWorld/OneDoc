@@ -38,7 +38,9 @@ export function executeUpdateStyleProfile(
     if (!target) {
       return toolErr({ error: `未找到样式 ID: ${String(args.styleId)}` });
     }
-    store.switchDocumentTemplate(target.id);
+    if (!store.switchDocumentTemplate(target.id)) {
+      return toolErr({ error: "无法切换模板，请检查目标模板能否保留当前文档引用的标题版式和级别。" });
+    }
   }
 
   const hasTweaks =
@@ -68,7 +70,7 @@ export function executeUpdateStyleProfile(
     const ok = useAppStore.getState().applyStyleToCurrentDoc(next);
     if (!ok) {
       return toolErr({
-        error: "文档级样式覆写校验未通过（请检查字号/行距/缩进等参数合法性）",
+        error: "文档级样式覆写校验未通过，请检查标题版式引用、字号、行距和缩进。",
       });
     }
   }

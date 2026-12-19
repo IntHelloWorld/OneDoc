@@ -14,6 +14,8 @@ import {
 } from "../../lib/style";
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
+import { headingLayoutCss } from "../../lib/style/cssMapper";
+import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
 
 export interface HighlightConfig {
   query: string;
@@ -173,7 +175,7 @@ export function getInlineDiffStyle(
           : block.level === 3
           ? style.typography.h3
           : style.typography.h4;
-      return specToCss(spec);
+      return { ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) };
     }
     case "quote":
       return specToCss(style.typography.quote, false);
@@ -213,7 +215,11 @@ export function isHeadingExcludedFromNumbering(
 }
 
 export type InlineEditPayload =
-  | { textDraft: string; imageDraft: ImageEditDraft }
+  | {
+      textDraft: string;
+      imageDraft: ImageEditDraft;
+      heading?: { level: HeadingBlock["level"]; layoutRef: string; preserveText: boolean };
+    }
   | { equationRows: TextRun[][] };
 
 export function getInitialTextEditDraft(
@@ -287,25 +293,17 @@ export function applyInlineEditToDocument(
       return { ...item, text: textDraft };
     }
     if (item.type === "heading") {
-      if (numbering.enabled && isHeadingLevelManaged(item.level, numbering)) {
-        const nextHeading: HeadingBlock = { ...item, text: textDraft };
-        delete nextHeading.numPrefix;
-        return nextHeading;
+      const heading = payload.heading
+        ? withHeadingLayout(item, payload.heading.level, payload.heading.layoutRef)
+        : item;
+      if (payload.heading?.preserveText) return heading;
+      if (heading.numbered !== false && !(numbering.enabled && isHeadingLevelManaged(heading.level, numbering))) {
+        const split = splitHeadingNumPrefix(textDraft, heading.level, numbering);
+        if (split.matched) {
+          return { ...heading, numPrefix: split.numPrefix, text: split.text };
+        }
       }
-      if (item.numbered === false) {
-        const nextHeading: HeadingBlock = { ...item, text: textDraft };
-        delete nextHeading.numPrefix;
-        return nextHeading;
-      }
-      const split = splitHeadingNumPrefix(textDraft, item.level, numbering);
-      if (split.matched) {
-        return {
-          ...item,
-          numPrefix: split.numPrefix,
-          text: split.text,
-        };
-      }
-      const nextHeading: HeadingBlock = { ...item, text: textDraft };
+      const nextHeading: HeadingBlock = { ...heading, text: textDraft };
       delete nextHeading.numPrefix;
       return nextHeading;
     }

@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import type { HeadingDisplayMap } from "../../lib/style";
+import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
@@ -16,7 +17,7 @@ import {
 
 export interface BlockCardProps {
   block: DocBlock;
-  canInsertEquation: boolean;
+  isOdDocument: boolean;
   style: StyleProfile;
   odAssets: Record<string, string>;
   allHeadings: HeadingBlock[];
@@ -41,7 +42,7 @@ export interface BlockCardProps {
 
 function BlockCardImpl({
   block,
-  canInsertEquation,
+  isOdDocument,
   style,
   odAssets,
   allHeadings,
@@ -64,6 +65,7 @@ function BlockCardImpl({
   onJumpToHeading,
 }: BlockCardProps) {
   const canInlineEdit = isEditableBlock(block);
+  const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts) : undefined;
   const headingExcluded =
     block.type === "heading"
       ? isHeadingExcludedFromNumbering(block, style.numbering)
@@ -163,6 +165,16 @@ function BlockCardImpl({
 
           {block.type === "heading" && (
             <>
+              {isOdDocument && (
+                <button
+                  type="button"
+                  onClick={() => onBeginEdit(block.id)}
+                  title="选择标题版式或调整级别"
+                  className="max-w-24 truncate rounded px-1.5 py-1 text-blue-700 hover:bg-blue-50"
+                >
+                  {layout?.name ?? "标题版式"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onToggleHeadingNumbered(block.id)}
@@ -220,11 +232,16 @@ function BlockCardImpl({
         </div>
       )}
 
+      {isOdDocument && block.type === "heading" && block.layoutRef !== undefined && !layout && !isEditing && (
+        <div role="alert" className="no-print text-xs text-amber-800">
+          标题版式 “{block.layoutRef}” 已删除或级别不符，请双击标题重新选择。
+        </div>
+      )}
       {isEditing ? (
         <BlockInlineEditor
           key={block.id}
           block={block}
-          canInsertEquation={canInsertEquation}
+          isOdDocument={isOdDocument}
           style={style}
           headingDisplayMap={headingDisplayMap}
           onToggleHeadingNumbered={onToggleHeadingNumbered}

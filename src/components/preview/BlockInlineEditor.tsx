@@ -8,6 +8,7 @@ import {
 } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { resolveHeadingLayout, type Heading } from "../../lib/style/headingLayouts";
 import { equationRows, insertEquation, InlineEquationEditor } from "./InlineEquationEditor";
 import {
   getInitialImageEditDraft,
@@ -19,7 +20,7 @@ import {
 
 export interface BlockInlineEditorProps {
   block: DocBlock;
-  canInsertEquation: boolean;
+  isOdDocument: boolean;
   style: StyleProfile;
   headingDisplayMap: HeadingDisplayMap;
   onToggleHeadingNumbered: (blockId: string) => void;
@@ -33,7 +34,7 @@ export interface BlockInlineEditorProps {
  */
 export function BlockInlineEditor({
   block,
-  canInsertEquation,
+  isOdDocument,
   style,
   headingDisplayMap,
   onToggleHeadingNumbered,
@@ -48,6 +49,10 @@ export function BlockInlineEditor({
     getInitialImageEditDraft(block)
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [level, setLevel] = useState<Heading["level"]>(block.type === "heading" ? block.level : 1);
+  const [layoutRef, setLayoutRef] = useState(block.type === "heading" ? block.layoutRef ?? "" : "");
+  const layouts = style.headingLayouts?.filter(item => item.level === level) ?? [];
+  const invalidLayout = isOdDocument && !!layoutRef && !resolveHeadingLayout({ level, layoutRef }, layouts);
 
   if (equations) {
     return (
@@ -63,6 +68,19 @@ export function BlockInlineEditor({
     !hasAnyRunFormatting(block.runs) && block.runs.map((r) => r.text).join("") === editDraft;
 
   const handleCommit = () => {
+    if (invalidLayout) return;
+    if (block.type === "heading" && (level !== block.level || layoutRef !== (block.layoutRef ?? ""))) {
+      onCommit(block.id, {
+        textDraft: editDraft,
+        imageDraft,
+        heading: {
+          level,
+          layoutRef,
+          preserveText: editDraft === getInitialTextEditDraft(block, style.numbering, headingDisplayMap),
+        },
+      });
+      return;
+    }
     onCommit(block.id, { textDraft: editDraft, imageDraft });
   };
 
@@ -189,7 +207,35 @@ export function BlockInlineEditor({
       onClick={(e) => e.stopPropagation()}
       className="no-print my-1.5 p-2.5 rounded-lg bg-white ai-luminous-rim space-y-2"
     >
-      {block.type === "heading" &&
+      {isOdDocument && block.type === "heading" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+          <label className="flex items-center gap-1.5">
+            标题级别
+            <select className="rounded-md border border-slate-200 bg-white p-1.5"
+              value={level} onChange={e => {
+                setLevel(Number(e.target.value) as Heading["level"]);
+                setLayoutRef("");
+              }}>
+              {[1, 2, 3, 4].map(n => <option key={n} value={n}>H{n}</option>)}
+            </select>
+          </label>
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0">标题版式</span>
+            <select className="min-w-0 max-w-52 rounded-md border border-slate-200 bg-white p-1.5"
+              value={layoutRef} aria-invalid={invalidLayout} onChange={e => setLayoutRef(e.target.value)}>
+              <option value="">继承 H{level} 格式</option>
+              {invalidLayout && <option disabled value={layoutRef}>版式失效</option>}
+              {layouts.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </label>
+          {invalidLayout ? (
+            <span role="alert" className="text-amber-800">版式已删除或与标题级别不符，请重新选择。</span>
+          ) : !layouts.length && (
+            <span className="text-[11px] text-slate-500">可在样式工作室的「字体与段落」中添加版式。</span>
+          )}
+        </div>
+      )}
+      {block.type === "heading" && level === block.level &&
         style.numbering.enabled &&
         isHeadingLevelManaged(block.level, style.numbering) &&
         (() => {
@@ -260,7 +306,7 @@ export function BlockInlineEditor({
             >
               <Code className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
-            {canInsertEquation && (
+            {isOdDocument && (
               <button
                 type="button"
                 onClick={() => setEquations(insertEquation(
@@ -326,7 +372,8 @@ export function BlockInlineEditor({
           <button
             type="button"
             onClick={handleCommit}
-            className="onedoc-cobalt-cta px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer"
+            disabled={invalidLayout}
+            className="onedoc-cobalt-cta px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-40"
           >
             完成编辑
           </button>

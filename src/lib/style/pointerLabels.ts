@@ -24,6 +24,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const FIELD_LABELS: Record<string, string> = {
+  headingLayouts: "标题版式",
   size: "纸张规格",
   widthMm: "纸张宽度 (mm)",
   heightMm: "纸张高度 (mm)",

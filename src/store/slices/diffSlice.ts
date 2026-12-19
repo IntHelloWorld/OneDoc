@@ -9,6 +9,7 @@ import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
 } from "../../lib/odxml";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import {
   areDocumentFieldsEqual,
   normalizeDocumentFields,
@@ -37,6 +38,16 @@ export type DiffSlice = Pick<
   | "rejectAllDiffs"
 >;
 
+// The effective template may have changed since the Agent submitted the proposal.
+function canAcceptChanges(state: AppState, blocks: DocDocument["blocks"]): boolean {
+  const issue = headingLayoutIssue(
+    blocks, state.effectiveStyle.headingLayouts, "请先恢复兼容的版式，或拒绝相关修改"
+  );
+  if (!issue) return true;
+  state.showToast("error", `无法接受修改：${issue}`);
+  return false;
+}
+
 export function createDiffSlice(
   set: StoreSet,
   get: StoreGet,
@@ -54,6 +65,10 @@ export function createDiffSlice(
     const norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, {
       migrateLegacyNum: true,
     });
+    const issue = headingLayoutIssue(
+      norm.blocks, activeStyle.headingLayouts, "请使用当前样式中同级的版式 ID，或移除 layoutRef 属性以继承格式"
+    );
+    if (issue) return issue;
     const curFields = normalizeDocumentFields(cur.fields);
     const normalizedProposedFields =
       proposedFields !== undefined
@@ -82,7 +97,7 @@ export function createDiffSlice(
         },
         true
       );
-      return;
+      return null;
     }
 
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
@@ -109,6 +124,7 @@ export function createDiffSlice(
         : {}),
       viewMode: state.viewMode === "source" ? "preview" : state.viewMode,
     });
+    return null;
   },
 
   acceptDiffEntry: (key) => {
@@ -125,6 +141,7 @@ export function createDiffSlice(
     const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
       migrateLegacyNum: true,
     });
+    if (!canAcceptChanges(state, norm.blocks)) return;
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
     const applyProposedFields =
       !nextRemaining && diff.proposedFields !== undefined;
@@ -243,6 +260,7 @@ export function createDiffSlice(
     const norm = normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
       migrateLegacyNum: true,
     });
+    if (!canAcceptChanges(state, norm.blocks)) return;
     const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
     const resolvedFields =
       diff.proposedFields !== undefined

@@ -179,6 +179,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 level: 1,
                 text: "总体设计".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Heading {
@@ -186,6 +187,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 level: 2,
                 text: "未注前缀二级标题".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -193,6 +195,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 level: 3,
                 text: "三级标题".to_string(),
                 num_prefix: Some("1.".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Heading {
@@ -200,6 +203,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 level: 4,
                 text: "四级标题不入三级目录".to_string(),
                 num_prefix: Some("（1）".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {

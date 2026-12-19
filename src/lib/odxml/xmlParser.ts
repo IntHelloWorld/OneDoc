@@ -1,5 +1,6 @@
 import type { XmlNormalizeWarning } from "../../types/document";
 import { inlineMathError } from "../inlineMath";
+import { isHeadingLayoutId } from "../style/headingLayouts";
 
 // ============================================================================
 // XML Escaping & Unescaping
@@ -349,7 +350,8 @@ export function parseXmlTree(
 
       skipWhitespace();
       let attrVal = "";
-      if (pos < len && xml[pos] === "=") {
+      const hasValue = pos < len && xml[pos] === "=";
+      if (hasValue) {
         advance(); // '='
         skipWhitespace();
         if (pos < len && (xml[pos] === '"' || xml[pos] === "'")) {
@@ -378,6 +380,15 @@ export function parseXmlTree(
       } else {
         // Boolean attribute shorthand
         attrVal = "true";
+      }
+      if (attrName === "layoutref" && (
+        !/^h[1-4]$/.test(tagName) || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+        !hasValue || !isHeadingLayoutId(attrVal) || attrs.has(attrName)
+      )) {
+        return {
+          error: `第 ${attrLine} 行 layoutRef 仅可在顶层标题使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
+          errorLine: attrLine,
+        };
       }
       attrs.set(attrName, attrVal);
     }

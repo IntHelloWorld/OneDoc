@@ -578,6 +578,11 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
         )
     };
     validate_template_payload(skeleton.as_ref(), snippets.as_deref())?;
+    super::payload_limits::validate_template_headings(
+        &profile,
+        skeleton.as_ref(),
+        snippets.as_deref(),
+    )?;
     let custom_xml_item_id = if custom_xml_item_id_raw.is_empty() {
         None
     } else {

@@ -203,14 +203,26 @@ pub(super) fn read_attrs(
     e: &BytesStart<'_>,
     tag: &str,
     warnings: &mut Vec<String>,
-) -> HashMap<String, String> {
+    depth: usize,
+) -> Result<HashMap<String, String>, String> {
     let mut map = HashMap::new();
-    for attr in e.attributes().flatten() {
+    for attr in e.attributes() {
+        let attr = attr.map_err(|err| format!("doc.xml 元素 <{tag}> 的属性无效：{err}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
         let val = attr
             .unescape_value()
             .map(|c| c.into_owned())
             .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+        if key.eq_ignore_ascii_case("layoutRef") {
+            if depth != 2 || !matches!(tag, "h1" | "h2" | "h3" | "h4") {
+                return Err("layoutRef 仅可用于正文顶层标题".into());
+            }
+            crate::models::validate_layout_id(&val)?;
+            if map.insert("layoutRef".to_string(), val).is_some() {
+                return Err("标题的 layoutRef 重复".into());
+            }
+            continue;
+        }
         let is_forbidden = match key.as_str() {
             "style" | "class" | "font" | "face" | "size" | "bgcolor" | "background" | "border"
             | "cellpadding" | "cellspacing" | "valign" | "width" | "height" => true,
@@ -224,7 +236,7 @@ pub(super) fn read_attrs(
         }
         map.insert(key, val);
     }
-    map
+    Ok(map)
 }
 
 pub(super) fn prescan_declared_block_ids(cleaned_xml: &str) -> HashSet<String> {

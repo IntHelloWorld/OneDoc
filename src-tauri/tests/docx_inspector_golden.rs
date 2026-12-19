@@ -34,6 +34,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 level: 1,
                 text: "总体要求".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Heading {
@@ -41,6 +42,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 level: 2,
                 text: "工作原则".to_string(),
                 num_prefix: Some("（一）".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
@@ -56,6 +58,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 level: 3,
                 text: "字体规范".to_string(),
                 num_prefix: Some("1.".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
@@ -71,6 +74,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 level: 1,
                 text: "任务分工".to_string(),
                 num_prefix: Some("二、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Table {

@@ -178,6 +178,7 @@ export function normalizeBlocksAgainstProfile(
             id: block.id,
             level: block.level,
             text: nextText,
+            ...(block.layoutRef !== undefined && { layoutRef: block.layoutRef }),
           };
           if (nextNumPrefix !== undefined) {
             nextHeading.numPrefix = nextNumPrefix;
@@ -340,10 +341,10 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   "od-field": new Set(["key"]),
   "od-title": new Set(["id"]),
   "od-subtitle": new Set(["id"]),
-  h1: new Set(["id", "numbered"]),
-  h2: new Set(["id", "numbered"]),
-  h3: new Set(["id", "numbered"]),
-  h4: new Set(["id", "numbered"]),
+  h1: new Set(["id", "numbered", "layoutref"]),
+  h2: new Set(["id", "numbered", "layoutref"]),
+  h3: new Set(["id", "numbered", "layoutref"]),
+  h4: new Set(["id", "numbered", "layoutref"]),
   num: new Set([]),
   p: new Set(["id", "align", "indent"]),
   ul: new Set(["id"]),

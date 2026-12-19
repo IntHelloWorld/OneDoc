@@ -260,12 +260,15 @@ export function executeOdEdit(
       ? titleBlock.text
       : undefined;
   const summary = String(args.summary ?? "局部编辑文档 XML");
-  store.applyAgentProposal(
+  const issue = store.applyAgentProposal(
     summary,
     batchRes.proposedBlocks,
     newTitle,
     batchRes.fieldsChanged ? batchRes.proposedFields : undefined
   );
+  if (issue) {
+    return toolErr({ ok: false, error: issue, docRevision: computeOdXmlRevision(snapshot.xml) });
+  }
 
   return toolOk({
     ok: true,
@@ -502,7 +505,10 @@ export function executeOdWrite(
   const summary = String(
     args.summary ?? (sectionId ? `整章重写 ${sectionId}` : "起草/重写整篇文档")
   );
-  store.applyAgentProposal(summary, proposedBlocks, newTitle, proposedFields);
+  const issue = store.applyAgentProposal(summary, proposedBlocks, newTitle, proposedFields);
+  if (issue) {
+    return toolErr({ ok: false, error: issue, docRevision: currentDocRevision });
+  }
 
   return toolOk({
     ok: true,

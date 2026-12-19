@@ -207,6 +207,8 @@ export function convertHeadingElement(
   if (numbered !== undefined) {
     headingBlock.numbered = numbered;
   }
+  const layoutRef = el.attrs.get("layoutref");
+  if (layoutRef !== undefined) headingBlock.layoutRef = layoutRef;
   return headingBlock;
 }
 

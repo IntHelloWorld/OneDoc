@@ -15,6 +15,7 @@ pub(super) enum ActiveBlock {
         id: String,
         level: u8,
         numbered: Option<bool>,
+        layout_ref: Option<String>,
         in_num: bool,
         num_prefix: Option<String>,
         text: String,
@@ -66,6 +67,7 @@ impl ActiveBlock {
                 id,
                 level,
                 numbered,
+                layout_ref,
                 num_prefix,
                 text,
                 ..
@@ -75,6 +77,7 @@ impl ActiveBlock {
                 text,
                 num_prefix: num_prefix.filter(|s| !s.trim().is_empty()),
                 numbered,
+                layout_ref,
             },
             ActiveBlock::Paragraph {
                 id,

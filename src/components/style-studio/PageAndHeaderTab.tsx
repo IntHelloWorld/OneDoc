@@ -522,6 +522,7 @@ export function PageAndHeaderTab({
       {showOutlineSkeleton && onChangeSkeletonBlocks ? (
         <StudioOutlineSkeletonSection
           skeletonBlocks={skeletonBlocks}
+          layouts={draft.headingLayouts}
           onChangeSkeletonBlocks={onChangeSkeletonBlocks}
           activeDocumentBlocks={activeDocumentBlocks}
         />

@@ -245,16 +245,16 @@ export interface AppState {
   renumberCurrentDocument: () => number;
 
   initInstalledStyles: () => Promise<void>;
-  setActiveStyleId: (styleId: string) => void;
+  setActiveStyleId: (styleId: string) => boolean;
   switchDocumentTemplate: (
     styleId: string,
     opts?: { keepOverrides?: boolean; autoRenumber?: boolean }
-  ) => void;
+  ) => boolean;
   applyStyleToCurrentDoc: (
     editedProfile: StyleProfile,
     headingNumberingMode?: "native" | "suppress"
   ) => boolean;
-  resetStyleOverride: (pointer?: string) => void;
+  resetStyleOverride: (pointer?: string) => boolean;
   syncUpgradedTemplate: (
     resolutions?: Record<string, "override" | "template">
   ) => boolean;
@@ -346,7 +346,7 @@ export interface AppState {
     proposedBlocks: DocBlock[],
     newTitle?: string,
     proposedFields?: Record<string, string>
-  ) => void;
+  ) => string | null;
   acceptDiffEntry: (key: string) => void;
   rejectDiffEntry: (key: string) => void;
   acceptAllDiffs: () => void;

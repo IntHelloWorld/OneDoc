@@ -14,6 +14,7 @@ mod media_renderer;
 mod native_shell;
 mod numbering_xml;
 mod ooxml_patch;
+mod paragraph_layout;
 mod sections;
 mod slot_plan;
 mod style_builder;

@@ -291,6 +291,7 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
             level: 1,
             text: "总则".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(true),
         }],
     };

@@ -149,6 +149,7 @@ fn open_top_level_block(
             Some(ActiveBlock::Heading {
                 id,
                 level,
+                layout_ref: attrs.get("layoutRef").cloned(),
                 numbered,
                 in_num: false,
                 num_prefix: None,
@@ -369,7 +370,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 }
                 depth += 1;
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let attrs = read_attrs(e, &tag, &mut warnings);
+                let attrs = read_attrs(e, &tag, &mut warnings, depth)?;
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -423,7 +424,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     return Err("行内公式不能为空".into());
                 }
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let attrs = read_attrs(e, &tag, &mut warnings);
+                let attrs = read_attrs(e, &tag, &mut warnings, depth + 1)?;
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -462,6 +463,11 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     parse_void_top_level_block(&tag, &attrs, &mut ids, &mut warnings)
                 {
                     blocks.push(void_block);
+                } else if matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4") {
+                    let heading =
+                        open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)
+                            .expect("recognized heading tag");
+                    blocks.push(heading.finalize());
                 } else if tag == "p" {
                     let id = ids.alloc(attrs.get("id").map(String::as_str), "p", &mut warnings);
                     blocks.push(DocBlock::Paragraph {

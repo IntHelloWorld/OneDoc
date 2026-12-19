@@ -39,6 +39,7 @@ pub(super) fn compute_heading_numbering_plan(
             text,
             num_prefix,
             numbered,
+            ..
         } = block
         else {
             continue;
@@ -247,6 +248,7 @@ pub fn renumber_document_headings(
             text,
             num_prefix,
             numbered,
+            layout_ref,
         } = block
         else {
             next_blocks.push(block.clone());
@@ -289,6 +291,7 @@ pub fn renumber_document_headings(
                 Some(target_prefix.to_string())
             },
             numbered: *numbered,
+            layout_ref: layout_ref.clone(),
         });
     }
 

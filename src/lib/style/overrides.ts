@@ -7,6 +7,7 @@ import type {
   TypographySet,
 } from "../../types/style";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import { validateHeadingLayouts } from "./headingLayouts";
 import { canonicalJsonStringify, sha256HexUtf8 } from "../crypto/canonicalHash";
 import {
   UNSAFE_KEYS,
@@ -68,7 +69,7 @@ const OPTIONAL_NUMBERING_FIELDS = new Set<string>([
   "exportMode",
 ]);
 
-const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion"]);
+const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion", "headingLayouts"]);
 
 export const MAX_STYLE_ID_LEN = 128;
 
@@ -379,6 +380,8 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     }
   }
 
+  const layoutError = validateHeadingLayouts(profile.headingLayouts);
+  if (layoutError) return layoutError;
   if (!isPlainObject(numbering)) {
     return "样式缺少有效的多级编号配置 (numbering)";
   }
@@ -464,7 +467,7 @@ export function applyStyleOverrides(
 
   for (const [pointer, value] of entries) {
     const tokens = parseJsonPointer(pointer);
-    if (!tokens || tokens.length === 0) {
+    if (!tokens || tokens.length === 0 || (tokens[0] === "headingLayouts" && tokens.length !== 1)) {
       orphanPointers.push(pointer);
       continue;
     }

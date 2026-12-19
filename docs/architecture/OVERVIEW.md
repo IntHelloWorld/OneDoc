@@ -6,7 +6,7 @@
 
 ## 1. Full-Stack Layered Architecture
 
-OneDoc separates **semantic document content** (`.od` / `DocBlock[]`) from **declarative layout contracts** (`StyleProfile` / `.odtpl` + RFC 6901 overrides) across a layered desktop architecture: a React + Zustand workbench handles interactive editing and orchestration, an isolated Node.js Pi Agent Sidecar executes multi-provider reasoning and three-channel auth over JSONL stdio, and a pure-Rust zero-C-dependency core performs deterministic OOXML compilation, reverse style analysis, AST Track Changes redline export, `.od` container persistence, and filesystem watching.
+OneDoc separates **semantic document content** (`.od` / `DocBlock[]`) from **declarative layout contracts** (`StyleProfile` / `.odtpl` + RFC 6901 overrides) across a layered desktop architecture: a React + Zustand workbench handles interactive editing and orchestration, an isolated Node.js Pi Agent Sidecar executes multi-provider reasoning and three-channel auth over JSONL stdio, and a pure-Rust zero-C-dependency core performs deterministic OOXML compilation, reverse style analysis, AST Track Changes redline export, `.od` container persistence, and filesystem watching. Named heading layouts extend the profile. Each heading can opt in by stable ID, so page geometry follows the heading when authors reorder the document.
 
 ```mermaid
 flowchart TD

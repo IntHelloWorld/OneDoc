@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { DocBlock } from "../../types/document";
-import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
+import type { HeadingLayout, HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
 import type { ComputedHeadingDisplay } from "../numbering/planner";
 
 export type HeadingDisplayMap =
@@ -100,4 +100,13 @@ export function getPageSheetStyle(style: StyleProfile): CSSProperties {
     backgroundColor: "#FFFFFF",
     color: style.colors.text,
   };
+}
+
+export function headingLayoutCss(layout?: HeadingLayout): CSSProperties {
+  const css: CSSProperties = {};
+  if (layout?.beforeTwips !== undefined) css.marginTop = `${layout.beforeTwips / 20}pt`;
+  if (layout?.afterTwips !== undefined) css.marginBottom = `${layout.afterTwips / 20}pt`;
+  if (layout?.leftTwips !== undefined) css.marginLeft = `${layout.leftTwips / 20}pt`;
+  if (layout?.hangingTwips !== undefined) css.textIndent = `${-layout.hangingTwips / 20}pt`;
+  return css;
 }

@@ -140,6 +140,7 @@ function serializeBlock(
             ? "true"
             : undefined,
         ],
+        ["layoutRef", block.layoutRef],
       ]);
       const suppressNum = Boolean(profile?.numbering.enabled);
       const prefixXml =

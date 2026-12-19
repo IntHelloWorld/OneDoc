@@ -1,6 +1,7 @@
 use super::body_emitter::{EmissionMode, NativeHeadingStyle};
+use super::paragraph_layout::{write_indent, write_spacing};
 use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
-use crate::models::{StyleProfile, TextRun, TextStyleSpec};
+use crate::models::{HeadingLayout, StyleProfile, TextRun, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::{map_align, pt_to_half_pt, pt_to_twips, W_NS};
 use crate::ooxml::xml_writer::{
@@ -90,31 +91,13 @@ pub(super) fn line_spacing_attributes(spec: &TextStyleSpec) -> (i64, &'static st
     }
 }
 
-fn write_spacing_from_spec(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    spec: &TextStyleSpec,
-) -> Result<(), String> {
-    let before = pt_to_twips(spec.space_before_pt).to_string();
-    let after = pt_to_twips(spec.space_after_pt).to_string();
-    let (line, rule) = line_spacing_attributes(spec);
-    write_empty(
-        w,
-        "w:spacing",
-        &[
-            ("w:before", &before),
-            ("w:after", &after),
-            ("w:line", &line.to_string()),
-            ("w:lineRule", rule),
-        ],
-    )
-}
-
 /// Use sparse references only for explicitly bound native styles. The standard
 /// paragraph ID alone does not carry the user's profile in an imported shell.
 pub(super) struct RoleFormatting<'a> {
     spec: &'a TextStyleSpec,
     bound_id: Option<&'a str>,
     native_heading: Option<&'a NativeHeadingStyle>,
+    layout: Option<&'a HeadingLayout>,
     standard_id: &'static str,
     body_size: f64,
     native: bool,
@@ -137,6 +120,7 @@ impl<'a> RoleFormatting<'a> {
         Self {
             spec: get_typography_spec(&style.typography, role),
             bound_id: ctx.and_then(|c| get_role_style_id(&c.role_map, role)),
+            layout: None,
             native_heading: def
                 .outline_lvl
                 .and_then(|_| ctx?.native_heading_styles.get(role)),
@@ -151,7 +135,12 @@ impl<'a> RoleFormatting<'a> {
 
     // An explicit exception applies only to this paragraph. Retain its
     // native style ID and text so Word can resume the list on the next one.
-    pub(super) fn with_heading_numbering(mut self, numbered: Option<bool>) -> Self {
+    pub(super) fn with_heading_options(
+        mut self,
+        numbered: Option<bool>,
+        layout: Option<&'a HeadingLayout>,
+    ) -> Self {
+        self.layout = layout;
         if self.native_heading.is_some() && numbered == Some(false) {
             self.suppress_numbering = true;
         }
@@ -176,13 +165,14 @@ impl<'a> RoleFormatting<'a> {
                 .map(|_| false)
         });
         if let Some(sid) = self.bound_id {
-            return write_styleref_ppr(
+            return write_bound_ppr(
                 w,
                 Some(sid),
                 self.suppress_numbering,
                 indent,
                 align,
                 self.body_size,
+                self.layout,
             );
         }
         let indent = if !self.native && self.standard_id != "Normal" {
@@ -202,6 +192,7 @@ impl<'a> RoleFormatting<'a> {
             indent,
             align,
             self.native.then_some(self),
+            self.layout,
         )
     }
 
@@ -254,7 +245,15 @@ pub(super) fn write_ppr_from_spec(
     override_indent: Option<bool>,
     override_align: Option<&str>,
 ) -> Result<(), String> {
-    write_profile_ppr(w, spec, style_id, override_indent, override_align, None)
+    write_profile_ppr(
+        w,
+        spec,
+        style_id,
+        override_indent,
+        override_align,
+        None,
+        None,
+    )
 }
 
 fn write_profile_ppr(
@@ -264,6 +263,7 @@ fn write_profile_ppr(
     override_indent: Option<bool>,
     override_align: Option<&str>,
     manual: Option<&RoleFormatting<'_>>,
+    layout: Option<&HeadingLayout>,
 ) -> Result<(), String> {
     start_el(w, "w:pPr", &[])?;
     if let Some(sid) = style_id {
@@ -307,40 +307,18 @@ fn write_profile_ppr(
         }
     }
 
-    write_spacing_from_spec(w, spec)?;
-
-    let effective_indent = match override_indent {
-        Some(false) => 0.0,
-        Some(true) => {
-            if spec.first_line_indent_chars > 0.0 {
-                spec.first_line_indent_chars
-            } else {
-                2.0
-            }
-        }
-        None => spec.first_line_indent_chars,
+    write_spacing(w, Some(spec), layout)?;
+    // Preserve the list level unless a deliberate reset or an unnumbered
+    // paragraph requires a direct first-line value.
+    let clear_indent =
+        manual.is_some_and(|role| role.suppress_numbering || !role.has_native_heading_style());
+    let chars = spec.first_line_indent_chars;
+    let first_line = match override_indent {
+        Some(false) => Some(0.0),
+        Some(true) => Some(if chars > 0.0 { chars } else { 2.0 }),
+        None => (chars > 0.0 || clear_indent).then_some(chars),
     };
-    if effective_indent > 0.0 {
-        let chars_val = (effective_indent * 100.0).round() as i64;
-        let twips_val = pt_to_twips(effective_indent * spec.size_pt);
-        let chars_s = chars_val.to_string();
-        let twips_s = twips_val.to_string();
-        write_empty(
-            w,
-            "w:ind",
-            &[("w:firstLineChars", &chars_s), ("w:firstLine", &twips_s)],
-        )?;
-    } else if override_indent == Some(false)
-        || manual.is_some_and(|role| role.suppress_numbering || !role.has_native_heading_style())
-    {
-        // A direct firstLine of zero cancels the hanging indent supplied by
-        // Word's list level. Native headings inherit it until explicitly reset.
-        write_empty(
-            w,
-            "w:ind",
-            &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
-        )?;
-    }
+    write_indent(w, first_line, spec.size_pt, layout)?;
 
     let jc = map_align(override_align.unwrap_or(&spec.align));
     write_empty(w, "w:jc", &[("w:val", jc)])?;
@@ -418,6 +396,26 @@ pub(super) fn write_styleref_ppr(
     sparse_align: Option<&str>,
     body_size_pt: f64,
 ) -> Result<(), String> {
+    write_bound_ppr(
+        w,
+        style_id,
+        suppress_num_pr,
+        sparse_indent,
+        sparse_align,
+        body_size_pt,
+        None,
+    )
+}
+
+fn write_bound_ppr(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    style_id: Option<&str>,
+    suppress_num_pr: bool,
+    sparse_indent: Option<bool>,
+    sparse_align: Option<&str>,
+    body_size_pt: f64,
+    layout: Option<&HeadingLayout>,
+) -> Result<(), String> {
     start_el(w, "w:pPr", &[])?;
     if let Some(sid) = style_id {
         write_empty(w, "w:pStyle", &[("w:val", sid)])?;
@@ -427,22 +425,13 @@ pub(super) fn write_styleref_ppr(
         write_empty(w, "w:numId", &[("w:val", "0")])?;
         end_el(w, "w:numPr")?;
     }
-    if let Some(indent) = sparse_indent {
-        if indent {
-            let twips_s = pt_to_twips(2.0 * body_size_pt).to_string();
-            write_empty(
-                w,
-                "w:ind",
-                &[("w:firstLineChars", "200"), ("w:firstLine", &twips_s)],
-            )?;
-        } else {
-            write_empty(
-                w,
-                "w:ind",
-                &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
-            )?;
-        }
-    }
+    write_spacing(w, None, layout)?;
+    write_indent(
+        w,
+        sparse_indent.map(|on| if on { 2.0 } else { 0.0 }),
+        body_size_pt,
+        layout,
+    )?;
     if let Some(align) = sparse_align {
         let jc = map_align(align);
         write_empty(w, "w:jc", &[("w:val", jc)])?;
@@ -561,7 +550,7 @@ fn write_style_definition(
         write_empty(w, "w:keepNext", &[])?;
         write_empty(w, "w:keepLines", &[])?;
     }
-    write_spacing_from_spec(w, spec)?;
+    write_spacing(w, Some(spec), None)?;
     if spec.first_line_indent_chars > 0.0 {
         let chars_val = ((spec.first_line_indent_chars * 100.0).round() as i64).to_string();
         let twips_val = pt_to_twips(spec.first_line_indent_chars * spec.size_pt).to_string();

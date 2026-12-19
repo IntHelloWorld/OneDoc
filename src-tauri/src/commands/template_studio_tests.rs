@@ -14,6 +14,8 @@ use zip::{CompressionMethod, ZipWriter};
 mod audit_tests;
 #[path = "template_studio_format_tests.rs"]
 mod format_tests;
+#[path = "template_studio_layout_tests.rs"]
+mod layout_tests;
 
 const MINIMAL_2X2_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -268,6 +270,7 @@ fn studio_native_heading_zero_survives_save_reopen_and_unrelated_edits() {
                 id: "h".into(),
                 level: 1,
                 text: "GeneratedHeading".into(),
+                layout_ref: None,
                 numbered: Some(true),
                 num_prefix: None,
             }],

@@ -4,6 +4,7 @@ import {
   isNonSemanticDocument,
 } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
   applyStyleOverrides,
@@ -80,6 +81,45 @@ function canPublishEntry(before: AppState, latest: AppState, entry: DotxTemplate
     current === other || (current && other && current.templateRevision === other.templateRevision &&
       current.shellHash === other.shellHash);
   return matches(previous) || matches(entry);
+}
+
+function planEditCopyUpgrade(
+  state: AppState,
+  entry: DotxTemplateEntry,
+  resolutions?: Record<string, "override" | "template">
+) {
+  const nextSnap = cloneStyleProfile(
+    normalizeProfileSchema(entry.profile)
+  );
+  const conflicts = detectTemplateUpgradeConflicts(
+    state.templateSnapshot,
+    nextSnap,
+    state.docOverrides
+  );
+  const candidateOverrides = { ...state.docOverrides };
+  for (const c of conflicts) {
+    const choice = resolutions?.[c.pointer] ?? "override";
+    if (choice === "template") {
+      delete candidateOverrides[c.pointer];
+    }
+  }
+  const probe = applyStyleOverrides(nextSnap, candidateOverrides);
+  const orphanSet = new Set(probe.orphanPointers);
+  const pruned: typeof candidateOverrides = {};
+  for (const [k, v] of Object.entries(candidateOverrides)) {
+    if (!orphanSet.has(k) && !IDENTITY_OVERRIDE_POINTERS.has(k)) {
+      pruned[k] = v;
+    }
+  }
+  const minimalOverrides = filterDocumentOverrides(
+    diffStyleToOverrides(
+      nextSnap,
+      deriveEffectiveStyle(nextSnap, pruned)
+    )
+  );
+  const nextEffective = deriveEffectiveStyle(nextSnap, minimalOverrides);
+  const issue = headingLayoutIssue(state.document.blocks, nextEffective.headingLayouts);
+  return { nextSnap, minimalOverrides, nextEffective, issue };
 }
 
 export function createTemplateEditActions(
@@ -177,6 +217,15 @@ export function createTemplateEditActions(
       if (!diff || session?.sessionId !== diff.sessionId || session.templateId !== diff.templateId) return null;
       const switchSeq = ctx.openSwitchSeq;
 
+      if (stateBefore.templateSnapshot.id === diff.templateId ||
+          stateBefore.activeNativeTemplate?.id === diff.templateId) {
+        const { issue } = planEditCopyUpgrade(stateBefore, diff.candidateEntry, resolutions);
+        if (issue) {
+          stateBefore.showToast("error", `无法升级模板：${issue}`);
+          return null;
+        }
+      }
+
       try {
         const upgraded: DotxTemplateEntry = await commitDotxUpgrade(
           diff.sessionId,
@@ -216,36 +265,18 @@ export function createTemplateEditActions(
           return upgraded;
         }
 
-        const nextSnap = cloneStyleProfile(
-          normalizeProfileSchema(upgraded.profile)
-        );
-        const conflicts = detectTemplateUpgradeConflicts(
-          latest.templateSnapshot,
-          nextSnap,
-          latest.docOverrides
-        );
-        const candidateOverrides = { ...latest.docOverrides };
-        for (const c of conflicts) {
-          const choice = resolutions?.[c.pointer] ?? "override";
-          if (choice === "template") {
-            delete candidateOverrides[c.pointer];
-          }
+        const { nextSnap, minimalOverrides, nextEffective, issue } =
+          planEditCopyUpgrade(latest, upgraded, resolutions);
+        if (issue) {
+          set({
+            dotxTemplates: nextDotxTemplates,
+            activeEditCopySession: null,
+            pendingTemplateReloadDiff: null,
+            styleVersion: latest.styleVersion + 1,
+          });
+          latest.showToast("error", `模板库已升级，当前文档保留原快照：${issue}`);
+          return null;
         }
-        const probe = applyStyleOverrides(nextSnap, candidateOverrides);
-        const orphanSet = new Set(probe.orphanPointers);
-        const pruned: typeof candidateOverrides = {};
-        for (const [k, v] of Object.entries(candidateOverrides)) {
-          if (!orphanSet.has(k) && !IDENTITY_OVERRIDE_POINTERS.has(k)) {
-            pruned[k] = v;
-          }
-        }
-        const minimalOverrides = filterDocumentOverrides(
-          diffStyleToOverrides(
-            nextSnap,
-            deriveEffectiveStyle(nextSnap, pruned)
-          )
-        );
-        const nextEffective = deriveEffectiveStyle(nextSnap, minimalOverrides);
 
         const kind = latest.activeFileKind;
         const skipDocMutation = isNonSemanticDocument(kind, latest.activeFileName);
@@ -502,6 +533,13 @@ export function createTemplateEditActions(
           (before.activeFileKind !== "od" || !pathsEqual(before.activeFilePath, request.activeOdPath))) {
         return { result: null, error: "目标文档已切换，请重新确认要升级的文档。" };
       }
+      if (request.upgradeCurrentDocument) {
+        const { effective, validationError } = applyStyleOverrides(
+          request.effectiveProfile, filterDocumentOverrides(request.nextDocOverrides ?? {})
+        );
+        const issue = validationError ?? headingLayoutIssue(before.document.blocks, effective.headingLayouts);
+        if (issue) return { result: null, error: `无法升级当前文档：${issue}` };
+      }
 
       let res: StudioTemplateSaveResult;
       if (isTauriRuntime()) {
@@ -566,6 +604,13 @@ export function createTemplateEditActions(
           : normalizeBlocksAgainstProfile(curDoc.blocks, nextEffective, {
               migrateLegacyNum: true,
             });
+        const issue = headingLayoutIssue(norm.blocks, nextEffective.headingLayouts);
+        if (issue) {
+          if (res.appliedToLibrary) {
+            set({ dotxTemplates: nextDotxTemplates, styleVersion: latest.styleVersion + 1 });
+          }
+          return { result: null, error: `模板保存结果与当前文档不兼容，编辑器保留原快照：${issue}` };
+        }
         const blocksChanged = norm.blocks !== curDoc.blocks;
         const nextDoc = skipDocMutation
           ? curDoc
@@ -688,7 +733,7 @@ export function createTemplateEditActions(
       const err = validateBlocksForTemplatePayload(
         snippet.blocks,
         `常用内容「${snippet.title}」`
-      );
+      ) ?? headingLayoutIssue(snippet.blocks, get().effectiveStyle.headingLayouts);
       if (err) {
         get().showToast("error", err);
         return false;

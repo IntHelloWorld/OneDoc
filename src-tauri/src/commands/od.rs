@@ -313,6 +313,7 @@ mod tests {
                     level: 1,
                     text: "插图章节".to_string(),
                     num_prefix: Some("一、".to_string()),
+                    layout_ref: None,
                     numbered: None,
                 },
                 DocBlock::Image {

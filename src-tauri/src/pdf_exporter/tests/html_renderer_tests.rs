@@ -21,6 +21,7 @@ fn test_render_document_html_produces_valid_print_markup() {
                 level: 1,
                 text: "总体结论".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -76,6 +77,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 level: 1,
                 text: "总则".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
@@ -320,6 +322,7 @@ fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -327,6 +330,7 @@ fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
                 level: 1,
                 text: "总则".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -334,6 +338,7 @@ fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
                 level: 2,
                 text: "子项一".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -341,6 +346,7 @@ fn test_od1_render_document_html_injects_native_numbering_when_enabled() {
                 level: 1,
                 text: "免编号说明".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: Some(false),
             },
         ],
@@ -379,6 +385,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
                 level: 1,
                 text: "旧编号残余章节".to_string(),
                 num_prefix: Some("九、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -386,6 +393,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
                 level: 4,
                 text: "未托管四级标题".to_string(),
                 num_prefix: Some("（1）".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -454,5 +462,31 @@ fn test_spec_css_handles_at_least_and_exact_line_spacing_in_pt() {
     assert!(
         css_mult.contains("line-height:1.5;"),
         "multiple rule must emit unitless multiplier: {css_mult}"
+    );
+}
+
+#[test]
+fn heading_layout_html_uses_named_twips_in_points() {
+    let mut style = sample_gbt9704_style();
+    style.heading_layouts = Some(serde_json::from_value(serde_json::json!([
+        {"id":"custom","name":"Label","level":1,"beforeTwips":0,"afterTwips":141,"leftTwips":-20,"hangingTwips":29}
+    ])).unwrap());
+    let doc = sample_pdf_doc(
+        "doc",
+        "Example",
+        &style,
+        "2026-12-01T00:00:00Z",
+        vec![DocBlock::Heading {
+            id: "h".into(),
+            level: 1,
+            text: "Example".into(),
+            num_prefix: None,
+            numbered: None,
+            layout_ref: Some("custom".into()),
+        }],
+    );
+    let html = render_document_html(&doc, &style, None);
+    assert!(
+        html.contains("margin-top:0pt;margin-bottom:7.05pt;margin-left:-1pt;text-indent:-1.45pt;")
     );
 }

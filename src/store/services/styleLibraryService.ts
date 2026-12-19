@@ -5,6 +5,7 @@ import {
 } from "../../presets/stylePresets";
 import { isNonSemanticDocument } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { headingLayoutIssue } from "../../lib/style/headingLayouts";
 import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
@@ -143,7 +144,8 @@ export function createStyleLibraryActions(
     if (state.activeFileKind === "od") {
       if (state.templateSnapshot.id === savedProfile.id) {
         const hasOverrides = Object.keys(state.docOverrides).length > 0;
-        if (!hasOverrides) {
+        const issue = headingLayoutIssue(state.document.blocks, savedProfile.headingLayouts);
+        if (!hasOverrides && !issue) {
           const nextSnap = cloneStyleProfile(savedProfile);
           const norm = normalizeBlocksAgainstProfile(
             state.document.blocks,
@@ -209,7 +211,9 @@ export function createStyleLibraryActions(
         });
         get().showToast(
           "info",
-          `已更新模板「${savedProfile.name}」；当前文档存在局部微调，可在顶部横幅决定是否同步升级`
+          !hasOverrides && issue
+            ? `本机模板已保存，当前文档保留原快照：${issue}`
+            : `已更新模板「${savedProfile.name}」；当前文档存在局部微调，可在顶部横幅决定是否同步升级`
         );
         return savedProfile;
       }

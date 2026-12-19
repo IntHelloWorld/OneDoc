@@ -27,6 +27,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
                 level: 1,
                 text: "工作成效".to_string(),
                 num_prefix: Some("一、".to_string()),
+                layout_ref: None,
                 numbered: Some(true),
             },
             DocBlock::Paragraph {

@@ -20,6 +20,7 @@ import type {
 import { ROLE_LABELS, type TypographyRole } from "./styleStudioHelpers";
 
 export interface TypographyTabProps {
+  children?: React.ReactNode;
   draft: StyleProfile;
   draftRoleMap?: DotxRoleMap;
   comparison?: SourceFormatReport;
@@ -32,6 +33,7 @@ export interface TypographyTabProps {
 }
 
 export function TypographyTab({
+  children,
   draft,
   draftRoleMap,
   comparison,
@@ -88,6 +90,7 @@ export function TypographyTab({
           </div>
         ))}
       </div>
+      {children}
       {comparison && (
         <section
           aria-label="原文对照"

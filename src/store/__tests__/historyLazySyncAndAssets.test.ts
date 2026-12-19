@@ -4,6 +4,7 @@ import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePre
 import { blocksToOdXml } from "../../lib/odxml";
 import { computeStyleFingerprint } from "../../lib/style";
 import type { DocDocument, OdPackagePayload } from "../../types/document";
+import type { HeadingLayout } from "../../types/style";
 import {
   EMPTY_OD_ASSETS,
   pruneUnreferencedOdAssets,
@@ -190,6 +191,43 @@ describe("PR-4d-3: HistoryManager (800ms coalescing), lazy serialization, and od
     expect(r1.target?.blocks[0]).toMatchObject({ runs: [{ text: "v5" }] });
     expect(r1.undoStack).toEqual([d0, d3, d4]);
     expect(r1.redoStack).toHaveLength(0);
+  });
+
+  it("saves and reopens detached heading layouts and references without matching labels", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const layouts: HeadingLayout[] = [
+      { id: "last", level: 1, name: "末章", beforeTwips: 0, afterTwips: 80 },
+      { id: "list", level: 2, name: "小节", leftTwips: 360, hangingTwips: 341 },
+    ];
+    const path = "C:/ws/heading.od";
+    const document: DocDocument = {
+      ...makeDoc("heading-layout-doc", ""), styleProfileId: base.id,
+      blocks: [
+        { type: "heading", id: "a", level: 1, text: "相同" },
+        { type: "heading", id: "b", level: 2, text: "小节", layoutRef: "list" },
+        { type: "heading", id: "c", level: 1, text: "相同", layoutRef: "last" },
+      ],
+    };
+    useAppStore.setState({
+      activeFileKind: "od", activeFilePath: path, activeFileName: "heading.od",
+      workspacePath: "C:/ws", isDirty: true, document, templateSnapshot: base,
+      activeStyleId: base.id, effectiveStyle: { ...base, headingLayouts: layouts },
+      docOverrides: { "/headingLayouts": layouts },
+    });
+    expect(await useAppStore.getState().saveActiveFile()).toBe(true);
+    expect(diskOd.get(path)?.docXml).toContain('layoutRef="last"');
+    useAppStore.setState({
+      activeFilePath: null, document: makeDoc("other", "其他"),
+      docOverrides: {}, effectiveStyle: base,
+    });
+    await useAppStore.getState().openFileNode({
+      name: "heading.od", relativePath: "heading.od", path, isDir: false, kind: "od",
+    });
+    const reopened = useAppStore.getState();
+    expect(reopened.effectiveStyle.headingLayouts).toEqual(layouts);
+    expect(reopened.templateSnapshot).not.toHaveProperty("headingLayouts");
+    expect(reopened.document.blocks).toEqual(document.blocks);
   });
 
   it("store coalesces rapid updateRawText / updateOdDocXml edits within 800ms and lazily serializes by file kind", async () => {

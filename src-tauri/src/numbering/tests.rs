@@ -43,6 +43,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "摘要".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: None,
         },
         DocBlock::Heading {
@@ -50,6 +51,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("一、".to_string()),
+            layout_ref: None,
             numbered: None,
         },
         DocBlock::Heading {
@@ -57,6 +59,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "三、残留手写编号标题".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: None,
         },
         DocBlock::Heading {
@@ -64,6 +67,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 2,
             text: "未注前缀二级标题".to_string(),
             num_prefix: None,
+            layout_ref: None,
             numbered: None,
         },
     ];
@@ -142,6 +146,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "摘要".to_string(),
             num_prefix: Some("一、".to_string()),
+            layout_ref: None,
             numbered: None,
         },
         // 2. Explicit numbered=false H1 with leftover num_prefix -> MUST NOT emit prefix
@@ -150,6 +155,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "免编号说明".to_string(),
             num_prefix: Some("二、".to_string()),
+            layout_ref: None,
             numbered: Some(false),
         },
         // 3. Managed H1 carrying stale imported prefix "99. " -> MUST emit active template "一、"
@@ -158,6 +164,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("99. ".to_string()),
+            layout_ref: None,
             numbered: None,
         },
         // 4. Unmanaged H4 (h4_pattern == "") with explicit prefix -> MUST preserve verbatim
@@ -166,6 +173,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 4,
             text: "四级标题".to_string(),
             num_prefix: Some("（1）".to_string()),
+            layout_ref: None,
             numbered: None,
         },
     ];

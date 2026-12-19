@@ -144,6 +144,7 @@ fn test_export_docx_redline_leading_section_break_and_toc() {
                 level: 1,
                 text: "总则".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Paragraph {
@@ -371,6 +372,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -378,6 +380,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "总体目标".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -385,6 +388,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 2,
                 text: "实施步骤".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -392,6 +396,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "附则".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
         ],
@@ -411,6 +416,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -418,6 +424,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "编制背景".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -425,6 +432,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "总体目标".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -432,6 +440,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 2,
                 text: "实施步骤".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -439,6 +448,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "附则".to_string(),
                 num_prefix: None,
+                layout_ref: None,
                 numbered: Some(false),
             },
         ],
@@ -523,6 +533,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "九、总则".to_string(), // residual handwritten prefix -> compiles to "一、总则"
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -530,6 +541,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "实施计划".to_string(), // stale num_prefix -> compiles to "二、实施计划"
                 num_prefix: Some("八、".to_string()),
+                layout_ref: None,
                 numbered: None,
             },
         ],
@@ -546,6 +558,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "总则".to_string(), // cleaned text -> still compiles to "一、总则" (Unchanged!)
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -553,6 +566,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "背景说明".to_string(), // inserted -> "二、背景说明"
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
             DocBlock::Heading {
@@ -560,6 +574,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "实施计划".to_string(), // shifted -> "三、实施计划"
                 num_prefix: None,
+                layout_ref: None,
                 numbered: None,
             },
         ],
@@ -615,6 +630,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
             level: 1,
             text: "附则".to_string(),
             num_prefix: Some("一、".to_string()),
+            layout_ref: None,
             numbered: None,
         }],
     };
@@ -629,6 +645,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
             level: 1,
             text: "附则".to_string(),
             num_prefix: Some("二、".to_string()),
+            layout_ref: None,
             numbered: None,
         }],
     };

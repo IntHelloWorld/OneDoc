@@ -11,6 +11,8 @@ import {
 } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { headingLayoutCss } from "../../lib/style/cssMapper";
+import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";
 import { LocalImageView } from "./LocalImageView";
 import {
@@ -77,7 +79,7 @@ function BlockContentImpl({
           ? displayText.slice(headingPrefix.length)
           : displayText;
       return (
-        <div style={specToCss(spec)}>
+        <div style={{ ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) }}>
           {highlight ? (
             renderHighlightedText(displayText, highlight)
           ) : (

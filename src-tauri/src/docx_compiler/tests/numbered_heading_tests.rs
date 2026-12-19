@@ -74,6 +74,7 @@ fn export(template: &[u8], style: &StyleProfile, mode: &str) -> Vec<u8> {
             level,
             text: format!("Title{index}"),
             num_prefix: None,
+            layout_ref: None,
             numbered: Some(level != 4),
         })
         .collect();
@@ -172,6 +173,7 @@ fn opting_out_of_a_native_list_affects_only_the_current_heading() {
             level: 1,
             text: format!("Title{index}"),
             num_prefix: None,
+            layout_ref: None,
             numbered,
         })
         .collect();
@@ -192,4 +194,162 @@ fn opting_out_of_a_native_list_affects_only_the_current_heading() {
             assert!(!p.contains("<w:ind"));
         }
     }
+}
+
+fn layout_style() -> StyleProfile {
+    let mut style = preset_modern_report();
+    style.numbering.enabled = true;
+    style.typography.h1.space_before_pt = 8.0;
+    style.typography.h1.space_after_pt = 9.0;
+    style.heading_layouts = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id": "opening", "level": 1, "name": "Opening", "beforeTwips": 315, "afterTwips": 0},
+            {"id": "label", "level": 2, "name": "Label", "leftTwips": 603, "hangingTwips": 597},
+            {"id": "outdent", "level": 2, "name": "Outdent", "afterTwips": 0, "leftTwips": -17},
+            {"id": "flush", "level": 2, "name": "Flush", "hangingTwips": 0}
+        ]))
+        .unwrap(),
+    );
+    style
+}
+
+fn heading(index: usize, level: u8, layout: Option<&str>) -> DocBlock {
+    DocBlock::Heading {
+        id: format!("h{index}"),
+        level,
+        text: format!("Title{index}"),
+        num_prefix: None,
+        numbered: Some(true),
+        layout_ref: layout.map(str::to_string),
+    }
+}
+
+#[test]
+fn named_heading_layout_reuses_detached_template_after_edits_and_reorder() {
+    let template = manual_template(&layout_style());
+    let (_, entry) = crate::template_pkg::validate_managed_odtpl_bytes(&template).unwrap();
+    let style = entry.profile;
+    let plain = heading(0, 1, None);
+    let opening = heading(1, 1, Some("opening"));
+    let label = heading(2, 2, Some("label"));
+    let render = |blocks| {
+        let doc = make_doc(&style, blocks);
+        compile_docx_bytes_with_native_shell(&doc, &style, &template, Some("native"), None, None)
+            .unwrap()
+    };
+    let first = render(vec![plain.clone(), opening.clone(), label.clone()]);
+    let reordered = render(vec![opening, heading(3, 1, None), label, plain]);
+    for out in [&first, &reordered] {
+        let xml = read_docx_part(out, "word/document.xml");
+        let regular = paragraph(&xml, 0);
+        let special = paragraph(&xml, 1);
+        assert!(regular.contains(r#"w:before="160" w:after="180""#));
+        assert!(special.contains(r#"w:before="315" w:after="0""#));
+        for p in [regular, special] {
+            assert!(p.contains(r#"<w:pStyle w:val="11"/>"#));
+            assert!(!p.contains("<w:ind"));
+            assert!(!p.contains("<w:numPr"));
+        }
+        let second = paragraph(&xml, 2);
+        assert!(second.contains(r#"<w:ind w:left="603" w:hanging="597"/>"#));
+        assert_eq!(second.matches("<w:ind").count(), 1);
+        assert!(!second.contains("firstLine"));
+        assert!(second.contains(">Title2</w:t>"));
+        assert!(
+            read_docx_part(out, "word/numbering.xml").contains(r#"w:left="600" w:hanging="600""#)
+        );
+    }
+    let restored = render(vec![heading(1, 1, None), heading(2, 2, None)]);
+    let xml = read_docx_part(&restored, "word/document.xml");
+    assert!(paragraph(&xml, 1).contains(r#"w:before="160" w:after="180""#));
+    assert!(!paragraph(&xml, 2).contains("<w:ind"));
+}
+
+#[test]
+fn named_heading_layout_preserves_sparse_style_and_independent_zeroes() {
+    let style = layout_style();
+    let raw = manual_template(&style);
+    let mut shell = crate::template_pkg::sanitize_dotx_bytes(&raw).unwrap();
+    let mut meta = shell.existing_meta.take().unwrap();
+    meta.role_map.h2 = Some("22".into());
+    let template = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    let doc = make_doc(
+        &style,
+        vec![
+            heading(0, 2, Some("outdent")),
+            heading(1, 2, Some("flush")),
+            heading(2, 2, None),
+        ],
+    );
+    let out =
+        compile_docx_bytes_with_native_shell(&doc, &style, &template, Some("native"), None, None)
+            .unwrap();
+    let xml = read_docx_part(&out, "word/document.xml");
+    let left = paragraph(&xml, 0);
+    assert!(left.contains(r#"<w:spacing w:after="0"/><w:ind w:left="-17"/>"#));
+    let reset = paragraph(&xml, 1);
+    assert!(reset.contains(r#"<w:ind w:hanging="0"/>"#));
+    assert!(!reset.contains("<w:spacing"));
+    assert!(!paragraph(&xml, 2).contains("<w:ind"));
+    assert_eq!(
+        read_docx_part(&out, "word/styles.xml"),
+        shell.styles_xml.unwrap()
+    );
+}
+
+#[test]
+fn named_heading_layout_builtin_keeps_numbering_and_reports_missing_or_wrong_level() {
+    let mut style = layout_style();
+    style.numbering.h1_pattern = "{n1}.".into();
+    let blocks = vec![heading(0, 1, Some("opening")), heading(1, 1, None)];
+    let doc = make_doc(&style, blocks);
+    let bytes = crate::docx_compiler::compile_docx_bytes(&doc, &style).unwrap();
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    assert!(paragraph(&xml, 0).contains(r#"w:before="315" w:after="0""#));
+    assert!(paragraph(&xml, 0).contains(">1."));
+    assert!(paragraph(&xml, 1).contains(">2."));
+    for id in ["unknown", "label"] {
+        let doc = make_doc(&style, vec![heading(0, 1, Some(id))]);
+        assert!(crate::docx_compiler::compile_docx_bytes(&doc, &style)
+            .unwrap_err()
+            .contains("标题版式"));
+        assert!(compile_docx_bytes_with_native_shell(
+            &doc,
+            &style,
+            &manual_template(&style),
+            Some("native"),
+            None,
+            None
+        )
+        .unwrap_err()
+        .contains("标题版式"));
+    }
+}
+
+#[test]
+fn named_heading_layout_rejects_dangling_template_payload_references() {
+    let raw = manual_template(&layout_style());
+    let mut shell = crate::template_pkg::sanitize_dotx_bytes(&raw).unwrap();
+    let mut meta = shell.existing_meta.take().unwrap();
+    meta.skeleton = Some(crate::models::TemplateSkeleton {
+        version: 1,
+        blocks: vec![heading(0, 1, Some("opening"))],
+    });
+    let bytes = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    let entry = crate::template_pkg::read_dotx_entry_from_bytes(&bytes).unwrap();
+    assert_eq!(entry.skeleton, meta.skeleton);
+    meta.profile.heading_layouts = None;
+    assert!(write_sanitized_dotx_bytes(&shell, &meta)
+        .unwrap_err()
+        .contains("标题版式"));
+    meta.skeleton = None;
+    meta.snippets = Some(vec![crate::models::TemplateSnippet {
+        id: "snippet".into(),
+        title: "Example".into(),
+        description: None,
+        blocks: vec![heading(1, 2, Some("label"))],
+    }]);
+    assert!(write_sanitized_dotx_bytes(&shell, &meta)
+        .unwrap_err()
+        .contains("标题版式"));
 }

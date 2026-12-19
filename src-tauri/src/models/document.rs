@@ -121,6 +121,13 @@ pub enum DocBlock {
             alias = "num_prefix"
         )]
         num_prefix: Option<String>,
+        #[serde(
+            default,
+            rename = "layoutRef",
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::heading_layout::deserialize_layout_ref"
+        )]
+        layout_ref: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         numbered: Option<bool>,
     },

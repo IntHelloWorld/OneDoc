@@ -3,6 +3,8 @@ import { formatEngineDisplayName } from "../../lib/renderDisplay";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DocBlock, DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { headingLayoutCss } from "../../lib/style/cssMapper";
+import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { assertNever } from "../../lib/assertNever";
 import { computeHeadingNumbers } from "../../lib/numbering";
 import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
@@ -109,6 +111,7 @@ function renderHtmlBlockPreview(
             fontFamily: `${spec.fontZh}, ${spec.fontEn}, sans-serif`,
             fontSize: `${Math.min(20, spec.sizePt)}pt`,
             color: spec.color,
+            ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)),
           }}
         >
           {prefix}

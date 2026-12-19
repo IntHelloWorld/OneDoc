@@ -129,6 +129,7 @@ pub fn render_document_html_with_assets(
                 level,
                 text,
                 num_prefix,
+                layout_ref,
                 ..
             } => {
                 let lvl = (*level).clamp(1, 4);
@@ -146,10 +147,25 @@ pub fn render_document_html_with_assets(
                     3 => &style.typography.h3,
                     _ => &style.typography.h4,
                 };
+                let mut css = spec_css(spec, Some(false), None);
+                if let Some(id) = layout_ref {
+                    let layout = crate::models::resolve_heading_layout(style.layouts(), *level, id)
+                        .expect("validated heading layout at PDF export");
+                    for (key, twips) in [
+                        ("margin-top", layout.before_twips.map(i32::from)),
+                        ("margin-bottom", layout.after_twips.map(i32::from)),
+                        ("margin-left", layout.left_twips.map(i32::from)),
+                        ("text-indent", layout.hanging_twips.map(|v| -i32::from(v))),
+                    ] {
+                        if let Some(value) = twips {
+                            css.push_str(&format!("{key}:{}pt;", f64::from(value) / 20.0));
+                        }
+                    }
+                }
                 let tag = format!("h{}", lvl);
                 body.push_str(&format!(
                     "<{tag} style=\"{}\">{}</{tag}>\n",
-                    spec_css(spec, Some(false), None),
+                    css,
                     escape_html(&display)
                 ));
             }

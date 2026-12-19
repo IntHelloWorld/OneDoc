@@ -21,6 +21,7 @@ function isPureHeadingNumberingChange(
   if (oldBlock.type !== "heading" || newBlock.type !== "heading") return false;
   return (
     oldBlock.level === newBlock.level &&
+    oldBlock.layoutRef === newBlock.layoutRef &&
     oldBlock.text === newBlock.text &&
     (oldBlock.numbered ?? true) === (newBlock.numbered ?? true) &&
     (oldBlock.numPrefix ?? "") !== (newBlock.numPrefix ?? "")
@@ -318,7 +319,7 @@ export function computeBlockDiff(
 }
 
 /**
- * Fold headings whose ONLY change is `numPrefix` (same `level`, `text`, and `numbered`)
+ * Fold headings whose ONLY change is `numPrefix` (same level, text, layout and numbering flag)
  * into a single batch review entry (`kind: "numbering_batch"`), while keeping each
  * heading anchored at its original document position so block order is 100% preserved
  * across partial accept/reject operations.

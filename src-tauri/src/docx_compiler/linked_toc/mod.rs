@@ -88,6 +88,7 @@ impl LinkedToc {
                 text,
                 num_prefix,
                 numbered,
+                ..
             } = block
             else {
                 continue;

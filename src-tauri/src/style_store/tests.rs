@@ -271,6 +271,7 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
         let mut p = preset_gov_gbt9704();
         if populate_optional {
             p.schema_version = Some(1);
+            p.heading_layouts = Some(Vec::new());
             p.page.doc_grid_type = Some("lines".to_string());
             p.page.doc_grid_line_pitch_pt = Some(15.6);
             p.page.doc_grid_char_space_pt = Some(0.0);
@@ -292,6 +293,7 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
             p.numbering.export_mode = Some("text".to_string());
         } else {
             p.schema_version = None;
+            p.heading_layouts = None;
             p.page.doc_grid_type = None;
             p.page.doc_grid_line_pitch_pt = None;
             p.page.doc_grid_char_space_pt = None;
@@ -364,10 +366,10 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
     let mut diff_pointers = BTreeMap::new();
     collect_optional_diff_pointers(&some_json, &none_json, "", &mut diff_pointers);
 
-    // 1 (schemaVersion) + 6 (page) + 9 (headerFooter) + 4 (numbering) + 11 * 3 (typography) = 53 optional pointers
+    // Two root fields, 6 page, 9 header/footer, 4 numbering and 33 typography pointers.
     assert_eq!(
         diff_pointers.len(),
-        53,
+        54,
         "unexpected count of optional StyleProfile pointers: {:?}",
         diff_pointers.keys().collect::<Vec<_>>()
     );
@@ -380,7 +382,7 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
         );
     }
 
-    // Applying all 43 optional overrides onto all_none must succeed with ZERO warnings
+    // Applying all optional overrides onto all_none must succeed with ZERO warnings
     // and produce the exact same canonical hash as all_some!
     let (effective, warnings) = apply_style_overrides(&all_none, &diff_pointers)
         .expect("applying all known optional pointers must succeed");
