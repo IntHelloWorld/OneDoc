@@ -448,6 +448,7 @@ test("CB-P0-02: busy prompt rejects with [AGENT_BUSY] (0 steers to old model B),
                   return args?.expectedInstanceId ?? 1;
                 }
                 export async function listen() { return () => {}; }
+                export async function ask() { throw new Error('Unexpected dialog'); }
                 export async function open() { return null; }
                 export async function save() { return null; }
                 export function getCurrentWindow() {

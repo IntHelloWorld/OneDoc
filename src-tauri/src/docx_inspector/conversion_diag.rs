@@ -241,6 +241,13 @@ pub fn inspect_docx_conversion_losses(
     let mut elem_to_odp: HashMap<usize, usize> = HashMap::new();
     let mut scan_cursor = 0usize;
     for el_idx in 0..trace.elem_count {
+        // Linear equation syntax can differ from the concatenated source m:t
+        // text. Prefer the observed paragraph position over preview matching.
+        if let Some(&odp) = trace.inline_losses.math_anchors.get(&el_idx) {
+            elem_to_odp.insert(el_idx, odp);
+            scan_cursor = scan_cursor.max(odp + 1);
+            continue;
+        }
         let is_table = trace.elem_is_table.contains(&el_idx);
         let preview = trace.elem_text_preview.get(&el_idx).map(String::as_str);
         if let Some(odp_idx) =
@@ -385,6 +392,7 @@ pub fn inspect_docx_conversion_losses(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod office_math_tests;
     use crate::test_support::TempTestDir;
     use std::fs::File;
     use std::io::Write;

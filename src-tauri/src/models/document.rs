@@ -1,11 +1,14 @@
+use super::{parse_inline_math, MathKind};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct TextRun {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub math: Option<MathKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -18,10 +21,45 @@ pub struct TextRun {
     pub color: Option<String>,
 }
 
+// Derive the field mapping once. The wire decoder also validates the relationship
+// between the math discriminator, the linear expression and text-only styles.
+impl Serialize for TextRun {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TextRun {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let run = Self::deserialize(deserializer)?;
+        if run.math.is_some() {
+            if run.bold.is_some()
+                || run.italic.is_some()
+                || run.underline.is_some()
+                || run.code.is_some()
+                || run.color.is_some()
+            {
+                return Err(serde::de::Error::custom("行内公式不能带有文字样式"));
+            }
+            parse_inline_math(&run.text).map_err(serde::de::Error::custom)?;
+        }
+        Ok(run)
+    }
+}
+
 impl TextRun {
+    pub fn equation(text: String) -> Result<Self, String> {
+        parse_inline_math(&text)?;
+        Ok(Self {
+            math: Some(MathKind::Omml),
+            ..Self::plain(text)
+        })
+    }
+
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            math: None,
             bold: None,
             italic: None,
             underline: None,
@@ -29,6 +67,36 @@ impl TextRun {
             color: None,
         }
     }
+}
+
+// Table cells are a text-only rich-run host. Reject math here so every
+// package accepted via IPC can also be opened by the ODXML reader.
+type CellRuns = Vec<TextRun>;
+
+fn table_headers<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<CellRuns>>, D::Error> {
+    let cells = Option::<Vec<CellRuns>>::deserialize(d)?;
+    if cells.iter().flatten().flatten().any(|r| r.math.is_some()) {
+        return Err(serde::de::Error::custom("表头暂不支持公式"));
+    }
+    Ok(cells)
+}
+
+fn table_rows<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<Vec<CellRuns>>>, D::Error> {
+    let rows = Option::<Vec<Vec<CellRuns>>>::deserialize(d)?;
+    if rows
+        .iter()
+        .flatten()
+        .flatten()
+        .flatten()
+        .any(|r| r.math.is_some())
+    {
+        return Err(serde::de::Error::custom("表格暂不支持公式"));
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -107,14 +175,16 @@ pub enum DocBlock {
             default,
             skip_serializing_if = "Option::is_none",
             rename = "headerRuns",
-            alias = "header_runs"
+            alias = "header_runs",
+            deserialize_with = "table_headers"
         )]
         header_runs: Option<Vec<Vec<TextRun>>>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             rename = "rowRuns",
-            alias = "row_runs"
+            alias = "row_runs",
+            deserialize_with = "table_rows"
         )]
         row_runs: Option<Vec<Vec<Vec<TextRun>>>>,
     },

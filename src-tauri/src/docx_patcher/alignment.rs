@@ -1,5 +1,5 @@
 use crate::common::text::runs_plain_text;
-use crate::models::{DocBlock, HeadingNumbering};
+use crate::models::{DocBlock, HeadingNumbering, TextRun};
 use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
 use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Debug, Clone)]
@@ -244,10 +244,76 @@ fn block_similarity(a: &BlockSummary, b: &BlockSummary) -> f64 {
 
 #[derive(Debug, Clone)]
 pub(super) enum AlignedBlock {
-    Unchanged(usize),
+    Unchanged(usize, usize),
     Modified(usize, usize),
     Deleted(usize),
     Added(usize),
+}
+
+// Text alignment alone cannot distinguish a literal from native math, or two
+// expressions with different run boundaries. IDs may change on re-import.
+#[derive(PartialEq)]
+enum EquationBlock<'a> {
+    Paragraph(&'a [TextRun], Option<bool>, Option<&'a str>),
+    List(&'a [Vec<TextRun>], bool),
+}
+
+fn equation_block(block: &DocBlock) -> Option<EquationBlock<'_>> {
+    match block {
+        DocBlock::Paragraph {
+            runs,
+            indent,
+            align,
+            ..
+        } => runs
+            .iter()
+            .any(|run| run.math.is_some())
+            .then_some(EquationBlock::Paragraph(runs, *indent, align.as_deref())),
+        DocBlock::List { items, ordered, .. } => items
+            .iter()
+            .flatten()
+            .any(|run| run.math.is_some())
+            .then_some(EquationBlock::List(items, *ordered)),
+        DocBlock::Title { .. }
+        | DocBlock::Subtitle { .. }
+        | DocBlock::Heading { .. }
+        | DocBlock::Quote { .. }
+        | DocBlock::CodeBlock { .. }
+        | DocBlock::Table { .. }
+        | DocBlock::Divider { .. }
+        | DocBlock::PageBreak { .. }
+        | DocBlock::Image { .. }
+        | DocBlock::Toc { .. }
+        | DocBlock::SectionBreak { .. } => None,
+    }
+}
+
+/// Only unchanged spans are copied verbatim. All other redline paths can
+/// rebuild the entire paragraph or list as plain text, losing its Office Math.
+pub(super) fn validate_equation_edits(
+    aligned: &[AlignedBlock],
+    base: &[DocBlock],
+    proposed: &[DocBlock],
+) -> Result<(), String> {
+    for entry in aligned {
+        let (before, after, side, index) = match *entry {
+            AlignedBlock::Unchanged(bi, pi) | AlignedBlock::Modified(bi, pi) => (
+                equation_block(&base[bi]),
+                equation_block(&proposed[pi]),
+                "修订版",
+                pi,
+            ),
+            AlignedBlock::Deleted(bi) => (equation_block(&base[bi]), None, "原文", bi),
+            AlignedBlock::Added(pi) => (None, equation_block(&proposed[pi]), "修订版", pi),
+        };
+        if before != after || (before.is_some() && matches!(entry, AlignedBlock::Modified(..))) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个内容块涉及含行内公式的段落或列表变动。为保留公式，请改用普通 DOCX 导出。",
+                index + 1
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<AlignedBlock> {
@@ -319,7 +385,7 @@ pub(super) fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<
                     && b_slice[i].kind == p_slice[j].kind
                     && b_slice[i].level == p_slice[j].level
                 {
-                    out.push(AlignedBlock::Unchanged(b_off + i));
+                    out.push(AlignedBlock::Unchanged(b_off + i, p_off + j));
                 } else {
                     out.push(AlignedBlock::Modified(b_off + i, p_off + j));
                 }
@@ -349,7 +415,7 @@ pub(super) fn align_blocks(base: &[BlockSummary], prop: &[BlockSummary]) -> Vec<
             && base[ai].kind == prop[aj].kind
             && base[ai].level == prop[aj].level
         {
-            out.push(AlignedBlock::Unchanged(ai));
+            out.push(AlignedBlock::Unchanged(ai, aj));
         } else {
             out.push(AlignedBlock::Modified(ai, aj));
         }

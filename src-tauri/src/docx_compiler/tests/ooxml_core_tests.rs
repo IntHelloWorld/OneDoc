@@ -40,6 +40,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                 runs: vec![
                     TextRun::plain("各部门应当坚持"),
                     TextRun {
+                        math: None,
                         text: "统一规范、安全高效".to_string(),
                         bold: Some(true),
                         italic: None,

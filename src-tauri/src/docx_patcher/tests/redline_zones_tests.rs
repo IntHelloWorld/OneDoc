@@ -81,6 +81,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
         blocks: vec![DocBlock::Paragraph {
             id: "p-main".to_string(),
             runs: vec![TextRun {
+                math: None,
                 text: text.to_string(),
                 bold: None,
                 italic: None,
@@ -452,6 +453,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
 
 fn plain_run(text: &str) -> TextRun {
     TextRun {
+        math: None,
         text: text.to_string(),
         bold: None,
         italic: None,

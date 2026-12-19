@@ -1,4 +1,6 @@
-use super::alignment::{align_blocks, summarize_block, AlignedBlock, BlockSummary};
+use super::alignment::{
+    align_blocks, summarize_block, validate_equation_edits, AlignedBlock, BlockSummary,
+};
 use super::diff::format_text_body_runs;
 use super::read_docx_entries_safely;
 use super::redline_pkg::prepare_redline_package_union;
@@ -463,6 +465,7 @@ pub fn export_docx_redline_with_shell_and_options(
     }
 
     let aligned = align_blocks(&base_summaries, &prop_summaries);
+    validate_equation_edits(&aligned, &base_doc.blocks, &proposed_doc.blocks)?;
 
     let author_str = author
         .as_deref()
@@ -491,7 +494,7 @@ pub fn export_docx_redline_with_shell_and_options(
     // Zone 2: Editable body diff strictly within ledger editable_range.
     for entry in aligned {
         match entry {
-            AlignedBlock::Unchanged(bi) => {
+            AlignedBlock::Unchanged(bi, _) => {
                 let span = &base_ledger.spans[bi];
                 let end = span.elem_range.end.min(base_elements.len());
                 let start = span.elem_range.start.min(end);

@@ -266,12 +266,69 @@ fn open_top_level_block(
     }
 }
 
+// Check numeric entities before the lenient ODXML reader repairs bare
+// ampersands. A malformed code point in an expression must not become text.
+fn validate_equation_references(xml: &str) -> Result<(), String> {
+    let mut reader = Reader::from_str(xml);
+    let mut math = false;
+    loop {
+        match reader
+            .read_event()
+            .map_err(|err| format!("doc.xml 解析失败: {err}"))?
+        {
+            Event::Start(e) => math = e.name().as_ref() == b"math",
+            Event::End(_) => math = false,
+            Event::Text(t) if math => {
+                let raw = std::str::from_utf8(t.as_ref()).map_err(|e| e.to_string())?;
+                for suffix in raw.split("&#").skip(1) {
+                    let n = suffix
+                        .split_once(';')
+                        .map(|(n, _)| n)
+                        .filter(|n| n.len() <= 11)
+                        .ok_or("公式中存在无效的数字字符引用")?;
+                    let (radix, digits) = n.strip_prefix('x').map_or((10, n), |s| (16, s));
+                    if digits.starts_with('+')
+                        || u32::from_str_radix(digits, radix)
+                            .ok()
+                            .and_then(char::from_u32)
+                            .is_none()
+                    {
+                        return Err("公式中存在无效的数字字符引用".into());
+                    }
+                }
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+fn read_equation(reader: &mut Reader<&[u8]>) -> Result<String, String> {
+    let mut text = String::new();
+    loop {
+        match reader
+            .read_event()
+            .map_err(|err| format!("公式解析失败: {err}"))?
+        {
+            Event::Text(t) => {
+                text.push_str(&t.unescape().map_err(|err| format!("公式转义无效: {err}"))?)
+            }
+            Event::End(e) if e.name().as_ref() == b"math" => return Ok(text),
+            _ => return Err("行内公式只允许使用转义后的文字".into()),
+        }
+    }
+}
+
 pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), String> {
     od_xml_to_document(xml).map(|doc| (doc.blocks, doc.warnings))
 }
 
 pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
-    let cleaned = sanitize_loose_ampersands(xml.trim_start_matches('\u{feff}'));
+    let xml = xml.trim_start_matches('\u{feff}');
+    if xml.contains("<math") && xml.contains("&#") {
+        validate_equation_references(xml)?;
+    }
+    let cleaned = sanitize_loose_ampersands(xml);
     let mut ids = BlockIdAllocator::new(prescan_declared_block_ids(&cleaned));
     let mut reader = Reader::from_str(&cleaned);
     reader.config_mut().trim_text(false);
@@ -281,6 +338,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let mut fields: BTreeMap<String, String> = BTreeMap::new();
     let mut warnings: Vec<String> = Vec::new();
 
+    let mut depth = 0usize;
     let mut seen_root = false;
     let mut closed_root = false;
     let mut active: Option<ActiveBlock> = None;
@@ -289,6 +347,27 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
+                if e.name().as_ref() == b"math" {
+                    if e.attributes().next().is_some() {
+                        return Err("行内公式不支持属性".into());
+                    }
+                    let inline = match (&mut active, depth) {
+                        (Some(ActiveBlock::Paragraph { inline, .. }), 2)
+                        | (
+                            Some(ActiveBlock::List {
+                                inline,
+                                in_li: true,
+                                ..
+                            }),
+                            3,
+                        ) => inline,
+                        _ => return Err("行内公式需直接位于段落或列表项中".into()),
+                    };
+                    inline.push_equation(read_equation(&mut reader)?)?;
+                    buf.clear();
+                    continue;
+                }
+                depth += 1;
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 let attrs = read_attrs(e, &tag, &mut warnings);
 
@@ -340,6 +419,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 }
             }
             Ok(Event::Empty(ref e)) => {
+                if e.name().as_ref() == b"math" {
+                    return Err("行内公式不能为空".into());
+                }
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 let attrs = read_attrs(e, &tag, &mut warnings);
 
@@ -429,6 +511,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 }
             }
             Ok(Event::End(ref e)) => {
+                depth = depth.checked_sub(1).ok_or("doc.xml 标签未配对")?;
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 if let Some(ref mut sec) = active_fields {
                     if sec.unexpected_child_depth > 0 {

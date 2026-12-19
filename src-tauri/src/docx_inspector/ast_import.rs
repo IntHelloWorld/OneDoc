@@ -107,8 +107,22 @@ pub fn import_docx_to_ast_with_mapping(
     style_profile_id: &str,
     role_overrides: Option<&HashMap<String, String>>,
 ) -> Result<DocDocument, String> {
-    import_docx_with_trace(path, style_profile_id, ImportRoles::Convert(role_overrides))
-        .map(|t| t.doc)
+    import_docx_for_conversion(path, style_profile_id, role_overrides).map(|(doc, _)| doc)
+}
+
+pub fn import_docx_for_conversion(
+    path: &str,
+    style_profile_id: &str,
+    role_overrides: Option<&HashMap<String, String>>,
+) -> Result<(DocDocument, Vec<String>), String> {
+    let trace =
+        import_docx_with_trace(path, style_profile_id, ImportRoles::Convert(role_overrides))?;
+    let warnings = trace
+        .inline_losses
+        .diagnostics()
+        .map(|d| d.message)
+        .collect();
+    Ok((trace.doc, warnings))
 }
 
 pub(super) enum ImportRoles<'a> {
@@ -165,8 +179,11 @@ pub(super) fn import_docx_with_trace(
     let doc_xml = pkg
         .read_xml("word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
-    let parsed_doc =
+    let mut parsed_doc =
         parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
+    let stories =
+        super::header_footer::read_stories(&mut pkg, &rels, &parsed_doc.sections, &styles, &theme)?;
+    parsed_doc.inline_losses.story_math = stories.values().any(|p| p.has_math);
 
     // 2. Load ONLY images actually referenced by body paragraphs under independent image budget.
     // Oversized, EMF/WMF, or SVG images degrade to placeholder blocks instead of failing import.
@@ -449,6 +466,14 @@ pub(super) fn import_docx_with_trace(
                     })
                     .unwrap_or("body");
 
+                // Text-only headings, quotes and captions cannot carry a
+                // typed expression. Preserve the ordered runs in a paragraph
+                // or list even when the role was inferred from the first line.
+                let effective_role = if p.runs.iter().any(|r| r.math.is_some()) {
+                    "body"
+                } else {
+                    effective_role
+                };
                 let role_spec = role_map
                     .get(effective_role)
                     .or_else(|| role_map.get("body"))

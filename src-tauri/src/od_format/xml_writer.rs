@@ -9,6 +9,12 @@ use std::collections::BTreeMap;
 fn serialize_runs_xml(runs: &[TextRun]) -> String {
     let mut out = String::new();
     for run in runs {
+        if run.math.is_some() {
+            out.push_str("<math>");
+            out.push_str(&escape_xml_text(&run.text));
+            out.push_str("</math>");
+            continue;
+        }
         if run.text.is_empty()
             && run.bold != Some(true)
             && run.italic != Some(true)

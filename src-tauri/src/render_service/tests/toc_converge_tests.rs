@@ -27,6 +27,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 fn run(text: &str) -> Vec<TextRun> {
     vec![TextRun {
+        math: None,
         text: text.to_string(),
         bold: None,
         italic: None,

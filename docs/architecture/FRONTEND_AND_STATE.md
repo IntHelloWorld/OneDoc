@@ -97,6 +97,7 @@ During rapid typing, AI token streaming (10–60 tokens/s), and large workspace 
 3. **Localized input draft state:**
    - [AgentComposer.tsx](../../src/components/agent/AgentComposer.tsx) owns prompt input state locally so typing never re-renders the message list.
    - [BlockInlineEditor.tsx](../../src/components/preview/BlockInlineEditor.tsx) owns inline block edits locally and commits once on blur or confirmation.
+   - For an equation-bearing paragraph or list, `InlineEquationEditor` edits each run independently. It preserves text formatting and validates changes before committing to history. `InlineRenderers` builds native MathML from typed nodes. `docSearch` excludes equations from ordinary replacement and retains the original character offsets. Source editing uses the same bounded grammar. The conversion bridge asks for confirmation on unsupported equations before the store enqueues a document write.
 4. **Atomic style selection & print DOM isolation:**
    - Preview, outline, titlebar, and canvas consume derived `effectiveStyle` exclusively via `useActiveStyle()`.
    - Print fallback relies on `@media print`, `.no-print`, and `.onedoc-print-sheet` DOM classes; preview refactors MUST preserve that wrapper hierarchy.

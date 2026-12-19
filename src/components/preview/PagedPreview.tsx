@@ -84,6 +84,7 @@ export function PagedPreview({
   scrollContainerRef: externalScrollContainerRef,
 }: PagedPreviewProps) {
   const doc = useAppStore((s) => s.document);
+  const canInsertEquation = useAppStore((s) => s.activeFileKind === "od");
   const style = useActiveStyle();
   const odAssets = useAppStore((s) => s.odAssets);
   const zoom = useAppStore((s) => s.zoom);
@@ -389,6 +390,7 @@ export function PagedPreview({
       !pendingDiff && Boolean(staleTruthBlockIds?.has(b.id));
     const card = (
       <BlockCard
+        canInsertEquation={canInsertEquation}
         key={b.id}
         block={b}
         style={style}

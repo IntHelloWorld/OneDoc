@@ -414,6 +414,7 @@ mod tests {
             blocks: vec![DocBlock::Paragraph {
                 id: "p1".to_string(),
                 runs: vec![TextRun {
+                    math: None,
                     text: "异步编译导出正文".to_string(),
                     bold: None,
                     italic: None,

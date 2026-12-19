@@ -117,8 +117,11 @@ pub fn analyze_docx_styles(
     let doc_xml = pkg
         .read_xml("word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
-    let parsed_doc =
+    let mut parsed_doc =
         parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
+    let stories =
+        super::header_footer::read_stories(&mut pkg, &rels, &parsed_doc.sections, &styles, &theme)?;
+    parsed_doc.inline_losses.story_math = stories.values().any(|p| p.has_math);
 
     warnings.extend(parsed_doc.inline_losses.diagnostics().map(|d| d.message));
     if referenced_theme && !theme.loaded {
@@ -235,15 +238,13 @@ pub fn analyze_docx_styles(
 
     // 6. Apply primary section page size, margins, and headers/footers
     apply_section_and_hf_to_profile(
-        &mut pkg,
+        &stories,
         &rels,
-        &styles,
-        &theme,
         &parsed_doc.sections,
         even_and_odd,
         &mut base_profile,
         &mut summary,
-    )?;
+    );
     // 7. Extract table styles & check merged/uneven tables
     let tables: Vec<&ParsedTable> = parsed_doc
         .elements

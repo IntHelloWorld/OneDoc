@@ -1,6 +1,7 @@
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
+import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
@@ -52,7 +53,8 @@ function serializeInlineTextWithBreaks(text: string): string {
 function serializeRuns(
   runs: TextRun[],
   roleDefaultColor?: string,
-  stripDefaults = false
+  stripDefaults = false,
+  allowMath = false
 ): string {
   const effectiveRuns = stripDefaults
     ? stripRedundantColorsFromRuns(runs, roleDefaultColor, false)
@@ -60,6 +62,17 @@ function serializeRuns(
 
   return effectiveRuns
     .map((run) => {
+      if (run.math !== undefined) {
+        if (
+          !allowMath || run.math !== "omml" ||
+          run.bold !== undefined || run.italic !== undefined || run.underline !== undefined ||
+          run.code !== undefined || run.color !== undefined
+        ) {
+          throw new InlineMathError("行内公式只能直接用于段落或列表项，不能嵌套文字格式");
+        }
+        parseInlineMath(run.text);
+        return `<math>${escapeXmlText(run.text)}</math>`;
+      }
       let inner = serializeInlineTextWithBreaks(run.text);
       if (run.color && isSafeColorValue(run.color)) {
         if (
@@ -154,7 +167,8 @@ function serializeBlock(
       return `  <p${attrs}>${serializeRuns(
         block.runs,
         profile?.typography.body.color,
-        stripDefaults
+        stripDefaults,
+        true
       )}</p>`;
     }
 
@@ -170,7 +184,8 @@ function serializeBlock(
             `    <li>${serializeRuns(
               runs,
               profile?.typography.body.color,
-              stripDefaults
+              stripDefaults,
+              true
             )}</li>`
         )
         .join("\n");

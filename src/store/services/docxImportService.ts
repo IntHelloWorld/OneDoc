@@ -179,6 +179,8 @@ export function createDocxImportActions(
         roleOverrides ?? null
       );
 
+      if (!imported) return null;
+
       const prevNumbers = new Map<string, string>();
       for (const b of imported.blocks) {
         if (b.type === "heading" && b.numPrefix) {

@@ -54,6 +54,14 @@ pub(super) struct DocParaParser {
 }
 
 impl DocParaParser {
+    pub(super) fn accepts_equation(&self) -> bool {
+        self.in_p && !self.in_ppr && !self.in_r && !self.cur_p_in_toc
+    }
+
+    pub(super) fn push_equation(&mut self, run: TextRun) {
+        self.cur_runs.push((run, ExtractedColor::Unset));
+    }
+
     pub(super) fn handle_start_or_empty(
         &mut self,
         local: &str,
@@ -258,6 +266,7 @@ impl DocParaParser {
                 self.cur_image_rid = attr_val(e, "r:embed").or_else(|| attr_val(e, "embed"));
             }
             "t" if is_start && self.in_r => self.in_t = true,
+            "tab" if self.in_r && !self.in_r_rpr => self.cur_run_text.push('\t'),
             "br" if self.in_r => {
                 if attr_val(e, "w:type").as_deref() == Some("page") {
                     self.cur_is_page_break = true;
@@ -331,6 +340,7 @@ impl DocParaParser {
                     self.cur_runs.push((
                         TextRun {
                             text: self.cur_run_text.clone(),
+                            math: None,
                             bold: if self.cur_r_bold == Some(true) {
                                 Some(true)
                             } else {

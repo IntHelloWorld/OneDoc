@@ -219,7 +219,9 @@ pub(super) fn clean_delta_runs(runs: &[TextRun], role_default_color: &str) -> Ve
             }
         }
         if let Some(prev) = cleaned.last_mut() {
-            if prev.bold == r.bold
+            if prev.math.is_none()
+                && r.math.is_none()
+                && prev.bold == r.bold
                 && prev.italic == r.italic
                 && prev.underline == r.underline
                 && prev.code == r.code

@@ -1,5 +1,6 @@
 mod document;
 mod fixed_zone_fields;
+mod inline_math;
 mod ipc;
 mod source_format;
 mod studio_compare;
@@ -8,6 +9,7 @@ pub mod template_studio;
 
 pub use document::*;
 pub use fixed_zone_fields::*;
+pub use inline_math::*;
 pub use ipc::*;
 pub use source_format::*;
 pub use studio_compare::*;

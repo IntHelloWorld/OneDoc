@@ -40,6 +40,11 @@ export function extractInlineRuns(
     }
 
     const tag = node.tag;
+    if (tag === "math") {
+      // Context, structure and linear syntax were checked at the XML boundary.
+      runs.push({ math: "omml", text: collectPlainText(node.children) });
+      continue;
+    }
     if (tag === "br") {
       checkElementAttributes(node, warnings, blockId);
       runs.push({ ...inherited, text: "\n" });

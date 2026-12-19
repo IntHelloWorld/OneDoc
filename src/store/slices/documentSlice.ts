@@ -1,3 +1,4 @@
+import { replaceAllInDocumentBlocks } from "../../lib/docSearch";
 import {
   collectBaselineBlockIds,
   isEditableDocumentKind,
@@ -36,7 +37,6 @@ import {
 } from "../services/autoSaveController";
 import {
   deriveDocumentRepresentations,
-  replaceTextCount,
   type InitialDocumentBundle,
 } from "../services/documentHelpers";
 import {
@@ -103,94 +103,14 @@ export function createDocumentSlice(
 
   replaceAllInDocument: (find, replace, caseSensitive = false) => {
     if (!find) return 0;
-    const doc = get().document;
-    let totalCount = 0;
-
-    const rep = (text: string): string => {
-      const res = replaceTextCount(text, find, replace, caseSensitive);
-      totalCount += res.count;
-      return res.next;
-    };
-
-    const nextBlocks: DocBlock[] = doc.blocks.map((b) => {
-      switch (b.type) {
-        case "title":
-        case "subtitle":
-        case "heading":
-          return { ...b, text: rep(b.text) };
-        case "paragraph":
-          return {
-            ...b,
-            runs: b.runs.map((r) => ({ ...r, text: rep(r.text) })),
-          };
-        case "list":
-          return {
-            ...b,
-            items: b.items.map((item) =>
-              item.map((r) => ({ ...r, text: rep(r.text) }))
-            ),
-          };
-        case "quote":
-          return {
-            ...b,
-            ...(b.title !== undefined ? { title: rep(b.title) } : {}),
-            text: rep(b.text),
-          };
-        case "code_block":
-          return { ...b, code: rep(b.code) };
-        case "table":
-          return {
-            ...b,
-            ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
-            headers: b.headers.map(rep),
-            rows: b.rows.map((row) => row.map(rep)),
-            ...(b.headerRuns
-              ? {
-                  headerRuns: b.headerRuns.map((cell) =>
-                    cell.map((r) => ({ ...r, text: rep(r.text) }))
-                  ),
-                }
-              : {}),
-            ...(b.rowRuns
-              ? {
-                  rowRuns: b.rowRuns.map((row) =>
-                    row.map((cell) =>
-                      cell.map((r) => ({ ...r, text: rep(r.text) }))
-                    )
-                  ),
-                }
-              : {}),
-          };
-        case "image":
-          return {
-            ...b,
-            ...(b.alt !== undefined ? { alt: rep(b.alt) } : {}),
-            ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
-          };
-        case "toc":
-          return {
-            ...b,
-            ...(b.title !== undefined ? { title: rep(b.title) } : {}),
-          };
-        case "section_break":
-          return {
-            ...b,
-            ...(b.headerText !== undefined ? { headerText: rep(b.headerText) } : {}),
-            ...(b.footerText !== undefined ? { footerText: rep(b.footerText) } : {}),
-            ...(b.label !== undefined ? { label: rep(b.label) } : {}),
-          };
-        default:
-          return b;
-      }
-    });
-
+    const { doc, totalCount } = replaceAllInDocumentBlocks(
+      get().document,
+      find,
+      replace,
+      caseSensitive
+    );
     if (totalCount > 0) {
-      const nextTitleBlock = nextBlocks.find((b) => b.type === "title");
-      const nextTitle =
-        nextTitleBlock && nextTitleBlock.type === "title"
-          ? nextTitleBlock.text
-          : doc.title;
-      get().updateDocument({ ...doc, title: nextTitle, blocks: nextBlocks }, true);
+      get().updateDocument(doc, true);
       get().showToast("success", `已替换 ${totalCount} 处匹配内容`);
     } else {
       get().showToast("info", `未找到“${find}”`);

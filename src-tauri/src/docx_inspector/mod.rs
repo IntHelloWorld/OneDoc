@@ -11,6 +11,7 @@ mod header_footer;
 mod image_import;
 mod inline_loss;
 mod numbering_parse;
+mod office_math;
 mod outline;
 mod role_assign;
 mod role_cluster;
@@ -47,7 +48,9 @@ pub struct DocxStyleAnalysis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_numbering: Option<DoubleNumberingReport>,
 }
-pub use ast_import::{extract_docx_text, import_docx_to_ast_with_mapping};
+pub use ast_import::{
+    extract_docx_text, import_docx_for_conversion, import_docx_to_ast_with_mapping,
+};
 pub use conversion_diag::{inspect_docx_conversion_losses, DocxConversionInspection};
 pub use dotx_diff::{compute_field_schema_diff, compute_template_reload_diff};
 pub use dotx_inspect::inspect_sanitized_dotx_shell;

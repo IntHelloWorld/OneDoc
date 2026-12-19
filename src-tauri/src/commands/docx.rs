@@ -113,19 +113,26 @@ pub fn apply_role_mapping_to_profile(
     docx_inspector::apply_role_mapping_to_profile(&analysis, &mapping)
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct DocxConversion {
+    document: DocDocument,
+    warnings: Vec<String>,
+}
+
 async fn import_docx_to_ast_with_mapping_inner(
     manager: &RenderServiceManager,
     path: String,
     style_profile_id: String,
     role_overrides: Option<HashMap<String, String>>,
-) -> Result<DocDocument, String> {
+) -> Result<DocxConversion, String> {
     let resolved = resolve_word_path_string(manager, &path).await?;
     tokio::task::spawn_blocking(move || {
-        docx_inspector::import_docx_to_ast_with_mapping(
+        docx_inspector::import_docx_for_conversion(
             &resolved,
             &style_profile_id,
             role_overrides.as_ref(),
         )
+        .map(|(document, warnings)| DocxConversion { document, warnings })
     })
     .await
     .map_err(|e| format!("带角色映射导入 DOCX 任务失败: {e}"))?
@@ -138,7 +145,7 @@ pub async fn import_docx_to_ast_with_mapping(
     path: String,
     style_profile_id: String,
     role_overrides: Option<HashMap<String, String>>,
-) -> Result<DocDocument, String> {
+) -> Result<DocxConversion, String> {
     manager.bind_app_cache_if_unset(&app)?;
     import_docx_to_ast_with_mapping_inner(&manager, path, style_profile_id, role_overrides).await
 }
@@ -193,6 +200,7 @@ mod tests {
                 DocBlock::Paragraph {
                     id: "p1".to_string(),
                     runs: vec![TextRun {
+                        math: None,
                         text: "这是异步解析验证正文段落内容。".to_string(),
                         bold: None,
                         italic: None,
@@ -250,7 +258,8 @@ mod tests {
         )
         .await
         .expect("import_docx_to_ast_with_mapping should support ZIP-disguised .doc");
-        assert!(!imported.blocks.is_empty());
+        assert!(!imported.document.blocks.is_empty());
+        assert!(imported.warnings.is_empty());
 
         // OLE2 .docx must still be rejected as [ENCRYPTED_DOCX].
         let enc_docx = tmp.path().join("locked.docx");

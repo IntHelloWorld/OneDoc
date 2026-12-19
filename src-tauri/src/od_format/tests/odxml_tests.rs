@@ -32,6 +32,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             runs: vec![
                 TextRun::plain("支持 "),
                 TextRun {
+                    math: None,
                     text: "粗斜下划线".to_string(),
                     bold: Some(true),
                     italic: Some(true),
@@ -41,6 +42,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
                 },
                 TextRun::plain(" 与 "),
                 TextRun {
+                    math: None,
                     text: "inline_code()".to_string(),
                     bold: None,
                     italic: None,
@@ -61,6 +63,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
                 vec![
                     TextRun::plain("包含 "),
                     TextRun {
+                        math: None,
                         text: "重点".to_string(),
                         bold: Some(true),
                         italic: None,
@@ -91,6 +94,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             col_aligns: Some(vec!["center".to_string(), "left".to_string()]),
             header_runs: Some(vec![
                 vec![TextRun {
+                    math: None,
                     text: "模块".to_string(),
                     bold: Some(true),
                     italic: None,
@@ -104,6 +108,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
                 vec![TextRun::plain("引擎")],
                 vec![
                     TextRun {
+                        math: None,
                         text: "核心".to_string(),
                         bold: Some(true),
                         italic: None,

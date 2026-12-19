@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Bold, Code, Italic, Underline } from "lucide-react";
+import { Bold, Code, Italic, Sigma, Underline } from "lucide-react";
+import { hasAnyRunFormatting } from "../../lib/odxml";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
   getHeadingDisplayPrefix,
@@ -7,6 +8,7 @@ import {
 } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { equationRows, insertEquation, InlineEquationEditor } from "./InlineEquationEditor";
 import {
   getInitialImageEditDraft,
   getInitialTextEditDraft,
@@ -17,6 +19,7 @@ import {
 
 export interface BlockInlineEditorProps {
   block: DocBlock;
+  canInsertEquation: boolean;
   style: StyleProfile;
   headingDisplayMap: HeadingDisplayMap;
   onToggleHeadingNumbered: (blockId: string) => void;
@@ -30,19 +33,34 @@ export interface BlockInlineEditorProps {
  */
 export function BlockInlineEditor({
   block,
+  canInsertEquation,
   style,
   headingDisplayMap,
   onToggleHeadingNumbered,
   onCancel,
   onCommit,
 }: BlockInlineEditorProps) {
+  const [equations, setEquations] = useState(() => equationRows(block));
   const [editDraft, setEditDraft] = useState<string>(() =>
-    getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
+    equations ? "" : getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
   );
   const [imageDraft, setImageDraft] = useState<ImageEditDraft>(() =>
     getInitialImageEditDraft(block)
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  if (equations) {
+    return (
+      <InlineEquationEditor
+        initial={equations}
+        onCancel={onCancel}
+        onSave={(rows) => onCommit(block.id, { equationRows: rows })}
+      />
+    );
+  }
+
+  const insertAtSelection = block.type === "paragraph" &&
+    !hasAnyRunFormatting(block.runs) && block.runs.map((r) => r.text).join("") === editDraft;
 
   const handleCommit = () => {
     onCommit(block.id, { textDraft: editDraft, imageDraft });
@@ -242,6 +260,21 @@ export function BlockInlineEditor({
             >
               <Code className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
+            {canInsertEquation && (
+              <button
+                type="button"
+                onClick={() => setEquations(insertEquation(
+                  block.runs,
+                  editDraft,
+                  insertAtSelection && textareaRef.current ? textareaRef.current : undefined
+                ))}
+                title={insertAtSelection ? "在光标处插入公式，或将选中文字转为公式" : "在段落末尾添加公式"}
+                className="inline-flex items-center gap-1 rounded-md p-1 text-xs text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
+              >
+                <Sigma size={14} />
+                {insertAtSelection ? "插入公式" : "末尾添加公式"}
+              </button>
+            )}
           </div>
           <span className="text-[10.5px] text-[#94A3B8]">
             支持无损行内 Markdown 格式

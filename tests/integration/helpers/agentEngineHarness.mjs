@@ -222,7 +222,7 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
           }));
           build.onLoad({ filter: /.*/, namespace: "stub-tauri-pkg" }, () => ({
             contents:
-              "export async function invoke() {} export async function listen() { return () => {}; } export async function open() { return null; } export async function save() { return null; } export function getCurrentWindow() { return { minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {}, isMaximized: async () => false, onResized: async () => () => {} }; }",
+              "export async function invoke() {} export async function listen() { return () => {}; } export async function ask() { throw new Error('Unexpected dialog'); } export async function open() { return null; } export async function save() { return null; } export function getCurrentWindow() { return { minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {}, isMaximized: async () => false, onResized: async () => () => {} }; }",
             loader: "js",
           }));
         },

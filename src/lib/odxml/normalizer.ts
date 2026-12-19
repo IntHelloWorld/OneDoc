@@ -52,6 +52,7 @@ export function stripRedundantColorsFromRuns(
 ): TextRun[] {
   const cleaned = mergeRuns(
     runs.map((r) => {
+      if (r.math !== undefined) return r;
       if (!isRedundantRunColor(r.color, roleDefaultColor)) return r;
       const { color: _omit, ...rest } = r;
       return rest;
@@ -87,6 +88,7 @@ function textRunEqual(a: TextRun, b: TextRun): boolean {
   if (a === b) return true;
   return (
     a.text === b.text &&
+    a.math === b.math &&
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.italic) === Boolean(b.italic) &&
     Boolean(a.underline) === Boolean(b.underline) &&
@@ -438,10 +440,16 @@ export function checkElementAttributes(
 export function mergeRuns(runs: TextRun[]): TextRun[] {
   const merged: TextRun[] = [];
   for (const r of runs) {
+    // Formula boundaries are semantic, even between two adjacent equations.
+    if (r.math !== undefined) {
+      merged.push({ ...r });
+      continue;
+    }
     if (!r.text) continue;
     const prev = merged[merged.length - 1];
     if (
       prev &&
+      prev.math === undefined &&
       Boolean(prev.bold) === Boolean(r.bold) &&
       Boolean(prev.italic) === Boolean(r.italic) &&
       Boolean(prev.underline) === Boolean(r.underline) &&
@@ -464,7 +472,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
 
 export function hasAnyRunFormatting(runs: TextRun[]): boolean {
   return runs.some(
-    (r) => r.bold || r.italic || r.underline || r.code || Boolean(r.color)
+    (r) => r.math !== undefined || r.bold || r.italic || r.underline || r.code || Boolean(r.color)
   );
 }
 

@@ -8,6 +8,7 @@ mod builtin_shell;
 mod deliverable_props;
 mod field_emitter;
 mod field_xml;
+mod inline_math;
 mod media_renderer;
 mod native_shell;
 mod numbering_xml;

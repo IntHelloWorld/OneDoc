@@ -32,6 +32,7 @@ pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
             runs: vec![TextRun {
+                math: None,
                 text: text.to_string(),
                 bold: None,
                 italic: None,

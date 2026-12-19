@@ -187,6 +187,39 @@ impl<'a> RoleFormatting<'a> {
         )
     }
 
+    /// Word joins consecutive Office Math elements when opening a document.
+    /// Keep a real editing boundary without injecting characters into the text.
+    pub(super) fn runs(
+        &self,
+        w: &mut Writer<Cursor<Vec<u8>>>,
+        runs: &[TextRun],
+    ) -> Result<(), String> {
+        let mut after_math = false;
+        for run in runs {
+            if after_math && run.math.is_some() {
+                start_el(w, "w:sdt", &[])?;
+                start_el(w, "w:sdtPr", &[])?;
+                write_empty(
+                    w,
+                    "w:tag",
+                    &[("w:val", crate::ooxml::spec::INLINE_MATH_TAG)],
+                )?;
+                write_empty(w, "w:richText", &[])?;
+                end_el(w, "w:sdtPr")?;
+                start_el(w, "w:sdtContent", &[])?;
+                self.run(w, run)?;
+                end_el(w, "w:sdtContent")?;
+                end_el(w, "w:sdt")?;
+            } else {
+                self.run(w, run)?;
+            }
+            if !run.text.is_empty() {
+                after_math = run.math.is_some();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn run(&self, w: &mut Writer<Cursor<Vec<u8>>>, run: &TextRun) -> Result<(), String> {
         if self.bound_id.is_some() {
             write_styleref_run(w, run, (self.spec.size_pt - 1.0).max(8.5))
@@ -313,7 +346,12 @@ fn write_run_text_fragments(w: &mut Writer<Cursor<Vec<u8>>>, text: &str) -> Resu
         if idx > 0 {
             write_empty(w, "w:br", &[])?;
         }
-        write_text_el(w, "w:t", &[("xml:space", "preserve")], part)?;
+        for (tab_index, span) in part.split('\t').enumerate() {
+            if tab_index > 0 {
+                write_empty(w, "w:tab", &[])?;
+            }
+            write_text_el(w, "w:t", &[("xml:space", "preserve")], span)?;
+        }
     }
     Ok(())
 }
@@ -332,6 +370,9 @@ pub(super) fn write_profile_run(
     run: &TextRun,
     reset_inherited: bool,
 ) -> Result<(), String> {
+    if run.math.is_some() {
+        return super::inline_math::write_equation(w, &run.text);
+    }
     start_el(w, "w:r", &[])?;
     write_rpr_from_spec(
         w,
@@ -393,6 +434,9 @@ pub(super) fn write_styleref_run(
     run: &TextRun,
     code_size_pt: f64,
 ) -> Result<(), String> {
+    if run.math.is_some() {
+        return super::inline_math::write_equation(w, &run.text);
+    }
     let is_code = run.code.unwrap_or(false);
     let has_delta = run.bold.is_some()
         || run.italic.is_some()

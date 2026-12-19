@@ -105,6 +105,11 @@ impl InlineRunBuilder {
         self.colors.iter().rev().find_map(|c| c.clone())
     }
 
+    pub(super) fn push_equation(&mut self, text: String) -> Result<(), String> {
+        self.runs.push(TextRun::equation(text)?);
+        Ok(())
+    }
+
     pub(super) fn push_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
@@ -116,7 +121,8 @@ impl InlineRunBuilder {
         let color = self.current_color();
 
         if let Some(last) = self.runs.last_mut() {
-            if last.bold == bold
+            if last.math.is_none()
+                && last.bold == bold
                 && last.italic == italic
                 && last.underline == underline
                 && last.code == code
@@ -127,6 +133,7 @@ impl InlineRunBuilder {
             }
         }
         self.runs.push(TextRun {
+            math: None,
             text: text.to_string(),
             bold,
             italic,

@@ -35,27 +35,6 @@ export function createUniqueDocId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${nextDocIdSeq}`;
 }
 
-export function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function replaceTextCount(
-  source: string,
-  find: string,
-  replace: string,
-  caseSensitive: boolean
-): { next: string; count: number } {
-  if (!find || !source) return { next: source, count: 0 };
-  const flags = caseSensitive ? "g" : "gi";
-  const re = new RegExp(escapeRegExp(find), flags);
-  let count = 0;
-  const next = source.replace(re, () => {
-    count++;
-    return replace;
-  });
-  return { next, count };
-}
-
 export function resolveExportOutputPath(
   explicitPath: string | undefined,
   workspacePath: string | null,

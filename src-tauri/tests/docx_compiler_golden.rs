@@ -207,6 +207,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 runs: vec![
                     TextRun::plain("首行文本\n换行文本"),
                     TextRun {
+                        math: None,
                         text: "加粗斜体下划线红字".to_string(),
                         bold: Some(true),
                         italic: Some(true),
@@ -215,6 +216,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                         color: Some("#CC0000".to_string()),
                     },
                     TextRun {
+                        math: None,
                         text: "inline_code()".to_string(),
                         bold: None,
                         italic: None,
@@ -626,6 +628,7 @@ fn test_g2_table_inline_markdown_and_explicit_runs_precedence() {
             col_aligns: None,
             header_runs: Some(vec![
                 vec![TextRun {
+                    math: None,
                     text: "显式富文本头".to_string(),
                     bold: Some(true),
                     italic: Some(true),
@@ -638,6 +641,7 @@ fn test_g2_table_inline_markdown_and_explicit_runs_precedence() {
             row_runs: Some(vec![vec![
                 vec![], // Empty Vec falls back to parsing rows[0][0] Markdown
                 vec![TextRun {
+                    math: None,
                     text: "显式红字单元格".to_string(),
                     bold: None,
                     italic: None,

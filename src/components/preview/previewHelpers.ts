@@ -12,7 +12,7 @@ import {
   specToCss,
   type HeadingDisplayMap,
 } from "../../lib/style";
-import type { DocBlock, DocDocument } from "../../types/document";
+import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
 
 export interface HighlightConfig {
@@ -53,6 +53,7 @@ export function isEditableBlock(b: DocBlock): boolean {
     b.type === "subtitle" ||
     b.type === "heading" ||
     b.type === "paragraph" ||
+    (b.type === "list" && b.items.some((item) => item.some((r) => r.math))) ||
     b.type === "quote" ||
     b.type === "image"
   );
@@ -211,10 +212,9 @@ export function isHeadingExcludedFromNumbering(
   return false;
 }
 
-export interface InlineEditPayload {
-  textDraft: string;
-  imageDraft: ImageEditDraft;
-}
+export type InlineEditPayload =
+  | { textDraft: string; imageDraft: ImageEditDraft }
+  | { equationRows: TextRun[][] };
 
 export function getInitialTextEditDraft(
   block: DocBlock,
@@ -266,10 +266,19 @@ export function applyInlineEditToDocument(
   payload: InlineEditPayload,
   numbering: HeadingNumbering
 ): DocDocument {
-  const { textDraft, imageDraft } = payload;
   let nextTitle = doc.title;
   const nextBlocks = doc.blocks.map((item) => {
     if (item.id !== blockId) return item;
+    if ("equationRows" in payload) {
+      if (item.type === "paragraph" && payload.equationRows.length === 1) {
+        return { ...item, runs: payload.equationRows[0] };
+      }
+      if (item.type === "list" && payload.equationRows.length === item.items.length) {
+        return { ...item, items: payload.equationRows };
+      }
+      throw new Error("Inline equation edit no longer matches its block");
+    }
+    const { textDraft, imageDraft } = payload;
     if (item.type === "title") {
       nextTitle = textDraft;
       return { ...item, text: textDraft };

@@ -1,3 +1,5 @@
+import { createElement, type ReactElement } from "react";
+import { parseInlineMath, type MathNode } from "../../lib/inlineMath";
 import {
   getHeadingDisplayPrefix,
   type HeadingDisplayMap,
@@ -42,8 +44,50 @@ export function renderHighlightedText(text: string, hl?: HighlightConfig) {
   );
 }
 
+// React's intrinsic JSX declarations do not cover MathML. Only emit known
+// element names from the parsed expression, with literal tokens as text nodes.
+function mathRow(nodes: MathNode[]): ReactElement {
+  return createElement("mrow", null, ...nodes.map(mathElement));
+}
+
+function mathElement(node: MathNode): ReactElement {
+  switch (node.kind) {
+    case "literal": {
+      if (node.value === " ") return createElement("mspace", { width: "0.25em" });
+      const tag = /\p{N}/u.test(node.value) ? "mn" : /\p{L}/u.test(node.value) ? "mi" : "mo";
+      return createElement(tag, null, node.value);
+    }
+    case "group":
+      return mathRow(node.body);
+    case "frac":
+      return createElement("mfrac", null, mathRow(node.numerator), mathRow(node.denominator));
+    case "radical":
+      return node.degree
+        ? createElement("mroot", null, mathRow(node.body), mathRow(node.degree))
+        : createElement("msqrt", null, mathRow(node.body));
+    case "script": {
+      const base = mathElement(node.base);
+      if (node.sub && node.sup) {
+        return createElement("msubsup", null, base, mathRow(node.sub), mathRow(node.sup));
+      }
+      if (node.sub) return createElement("msub", null, base, mathRow(node.sub));
+      if (node.sup) return createElement("msup", null, base, mathRow(node.sup));
+      throw new Error("Missing subscript or superscript");
+    }
+  }
+}
+
+export function InlineEquation({ source }: { source: string }) {
+  return createElement(
+    "math",
+    { display: "inline", "aria-label": source },
+    mathRow(parseInlineMath(source))
+  );
+}
+
 export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
   return runs.map((r, idx) => {
+    if (r.math === "omml") return <InlineEquation key={idx} source={r.text} />;
     const cls = [
       r.code
         ? "bg-[#F1F5F9] text-[#0F172A] border border-[rgba(15,23,42,0.08)] px-1 py-[0.5px] rounded font-mono text-[0.88em]"

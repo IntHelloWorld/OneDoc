@@ -77,6 +77,7 @@ pub(super) fn para_block(id: &str, text: &str) -> DocBlock {
     DocBlock::Paragraph {
         id: id.to_string(),
         runs: vec![TextRun {
+            math: None,
             text: text.to_string(),
             bold: None,
             italic: None,

@@ -23,7 +23,8 @@ pub fn is_cjk_or_fullwidth(c: char) -> bool {
 pub fn has_rich_runs(runs: &[TextRun]) -> bool {
     runs.len() > 1
         || runs.iter().any(|r| {
-            r.bold == Some(true)
+            r.math.is_some()
+                || r.bold == Some(true)
                 || r.italic == Some(true)
                 || r.underline == Some(true)
                 || r.code == Some(true)

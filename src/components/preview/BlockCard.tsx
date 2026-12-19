@@ -16,6 +16,7 @@ import {
 
 export interface BlockCardProps {
   block: DocBlock;
+  canInsertEquation: boolean;
   style: StyleProfile;
   odAssets: Record<string, string>;
   allHeadings: HeadingBlock[];
@@ -40,6 +41,7 @@ export interface BlockCardProps {
 
 function BlockCardImpl({
   block,
+  canInsertEquation,
   style,
   odAssets,
   allHeadings,
@@ -222,6 +224,7 @@ function BlockCardImpl({
         <BlockInlineEditor
           key={block.id}
           block={block}
+          canInsertEquation={canInsertEquation}
           style={style}
           headingDisplayMap={headingDisplayMap}
           onToggleHeadingNumbered={onToggleHeadingNumbered}

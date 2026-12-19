@@ -62,6 +62,31 @@ export function findAllRanges(
   return ranges;
 }
 
+// Text search can cross ordinary styling boundaries, but must neither match
+// within an equation nor join the text on its two sides. Keep document offsets.
+function findRunRanges(runs: TextRun[], query: string, caseSensitive: boolean) {
+  let text = "";
+  let offset = 0;
+  const ranges: { start: number; end: number }[] = [];
+  const flush = () => {
+    for (const { start, end } of findAllRanges(text, query, caseSensitive)) {
+      ranges.push({ start: offset + start, end: offset + end });
+    }
+    offset += text.length;
+    text = "";
+  };
+  for (const run of runs) {
+    if (run.math) {
+      flush();
+      offset += run.text.length;
+    } else {
+      text += run.text;
+    }
+  }
+  flush();
+  return ranges;
+}
+
 export function collectDocumentMatches(
   doc: DocDocument,
   query: string,
@@ -72,14 +97,16 @@ export function collectDocumentMatches(
 
   const matches: FindMatch[] = [];
   const pushFromText = (
-    text: string | undefined,
+    text: string | TextRun[] | undefined,
     blockId: string,
     field: MatchField,
     itemIndex?: number,
     colIndex?: number
   ) => {
     if (!text) return;
-    const ranges = findAllRanges(text, query, caseSensitive);
+    const ranges = Array.isArray(text)
+      ? findRunRanges(text, query, caseSensitive)
+      : findAllRanges(text, query, caseSensitive);
     ranges.forEach((r, idx) => {
       matches.push({
         id: `${blockId}:${field}:${itemIndex ?? ""}:${colIndex ?? ""}:${idx}`,
@@ -105,11 +132,7 @@ export function collectDocumentMatches(
         pushFromText(b.text, b.id, "heading");
         break;
       case "paragraph":
-        pushFromText(
-          b.runs.map((r) => r.text).join(""),
-          b.id,
-          "paragraph"
-        );
+        pushFromText(b.runs, b.id, "paragraph");
         break;
       case "quote":
         pushFromText(b.title, b.id, "quote_title");
@@ -117,12 +140,7 @@ export function collectDocumentMatches(
         break;
       case "list":
         b.items.forEach((runs, idx) => {
-          pushFromText(
-            runs.map((r) => r.text).join(""),
-            b.id,
-            "list_item",
-            idx
-          );
+          pushFromText(runs, b.id, "list_item", idx);
         });
         break;
       case "code_block":
@@ -180,6 +198,7 @@ export function replaceInRuns(
       next.push(run);
       continue;
     }
+    if (run.math) throw new Error("请在公式编辑器中修改公式");
 
     const localStart = Math.max(0, start - runStart);
     const localEnd = Math.min(run.text.length, end - runStart);
@@ -350,13 +369,13 @@ export function replaceAllInDocumentBlocks(
       case "paragraph":
         return {
           ...b,
-          runs: b.runs.map((r) => ({ ...r, text: rep(r.text) })),
+          runs: b.runs.map((r) => r.math ? r : { ...r, text: rep(r.text) }),
         };
       case "list":
         return {
           ...b,
           items: b.items.map((item) =>
-            item.map((r) => ({ ...r, text: rep(r.text) }))
+            item.map((r) => r.math ? r : { ...r, text: rep(r.text) })
           ),
         };
       case "quote":

@@ -2,6 +2,7 @@ use super::style_resolve::resolve_style_from_start;
 use super::styles_xml::ParsedStylesSheet;
 use super::theme::{extract_rfonts, parse_border_edge, parse_on_off_attr, ThemeInfo};
 use crate::common::xml::{attr_val, local_name_str as local_name};
+use crate::ooxml::package::{DocumentRels, DocxPackage};
 use crate::ooxml::spec::round1;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -40,6 +41,7 @@ pub(super) struct ParsedSectPr {
 
 #[derive(Default, Debug)]
 pub(super) struct ParsedHeaderFooterPart {
+    pub(super) has_math: bool,
     pub(super) text: String,
     pub(super) has_bottom_border: bool,
     pub(super) has_page_field: bool,
@@ -135,13 +137,45 @@ fn detect_page_num_format(has_page: bool, has_numpages: bool, annotated: &str) -
     Some("plain".to_string())
 }
 
+/// Load only internal stories referenced by a section. Style analysis and
+/// conversion warnings share the same parsed copy and XML read budget.
+pub(super) fn read_stories(
+    pkg: &mut DocxPackage,
+    rels: &DocumentRels,
+    sections: &[ParsedSectPr],
+    styles: &ParsedStylesSheet,
+    theme: &ThemeInfo,
+) -> Result<HashMap<String, ParsedHeaderFooterPart>, String> {
+    let mut stories = HashMap::new();
+    let mut visited = std::collections::HashSet::new();
+    for section in sections {
+        let headers = section
+            .header_refs
+            .values()
+            .filter_map(|rid| rels.headers.get(rid));
+        let footers = section
+            .footer_refs
+            .values()
+            .filter_map(|rid| rels.footers.get(rid));
+        for path in headers.chain(footers) {
+            if visited.insert(path) {
+                if let Some(xml) = pkg.read_xml(path)? {
+                    stories.insert(path.clone(), parse_header_footer_xml(&xml, styles, theme));
+                }
+            }
+        }
+    }
+    Ok(stories)
+}
+
 pub(super) fn parse_header_footer_xml(
     xml: &str,
     styles: &ParsedStylesSheet,
     theme: &ThemeInfo,
 ) -> ParsedHeaderFooterPart {
     let mut part = ParsedHeaderFooterPart::default();
-    let mut reader = Reader::from_str(xml);
+    let mut reader = quick_xml::NsReader::from_str(xml);
+    let mut math_depth = 0usize;
     let mut buf = Vec::new();
 
     let mut in_p = false;
@@ -174,6 +208,12 @@ pub(super) fn parse_header_footer_xml(
             Ok(ref ev @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let is_start = matches!(ev, Event::Start(_));
                 let local = local_name(e.name().as_ref());
+                if math_depth > 0 || super::office_math::is_math(&reader, e, &local) {
+                    part.has_math = true;
+                    math_depth += usize::from(is_start);
+                    buf.clear();
+                    continue;
+                }
                 match local.as_str() {
                     "p" if is_start => {
                         in_p = true;
@@ -331,7 +371,7 @@ pub(super) fn parse_header_footer_xml(
                     _ => {}
                 }
             }
-            Ok(Event::Text(ref e)) => {
+            Ok(Event::Text(ref e)) if math_depth == 0 => {
                 if let Ok(txt) = e.unescape() {
                     if in_instr && fld_depth > 0 && !fld_in_result {
                         fld_instr_buf.push_str(&txt);
@@ -344,6 +384,7 @@ pub(super) fn parse_header_footer_xml(
                     }
                 }
             }
+            Ok(Event::End(_)) if math_depth > 0 => math_depth -= 1,
             Ok(Event::End(ref e)) => {
                 let local = local_name(e.name().as_ref());
                 match local.as_str() {

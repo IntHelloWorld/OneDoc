@@ -6,6 +6,8 @@ import type {
 
 export interface TextRun {
   text: string;
+  /** A standalone, unstyled inline equation. text is its editable linear expression. */
+  math?: "omml";
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;

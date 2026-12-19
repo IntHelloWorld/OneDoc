@@ -4,7 +4,6 @@ use quick_xml::events::BytesStart;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::NsReader;
 
-const MATH_NS: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/math";
 const OFFICE_NS: &[u8] = b"urn:schemas-microsoft-com:office:office";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +20,7 @@ impl Kind {
         match self {
             Self::OfficeMath => (
                 "COMPLEX_MATH_OMITTED",
-                "Word 原生公式转为可编辑正文时可能变成普通文字，无法继续按公式编辑。",
+                "此处的 Word 原生公式结构或位置暂不支持，已跳过公式，仅保留周围的普通文字。",
             ),
             Self::EmbeddedEquation => (
                 "EMBEDDED_EQUATION_OMITTED",
@@ -53,7 +52,6 @@ fn classify(
     let in_namespace =
         |ns| reader.resolve_element(element.name()).0 == ResolveResult::Bound(Namespace(ns));
     let legacy = match local {
-        "oMath" | "oMathPara" if in_namespace(MATH_NS) => return Ok(Some(Kind::OfficeMath)),
         "OLEObject" if in_namespace(OFFICE_NS) => true,
         "objectEmbed" | "objectLink" if in_namespace(W_NS.as_bytes()) => false,
         _ => return Ok(None),
@@ -107,6 +105,8 @@ pub(super) struct InlineLosses {
     next_odp: usize,
     current_odp: Option<usize>,
     losses: Vec<Loss>,
+    pub(super) story_math: bool,
+    pub(super) math_anchors: std::collections::HashMap<usize, usize>,
 }
 
 impl InlineLosses {
@@ -136,6 +136,23 @@ impl InlineLosses {
         let Some(kind) = classify(reader, element, local)? else {
             return Ok(());
         };
+        self.record(kind);
+        Ok(())
+    }
+
+    pub(super) fn preserved_math(&mut self, element_index: usize) {
+        if let Some(odp) = self.current_odp {
+            self.math_anchors.insert(element_index, odp);
+        }
+    }
+
+    pub(super) fn omitted_math(&mut self) {
+        if self.in_body && self.child != 0 {
+            self.record(Kind::OfficeMath);
+        }
+    }
+
+    fn record(&mut self, kind: Kind) {
         if let Some(loss) = self.losses.iter_mut().find(|l| l.kind == kind) {
             if loss.last_child != self.child {
                 loss.last_child = self.child;
@@ -150,29 +167,40 @@ impl InlineLosses {
                 affected: 1,
             });
         }
-        Ok(())
     }
 
     pub(super) fn diagnostics(self) -> impl Iterator<Item = StudioConversionDiagnostic> {
-        self.losses.into_iter().map(|loss| {
-            let (code, message) = loss.kind.warning();
-            let location = if loss.affected == 1 {
-                format!("正文第 {} 项", loss.first_child)
-            } else {
-                format!(
-                    "正文共 {} 项，首处在第 {} 项",
-                    loss.affected, loss.first_child
-                )
-            };
-            StudioConversionDiagnostic {
-                code: code.to_string(),
-                severity: "warning".to_string(),
-                category: "unsupported_construct".to_string(),
-                message: format!("{message}（{location}）"),
-                block_id: None,
-                source_bookmark: loss.first_odp.map(|i| format!("odp{i}")),
-                detail: None,
-            }
-        })
+        let story = self.story_math.then(|| StudioConversionDiagnostic {
+            code: "HEADER_FOOTER_MATH_OMITTED".into(),
+            severity: "warning".into(),
+            category: "unsupported_construct".into(),
+            message: "页眉或页脚包含 Word 原生公式，转为可编辑文档时不会导入这些公式。".into(),
+            block_id: None,
+            source_bookmark: None,
+            detail: None,
+        });
+        self.losses
+            .into_iter()
+            .map(|loss| {
+                let (code, message) = loss.kind.warning();
+                let location = if loss.affected == 1 {
+                    format!("正文第 {} 项", loss.first_child)
+                } else {
+                    format!(
+                        "正文共 {} 项，首处在第 {} 项",
+                        loss.affected, loss.first_child
+                    )
+                };
+                StudioConversionDiagnostic {
+                    code: code.to_string(),
+                    severity: "warning".to_string(),
+                    category: "unsupported_construct".to_string(),
+                    message: format!("{message}（{location}）"),
+                    block_id: None,
+                    source_bookmark: loss.first_odp.map(|i| format!("odp{i}")),
+                    detail: None,
+                }
+            })
+            .chain(story)
     }
 }

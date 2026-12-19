@@ -124,6 +124,8 @@ An isolated Node.js ESM service (built artifact `agent-sidecar/dist/server.js`, 
 
 ## 3. Three-Channel Preview & Editing Pipeline
 
+[Inline equations](../adr/0013-inline-office-math.md) share the text-run sequence. The interactive editor uses MathML and Word export emits native Office Math. Acceptance distinguishes editability from visual equality.
+
 [DocumentCanvas.tsx](../../src/components/canvas/DocumentCanvas.tsx) routes the active document according to file kind and `ViewMode` (`"preview" | "docx_preview" | "split" | "source"`) across three complementary rendering channels (design rationale in [ADR-0003](../adr/0003-dual-channel-preview-architecture.md)):
 
 ```mermaid

@@ -268,6 +268,7 @@ fn test_table_weighted_col_widths_aligns_and_rich_runs() {
             ]),
             header_runs: Some(vec![
                 vec![TextRun {
+                    math: None,
                     text: "序号".to_string(),
                     bold: Some(true),
                     italic: None,

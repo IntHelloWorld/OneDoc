@@ -27,6 +27,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
+                        math: None,
                         text: after[..end].to_string(),
                         bold: Some(true),
                         italic: Some(true),
@@ -44,6 +45,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
+                        math: None,
                         text: after[..end].to_string(),
                         bold: Some(true),
                         italic: None,
@@ -61,6 +63,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
+                        math: None,
                         text: after[..end].to_string(),
                         bold: None,
                         italic: Some(true),
@@ -78,6 +81,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
+                        math: None,
                         text: after[..end].to_string(),
                         bold: None,
                         italic: None,
@@ -95,6 +99,7 @@ fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
                 if end > 0 {
                     flush_plain(&mut plain_buf, &mut runs);
                     runs.push(TextRun {
+                        math: None,
                         text: after[..end].to_string(),
                         bold: None,
                         italic: None,

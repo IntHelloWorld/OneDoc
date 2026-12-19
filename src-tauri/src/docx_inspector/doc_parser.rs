@@ -2,6 +2,7 @@ use super::doc_parser_para::DocParaParser;
 use super::doc_parser_table::DocTableParser;
 use super::header_footer::ParsedSectPr;
 use super::numbering_parse::ParsedNumberingDef;
+use super::office_math;
 use super::outline::{default_fallback_spec, ParsedBodyElement, ParsedDocument};
 use super::styles_xml::ParsedStylesSheet;
 use super::theme::{parse_on_off_attr, ThemeInfo};
@@ -19,6 +20,7 @@ pub(super) fn parse_document_xml(
 ) -> Result<ParsedDocument, String> {
     let mut reader = NsReader::from_str(doc_xml);
     let mut depth = 0usize;
+    let mut math_boundary = office_math::Boundary::default();
     let mut inline_losses = super::inline_loss::InlineLosses::default();
     let mut buf = Vec::new();
 
@@ -39,11 +41,13 @@ pub(super) fn parse_document_xml(
     let fallback_spec = default_fallback_spec();
 
     loop {
+        let xml_start = reader.buffer_position();
         match reader.read_event_into(&mut buf) {
             Ok(ref ev @ (Event::Start(ref e) | Event::Empty(ref e))) => {
                 let is_start = matches!(ev, Event::Start(_));
                 let local = local_name(e.name().as_ref());
 
+                math_boundary.observe(&reader, e, depth)?;
                 inline_losses.enter(depth, &local);
                 depth += usize::from(is_start);
                 if local == "del" && is_start {
@@ -74,6 +78,29 @@ pub(super) fn parse_document_xml(
                     continue;
                 }
 
+                if office_math::is_math(&reader, e, &local) {
+                    // The equation reader consumes the closing tag too. Its
+                    // descendants must never enter the plain-text handlers.
+                    depth -= usize::from(is_start);
+                    let eligible = local == "oMath"
+                        && math_boundary.accepts(depth)
+                        && table_parser.tbl_depth == 0
+                        && para_parser.accepts_equation();
+                    let equation = if is_start {
+                        office_math::read_equation(&mut reader, xml_start, eligible)?
+                    } else {
+                        None
+                    };
+                    match equation {
+                        Some(run) => {
+                            inline_losses.preserved_math(elements.len());
+                            para_parser.push_equation(run);
+                        }
+                        None => inline_losses.omitted_math(),
+                    }
+                    buf.clear();
+                    continue;
+                }
                 inline_losses.observe(&reader, e, &local)?;
                 let tbl_depth = table_parser.tbl_depth;
                 if local == "sectPr" && is_start && tbl_depth == 0 {

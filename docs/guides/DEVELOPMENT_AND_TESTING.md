@@ -107,6 +107,8 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 
 ## 3. Test Directory Layout, Constraints & Automated Matrix
 
+The inline equation grammar shares accepted and rejected expressions under `src-tauri/tests/fixtures/odxml/inline-math.json`. Run `tests/contracts/inlineMath.test.ts` and the Rust `inline_math` tests together. For desktop changes, edit a variable between unchanged text and a number, reopen the saved document, export and verify native editing in Word.
+
 ### 3.1 Test Directory Layout & Engineering Constraints
 
 OneDoc partitions automated tests across **four strictly separated zones** enforced automatically on every run by [tests/contracts/testLayout.test.ts](../../tests/contracts/testLayout.test.ts):

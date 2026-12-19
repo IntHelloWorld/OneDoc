@@ -1,3 +1,4 @@
+import { ask } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   DocDocument,
@@ -214,12 +215,28 @@ export async function importDocxToAstWithMapping(
   path: string,
   styleProfileId: string,
   roleOverrides?: Record<string, string> | null
-): Promise<DocDocument> {
-  return invoke<DocDocument>("import_docx_to_ast_with_mapping", {
+): Promise<DocDocument | null> {
+  const { document, warnings } = await invoke<{
+    document: DocDocument;
+    warnings: string[];
+  }>("import_docx_to_ast_with_mapping", {
     path,
     styleProfileId,
     roleOverrides: roleOverrides ?? null,
   });
+  if (warnings.length > 0) {
+    const proceed = await ask(
+      warnings.join("\n\n") + "\n\n继续将生成一份可编辑的 .od 文档。原 Word 文件保持不变。",
+      {
+        title: "部分内容无法完整转换",
+        kind: "warning",
+        okLabel: "继续转换",
+        cancelLabel: "取消",
+      }
+    );
+    if (!proceed) return null;
+  }
+  return document;
 }
 
 export async function extractDocxText(path: string): Promise<string> {

@@ -89,9 +89,7 @@ pub(super) fn emit_block(
             if runs.is_empty() {
                 role.run(w, &TextRun::plain(""))?;
             } else {
-                for r in runs {
-                    role.run(w, r)?;
-                }
+                role.runs(w, runs)?;
             }
             end_el(w, "w:p")
         }),
@@ -125,9 +123,7 @@ pub(super) fn emit_block(
                     }
                     end_el(w, "w:pPr")?;
 
-                    for r in item_runs {
-                        role.run(w, r)?;
-                    }
+                    role.runs(w, item_runs)?;
                     end_el(w, "w:p")
                 })?;
             }

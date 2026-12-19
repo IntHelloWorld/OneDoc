@@ -1,4 +1,5 @@
 import type { XmlNormalizeWarning } from "../../types/document";
+import { inlineMathError } from "../inlineMath";
 
 // ============================================================================
 // XML Escaping & Unescaping
@@ -116,6 +117,18 @@ export interface XmlParseResult {
 
 const VOID_HTML_TAGS = new Set(["br", "hr", "img"]);
 
+// Generic ODXML recovers malformed entities as literal text. A mistyped numeric
+// reference in an equation must not silently change the expression.
+function invalidMathReference(text: string): boolean {
+  for (const match of text.matchAll(/&#(?:(x[0-9a-fA-F]+|[0-9]+);)?/g)) {
+    const digits = match[1];
+    if (!digits || digits.length > 11) return true;
+    const scalar = digits[0] === "x" ? parseInt(digits.slice(1), 16) : Number(digits);
+    if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) return true;
+  }
+  return false;
+}
+
 export function parseXmlTree(
   rawXml: string,
   warnings: XmlNormalizeWarning[]
@@ -150,6 +163,9 @@ export function parseXmlTree(
       }
       const rawText = xml.slice(start, pos);
       if (stack.length > 0) {
+        if (stack.at(-1)?.tag === "math" && invalidMathReference(rawText)) {
+          return { error: `第 ${startLine} 行公式含无效的数字字符引用`, errorLine: startLine };
+        }
         const decoded = decodeXmlEntities(rawText, startLine, warnings);
         stack[stack.length - 1].children.push({
           kind: "text",
@@ -164,6 +180,12 @@ export function parseXmlTree(
         };
       }
       continue;
+    }
+
+    // A math element carries linear text only. Reject markup before the generic
+    // XML recovery path can discard it or flatten a formula into another block.
+    if (stack.at(-1)?.tag === "math" && !xml.startsWith("</", pos)) {
+      return { error: `第 ${line} 行 <math> 内只允许公式文本`, errorLine: line };
     }
 
     // Comments: <!-- ... -->
@@ -265,6 +287,13 @@ export function parseXmlTree(
         };
       }
       top.endLine = line;
+      if (top.tag === "math") {
+        const child = top.children[0];
+        const reason = inlineMathError(child?.kind === "text" ? child.text : "");
+        if (reason) {
+          return { error: `第 ${top.startLine} 行${reason}`, errorLine: top.startLine };
+        }
+      }
       stack.pop();
       continue;
     }
@@ -353,6 +382,17 @@ export function parseXmlTree(
       attrs.set(attrName, attrVal);
     }
 
+    if (tagName === "math") {
+      const inParagraph = stack.length === 2 && stack[1].tag === "p";
+      const inList = stack.length === 3 && stack[2].tag === "li" &&
+        (stack[1].tag === "ol" || stack[1].tag === "ul");
+      if ((!inParagraph && !inList) || attrs.size || selfClosing) {
+        return {
+          error: `第 ${tagStartLine} 行 <math> 必须是 <p> 或 <li> 的直接子元素，不能有属性或为空`,
+          errorLine: tagStartLine,
+        };
+      }
+    }
     const elem: XmlElementNode = {
       kind: "element",
       tag: tagName,
