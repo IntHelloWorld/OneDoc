@@ -111,6 +111,8 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 
 ## 3. Cross-Boundary Consistency Contract
 
+A reusable native shell may hold a single empty `od:toc` content control before the body slot. The corresponding managed layout supplies `prefixMaxLevel`. This control belongs to the template, remains outside `doc.xml` and consumes no editable block ID. User-authored `<od-toc/>` blocks retain their own depth. Both derive rows from the current document at compile time.
+
 1. **Profile-less byte-equality boundary:**
    - TypeScript `blocksToOdXml(blocks, { profile })` and `normalizeBlocksAgainstProfile` accept an active `StyleProfile` (e.g., stripping `<num>` and redundant `numbered="true"` outside unnumbered titles when `numbering.enabled` is true, stripping default body `align`, default image `center` align, and redundant default-color `<span color>`).
    - Rust `blocks_to_od_xml` / `od_xml_to_blocks` are **profile-agnostic** (emitting `<num>` whenever AST `num_prefix` is present).

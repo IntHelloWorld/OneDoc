@@ -675,11 +675,18 @@ pub(super) fn inject_toc_targets(
     next_id: u64,
 ) -> Result<(Vec<u8>, u64), String> {
     let mut plan = OdBodyInjectionPlan::default();
-    for (&index, name) in targets.iter().chain(origins) {
+    for (&index, name) in targets {
         plan.para_names.entry(index).or_default().push(name.clone());
     }
+    let mut probes = OdBodyInjectionPlan::default();
     for (&index, name) in origins {
-        plan.table_targets
+        probes
+            .para_names
+            .entry(index)
+            .or_default()
+            .push(name.clone());
+        probes
+            .table_targets
             .entry(index)
             .or_default()
             .row0_names
@@ -690,11 +697,25 @@ pub(super) fn inject_toc_targets(
         .checked_add(count as u64)
         .filter(|&id| id < i32::MAX as u64)
         .ok_or("目录书签编号已用尽")?;
-    let edits = collect_bookmark_edits(
+    let mut edits = collect_bookmark_edits(
         doc_xml,
         ScanTargetMode::OdLedger(&plan, 0, usize::MAX),
         next_id,
     )?;
+    // Keep physical page probes at the paragraph start even when the
+    // associated heading begins after an inline page break.
+    for edit in &mut edits {
+        if edit.delete_len == 0 {
+            edit.pos += super::toc_origin::leading_break_offset(&doc_xml[edit.pos..])?;
+        }
+    }
+    if !origins.is_empty() {
+        edits.extend(collect_bookmark_edits(
+            doc_xml,
+            ScanTargetMode::OdLedger(&probes, 0, usize::MAX),
+            next_id + targets.len() as u64,
+        )?);
+    }
     if edits
         .iter()
         .map(|e| e.insert.matches("bookmarkStart ").count())

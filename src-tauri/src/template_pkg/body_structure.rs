@@ -1,3 +1,4 @@
+mod toc_changes;
 use super::body_regions::{BodyChildInfo, FldMarker};
 use super::body_structure_diag::{
     build_cut_boundaries, build_toc_notices, enrich_groups_with_sections,
@@ -67,6 +68,8 @@ pub(super) fn source_positions(infos: &[BodyChildInfo]) -> Vec<SourcePosition> {
 
 #[derive(Debug, Clone)]
 struct ChildMeta {
+    paragraph_style: Option<String>,
+    direct_outline: Option<u8>,
     local: String,
     anchor_block_id: Option<String>,
     text: String,
@@ -209,6 +212,8 @@ fn extract_child_display_meta(
         parse_heading_level(style_id.as_deref(), outline_lvl)
     };
     Ok(ChildMeta {
+        paragraph_style: style_id,
+        direct_outline: outline_lvl,
         local: local.to_string(),
         anchor_block_id,
         text: normalize_ws(&text),
@@ -359,6 +364,8 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
 ) -> Result<(DocxBodyStructureReport, Vec<Option<usize>>), String> {
     let SourceDocument {
         infos,
+        prefix_toc,
+        styles_xml,
         headers,
         footers,
         positions,
@@ -421,7 +428,10 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     );
     enrich_groups_with_sections(&mut groups, &sec_plan);
 
-    let toc_notices = build_toc_notices(field_scan.toc_spans, &anchor_for_child);
+    let mut toc_notices = build_toc_notices(field_scan.toc_spans, &anchor_for_child);
+    if let (Some(prefix), Some(styles)) = (prefix_toc.as_ref(), styles_xml.as_deref()) {
+        toc_changes::describe(&mut toc_notices, prefix, &infos, &metas, styles)?;
+    }
     let contains_toc = !toc_notices.is_empty();
 
     let source_fields = scan_source_fields(

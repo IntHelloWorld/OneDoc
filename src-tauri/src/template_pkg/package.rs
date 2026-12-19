@@ -252,6 +252,7 @@ pub(super) fn assemble_dotx_zip_entries(
 ) -> Result<BTreeMap<String, (Vec<u8>, CompressionMethod)>, String> {
     validate_template_id(&meta.template_id)?;
     super::native_toc::validate_styles(meta.slot_meta.as_ref(), shell.styles_xml.as_deref())?;
+    super::native_toc::validate_anchor(shell, meta.slot_meta.as_ref())?;
     let custom_parts =
         build_custom_xml_parts_with_inherited_id(meta, shell.existing_item_id.as_deref())?;
     let item_xml = custom_parts.item_xml;

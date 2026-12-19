@@ -1,6 +1,12 @@
-//! Reusable TOC formatting from a complete, manually selected Word content control.
+//! Reusable TOC formatting from a selected control or a verified prefix field.
 //! The generated document supplies the title, headings, links and page numbers.
+mod anchor;
+mod prefix;
 mod source;
+pub(super) use anchor::validate_anchor;
+pub(crate) use anchor::PREFIX_TOC_ANCHOR;
+pub(super) use prefix::{inspect_prefix, replace_prefix, PrefixToc};
+
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +18,7 @@ use crate::ooxml::spec::W_NS;
 use quick_xml::events::{BytesStart, BytesText, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::NsReader;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 const BAD_LAYOUT: &str = "模板目录格式无效，请核对来源选区、目录级别、样式和制表位";
 const MAX_TABS: usize = 32;
@@ -47,11 +53,21 @@ fn valid_tabs(tabs: &[NativeTocTab]) -> bool {
 
 fn valid_layout(layout: &NativeTocLayout) -> bool {
     let mut seen = BTreeSet::new();
-    valid_id(&layout.title_style)
-        && layout.hyperlink_style.as_deref().is_none_or(valid_id)
+    let max_level = match (&layout.title_style, layout.prefix_max_level) {
+        (Some(title), None) if valid_id(title) => MAX_LEVELS as u8,
+        (None, Some(n @ 1..=4)) => n,
+        _ => return false,
+    };
+    layout.hyperlink_style.as_deref().is_none_or(valid_id)
         && (1..=MAX_LEVELS * 2).contains(&layout.levels.len())
         && layout.levels.iter().all(|row| {
-            (1..=MAX_LEVELS as u8).contains(&row.level)
+            (1..=max_level).contains(&row.level)
+                && row.spacing.as_ref().is_none_or(|s| {
+                    layout.prefix_max_level.is_some()
+                        && (1..=31680).contains(&s.line)
+                        && s.before.is_none_or(|v| v <= 31680)
+                        && s.after.is_none_or(|v| v <= 31680)
+                })
                 && seen.insert((row.level, row.numbered))
                 && valid_id(&row.style_id)
                 && valid_tabs(&row.tabs)
@@ -65,6 +81,7 @@ pub(super) fn validate(slot: &TemplateSlotMeta) -> Result<(), String> {
                 slot.source_selection,
                 Some(StudioZoneSelection::UserTopLevelRange { .. })
             )
+            || (layout.prefix_max_level.is_some() && !slot.has_prefix)
             || !valid_layout(layout)
         {
             return Err(BAD_LAYOUT.into());
@@ -86,12 +103,18 @@ pub(super) fn validate_styles(
     Ok(())
 }
 
-pub(super) fn resolve(shell: &mut SanitizedDotxShell, doc_xml: &str) -> Result<(), String> {
+pub(super) fn resolve(
+    shell: &mut SanitizedDotxShell,
+    doc_xml: &str,
+    raw_retained: &[&str],
+    removed_bookmarks: &HashSet<String>,
+) -> Result<(), String> {
     let saved = shell
         .existing_meta
         .as_ref()
         .and_then(|m| m.slot_meta.as_ref());
     validate_styles(saved, shell.styles_xml.as_deref())?;
+    anchor::validate_loaded(shell, doc_xml, saved, raw_retained, removed_bookmarks)?;
     let (
         Some(StudioZoneSelection::UserTopLevelRange {
             start_child_idx,
@@ -108,7 +131,11 @@ pub(super) fn resolve(shell: &mut SanitizedDotxShell, doc_xml: &str) -> Result<(
     };
     if doc_xml.contains("docPartGallery") {
         let range = *start_child_idx..*end_child_idx_exclusive;
-        shell.slot_meta.native_toc = source::capture(doc_xml, range, &read_styles(styles)?)?;
+        if let Some(layout) = source::capture(doc_xml, range, &read_styles(styles)?)? {
+            if shell.slot_meta.native_toc.replace(layout).is_some() {
+                return Err(BAD_LAYOUT.into());
+            }
+        }
     }
     Ok(())
 }
@@ -145,13 +172,14 @@ impl Style {
 }
 
 fn matches_styles(layout: &NativeTocLayout, styles: &Styles) -> bool {
-    styles
-        .get(&layout.title_style)
-        .is_some_and(|s| s.kind == "paragraph" && s.name == "toc heading")
-        && layout
-            .hyperlink_style
-            .as_ref()
-            .is_none_or(|id| styles.get(id).is_some_and(|s| s.kind == "character"))
+    layout.title_style.as_ref().is_none_or(|id| {
+        styles
+            .get(id)
+            .is_some_and(|s| s.kind == "paragraph" && s.name == "toc heading")
+    }) && layout
+        .hyperlink_style
+        .as_ref()
+        .is_none_or(|id| styles.get(id).is_some_and(|s| s.kind == "character"))
         && layout
             .levels
             .iter()

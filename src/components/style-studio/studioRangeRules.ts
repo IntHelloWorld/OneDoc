@@ -2,6 +2,7 @@ import type {
   BodyChildRange,
   DocxBodyStructureReport,
   DocxCutBoundary,
+  DocxTocNotice,
 } from "../../types/studioCompare";
 
 export function containsChild(range: BodyChildRange, childIdx: number): boolean {
@@ -62,6 +63,31 @@ function validateEdges(report: DocxBodyStructureReport, range: BodyChildRange): 
   return undefined;
 }
 
+// Only the native scanner can authorize replacement of an entire field.
+// Ordinary hyperlinks, excluded pieces and partial cuts keep their guards.
+function completePrefix(
+  report: DocxBodyStructureReport,
+  excluded: readonly BodyChildRange[],
+): DocxTocNotice | undefined {
+  const matches = report.tocNotices.filter(n => n.defaultAction === "rebuildPrefix");
+  if (matches.length !== 1) return undefined;
+  const notice = matches[0];
+  if (validateEdges(report, notice.range) || excluded.some(r => rangesOverlap(r, notice.range))) {
+    return undefined;
+  }
+  return notice;
+}
+
+export function rebuiltToc(
+  report: DocxBodyStructureReport,
+  body: BodyChildRange | null,
+  excluded: readonly BodyChildRange[],
+): DocxTocNotice | undefined {
+  if (!body) return undefined;
+  const notice = completePrefix(report, excluded);
+  return notice && body.startChildIdx >= notice.range.endChildIdxExclusive ? notice : undefined;
+}
+
 // Legal boundary pairs can still remove the target of a retained hyperlink.
 export function partitionError(
   report: DocxBodyStructureReport,
@@ -83,7 +109,9 @@ export function partitionError(
     if (body && rangesOverlap(body, range)) return "正文与已剔除内容重叠，请先恢复相关片段。";
     last = range.endChildIdxExclusive;
   }
+  const rebuilt = rebuiltToc(report, body, excluded);
   const removed = (idx: number) =>
+    (rebuilt && containsChild(rebuilt.range, idx)) ||
     (body && containsChild(body, idx)) || excluded.some((range) => containsChild(range, idx));
   for (const { name, sourceChildIdx: source, targetChildIdx: target, sourcePart } of report.bookmarkLinks ?? []) {
     // The session preflight checks which linked header/footer parts actually survive.
@@ -103,12 +131,23 @@ export function partitionError(
 export function hasLegalRange(
   report: DocxBodyStructureReport, excluded: readonly BodyChildRange[]
 ): boolean {
+  const prefix = completePrefix(report, excluded);
+  return scanRanges(report, excluded, 0, prefix?.range.startChildIdx)
+    || (!!prefix && scanRanges(report, [...excluded, prefix.range], prefix.range.endChildIdxExclusive));
+}
+
+function scanRanges(
+  report: DocxBodyStructureReport,
+  excluded: readonly BodyChildRange[],
+  minStart: number,
+  lastStart?: number
+): boolean {
   const count = report.totalTopLevelChildren;
   const excludedChildren = new Uint8Array(count);
   for (const range of excluded) {
     excludedChildren.fill(1, range.startChildIdx, range.endChildIdxExclusive);
   }
-  let latestStart = count - 1;
+  let latestStart = lastStart ?? count - 1;
   let requiredEnd = 0;
   const requireChild = (child: number) => {
     latestStart = Math.min(latestStart, child);
@@ -128,7 +167,7 @@ export function hasLegalRange(
       sources.set(target, refs);
     }
   }
-  for (let start = 0; start <= latestStart; start++) {
+  for (let start = minStart; start <= latestStart; start++) {
     if (!report.cutBoundaries[start].allowed) continue;
     let end = requiredEnd;
     for (let i = start; i < count; i++) {

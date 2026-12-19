@@ -1,7 +1,9 @@
 use super::{LinkedToc, Row};
 use crate::docx_compiler::body_emitter::{push_raw_element, BodyElement, StyleRefContext};
+use crate::docx_compiler::ooxml_patch::split_direct_children;
 use crate::models::FieldCacheHints;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty, write_text_el};
+use crate::template_pkg::PREFIX_TOC_ANCHOR;
 use quick_xml::Writer;
 use std::io::Cursor;
 
@@ -82,6 +84,19 @@ impl LinkedToc {
             }
             end_el(w, "w:tabs")?;
         }
+        if let Some(spacing) = variant.and_then(|v| v.spacing.as_ref()) {
+            let before = spacing.before.map(|v| v.to_string());
+            let after = spacing.after.map(|v| v.to_string());
+            let line = spacing.line.to_string();
+            let mut attrs = vec![("w:line", line.as_str()), ("w:lineRule", "auto")];
+            if let Some(v) = before.as_deref() {
+                attrs.push(("w:before", v));
+            }
+            if let Some(v) = after.as_deref() {
+                attrs.push(("w:after", v));
+            }
+            write_empty(w, "w:spacing", &attrs)?;
+        }
         end_el(w, "w:pPr")
     }
 
@@ -101,14 +116,70 @@ impl LinkedToc {
         push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
             start_el(w, "w:pPr", &[])?;
-            write_empty(w, "w:pStyle", &[("w:val", &self.layout.title_style)])?;
+            if let Some(id) = self
+                .layout
+                .title_style
+                .as_deref()
+                .or(ctx.role_map.body.as_deref())
+            {
+                write_empty(w, "w:pStyle", &[("w:val", id)])?;
+            }
             end_el(w, "w:pPr")?;
             start_el(w, "w:r", &[])?;
             text(w, title)?;
             end_el(w, "w:r")?;
             end_el(w, "w:p")
         })?;
+        self.emit_rows(elements, max, hints, ctx)
+    }
 
+    /// A whole prefix field occupies one top-level child before and after
+    /// expansion. Keep the independent title and the following section intact.
+    pub(in super::super) fn fill_prefix(
+        &self,
+        prefix: &mut String,
+        hints: Option<&FieldCacheHints>,
+        ctx: &StyleRefContext,
+    ) -> Result<(), String> {
+        let Some(max) = self.layout.prefix_max_level else {
+            return Ok(());
+        };
+        const BAD_ANCHOR: &str = "固定目录需要唯一、完整的顶层目录占位符";
+        let (offset, _) = prefix
+            .match_indices(PREFIX_TOC_ANCHOR)
+            .next()
+            .ok_or(BAD_ANCHOR)?;
+        if prefix[offset + PREFIX_TOC_ANCHOR.len()..].contains(PREFIX_TOC_ANCHOR)
+            || !split_direct_children(&format!("<w:body>{prefix}</w:body>"))?
+                .children
+                .iter()
+                .any(|(_, xml)| xml == PREFIX_TOC_ANCHOR)
+        {
+            return Err(BAD_ANCHOR.into());
+        }
+        let mut elements = Vec::new();
+        self.emit_rows(&mut elements, max, hints, ctx)?;
+        let mut xml = String::from(
+            r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>"#,
+        );
+        for element in elements {
+            let BodyElement::RawXml(bytes) = element else {
+                return Err("目录包含意外的非段落元素".into());
+            };
+            xml.push_str(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?);
+        }
+        xml.push_str("</w:sdtContent></w:sdt>");
+        prefix.replace_range(offset..offset + PREFIX_TOC_ANCHOR.len(), &xml);
+        Ok(())
+    }
+
+    fn emit_rows(
+        &self,
+        elements: &mut Vec<BodyElement>,
+        max: u8,
+        hints: Option<&FieldCacheHints>,
+        ctx: &StyleRefContext,
+    ) -> Result<(), String> {
         // The outer field starts inside the first row. Its own leading
         // paragraph would shift every baseline and the following page break.
         let instruction = format!(r#" TOC \o "1-{max}" \h \z \u "#);
@@ -137,6 +208,8 @@ impl LinkedToc {
                 tab(w)?;
                 open_field(w, &format!(" PAGEREF {} \\h ", row.bookmark), dirty)?;
                 start_el(w, "w:r", &[])?;
+                // Section assembly determines the target's own number format.
+                // Keep the initial cache numeric for format_page_labels.
                 text(w, &page.to_string())?;
                 end_el(w, "w:r")?;
                 field_char(w, "end", false)?;

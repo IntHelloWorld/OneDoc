@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { affectedFieldKeys, containsChild, describeIllegalCut, rangesOverlap } from "./studioRangeRules";
+import { affectedFieldKeys, containsChild, describeIllegalCut, rangesOverlap, rebuiltToc } from "./studioRangeRules";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { inspectDocxBodyStructure, isTauriRuntime } from "../../lib/tauri";
 import type {
@@ -206,8 +206,12 @@ export function useStudioZoning(
   );
 
   const hasStaticTocWarning = useMemo(
-    () => zoning.segments.some((s) => s.containsToc && s.zoneState === "fixed"),
-    [zoning.segments]
+    () => {
+      const rebuilt = zoning.report && rebuiltToc(zoning.report, selectedRange, excludedRanges);
+      return zoning.segments.some((s) => s.containsToc && s.zoneState === "fixed"
+        && !(rebuilt && rangesOverlap(s.range, rebuilt.range)));
+    },
+    [zoning.segments, zoning.report, selectedRange, excludedRanges]
   );
 
   const staticTocWarningText = useMemo(

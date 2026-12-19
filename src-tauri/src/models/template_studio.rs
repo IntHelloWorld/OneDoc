@@ -250,6 +250,9 @@ pub struct DocxTocNotice {
     pub default_action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_warning: Option<String>,
+    /// Transient source review. No cached heading or notice enters the template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

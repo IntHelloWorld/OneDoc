@@ -208,14 +208,11 @@ async fn measures_the_retained_restart_again_after_repagination() {
     }
 }
 
-#[tokio::test]
-async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
+fn linked_cover(templates: &Path, prefix: bool) -> StyleProfile {
     use crate::models::{NativeTocLayout, NativeTocLevel, NativeTocTab};
-    let tmp = TempTestDir::new("linked_toc_measurement");
-    let templates = tmp.path().join("templates");
-    fs::create_dir_all(&templates).unwrap();
+    fs::create_dir_all(templates).unwrap();
     let style = make_cover_template(
-        &templates,
+        templates,
         "linked",
         &[
             RETAINED[0],
@@ -224,19 +221,29 @@ async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
         ],
         true,
     );
-    let original = load_dotx_bytes(&templates, "linked").unwrap().unwrap();
+    let original = load_dotx_bytes(templates, "linked").unwrap().unwrap();
     let mut shell = crate::template_pkg::sanitize_dotx_bytes(&original).unwrap();
     let mut meta = shell.existing_meta.take().unwrap();
+    if prefix {
+        shell.prefix_xml = shell
+            .prefix_xml
+            .replace(RETAINED[1], crate::template_pkg::PREFIX_TOC_ANCHOR);
+        for section in [&mut shell.slot_sect_pr_xml, &mut shell.sect_pr_xml] {
+            *section = section.replace("<w:pgNumType ", r#"<w:pgNumType w:fmt="lowerRoman" "#);
+        }
+    }
     shell.styles_xml=Some(shell.styles_xml.as_ref().unwrap().replace("</w:styles>",r#"
         <w:style w:type="paragraph" w:styleId="Index"><w:name w:val="TOC Heading"/></w:style>
         <w:style w:type="paragraph" w:styleId="Entry"><w:name w:val="toc 1"/></w:style></w:styles>"#));
     meta.slot_meta.as_mut().unwrap().native_toc = Some(NativeTocLayout {
-        title_style: "Index".into(),
+        title_style: (!prefix).then(|| "Index".into()),
+        prefix_max_level: prefix.then_some(1),
         hyperlink_style: None,
         levels: vec![NativeTocLevel {
             level: 1,
             numbered: false,
             style_id: "Entry".into(),
+            spacing: None,
             tabs: vec![NativeTocTab {
                 alignment: "right".into(),
                 leader: Some("dot".into()),
@@ -246,7 +253,15 @@ async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
     });
     meta.shell_hash = compute_shell_hash(&shell);
     let managed = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
-    save_dotx_template(&templates, "linked", &managed).unwrap();
+    save_dotx_template(templates, "linked", &managed).unwrap();
+    style
+}
+
+#[tokio::test]
+async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
+    let tmp = TempTestDir::new("linked_toc_measurement");
+    let templates = tmp.path().join("templates");
+    let style = linked_cover(&templates, false);
 
     let destination = |key: &str| format!("odtoc1{}", &block_bookmark_name(key)[2..]);
     let restart = block_bookmark_name("\0toc-origin/2");
@@ -311,6 +326,118 @@ async fn linked_toc_needs_each_fixed_target_and_a_measured_section_origin() {
             assert_eq!(round.fields, Some(RenderFieldsMode::None));
             assert!(round.document_xml.contains(&restart));
             assert!(round.document_xml.contains(&destination(key)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn prefix_toc_measures_both_library_and_detached_documents_without_a_toc_block() {
+    use crate::od_format::{write_od_file_with_template, OdTemplateDotxWrite, OdWriteOptions};
+    let tmp = TempTestDir::new("prefix_toc_measurement");
+    let templates = tmp.path().join("templates");
+    let style = linked_cover(&templates, true);
+    let bytes = load_dotx_bytes(&templates, "linked").unwrap().unwrap();
+    let hash = crate::template_pkg::read_dotx_entry_from_bytes(&bytes)
+        .unwrap()
+        .shell_hash;
+    let destination = |key: &str| format!("odtoc1{}", &block_bookmark_name(key)[2..]);
+    let key = "\0toc/prefix/4";
+    for detached in [true, false] {
+        let mut doc = toc_doc(&[("edit", "Live", 1), ("deep", "Appendix", 2)]);
+        doc.blocks.remove(0);
+        doc.style_profile_id = style.id.clone();
+        let od = tmp.path().join("example.od");
+        if detached {
+            write_od_file_with_template(
+                &od,
+                &doc,
+                &style,
+                &BTreeMap::new(),
+                &OdWriteOptions::default(),
+                OdTemplateDotxWrite::Embed(&bytes),
+            )
+            .unwrap();
+        }
+        let spawner = TocScriptedSpawner::new(vec![RoundPdfScript {
+            total_pages: 8,
+            outlines: vec![
+                (block_bookmark_name("\0toc-origin/2"), 3),
+                (destination(key), 4),
+                (destination("edit"), 8),
+            ],
+        }]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((
+                tmp.path().join(format!("cache-{detached}")),
+                4 * 1024 * 1024,
+                32,
+            )),
+            Arc::new(SharedTocSpawner(spawner.clone())),
+            word_prober(),
+            None,
+            RenderServiceConfig::default(),
+        );
+        if !detached {
+            mgr.set_templates_dir(templates.clone());
+        }
+        let hints = mgr
+            .converge_toc_hints_for_export(
+                &doc,
+                &style,
+                TocConvergenceSource {
+                    od_path: detached.then(|| od.to_str().unwrap()),
+                    native_shell_hash: Some(&hash),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        mgr.stop_sync();
+        assert!(hints.converged);
+        assert_eq!(
+            hints.heading_pages,
+            BTreeMap::from([(key.into(), 2), ("edit".into(), 6)])
+        );
+        let final_bytes = compile_docx_with_native_shell_and_options(
+            &doc,
+            &style,
+            &bytes,
+            None,
+            None,
+            &NativeShellCompileOptions {
+                field_cache_hints: Some(&hints),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(final_bytes)).unwrap();
+        let mut xml = String::new();
+        archive
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(!xml.contains("w:dirty="));
+        assert!(!xml.contains(&block_bookmark_name("\0toc-origin/2")));
+        assert!(xml.contains(">ii</w:t>") && xml.contains(">vi</w:t>"));
+        let mut settings = String::new();
+        archive
+            .by_name("word/settings.xml")
+            .unwrap()
+            .read_to_string(&mut settings)
+            .unwrap();
+        assert!(!settings.contains("w:updateFields"));
+        let rounds = spawner.captured_inputs();
+        assert_eq!(rounds.len(), 2);
+        assert!(rounds[0].document_xml.contains(">i</w:t>"));
+        assert!(rounds[1].document_xml.contains(">ii</w:t>"));
+        assert!(rounds[1].document_xml.contains(">vi</w:t>"));
+        for round in rounds {
+            assert_eq!(round.fields, Some(RenderFieldsMode::None));
+            assert_eq!(round.document_xml.matches(" TOC ").count(), 1);
+            assert_eq!(round.document_xml.matches(" PAGEREF ").count(), 2);
+            assert!(round.document_xml.contains(&destination("edit")));
+            assert!(!round.document_xml.contains(&destination("deep")));
         }
     }
 }

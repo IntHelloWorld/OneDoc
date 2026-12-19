@@ -2,7 +2,7 @@ import { ListTree, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import type { HeaderFooterConfig } from "../../types/style";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
-import { containsChild, describeIllegalCut } from "./studioRangeRules";
+import { containsChild, describeIllegalCut, rangesOverlap, rebuiltToc } from "./studioRangeRules";
 import { expandSelectedClipSegmentIds } from "./studioTrackModel";
 import {
   STATIC_TOC_WARNING_MSG,
@@ -75,6 +75,10 @@ export function StudioSegmentFocusCard({
   const child = !focusedHeaderSection && zoning?.selectedChildIdx != null
     ? zoning.report?.children[zoning.selectedChildIdx] : undefined;
 
+  const rebuilt = focusedSeg?.containsToc && zoning?.report && !zoning.styleOnly
+    ? rebuiltToc(zoning.report, zoning.selectedRange, zoning.excludedRanges)
+    : undefined;
+  const rebuilding = !!(rebuilt && focusedSeg && rangesOverlap(focusedSeg.range, rebuilt.range));
   const handleSetZone = (targetState: StudioZoneKind) => {
     if (!zoning) return;
     if (child) {
@@ -88,7 +92,7 @@ export function StudioSegmentFocusCard({
       targetState === "body" &&
       targetIds.length === 1 &&
       focusedSeg?.containsToc &&
-      !zoning.isTocIncluded(focusedSeg.range)
+      !rebuilding && !zoning.isTocIncluded(focusedSeg.range)
     ) {
       zoning.includeTocRange(focusedSeg.range);
       return;
@@ -216,7 +220,11 @@ export function StudioSegmentFocusCard({
               ) : null}
             </div>
           ) : null}
-          {focusedSeg.containsToc && !zoning.styleOnly ? (
+          {rebuilding ? (
+            <p className="rounded-lg bg-blue-50 p-2 text-xs text-blue-800">
+              目录将在原位置按新文档标题重建。可在正文范围中查看旧条目的变更。
+            </p>
+          ) : focusedSeg.containsToc && !zoning.styleOnly ? (
             <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] p-2 space-y-1.5 text-[10.5px]">
               <div className="text-[#92400E] leading-snug">
                 {focusedSeg.zoneState === "body"

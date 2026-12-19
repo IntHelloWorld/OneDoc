@@ -23,6 +23,8 @@ use zip::ZipArchive;
 /// coordinates precede field rewrites, section pruning and PDF staging.
 pub(super) struct SourceDocument {
     pub infos: Vec<BodyChildInfo>,
+    pub styles_xml: Option<String>,
+    pub prefix_toc: Option<super::native_toc::PrefixToc>,
     pub body_namespaces: Vec<(String, String)>,
     pub headers: BTreeMap<String, String>,
     pub footers: BTreeMap<String, String>,
@@ -121,6 +123,7 @@ pub(super) fn read_source_document(bytes: &[u8]) -> Result<SourceDocument, Strin
         .find_map(|rel| resolve_ooxml_target("word", &rel.target));
     let settings_path = settings_target.as_deref().unwrap_or("word/settings.xml");
     let mut settings_xml = None;
+    let mut styles_xml = None;
     let mut seen = HashSet::new();
     let mut doc_xml_bytes: Option<Vec<u8>> = None;
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
@@ -155,6 +158,8 @@ pub(super) fn read_source_document(bytes: &[u8]) -> Result<SourceDocument, Strin
             }
         } else if name == "word/document.xml" {
             doc_xml_bytes = Some(bytes);
+        } else if name == "word/styles.xml" {
+            styles_xml = Some(read_xml(&name, &bytes, "styles")?.to_owned());
         } else if name == settings_path {
             settings_xml = Some(read_xml(&name, &bytes, "settings")?.to_owned());
         } else if is_word_header_part_path(&name) || header_targets.contains(&name) {
@@ -187,8 +192,11 @@ pub(super) fn read_source_document(bytes: &[u8]) -> Result<SourceDocument, Strin
         &positions,
         &mut warnings,
     )?;
+    let prefix_toc = super::native_toc::inspect_prefix(&infos, doc_xml, styles_xml.as_deref())?;
     Ok(SourceDocument {
         infos,
+        styles_xml,
+        prefix_toc,
         body_namespaces,
         headers,
         footers,

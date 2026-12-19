@@ -151,6 +151,7 @@ export interface DocxTocNotice {
   anchorBlockId?: string;
   defaultAction?: string;
   staticWarning?: string;
+  changes?: string[];
 }
 
 export interface DocxFieldSummary {

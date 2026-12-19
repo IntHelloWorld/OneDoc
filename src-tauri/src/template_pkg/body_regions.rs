@@ -1,5 +1,6 @@
 use super::bookmark_prune::{
-    compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories, BookmarkRefScan,
+    bookmark_attr, compute_prunable_bookmark_ids_from_pairs, scan_bookmark_refs_across_stories,
+    BookmarkRefScan,
 };
 use crate::common::xml::{attr_val, local_name_bytes, local_name_str};
 use crate::models::{BodyChildRange, StudioZoneSelection, TemplateSlotKind, TemplateSlotMeta};
@@ -223,7 +224,12 @@ impl<'a> ChildInspectState<'a> {
         }
     }
 
-    fn record_element(&mut self, e: &BytesStart<'_>, local: &str, is_start: bool) {
+    fn record_element(
+        &mut self,
+        e: &BytesStart<'_>,
+        local: &str,
+        is_start: bool,
+    ) -> Result<(), String> {
         match local {
             "sdt" if is_start => {
                 self.sdt_depth += 1;
@@ -276,13 +282,13 @@ impl<'a> ChildInspectState<'a> {
                 }
             }
             "bookmarkStart" => {
-                if let Some(id) = attr_val(e, "w:id") {
+                if let Some(id) = bookmark_attr(e, b"id")? {
                     self.bookmark_starts
-                        .push((id, attr_val(e, "w:name").unwrap_or_default()));
+                        .push((id, bookmark_attr(e, b"name")?.unwrap_or_default()));
                 }
             }
             "bookmarkEnd" => {
-                if let Some(id) = attr_val(e, "w:id") {
+                if let Some(id) = bookmark_attr(e, b"id")? {
                     self.bookmark_ends.push(id);
                 }
             }
@@ -310,6 +316,7 @@ impl<'a> ChildInspectState<'a> {
             _ => {}
         }
         self.check_sdt_tag(e);
+        Ok(())
     }
 }
 
@@ -378,7 +385,7 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
                     }
                     st.stack.push(local);
                 } else {
-                    st.record_element(e, &local, true);
+                    st.record_element(e, &local, true)?;
                     st.stack.push(local);
                 }
             }
@@ -402,7 +409,7 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
                         st.has_ppr_sect_pr = true;
                     }
                 } else {
-                    st.record_element(e, &local, false);
+                    st.record_element(e, &local, false)?;
                 }
             }
             Event::Text(ref t) => {
@@ -540,6 +547,15 @@ pub fn extract_body_regions_with_stories(
     mode: SlotExtractionRequest,
     extra_stories: &[&str],
 ) -> Result<ExtractedBodyRegions, String> {
+    extract_with_styles(doc_xml, mode, extra_stories, None)
+}
+
+pub(super) fn extract_with_styles(
+    doc_xml: &str,
+    mode: SlotExtractionRequest,
+    extra_stories: &[&str],
+    styles: Option<&str>,
+) -> Result<ExtractedBodyRegions, String> {
     let (doc_root_attrs, body_attrs, raw_children, trailing_opt) =
         parse_raw_body_children(doc_xml)?;
     let mut infos = Vec::with_capacity(raw_children.len());
@@ -666,6 +682,11 @@ pub fn extract_body_regions_with_stories(
         }
     };
 
+    let native_toc = if kind == TemplateSlotKind::UserSelectedRange {
+        super::native_toc::replace_prefix(&mut infos, doc_xml, styles, slot_start, &is_excluded)?
+    } else {
+        None
+    };
     let prefix_out = build_prefix_zone(&infos, slot_start, &is_excluded);
     let slot_ends_with_inline_sect_pr = infos[slot_start..slot_end]
         .last()
@@ -695,10 +716,12 @@ pub fn extract_body_regions_with_stories(
     let suffix_xml = suffix_out.suffix_xml;
     let trailing_sect_pr_xml = suffix_out.trailing_sect_pr_xml;
 
-    let kept_stories = std::iter::once(prefix_xml.as_str())
+    // Bookmark pruning must consider every candidate header and footer.
+    // Strict TOC validation follows relationship pruning in the sanitizer.
+    let candidate_stories = std::iter::once(prefix_xml.as_str())
         .chain(std::iter::once(suffix_xml.as_str()))
         .chain(extra_stories.iter().copied());
-    let bookmark_ref_scan = scan_bookmark_refs_across_stories(kept_stories);
+    let bookmark_ref_scan = scan_bookmark_refs_across_stories(candidate_stories);
     let prunable_doc_bookmarks = compute_prunable_bookmark_ids_from_pairs(
         infos.iter().flat_map(|c| {
             c.bookmark_starts
@@ -744,7 +767,7 @@ pub fn extract_body_regions_with_stories(
         slot_meta: TemplateSlotMeta {
             kind,
             source_selection,
-            native_toc: None,
+            native_toc,
             prefix_flow: detect_prefix_flow(
                 &infos,
                 slot_start,

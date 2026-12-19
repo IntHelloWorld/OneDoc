@@ -339,7 +339,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     toc_probe: Option<&std::sync::OnceLock<super::NativeTocOrigin>>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     let compression = options.compression;
-    let transformed =
+    let mut transformed =
         apply_fixed_zone_fields(shell, options.field_values, options.field_output_mode)?;
 
     let meta_opt = shell.existing_meta.as_ref();
@@ -381,12 +381,8 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         &shell.slot_sect_pr_xml,
         &shell.sect_pr_xml,
     ];
-    for xml in transformed.headers.values() {
-        xml_blobs.push(xml.as_str());
-    }
-    for xml in transformed.footers.values() {
-        xml_blobs.push(xml.as_str());
-    }
+    xml_blobs.extend(transformed.headers.values().map(String::as_str));
+    xml_blobs.extend(transformed.footers.values().map(String::as_str));
     let id_scan = scan_shell_max_ids(&xml_blobs);
 
     let ordered_list_count = doc
@@ -400,12 +396,12 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         ordered_list_count,
     )?;
 
-    let has_toc_block = doc.blocks.iter().any(|b| matches!(b, DocBlock::Toc { .. }));
+    let (has_toc, layout) = super::linked_toc::active_layout(shell, doc)?;
     let toc_plan = plan_native_toc_styles(
         &working_styles,
         role_map.body.as_deref(),
         &effective_style.typography.body,
-        has_toc_block,
+        has_toc,
     )?;
     let mut ctx = StyleRefContext {
         linked_toc: None,
@@ -421,16 +417,19 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
         toc_style_ids: toc_plan.style_ids,
     };
-    let linked_toc = if has_toc_block {
-        super::linked_toc::prepare(
-            shell,
+    let linked_toc = if let Some(layout) = layout {
+        let toc = super::linked_toc::LinkedToc::build(
+            layout,
             doc,
             effective_style,
             &working_styles,
             &transformed,
             &xml_blobs,
             &ctx,
-        )?
+            shell.numbering_xml.as_deref(),
+        )?;
+        toc.fill_prefix(&mut transformed.prefix_xml, options.field_cache_hints, &ctx)?;
+        Some(std::sync::Arc::new(toc))
     } else {
         None
     };
@@ -462,7 +461,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());
 
-    let styles_bytes = if body.has_toc {
+    let styles_bytes = if has_toc {
         append_styles_xml_entries(&working_styles, &toc_plan.missing_styles_xml)?.into_bytes()
     } else {
         working_styles.into_bytes()
@@ -490,7 +489,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
             .as_deref()
             .is_some_and(|s| s.contains("evenAndOddHeaders"));
     let converged = options.field_cache_hints.is_some_and(|h| h.converged);
-    let settings_policy = if !body.has_toc {
+    let settings_policy = if !has_toc {
         UpdateFieldsPolicy::Preserve
     } else if converged {
         UpdateFieldsPolicy::Strip

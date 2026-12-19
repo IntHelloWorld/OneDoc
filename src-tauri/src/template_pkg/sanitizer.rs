@@ -1,4 +1,4 @@
-use super::body_regions::{extract_body_regions_with_stories, SlotExtractionRequest};
+use super::body_regions::{extract_with_styles, SlotExtractionRequest};
 use super::body_sanitize::{
     collect_bookmark_names, collect_referenced_rids_ns, sanitize_story_xml, StorySanitizeContext,
 };
@@ -465,7 +465,12 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         })
         .filter_map(|(_, d)| std::str::from_utf8(d).ok())
         .collect();
-    let regions = extract_body_regions_with_stories(doc_xml, mode, &hf_stories)?;
+    let styles = entry_map
+        .get("word/styles.xml")
+        .map(|s| std::str::from_utf8(s))
+        .transpose()
+        .map_err(|_| "word/styles.xml 不是合法 UTF-8".to_string())?;
+    let regions = extract_with_styles(doc_xml, mode, &hf_stories, styles)?;
     let mut doc_root_attrs = regions.doc_root_attrs;
     let body_attrs = regions.body_attrs;
     if !doc_root_attrs.iter().any(|(k, _)| k == "xmlns:w") {
@@ -506,15 +511,8 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     };
 
     let mut surviving_bookmarks = regions.surviving_bookmarks.clone();
-    for (path, data) in &entry_map {
-        let is_hf = is_word_hf_part_path(path)
-            || rel_hdr_paths.contains(path)
-            || rel_ftr_paths.contains(path);
-        if is_hf {
-            if let Ok(xml) = std::str::from_utf8(data) {
-                surviving_bookmarks.extend(collect_bookmark_names(xml));
-            }
-        }
+    for xml in hf_stories {
+        surviving_bookmarks.extend(collect_bookmark_names(xml));
     }
     for removed in &regions.removed_body_bookmarks {
         surviving_bookmarks.remove(removed);
@@ -572,19 +570,9 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         )?
     };
 
-    let styles_xml = match entry_map.get("word/styles.xml") {
-        Some(raw) => {
-            let xml = std::str::from_utf8(raw)
-                .map_err(|_| "word/styles.xml 不是合法 UTF-8".to_string())?;
-            Some(sanitize_ooxml_xml(
-                xml,
-                &HashSet::new(),
-                false,
-                &mut warnings,
-            )?)
-        }
-        None => None,
-    };
+    let styles_xml = styles
+        .map(|xml| sanitize_ooxml_xml(xml, &HashSet::new(), false, &mut warnings))
+        .transpose()?;
 
     let numbering_xml = match entry_map.get("word/numbering.xml") {
         Some(raw) => {
@@ -671,6 +659,8 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     let mut footers: BTreeMap<String, String> = BTreeMap::new();
     let mut part_rels: BTreeMap<String, Vec<SanitizedRel>> = BTreeMap::new();
+    // Compare the same set of stories before and after field sanitation.
+    let mut raw_retained = vec![regions.prefix_xml.as_str(), regions.suffix_xml.as_str()];
 
     for (path, data) in &entry_map {
         let is_hdr = is_word_header_part_path(path) || rel_hdr_paths.contains(path);
@@ -682,6 +672,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             continue;
         }
         let xml = std::str::from_utf8(data).map_err(|_| format!("{path} 不是合法 UTF-8"))?;
+        raw_retained.push(xml);
         let file_name = path.strip_prefix("word/").unwrap_or(path);
         let rels_zip_path = format!("word/_rels/{file_name}.rels");
         let parsed_part_rels = match entry_map.get(&rels_zip_path) {
@@ -792,6 +783,11 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         warnings,
     };
     native_vector::validate_retained(&shell, &entry_map, validate_all_vectors)?;
-    super::native_toc::resolve(&mut shell, doc_xml)?;
+    super::native_toc::resolve(
+        &mut shell,
+        doc_xml,
+        &raw_retained,
+        &regions.removed_body_bookmarks,
+    )?;
     Ok(shell)
 }

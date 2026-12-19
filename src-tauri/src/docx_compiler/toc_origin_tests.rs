@@ -8,6 +8,31 @@ const CONTINUE: &str =
     r#"<w:sectPr><w:type w:val="continuous"/><w:pgNumType w:fmt="decimal"/></w:sectPr>"#;
 
 #[test]
+fn section_probe_and_destination_straddle_a_leading_page_break() {
+    let xml = format!(
+        r#"<w:document><w:body>{BREAK}<w:p><w:pPr/><w:r><w:br w:type="page"/></w:r><w:r><w:t>Title</w:t></w:r></w:p>{RESTART}</w:body></w:document>"#
+    );
+    let targets = BTreeMap::from([(1, "live".to_string())]);
+    let mut origins = BTreeMap::new();
+    let pages = linked_origins(
+        xml.as_bytes(),
+        &targets,
+        [("row".into(), 1)].into_iter(),
+        Some(&mut origins),
+    )
+    .unwrap();
+    assert_eq!(pages[0].physical_origin.as_ref(), Some(&origins[&1]));
+    let (out, _) =
+        crate::docx_compiler::bookmarks::inject_toc_targets(xml.as_bytes(), &targets, &origins, 1)
+            .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let page_break = out.find("<w:br").unwrap();
+    assert!(out.find(&origins[&1]).unwrap() < page_break);
+    assert!(out.find(r#"w:name="live""#).unwrap() > page_break);
+    assert!(out.find(r#"w:name="live""#).unwrap() < out.find("Title").unwrap());
+}
+
+#[test]
 fn follows_continued_numbering_back_to_the_last_real_restart() {
     let mut prefix = vec![
         BREAK.to_string(),

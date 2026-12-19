@@ -12,6 +12,9 @@ use std::io::Cursor;
 use std::sync::OnceLock;
 use zip::ZipArchive;
 
+#[path = "prefix_toc_tests.rs"]
+mod prefix_tests;
+
 const STYLES: &str = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style>
 <w:style w:type="paragraph" w:styleId="Overview"><w:name w:val="Overview"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
@@ -52,12 +55,16 @@ fn fixture() -> (StyleProfile, Vec<u8>) {
     let shell =
         sanitize_source_word_bytes_with_mode(&bytes, SlotExtractionRequest::user_range(3, 5))
             .unwrap();
+    store_template(&shell)
+}
+
+fn store_template(shell: &crate::template_pkg::SanitizedDotxShell) -> (StyleProfile, Vec<u8>) {
     assert!(shell.slot_meta.native_toc.is_some());
     let mut style = preset_modern_report();
     style.numbering.enabled = false;
     let meta = DotxMetadata {
         template_id: "native-contents".into(),
-        shell_hash: compute_shell_hash(&shell),
+        shell_hash: compute_shell_hash(shell),
         meta_version: ONEDOC_META_VERSION,
         source_kind: "external_dotx".into(),
         profile: style.clone(),
@@ -71,7 +78,7 @@ fn fixture() -> (StyleProfile, Vec<u8>) {
         skeleton: None,
         snippets: None,
     };
-    let output = write_sanitized_dotx_bytes(&shell, &meta).unwrap();
+    let output = write_sanitized_dotx_bytes(shell, &meta).unwrap();
     let mut archive = ZipArchive::new(Cursor::new(output.clone())).unwrap();
     for part in ["customXml/item1.xml", "word/document.xml"] {
         let xml = read_zip_string(&mut archive, part);

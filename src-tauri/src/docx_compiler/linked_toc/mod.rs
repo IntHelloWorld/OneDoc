@@ -1,6 +1,7 @@
 mod emit;
 mod fixed;
 mod numbering;
+mod pages;
 
 use super::body_emitter::{EmissionLedger, StyleRefContext};
 use super::bookmarks::{
@@ -40,11 +41,29 @@ pub(super) struct LinkedToc {
     layout: NativeTocLayout,
     rows: Vec<Row>,
     first_free_bookmark_id: u64,
+    references_at_level: [usize; 4],
+}
+
+pub(super) fn active_layout<'a>(
+    shell: &'a crate::template_pkg::SanitizedDotxShell,
+    doc: &DocDocument,
+) -> Result<(bool, Option<&'a NativeTocLayout>), String> {
+    let layout = shell.managed_slot_meta().native_toc.as_ref();
+    let prefix = layout.is_some_and(|l| l.prefix_max_level.is_some());
+    if !prefix
+        && shell
+            .prefix_xml
+            .contains(crate::template_pkg::PREFIX_TOC_ANCHOR)
+    {
+        return Err("固定目录缺少与当前模板匹配的格式信息，请重新制模".into());
+    }
+    let active = prefix || doc.blocks.iter().any(|b| matches!(b, DocBlock::Toc { .. }));
+    Ok((active, layout.filter(|_| active)))
 }
 
 impl LinkedToc {
     #[allow(clippy::too_many_arguments)]
-    fn build(
+    pub(super) fn build(
         layout: &NativeTocLayout,
         doc: &DocDocument,
         style: &StyleProfile,
@@ -54,18 +73,18 @@ impl LinkedToc {
         ctx: &StyleRefContext,
         numbering: Option<&str>,
     ) -> Result<Self, String> {
-        let max_level = doc
-            .blocks
+        let mut references_at_level = [0; 4];
+        for depth in super::media_renderer::editable_toc_depths(doc).chain(layout.prefix_max_level)
+        {
+            for count in references_at_level.iter_mut().take(depth.into()) {
+                *count += 1;
+            }
+        }
+        let max_level = references_at_level
             .iter()
-            .filter_map(|block| {
-                if let DocBlock::Toc { max_level, .. } = block {
-                    Some(max_level.unwrap_or(3).clamp(1, 4))
-                } else {
-                    None
-                }
-            })
-            .max()
-            .ok_or("缺少动态目录")?;
+            .rposition(|n| *n > 0)
+            .ok_or("缺少动态目录")? as u8
+            + 1;
         let outline = Outline::parse(styles)?;
         let mut rows = outline.rows(
             &fixed.prefix_xml,
@@ -73,7 +92,7 @@ impl LinkedToc {
             max_level,
             &fixed.deliverable_custom_props,
         )?;
-        let estimates = super::collect_toc_heading_estimates(doc, style);
+        let estimates = super::media_renderer::heading_estimates_through(doc, style, max_level);
         let display = style
             .numbering
             .enabled
@@ -82,6 +101,19 @@ impl LinkedToc {
         let mut numbers =
             numbering::NativeNumbers::new(ctx, &outline, numbering, &fixed.prefix_xml)?;
         for block in &doc.blocks {
+            if let DocBlock::SectionBreak {
+                page_number_style: Some(style),
+                ..
+            } = block
+            {
+                // "none" disables the footer PAGE field and keeps the
+                // section's format. Other unknown overrides must not vanish.
+                if !style.eq_ignore_ascii_case("none")
+                    && super::sections::map_page_num_fmt(Some(style)).is_none()
+                {
+                    return Err("目录页码样式不受支持，请使用阿拉伯数字或大小写罗马数字".into());
+                }
+            }
             let DocBlock::Heading {
                 id,
                 level,
@@ -156,6 +188,7 @@ impl LinkedToc {
             layout: layout.clone(),
             first_free_bookmark_id,
             rows,
+            references_at_level,
         })
     }
 
@@ -194,10 +227,13 @@ impl LinkedToc {
             }
         }
         let mut origins = BTreeMap::new();
+        let refs = self.rows.iter().map(|r| (r.key.clone(), r.estimate));
+        let pages = linked_origins(&xml, &targets, refs, probe.map(|_| &mut origins))?;
+        let xml = self.format_page_labels(xml, &pages)?;
         if let Some(probe) = probe {
-            let refs = self.rows.iter().map(|r| (r.key.clone(), r.estimate));
-            let measured = linked_origins(&xml, &targets, refs, &mut origins)?;
-            probe.set(measured).map_err(|_| "重复测量目录页码起点")?;
+            probe
+                .set(NativeTocOrigin::Linked(pages))
+                .map_err(|_| "重复测量目录页码起点")?;
         }
         inject_toc_targets(
             &xml,
@@ -206,35 +242,6 @@ impl LinkedToc {
             start_id.max(self.first_free_bookmark_id),
         )
     }
-}
-
-pub(super) fn prepare(
-    shell: &crate::template_pkg::SanitizedDotxShell,
-    doc: &DocDocument,
-    style: &StyleProfile,
-    styles: &str,
-    fixed: &TransformedShellXml,
-    stories: &[&str],
-    ctx: &StyleRefContext,
-) -> Result<Option<std::sync::Arc<LinkedToc>>, String> {
-    shell
-        .managed_slot_meta()
-        .native_toc
-        .as_ref()
-        .map(|layout| {
-            LinkedToc::build(
-                layout,
-                doc,
-                style,
-                styles,
-                fixed,
-                stories,
-                ctx,
-                shell.numbering_xml.as_deref(),
-            )
-            .map(std::sync::Arc::new)
-        })
-        .transpose()
 }
 
 #[allow(clippy::too_many_arguments)]

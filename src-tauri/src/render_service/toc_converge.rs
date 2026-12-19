@@ -4,6 +4,7 @@ use super::{RenderFieldsMode, RenderMarkupMode, RenderServiceManager};
 use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates, NativeTocOrigin};
 use crate::models::{DocBlock, DocDocument, FieldCacheHints, StyleProfile};
 use crate::pdf_reader::extract_pdf_bookmark_pages;
+use crate::{od_format, template_pkg};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -213,6 +214,56 @@ fn filter_toc_pages(
 }
 
 impl RenderServiceManager {
+    /// A retained contents field has no editable block. Resolve the same pinned
+    /// shell as the render worker before starting any truth-render rounds.
+    async fn has_prefix_toc(
+        &self,
+        style: &StyleProfile,
+        source: &TocConvergenceSource<'_>,
+    ) -> Option<bool> {
+        let templates_dir = self
+            .inner
+            .templates_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let od = source
+            .od_path
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        if templates_dir.is_none() && od.is_none() {
+            return Some(false);
+        }
+        let style_id = style.id.clone();
+        let native_id = source.native_template_id.map(str::to_owned);
+        let hash = source.native_shell_hash.map(str::to_owned);
+        tokio::task::spawn_blocking(move || -> Result<bool, String> {
+            let bytes = template_pkg::resolve_native_shell_bytes_pinned(
+                templates_dir.as_deref(),
+                &style_id,
+                native_id.as_deref(),
+                hash.as_deref(),
+                || match od.as_deref().filter(|p| p.is_file()) {
+                    Some(p) => od_format::load_od_template_dotx(p),
+                    None => Ok(None),
+                },
+            )?;
+            let Some(bytes) = bytes else {
+                return Ok(false);
+            };
+            let shell = template_pkg::sanitize_dotx_bytes(&bytes)?;
+            Ok(shell
+                .managed_slot_meta()
+                .native_toc
+                .as_ref()
+                .is_some_and(|l| l.prefix_max_level.is_some()))
+        })
+        .await
+        .ok()?
+        .ok()
+    }
+
     fn has_usable_render_engine(&self) -> bool {
         let engines = self.inner.prober.probe();
         let Some(active) = engines.into_iter().next() else {
@@ -307,15 +358,16 @@ impl RenderServiceManager {
         style: &StyleProfile,
         source: TocConvergenceSource<'_>,
     ) -> Option<FieldCacheHints> {
-        if !doc_has_toc(doc) || !self.has_usable_render_engine() {
-            return None;
-        }
         let initial_estimates = collect_toc_heading_estimates(doc, style);
         // An attached template can have only retained outline entries.
-        if initial_estimates.is_empty()
-            && source.native_template_id.is_none()
-            && source.od_path.is_none()
-        {
+        let editable = doc_has_toc(doc)
+            && (!initial_estimates.is_empty()
+                || source.native_template_id.is_some()
+                || source.od_path.is_some());
+        if !editable && !self.has_prefix_toc(style, &source).await? {
+            return None;
+        }
+        if !self.has_usable_render_engine() {
             return None;
         }
 

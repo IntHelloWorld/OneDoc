@@ -257,10 +257,12 @@ export interface NativeTocLevel {
   numbered: boolean;
   styleId: string;
   tabs: NativeTocTab[];
+  spacing?: { line: number; before?: number; after?: number };
 }
 
 export interface NativeTocLayout {
-  titleStyle: string;
+  titleStyle?: string;
+  prefixMaxLevel?: number;
   hyperlinkStyle?: string;
   levels: NativeTocLevel[];
 }

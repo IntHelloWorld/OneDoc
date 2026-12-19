@@ -85,6 +85,7 @@ impl Candidate {
             numbered,
             style_id,
             tabs,
+            spacing: None,
         };
         if let Some(existing) = self
             .levels
@@ -173,7 +174,8 @@ impl Candidate {
         }
         self.levels.sort_by_key(|r| (r.level, r.numbered));
         let layout = NativeTocLayout {
-            title_style: self.title_style?,
+            title_style: Some(self.title_style?),
+            prefix_max_level: None,
             hyperlink_style: self.link_style,
             levels: self.levels,
         };

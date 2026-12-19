@@ -260,7 +260,10 @@ pub enum TemplateSlotKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeTocLayout {
-    pub title_style: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_max_level: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hyperlink_style: Option<String>,
     pub levels: Vec<NativeTocLevel>,
@@ -273,6 +276,19 @@ pub struct NativeTocLevel {
     pub numbered: bool,
     pub style_id: String,
     pub tabs: Vec<NativeTocTab>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<NativeTocSpacing>,
+}
+
+/// Direct automatic line spacing and optional paragraph gaps from a TOC row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTocSpacing {
+    pub line: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -524,6 +524,7 @@ pub(super) fn build_toc_notices(
                 .and_then(|slice| slice.iter().find_map(|a| a.clone())),
             range,
             default_action: Some("convert_dynamic".to_string()),
+            changes: None,
             static_warning: Some("静态目录页码不会随新文档更新".to_string()),
         })
         .collect()

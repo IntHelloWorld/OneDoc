@@ -234,7 +234,7 @@ fn map_break_type(bt: Option<&str>) -> &'static str {
     }
 }
 
-fn map_page_num_fmt(style: Option<&str>) -> Option<&'static str> {
+pub(super) fn map_page_num_fmt(style: Option<&str>) -> Option<&'static str> {
     match style.map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("decimal") => Some("decimal"),
         Some("lowerroman") | Some("lower_roman") => Some("lowerRoman"),

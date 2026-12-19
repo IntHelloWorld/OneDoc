@@ -349,22 +349,33 @@ pub(super) fn scan_document_outline(
     (previews, ordered_list_count, has_toc)
 }
 
+pub(super) fn editable_toc_depths(doc: &DocDocument) -> impl Iterator<Item = u8> + '_ {
+    doc.blocks.iter().filter_map(|b| {
+        if let DocBlock::Toc { max_level, .. } = b {
+            Some(max_level.unwrap_or(3).clamp(1, 4))
+        } else {
+            None
+        }
+    })
+}
+
 /// Computes initial heuristic page estimates for headings included in any `DocBlock::Toc`.
 pub(crate) fn collect_toc_heading_estimates(
     doc: &DocDocument,
     style: &StyleProfile,
 ) -> BTreeMap<String, usize> {
-    let max_toc_level = doc
-        .blocks
-        .iter()
-        .filter_map(|b| match b {
-            DocBlock::Toc { max_level, .. } => Some(max_level.unwrap_or(3).clamp(1, 4)),
-            _ => None,
+    editable_toc_depths(doc)
+        .max()
+        .map_or_else(BTreeMap::new, |depth| {
+            heading_estimates_through(doc, style, depth)
         })
-        .max();
-    let Some(max_lvl) = max_toc_level else {
-        return BTreeMap::new();
-    };
+}
+
+pub(super) fn heading_estimates_through(
+    doc: &DocDocument,
+    style: &StyleProfile,
+    max_lvl: u8,
+) -> BTreeMap<String, usize> {
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
     } else {

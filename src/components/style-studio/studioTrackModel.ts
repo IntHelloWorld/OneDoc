@@ -14,7 +14,8 @@ import type {
   HfSectionScope,
   TemplateHeaderFooterLockInfo,
 } from "../../types/style";
-import type { ZoningSegment } from "./studioZoningModel";
+import { rangesOverlap, rebuiltToc } from "./studioRangeRules";
+import { deriveBodyAndExcludedRanges, type ZoningSegment } from "./studioZoningModel";
 
 export const RAIL_EXPANDED_MIN_WIDTH = 1420;
 
@@ -41,6 +42,7 @@ export interface StudioTrackClipItem {
   anchorBlockId?: string;
   containsToc?: boolean;
   tocIncluded?: boolean;
+  tocRebuilt?: boolean;
   hasSectionBreak?: boolean;
   sectionBreakAfter?: boolean;
   pageNumberFormat?: string;
@@ -362,12 +364,15 @@ export function buildStudioTrackModel(params: {
 
   const totalPages = leftLayoutMap?.totalPages ?? leftPages;
   if (report) {
+    const { bodyRange, excludedRanges } = deriveBodyAndExcludedRanges(segments);
+    const rebuilt = !styleOnly && rebuiltToc(report, bodyRange, excludedRanges);
     const sourceItems = segments.map((segment) => ({
       ...segment,
       zoneState: styleOnly ? "excluded" as const : segment.zoneState,
     }));
 
     const rawClips: StudioTrackClipItem[] = sourceItems.map((item) => {
+      const tocRebuilt = !!(rebuilt && item.containsToc && rangesOverlap(rebuilt.range, item.range));
       return {
         id: item.id,
         title: item.title,
@@ -378,7 +383,8 @@ export function buildStudioTrackModel(params: {
         range: item.range,
         anchorBlockId: item.anchorBlockId,
         containsToc: item.containsToc,
-        tocIncluded: item.containsToc ? !styleOnly && item.zoneState === "body" : undefined,
+        tocIncluded: item.containsToc ? tocRebuilt || item.zoneState === "body" : undefined,
+        ...(tocRebuilt && { tocRebuilt }),
         hasSectionBreak: item.hasSectionBreak,
         sectionBreakAfter: item.sectionBreakAfter ?? item.hasSectionBreak,
         pageNumberFormat: item.pageNumberFormat,

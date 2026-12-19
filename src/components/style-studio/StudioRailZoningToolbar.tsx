@@ -6,7 +6,7 @@ import {
   Lock,
   SlidersHorizontal,
 } from "lucide-react";
-import { describeBlock, hasLegalRange } from "./studioRangeRules";
+import { describeBlock, hasLegalRange, rebuiltToc } from "./studioRangeRules";
 import type { StudioZoneKind } from "./studioZoningModel";
 import type { StudioZoningController } from "./useStudioZoning";
 
@@ -27,6 +27,9 @@ export function StudioRailZoningToolbar({
 }: StudioRailZoningToolbarProps) {
   const [showAllDisabled, setShowAllDisabled] = useState(false);
   const report = zoning.report;
+  const rebuilt = report && !zoning.styleOnly
+    ? rebuiltToc(report, zoning.selectedRange, zoning.excludedRanges)
+    : undefined;
   const disabledBoundaries = report?.cutBoundaries.filter((b) => !b.allowed) ?? [];
 
   const handleBatchZone = (zone: StudioZoneKind) => {
@@ -156,6 +159,7 @@ export function StudioRailZoningToolbar({
       ) : null}
 
       {!zoning.styleOnly && report?.tocNotices.map((toc) => {
+        if (toc === rebuilt) return null;
         const included = zoning.isTocIncluded(toc.range);
         const matchingSegs = zoning.segments
           .filter(
@@ -329,6 +333,7 @@ export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController 
 
   const controlClass = "block w-full min-w-0 mt-1.5 pl-2.5 pr-7 h-9 text-xs font-normal bg-white border border-slate-200 text-slate-700 rounded-lg";
   const range = zoning.selectedRange;
+  const rebuilt = rebuiltToc(report, range, zoning.excludedRanges);
   const pending = zoning.pendingStart !== null || zoning.pendingEnd !== null;
   return (
     <section className="space-y-3 min-w-0 text-[13px] text-slate-800" data-testid="studio-range-picker">
@@ -341,6 +346,22 @@ export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController 
       </div>
       {!hasRange ? (
         <p role="alert" className="text-xs text-amber-800">没有合法的连续正文范围，请检查受保护结构、书签和已剔除内容。</p>
+      ) : null}
+      {rebuilt && !pending && !zoning.styleOnly ? (
+        <div data-testid="studio-rebuilt-toc" className="rounded-lg border border-blue-100 bg-blue-50 p-2.5 text-xs leading-5 text-slate-700">
+          <p role="status" className="font-medium text-blue-800">目录将按新文档标题重建</p>
+          <p>沿用原位置与目录样式。导出时会更新链接和页码。</p>
+          {rebuilt.changes?.length ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-blue-800">
+                原目录与原稿大纲有 {rebuilt.changes.length} 处差异
+              </summary>
+              <ul className="mt-1 max-h-48 space-y-1 overflow-auto break-words" aria-label="目录变更明细">
+                {rebuilt.changes.map((change, i) => <li key={i}>{change}</li>)}
+              </ul>
+            </details>
+          ) : null}
+        </div>
       ) : null}
       <label className="block text-xs text-slate-600">
         起点（包含本块）

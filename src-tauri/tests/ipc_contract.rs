@@ -580,6 +580,7 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
             },
             anchor_block_id: Some("odp1".to_string()),
             default_action: Some("convert_dynamic".to_string()),
+            changes: None,
             static_warning: Some("静态目录页码不会随新文档更新".to_string()),
         }],
         fields_summary: DocxFieldSummary::default(),

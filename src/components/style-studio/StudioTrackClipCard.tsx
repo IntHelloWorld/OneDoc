@@ -171,7 +171,11 @@ export function StudioTrackClipCard({
           ) : null}
         </div>
       ) : null}
-      {clip.tocIncluded ? <div className="px-3 pb-1 text-xs text-blue-700">动态目录 &lt;od-toc/&gt;</div> : null}
+      {clip.tocIncluded ? (
+        <div className="px-3 pb-1 text-xs text-blue-700">
+          {clip.tocRebuilt ? "按新文档标题重建目录" : "动态目录 <od-toc/>"}
+        </div>
+      ) : null}
       {!chapterCollapsed && renderNested && children?.map((child) => {
         const idx = child.childIdx;
         const current = idx === selectedChildIdx;
