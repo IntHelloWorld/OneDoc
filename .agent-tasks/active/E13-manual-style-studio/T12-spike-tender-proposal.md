@@ -1,6 +1,6 @@
 # E13-T12 · [spike] Validate the tender and research proposal through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T11` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -30,11 +30,12 @@ Record the tested revision, environment, observed result, first failure if any, 
 - **Claimed At** — `2026-12-19T20:25:10+08:00`
 - **Branch / Base SHA / Worktree** — `main` / `a252deb` / main checkout
 - **Modified / Uncommitted** — Private acceptance only.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the tender's intended clause boundaries and verify referenced bookmarks and adjacent sections before saving.
-- **Decisions** — Check the complete tender and proposal. A selected chapter or short preview cannot qualify either document.
+- **Last Green Command** — `npm run verify` on `a252deb` and protected-structure checks on both masters.
+- **Blocker** — The proposal and tender both have stable sources and equal page counts but differ on export.
+- **Next First Action** — Restore native section links and solid page color. Give authors a way to leave a field blank and identify the remaining glyph differences.
+- **Decisions** — One continuous editable region per template still covers the intended writing. Retain all original pages and check every pixel.
 
 ## 进度日志（追加写）
 
 - `2026-12-18` — Added tender and proposal acceptance across protected structures and section transitions.
+- `2026-12-19` — No-Go on the first detached comparison. The proposal replaces linked stories and restarts numbering, and its page color is lost. An empty fixed field can be expressed in ODXML but the form only restores the placeholder. The tender differs by 15 pixels on four pages. Both changed documents and all masters are saved locally.
