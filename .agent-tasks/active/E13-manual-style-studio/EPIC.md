@@ -50,7 +50,8 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T48](./T48-fix-linked-sections.md) | `E13-T11` | `[fix]` Preserve inherited stories and numbering inside a bounded native section |
 | [E13-T49](./T49-fix-solid-background.md) | `E13-T11` | `[fix]` Retain solid Word page backgrounds in native templates |
 | [E13-T50](./T50-feat-intentional-blank.md) | `E13-T11` | `[feat]` Let authors leave a fixed field intentionally blank |
-| [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50` | `[spike]` Validate the tender and research proposal through Studio |
+| [E13-T51](./T51-feat-paragraph-break-marks.md) | `E13-T47` | `[feat]` Retain independent paragraph mark weights and named page break layouts |
+| [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50`, `E13-T51` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
 
 1. Establish the comparison method and measure today's user journey before changing the product. An inability to complete a user action is a baseline result.

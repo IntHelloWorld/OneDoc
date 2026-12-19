@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / long documents 50`
 - **Claimed At** — `2026-12-19T20:39:54+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t50-intentional-blank` / `bde32b4` / isolated task worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the difference with an independent example.
-- **Decisions** — Keep the full page acceptance unchanged.
+- **Branch / Base SHA / Worktree** — `main` / `bef94dd` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main.
+- **Blocker** — None.
+- **Next First Action** — Repeat as part of T13.
+- **Decisions** — An explicit empty value leaves the output blank. Clearing a normal value restores the template token.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the long document investigation.
+- `2026-12-19` — `bef94dd [feat] distinguish intentional blank fields from template defaults`. Independent review and verification passed.

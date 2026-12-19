@@ -1,6 +1,6 @@
 # E13-T12 · [spike] Validate the tender and research proposal through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50`, `E13-T51` · Non-PR investigation
 
 ## Outcome and scope
 
