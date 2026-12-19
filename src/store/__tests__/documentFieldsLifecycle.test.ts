@@ -179,6 +179,27 @@ describe("E04-T04 document fields anti-loss lifecycle & Agent/Diff/Undo integrat
     expect(useAppStore.getState().odDocXml).not.toContain("<od-fields");
   });
 
+  it("records explicit blank, template default and filled states as separate edits", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    useAppStore.setState({ activeFileKind: "od", activeFileName: "application.od" });
+    const state = useAppStore.getState;
+    state().updateDocumentField("ref", "B21");
+    state().updateDocumentField("ref", "");
+    expect(state().document.fields).toBeUndefined();
+    state().updateDocumentField("ref", { leaveBlank: true });
+    expect(state().odDocXml).toContain('<od-field key="ref"></od-field>');
+    state().updateDocumentField("ref", "");
+    expect(state().odDocXml).not.toContain("<od-fields");
+    state().undo();
+    expect(state().document.fields).toEqual({ ref: "" });
+    state().undo();
+    expect(state().document.fields).toBeUndefined();
+    state().redo();
+    expect(state().document.fields).toEqual({ ref: "" });
+    state().updateDocumentField("ref", "A35");
+    expect(state().document.fields).toEqual({ ref: "A35" });
+  });
+
   it("preserves fields across Markdown updateRawText, empty-body crash recovery, and Agent od_write/Diff actions", async () => {
     const { useAppStore } = await import("../useAppStore");
     const { executeOdEdit, executeOdWrite } = await import(
@@ -460,9 +481,12 @@ describe("E04-T04 document fields anti-loss lifecycle & Agent/Diff/Undo integrat
     expect(useAppStore.getState().toast?.type).toBe("info");
     expect(useAppStore.getState().toast?.text).toContain("发文字号");
 
+    expect(useAppStore.getState().toast?.text).not.toContain("已按设置留空");
+    useAppStore.getState().updateDocumentField("doc_no", { leaveBlank: true });
     const pdfRes = await useAppStore.getState().exportActivePdf("C:/ws/out.pdf");
     expect(pdfRes?.ok).toBe(true);
     expect(exportPdfMock).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().toast?.text).toContain("1 项已按设置留空");
     expect(useAppStore.getState().toast?.type).toBe("info");
     expect(useAppStore.getState().toast?.text).toContain("发文字号");
 

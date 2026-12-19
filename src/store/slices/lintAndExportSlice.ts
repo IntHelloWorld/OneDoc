@@ -53,7 +53,9 @@ function buildMissingRequiredFieldsExportWarning(
     .map((f) => f.label || f.key)
     .join("、");
   const suffix = missing.length > 3 ? ` 等 ${missing.length} 项` : "";
-  return `文档仍有未填必填文档字段（${preview}${suffix}），固定区已保留原模板占位文本`;
+  const blanks = missing.filter(f => fields?.[f.key.trim()] === "").length;
+  const notice = blanks > 0 ? `其中 ${blanks} 项已按设置留空` : "请核对固定区内容";
+  return `仍有必填字段未填写（${preview}${suffix}），${notice}`;
 }
 
 function buildNativeExportOpts(

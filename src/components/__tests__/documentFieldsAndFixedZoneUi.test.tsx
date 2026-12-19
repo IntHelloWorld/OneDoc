@@ -164,6 +164,32 @@ describe("Deliverable C MVP UI: DocumentFieldsForm, FixedZonePreviewBand, Docume
     expect(onChangeField).toHaveBeenCalledWith("doc_no", "国发〔2026〕8号");
   });
 
+  it("distinguishes explicit blanks from removed values, including in read-only views", () => {
+    const nativeTemplate = makeGovFixedZoneEntry();
+    const onChangeField = vi.fn();
+    const base: DocDocument = {
+      id: "form", title: "表单", blocks: [], styleProfileId: nativeTemplate.id,
+      updatedAt: "2026-12-06T00:00:00Z",
+    };
+    const form = (fields: Record<string, string>, readOnly = false) => (
+      <DocumentFieldsForm doc={{ ...base, fields }} {...{ nativeTemplate, onChangeField, readOnly }} />
+    );
+    const toggle = () => screen.getByRole("checkbox", { name: "导出时留空" }) as HTMLInputElement;
+    const { rerender } = render(form({ signer: "Alex", orphan: "" }));
+    expect(toggle().checked).toBe(false);
+    fireEvent.click(toggle());
+    expect(onChangeField).toHaveBeenLastCalledWith("doc_no", { leaveBlank: true });
+    rerender(form({ signer: "Alex", doc_no: "" }));
+    expect(toggle().checked).toBe(true);
+    expect(screen.getByText("草稿未填 1 项必填")).toBeTruthy();
+    fireEvent.click(toggle());
+    expect(onChangeField).toHaveBeenLastCalledWith("doc_no", "");
+    rerender(form({ signer: "Alex", doc_no: "" }, true));
+    expect(toggle().disabled).toBe(true);
+    rerender(form({ signer: "Alex", doc_no: "B21" }));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
   it("FixedZonePreviewBand renders truth page-1 bitmap cleanly with bounded cache and honest approx fallback", async () => {
     const template = makeGovFixedZoneEntry();
     const onOpenDocxPreview = vi.fn();

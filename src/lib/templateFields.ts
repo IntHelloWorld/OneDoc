@@ -9,6 +9,9 @@ export function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** Clearing typed text restores a template token. An explicit blank is stored in ODXML. */
+export type DocumentFieldInput = string | { leaveBlank: true };
+
 export interface NormalizeDocumentFieldsOptions {
   dropEmptyValues?: boolean;
 }

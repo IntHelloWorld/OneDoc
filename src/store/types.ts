@@ -1,3 +1,4 @@
+import type { DocumentFieldInput } from "../lib/templateFields";
 import type {
   AgentMessage,
   AttachedContextFile,
@@ -331,7 +332,7 @@ export interface AppState {
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
-  updateDocumentField: (key: string, value: string) => void;
+  updateDocumentField: (key: string, value: DocumentFieldInput) => void;
   updateDocumentFields: (fields: Record<string, string>, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
   updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;

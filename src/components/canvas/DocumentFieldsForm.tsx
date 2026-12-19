@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, ChevronDown, ChevronRight, FileInput } from "lucide-react";
 import {
+  type DocumentFieldInput,
   collectFieldLocationBadges,
   collectMissingRequiredFields,
   compareCodePoint,
@@ -15,7 +16,7 @@ export interface DocumentFieldsFormProps {
   nativeTemplate?: DotxTemplateEntry | null;
   compactFluid?: boolean;
   readOnly?: boolean;
-  onChangeField: (key: string, value: string) => void;
+  onChangeField: (key: string, value: DocumentFieldInput) => void;
 }
 
 interface MergedFieldRow {
@@ -135,6 +136,7 @@ export function DocumentFieldsForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {rows.map((row) => {
               const currentValue = docFields[row.key] ?? "";
+              const blank = docFields[row.key] === "";
               const isEmptyRequired = row.required && currentValue.trim().length === 0;
               const inputId = `od-doc-field-${row.key}`;
               return (
@@ -144,7 +146,7 @@ export function DocumentFieldsForm({
                       htmlFor={inputId}
                       className="text-[11.5px] font-medium text-[#0F172A] flex items-center gap-1"
                     >
-                      <span>{row.label}</span>
+                      <span id={inputId + "-label"}>{row.label}</span>
                       {row.required && (
                         <span
                           className="text-[#DC2626] font-semibold"
@@ -182,7 +184,7 @@ export function DocumentFieldsForm({
                     value={currentValue}
                     onChange={(e) => onChangeField(row.key, e.target.value)}
                     placeholder={
-                      row.required
+                      blank ? "导出时留空，输入文字即可填写" : row.required
                         ? `输入${row.label}（草稿可暂留空）`
                         : `输入${row.label}（选填）`
                     }
@@ -192,6 +194,18 @@ export function DocumentFieldsForm({
                         : ""
                     }`}
                   />
+                  {!row.isOrphanValue && currentValue === "" && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <input
+                        type="checkbox"
+                        aria-describedby={inputId + "-label"}
+                        checked={blank}
+                        disabled={readOnly}
+                        onChange={e => onChangeField(row.key, e.target.checked ? { leaveBlank: true } : "")}
+                      />
+                      导出时留空
+                    </label>
+                  )}
                 </div>
               );
             })}
@@ -214,7 +228,7 @@ export function DocumentFieldsForm({
           )}
 
           <p className="text-[11px] text-[#64748B] leading-relaxed">
-            草稿允许留空保存，导出时给出字段诊断；已填内容会随 `.od` 文档 `&lt;od-fields&gt;` 持久化，导出 `.docx`/`.pdf` 时自动写入 Word 原生固定区。
+            删除文字后默认沿用模板内容。勾选“导出时留空”可将对应位置留白，必填项仍会提示。设置随文档保存。
           </p>
         </div>
       )}

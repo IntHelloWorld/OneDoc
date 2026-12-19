@@ -132,6 +132,8 @@ A top-level `<table data-layout-ref="summary">` carries `grid.layoutRef`. The re
     <od-field key="issuer">...</od-field>
   </od-fields>
   ```
+  The document form removes a key when its text is deleted. Choosing `导出时留空` stores `<od-field key="issuer"></od-field>` for that example field. This empty value replaces the template token on export. Unchecking removes the key and restores the template default. A blank required field still produces a warning.
+
   Empty field maps omit `<od-fields>` completely; non-empty `fields` still emit `<od-fields>` even when `blocks` is empty, and `serializeBlocksWithLineMap` shifts all block `[startLine, endLine]` entries past `<od-fields>`.
 - **Read-lenient parser & ID prescan isolation:** `od_xml_to_document` (Rust) and `parseOdXmlInternal` / `odXmlToBlocks` (TypeScript) extract root-level `<od-fields>` prior to block conversion and virtual-outline extraction, and `prescan_declared_block_ids` ignores depth-1 `<od-fields>` and descendants. Self-closing `<od-fields/>` and `<od-field key="..."/>` are accepted; keys are trimmed, missing/empty keys and unexpected sibling/nested elements emit warnings, and duplicate keys apply last-write-wins. `write_od_file_with_template` normalizes whitespace keys away and collapses empty maps to `None`.
 

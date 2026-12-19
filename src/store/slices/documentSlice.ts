@@ -354,12 +354,14 @@ export function createDocumentSlice(
     const nextMap: Record<string, string> = {
       ...(normalizeDocumentFields(curDoc.fields) ?? {}),
     };
+    const blank = typeof value !== "string";
+    const restoring = value === "" && nextMap[trimmedKey] === "";
     if (value === "") {
       delete nextMap[trimmedKey];
     } else {
-      nextMap[trimmedKey] = value;
+      nextMap[trimmedKey] = blank ? "" : value;
     }
-    get().updateDocumentFields(nextMap, false);
+    get().updateDocumentFields(nextMap, blank || restoring);
   },
 
   updateDocumentFields: (fields, pushUndo = false) => {
