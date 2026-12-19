@@ -84,4 +84,4 @@ npm run tauri build
 - **[工程宪章与 AI Agent 协作指南（AGENTS.md）](./AGENTS.md)**：核心工程铁律、无环依赖规则、门禁命令与全仓唯一 Code-to-Doc 归属表。
 - **[全栈架构总览（OVERVIEW.md）](./docs/architecture/OVERVIEW.md)** & **[前端状态与渲染规范（FRONTEND_AND_STATE.md）](./docs/architecture/FRONTEND_AND_STATE.md)**：分层架构、模块边界、持久化全景与 Known Limitations。
 - **[开发、测试与冒烟指南（DEVELOPMENT_AND_TESTING.md）](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[扩展开发实操手册（EXTENDING_ONEDOC.md）](./docs/guides/EXTENDING_ONEDOC.md)**：本地环境搭建、测试矩阵、12 步桌面冒烟清单与编译期穷举扩展指南。
-- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)**：`ADR-0001`–`ADR-0011` 一事一文件历史取舍与安全边界记录。
+- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)**：`ADR-0001`–`ADR-0012` 一事一文件历史取舍与安全边界记录。

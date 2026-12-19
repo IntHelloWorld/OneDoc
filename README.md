@@ -85,5 +85,5 @@ All engineering documentation is maintained in English as the repository's Singl
 - **[System Architecture (OVERVIEW.md)](./docs/architecture/OVERVIEW.md)** & **[Frontend & State (FRONTEND_AND_STATE.md)](./docs/architecture/FRONTEND_AND_STATE.md)** — Layered topology, module boundaries, persistence layout, and render isolation.
 - **[Specifications (docs/specs/)](./docs/INDEX.md)** — [OD Format & ODXML](./docs/specs/OD_FORMAT_AND_ODXML.md), [Style & OOXML](./docs/specs/STYLE_AND_OOXML.md), [IPC & Sidecar RPC](./docs/specs/IPC_AND_SIDECAR_RPC.md), and [Agent Tools & Linter](./docs/specs/AGENT_TOOLS_AND_LINTER.md).
 - **[Development & Testing](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[Extending OneDoc](./docs/guides/EXTENDING_ONEDOC.md)** — Environment setup, test matrix, 12-step desktop smoke checklist, and extension recipes.
-- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines (`ADR-0001`–`ADR-0011`).
+- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines (`ADR-0001`–`ADR-0012`).
 - **[README (简体中文)](./README.zh-CN.md)** — Chinese product overview and quick start.

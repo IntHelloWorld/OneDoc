@@ -24,6 +24,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0009** | [0009-lossless-docx-patcher-and-redline.md](./0009-lossless-docx-patcher-and-redline.md) | Byte-preserving lossless `.docx` patching & AST redline export | Accepted (Amended) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0010** | [0010-security-boundaries-and-image-policy.md](./0010-security-boundaries-and-image-policy.md) | Security boundaries, image whitelist policy, Known Limitations & local gates | Accepted | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
 | **ADR-0011** | [0011-odtpl-unified-template-and-studio.md](./0011-odtpl-unified-template-and-studio.md) | Unified `.odtpl` template model, `.ods` retirement & full-screen Template Studio | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
+| **ADR-0012** | [0012-native-word-drawings.md](./0012-native-word-drawings.md) | Validated native vector drawings in retained Word template stories | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 
 ---
 

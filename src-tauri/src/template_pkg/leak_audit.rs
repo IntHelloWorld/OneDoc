@@ -434,7 +434,11 @@ fn scan_embedded_images(shell: &SanitizedDotxShell) -> Vec<TemplateLeakImageItem
                         .unwrap_or("unknown")
                         .to_ascii_lowercase()
                 });
-            let (width_px, height_px) = parse_image_dimensions(bytes);
+            let (width_px, height_px) = match super::native_vector::format_of(path) {
+                Some((ext, _)) => super::native_vector::dimensions(ext, bytes)
+                    .expect("sanitized native vector must have bounded dimensions"),
+                None => parse_image_dimensions(bytes),
+            };
             let referenced_parts = media_refs
                 .get(path)
                 .map(|s| s.iter().cloned().collect())

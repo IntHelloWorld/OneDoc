@@ -4,6 +4,7 @@ use super::body_sanitize::{
 };
 use super::bookmark_prune::compute_prunable_bookmark_ids_for_xml;
 use super::field_markers::scan_template_fields;
+use super::native_vector;
 use super::rels_prune::{
     collect_doc_hf_ref_rids, filter_doc_rels_and_collect_pruned_hf, filter_part_rels,
     DocRelPrunePlan,
@@ -18,7 +19,6 @@ use super::{
     MAX_DOTX_ARCHIVE_BYTES, MAX_DOTX_ENTRIES, MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES,
     MAX_TEMPLATE_SOURCE_ENTRIES, MAX_TEMPLATE_SOURCE_ENTRY_BYTES, MAX_TEMPLATE_SOURCE_TOTAL_BYTES,
 };
-use crate::common::image::sniff_image_format;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, resolve_ooxml_target, SafeZipEntry, ZipLimits,
@@ -245,7 +245,17 @@ fn sanitize_rels_xml(
                     continue;
                 };
 
-                if rel_type.to_ascii_lowercase().ends_with("/image") {
+                if native_vector::format_of(&resolved).is_some()
+                    && !native_vector::is_internal_image(
+                        &rel_type,
+                        &target_mode,
+                        &target,
+                        &resolved,
+                    )
+                {
+                    warnings.push(format!("安全清理：已移除不规范的矢量图关系 ({target})"));
+                    out.unsafe_rids.insert(id);
+                } else if rel_type.to_ascii_lowercase().ends_with("/image") {
                     if valid_media.contains(&resolved) {
                         out.rel_media_paths.insert(id.clone(), resolved);
                         out.safe_rels.push(SanitizedRel {
@@ -254,9 +264,7 @@ fn sanitize_rels_xml(
                             target,
                         });
                     } else {
-                        warnings.push(format!(
-                            "安全清理：已跳过未通过栅格校验的媒体文件 ({resolved})"
-                        ));
+                        warnings.push(format!("安全清理：已跳过未通过校验的媒体文件 ({resolved})"));
                         out.unsafe_rids.insert(id);
                     }
                 } else if available_entries.contains(&resolved) {
@@ -391,6 +399,12 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let mut seen_danger_labels = HashSet::new();
     let mut entry_map: HashMap<String, Vec<u8>> = HashMap::new();
     let mut available_entries: HashSet<String> = HashSet::new();
+    let managed = existing_meta.is_some()
+        && limits.max_entries == MAX_DOTX_ENTRIES
+        && matches!(
+            mode,
+            SlotExtractionRequest::AutoCompat | SlotExtractionRequest::AutoStrict
+        );
 
     for SafeZipEntry {
         name,
@@ -403,12 +417,17 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
             continue;
         }
         if let Some(label) = is_dangerous_entry_name(&name) {
+            if managed && native_vector::format_of(&name).is_some() {
+                return Err(format!("安全拦截：模板矢量图位置无效 ({name})"));
+            }
             if seen_danger_labels.insert(label) {
                 warnings.push(format!("安全清理：已剥离 {label}"));
             }
             continue;
         }
-        available_entries.insert(name.clone());
+        if !available_entries.insert(name.clone()) {
+            return Err(format!("模板压缩包包含重复路径 ({name})"));
+        }
         entry_map.insert(name, bytes);
     }
 
@@ -466,19 +485,8 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let mut doc_and_body_xmlns = doc_root_attrs.clone();
     doc_and_body_xmlns.extend(body_attrs.clone());
 
-    let mut candidate_media: BTreeMap<String, (Vec<u8>, &'static str, &'static str)> =
-        BTreeMap::new();
-    let mut valid_media_paths: HashSet<String> = HashSet::new();
-    for (path, data) in &entry_map {
-        if path.starts_with("word/media/") {
-            if let Some((ext, mime)) = sniff_image_format(data) {
-                valid_media_paths.insert(path.clone());
-                candidate_media.insert(path.clone(), (data.clone(), ext, mime));
-            } else {
-                warnings.push(format!("安全清理：已剔除非安全栅格媒体 ({path})"));
-            }
-        }
-    }
+    let candidate_media = native_vector::collect_media(&entry_map, &mut warnings)?;
+    let valid_media_paths = candidate_media.keys().cloned().collect();
 
     let doc_rels_parsed = match entry_map.get("word/_rels/document.xml.rels") {
         Some(raw) => {
@@ -754,7 +762,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let (fields, field_diags) = scan_template_fields(&prefix_xml, &suffix_xml, &headers, &footers);
     diagnostics.extend(field_diags);
 
-    Ok(SanitizedDotxShell {
+    let shell = SanitizedDotxShell {
         doc_root_attrs,
         body_attrs,
         prefix_xml,
@@ -781,5 +789,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         fields,
         diagnostics,
         warnings,
-    })
+    };
+    native_vector::validate_retained(&shell, &entry_map, managed)?;
+    Ok(shell)
 }
