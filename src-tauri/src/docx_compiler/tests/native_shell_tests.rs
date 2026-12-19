@@ -89,6 +89,93 @@ fn unmapped_profile_is_local_to_the_generated_body_and_preserves_fixed_native_st
 }
 
 #[test]
+fn header_contrast_color_requires_a_fill_and_respects_run_and_native_colors() {
+    use super::slot_assembly_tests::{
+        make_doc, minimal_styles_xml, read_docx_part, wrap_document_xml,
+    };
+    use crate::style_store::presets::preset_modern_report;
+
+    let source = wrap_document_xml("<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p><w:sectPr/>");
+    let styles = std::str::from_utf8(minimal_styles_xml()).unwrap().replace(
+        "</w:styles>",
+        r#"<w:style w:type="table" w:styleId="ReportTable"><w:name w:val="Report"/></w:style></w:styles>"#,
+    );
+    let raw = write_test_dotx(&[
+        ("word/document.xml", source.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+    ]);
+    let mut style = preset_modern_report();
+    style.typography.table_header.color = "#123456".into();
+    style.table.header_text_color = "#FFFFFF".into();
+    let mut accent = TextRun::plain("Manual");
+    accent.color = Some("#CC0000".into());
+    let doc = make_doc(
+        &style,
+        vec![DocBlock::Table {
+            id: "report".into(),
+            caption: None,
+            headers: vec!["Label".into(), "Manual".into()],
+            rows: vec![vec!["a".into(), "b".into()]],
+            header_runs: Some(vec![vec![TextRun::plain("Label")], vec![accent]]),
+            row_runs: None,
+            col_widths: None,
+            col_aligns: None,
+        }],
+    );
+    let (clean, _) = crate::docx_inspector::import_or_refresh_dotx_package(
+        &raw, &style, "Report", None, None, None,
+    )
+    .unwrap();
+    let mut shell = crate::template_pkg::sanitize_dotx_bytes(&clean).unwrap();
+    for (mode, background, mapped, expected) in [
+        ("grid", "transparent", false, Some("123456")),
+        ("zebra", "none", false, Some("123456")),
+        ("three_line", "#1E3A8A", false, Some("123456")),
+        ("grid", "#1E3A8A", false, Some("FFFFFF")),
+        ("zebra", "#1E3A8A", false, Some("FFFFFF")),
+        ("grid", "#1E3A8A", true, None),
+    ] {
+        style.table.style = mode.into();
+        style.table.header_bg = background.into();
+        let meta = shell.existing_meta.as_mut().unwrap();
+        meta.profile = style.clone();
+        meta.role_map.table = mapped.then(|| "ReportTable".into());
+        let out = compile_docx_with_sanitized_shell_and_options(
+            &doc,
+            &style,
+            &shell,
+            None,
+            None,
+            &NativeShellCompileOptions::default(),
+        )
+        .unwrap();
+        let xml = read_docx_part(&out, "word/document.xml");
+        let header = xml
+            .split_once("<w:tr>")
+            .unwrap()
+            .1
+            .split_once("</w:tr>")
+            .unwrap()
+            .0;
+        let (label, manual) = header.split_once("</w:tc>").unwrap();
+        assert!(manual.contains(r#"<w:color w:val="CC0000""#));
+        if let Some(color) = expected {
+            assert!(
+                label.contains(&format!(r#"<w:color w:val="{color}""#)),
+                "{mode} {background}: {label}"
+            );
+        } else {
+            assert!(xml.contains(r#"<w:tblStyle w:val="ReportTable""#));
+            assert!(!label.contains("<w:color "));
+        }
+        assert_eq!(
+            header.matches("<w:shd ").count(),
+            if expected == Some("FFFFFF") { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
 fn test_e02_t06_native_shell_logo_header_docpr_offset_and_part_collision_guard() {
     let png_1x1 = STANDARD.decode(TINY_PNG_B64).unwrap();
     let header_xml = br#"<?xml version="1.0" encoding="UTF-8"?>

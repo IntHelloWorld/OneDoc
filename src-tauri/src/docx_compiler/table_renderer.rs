@@ -367,6 +367,7 @@ pub(super) fn emit_table_block(
             end_el(w, "w:trPr")?;
 
             let header_spec = &style.typography.table_header;
+            let has_header_fill = mode != "three_line" && has_visible_color(&tbl_spec.header_bg);
             for (c, cw) in col_twips.iter().enumerate() {
                 let cw_str = cw.to_string();
                 let col_align = col_aligns
@@ -392,7 +393,7 @@ pub(super) fn emit_table_block(
                         )?;
                         end_el(w, "w:tcBorders")?;
                     }
-                    if has_visible_color(&tbl_spec.header_bg) && mode != "three_line" {
+                    if has_header_fill {
                         let fill = clean_hex(&tbl_spec.header_bg, "1E3A8A");
                         write_empty(
                             w,
@@ -422,7 +423,7 @@ pub(super) fn emit_table_block(
                     if mapped_tbl_style.is_some() {
                         write_styleref_run(w, &run, (header_spec.size_pt - 1.0).max(8.5))?;
                     } else {
-                        if mode != "three_line"
+                        if has_header_fill
                             && has_visible_color(&tbl_spec.header_text_color)
                             && run.color.is_none()
                         {

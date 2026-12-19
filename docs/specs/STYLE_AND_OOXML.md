@@ -24,6 +24,8 @@
 | **`numbering`** (`HeadingNumbering`) | `enabled`, `h1Pattern`, `h2Pattern`, `h3Pattern`, `h4Pattern`, `schemeId*`, `suffix*`, `unnumberedTitles*`, `exportMode*` | `schemeId`: `"none" \| "gov" \| "academic" \| "chapter" \| "custom"`; `suffix`: `"none" \| "space"`; `exportMode`: `"text" \| "native"` (defaults to `"text"`); placeholders support `{n1}..{n4}` and `{zh1}..{zh4}` |
 | **`table`** (`TableStyleSpec`) | `style`, `borderColor`, `headerBg`, `headerTextColor`, `zebraBg`, `repeatHeader`, `cellPaddingPt` | `style`: `"three_line" \| "zebra" \| "grid"`; MUST satisfy `cellPaddingPt >= 0` |
 
+For generated DOCX table headers, an explicit run color takes precedence. Grid and zebra tables use `table.headerTextColor` when the compiler paints a header fill and the contrast color is set. Unfilled headers (`transparent` or `none`) and three-line tables use `typography.tableHeader.color`. A mapped native table style controls its own shading and default lettering.
+
 ---
 
 ## 2. Global `<app_data_dir>/templates/*.dotx` Library & RFC 6901 Overrides
