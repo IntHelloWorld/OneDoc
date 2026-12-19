@@ -7,7 +7,7 @@ import JSZip from "jszip";
 import { SaxesParser } from "saxes";
 
 const MAX_INPUT = 32 * 1024 * 1024;
-export const REQUIRED_COUNT = 7;
+export const REQUIRED_COUNT = 6;
 
 export function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -26,25 +26,19 @@ function localFile(root, name) {
   return file;
 }
 
-export function selectInputs(manifest, { all, caseId, compatibility }) {
+export function selectInputs(manifest, { all, caseId }) {
   const inventory = JSON.parse(readFileSync(manifest, "utf8"));
   const root = realpathSync(dirname(dirname(manifest)));
   if (!Array.isArray(inventory.required)) throw new Error("Invalid required inventory");
   const required = inventory.required;
   if (all && required.length !== REQUIRED_COUNT) {
-    throw new Error("Full run requires seven DOCX inputs");
+    throw new Error(`Full run requires ${REQUIRED_COUNT} DOCX inputs`);
   }
-  if (compatibility && (!Array.isArray(inventory.compatibilityOnly) ||
-      inventory.compatibilityOnly.length !== 2)) {
-    throw new Error("Expected both compatibility inputs");
-  }
-  const records = all ? [...required] : required.filter(item => item.id === caseId);
+  const records = all ? required : required.filter(item => item.id === caseId);
   if (!all && records.length !== 1) throw new Error("Expected one matching required case");
-  if (compatibility) records.push(...inventory.compatibilityOnly);
   const ids = new Set();
   const hashes = new Set();
-  const optional = new Set([".doc", ".dotx"]);
-  return records.map(({ id, path, sha256, bytes }, index) => {
+  return records.map(({ id, path, sha256, bytes }) => {
     if (typeof id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(id) ||
         /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id) || ids.has(id.toLowerCase())) {
       throw new Error("Invalid or duplicate case id");
@@ -55,8 +49,7 @@ export function selectInputs(manifest, { all, caseId, compatibility }) {
       throw new Error("Invalid or duplicate input fingerprint");
     }
     hashes.add(sha256.toLowerCase());
-    const extension = extname(path).toLowerCase();
-    if (index < required.length ? extension !== ".docx" : !optional.delete(extension)) {
+    if (extname(path).toLowerCase() !== ".docx") {
       throw new Error("Unexpected input format");
     }
     return { id, path, root, bytes, sha256: sha256.toLowerCase() };

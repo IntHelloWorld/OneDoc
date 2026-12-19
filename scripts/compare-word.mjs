@@ -16,7 +16,6 @@ export function parseOptions(args) {
       all: { type: "boolean" },
       case: { type: "string" },
       "check-inputs": { type: "boolean" },
-      compatibility: { type: "boolean" },
       references: { type: "boolean" },
       exports: { type: "string" },
       manifest: { type: "string", default: manifest },
@@ -27,13 +26,10 @@ export function parseOptions(args) {
   if ([values["check-inputs"], values.references, values.exports].filter(Boolean).length !== 1) {
     throw new Error("Select --check-inputs, --references or --exports DIRECTORY");
   }
-  if (values.compatibility && !(values.all && values["check-inputs"])) {
-    throw new Error("--compatibility requires --all --check-inputs");
-  }
   if (!/^E\d{2}(?:-T\d{2})?$/.test(values.task)) throw new Error("Invalid evidence task ID");
   const mode = values["check-inputs"] ? "inventory" : values.references ? "reference" : "comparison";
   return {
-    mode, all: values.all, caseId: values.case, compatibility: values.compatibility,
+    mode, all: values.all, caseId: values.case,
     manifest: resolve(values.manifest), exports: values.exports, task: values.task,
   };
 }

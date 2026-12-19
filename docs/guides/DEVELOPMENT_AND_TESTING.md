@@ -66,10 +66,10 @@ tool_timeout_sec = 300
 
 Use [compare-word.mjs](../../scripts/compare-word.mjs) from the repository root on a Windows acceptance machine. Rendering requires Microsoft Word, Windows PowerShell 5.1 and Poppler's `pdftoppm` on the path. The portable tests under `tests/scripts/` run without those tools or any private inputs.
 
-The default inventory is `.agent-test-resources/word-templates/cases/manifest.json`. To select a different inventory use `--manifest <root>/cases/manifest.json`. Each entry in the `required` array has a unique `id`, a `path` relative to that root, a byte count `bytes` and a hexadecimal `sha256`. Use seven distinct DOCX inputs for a full run. The optional `compatibilityOnly` array holds a DOC and a DOTX for integrity checks only. Keep the entire inventory and its files outside version control.
+The default inventory is `.agent-test-resources/word-templates/cases/manifest.json`. To select a different inventory use `--manifest <root>/cases/manifest.json`. Each entry in the `required` array has a unique `id`, a `path` relative to that root, a byte count `bytes` and a hexadecimal `sha256`. A full run requires exactly six distinct DOCX inputs. A focused run can use a single-entry inventory. Both modes accept only DOCX files. Keep the entire inventory and its files outside version control.
 
 ```powershell
-npm run compare:word -- --all --check-inputs --compatibility
+npm run compare:word -- --all --check-inputs
 npm run compare:word -- --case $caseId --references
 npm run compare:word -- --case $caseId --exports $exportDirectory
 npm run compare:word -- --all --exports $exportDirectory
@@ -79,7 +79,7 @@ Set `$caseId` from the inventory. Place independently authored final exports in 
 
 Each command creates a fresh directory under `.agent-acceptance/<YYYY-MM-DD>-<ID>/` and prints the path to `report.json`. Use `--task E13-T02` or another task ID to override the default `E13-T01`. Keep these files local. Each render records Word build, fonts, printer and export policy. The report includes the rasterizer environment. Both reference renders must agree before the export is compared. Page counts, page boxes and rotation are checked, then full MediaBox pages render to 144 DPI RGB8 with no tolerance or masking. Changed pages include lossless RGB difference PNGs with black for unchanged pixels. Page numbers start at one. Pixel boxes use a zero-based top-left origin.
 
-Exit `0` means the requested operation succeeded. Only `mode=comparison`, `scope=all`, `status=match` demonstrates seven pixel matches. Inventory verification and reference stability are separate operations. A visual difference exits `1`. Missing inputs, unstable references, environment drift or renderer errors exit `2`. A pixel match alone cannot establish authoring provenance or changed-content reflow. Verify both in the desktop journey.
+Exit `0` means the requested operation succeeded. Only `mode=comparison`, `scope=all`, `status=match` demonstrates pixel equality for all six documents. Inventory verification and reference stability are separate operations. A visual difference exits `1`. Missing inputs, unstable references, environment drift or renderer errors exit `2`. A pixel match alone cannot establish authoring provenance or changed-content reflow. Verify both in the desktop journey.
 
 ---
 

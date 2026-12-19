@@ -18,7 +18,7 @@ async function docx(value: string, extra = "") {
 let root: string;
 let manifest: string;
 let exportsDir: string;
-let inventory: { required: Item[], compatibilityOnly: Item[] };
+let inventory: { required: Item[] };
 type Item = { id: string, path: string, bytes: number, sha256: string };
 const tools = {
   rasterEnvironment: vi.fn(() => ({ version: "1", dpi: 144 })),
@@ -33,16 +33,15 @@ beforeEach(async () => {
   exportsDir = join(root, "exports");
   mkdirSync(exportsDir);
   manifest = join(root, "cases/manifest.json");
-  const entries: Item[] = [];
-  for (let index = 0; index < 9; index++) {
+  inventory = { required: [] };
+  for (let index = 0; index < 6; index++) {
     const id = "sample-" + index;
-    const path = id + (index === 7 ? ".doc" : index === 8 ? ".dotx" : ".docx");
+    const path = id + ".docx";
     const source = await docx(id);
     writeFileSync(join(root, path), source);
-    writeFileSync(join(exportsDir, id + ".docx"), await docx("replay-" + id));
-    entries.push({ id, path, bytes: source.length, sha256: digest(source) });
+    writeFileSync(join(exportsDir, path), await docx("replay-" + id));
+    inventory.required.push({ id, path, bytes: source.length, sha256: digest(source) });
   }
-  inventory = { required: entries.slice(0, 7), compatibilityOnly: entries.slice(7) };
 });
 
 afterEach(() => rmSync(root, { recursive: true }));
@@ -62,18 +61,36 @@ describe("Word acceptance runner", () => {
   it("requires an explicit scope and exactly one operation", () => {
     for (const args of [
       [], ["--all"], ["--references"], ["--all", "--case", "sample-0", "--references"],
-      ["--all", "--check-inputs", "--references"], ["--all", "--references", "--compatibility"],
+      ["--all", "--check-inputs", "--references"], ["--all", "--check-inputs", "--compatibility"],
       ["--all", "--references", "--task", "../../private"],
     ]) expect(() => parseOptions(args)).toThrow();
   });
 
-  it("checks optional inputs only on request and never treats inventory as a comparison", async () => {
-    expect((await run("--all", "--check-inputs", "--compatibility")).cases).toHaveLength(9);
-    unlinkSync(join(root, "sample-7.doc"));
+  it("verifies exactly six inputs without rendering and allows focused inventories", async () => {
     const result = await run("--all", "--check-inputs");
-    expect(result.status).toBe("verified");
-    expect(result.cases).toHaveLength(7);
-    expect((await run("--all", "--check-inputs", "--compatibility")).status).toBe("blocked");
+    expect(result).toMatchObject({ status: "verified", mode: "inventory", scope: "all" });
+    expect(result.cases).toHaveLength(6);
+    inventory.required = inventory.required.slice(0, 1);
+    const single = await run("--case", "sample-0", "--check-inputs");
+    expect(single).toMatchObject({ status: "verified", scope: "case" });
+    expect(single.cases).toHaveLength(1);
+    expect(tools.renderWord).not.toHaveBeenCalled();
+  });
+
+  it.each([".doc", ".dotx"])("rejects %s in both scopes before opening Word", async extension => {
+    inventory.required[0].path = "sample-0" + extension;
+    for (const scope of [["--all"], ["--case", "sample-0"]]) {
+      const report = await run(...scope, "--references");
+      expect(report).toMatchObject({ status: "blocked", reason: "Unexpected input format" });
+    }
+    expect(tools.renderWord).not.toHaveBeenCalled();
+  });
+
+  it("rejects a seventh distinct DOCX before rendering any case", async () => {
+    const source = await docx("extra");
+    writeFileSync(join(root, "extra.docx"), source);
+    inventory.required.push({ id: "extra", path: "extra.docx", bytes: source.length, sha256: digest(source) });
+    expect((await run("--all", "--references")).status).toBe("blocked");
     expect(tools.renderWord).not.toHaveBeenCalled();
   });
 
@@ -83,7 +100,7 @@ describe("Word acceptance runner", () => {
     expect((await run("--case", last.id, "--check-inputs")).status).toBe("blocked");
     inventory.required.push({ ...inventory.required[0], id: last.id });
     expect((await run("--all", "--check-inputs")).status).toBe("blocked");
-    inventory.required[6] = { ...last, id: inventory.required[0].id.toUpperCase() };
+    inventory.required[5] = { ...last, id: inventory.required[0].id.toUpperCase() };
     expect((await run("--all", "--check-inputs")).status).toBe("blocked");
   });
 
@@ -104,11 +121,11 @@ describe("Word acceptance runner", () => {
   it("validates fresh, distinct copies and reports every case on a full comparison", async () => {
     const result = await run("--all", "--exports", exportsDir);
     expect(result).toMatchObject({ status: "match", scope: "all", mode: "comparison" });
-    expect(result.cases).toHaveLength(7);
-    expect(tools.renderWord).toHaveBeenCalledTimes(21);
-    expect(tools.comparePdfs).toHaveBeenCalledTimes(14);
+    expect(result.cases).toHaveLength(6);
+    expect(tools.renderWord).toHaveBeenCalledTimes(18);
+    expect(tools.comparePdfs).toHaveBeenCalledTimes(12);
     const paths = tools.renderWord.mock.calls.map(([path]) => path);
-    expect(new Set(paths).size).toBe(21);
+    expect(new Set(paths).size).toBe(18);
     expect(readFileSync(paths[0])).toEqual(readFileSync(paths[1]));
     expect(readFileSync(paths[2])).toEqual(readFileSync(join(exportsDir, "sample-0.docx")));
     expect(exitCode(result.status)).toBe(0);
@@ -124,7 +141,7 @@ describe("Word acceptance runner", () => {
     expect(result.cases[0].status).toBe("blocked");
     expect(result.cases[1].reason).toMatch(/original/);
     expect(result.cases[2].reason).toMatch(/byte copy/);
-    expect(result.cases[6].status).toBe("match");
+    expect(result.cases[5].status).toBe("match");
   });
 
   it("keeps a stable reference distinct from a measured export difference", async () => {
