@@ -36,8 +36,8 @@
 | `E13-T38` | `支持可编辑标题中的局部字形` | `[feat]` | `DONE` | `E13-T10` | `d2dc471 [feat] preserve inline formatting in editable headings` | [T38](./active/E13-manual-style-studio/T38-feat-heading-runs.md) |
 | `E13-T39` | `支持正文局部上标` | `[feat]` | `DONE` | `E13-T10` | `f75750a [feat] keep superscript text editable across Word and OneDoc` | [T39](./active/E13-manual-style-studio/T39-feat-script-position.md) |
 | `E13-T40` | `保留可编辑表格的跨格、错列与多段单元格` | `[feat]` | `DONE` | `E13-T10` | `479e160 [fix] reject lossy grid replacements and empty grid input` | [T40](./active/E13-manual-style-studio/T40-feat-table-grid.md) |
-| `E13-T41` | `保留正文表格的宽度、行高、边框与底纹` | `[feat]` | `IN_PROGRESS` | `E13-T40` | `task/e13-t41-table-layout` | [T41](./active/E13-manual-style-studio/T41-feat-table-layout.md) |
-| `E13-T42` | `保留正文图片的显式尺寸、裁剪和浮动布局` | `[feat]` | `TODO` | `E13-T10` | - | [T42](./active/E13-manual-style-studio/T42-feat-picture-layout.md) |
+| `E13-T41` | `保留正文表格的宽度、行高、边框与底纹` | `[feat]` | `DONE` | `E13-T40` | `ff6356d [feat] define reusable Word table layouts with absolute column widths` | [T41](./active/E13-manual-style-studio/T41-feat-table-layout.md) |
+| `E13-T42` | `保留正文图片的显式尺寸、裁剪和浮动布局` | `[feat]` | `IN_PROGRESS` | `E13-T10` | `task/e13-t42-picture-layout` | [T42](./active/E13-manual-style-studio/T42-feat-picture-layout.md) |
 | `E13-T43` | `安全支持旧绘图的静态预览与绕排` | `[feat]` | `TODO` | `E13-T10` | - | [T43](./active/E13-manual-style-studio/T43-feat-passive-artwork.md) |
 | `E13-T44` | `支持局部字体与中西文标点字形选择` | `[feat]` | `DONE` | `E13-T39` | `1611d32 [feat] preserve explicit font slots and spacing in editable runs` | [T44](./active/E13-manual-style-studio/T44-feat-inline-fonts.md) |
 | `E13-T45` | `支持可复用的正文段落版式与精确行距` | `[feat]` | `IN_PROGRESS` | `E13-T39` | `task/e13-t45-paragraph-layout` | [T45](./active/E13-manual-style-studio/T45-feat-paragraph-layout.md) |
