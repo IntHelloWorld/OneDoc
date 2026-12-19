@@ -14,15 +14,16 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the specific T10 observation on a minimal example.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Claimant / Session** — `Codex / E13 equations`
+- **Claimed At** — `2026-12-19T12:53:07+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `5e0ced2` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Four real desktop sessions, Word link and page checks and full-page comparisons on three cases.
+- **Blocker** — None.
+- **Next First Action** — Rebuild the illustrated case through T26. Apply T25 to the last two heading bands.
+- **Decisions** — Regenerate supported single-control contents from live fixed and editable headings. Validate styles and resolve native list numbers. Keep cross-boundary and hidden-text checks. Handle the illustrated multi-paragraph field separately.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured academic acceptance gaps in E13-T10.
+- `2026-12-19` — Landed `5e0ced2 [feat] rebuild linked Word contents from retained and editable headings`. The entire contents page and first three pages are exact. Added a heading and moved it after 46 new paragraphs. The printed reference changed from 4 to 5, matching its new target in Word. Both controls remained exact. See `.agent-acceptance/2026-12-19-E13-T16/`.
