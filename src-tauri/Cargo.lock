@@ -2549,6 +2549,7 @@ name = "onedoc"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cfb",
  "fontdb",
  "lopdf",
  "notify",

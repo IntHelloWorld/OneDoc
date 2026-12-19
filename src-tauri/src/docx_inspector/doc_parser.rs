@@ -17,6 +17,7 @@ pub(super) fn parse_document_xml(
     numbering: &ParsedNumberingDef,
     theme: &ThemeInfo,
     referenced_theme: &mut bool,
+    equations: &mut super::equation_import::EquationImport<'_>,
 ) -> Result<ParsedDocument, String> {
     let mut reader = NsReader::from_str(doc_xml);
     let mut depth = 0usize;
@@ -49,6 +50,7 @@ pub(super) fn parse_document_xml(
 
                 math_boundary.observe(&reader, e, depth)?;
                 inline_losses.enter(depth, &local);
+                equations.enter(&reader, e, depth, &local);
                 depth += usize::from(is_start);
                 if local == "del" && is_start {
                     del_depth += 1;
@@ -78,6 +80,35 @@ pub(super) fn parse_document_xml(
                     continue;
                 }
 
+                if local == "object"
+                    && reader.resolve_element(e.name()).0
+                        == quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(
+                            crate::ooxml::spec::W_NS.as_bytes(),
+                        ))
+                {
+                    use super::inline_loss::Kind;
+                    depth -= usize::from(is_start);
+                    let outcome = if is_start {
+                        equations.read(
+                            &mut reader,
+                            xml_start,
+                            e,
+                            depth == 4 && para_parser.accepts_embedded_equation(),
+                        )?
+                    } else {
+                        Err(Kind::EmbeddedObject)
+                    };
+                    match outcome {
+                        Ok(run) => {
+                            inline_losses.pending_legacy = true;
+                            para_parser.push_equation(run);
+                        }
+                        Err(kind) => inline_losses.record(kind),
+                    }
+                    buf.clear();
+                    continue;
+                }
+
                 if office_math::is_math(&reader, e, &local) {
                     // The equation reader consumes the closing tag too. Its
                     // descendants must never enter the plain-text handlers.
@@ -93,7 +124,7 @@ pub(super) fn parse_document_xml(
                     };
                     match equation {
                         Some(run) => {
-                            inline_losses.preserved_math(elements.len());
+                            inline_losses.pending_native = true;
                             para_parser.push_equation(run);
                         }
                         None => inline_losses.omitted_math(),
@@ -256,6 +287,7 @@ pub(super) fn parse_document_xml(
                     continue;
                 }
 
+                let element_index = elements.len();
                 para_parser.handle_end(
                     &local,
                     styles,
@@ -266,6 +298,9 @@ pub(super) fn parse_document_xml(
                     &mut paras_in_current_section,
                     &mut next_para_index,
                 );
+                if local == "p" {
+                    inline_losses.finish_paragraph(element_index, elements.get(element_index));
+                }
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(format!("解析文档 XML 出错: {e}")),

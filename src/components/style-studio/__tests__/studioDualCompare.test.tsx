@@ -135,6 +135,12 @@ function makeMockSession(
         sourceBookmark: "odp2",
       },
       {
+        code: "LEGACY_EQUATION_CONVERTED",
+        severity: "warning",
+        category: "equation_conversion",
+        message: "旧版 MathType 公式已转为可编辑的 Word 原生公式。",
+      },
+      {
         code: "DIRECT_FORMAT_HEADING",
         severity: "info",
         category: "direct_heading",
@@ -331,6 +337,7 @@ describe("StudioDualComparePane & useStudioDualCompare", () => {
 
     fireEvent.click(screen.getByTestId("studio-diag-toggle-btn"));
     expect(screen.getByTestId("studio-conversion-diag-list").textContent).toContain("合并单元格");
+    expect(screen.getByTestId("studio-conversion-diag-list").textContent).toContain("公式转换");
 
     renderDraftSpy.mockResolvedValueOnce({
       fieldRevision: 0, sessionId: "ss-test-1",

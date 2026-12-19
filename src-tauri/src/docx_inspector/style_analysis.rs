@@ -51,8 +51,9 @@ pub fn analyze_docx_styles(
     let mut pkg = DocxPackage::open(path)?;
 
     // 1. Parse relationships
-    let rels = match pkg.read_xml("word/_rels/document.xml.rels")? {
-        Some(xml) => parse_document_rels(&xml),
+    let rels_xml = pkg.read_xml("word/_rels/document.xml.rels")?;
+    let rels = match rels_xml.as_deref() {
+        Some(xml) => parse_document_rels(xml),
         None => DocumentRels::default(),
     };
 
@@ -117,8 +118,16 @@ pub fn analyze_docx_styles(
     let doc_xml = pkg
         .read_xml("word/document.xml")?
         .ok_or_else(|| "文件中缺少 word/document.xml".to_string())?;
-    let mut parsed_doc =
-        parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
+    let mut equations =
+        super::equation_import::EquationImport::new(&mut pkg, &doc_xml, rels_xml.as_deref())?;
+    let mut parsed_doc = parse_document_xml(
+        &doc_xml,
+        &styles,
+        &numbering,
+        &theme,
+        &mut referenced_theme,
+        &mut equations,
+    )?;
     let stories =
         super::header_footer::read_stories(&mut pkg, &rels, &parsed_doc.sections, &styles, &theme)?;
     parsed_doc.inline_losses.story_math = stories.values().any(|p| p.has_math);

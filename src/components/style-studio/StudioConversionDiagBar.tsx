@@ -22,6 +22,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   direct_heading: "启发式标题",
   low_confidence_role: "低置信映射",
   toc_field: "目录重建",
+  equation_conversion: "公式转换",
   unsupported_construct: "复杂排版跳过",
 };
 

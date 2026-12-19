@@ -228,7 +228,7 @@ export async function importDocxToAstWithMapping(
     const proceed = await ask(
       warnings.join("\n\n") + "\n\n继续将生成一份可编辑的 .od 文档。原 Word 文件保持不变。",
       {
-        title: "部分内容无法完整转换",
+        title: "请核对 Word 转换结果",
         kind: "warning",
         okLabel: "继续转换",
         cancelLabel: "取消",

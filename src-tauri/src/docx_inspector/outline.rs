@@ -209,6 +209,12 @@ pub(super) struct ParsedParagraph {
     pub(super) image: Option<ParsedImageInfo>,
 }
 
+impl ParsedParagraph {
+    pub(super) fn imports_math(&self) -> bool {
+        !self.is_toc_entry && !self.text.is_empty() && self.runs.iter().any(|r| r.math.is_some())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct ParsedTableCell {
     pub(super) text: String,

@@ -1,3 +1,4 @@
+use super::outline::ParsedBodyElement;
 use crate::models::StudioConversionDiagnostic;
 use crate::ooxml::spec::W_NS;
 use quick_xml::events::BytesStart;
@@ -7,7 +8,8 @@ use quick_xml::NsReader;
 const OFFICE_NS: &[u8] = b"urn:schemas-microsoft-com:office:office";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
+    ConvertedEquation,
     OfficeMath,
     EmbeddedEquation,
     LinkedEquation,
@@ -18,13 +20,17 @@ enum Kind {
 impl Kind {
     fn warning(self) -> (&'static str, &'static str) {
         match self {
+            Self::ConvertedEquation => (
+                "LEGACY_EQUATION_CONVERTED",
+                "旧版 MathType 公式已转为可编辑的 Word 原生公式。字体、宽度和基线可能变化，请核对排版。",
+            ),
             Self::OfficeMath => (
                 "COMPLEX_MATH_OMITTED",
-                "此处的 Word 原生公式结构或位置暂不支持，已跳过公式，仅保留周围的普通文字。",
+                "此处的 Word 原生公式结构或位置暂不支持，已跳过公式，也不会将它转为普通文字。",
             ),
             Self::EmbeddedEquation => (
                 "EMBEDDED_EQUATION_OMITTED",
-                "嵌入的旧版公式（如 MathType）不会导入可编辑正文，原有编号可能保留。",
+                "此处的旧版公式（如 MathType）无法安全转换，已跳过公式，原有编号可能保留。",
             ),
             Self::LinkedEquation => (
                 "LINKED_EQUATION_OMITTED",
@@ -44,7 +50,7 @@ impl Kind {
 
 // Inspect only declared XML metadata. Never resolve a link, open an embedded
 // part or interpret a VML preview as evidence of an editable equation.
-fn classify(
+pub(super) fn classify(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     local: &str,
@@ -105,6 +111,8 @@ pub(super) struct InlineLosses {
     next_odp: usize,
     current_odp: Option<usize>,
     losses: Vec<Loss>,
+    pub(super) pending_native: bool,
+    pub(super) pending_legacy: bool,
     pub(super) story_math: bool,
     pub(super) math_anchors: std::collections::HashMap<usize, usize>,
 }
@@ -140,9 +148,28 @@ impl InlineLosses {
         Ok(())
     }
 
-    pub(super) fn preserved_math(&mut self, element_index: usize) {
-        if let Some(odp) = self.current_odp {
-            self.math_anchors.insert(element_index, odp);
+    // A TOC field can begin after an equation and exclude its whole host
+    // from the editable body. Only credit runs in the completed paragraph.
+    pub(super) fn finish_paragraph(&mut self, index: usize, element: Option<&ParsedBodyElement>) {
+        let native = std::mem::take(&mut self.pending_native);
+        let legacy = std::mem::take(&mut self.pending_legacy);
+        if !native && !legacy {
+            return;
+        }
+        if matches!(element, Some(ParsedBodyElement::Paragraph(p)) if p.imports_math()) {
+            if legacy {
+                self.record(Kind::ConvertedEquation);
+            }
+            if let Some(odp) = self.current_odp {
+                self.math_anchors.insert(index, odp);
+            }
+        } else {
+            if native {
+                self.omitted_math();
+            }
+            if legacy {
+                self.record(Kind::EmbeddedEquation);
+            }
         }
     }
 
@@ -152,7 +179,7 @@ impl InlineLosses {
         }
     }
 
-    fn record(&mut self, kind: Kind) {
+    pub(super) fn record(&mut self, kind: Kind) {
         if let Some(loss) = self.losses.iter_mut().find(|l| l.kind == kind) {
             if loss.last_child != self.child {
                 loss.last_child = self.child;
@@ -194,7 +221,11 @@ impl InlineLosses {
                 StudioConversionDiagnostic {
                     code: code.to_string(),
                     severity: "warning".to_string(),
-                    category: "unsupported_construct".to_string(),
+                    category: if loss.kind == Kind::ConvertedEquation {
+                        "equation_conversion".to_string()
+                    } else {
+                        "unsupported_construct".to_string()
+                    },
                     message: format!("{message}（{location}）"),
                     block_id: None,
                     source_bookmark: loss.first_odp.map(|i| format!("odp{i}")),

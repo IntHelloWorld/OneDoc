@@ -58,7 +58,65 @@ impl DocParaParser {
         self.in_p && !self.in_ppr && !self.in_r && !self.cur_p_in_toc
     }
 
+    pub(super) fn accepts_embedded_equation(&self) -> bool {
+        self.in_p
+            && self.in_r
+            && !self.in_ppr
+            && !self.in_r_rpr
+            && !self.cur_p_in_toc
+            && !self.in_t
+            && !self.in_instr_text
+    }
+
+    fn flush_text_run(&mut self) {
+        if !self.cur_run_text.is_empty() {
+            let w = self
+                .cur_run_text
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .count();
+            if w > 0 {
+                self.cur_run_samples.push(RunSample {
+                    char_weight: w,
+                    font_zh: self.cur_r_font_zh.clone(),
+                    font_en: self.cur_r_font_en.clone(),
+                    size_pt: self.cur_r_size_pt,
+                    bold: self.cur_r_bold,
+                    italic: self.cur_r_italic,
+                    color: self.cur_r_color.clone(),
+                });
+            }
+            self.cur_runs.push((
+                TextRun {
+                    text: std::mem::take(&mut self.cur_run_text),
+                    math: None,
+                    bold: if self.cur_r_bold == Some(true) {
+                        Some(true)
+                    } else {
+                        None
+                    },
+                    italic: if self.cur_r_italic == Some(true) {
+                        Some(true)
+                    } else {
+                        None
+                    },
+                    underline: if self.cur_r_underline {
+                        Some(true)
+                    } else {
+                        None
+                    },
+                    code: None,
+                    color: None,
+                },
+                self.cur_r_color.clone(),
+            ));
+        }
+    }
+
     pub(super) fn push_equation(&mut self, run: TextRun) {
+        if self.in_r {
+            self.flush_text_run();
+        }
         self.cur_runs.push((run, ExtractedColor::Unset));
     }
 
@@ -320,48 +378,7 @@ impl DocParaParser {
             "r" if self.in_r => {
                 self.in_r = false;
                 self.in_r_rpr = false;
-                if !self.cur_run_text.is_empty() {
-                    let w = self
-                        .cur_run_text
-                        .chars()
-                        .filter(|c| !c.is_whitespace())
-                        .count();
-                    if w > 0 {
-                        self.cur_run_samples.push(RunSample {
-                            char_weight: w,
-                            font_zh: self.cur_r_font_zh.clone(),
-                            font_en: self.cur_r_font_en.clone(),
-                            size_pt: self.cur_r_size_pt,
-                            bold: self.cur_r_bold,
-                            italic: self.cur_r_italic,
-                            color: self.cur_r_color.clone(),
-                        });
-                    }
-                    self.cur_runs.push((
-                        TextRun {
-                            text: self.cur_run_text.clone(),
-                            math: None,
-                            bold: if self.cur_r_bold == Some(true) {
-                                Some(true)
-                            } else {
-                                None
-                            },
-                            italic: if self.cur_r_italic == Some(true) {
-                                Some(true)
-                            } else {
-                                None
-                            },
-                            underline: if self.cur_r_underline {
-                                Some(true)
-                            } else {
-                                None
-                            },
-                            code: None,
-                            color: None,
-                        },
-                        self.cur_r_color.clone(),
-                    ));
-                }
+                self.flush_text_run();
             }
             "p" if self.in_p => {
                 self.in_p = false;

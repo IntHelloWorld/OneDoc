@@ -23,6 +23,7 @@ pub struct DocxPackage {
     archive: ZipArchive<File>,
     total_xml_read: u64,
     total_image_read: u64,
+    total_object_read: u64,
 }
 
 impl DocxPackage {
@@ -33,6 +34,7 @@ impl DocxPackage {
             archive,
             total_xml_read: 0,
             total_image_read: 0,
+            total_object_read: 0,
         })
     }
 
@@ -57,6 +59,74 @@ impl DocxPackage {
             }
             Err(_) => Ok(None),
         }
+    }
+
+    /// The ZIP reader indexes by decoded name. A duplicate can replace an
+    /// earlier entry in that map, leaving a gap in central-directory offsets.
+    /// Require an unambiguous, bounded inventory before inspecting any OLE
+    /// stream. Never decompress the display image for this check.
+    pub fn has_unique_object_inventory(&mut self) -> bool {
+        if self.archive.len() > 4096 {
+            return false;
+        }
+        let mut names = std::collections::HashSet::new();
+        let mut position = self.archive.central_directory_start();
+        for i in 0..self.archive.len() {
+            let Ok(file) = self.archive.by_index_raw(i) else {
+                return false;
+            };
+            let name = file.name();
+            if file.central_header_start() != position
+                || !file.comment().is_empty()
+                || name.len() > 512
+                || file.is_symlink()
+                || crate::common::zip_guard::validate_zip_entry_path(name).is_err()
+                || name.contains(['%', '?', '#'])
+                || !names.insert(name.trim_end_matches('/').to_ascii_lowercase())
+            {
+                return false;
+            }
+            position +=
+                46 + file.name_raw().len() as u64 + file.extra_data().map_or(0, |x| x.len() as u64);
+        }
+        true
+    }
+
+    /// Check the paired display entry without decoding or forwarding it. Only
+    /// the declared compound file is consumed, under a separate read budget.
+    pub fn read_equation_container(
+        &mut self,
+        object: &str,
+        display: &str,
+        max_container_bytes: usize,
+    ) -> Option<Vec<u8>> {
+        const TOTAL: u64 = 2 * 1024 * 1024;
+        let remaining = TOTAL.checked_sub(self.total_object_read)?;
+        let limit = remaining.min(max_container_bytes as u64);
+        if limit == 0 {
+            return None;
+        }
+        {
+            let preview = self.archive.by_name(display).ok()?;
+            if !preview.is_file() || !(1..=4 * 1024 * 1024).contains(&preview.size()) {
+                return None;
+            }
+        }
+        let file = self.archive.by_name(object).ok()?;
+        let size = file.size();
+        if !file.is_file()
+            || !(1..=limit).contains(&size)
+            || file.compressed_size() > 2 * max_container_bytes as u64
+        {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        let read = file.take(size + 1).read_to_end(&mut bytes);
+        self.total_object_read += bytes.len() as u64;
+        if read.is_err() || bytes.len() as u64 != size {
+            return None;
+        }
+        Some(bytes)
     }
 
     pub fn read_image_bytes(&mut self, entry_name: &str) -> ImageReadOutcome {
