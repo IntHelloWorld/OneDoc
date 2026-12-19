@@ -32,8 +32,8 @@
 | `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `DONE` | `E13-T26` | `Spike / No-Go for illustrated replay` | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
 | `E13-T36` | `将 Word 验收清单与对比工具统一为六份 DOCX` | `[test]` | `DONE` | `E13-T01` | `a980d85 [test] require six DOCX files for Word acceptance` | [T36](./active/E13-manual-style-studio/T36-test-word-corpus.md) |
 | `E13-T10` | `学术报告和课程论文制模验收，验证封面、目录和复用` | `[spike]` | `DONE` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `Spike / Go for T11 on retained cases` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
-| `E13-T37` | `修复无填充表头在 Word 中导出白字` | `[fix]` | `BLOCKED` | `E13-T10` | `Local 7b767eb, push pending` | [T37](./active/E13-manual-style-studio/T37-fix-table-header-ink.md) |
-| `E13-T38` | `支持可编辑标题中的局部字形` | `[feat]` | `TODO` | `E13-T10` | - | [T38](./active/E13-manual-style-studio/T38-feat-heading-runs.md) |
+| `E13-T37` | `修复无填充表头在 Word 中导出白字` | `[fix]` | `DONE` | `E13-T10` | `7b767eb [fix] respect header typography when Word table fill is absent` | [T37](./active/E13-manual-style-studio/T37-fix-table-header-ink.md) |
+| `E13-T38` | `支持可编辑标题中的局部字形` | `[feat]` | `IN_PROGRESS` | `E13-T10` | `task/e13-t38-heading-runs` | [T38](./active/E13-manual-style-studio/T38-feat-heading-runs.md) |
 | `E13-T39` | `支持正文局部上标` | `[feat]` | `TODO` | `E13-T10` | - | [T39](./active/E13-manual-style-studio/T39-feat-script-position.md) |
 | `E13-T40` | `保留可编辑表格的跨格、错列与多段单元格` | `[feat]` | `TODO` | `E13-T10` | - | [T40](./active/E13-manual-style-studio/T40-feat-table-grid.md) |
 | `E13-T41` | `保留正文表格的宽度、行高、边框与底纹` | `[feat]` | `TODO` | `E13-T40` | - | [T41](./active/E13-manual-style-studio/T41-feat-table-layout.md) |
