@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / superscript`
 - **Claimed At** — `2026-12-19T18:10:16+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t39-superscript` / `d2dc471` / shared authoring worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the T11 observation with a portable example.
-- **Decisions** — Preserve the full original comparison and the separate changed-document check.
+- **Branch / Base SHA / Worktree** — `main` / `f75750a` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` passed on the branch and main, including 666 frontend tests. Review and desktop export passed.
+- **Blocker** — None.
+- **Next First Action** — Continue T40. Track local font choices and line spacing separately in T44 and T45.
+- **Decisions** — Keep raised text distinct from an equation and plain text files literal. Reject lossy tracked changes.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report investigation.
+- `2026-12-19` — `f75750a [feat] keep superscript text editable across Word and OneDoc`. Three editable digits survived removal, undo, save and reload. Each rises 3.48 pt in both Word renders. The letter matched. Full report placement remains open.

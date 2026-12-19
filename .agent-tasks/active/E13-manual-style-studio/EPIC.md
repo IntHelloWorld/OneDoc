@@ -42,7 +42,9 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T41](./T41-feat-table-layout.md) | `E13-T40` | `[feat]` Retain explicit table dimensions and cell styling |
 | [E13-T42](./T42-feat-picture-layout.md) | `E13-T10` | `[feat]` Keep picture extents, cropping and floating placement |
 | [E13-T43](./T43-feat-passive-artwork.md) | `E13-T10` | `[feat]` Reproduce the passive drawing without activating its object |
-| [E13-T11](./T11-spike-forms.md) | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43` | `[spike]` Validate the technical report and its forms through Studio |
+| [E13-T44](./T44-feat-inline-fonts.md) | `E13-T39` | `[feat]` Support inline font selection and script hints |
+| [E13-T45](./T45-feat-paragraph-layout.md) | `E13-T39` | `[feat]` Apply reusable paragraph layouts in body text |
+| [E13-T11](./T11-spike-forms.md) | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
 
