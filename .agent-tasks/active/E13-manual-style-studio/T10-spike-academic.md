@@ -38,7 +38,7 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
 - **Blocker** — Linked contents, numbered headings and the illustrated paper body including its inline equation remain open.
-- **Next First Action** — Check the equation round trip in T20, then resolve T16 and T17 before full academic retesting.
+- **Next First Action** — Resolve native contents and numbered layout in T16 and T17. Address equation losses and validate the chosen conversion path separately.
 - **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
@@ -50,3 +50,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-19` — T14 restored inherited page fields on all five pages. The first remaining difference is now on page four. The report still has 45,099 changed pixels.
 - `2026-12-19` — T15 fixed printed numbers in the existing editable entries. Misaligned tabs and missing linked entries remain. The new comparison counts 45,122 changed pixels. The letter and calibrated course paper remain exact.
 - `2026-12-19` — T19 restored the native fixed drawing in both reopened documents. A matched all first four pages. B differed there only in the intended author rectangle. Both contained shortened diagnostic bodies.
+- `2026-12-19` — T20 proved Word can edit a bounded conversion, but OneDoc loses the formula and the native appearance differs. Keep the full comparison and reuse gates.
